@@ -118,17 +118,17 @@ Important contract tests include:
 
 | Test | Covers |
 | --- | --- |
-| `tests/admin_contract.rs`, `tests/admin_authority_contract.rs` | staff, organization, authority, permissions, and admin access behavior. |
+| `tests/access_contracts/admin_contract.rs`, `tests/access_contracts/admin_authority_contract.rs` | staff, organization, authority, permissions, and admin access behavior. |
 | `tests/auth_contract.rs` | login/session/auth contract. |
-| `tests/baseline_contract.rs`, `tests/foundation_contract.rs` | deployment baseline and foundation API behavior. |
+| `tests/operations_contracts/baseline_contract.rs`, `tests/foundation_contract.rs` | deployment baseline and foundation API behavior. |
 | `tests/patients_contract.rs` | patient registry, Chronicle, access, and patient-facing response shape. |
-| `tests/care_contract.rs`, `tests/scheduling_contract.rs` | appointments, visits, triage, encounters, and scheduling flows. |
-| `tests/clinical_contract.rs`, `tests/consent_contract.rs` | clinical notes/charts/problems/prescriptions and consent behavior. |
-| `tests/ward_contract.rs`, `tests/nursing_contract.rs` | ward, bed, admission, discharge, nursing, MAR, and monitoring behavior. |
+| `tests/clinical_contracts/care_contract.rs`, `tests/operations_contracts/scheduling_contract.rs` | appointments, visits, triage, encounters, and scheduling flows. |
+| `tests/clinical_contracts/clinical_contract.rs`, `tests/clinical_contracts/consent_contract.rs` | clinical notes/charts/problems/prescriptions and consent behavior. |
+| `tests/ward_contract.rs`, `tests/clinical_contracts/nursing_contract.rs` | ward, bed, admission, discharge, nursing, MAR, and monitoring behavior. |
 | `tests/billing_contract.rs` | billing, payments, receipts, cash sessions, and NHIS behavior. |
 | `tests/laboratory_contract.rs` | lab catalog, orders, specimens, and results behavior. |
 | `tests/inventory_contract.rs` | inventory, procurement, pharmacy, stock, and controlled substances behavior. |
-| `tests/referrals_contract.rs`, `tests/dashboards_contract.rs`, `tests/dashboard_projection_contract.rs` | referral, dashboard, projection, and notification behavior. |
+| `tests/clinical_contracts/referrals_contract.rs`, `tests/operations_contracts/dashboards_contract.rs`, `tests/operations_contracts/dashboard_projection_contract.rs` | referral, dashboard, projection, and notification behavior. |
 | `tests/ops_contract.rs`, `tests/telemetry.rs` | ops dashboard, metrics, and telemetry behavior. |
 | `tests/api_contract/*` | shared HTTP contract fixtures/modules used by the higher-level contract specs. |
 
@@ -143,7 +143,7 @@ cargo test -p hms-api
 Public linked scheduled prescribing requires an explicit reviewed inventory-unit
 policy. MAR generation, physical issue, actual dose outcomes, stock receipt and
 catalog correction carry server-derived current authority proofs into their
-transactions. `tests/medication_stock_contract.rs` exercises real routes and
+transactions. `tests/clinical_contracts/medication_stock_contract.rs` exercises real routes and
 lock-wait expiry/revocation. See the
 [scope and compatibility contract](../../../docs/v2/2026-10-16-scheduled-stock-basis-scope.md).
 

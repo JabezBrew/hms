@@ -10,8 +10,8 @@ counts or Django test shapes.
 | --- | --- | --- | --- |
 | Invariant/unit | Pure domain and policy functions | `crates/hms-domain/src/**`, `crates/hms-access/src/**`, small `#[cfg(test)]` modules | State rules, projection rules, guard decisions, cursor helpers, PHI-safe label sanitizers. |
 | Policy matrix | `hms-access` guards and decisions | `crates/hms-access/src/lib.rs` tests, later `crates/hms-access/tests/*.rs` when large | Missing facility, wrong facility, disabled feature, missing permission, patient visibility, offsite write blocks, high-risk reauth, and active-authority grants/denials. |
-| Repository contract | `hms-db` sqlx repositories against Postgres | `crates/hms-db/tests/<domain>.rs` | Facility-scoped SQL, bounded lists, transaction safety, invalid transitions, append-only ledgers, migration/provisioning idempotency. |
-| API workflow contract | Axum handlers/services through `TestApp` | `crates/hms-api/tests/*_contract.rs` and `crates/hms-api/tests/api_contract/<domain>/` | Runtime wiring: extract `RequestContext`, call shared guards, return least-privilege payloads, preserve auth/session behavior. |
+| Repository contract | `hms-db` sqlx repositories against Postgres | `crates/hms-db/tests/*_repository/` and standalone targets in `tests/` | Facility-scoped SQL, bounded lists, transaction safety, invalid transitions, append-only ledgers, migration/provisioning idempotency. |
+| API workflow contract | Axum handlers/services through `TestApp` | `crates/hms-api/tests/*_contracts/`, standalone targets in `tests/`, and `tests/api_contract/` | Runtime wiring: extract `RequestContext`, call shared guards, return least-privilege payloads, preserve auth/session behavior. |
 | End-to-end journey | A small cross-module clinical path | One or two `journey` modules under `hms-api/tests/api_contract/<domain>/` | Admission-to-discharge, lab order-to-result, invoice-to-receipt, stock movement-to-controlled register. Keep these few. |
 | Safety/performance regression | Observability, pagination, payload/query budgets | `hms-observability` unit tests, hot API contract tests, focused DB tests | PHI-safe metrics/log labels, route-pattern metrics, bounded pages, cursor correctness, query-count proof points, payload size budgets. |
 
@@ -67,9 +67,21 @@ crates/hms-api/tests/api_contract/ward/
   ward_stock.rs
 ```
 
-Prefer grouping related workflow tests into a small number of integration
-binaries. Do not create one binary per tiny workflow if that makes Postgres
-startup dominate the suite.
+The API and database crates each group integration tests by access, clinical
+workflows, and operations. Each suite has a `main.rs` that declares its test
+modules. Add related tests to those modules or declare a new module in the
+matching suite. Cargo links the shared dependencies once per suite. Some
+targets run separately for process isolation or because existing verification
+commands select them by name.
+
+To run one module, pass its name followed by `::` as the test filter. For
+example, from the repository root with `HMS_CARGO_TARGET` set to the existing
+absolute shared target path, run
+
+```bash
+python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test -p hms-api --test clinical_contracts clinical_notes_contract::
+python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test -p hms-db --test clinical_repository clinical_notes::
+```
 
 ## Running Suites
 

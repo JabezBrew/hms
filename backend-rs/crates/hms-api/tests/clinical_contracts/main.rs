@@ -1,0 +1,36 @@
+#[path = "../support/mod.rs"]
+mod support;
+
+mod admission_advisories_contract;
+mod admission_eligibility_contract;
+mod admission_moves_contract;
+mod care_contract;
+mod care_intake_vital_status_contract;
+mod clinical_contract;
+mod clinical_data_visibility_contract;
+mod clinical_notes_contract;
+mod consent_contract;
+mod encounter_binding_contract;
+mod fluid_access_contract;
+mod fluid_contract;
+mod fluid_revisions_contract;
+mod mar_contract;
+mod mar_outcomes_contract;
+mod medication_access_contract;
+mod medication_catalog_contract;
+mod medication_stock_contract;
+mod note_template_preview_contract;
+mod nursing_contract;
+mod nursing_list_scope_contract;
+mod nursing_safety_contract;
+mod nursing_task_routing_contract;
+mod patient_handover_contract;
+mod prescription_courses_contract;
+mod prn_contract;
+mod referral_chronicle_access_contract;
+mod referral_consultation_contract;
+mod referral_response_contract;
+mod referrals_contract;
+mod standing_templates_contract;
+mod template_history_contract;
+mod treatment_course_contract;
