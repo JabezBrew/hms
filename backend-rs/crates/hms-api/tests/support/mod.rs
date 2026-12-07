@@ -75,6 +75,7 @@ fn test_authenticators(
 #[derive(Clone)]
 pub(crate) struct TestApp {
     router: axum::Router,
+    fixture_pool: Arc<tokio::sync::OnceCell<hms_db::PgPool>>,
     state: AppState,
     authenticators: Arc<TestAuthenticators>,
     _database: Arc<hms_db::test_support::TestDatabase>,
@@ -158,6 +159,20 @@ impl Service<Request<Body>> for TestApp {
 }
 
 impl TestApp {
+    fn new(
+        router: Router,
+        state: AppState,
+        database: Arc<hms_db::test_support::TestDatabase>,
+    ) -> Self {
+        Self {
+            router,
+            fixture_pool: Default::default(),
+            state,
+            authenticators: test_authenticators(&database),
+            _database: database,
+        }
+    }
+
     fn authenticator_lock(&self, user: Uuid) -> Arc<tokio::sync::Mutex<()>> {
         self.authenticators
             .users
@@ -200,9 +215,14 @@ impl TestApp {
     }
 
     pub(crate) async fn db_pool(&self) -> hms_db::PgPool {
-        hms_db::connect(self._database.database_url())
+        self.fixture_pool
+            .get_or_init(|| async {
+                hms_db::connect(self._database.database_url())
+                    .await
+                    .expect("test database pool connects")
+            })
             .await
-            .expect("test database pool connects")
+            .clone()
     }
 }
 
@@ -229,12 +249,7 @@ pub(crate) async fn app() -> TestApp {
 pub(crate) async fn app_without_network_policy() -> TestApp {
     let (config, database) = hospital_app_database();
     let state = AppState::new(config).await.unwrap();
-    TestApp {
-        router: build_app(state.clone()),
-        state,
-        authenticators: test_authenticators(&database),
-        _database: database,
-    }
+    TestApp::new(build_app(state.clone()), state, database)
 }
 
 pub(crate) async fn app_with_config(
@@ -242,13 +257,9 @@ pub(crate) async fn app_with_config(
     database: Arc<hms_db::test_support::TestDatabase>,
 ) -> TestApp {
     let state = AppState::new(config).await.expect("test state initializes");
-    setup_test_network_policy(&state, database.database_url()).await;
-    TestApp {
-        router: build_app(state.clone()),
-        state,
-        authenticators: test_authenticators(&database),
-        _database: database,
-    }
+    let app = TestApp::new(build_app(state.clone()), state, database);
+    setup_test_network_policy(&app).await;
+    app
 }
 
 pub(crate) async fn app_with_request_context_probe() -> TestApp {
@@ -261,25 +272,23 @@ pub(crate) async fn app_with_config_and_request_context_probe(
     database: Arc<hms_db::test_support::TestDatabase>,
 ) -> TestApp {
     let state = AppState::new(config).await.expect("test state initializes");
-    setup_test_network_policy(&state, database.database_url()).await;
     let probe = Router::new()
         .route("/__test/request-context", get(request_context_probe))
         .with_state(state.clone());
-    TestApp {
-        router: build_app(state.clone())
-            .merge(probe)
-            .layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                request_id::layer,
-            )),
-        state: state.clone(),
-        authenticators: test_authenticators(&database),
-        _database: database,
-    }
+    let router = build_app(state.clone())
+        .merge(probe)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            request_id::layer,
+        ));
+    let app = TestApp::new(router, state, database);
+    setup_test_network_policy(&app).await;
+    app
 }
 
-async fn setup_test_network_policy(state: &AppState, database_url: &str) {
-    let pool = hms_db::connect(database_url).await.unwrap();
+async fn setup_test_network_policy(app: &TestApp) {
+    let pool = app.db_pool().await;
+    let state = &app.state;
     if hms_db::network::get_policy(&pool, state.facility_id())
         .await
         .unwrap()
@@ -467,9 +476,7 @@ pub(crate) async fn login(app: TestApp, email: &str) -> (String, String, String)
 pub(crate) async fn enroll_test_passkey(app: &TestApp, user_id: Uuid) {
     let lock = app.authenticator_lock(user_id);
     let _guard = lock.lock().await;
-    let pool = hms_db::connect(app._database.database_url())
-        .await
-        .expect("test database connects for passkey enrollment");
+    let pool = app.db_pool().await;
     let (email, display_name): (String, String) = sqlx::query_as(
         "SELECT email,display_name FROM users WHERE facility_id=$1 AND id=$2 AND is_active",
     )
@@ -531,9 +538,7 @@ pub(crate) async fn grant_test_permission(
     user_id: Uuid,
     permission: PermissionCode,
 ) {
-    let pool = hms_db::connect(app._database.database_url())
-        .await
-        .expect("test database connects for permission grant");
+    let pool = app.db_pool().await;
     let permission_code = hms_db::codec::encode(permission).expect("permission encodes");
     sqlx::query(
         r#"
@@ -561,9 +566,7 @@ pub(crate) async fn grant_test_patient_visibility(
     user_id: Uuid,
     visibility: PatientDataVisibility,
 ) {
-    let pool = hms_db::connect(app._database.database_url())
-        .await
-        .expect("test database connects for patient visibility grant");
+    let pool = app.db_pool().await;
     let visibility_code = hms_db::codec::encode(visibility).expect("visibility encodes");
     sqlx::query(
         r#"
@@ -587,9 +590,7 @@ pub(crate) async fn grant_test_patient_visibility(
 }
 
 pub(crate) async fn grant_test_feature(app: &TestApp, user_id: Uuid, feature: FeatureKey) {
-    let pool = hms_db::connect(app._database.database_url())
-        .await
-        .expect("test database connects for feature grant");
+    let pool = app.db_pool().await;
     let feature_key = hms_db::codec::encode(feature).expect("feature encodes");
     sqlx::query(
         r#"
@@ -618,9 +619,7 @@ pub(crate) async fn create_test_practitioner_for_user(
     employee_id: &str,
     license_number: &str,
 ) -> Uuid {
-    let pool = hms_db::connect(app._database.database_url())
-        .await
-        .expect("test database connects for practitioner profile");
+    let pool = app.db_pool().await;
     let facility_id = sqlx::query_scalar::<_, Uuid>(
         "SELECT facility_id FROM users WHERE id = $1 AND is_active = TRUE",
     )
