@@ -36,7 +36,7 @@ class CargoCaptureTests(unittest.TestCase):
                       environment=self.env, expected_guard_sha256=CLIENT.digest(fixtures.SCRIPT),
                       expected_client_sha256=CLIENT.digest(CLIENT_PATH), timeout_seconds=4,
                       term_grace_seconds=.2, kill_grace_seconds=.5, pipe_drain_seconds=1,
-                      min_free_gib=.000001, max_target_gib=.01, poll_seconds=.02, scan_seconds=.08)
+                      max_target_gib=.01, poll_seconds=.02, scan_seconds=.08)
         values.update(changes)
         return values
 

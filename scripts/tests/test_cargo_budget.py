@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -20,6 +21,20 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'cargo-budget.py'
 SPEC = importlib.util.spec_from_file_location('cargo_budget', SCRIPT)
 BUDGET = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUDGET)
+
+
+def fixture_volume(original, device, inode):
+    """Give only the disposable fake-Cargo target a 128 GiB free-space reading."""
+    def sample(fd):
+        disk = original(fd)
+        info = os.fstat(fd)
+        if (info.st_dev, info.st_ino) != (device, inode):
+            return disk
+        fields = list(disk)
+        free_blocks = (128 * 1024 ** 3) // disk.f_frsize
+        fields[2:5] = [(160 * 1024 ** 3) // disk.f_frsize, free_blocks, free_blocks]
+        return os.statvfs_result(fields)
+    return sample
 
 
 class CargoBudgetTests(unittest.TestCase):
@@ -42,6 +57,16 @@ class CargoBudgetTests(unittest.TestCase):
         self.record = self.root / 'record.json'
         self.env = os.environ.copy()
         self.env.update(PATH=str(self.bin) + os.pathsep + self.env['PATH'], RECORD=str(self.record))
+        # In-process checks and child guardians see the same synthetic volume.
+        # Pin its identity at fixture creation so a replaced target never inherits it.
+        info = self.target.stat()
+        patch = mock.patch.object(os, 'fstatvfs', fixture_volume(os.fstatvfs, info.st_dev, info.st_ino))
+        patch.start()
+        self.addCleanup(patch.stop)
+        (self.bin / 'sitecustomize.py').write_text(
+            'import os\n' + inspect.getsource(fixture_volume) +
+            f'\nos.fstatvfs = fixture_volume(os.fstatvfs, {info.st_dev}, {info.st_ino})\n')
+        self.env['PYTHONPATH'] = str(self.bin)
         self.cargo_home = self.root / 'cargo-home'
         self.cargo_home.mkdir()
         self.env['CARGO_HOME'] = str(self.cargo_home)
@@ -69,7 +94,7 @@ record_tmp.replace(record_path)
 
     def command(self, cargo=None, extra=(), target=None):
         return [sys.executable, str(SCRIPT), '--target-dir', str(target or self.target),
-                '--min-free-gib', '0.000001', '--max-target-gib', '0.01',
+                '--max-target-gib', '0.01',
                 '--poll-seconds', '0.02', '--scan-seconds', '0.08',
                 '--term-grace-seconds', '0.2', '--timeout-seconds', '4',
                 *extra, '--', *(cargo or ['test', '-p', 'hms-access'])]
@@ -228,6 +253,8 @@ record_tmp.replace(record_path)
             self.assertNotIn('private-marker', result.stderr)
 
     def test_preflight_space_and_target_size_refuse_without_deletion(self):
+        self.assertEqual(BUDGET.parser().parse_args(['--target-dir', str(self.target)]).min_free_gib, 80)
+        self.assert_refused(self.run_guard(extra=['--min-free-gib', '79.99']))
         self.assert_refused(self.run_guard(extra=['--min-free-gib', '999999']))
         artifact = self.target / 'preserved'
         artifact.write_bytes(b'x' * 16384)

@@ -50,7 +50,7 @@ def capture_cargo(arguments: list[str], *, target_dir: Path, lifecycle_dir: Path
                   expected_client_sha256: str, timeout_seconds: float,
                   stop_requested=lambda: False, term_grace_seconds: float = 8,
                   kill_grace_seconds: float = 5, pipe_drain_seconds: float = 5,
-                  min_free_gib: float = 30, max_target_gib: float = 40,
+                  min_free_gib: float = 80, max_target_gib: float = 40,
                   poll_seconds: float = 1, scan_seconds: float = 30,
                   max_capture_mib: float = 64) -> tuple[bytes, dict]:
     """Return complete captured bytes plus explicit outer/nested lifecycle facts.
