@@ -2,25 +2,15 @@ use hms_db::laboratory::{
     LabCatalogFilters, LabOrderListFilters, LabResultListFilters, NewLabOrder, NewLabResult,
     NewSpecimen,
 };
-use hms_db::provision::{provision_baseline, BaselineProvisioning};
+use hms_db::test_support::TestDatabase;
 use hms_domain::deployment::DeploymentProfile;
 use hms_domain::laboratory::{LabOrderStatus, LabPriority};
 
 #[tokio::test]
 async fn laboratory_repository_filters_orders_and_results_for_worklists() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await

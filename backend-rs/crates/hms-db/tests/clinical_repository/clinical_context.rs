@@ -2,7 +2,7 @@ use hms_db::clinical::{
     NewAllergy, NewClinicalNote, NewPrescription, NewProblem, NewProblemArtifactLink,
 };
 use hms_db::laboratory::NewLabOrder;
-use hms_db::provision::{provision_baseline, BaselineProvisioning};
+use hms_db::test_support::TestDatabase;
 use hms_domain::clinical::{AllergySeverity, ClinicalNoteType, ProblemArtifactKind};
 use hms_domain::deployment::DeploymentProfile;
 use hms_domain::laboratory::LabPriority;
@@ -10,19 +10,9 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn problem_links_and_context_slices_stay_same_patient_scoped() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await

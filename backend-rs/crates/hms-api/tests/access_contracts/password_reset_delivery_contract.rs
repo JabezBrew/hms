@@ -132,8 +132,7 @@ async fn reset_webhook_is_off_request_path_does_not_redirect_and_hides_the_token
             axum::serve(listener, router).await.unwrap();
         }
     });
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.environment = "staging".to_owned();
     config.account_setup_delivery.mode = AccountSetupDeliveryMode::Webhook;
     config.account_setup_delivery.webhook_url = Some(format!("http://{address}/deliver"));
@@ -201,8 +200,7 @@ async fn reset_webhook_is_off_request_path_does_not_redirect_and_hides_the_token
 
 #[tokio::test]
 async fn disabled_delivery_accepts_without_issuing_unreachable_reset_tokens() {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.environment = "staging".to_owned();
     config.account_setup_delivery.mode = AccountSetupDeliveryMode::Disabled;
     let app = app_with_config(config, database).await;

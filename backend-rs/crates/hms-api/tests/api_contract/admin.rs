@@ -769,9 +769,7 @@ async fn staff_management_is_admin_scoped_and_practitioner_ready() {
 #[tokio::test]
 async fn staff_create_cleans_up_when_setup_delivery_fails() {
     let webhook_url = scripted_account_setup_webhook_url(vec![500, 204]).await;
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.account_setup_delivery = AccountSetupDeliveryConfig {
         mode: AccountSetupDeliveryMode::Webhook,
         webhook_url: Some(webhook_url),

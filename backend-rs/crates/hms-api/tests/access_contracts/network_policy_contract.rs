@@ -134,8 +134,7 @@ async fn policy(app: &TestApp, mode: NetworkOffsiteMode) {
     .unwrap();
 }
 async fn trusted_app() -> TestApp {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.trusted_proxy_cidrs =
         NetworkRanges::parse(&["10.20.0.2/32".into(), "10.20.0.3/32".into()], true).unwrap();
     app_with_config(config, database).await
@@ -468,8 +467,7 @@ async fn preview_publish_receipt_replay_and_lockout_use_actual_facility_proof() 
 
 #[tokio::test]
 async fn policy_changes_take_effect_across_app_states_without_token_or_permission_changes() {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let first = app_with_config(config.clone(), database.clone()).await;
     let second = app_with_config(config, database).await;
     let (token, _, _) = login(first.clone(), "owner@hms.local").await;

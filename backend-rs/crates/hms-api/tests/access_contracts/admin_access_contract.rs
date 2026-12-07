@@ -28,8 +28,7 @@ async fn post(app: &TestApp, token: &str, path: &str, payload: Value) -> axum::r
         .unwrap()
 }
 async fn pair() -> (TestApp, TestApp) {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let first =
         app_with_config_and_request_context_probe(config.clone(), Arc::clone(&database)).await;
     let second = app_with_config_and_request_context_probe(config, database).await;

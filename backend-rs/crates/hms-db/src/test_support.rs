@@ -38,7 +38,7 @@ impl TestDatabase {
             });
         }
 
-        create_local_database().map_err(|error| {
+        create_local_database(None).map_err(|error| {
             anyhow::anyhow!(
                 "cannot create an isolated HMS test database on Docker Postgres at \
                  127.0.0.1:5432; start `docker compose up -d postgres redis` and \
@@ -50,6 +50,50 @@ impl TestDatabase {
     pub fn database_url(&self) -> &str {
         &self.database_url
     }
+
+    /// Only ordinary, current-schema Hospital fixtures may start from the run's snapshot.
+    pub fn hospital_clone() -> anyhow::Result<Option<Self>> {
+        let Some(run_id) = template_run()? else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+            "a pinned test database cannot be combined with hospital template clones"
+        );
+        create_local_database(Some(&hospital_template_name(run_id))).map(Some)
+    }
+
+    pub async fn provisioned(profile: DeploymentProfile) -> anyhow::Result<(Self, crate::PgPool)> {
+        if profile == DeploymentProfile::Hospital {
+            if let Some(database) = Self::hospital_clone()? {
+                let pool = crate::connect(database.database_url()).await?;
+                return Ok((database, pool));
+            }
+        }
+        let database = Self::create()?;
+        let pool = crate::connect(database.database_url()).await?;
+        crate::migrate::run(&pool).await?;
+        crate::provision::provision_baseline(
+            &pool,
+            &crate::provision::BaselineProvisioning::hms_local(profile),
+        )
+        .await?;
+        Ok((database, pool))
+    }
+}
+
+pub fn hospital_template_name(run_id: Uuid) -> String {
+    format!("hms_v2_test_tpl_{}", run_id.simple())
+}
+
+fn template_run() -> anyhow::Result<Option<Uuid>> {
+    env::var_os("HMS_TEST_HOSPITAL_TEMPLATE")
+        .map(|id| {
+            id.to_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or_else(|| anyhow::anyhow!("invalid hospital template run ID"))
+        })
+        .transpose()
 }
 
 pub struct TestDb {
@@ -65,15 +109,7 @@ impl TestDb {
     }
 
     pub async fn with_profile(deployment_profile: DeploymentProfile) -> anyhow::Result<Self> {
-        let database = TestDatabase::create()?;
-        let pool = crate::connect(database.database_url()).await?;
-
-        crate::migrate::run(&pool).await?;
-        crate::provision::provision_baseline(
-            &pool,
-            &crate::provision::BaselineProvisioning::hms_local(deployment_profile),
-        )
-        .await?;
+        let (database, pool) = TestDatabase::provisioned(deployment_profile).await?;
 
         let facility_id = crate::facilities::facility_id_by_code(&pool, "HMS")
             .await?
@@ -294,14 +330,27 @@ enum TestDatabaseCleanup {
     None,
 }
 
-fn create_local_database() -> anyhow::Result<TestDatabase> {
+fn create_local_database(template: Option<&str>) -> anyhow::Result<TestDatabase> {
     let host = "127.0.0.1".to_owned();
     let port = 5432;
     let mut last_error = None;
+    let run_id = template_run()?;
 
     for credentials in local_postgres_credentials() {
-        let database = format!("hms_v2_test_{}", Uuid::new_v4().simple());
+        let unique = Uuid::new_v4();
+        let database = match run_id {
+            // Fit the complete run ID and a per-test suffix in Postgres's 63-byte identifier.
+            Some(run_id) => format!(
+                "hms_v2_test_{}_{:016x}",
+                run_id.simple(),
+                unique.as_u128() as u64
+            ),
+            None => format!("hms_v2_test_{}", unique.simple()),
+        };
         let mut createdb = command("createdb");
+        if let Some(template) = template {
+            createdb.args(["--template", template]);
+        }
         apply_pgpassword(&mut createdb, credentials.password.as_deref());
         let create_result = createdb
             .args(["-h", &host, "-p", &port.to_string()])

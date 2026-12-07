@@ -1,25 +1,15 @@
 use chrono::NaiveDate;
-use hms_db::provision::{provision_baseline, BaselineProvisioning};
 use hms_db::search::OmniSearchFilters;
+use hms_db::test_support::TestDatabase;
 use hms_domain::auth::PatientDataVisibility;
 use hms_domain::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
 use hms_domain::search::{SearchIndexState, SearchResourceType};
 
 #[tokio::test]
 async fn omni_search_index_backfills_and_filters_before_ranking() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await

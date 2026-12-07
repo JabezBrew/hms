@@ -336,9 +336,7 @@ async fn auth_login_writes_admin_visible_audit_event() {
 
 #[tokio::test]
 async fn server_idle_timeout_rejects_refresh_and_cached_access_sessions() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.session_idle_timeout = std::time::Duration::from_secs(1);
     config.session_absolute_timeout = std::time::Duration::from_secs(5);
     let app = app_with_config(config, database).await;
@@ -377,9 +375,7 @@ async fn server_idle_timeout_rejects_refresh_and_cached_access_sessions() {
 
 #[tokio::test]
 async fn cached_request_context_cannot_extend_access_session_deadline() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.auth_cache_max_entries = 1;
     let app = app_with_config_and_request_context_probe(config, Arc::clone(&database)).await;
 
@@ -468,9 +464,7 @@ async fn cached_request_context_cannot_extend_access_session_deadline() {
 
 #[tokio::test]
 async fn refresh_rotation_preserves_absolute_session_deadline() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.session_idle_timeout = std::time::Duration::from_secs(2);
     config.session_absolute_timeout = std::time::Duration::from_secs(3);
     let app = app_with_config(config, database).await;
@@ -759,9 +753,7 @@ async fn recovery_code_generation_requires_password_and_returns_usable_one_time_
 
 #[tokio::test]
 async fn login_failure_throttle_survives_app_restart_and_expires_without_cross_account_lockout() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let app = app_with_config(config.clone(), Arc::clone(&database)).await;
     for _ in 0..10 {
         let response = app.clone().oneshot(
@@ -794,9 +786,7 @@ async fn login_failure_throttle_survives_app_restart_and_expires_without_cross_a
 
 #[tokio::test]
 async fn concurrent_login_attempts_share_atomic_admission_across_api_instances() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     assert!(config.password_work_max_concurrency > 1);
     let app = app_with_config(config.clone(), Arc::clone(&database)).await;
     let other = app_with_config(config, database).await;
@@ -1091,9 +1081,7 @@ async fn auth_me_single_flights_cold_session_cache_hydration() {
 
 #[tokio::test]
 async fn bounded_auth_cache_eviction_preserves_recent_warm_sessions() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.auth_cache_max_entries = 2;
     let app = app_with_config(config, database).await;
 

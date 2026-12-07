@@ -117,16 +117,26 @@ passwords. Without `HMS_TEST_DATABASE_URL`, the `hms-db` test support uses
 to a supplied database, and agents should not depend on a machine-local
 temporary Postgres cluster for normal HMS verification.
 
-To run the full suite with two test threads against those isolated databases,
-use the following command from the repository root.
+For the full local suite, run this from the repository root after starting
+Compose. The runner connects to loopback PostgreSQL as `postgres` using
+`HMS_TEST_DATABASE_PASSWORD`, `PGPASSWORD`, or the local Compose default.
 
 ```bash
-RUST_TEST_THREADS=2 python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test --workspace --no-fail-fast
+python3 scripts/test-rust.py --target-dir "$HMS_CARGO_TARGET" -- --workspace --no-fail-fast
 ```
 
-Keep a serial run for a pinned database or a test that requires exclusive
-access. Cargo's test profile optimizes Argon2, so fixtures and HTTP logins run
-with the same password parameters used in production.
+The runner applies the current migrations and the synthetic Hospital baseline
+once, closes connections to the template, and gives each ordinary Hospital
+fixture a separate PostgreSQL database cloned from it. Fresh-install, historical
+migration and custom-provisioning fixtures still build their required state.
+The runner removes its databases on completion, failure or a handled interrupt.
+Both Cargo invocations use the storage guard. Tests default to two threads and
+honor `RUST_TEST_THREADS`.
+
+For one or two cases, the focused commands above can start directly with the
+storage guard and avoid preparing a template. Explicit pinned-database runs
+use that direct path and should run serially. Cargo's test profile optimizes
+Argon2 so fixtures and HTTP logins use production password parameters.
 
 ## Failure Locality
 

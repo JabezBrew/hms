@@ -1,4 +1,4 @@
-use hms_db::provision::{provision_baseline, BaselineProvisioning};
+use hms_db::test_support::TestDatabase;
 use hms_domain::capabilities::deployment_capabilities;
 use hms_domain::deployment::DeploymentProfile;
 use hms_domain::ward::BedStatus;
@@ -7,19 +7,9 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn dashboard_projection_read_is_one_query_and_does_not_refresh_fresh_projection() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -77,19 +67,9 @@ async fn dashboard_projection_read_is_one_query_and_does_not_refresh_fresh_proje
 
 #[tokio::test]
 async fn stale_dashboard_projection_queues_one_refresh_without_snapshot_write() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -166,19 +146,9 @@ async fn stale_dashboard_projection_queues_one_refresh_without_snapshot_write() 
 
 #[tokio::test]
 async fn admin_capacity_summary_uses_facility_scoped_aggregates() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -345,19 +315,9 @@ async fn admin_capacity_summary_uses_facility_scoped_aggregates() {
 
 #[tokio::test]
 async fn notification_counts_are_user_and_facility_scoped() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await

@@ -4,15 +4,10 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn cleanup_batches_are_bounded_skip_locked_and_preserve_active_and_audit_records() {
-    let database = hms_db::test_support::TestDatabase::create().unwrap();
-    let pool = hms_db::connect(database.database_url()).await.unwrap();
-    hms_db::migrate::run(&pool).await.unwrap();
-    hms_db::provision::provision_baseline(
-        &pool,
-        &hms_db::provision::BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .unwrap();
+    let (_database, pool) =
+        hms_db::test_support::TestDatabase::provisioned(DeploymentProfile::Hospital)
+            .await
+            .unwrap();
     let facility = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
         .unwrap()

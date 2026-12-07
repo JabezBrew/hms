@@ -25,11 +25,10 @@ async fn fixture() -> (
     BaselineProvisioning,
     Uuid,
 ) {
-    let db = hms_db::test_support::TestDatabase::create().unwrap();
-    let pool = hms_db::connect(db.database_url()).await.unwrap();
-    hms_db::migrate::run(&pool).await.unwrap();
+    let (db, pool) = hms_db::test_support::TestDatabase::provisioned(DeploymentProfile::Hospital)
+        .await
+        .unwrap();
     let baseline = BaselineProvisioning::hms_local(DeploymentProfile::Hospital);
-    provision_baseline(&pool, &baseline).await.unwrap();
     let actor =
         sqlx::query_scalar("SELECT id FROM users WHERE facility_id=$1 AND email='owner@hms.local'")
             .bind(baseline.facility_id)

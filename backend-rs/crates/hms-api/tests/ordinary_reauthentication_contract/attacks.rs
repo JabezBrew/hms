@@ -42,8 +42,7 @@ async fn strict_credentials_reject_unknown_identity_fields_without_echo_or_effec
 
 #[tokio::test]
 async fn password_login_and_confirmation_share_the_same_durable_failure_budget() {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let app = app_with_config_and_request_context_probe(config.clone(), database.clone()).await;
     let second = app_with_config_and_request_context_probe(config, database).await;
     let (app, token, _, _) = ordinary_in(app).await;
@@ -130,8 +129,7 @@ async fn existing_enrollment_and_privileged_policy_never_use_password_only_confi
 #[tokio::test]
 async fn proof_revision_invalidates_the_other_instance_cache_but_old_jwt_stays_stale_and_refresh_preserves_time(
 ) {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let first = app_with_config_and_request_context_probe(config.clone(), database.clone()).await;
     let second = app_with_config_and_request_context_probe(config, database).await;
     let (first, token, cookie, csrf) = ordinary_in(first).await;

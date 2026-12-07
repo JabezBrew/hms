@@ -201,8 +201,7 @@ async fn empty_queries_stay_personal_and_two_byte_unicode_stays_a_global_query()
 }
 
 async fn two_instances() -> (TestApp, TestApp) {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let first = app_with_config(config.clone(), database.clone()).await;
     let second = app_with_config(config, database).await;
     (first, second)

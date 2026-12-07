@@ -86,8 +86,7 @@ async fn ordinary_fixture_completes_required_change_and_reuses_actual_password_i
 
 #[tokio::test]
 async fn independent_api_states_share_only_the_real_isolated_database_authenticator() {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = crate::support::hospital_app_database();
     let first = app_with_config(config.clone(), Arc::clone(&database)).await;
     let second = app_with_config(config, database).await;
     let (a, _, _) = login(first.clone(), "owner@hms.local").await;

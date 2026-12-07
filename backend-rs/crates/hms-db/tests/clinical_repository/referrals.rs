@@ -1,24 +1,14 @@
 use chrono::Utc;
-use hms_db::provision::BaselineProvisioning;
 use hms_db::referrals::{NewClinicWaitlistEntry, NewReferral};
+use hms_db::test_support::TestDatabase;
 use hms_domain::deployment::DeploymentProfile;
 use hms_domain::referrals::{ClinicWaitlistStatus, ReferralPriority, ReferralStatus};
 
 #[tokio::test]
 async fn referrals_sla_and_waitlist_are_facility_scoped() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    hms_db::provision::provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await

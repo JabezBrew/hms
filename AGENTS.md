@@ -164,6 +164,13 @@ inside the Docker Postgres instance with `createdb`/`dropdb`. Do not rely on a
 machine-local temporary Postgres cluster or Homebrew `initdb` path for HMS Rust
 verification.
 
+For the full local suite, run `python3 scripts/test-rust.py --target-dir
+<existing-absolute-shared-target> -- --workspace --no-fail-fast` from the
+repository root. It runs both template preparation and tests through the Cargo
+guard. Ordinary Hospital fixtures clone the run's freshly migrated and seeded
+template. Migration, upgrade and custom-provisioning tests retain their
+explicit starting states. See `backend-rs/TESTING.md` for focused runs.
+
 Focused backend suites:
 
 ```bash

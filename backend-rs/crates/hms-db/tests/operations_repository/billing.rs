@@ -3,7 +3,7 @@ use hms_db::billing::{
     NewClaim, NewInvoice, NewNhisArAdjustment, NewNhisServiceMapping, NewPayment,
     NewPaymentReversal, NhisBatchExportCommand, PaymentListFilters, ServiceCatalogFilters,
 };
-use hms_db::provision::{provision_baseline, BaselineProvisioning};
+use hms_db::test_support::TestDatabase;
 use hms_domain::billing::{
     BillingRuleType, BillingSourceType, CashSessionStatus, ClaimStatus, InvoiceStatus,
     NhisArAdjustmentKind, PaymentMethod, ReversalKind,
@@ -17,19 +17,9 @@ mod nhis_safety;
 
 #[tokio::test]
 async fn service_catalog_list_is_bounded_and_includes_active_price() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -88,19 +78,9 @@ async fn service_catalog_list_is_bounded_and_includes_active_price() {
 
 #[tokio::test]
 async fn billing_rule_detail_is_facility_scoped() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -131,19 +111,9 @@ async fn billing_rule_detail_is_facility_scoped() {
 
 #[tokio::test]
 async fn invoice_repository_filters_patient_invoices_inside_facility() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -388,19 +358,9 @@ async fn invoice_repository_filters_patient_invoices_inside_facility() {
 
 #[tokio::test]
 async fn billing_dashboard_summary_uses_facility_scoped_aggregates() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -505,19 +465,9 @@ async fn billing_dashboard_summary_uses_facility_scoped_aggregates() {
 
 #[tokio::test]
 async fn billing_rules_can_be_filtered_and_bounded() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -543,19 +493,9 @@ async fn billing_rules_can_be_filtered_and_bounded() {
 
 #[tokio::test]
 async fn cash_session_repository_filters_open_sessions_and_loads_details() {
-    let database =
-        hms_db::test_support::TestDatabase::create().expect("test database is available");
-    let pool = hms_db::connect(database.database_url())
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
         .await
-        .expect("database connects");
-
-    hms_db::migrate::run(&pool).await.expect("migrations apply");
-    provision_baseline(
-        &pool,
-        &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-    )
-    .await
-    .expect("baseline provisions");
+        .expect("hospital fixture is available");
 
     let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
         .await
@@ -1053,19 +993,9 @@ struct BillingFixture {
 
 impl BillingFixture {
     async fn create() -> Self {
-        let database =
-            hms_db::test_support::TestDatabase::create().expect("test database is available");
-        let pool = hms_db::connect(database.database_url())
+        let (database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
             .await
-            .expect("database connects");
-
-        hms_db::migrate::run(&pool).await.expect("migrations apply");
-        provision_baseline(
-            &pool,
-            &BaselineProvisioning::hms_local(DeploymentProfile::Hospital),
-        )
-        .await
-        .expect("baseline provisions");
+            .expect("hospital fixture is available");
 
         let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
             .await

@@ -165,9 +165,7 @@ async fn implemented_ops_endpoints_do_not_echo_forbidden_query_values() {
 
 #[tokio::test]
 async fn ops_endpoints_accept_cloudflare_access_operator_without_hms_user() {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.ops_auth_mode = hms_api::config::OpsAuthMode::CloudflareAccess;
     config.cloudflare_access.team_domain = Some(CF_TEST_ISSUER.to_owned());
     config.cloudflare_access.audience = Some(CF_TEST_AUD.to_owned());
@@ -267,8 +265,7 @@ async fn cloudflare_ops_provider_keeps_precedence_over_unrelated_bearer_and_cann
         hms_api::config::OpsAuthMode::CloudflareAccess,
         hms_api::config::OpsAuthMode::Hybrid,
     ] {
-        let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-        let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+        let (mut config, database) = crate::support::hospital_app_database();
         config.ops_auth_mode = mode;
         config.cloudflare_access.team_domain = Some(CF_TEST_ISSUER.to_owned());
         config.cloudflare_access.audience = Some(CF_TEST_AUD.to_owned());

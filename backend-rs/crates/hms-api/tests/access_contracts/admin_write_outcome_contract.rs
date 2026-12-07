@@ -566,8 +566,7 @@ async fn failed_setup_delivery_is_definite_only_after_confirmed_account_compensa
             .await
             .unwrap();
         });
-        let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-        let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+        let (mut config, database) = crate::support::hospital_app_database();
         config.account_setup_delivery = AccountSetupDeliveryConfig {
             mode: AccountSetupDeliveryMode::Webhook,
             webhook_url: Some(format!("http://{address}/")),

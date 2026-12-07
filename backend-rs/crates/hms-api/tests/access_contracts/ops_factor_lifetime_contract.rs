@@ -30,8 +30,7 @@ async fn fixture() -> (TestApp, Actor, Arc<Gate>, tokio::task::JoinHandle<()>) {
     let server = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (mut config, database) = crate::support::hospital_app_database();
     config.ops_prometheus.enabled = true;
     config.ops_prometheus.url = Some(format!("http://{address}"));
     config.ops_prometheus.timeout = std::time::Duration::from_secs(10);

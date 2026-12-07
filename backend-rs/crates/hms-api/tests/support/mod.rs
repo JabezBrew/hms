@@ -206,20 +206,28 @@ impl TestApp {
     }
 }
 
-pub(crate) async fn app() -> TestApp {
+pub(crate) fn hospital_app_database() -> (Config, Arc<hms_db::test_support::TestDatabase>) {
+    use hms_db::test_support::TestDatabase;
+    let clone = TestDatabase::hospital_clone().expect("hospital template is available");
+    let provisioned = clone.is_some();
     let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    app_with_config(
-        Config::for_tests_with_database_url(database.database_url().to_owned()),
-        database,
-    )
-    .await
+        clone.unwrap_or_else(|| TestDatabase::create().expect("test database is available"));
+    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    if provisioned {
+        config.auto_migrate = false;
+        config.provision_baseline = false;
+    }
+    (config, Arc::new(database))
+}
+
+pub(crate) async fn app() -> TestApp {
+    let (config, database) = hospital_app_database();
+    app_with_config(config, database).await
 }
 
 /// Fresh migrated/provisioned instance with no facility network policy at all.
 pub(crate) async fn app_without_network_policy() -> TestApp {
-    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
-    let config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    let (config, database) = hospital_app_database();
     let state = AppState::new(config).await.unwrap();
     TestApp {
         router: build_app(state.clone()),
@@ -244,13 +252,8 @@ pub(crate) async fn app_with_config(
 }
 
 pub(crate) async fn app_with_request_context_probe() -> TestApp {
-    let database =
-        Arc::new(hms_db::test_support::TestDatabase::create().expect("test database is available"));
-    app_with_config_and_request_context_probe(
-        Config::for_tests_with_database_url(database.database_url().to_owned()),
-        database,
-    )
-    .await
+    let (config, database) = hospital_app_database();
+    app_with_config_and_request_context_probe(config, database).await
 }
 
 pub(crate) async fn app_with_config_and_request_context_probe(
