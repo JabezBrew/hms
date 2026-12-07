@@ -74,9 +74,11 @@ matching suite. Cargo links the shared dependencies once per suite. Some
 targets run separately for process isolation or because existing verification
 commands select them by name.
 
-To run one module, pass its name followed by `::` as the test filter. For
-example, from the repository root with `HMS_CARGO_TARGET` set to the existing
-absolute shared target path, run
+During development, select the integration executable with `--test`, then
+pass the module name followed by `::` to run that module's cases. A name
+filter alone still asks Cargo to build the package's other test executables.
+From the repository root with `HMS_CARGO_TARGET` set to the existing absolute
+shared target path, run
 
 ```bash
 python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test -p hms-api --test clinical_contracts clinical_notes_contract::
@@ -114,6 +116,17 @@ passwords. Without `HMS_TEST_DATABASE_URL`, the `hms-db` test support uses
 `127.0.0.1:5432`. `HMS_TEST_DATABASE_URL` is only for explicitly pinning tests
 to a supplied database, and agents should not depend on a machine-local
 temporary Postgres cluster for normal HMS verification.
+
+To run the full suite with two test threads against those isolated databases,
+use the following command from the repository root.
+
+```bash
+RUST_TEST_THREADS=2 python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test --workspace --no-fail-fast
+```
+
+Keep a serial run for a pinned database or a test that requires exclusive
+access. Cargo's test profile optimizes Argon2, so fixtures and HTTP logins run
+with the same password parameters used in production.
 
 ## Failure Locality
 
