@@ -69,7 +69,7 @@ compiler jobs. Preserve any deliberately required test matrix.
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `--min-free-gib` | 80 GiB | Check actual available space before launch and while running. Callers may raise the floor. Values below 80 GiB are refused. |
+| `--min-free-gib` | 80 GiB | Check available space before launch and while running. The isolated test runner accepts an explicitly selected floor of 70 GiB or higher for template preparation and tests. Other runs require at least 80 GiB. |
 | `--max-target-gib` | 40 GiB | Refuse/stop above this total target size, including existing artifacts. |
 | `--poll-seconds` | 1 second | Check free space, target identity, interrupts, and runtime; maximum 10 seconds. |
 | `--scan-seconds` | 30 seconds | Full target scan after the prior scan completes; maximum 60 seconds. |

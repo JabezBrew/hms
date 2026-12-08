@@ -34,7 +34,8 @@ def main():
         env.pop(variable, None)
     env.update(HMS_TEST_HOSPITAL_TEMPLATE=run_id,
                PGPASSWORD=env.get("HMS_TEST_DATABASE_PASSWORD") or env.get("PGPASSWORD") or "postgres")
-    env.setdefault("RUST_TEST_THREADS", "2")
+    cpu_count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    env.setdefault("RUST_TEST_THREADS", str(min(8, cpu_count)))
     server = ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-w"]
     guard = [sys.executable, str(ROOT / "scripts/cargo-budget.py"), "--target-dir", args.target_dir,
              "--timeout-seconds", str(args.timeout_seconds)]

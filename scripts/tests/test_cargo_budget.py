@@ -56,6 +56,8 @@ class CargoBudgetTests(unittest.TestCase):
         self.bin.mkdir()
         self.record = self.root / 'record.json'
         self.env = os.environ.copy()
+        for key in ('HMS_TEST_HOSPITAL_TEMPLATE', 'HMS_TEST_DATABASE_URL'):
+            self.env.pop(key, None)
         self.env.update(PATH=str(self.bin) + os.pathsep + self.env['PATH'], RECORD=str(self.record))
         # In-process checks and child guardians see the same synthetic volume.
         # Pin its identity at fixture creation so a replaced target never inherits it.
@@ -260,6 +262,16 @@ record_tmp.replace(record_path)
         artifact.write_bytes(b'x' * 16384)
         self.assert_refused(self.run_guard(extra=['--max-target-gib', '0.000001']))
         self.assertEqual(artifact.stat().st_size, 16384)
+
+    def test_explicit_isolated_suite_floor_covers_seed_and_test_only(self):
+        self.env['HMS_TEST_HOSPITAL_TEMPLATE'] = 'a' * 32
+        self.env['HMS_TEST_DATABASE_URL'] = 'pinned'
+        self.assert_refused(self.run_guard(extra=['--min-free-gib', '70']))
+        del self.env['HMS_TEST_DATABASE_URL']
+        self.assert_refused(self.run_guard(extra=['--min-free-gib', '69.9']))
+        self.assert_refused(self.run_guard(cargo=['build'], extra=['--min-free-gib', '70']))
+        for cargo in (['test', '--workspace'], ['run', '-p', 'hms-db', '--example', 'seed_hospital_template']):
+            self.assertEqual(self.run_guard(cargo=cargo, extra=['--min-free-gib', '70']).returncode, 0)
 
     def test_missing_and_worktree_local_targets_are_refused(self):
         self.assert_refused(self.run_guard(target=self.root / 'absent'))

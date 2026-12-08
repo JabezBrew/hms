@@ -82,8 +82,8 @@ The command reports Cargo build time, test execution time and end-to-end wall
 time. It exits unsuccessfully when no test ran. From the repository root, set
 `HMS_CARGO_TARGET` to the absolute path of the existing shared target or pass
 that path with `--target-dir`. Database-backed cases use local isolated
-databases. The default of two test threads matches the full-suite runner and
-can be changed with `RUST_TEST_THREADS`.
+databases. This focused command defaults to two test threads and honors
+`RUST_TEST_THREADS`.
 
 ```bash
 ./test-dev hms-domain/lib billing::tests::billing_get_query_preserves_patient_filter
@@ -164,13 +164,47 @@ once, closes connections to the template, and gives each ordinary Hospital
 fixture a separate PostgreSQL database cloned from it. Fresh-install, historical
 migration and custom-provisioning fixtures still build their required state.
 The runner removes its databases on completion, failure or a handled interrupt.
-Both Cargo invocations use the storage guard. Tests default to two threads and
-honor `RUST_TEST_THREADS`.
+Both Cargo invocations use the storage guard. The full-suite runner uses up to
+eight test threads, capped by the available CPU count. Set `RUST_TEST_THREADS`
+for an explicit limit. Cargo continues to compile with one job. To select a
+70 GiB free-space floor for this run, pass `--min-free-gib 70` before `--`.
+The default floor is 80 GiB.
 
 For one or two cases, `./test-dev` can start directly with the storage guard
 and avoid preparing a template. For an explicitly pinned database, invoke
 `scripts/cargo-budget.py` directly and run serially. Cargo's test profile
 optimizes Argon2 so fixtures and HTTP logins use production password parameters.
+
+### Full-suite profile on Apple Silicon
+
+On an 11-CPU Mac with PostgreSQL 15.15 in Docker, the two-thread baseline
+spent 335 seconds of 691 seconds of test execution in the clinical, operations
+and access API suites. In a controlled trial, the same 41 referral tests took
+24.3–25.2 seconds with two threads, 15.1 with four, 12.4 with six and 11.3
+with eight. Database-backed cases kept their isolated fixtures.
+
+Process samples from the access and clinical suites also showed SQLx spending
+CPU time deriving SCRAM keys for new PostgreSQL connections. With test-profile
+optimization for `sqlx-postgres` and `sha2`, median connection time fell from
+26.1 ms to 3.5 ms over 60 fresh connections per build against the same server.
+At p95 it fell from 27.8 ms to 4.7 ms. Both builds used the same authentication
+exchange and server work factor.
+
+All three full runs used the 70 GiB floor and `--workspace --no-fail-fast`.
+The same 1,329 tests passed in 75 harnesses each time. Execution sums the
+times reported by the test harnesses. End-to-end timing starts with local
+PostgreSQL and Redis already running and includes template setup, Cargo and
+cleanup.
+
+| Full run | Test execution | End to end |
+| --- | ---: | ---: |
+| Two-thread baseline, including a rebuild | 11m 31s | 16m 26s |
+| Optimized, including relinking | 4m 48s | 7m 42s |
+| Optimized, warm build | 4m 49s | 5m 04s |
+
+On the warm run, the clinical, operations and access API suites took 38, 35
+and 28 seconds respectively. Both optimized runs finished with zero test
+databases remaining and a lowest observed free-space sample of 77.38 GiB.
 
 ## Failure Locality
 

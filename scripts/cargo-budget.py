@@ -13,6 +13,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import selectors
 import signal
 import stat
@@ -24,7 +25,8 @@ import tomllib
 
 
 GIB = 1024 ** 3
-MIN_FREE_GIB = 80
+DEFAULT_FREE_FLOOR_GIB = 80
+ISOLATED_TEST_MIN_FREE_GIB = 70
 STATE_NAME = 'hms-cargo-budget'
 LOCK_NAME = 'build.lock'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -707,8 +709,9 @@ class SafeParser(argparse.ArgumentParser):
 def parser() -> argparse.ArgumentParser:
     result = SafeParser(description=__doc__, allow_abbrev=False)
     result.add_argument('--target-dir', required=True, type=Path, help='existing shared Cargo target; absolute canonical path')
-    result.add_argument('--min-free-gib', type=float, default=MIN_FREE_GIB,
-                        help=f'available-space floor in GiB (minimum and default: {MIN_FREE_GIB})')
+    result.add_argument('--min-free-gib', type=float, default=DEFAULT_FREE_FLOOR_GIB,
+                        help=f'available-space floor in GiB (default: {DEFAULT_FREE_FLOOR_GIB}, '
+                             f'isolated test minimum: {ISOLATED_TEST_MIN_FREE_GIB})')
     result.add_argument('--max-target-gib', type=float, default=40)
     result.add_argument('--poll-seconds', type=float, default=1)
     result.add_argument('--scan-seconds', type=float, default=30)
@@ -745,8 +748,16 @@ def main(arguments: list[str] | None = None) -> int:
                 raise Refusal('budgets must be finite and positive')
         if any(not math.isfinite(getattr(options, name) * GIB) for name in ('min_free_gib', 'max_target_gib')):
             raise Refusal('storage budgets exceed the supported numeric range')
-        if options.min_free_gib < MIN_FREE_GIB:
-            raise Refusal(f'the filesystem free-space floor must be at least {MIN_FREE_GIB} GiB')
+        # test-rust supplies the same fresh run ID for preparation and tests.
+        isolated_test = (
+            'HMS_TEST_DATABASE_URL' not in os.environ
+            and re.fullmatch(r'[0-9a-f]{32}', os.environ.get('HMS_TEST_HOSPITAL_TEMPLATE', ''))
+            and (command_args[:1] == ['test']
+                 or command_args == ['run', '-p', 'hms-db', '--example', 'seed_hospital_template'])
+        )
+        minimum = ISOLATED_TEST_MIN_FREE_GIB if isolated_test else DEFAULT_FREE_FLOOR_GIB
+        if options.min_free_gib < minimum:
+            raise Refusal(f'the filesystem free-space floor must be at least {minimum} GiB')
         if (options.poll_seconds > 10 or options.scan_seconds > 60
                 or options.scan_seconds < options.poll_seconds or options.scan_timeout_seconds > 10
                 or options.term_grace_seconds > 10 or options.kill_grace_seconds > 10

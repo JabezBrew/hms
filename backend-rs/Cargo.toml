@@ -49,3 +49,10 @@ uuid = { version = "1.11", features = ["serde", "v4"] }
 # Provisioning and HTTP login tests exercise the real password work factor.
 [profile.test.package.argon2]
 opt-level = 3
+
+# SQLx derives a SCRAM key on every new PostgreSQL connection.
+[profile.test.package.sqlx-postgres]
+opt-level = 3
+
+[profile.test.package.sha2]
+opt-level = 3
