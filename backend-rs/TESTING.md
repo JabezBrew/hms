@@ -102,16 +102,22 @@ The final column is a separate, single unchanged-source control.
 
 | Production edit and affected module | One test (10 s target) | Module (30 s target) | One test, unchanged |
 | --- | ---: | ---: | ---: |
-| Billing list limit in `hms-domain` (3 tests) | 14.5 (14.0–17.2) | 15.8 (15.7–16.4) | 3.6 |
+| Billing list limit in `hms-domain` (3 tests) | 13.1 (13.1–13.4) | 13.3 (13.2–13.5) | 3.5 |
 | Template search SQL in `hms-db` (11 tests) | 30.6 (29.6–30.8) | 39.8 (36.0–42.7) | 5.6 |
-| Clinical note HTTP service in `hms-api` | Pending | Pending | Pending |
+| Clinical note recording service in `hms-api` (6 tests) | 62.4 (58.0–75.3) | 69.5 (63.0–72.6) | 5.5 |
 
+The domain edit capped the billing list page size during query conversion.
+The single test built in 9.36–9.48 s, with test execution below 0.01 s.
 The SQL edit switched the note-template title predicate from `lower/LIKE` to
 `ILIKE`. The selected test checked escaped wildcards, filtering and pagination
 against PostgreSQL 15 in Docker with a RAM-backed data directory. Its three
-post-edit Cargo builds took 23.6–24.8 s and test execution took 1.9–2.0 s.
-The guard stopped the API warm-up during linking when free space crossed the
-80 GiB floor. This produced no API test timing.
+post-edit Cargo builds took 23.6–24.8 s and test execution took 1.90–1.94 s.
+
+The API edit moved response mapping into the successful note-recording result.
+The selected HTTP contract exercised recording, amendment, history and the
+receipt. Its post-edit builds took 51.6–68 s and the test itself took
+1.75–2.20 s. The guard enforced the same floor throughout. Both database-backed
+modules used isolated databases and the command's default of two test threads.
 
 ## Running Suites
 
