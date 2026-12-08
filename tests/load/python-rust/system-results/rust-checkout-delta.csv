@@ -1,0 +1,26 @@
+operation,presence
+GET /api/v2/inventory/categories/{id}/administration,checkout only
+GET /api/v2/inventory/categories/{id}/history,checkout only
+GET /api/v2/inventory/category-administration,checkout only
+GET /api/v2/inventory/category-commands/{client_request_id},checkout only
+GET /api/v2/inventory/supplier-administration,checkout only
+GET /api/v2/inventory/supplier-commands/{client_request_id},checkout only
+GET /api/v2/inventory/suppliers/{id}/administration,checkout only
+GET /api/v2/inventory/suppliers/{id}/history,checkout only
+GET /api/v2/laboratory/catalog-commands/{client_request_id},checkout only
+GET /api/v2/laboratory/panel-administration,checkout only
+GET /api/v2/laboratory/panels/{id}/administration,checkout only
+GET /api/v2/laboratory/panels/{id}/history,checkout only
+GET /api/v2/laboratory/test-administration,checkout only
+GET /api/v2/laboratory/test-catalog/{id}/administration,checkout only
+GET /api/v2/laboratory/test-catalog/{id}/history,checkout only
+POST /api/v2/inventory/categories/{id}/corrections,checkout only
+POST /api/v2/inventory/categories/{id}/reactivate,checkout only
+POST /api/v2/inventory/categories/{id}/retire,checkout only
+POST /api/v2/inventory/category-administration,checkout only
+POST /api/v2/inventory/supplier-administration,checkout only
+POST /api/v2/inventory/suppliers/{id}/corrections,checkout only
+POST /api/v2/inventory/suppliers/{id}/reactivate,checkout only
+POST /api/v2/inventory/suppliers/{id}/retire,checkout only
+POST /api/v2/laboratory/panels/{id}/availability,checkout only
+POST /api/v2/laboratory/test-catalog/{id}/availability,checkout only

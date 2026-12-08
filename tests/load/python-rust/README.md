@@ -1,5 +1,8 @@
 # Django and Rust laboratory order trial
 
+The [hospital-wide performance comparison](system-results/README.md) extends this trial
+to clinical and administrative reads, verified writes, concurrent traffic and background services.
+
 This trial runs an authenticated lab-order list and a clinical cancellation against
 the two existing HMS implementations. Both APIs run on the same Apple Silicon Docker
 host with two vCPUs and 1 GiB of memory each. Each backend has its own disposable

@@ -1,0 +1,111 @@
+domain,workflow,result_set,rust_page_rows,django_page_rows,rust_requests,rust_p50_ms,rust_p95_ms,rust_p99_ms,rust_mean_bytes,django_requests,django_p50_ms,django_p95_ms,django_p99_ms,django_mean_bytes
+Admissions,admissions/cases,same nonzero page size,13,13,300,0.992,1.13,1.304,6269,300,59.661,64.878,112.113,8640
+Admissions,admissions/cases/{sample},object or aggregate,,,300,0.997,1.344,1.797,480,300,20.96,23.296,24.935,896
+Audit,admin/audit-events,one result set empty,5,0,300,0.861,1.054,1.184,1714,300,9.283,10.155,10.787,52
+Billing,billing/cash-drawers,one result set empty,1,0,300,0.803,0.922,1.115,177,300,7.984,8.992,9.563,52
+Billing,billing/cash-sessions,both result sets empty,0,0,300,0.844,1.034,1.169,77,300,8.873,10.776,11.779,52
+Billing,billing/dashboard-summary,object or aggregate,,,300,0.902,0.989,1.226,309,300,8.199,9.647,10.48,726
+Billing,billing/invoices,same nonzero page size,20,20,300,0.955,1.178,1.454,7312,300,15.666,17.156,19.775,11070
+Billing,billing/invoices/{sample},object or aggregate,,,300,1.027,1.189,1.312,376,300,17.93,20.289,22.463,2990
+Billing,billing/payment-intents,both result sets empty,0,0,300,0.815,0.99,1.164,77,300,9.683,11.272,11.901,52
+Billing,billing/payments,same nonzero page size,20,20,300,0.944,1.049,1.17,7225,300,15.862,18.58,19.881,10127
+Billing,billing/receipts,one result set empty,20,0,300,0.912,1.135,1.249,5345,300,10.983,13.494,14.499,52
+Billing,billing/rules,one result set empty,2,0,300,0.824,0.978,1.088,383,300,8.612,9.8,10.726,52
+Billing,billing/service-catalog,different nonzero page sizes,3,16,300,0.835,0.973,1.034,977,300,10.272,11.475,11.81,3866
+Billing,billing/settlements,both result sets empty,0,0,300,0.826,1.031,1.611,77,300,8.188,9.02,9.693,52
+Chronicle,patients/{patient}/chronicle,object or aggregate,,,300,1.269,1.521,1.691,29044,300,16.961,18.744,19.495,3033
+Chronicle,patients/{patient}/chronicle/timeline,same nonzero page size,20,20,300,1.687,2.334,3.315,7407,300,36.478,40.57,70.775,36018
+Clinical,clinical/note-templates,different nonzero page sizes,3,1,300,1.373,1.526,1.659,984,300,10.976,11.857,12.49,1032
+Clinical,clinical/note-templates/{sample},object or aggregate,,,300,1.382,1.524,1.761,401,300,10.444,11.794,13.09,1040
+Clinical,patients/{patient}/clinical/allergies,different envelopes,1,,300,0.96,1.138,1.498,293,300,8.762,9.902,10.598,26
+Clinical,patients/{patient}/clinical/chart-entries,one result set empty,20,0,300,1.059,1.355,2.268,4657,300,13.813,15.32,15.743,2
+Clinical,patients/{patient}/clinical/notes,different nonzero page sizes,11,12,300,1.026,1.194,1.238,3259,300,22.309,23.974,24.73,5944
+Clinical,patients/{patient}/clinical/prescriptions,different nonzero page sizes,11,8,300,1.019,1.153,1.279,4476,300,19.476,21.111,21.624,3540
+Consent,consents,no valid paired timing,0,,0,,,,,0,,,,
+Dashboard,dashboards/admin-v2/capacity,object or aggregate,,,300,0.924,1.169,1.44,1666,300,6.95,8.069,8.261,1778
+Discharge,discharges,same nonzero page size,7,7,300,1.077,1.652,2.466,13034,300,15.777,18.244,20.168,4762
+Discharge,discharges/{sample},object or aggregate,,,300,1.097,1.265,1.402,1873,300,13.899,15.913,17.629,1197
+Encounters,encounters,same nonzero page size,20,20,300,0.964,1.102,1.3,6810,300,39.794,43.224,83.352,17179
+Encounters,encounters/{sample},object or aggregate,,,300,0.991,1.152,1.419,352,300,16.647,18.281,18.381,712
+Insurance,billing/insurance-plans,different nonzero page sizes,2,1,300,0.858,1.061,1.163,644,300,8.861,10.247,10.874,573
+Insurance,billing/insurance-providers,different nonzero page sizes,2,1,300,0.807,0.885,0.95,441,300,8.637,9.75,9.981,493
+Insurance,billing/patient-insurances,one result set empty,0,18,300,0.82,1.135,1.273,77,300,20.321,22.088,22.615,8169
+Insurance,nhis/batches,one result set empty,0,13,300,0.805,0.899,1.013,77,300,9.018,9.999,10.809,3413
+Insurance,nhis/claims,same nonzero page size,20,20,300,1.003,1.157,1.337,10034,300,13.26,15.244,16.528,8628
+Insurance,nhis/claims/{sample},object or aggregate,,,300,0.983,1.102,1.267,511,300,11.155,12.679,13.324,882
+Insurance,nhis/exports,both result sets empty,0,0,300,0.828,0.977,1.224,77,300,9.204,9.942,10.572,52
+Insurance,nhis/remittance-imports,both result sets empty,0,0,300,0.803,0.923,0.965,77,300,7.996,8.762,9.376,52
+Insurance,nhis/service-mappings,both result sets empty,0,0,300,0.805,0.952,1.012,77,300,9.377,10.598,11.456,52
+Inventory,inventory/categories,same nonzero page size,1,1,300,0.86,1.013,1.102,154,300,9.741,10.694,11.836,151
+Inventory,inventory/dashboard-summary,object or aggregate,,,300,0.836,0.947,1.13,209,300,12.971,13.886,14.882,270
+Inventory,inventory/goods-received-notes,both result sets empty,0,0,300,0.826,0.975,1.033,77,300,10.006,11.247,12.093,52
+Inventory,inventory/items,different nonzero page sizes,2,4,300,0.857,1.008,1.116,847,300,12.494,14.217,14.933,887
+Inventory,inventory/items/{sample},object or aggregate,,,300,0.852,0.975,1.172,405,300,10.966,12.969,13.434,891
+Inventory,inventory/purchase-orders,both result sets empty,0,0,300,0.822,0.899,0.964,77,300,10.111,11.302,11.601,52
+Inventory,inventory/requisitions,both result sets empty,0,0,300,0.808,0.954,1.333,77,300,9.497,10.117,11.017,52
+Inventory,inventory/standing-orders,both result sets empty,0,0,300,0.813,0.954,1.18,77,300,8.772,9.979,10.759,52
+Inventory,inventory/stock-movements,both result sets empty,0,0,300,0.814,0.952,1.357,77,300,9.625,10.675,11.583,52
+Inventory,inventory/storage-locations,different nonzero page sizes,2,11,300,0.826,1.007,1.342,436,300,10.803,12.336,13.186,4154
+Inventory,inventory/storage-locations/{sample},object or aggregate,,,300,0.811,0.914,1.001,194,300,9.648,10.551,11.608,675
+Inventory,inventory/suppliers,one result set empty,2,0,300,0.828,1.009,1.109,555,300,9.015,9.707,11.066,52
+Inventory,inventory/transfers,both result sets empty,0,0,300,0.803,0.902,0.99,77,300,10.377,11.308,11.885,2
+Laboratory,laboratory/orders,same nonzero page size,20,20,300,1.82,2.323,4.416,20244,300,26.455,27.891,30.544,13026
+Laboratory,laboratory/orders/{sample},object or aggregate,,,300,1.195,1.319,1.456,1145,300,18.172,24.887,51.573,3368
+Laboratory,laboratory/panels,one result set empty,1,0,300,0.824,0.994,1.222,297,300,8.508,10.17,10.367,52
+Laboratory,laboratory/results,same nonzero page size,20,20,300,0.973,1.194,2.217,9134,300,25.447,27.589,67.396,12397
+Laboratory,laboratory/results/{sample},object or aggregate,,,300,1.142,1.556,1.773,472,300,18.127,20.752,22.69,804
+Laboratory,laboratory/specimens,same nonzero page size,20,20,300,0.903,1.029,2.079,5286,300,17.507,18.893,19.153,6424
+Laboratory,laboratory/specimens/{sample},object or aggregate,,,300,1.097,1.249,1.349,276,300,13.102,14.793,15.776,706
+Laboratory,laboratory/test-catalog,same nonzero page size,19,19,300,0.919,1.137,1.687,5214,300,10.97,12.358,12.914,5855
+Laboratory,laboratory/test-catalog/{sample},object or aggregate,,,300,0.789,0.908,0.948,296,300,9.626,10.931,11.813,705
+Notifications,notifications,both result sets empty,0,0,300,0.848,0.972,1.121,77,300,7.495,8.424,9.085,52
+Notifications,notifications/counts,object or aggregate,,,300,0.816,0.891,0.96,61,300,7.153,7.866,8.029,42
+Nursing,nursing/alerts,different nonzero page sizes,9,20,300,1.484,1.698,1.972,3487,300,12.884,14.142,14.267,7227
+Nursing,nursing/fluid-balance/summary?patient_id={patient},object or aggregate,,,300,1.592,2.018,2.605,95,300,10.798,14.685,16.821,187
+Nursing,nursing/fluid-balance/trends?patient_id={patient},same nonzero page size,1,1,300,1.56,1.801,2.147,173,300,11.589,13.03,13.393,63
+Nursing,nursing/fluid-balance?patient_id={patient},different nonzero page sizes,3,2,300,1.552,1.956,2.381,991,300,16.652,18.702,19.624,872
+Nursing,nursing/handoffs,different nonzero page sizes,13,19,300,0.909,1.04,1.338,4689,300,33.803,35.935,36.955,7293
+Nursing,nursing/medication-administrations,one result set empty,0,20,300,1.574,1.98,5.75,77,300,24.801,27.157,28.912,10134
+Nursing,nursing/tasks,same nonzero page size,20,20,300,1.62,1.908,3.251,13951,300,24.9,26.889,29.745,8405
+Nursing,nursing/treatment-sheets,different nonzero page sizes,13,19,300,1.562,1.851,2.194,3996,300,19.023,20.848,65.57,10991
+Nursing,nursing/vitals,same nonzero page size,20,20,300,1.486,1.627,2.231,7545,300,21.562,23.222,24.005,7822
+Nursing,nursing/ward-stock-requests,different nonzero page sizes,13,19,300,0.881,0.986,1.038,4197,300,18.007,19.503,20.667,7394
+Organization,admin/org-units,different nonzero page sizes,15,19,300,0.885,0.998,1.068,4807,300,11.694,13.28,14.331,9774
+Organization,admin/org-units/{sample},object or aggregate,,,300,0.85,0.98,1.032,291,300,10.882,11.868,12.379,1086
+Organization,clinics,different nonzero page sizes,7,6,300,0.815,0.901,1.024,1172,300,9.483,11.477,11.627,2814
+Organization,clinics/{sample},object or aggregate,,,300,0.81,0.891,0.942,165,300,9.135,10.409,11.467,806
+Patients,patients,same nonzero page size,20,20,300,0.737,0.859,0.969,7503,300,11.038,12.555,13.503,10316
+Patients,patients/validation-rules,one result set empty,4,0,300,0.838,0.953,1.141,1235,300,7.067,7.971,8.684,52
+Patients,patients/{patient},object or aggregate,,,300,0.827,0.949,1.036,425,300,12.389,13.738,14.171,1097
+Patients,patients/{sample},object or aggregate,,,300,0.824,1.043,1.226,447,300,11.501,13.286,13.643,981
+Pharmacy,pharmacy/controlled-substances/discrepancies,both result sets empty,0,0,300,0.815,0.893,1.192,77,300,9.316,10.186,11.822,52
+Pharmacy,pharmacy/controlled-substances/register,both result sets empty,0,0,300,0.834,1.203,1.346,77,300,8.522,9.495,10.291,52
+Pharmacy,pharmacy/dispensing-queue,same nonzero page size,4,4,300,1.683,1.963,2.599,4100,300,15.605,17.225,18.096,2153
+Referrals,referrals,both result sets empty,0,0,300,0.827,1.043,1.141,77,300,10.392,11.251,12.116,52
+Referrals,referrals/clinic-waitlist,both result sets empty,0,0,300,0.825,0.987,1.52,77,300,10.224,11.102,11.888,52
+Referrals,referrals/sla-dashboard,object or aggregate,,,300,0.795,0.867,0.895,82,300,7.889,8.599,9.403,97
+Scheduling,appointment-types,same nonzero page size,1,1,300,0.841,0.934,1.244,246,300,8.232,8.914,9.079,388
+Scheduling,appointments,same nonzero page size,20,20,300,0.98,1.174,1.298,12570,300,18.513,19.997,20.751,10931
+Scheduling,appointments/{sample},object or aggregate,,,300,0.971,1.155,1.288,640,300,15.967,17.376,17.923,2948
+Scheduling,scheduling/appointment-series?patient_id={patient},both result sets empty,0,0,300,0.992,1.205,1.39,77,300,6.738,7.357,8.124,52
+Scheduling,scheduling/exceptions,both result sets empty,0,0,300,0.816,0.902,0.943,77,300,9.444,10.477,11.67,52
+Scheduling,scheduling/templates,both result sets empty,0,0,300,0.809,0.879,0.907,77,300,9.812,10.633,11.571,52
+Search,search/omni?q=Synthetic,object or aggregate,,,300,0.813,1.014,1.141,13940,300,50.78,54.231,55.681,7579
+Session,auth/me,object or aggregate,,,300,0.55,0.616,0.667,1881,300,6.977,7.913,8.726,730
+Session,auth/mfa/status,object or aggregate,,,300,0.709,0.919,0.979,177,300,5.988,6.583,8.985,105
+Session,auth/sessions,different envelopes,,1,300,0.826,0.964,1.059,222,300,8.042,8.794,9.496,354
+Staff,admin/practitioners,same nonzero page size,20,20,300,0.976,1.17,1.311,8507,300,9.493,10.235,10.617,6341
+Staff,admin/practitioners/{sample},object or aggregate,,,300,0.842,1.045,1.376,435,300,8.482,9.751,10.384,964
+Staff,admin/staff,different nonzero page sizes,20,1,300,0.984,1.164,1.427,12998,300,8.79,10.219,12.005,338
+Staff,admin/staff/{sample},object or aggregate,,,300,0.836,0.967,1.112,663,300,9.072,10.255,11.048,617
+System,health/alive,object or aggregate,,,300,0.391,0.547,0.65,139,300,3.052,3.594,3.987,96
+System,health/ready,object or aggregate,,,300,0.729,0.894,1.122,201,300,3.252,3.687,4.049,231
+System,system/deployment-capabilities,object or aggregate,,,300,0.852,0.967,1.002,3299,300,6.893,7.766,8.165,5311
+Triage,triage,both result sets empty,0,0,300,0.843,1.103,1.57,77,300,9.347,10.205,11.121,52
+Visits,visits,same nonzero page size,20,20,300,1.138,1.372,1.456,7850,300,32.64,34.894,36.597,12322
+Ward,wards,different nonzero page sizes,10,9,300,1.022,1.267,1.324,2746,300,12.5,16.237,39.393,1948
+Ward,wards/analytics,object or aggregate,,,300,2.316,2.735,3.606,52065,300,7.68,8.246,8.908,10825
+Ward,wards/board,different nonzero page sizes,8,5,300,0.775,1.062,1.944,8215,300,16.002,19.337,20.455,2549
+Ward,wards/staff-assignments,one result set empty,0,20,300,0.835,1.125,1.976,77,300,20.237,21.748,22.597,11849
+Ward,wards/staff-roles,same nonzero page size,8,8,300,0.719,0.849,1.093,1458,300,7.426,8.302,8.718,1545
+Ward,wards/{sample},object or aggregate,,,300,0.827,0.973,1.251,278,300,10.712,11.546,13.339,722

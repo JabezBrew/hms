@@ -1,0 +1,13 @@
+workload,backend,offered_rps,attempts,correct_responses,goodput_rps,http_p50_ms,http_p95_ms,http_p99_ms,scheduled_p99_ms,api_cpu_ms_per_attempt,sql_calls_per_attempt,sql_execution_ms_per_attempt
+domain-balanced reads,rust,60,1440,1440,60.07,4.013,6.479,9.624,12.935,1.018,3.61,0.26
+domain-balanced reads,rust,150,3600,3600,150.03,2.256,4.903,7.15,8.483,0.694,3.64,0.183
+domain-balanced reads,django,60,1440,1440,59.98,10.744,49.316,58.516,60.669,10.701,15.76,0.541
+domain-balanced reads,django,150,3600,3600,149.03,37.436,103.713,126.511,129.28,11.108,15.94,0.585
+role-weighted reads,rust,60,1440,1440,60.08,3.128,6.302,8.525,12.049,0.864,6.1,0.233
+role-weighted reads,rust,150,3600,3600,150.06,2.125,4.208,7.509,8.761,0.671,6.05,0.181
+role-weighted reads,django,60,1440,1440,59.99,16.84,44.028,72.878,76.486,13.573,22.37,0.443
+role-weighted reads,django,150,3600,3600,132.45,85.732,151.527,195.8,1077.287,13.925,21.51,0.454
+90% reads / 10% writes,rust,60,1440,1440,60.07,3.962,6.479,7.578,11.121,1.079,4.55,0.293
+90% reads / 10% writes,rust,150,3600,3600,150.02,2.206,4.597,6.317,7.804,0.732,4.56,0.196
+90% reads / 10% writes,django,60,1440,1440,60.01,14.192,79.629,176.894,179.451,13.547,21.68,0.476
+90% reads / 10% writes,django,150,3600,3600,148.37,60.418,120.703,149.344,187.485,13.161,21.99,0.449

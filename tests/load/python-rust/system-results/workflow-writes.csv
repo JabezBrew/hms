@@ -1,0 +1,13 @@
+workflow,verified_both,rust_requests,rust_p50_ms,rust_p95_ms,rust_p99_ms,django_requests,django_p50_ms,django_p95_ms,django_p99_ms
+register patient,True,120,1.626,2.625,2.849,120,94.66,99.803,101.078
+open outpatient encounter,True,120,2.212,3.101,3.537,120,16.677,19.551,20.695
+create clinic,True,120,0.908,1.739,2.241,120,11.942,14.008,15.645
+create ward,True,120,1.033,1.971,3.562,120,13.234,15.577,17.011
+add bed,True,120,1.205,1.797,3.175,120,19.38,22.56,29.504
+create lab order,True,120,1.941,3.263,6.099,120,21.58,24.824,27.521
+cancel lab order,True,120,1.674,2.394,3.151,120,21.504,25.049,27.07
+create referral,True,120,1.416,2.212,3.75,120,15.172,17.002,17.423
+record vital signs,True,120,2.391,3.153,4.039,120,22.327,25.344,27.364
+add nursing task,True,120,2.496,3.169,5.386,120,14.163,15.409,23.278
+issue one-line invoice,True,120,1.661,2.583,2.785,120,26.523,29.473,31.538
+book appointment,True,120,1.4,2.165,3.107,120,29.701,31.333,36.352
