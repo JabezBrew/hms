@@ -74,16 +74,44 @@ matching suite. Cargo links the shared dependencies once per suite. Some
 targets run separately for process isolation or because existing verification
 commands select them by name.
 
-During development, select the integration executable with `--test`, then
-pass the module name followed by `::` to run that module's cases. A name
-filter alone still asks Cargo to build the package's other test executables.
-From the repository root with `HMS_CARGO_TARGET` set to the existing absolute
-shared target path, run
+For development, `./test-dev PACKAGE/TARGET [SELECTOR]` builds and runs one
+test executable under the Cargo guard. Use `lib` for library unit tests. A
+fully qualified test name selects one exact case. A module path ending in
+`::` selects its cases. Omitting the selector runs the whole named executable.
+The command reports Cargo build time, test execution time and end-to-end wall
+time. It exits unsuccessfully when no test ran. From the repository root, set
+`HMS_CARGO_TARGET` to the absolute path of the existing shared target or pass
+that path with `--target-dir`. Database-backed cases use local isolated
+databases. The default of two test threads matches the full-suite runner and
+can be changed with `RUST_TEST_THREADS`.
 
 ```bash
-python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test -p hms-api --test clinical_contracts clinical_notes_contract::
-python3 scripts/cargo-budget.py --target-dir "$HMS_CARGO_TARGET" -- test -p hms-db --test clinical_repository clinical_notes::
+./test-dev hms-domain/lib billing::tests::billing_get_query_preserves_patient_filter
+./test-dev hms-api/clinical_contracts clinical_notes_contract::
+./test-dev hms-db/clinical_repository clinical_notes::
 ```
+
+### Local edit-to-result measurements
+
+On 2026-12-08, an arm64 Mac ran these cases from an isolated checkout of
+`362e820bc` with a warm shared target and the 80 GiB floor. Each timed
+invocation followed a source change, including each module invocation.
+The command alternated applying and reverting the edit. The table gives
+median wall seconds across three successful runs, with the range in parentheses.
+The final column is a separate, single unchanged-source control.
+
+| Production edit and affected module | One test (10 s target) | Module (30 s target) | One test, unchanged |
+| --- | ---: | ---: | ---: |
+| Billing list limit in `hms-domain` (3 tests) | 14.5 (14.0–17.2) | 15.8 (15.7–16.4) | 3.6 |
+| Template search SQL in `hms-db` (11 tests) | 30.6 (29.6–30.8) | 39.8 (36.0–42.7) | 5.6 |
+| Clinical note HTTP service in `hms-api` | Pending | Pending | Pending |
+
+The SQL edit switched the note-template title predicate from `lower/LIKE` to
+`ILIKE`. The selected test checked escaped wildcards, filtering and pagination
+against PostgreSQL 15 in Docker with a RAM-backed data directory. Its three
+post-edit Cargo builds took 23.6–24.8 s and test execution took 1.9–2.0 s.
+The guard stopped the API warm-up during linking when free space crossed the
+80 GiB floor. This produced no API test timing.
 
 ## Running Suites
 
@@ -133,10 +161,10 @@ The runner removes its databases on completion, failure or a handled interrupt.
 Both Cargo invocations use the storage guard. Tests default to two threads and
 honor `RUST_TEST_THREADS`.
 
-For one or two cases, the focused commands above can start directly with the
-storage guard and avoid preparing a template. Explicit pinned-database runs
-use that direct path and should run serially. Cargo's test profile optimizes
-Argon2 so fixtures and HTTP logins use production password parameters.
+For one or two cases, `./test-dev` can start directly with the storage guard
+and avoid preparing a template. For an explicitly pinned database, invoke
+`scripts/cargo-budget.py` directly and run serially. Cargo's test profile
+optimizes Argon2 so fixtures and HTTP logins use production password parameters.
 
 ## Failure Locality
 
