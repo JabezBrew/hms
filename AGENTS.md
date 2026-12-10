@@ -172,6 +172,11 @@ guard. Ordinary Hospital fixtures clone the run's freshly migrated and seeded
 template. Migration, upgrade and custom-provisioning tests retain their
 explicit starting states. See `backend-rs/TESTING.md` for focused runs.
 
+For local Rust development, start with `./test-dev` from the repository root.
+It selects the affected tests from Git changes. Use `./test-dev --plan` to
+inspect the selection. Configure the existing shared target once as described
+in `backend-rs/TESTING.md`. Use the full runner for release verification.
+
 Focused backend suites:
 
 ```bash

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run one Rust test, module, or test executable in the shared HMS Cargo target."""
+"""Run the Rust tests affected by local changes, or an explicitly selected test."""
 import argparse
 import json
 import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -13,6 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import cargo_capture
+import test_dev_impact as impact
 
 NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 QUALIFIED = rf"{NAME}(?:::{NAME})*"
@@ -20,20 +22,25 @@ SUMMARY = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (
 DURATION = r"(?:\d+m )?\d+(?:\.\d+)?s"
 
 
-def cargo_args(target, selector):
+def cargo_args(target, selectors):
     cargo_name = r"[A-Za-z0-9_][A-Za-z0-9_-]*"
-    if not re.fullmatch(rf"{cargo_name}/{cargo_name}", target):
+    if not re.fullmatch(rf"{cargo_name}/(?:bin:)?{cargo_name}", target):
         raise ValueError("use PACKAGE/TARGET, for example hms-api/clinical_contracts")
     package, binary = target.split("/")
     args = ["test", "-p", package, "--message-format=json"]
-    args += ["--lib"] if binary == "lib" else ["--test", binary]
+    if binary == "lib":
+        args.append("--lib")
+    elif binary.startswith("bin:"):
+        args += ["--bin", binary[4:]]
+    else:
+        args += ["--test", binary]
     args += ["--", "--format", "pretty"]
-    if selector:
+    for selector in selectors:
         if not re.fullmatch(QUALIFIED + r"(?:::)?", selector):
             raise ValueError("use a qualified test name or a module ending in ::")
         args.append(selector)
-        if not selector.endswith("::"):
-            args.append("--exact")
+    if selectors and not selectors[0].endswith("::"):
+        args.append("--exact")
     return args
 
 
@@ -57,7 +64,7 @@ def compiler_errors(output):
                 print(f"{path}:{span['line_start']}:{span['column_start']}  {code}", file=sys.stderr)
 
 
-def result(raw, facts, selector):
+def result(raw, facts, selectors, multiple=False):
     if (facts.get("closure_failure") or not facts.get("output_complete")
             or not facts.get("nested_worker_closed") or not facts.get("group_closed")
             or not facts.get("source_pins_unchanged")):
@@ -75,65 +82,152 @@ def result(raw, facts, selector):
         print(f"test-dev: Cargo failed (exit {code})", file=sys.stderr)
         return code if isinstance(code, int) and 0 < code < 256 else 1
     summaries = SUMMARY.findall(output)
-    if len(summaries) != 1:
-        print("test-dev: expected one libtest summary", file=sys.stderr)
+    if not summaries or (not multiple and len(summaries) != 1):
+        print("test-dev: missing or unexpected libtest summaries", file=sys.stderr)
         return 1
-    status, passed, failed, ignored = summaries[0]
-    if status != "ok" or failed != "0" or int(passed) == 0:
+    passed = sum(int(entry[1]) for entry in summaries)
+    ignored = sum(int(entry[3]) for entry in summaries)
+    if passed == 0 or any(entry[0] != "ok" or entry[2] != "0" for entry in summaries):
         print("test-dev: no passing selection; check the executable and fully qualified name", file=sys.stderr)
         return 1
-    if selector:
+    if selectors:
         names = re.findall(rf"^test ({QUALIFIED})(?: - should panic)? \.\.\. ok$", output, re.M)
-        matched = (all(name.startswith(selector) for name in names)
-                   if selector.endswith("::") else names == [selector])
-        if len(names) != int(passed) or not matched:
+        if selectors[0].endswith("::"):
+            matched = (all(name.startswith(tuple(selectors)) for name in names)
+                       and all(any(name.startswith(prefix) for name in names) for prefix in selectors))
+        else:
+            matched = sorted(names) == sorted(selectors)
+        if len(names) != passed or not matched:
             print("test-dev: ambiguous selection; use the module path from the test root", file=sys.stderr)
             return 1
     print(f"{passed} passed, {ignored} ignored")
     build = re.search(rf"^\s*Finished .+ target\(s\) in ({DURATION})$", output, re.M)
     tests = re.search(rf"^test result: .+; finished in ({DURATION})$", output, re.M)
-    if build and tests:
+    if build and tests and len(summaries) == 1:
         print(f"Cargo build {build[1]}, test execution {tests[1]}")
     return 0
+
+
+def captured(arguments, selectors, target_dir, stopped, multiple=False):
+    environment = os.environ.copy()
+    environment.setdefault("RUST_TEST_THREADS", "2")
+    with tempfile.TemporaryDirectory(prefix="hms-test-dev-") as directory:
+        raw, facts = cargo_capture.capture_cargo(
+            arguments, target_dir=target_dir, lifecycle_dir=Path(directory).resolve(),
+            cwd=ROOT, environment=environment, timeout_seconds=3600,
+            term_grace_seconds=3,  # Match the normal development guard.
+            expected_guard_sha256=cargo_capture.digest(cargo_capture.GUARD),
+            expected_client_sha256=cargo_capture.digest(Path(cargo_capture.__file__)),
+            stop_requested=stopped,
+        )
+    return result(raw, facts, selectors, multiple)
+
+
+def actions(plan):
+    if plan.tools:
+        yield "tooling", tuple(sorted(plan.tools)), plan.reasons["tooling"]
+    bulk = {}
+    for target, selectors in plan.jobs():
+        if not selectors:
+            package, binary = target.split("/")
+            if binary != "lib" and not binary.startswith("bin:"):
+                bulk.setdefault(package, []).append(binary)
+                continue
+        yield "focused", (target, *selectors), plan.reasons[target]
+    for package, binaries in bulk.items():
+        reasons = set().union(*(plan.reasons[package + "/" + binary] for binary in binaries))
+        if len(binaries) == 1:
+            yield "focused", (package + "/" + binaries[0],), reasons
+        else:
+            flags = [flag for binary in binaries for flag in ("--test", binary)]
+            yield "suite" if package in plan.db_packages else "cargo", ("-p", package, *flags), reasons
+    if plan.workspace:
+        yield "suite", ("--workspace",), plan.reasons["workspace"]
+    elif plan.packages:
+        flags = tuple(flag for package in sorted(plan.packages) for flag in ("-p", package))
+        yield "suite" if plan.db_packages & plan.packages else "cargo", flags, plan.reasons["packages"]
 
 
 def main():
     started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", metavar="PACKAGE/TARGET", help="use lib for library unit tests")
+    parser.add_argument("target", nargs="?", metavar="PACKAGE/TARGET", help="override automatic selection")
     parser.add_argument("selector", nargs="?", help="exact test name, or module:: for a group")
+    parser.add_argument("--plan", action="store_true", help="show the selection without building or testing")
+    parser.add_argument("--base", help="include committed changes since the merge base with this revision")
     parser.add_argument("--target-dir", type=Path, default=os.environ.get("HMS_CARGO_TARGET"),
-                        help="existing absolute shared Cargo target (defaults to HMS_CARGO_TARGET)")
+                        help="shared Cargo target (also HMS_CARGO_TARGET or local Git hms.cargoTarget)")
     args = parser.parse_args()
-    if not args.target_dir or not args.target_dir.is_absolute():
-        parser.error("set HMS_CARGO_TARGET or --target-dir to the absolute shared target path")
-    if "HMS_TEST_DATABASE_URL" in os.environ:
-        parser.error("use isolated local test databases by unsetting HMS_TEST_DATABASE_URL")
     try:
-        arguments = cargo_args(args.target, args.selector)
-    except ValueError as exc:
-        parser.error(str(exc))
+        if args.target:
+            if args.base:
+                parser.error("--base applies to automatic selection")
+            cargo_args(args.target, [args.selector] if args.selector else [])
+            jobs = [("focused", tuple(filter(None, (args.target, args.selector))), ())]
+        else:
+            jobs = list(actions(impact.select(ROOT, args.base)))
+    except (ValueError, OSError) as error:
+        parser.exit(2, f"test-dev: selection failed: {error}\n")
+    if not jobs:
+        print("No changed Rust backend or test-runner files. No tests selected.")
+        return 0
+
+    for kind, selection, paths in jobs:
+        why = sorted(str(path) for path in paths)
+        reason = ", ".join(json.dumps(path) for path in why[:3])
+        if len(why) > 3:
+            reason += f" and {len(why) - 3} more"
+        print(f"{kind}: {' '.join(selection)}" + (f"  ({reason})" if reason else ""), flush=True)
+    if args.plan:
+        return 0
+    if any(kind != "tooling" for kind, _, _ in jobs):
+        if args.target_dir is None:
+            value = impact.git(ROOT, "config", "--local", "--get", "hms.cargoTarget", optional=True)
+            if value:
+                args.target_dir = Path(os.fsdecode(value.rstrip(b"\n")))
+        if not args.target_dir or not args.target_dir.is_absolute():
+            parser.error("set HMS_CARGO_TARGET, local Git hms.cargoTarget, or --target-dir to the shared target")
+        if "HMS_TEST_DATABASE_URL" in os.environ:
+            parser.error("use isolated local test databases by unsetting HMS_TEST_DATABASE_URL")
+
     interrupted = 0
+    child = None
 
     def stop(signum, _frame):
         nonlocal interrupted
         interrupted = signum
+        if child is not None:
+            child.send_signal(signum)
 
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, stop)
-    print(f"Testing {args.target} {args.selector or '(all tests)'}", flush=True)
-    environment = os.environ.copy()
-    environment.setdefault("RUST_TEST_THREADS", "2")
-    with tempfile.TemporaryDirectory(prefix="hms-test-dev-") as directory:
-        raw, facts = cargo_capture.capture_cargo(
-            arguments, target_dir=args.target_dir, lifecycle_dir=Path(directory).resolve(),
-            cwd=ROOT, environment=environment, timeout_seconds=3600,
-            term_grace_seconds=3,  # Match the normal development guard.
-            expected_guard_sha256=cargo_capture.digest(cargo_capture.GUARD),
-            expected_client_sha256=cargo_capture.digest(Path(cargo_capture.__file__)),
-            stop_requested=lambda: bool(interrupted),
-        )
-    status = result(raw, facts, args.selector)
+    status = 0
+    for kind, selection, _ in jobs:
+        if interrupted or status:
+            break
+        if kind == "focused":
+            selectors = selection[1:]
+            arguments = cargo_args(selection[0], selectors)
+            status = captured(arguments, selectors, args.target_dir, lambda: bool(interrupted))
+        elif kind == "cargo":
+            arguments = ["test", "--message-format=json", *selection, "--no-fail-fast", "--", "--format", "pretty"]
+            status = captured(arguments, (), args.target_dir, lambda: bool(interrupted), multiple=True)
+        else:
+            if kind == "suite":
+                cwd = ROOT
+                cmd = [sys.executable, str(ROOT / "scripts/test-rust.py"), "--target-dir", str(args.target_dir),
+                       "--", *selection, "--no-fail-fast"]
+            else:
+                cwd = ROOT / "scripts/tests"
+                cmd = [sys.executable, "-m", "unittest", *(Path(name).stem for name in selection)]
+            with subprocess.Popen(cmd, cwd=cwd, start_new_session=True) as process:
+                child = process
+                try:
+                    if interrupted:
+                        child.send_signal(interrupted)
+                    status = child.wait()
+                finally:
+                    child = None
     print(f"Elapsed {time.monotonic() - started:.2f}s", flush=True)
     return 128 + interrupted if interrupted else status
 

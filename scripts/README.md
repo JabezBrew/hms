@@ -10,7 +10,7 @@ Scope: top-level helper scripts.
 | Script | Role |
 | --- | --- |
 | `../deploy` | root deploy front door; forwards to `ops/deploy.sh`. |
-| `../test-dev` | Run a single Rust test, module or executable with the shared Cargo guard and report elapsed time. See [backend testing](../backend-rs/TESTING.md). |
+| `../test-dev` | Select Rust development tests from Git changes, preview with `--plan`, or run an explicit target. See [backend testing](../backend-rs/TESTING.md). |
 | `seed_prod_test_users.py` | historical/support helper for seeding test users. |
 | `cargo-budget.py` | shared-target Cargo admission, cross-worktree lock, sampled storage budgets, and owned-session cleanup; see [`../ops/CARGO_BUDGET.md`](../ops/CARGO_BUDGET.md). |
 | `test-rust.py` | Run guarded Rust tests with a run-owned PostgreSQL template and isolated Hospital fixtures. See [backend testing](../backend-rs/TESTING.md). |

@@ -74,7 +74,35 @@ matching suite. Cargo links the shared dependencies once per suite. Some
 targets run separately for process isolation or because existing verification
 commands select them by name.
 
-For development, `./test-dev PACKAGE/TARGET [SELECTOR]` builds and runs one
+### Change-based development tests
+
+Run **`./test-dev`** at the repository root after editing. Use `./test-dev --plan`
+to see the test commands and the files that selected them without starting Cargo
+builds or a database. On `main`, the command compares the current files with
+`HEAD`, including staged, unstaged and untracked work. On a feature branch with
+a local `main`, the comparison starts at their merge base and includes branch
+commits. Use `--base REV` for another comparison point.
+
+The runner resolves Cargo targets, Rust module declarations and `#[path]`
+aliases. Edits confined to recognized test functions select their qualified
+cases. Shared integration helpers select their owning executables. Reviewed
+production function mappings cover billing query conversion, clinical note
+recording, note template search and preview. Other production edits select
+the owning crate and its transitive workspace dependents. Migrations, Cargo
+manifests and the lockfile select the full workspace through the isolated
+database runner. Overlapping selections run once. Test-runner edits also
+select the corresponding Python regression suites. Frontend and legacy Django
+tests use their own commands.
+
+Selection follows the default Cargo test configuration. It uses source
+ownership and known regression tests to give fast development feedback.
+Shared changes can select the whole suite, and release verification still uses
+the full runner.
+To use the same target in every worktree, set the repository-local default
+once with `git config --local hms.cargoTarget /absolute/path/to/existing/shared-target`.
+`HMS_CARGO_TARGET` and then `--target-dir` override that setting.
+
+For an explicit choice, `./test-dev PACKAGE/TARGET [SELECTOR]` builds and runs one
 test executable under the Cargo guard. Use `lib` for library unit tests. A
 fully qualified test name selects one exact case. A module path ending in
 `::` selects its cases. Omitting the selector runs the whole named executable.
