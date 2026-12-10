@@ -263,6 +263,117 @@ record_tmp.replace(record_path)
         self.assert_refused(self.run_guard(extra=['--max-target-gib', '0.000001']))
         self.assertEqual(artifact.stat().st_size, 16384)
 
+    def variant(self, number, built, used, package='hms-api', kind='integration-test', name='ward'):
+        debug = self.target / 'debug'
+        suffix = f'{number:016x}'
+        marker = debug / '.fingerprint' / f'{package}-{suffix}' / f'test-{kind}-{name}.json'
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text('{}')
+        exe = debug / 'deps' / f'{name.replace("-", "_")}-{suffix}'
+        exe.parent.mkdir(exist_ok=True)
+        exe.write_bytes(b'fixture')
+        exe.chmod(0o755)
+        os.utime(exe, (time.time() - used * 86400, time.time() - built * 86400))
+        return exe
+
+    def guarded_volume(self, free_gib, floor=80, access_times=True):
+        original = BUDGET.Target.check
+
+        def sample(target):
+            original(target)
+            return free_gib() * BUDGET.GIB
+
+        env = dict(self.env, HMS_TEST_HOSPITAL_TEMPLATE='a' * 32)
+        stderr = io.StringIO()
+        with mock.patch.object(BUDGET, 'repository', return_value=(self.repo, self.repo / '.git', [self.repo])), \
+                mock.patch.object(BUDGET, 'records_access_times', return_value=access_times), \
+                mock.patch.object(BUDGET.Target, 'check', sample), mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stderr(stderr):
+            status = BUDGET.main(self.command(extra=['--min-free-gib', str(floor)])[2:])
+        return status, stderr.getvalue()
+
+    def test_pressure_removes_oldest_duplicate_and_stops_at_watermark(self):
+        oldest = self.variant(1, 60, 59)
+        younger = self.variant(2, 30, 29)
+        newest = self.variant(3, 10, 10)
+        last_used = self.variant(4, 40, 8)
+        status, messages = self.guarded_volume(lambda: 72 if oldest.exists() else 80)
+        self.assertEqual(status, 0, messages)
+        self.assertFalse(oldest.exists())
+        self.assertTrue(all(p.exists() for p in [younger, newest, last_used]))
+        self.assertIn('pruned 1 old test executable', messages)
+
+    def test_retention_keeps_warm_copies_distinct_targets_and_non_test_files(self):
+        stale = self.variant(1, 60, 55)
+        keep = [
+            self.variant(2, 25, 2), self.variant(3, 15, 1), self.variant(4, 10, 10),
+            self.variant(5, 90, 90, package='hms-db'), self.variant(6, 80, 80, kind='lib'),
+            self.variant(7, 70, 70, kind='bin'), self.variant(8, 60, 60, package='other'),
+            self.variant(9, 40, 40),
+        ]
+        os.link(keep[-1], self.target / 'linked')
+        for name in ('ward-0123456789abcdef', 'libward-0000000000000001.rlib'):
+            binary = stale.with_name(name)
+            binary.write_bytes(b'preserve')
+            binary.chmod(0o755)
+            keep.append(binary)
+        status, messages = self.guarded_volume(lambda: 72, floor=70)
+        self.assertEqual(status, 0, messages)
+        self.assertFalse(stale.exists())
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertEqual(len(list((self.target / 'debug/.fingerprint').glob('*/*.json'))), 9)
+
+    def test_idle_cleanup_after_cargo_and_only_below_watermark(self):
+        stale = self.variant(1, 60, 59)
+        self.variant(2, 10, 9)
+        self.fake_cargo(f'assert pathlib.Path({str(stale)!r}).is_file()\n')
+        status, messages = self.guarded_volume(lambda: 80)
+        self.assertEqual(status, 0, messages)
+        self.assertTrue(stale.exists())
+        self.record.unlink()
+        status, messages = self.guarded_volume(lambda: 73 if self.record.exists() else 81, floor=70)
+        self.assertEqual(status, 0, messages)
+        self.assertFalse(stale.exists())
+
+    def test_last_used_and_last_built_are_protected_even_after_a_long_break(self):
+        stale = self.variant(1, 60, 55)
+        newest = self.variant(2, 20, 20)
+        last_used = self.variant(3, 40, 15)
+        ambiguous = self.variant(4, 90, 85)
+        marker = self.target / 'debug/.fingerprint/hms-api-0000000000000004'
+        (marker / 'test-bin-ward.json').write_text('{}')
+        status, messages = self.guarded_volume(lambda: 72, floor=70)
+        self.assertEqual(status, 0, messages)
+        self.assertFalse(stale.exists())
+        self.assertTrue(all(p.exists() for p in (newest, last_used, ambiguous)))
+
+    def test_inadequate_space_still_refuses_and_unknown_access_times_preserve_variants(self):
+        stale = self.variant(1, 60, 59)
+        current = self.variant(2, 10, 9)
+        status, messages = self.guarded_volume(lambda: 69, floor=70, access_times=False)
+        self.assertEqual(status, 75, messages)
+        self.assertTrue(stale.exists())
+        self.assertFalse(self.record.exists())
+        status, messages = self.guarded_volume(lambda: 69, floor=70)
+        self.assertEqual(status, 75, messages)
+        self.assertIn('free-space floor crossed', messages)
+        self.assertFalse(stale.exists())
+        self.assertTrue(current.exists())
+        self.assertFalse(self.record.exists())
+
+    def test_low_space_cannot_prune_before_tree_validation_or_lock_acquisition(self):
+        stale = self.variant(1, 60, 55)
+        self.variant(2, 10, 9)
+        with BUDGET.lease(self.repo / '.git'):
+            status, messages = self.guarded_volume(lambda: 73)
+        self.assertEqual(status, 75, messages)
+        self.assertIn('owns the repository lock', messages)
+        self.assertTrue(stale.exists())
+        (self.target / 'unsafe').symlink_to(self.root)
+        status, messages = self.guarded_volume(lambda: 73)
+        self.assertEqual(status, 75, messages)
+        self.assertTrue(stale.exists())
+
     def test_explicit_isolated_suite_floor_covers_seed_and_test_only(self):
         self.env['HMS_TEST_HOSPITAL_TEMPLATE'] = 'a' * 32
         self.env['HMS_TEST_DATABASE_URL'] = 'pinned'

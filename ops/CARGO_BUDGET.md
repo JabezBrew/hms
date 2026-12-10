@@ -32,7 +32,7 @@ filesystem. The guard follows no symlink component: use the canonical path
 **any linked worktree**, Git metadata, repository/metadata ancestor directories, symlinks
 inside the target, special files, nested filesystems, and target replacement.
 An explicitly selected existing target under the primary checkout is allowed.
-The guard never creates, cleans, repairs, or deletes target artifacts.
+The guard can reclaim old test executables under disk pressure as described below.
 
 Supported commands are `build`, `check`, `test`, `run`, and `clippy`. The guard
 adds `--locked --offline`; already supplied copies are preserved once. Missing
@@ -86,6 +86,30 @@ during ordinary Cargo renames are tolerated; other unsafe/unreadable states
 fail closed. Preflight and final scans catch oversized existing targets and
 short-lived builds. Free-space/time/interrupt checks continue during scans.
 
+### Automatic test executable cleanup
+
+All guarded commands, including `./test-dev` and `scripts/test-rust.py`, check
+free space before launch and again after verified process-group shutdown.
+Below **80 GiB free** the guard validates the target under the shared build
+lock, then considers duplicate HMS test executables in `debug/deps`. This
+provides 10 GiB of headroom above the isolated suite's 70 GiB minimum.
+
+Cargo's test fingerprints identify the package, target kind and target name.
+For each group, the guard keeps the most recently built and most recently
+accessed variants (including ties), plus every variant built or accessed
+within seven days. It unlinks older duplicates starting with the least
+recently used or built and checks actual filesystem free space after each
+removal. It stops at 80 GiB free or when eligible copies run out. If the
+volume disables access timestamps or the guard cannot verify support,
+it skips pruning. Only owned, singly linked executable files qualify.
+Dependency libraries, fingerprint records, ordinary application binaries and
+the only copy of a test target stay available.
+
+The guard reports the number removed and observed space. Filesystem snapshots
+can delay reclamation. The selected admission floor still applies after
+cleanup, and a running command that crosses its floor still stops. If a run
+is interrupted, the next invocation checks for stale copies before launch.
+
 Every invocation uses the same persistent kernel `flock` inode at
 `$(git rev-parse --git-common-dir)/hms-cargo-budget/build.lock`, regardless of
 selected target or invoking worktree. The state directory is owned mode 0700;
@@ -117,7 +141,8 @@ interrupt records cancellation without skipping cleanup.
 Exit status is Cargo's status on ordinary completion, `128 + signal` after a
 handled interrupt, or **75** for admission/monitor/cleanup refusal. Status 75
 requires review; do not automatically lower limits or retry outside the guard.
-All existing artifacts are preserved, including partial/oversized output.
+Oversized targets fail validation before pruning. Partial build output stays
+available for inspection.
 
 ## Output and execution route
 

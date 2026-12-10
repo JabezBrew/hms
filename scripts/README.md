@@ -26,7 +26,7 @@ Scope: top-level helper scripts.
   Legacy Python seed helpers are not the default active path.
 - Only the coordinator launches heavy Cargo/browser workloads. Use the existing
   explicitly selected shared target through `cargo-budget.py`; do not create
-  worktree-local targets or clean shared output.
+  worktree-local targets. Leave cleanup of old test executables to the guard.
 
 ## Storage guard tests
 

@@ -27,6 +27,8 @@ import tomllib
 GIB = 1024 ** 3
 DEFAULT_FREE_FLOOR_GIB = 80
 ISOLATED_TEST_MIN_FREE_GIB = 70
+CLEANUP_WATERMARK = 80 * GIB
+TEST_RETENTION_SECONDS = 7 * 24 * 60 * 60
 STATE_NAME = 'hms-cargo-budget'
 LOCK_NAME = 'build.lock'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -38,6 +40,20 @@ class Refusal(Exception):
 
 def identity(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
+
+
+def records_access_times(fd: int) -> bool:
+    if sys.platform == 'darwin':
+        # Darwin's statvfs omits MNT_NOATIME. Ask the mounted volume itself
+        # for ATTR_VOL_INFO | ATTR_VOL_MOUNTFLAGS using <sys/attr.h>.
+        import ctypes
+        attributes = struct.pack('=HHIIIII', 5, 0, 0, 0x80004000, 0, 0, 0)
+        result = ctypes.create_string_buffer(8)
+        if ctypes.CDLL(None).fgetattrlist(fd, attributes, result, len(result), 0):
+            return False
+        length, flags = struct.unpack('=II', result.raw)
+        return length == len(result) and not flags & 0x10000000  # MNT_NOATIME
+    return hasattr(os, 'ST_NOATIME') and not os.fstatvfs(fd).f_flag & os.ST_NOATIME
 
 
 def open_directory(path: Path) -> int:
@@ -193,6 +209,100 @@ class Target:
 
         visit(self.fd)
         return total
+
+    def prune_old_tests(self, heartbeat, scan_seconds: float) -> int:
+        """Called with the repository lease, a validated tree, and no live Cargo group."""
+        if not records_access_times(self.fd):
+            return 0
+        deadline = time.monotonic() + scan_seconds
+
+        def tick():
+            heartbeat()
+            if time.monotonic() >= deadline:
+                raise Refusal('test executable cleanup exceeded its time budget')
+
+        with contextlib.ExitStack() as stack:
+            def directory(parent, name):
+                fd = os.open(name, DIRECTORY_FLAGS, dir_fd=parent)
+                stack.callback(os.close, fd)
+                info = os.fstat(fd)
+                if (info.st_dev != self.original[0] or info.st_uid != os.geteuid()
+                        or info.st_mode & 0o022):
+                    raise Refusal('test artifact directory is unsafe')
+                return fd
+
+            try:
+                debug = directory(self.fd, 'debug')
+                deps = directory(debug, 'deps')
+                fingerprints = directory(debug, '.fingerprint')
+            except FileNotFoundError:
+                return 0
+            removed = 0
+            for name, old in stale_test_executables(fingerprints, deps, tick):
+                tick()
+                if self.check() >= CLEANUP_WATERMARK:
+                    break
+                for parent, child_name, child_fd in ((self.fd, 'debug', debug), (debug, 'deps', deps)):
+                    current = os.stat(child_name, dir_fd=parent, follow_symlinks=False)
+                    if (identity(current) != identity(os.fstat(child_fd))
+                            or current.st_uid != os.geteuid() or current.st_mode & 0o022):
+                        raise Refusal('test artifact directory changed during cleanup')
+                current = os.stat(name, dir_fd=deps, follow_symlinks=False)
+                if (identity(current) == identity(old) and current.st_ctime_ns == old.st_ctime_ns
+                        and current.st_atime_ns == old.st_atime_ns):
+                    os.unlink(name, dir_fd=deps)
+                    removed += 1
+            return removed
+
+
+def stale_test_executables(fingerprints: int, deps: int, tick):
+    """Match HMS Cargo test fingerprints to binaries, grouped by package, kind and target."""
+    groups = {}
+    seen = set()
+    ambiguous = set()
+    for entry in os.listdir(fingerprints):
+        tick()
+        package = re.fullmatch(r'(hms-[a-z0-9-]+)-([0-9a-f]{16})', entry)
+        if not package:
+            continue
+        descriptor = os.open(entry, DIRECTORY_FLAGS, dir_fd=fingerprints)
+        try:
+            parent = os.fstat(descriptor)
+            if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
+                continue
+            for marker in os.listdir(descriptor):
+                test = re.fullmatch(r'test-(bin|lib|integration-test)-([A-Za-z0-9_-]+)\.json', marker)
+                if not test:
+                    continue
+                proof = os.stat(marker, dir_fd=descriptor, follow_symlinks=False)
+                if not stat.S_ISREG(proof.st_mode) or proof.st_uid != os.geteuid() or proof.st_mode & 0o022:
+                    continue
+                name = test[2].replace('-', '_') + '-' + package[2]
+                try:
+                    info = os.stat(name, dir_fd=deps, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                        and info.st_mode & stat.S_IXUSR and not info.st_mode & 0o022):
+                    if name in seen:
+                        ambiguous.add(name)
+                    seen.add(name)
+                    groups.setdefault((package[1], test[1], test[2]), []).append((name, info))
+        finally:
+            os.close(descriptor)
+    cutoff = time.time() - TEST_RETENTION_SECONDS
+    stale = []
+    for variants in groups.values():
+        variants = [(name, info) for name, info in variants if name not in ambiguous]
+        if len(variants) < 2:
+            continue
+        newest = max(info.st_mtime_ns for _, info in variants)
+        last_used = max(info.st_atime_ns for _, info in variants)
+        for name, info in variants:
+            if (info.st_mtime_ns < newest and info.st_atime_ns < last_used
+                    and max(info.st_atime, info.st_mtime) < cutoff):
+                stale.append((name, info))
+    return sorted(stale, key=lambda pair: max(pair[1].st_atime_ns, pair[1].st_mtime_ns))
 
 
 def cargo_arguments(arguments: list[str], target: Path) -> list[str]:
@@ -568,8 +678,7 @@ def supervise(command: list[str], environment: dict[str, str], cwd: Path, lock: 
     command_finished_at = None
     status_read = status_write = control_read = control_write = None
 
-    def heartbeat():
-        nonlocal next_disk
+    def check_control():
         now = time.monotonic()
         if capture is not None and capture.controller_closed():
             raise Refusal('capture controller closed its liveness pipe')
@@ -577,14 +686,35 @@ def supervise(command: list[str], environment: dict[str, str], cwd: Path, lock: 
             raise Refusal('interrupted; closing owned process group')
         if (now if command_finished_at is None else command_finished_at) - started >= options.timeout_seconds:
             raise Refusal('build runtime limit exceeded')
+
+    def heartbeat():
+        nonlocal next_disk
+        check_control()
+        now = time.monotonic()
         if now >= next_disk:
             if target.check() < options.min_free_gib * GIB:
                 raise Refusal('filesystem free-space floor crossed')
             next_disk = now + options.poll_seconds
 
-    try:
+    def idle_scan():
+        nonlocal next_disk
+        check_control()
+        low_space = target.check() < CLEANUP_WATERMARK
+        limit = int(options.max_target_gib * GIB)
+        size = target.measure(limit, check_control if low_space else heartbeat, options.scan_timeout_seconds)
+        if low_space:
+            removed = target.prune_old_tests(check_control, options.scan_timeout_seconds)
+            free = target.check()
+            print(f'cargo-budget: pruned {removed} old test executables; free={free / GIB:.2f} GiB',
+                  file=sys.stderr, flush=True)
+            if removed:
+                size = target.measure(limit, check_control, options.scan_timeout_seconds)
+        next_disk = 0
         heartbeat()
-        size = target.measure(int(options.max_target_gib * GIB), heartbeat, options.scan_timeout_seconds)
+        return size
+
+    try:
+        size = idle_scan()
         print(f'cargo-budget: admitted; target={size / GIB:.2f} GiB; jobs=1 incremental=0 debug=0',
               file=sys.stderr, flush=True)
         heartbeat()
@@ -670,7 +800,7 @@ def supervise(command: list[str], environment: dict[str, str], cwd: Path, lock: 
             capture.finish()
         next_disk = 0
         heartbeat()
-        target.measure(int(options.max_target_gib * GIB), heartbeat, options.scan_timeout_seconds)
+        idle_scan()
     except Refusal as error:
         failure = error
         if capture is not None:
