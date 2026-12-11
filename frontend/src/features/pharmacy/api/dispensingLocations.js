@@ -1,8 +1,7 @@
 import { getV2ClientScopeKey, v2Api } from '@/lib/api/v2/client';
-import { hashQueryValue } from '@/shared/lib/privateQueryKey';
-export function dispensingScope(user) {
-  return JSON.stringify([getV2ClientScopeKey(), user?.id, user?.facilityCode, user?.accessContext?.facility_id, user?.accessContext?.active_profile,
-    hashQueryValue(JSON.stringify([...(user?.adminAccess?.capabilities || [])].sort()))]);
+import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
+export function dispensingScope(user, transport = getV2ClientScopeKey()) {
+  return requestAuthorizationScope(user, transport);
 }
 export const dispensingLocationKeys = { search: (nonce, cursor) => ['pharmacy-dispensing-locations', getV2ClientScopeKey(), nonce, cursor || 'first'] };
 export async function getDispensingLocations({ search, cursor, signal } = {}) {

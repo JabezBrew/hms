@@ -1,6 +1,10 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContext } from 'react';
 import { referralsApi } from '@/features/referrals/api';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 
 // Query keys
 const referralKeyFactory = createKeyFactory('referrals');
@@ -18,6 +22,12 @@ export const referralKeys = {
   slaDashboard: () => keyWith('referrals', 'sla-dashboard'),
   slaState: (id) => keyWith('referrals', 'sla-state', id),
   clinicWaitlist: (filters) => keyWith('referrals', 'clinic-waitlist', filters),
+  clinicWaitlistPage: ({ active_only, cursor, page_size }, scope) => keyWith(
+    'referrals', 'clinic-waitlist-page', scope, active_only, page_size, hashQueryValue(cursor),
+  ),
+  clinicWaitlistEntry: (id, scope) => keyWith(
+    'referrals', 'clinic-waitlist-entry', scope, hashQueryValue(id),
+  ),
   clinicWaitlistSummary: () => keyWith('referrals', 'clinic-waitlist-summary'),
   notifications: () => keyWith('referralNotifications'),
   notificationCount: () => keyWith('referralNotificationCount'),
@@ -34,6 +44,7 @@ export function useCreateReferral() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: referralKeys.lists() });
       queryClient.invalidateQueries({ queryKey: referralKeys.sent() });
+      queryClient.invalidateQueries({ queryKey: referralKeys.inbox() });
     },
   });
 }
@@ -114,10 +125,7 @@ export function useCompleteReferral() {
  * Get referral inbox (received referrals)
  */
 export function useReferralInbox() {
-  return useQuery({
-    queryKey: referralKeys.inbox(),
-    queryFn: ({ signal }) => referralsApi.getReferralInbox({ signal }),
-  });
+  return useReferralMailbox(referralKeys.inbox(), referralsApi.getReferralInbox);
 }
 
 /**
@@ -125,9 +133,11 @@ export function useReferralInbox() {
  */
 export function useReferral(id, options = {}) {
   const { enabled = true } = options;
+  const auth = useContext(AuthContext);
+  const scope = useAuthScope(auth?.user);
   return useQuery({
-    queryKey: referralKeys.detail(id),
-    queryFn: ({ signal }) => referralsApi.getReferral(id, { signal }),
+    queryKey: [...referralKeys.detail(id), scope, options.mailbox],
+    queryFn: ({ signal }) => referralsApi.getReferral(id, { signal, mailbox: options.mailbox }),
     enabled: enabled && !!id,
   });
 }
@@ -136,9 +146,17 @@ export function useReferral(id, options = {}) {
  * Get sent referrals
  */
 export function useReferralsSent() {
-  return useQuery({
-    queryKey: referralKeys.sent(),
-    queryFn: ({ signal }) => referralsApi.getReferralsSent({ signal }),
+  return useReferralMailbox(referralKeys.sent(), referralsApi.getReferralsSent);
+}
+
+function useReferralMailbox(key, request) {
+  const auth = useContext(AuthContext);
+  const scope = useAuthScope(auth?.user);
+  return useInfiniteQuery({
+    queryKey: [...key, scope], initialPageParam: null,
+    queryFn: ({ signal, pageParam }) => request({ signal, cursor: pageParam }),
+    getNextPageParam: page => page?.nextCursor,
+    select: data => ({ referrals: data.pages.flatMap(page => page?.referrals ?? []) }),
   });
 }
 
@@ -180,6 +198,24 @@ export function useClinicWaitlist(filters = {}, options = {}) {
   });
 }
 
+export function useClinicWaitlistPage(filters, scope) {
+  return useQuery({
+    queryKey: referralKeys.clinicWaitlistPage(filters, scope),
+    queryFn: ({ signal }) => referralsApi.getClinicWaitlistPage(filters, { signal }),
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+export function useClinicWaitlistEntry(id, scope) {
+  return useQuery({
+    queryKey: referralKeys.clinicWaitlistEntry(id, scope),
+    queryFn: ({ signal }) => referralsApi.getClinicWaitlistEntry(id, { signal }),
+    gcTime: 0,
+    retry: false,
+  });
+}
+
 /**
  * Get aggregate waitlist summary rows.
  */
@@ -197,11 +233,13 @@ export function useClinicWaitlistSummary(options = {}) {
  * Get referral notifications for current user
  */
 export function useReferralNotifications(params = {}, options = {}) {
-  const { enabled = true } = options;
+  const { enabled = true, refetchInterval = false } = options;
   return useQuery({
     queryKey: [...referralKeys.notifications(), params],
     queryFn: ({ signal }) => referralsApi.getNotifications(params, { signal }),
     staleTime: 30 * 1000, // 30 seconds
+    refetchInterval,
+    refetchIntervalInBackground: false,
     enabled,
   });
 }

@@ -1,5 +1,295 @@
 use super::*;
 
+#[path = "patients/contact_details.rs"]
+mod contact_details;
+
+#[tokio::test]
+async fn opposing_patient_supersession_requests_cannot_create_a_cycle() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let (access_token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let patients: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM patients WHERE facility_id=$1 AND record_status='registered'
+         ORDER BY id LIMIT 2",
+    )
+    .bind(facility_id)
+    .fetch_all(&pool)
+    .await
+    .expect("two synthetic patients are available");
+    let [first, second] = patients.as_slice() else {
+        panic!("expected exactly two synthetic patients");
+    };
+    let (first, second) = (*first, *second);
+    let mut blocker = pool.begin().await.expect("open the fixture transaction");
+    sqlx::query("SELECT id FROM patients WHERE facility_id=$1 AND id=$2 FOR NO KEY UPDATE")
+        .bind(facility_id)
+        .bind(first)
+        .fetch_one(&mut *blocker)
+        .await
+        .expect("hold the first patient without changing either identity");
+
+    let start = |source: Uuid, canonical: Uuid| {
+        let app = app.clone();
+        let authorization = format!("Bearer {access_token}");
+        tokio::spawn(async move {
+            app.oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/v2/patients/{source}"))
+                    .header(AUTHORIZATION, authorization)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "record_status": "superseded",
+                            "superseded_by_patient_id": canonical,
+                            "status_reason_code": "synthetic_duplicate"
+                        })
+                        .to_string(),
+                    ))
+                    .expect("reviewed patient update builds"),
+            )
+            .await
+            .expect("patient supersession request completes")
+        })
+    };
+    let waiting_for_patient = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+             AND wait_event_type='Lock' AND query LIKE '%patients%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("observe the repository's patient row locks")
+    };
+    let wait_for_lock = std::time::Duration::from_secs(5);
+    let poll = std::time::Duration::from_millis(10);
+    let first_request = start(first, second);
+    tokio::time::timeout(wait_for_lock, async {
+        while waiting_for_patient().await < 1 {
+            assert!(
+                !first_request.is_finished(),
+                "first update reached the hold"
+            );
+            tokio::time::sleep(poll).await;
+        }
+    })
+    .await
+    .expect("first update waits after checking the registered target");
+
+    let second_request = start(second, first);
+    tokio::time::timeout(wait_for_lock, async {
+        while waiting_for_patient().await < 2 && !second_request.is_finished() {
+            tokio::time::sleep(poll).await;
+        }
+    })
+    .await
+    .expect("the competing update reached persistence");
+    blocker.commit().await.expect("release the fixture hold");
+
+    let (first_response, second_response) = tokio::time::timeout(wait_for_lock, async {
+        tokio::join!(first_request, second_request)
+    })
+    .await
+    .expect("opposing commands must complete without a deadlock");
+    let first_response = first_response.expect("first update task completes");
+    let second_response = second_response.expect("second update task completes");
+    let (superseded, canonical, allowed, denied) = if first_response.status() == StatusCode::OK {
+        (first, second, first_response, second_response)
+    } else {
+        (second, first, second_response, first_response)
+    };
+    let saved = assert_json_status(allowed, StatusCode::OK).await;
+    assert_eq!(saved["data"]["superseded_by_patient_id"], json!(canonical));
+    let refused = assert_json_status(denied, StatusCode::CONFLICT).await;
+    assert_eq!(refused["error"]["code"], "invalid_canonical_patient");
+
+    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, record_status, superseded_by_patient_id FROM patients
+         WHERE facility_id=$1 AND id IN ($2,$3)",
+    )
+    .bind(facility_id)
+    .bind(first)
+    .bind(second)
+    .fetch_all(&pool)
+    .await
+    .expect("load the two independent stored identities");
+    assert!(rows.contains(&(superseded, "superseded".to_owned(), Some(canonical))));
+    assert!(rows.contains(&(canonical, "registered".to_owned(), None)));
+    let event_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE facility_id=$1 AND resource_id IN ($2,$3)
+         AND event_type='patient.demographics.updated'",
+    )
+    .bind(facility_id)
+    .bind(first)
+    .bind(second)
+    .fetch_one(&pool)
+    .await
+    .expect("only the accepted command should publish evidence");
+    assert_eq!(event_count, 1);
+}
+
+#[tokio::test]
+async fn a_referenced_canonical_patient_must_stay_registered() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let actor = Actor::login(&app, "owner@hms.local").await;
+    let patients: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM patients WHERE facility_id=$1 AND record_status='registered'
+         ORDER BY id LIMIT 3",
+    )
+    .bind(facility_id)
+    .fetch_all(&pool)
+    .await
+    .expect("synthetic patients are available");
+    let [duplicate, canonical, other] = patients.as_slice() else {
+        panic!("expected three synthetic patients");
+    };
+    let duplicate_path = format!("/api/v2/patients/{duplicate}");
+    let canonical_path = format!("/api/v2/patients/{canonical}");
+    let first_link = api_patch_json(
+        app.clone(),
+        &actor,
+        &duplicate_path,
+        json!({"record_status": "superseded", "superseded_by_patient_id": canonical}),
+    )
+    .await;
+    assert_json_status(first_link, StatusCode::OK).await;
+
+    for update in [
+        json!({"record_status": "superseded", "superseded_by_patient_id": other}),
+        json!({"record_status": "restricted"}),
+        json!({"record_status": "entered_in_error"}),
+        json!({"status": "inactive"}),
+    ] {
+        let response = api_patch_json(app.clone(), &actor, &canonical_path, update).await;
+        let body = assert_json_status(response, StatusCode::CONFLICT).await;
+        assert_eq!(body["error"]["code"], "invalid_canonical_patient");
+    }
+
+    let current = api_patch_json(
+        app.clone(),
+        &actor,
+        &canonical_path,
+        json!({"vital_status": "deceased"}),
+    )
+    .await;
+    let saved = assert_json_status(current, StatusCode::OK).await;
+    assert_eq!(saved["data"]["record_status"], "registered");
+    assert_eq!(saved["data"]["vital_status"], "deceased");
+
+    let inbound: Option<Uuid> = sqlx::query_scalar(
+        "SELECT superseded_by_patient_id FROM patients WHERE facility_id=$1 AND id=$2",
+    )
+    .bind(facility_id)
+    .bind(duplicate)
+    .fetch_one(&pool)
+    .await
+    .expect("read the original link");
+    assert_eq!(inbound, Some(*canonical));
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE facility_id=$1 AND resource_id=$2
+         AND event_type='patient.demographics.updated'",
+    )
+    .bind(facility_id)
+    .bind(canonical)
+    .fetch_one(&pool)
+    .await
+    .expect("inspect canonical update evidence");
+    assert_eq!(audits, 1, "only the vital status change was accepted");
+}
+
+#[tokio::test]
+async fn canonical_status_update_rechecks_links_committed_while_waiting() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let actor = Actor::login(&app, "owner@hms.local").await;
+    let patients: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM patients WHERE facility_id=$1 AND record_status='registered'
+         ORDER BY id LIMIT 2",
+    )
+    .bind(facility_id)
+    .fetch_all(&pool)
+    .await
+    .expect("synthetic patients are available");
+    let [duplicate, canonical] = patients.as_slice() else {
+        panic!("expected two synthetic patients");
+    };
+    let mut linking = pool
+        .begin()
+        .await
+        .expect("open a concurrent link transaction");
+    sqlx::query(
+        "SELECT id FROM patients WHERE facility_id=$1 AND id IN ($2,$3)
+         ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(facility_id)
+    .bind(duplicate)
+    .bind(canonical)
+    .fetch_all(&mut *linking)
+    .await
+    .expect("hold both identities like the production link writer");
+    sqlx::query(
+        "UPDATE patients SET record_status='superseded', status='inactive',
+         superseded_by_patient_id=$3 WHERE facility_id=$1 AND id=$2",
+    )
+    .bind(facility_id)
+    .bind(duplicate)
+    .bind(canonical)
+    .execute(&mut *linking)
+    .await
+    .expect("stage the link while it is still invisible to the status update");
+
+    let canonical_path = format!("/api/v2/patients/{canonical}");
+    let writer = app.clone();
+    let request = tokio::spawn(async move {
+        api_patch_json(
+            writer,
+            &actor,
+            canonical_path,
+            json!({"record_status": "restricted"}),
+        )
+        .await
+    });
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, async {
+        loop {
+            let write_waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+                 AND wait_event_type='Lock' AND query LIKE '%patients%')",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("observe the status update waiting for the canonical patient");
+            if write_waiting {
+                break;
+            }
+            assert!(!request.is_finished(), "the update must wait for the link");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the PATCH reaches the database lock before the link commits");
+    linking.commit().await.expect("publish the concurrent link");
+
+    let response = tokio::time::timeout(wait, request)
+        .await
+        .expect("the status update finishes after the link commits")
+        .expect("the PATCH task returns");
+    let body = assert_json_status(response, StatusCode::CONFLICT).await;
+    assert_eq!(body["error"]["code"], "invalid_canonical_patient");
+    let canonical_status: String =
+        sqlx::query_scalar("SELECT record_status FROM patients WHERE facility_id=$1 AND id=$2")
+            .bind(facility_id)
+            .bind(canonical)
+            .fetch_one(&pool)
+            .await
+            .expect("verify the canonical identity stayed registered");
+    assert_eq!(canonical_status, "registered");
+}
+
 #[tokio::test]
 async fn patient_registry_uses_cursor_pagination_and_enforces_access() {
     let app = app().await;
@@ -1000,6 +1290,13 @@ async fn patient_chronicle_startup_hot_path_reuses_scoped_cache() {
         .await
         .expect("auth user lookup succeeds")
         .expect("auth user exists");
+    let authorization_clock = app
+        .state()
+        .request_context_facts_for_claims(&claims, "/api/v2/patients/{id}/chronicle")
+        .await
+        .expect("request context proof lookup succeeds")
+        .expect("request context proof exists")
+        .authorization_clock;
     let ctx = hms_access::RequestContext::new(
         "chronicle-cache-test".to_owned(),
         claims.session_id,
@@ -1007,7 +1304,8 @@ async fn patient_chronicle_startup_hot_path_reuses_scoped_cache() {
         user.features.clone(),
         hms_access::OffsiteState::Onsite,
         hms_access::ReauthState::from_authentication_time(Utc::now()),
-    );
+    )
+    .with_authorization_clock(authorization_clock);
 
     let list_response = app
         .clone()
@@ -1070,7 +1368,8 @@ async fn patient_chronicle_startup_hot_path_reuses_scoped_cache() {
         user.features.clone(),
         hms_access::OffsiteState::Onsite,
         hms_access::ReauthState::from_authentication_time(Utc::now()),
-    );
+    )
+    .with_authorization_clock(authorization_clock);
     let (cross_session, cross_session_queries) =
         hms_observability::with_request_query_counter(async {
             app.state()
@@ -1092,7 +1391,8 @@ async fn patient_chronicle_startup_hot_path_reuses_scoped_cache() {
         user.features.clone(),
         hms_access::OffsiteState::OffsiteReadOnly,
         hms_access::ReauthState::from_authentication_time(Utc::now()),
-    );
+    )
+    .with_authorization_clock(authorization_clock);
     let (offsite, offsite_queries) = hms_observability::with_request_query_counter(async {
         app.state()
             .patients_service()

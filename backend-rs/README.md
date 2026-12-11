@@ -168,3 +168,22 @@ for the finite contract, executed checks and remaining acceptance gates.
 Local Cargo compilation follows the [shared-target storage policy](../ops/CARGO_BUDGET.md).
 The guard has canonical lightweight test evidence; actual Cargo admission and the
 versioned original-six runner integration remain pending.
+
+## Phase 28 source proposal (uncompiled and unaccepted)
+
+### Ordered laboratory definitions (epoch034)
+
+An order/test binding records the exact current definition retained when it is
+published. Existing bindings remain `legacy_unknown`; migration, later result
+entry, reads and reseeds do not reconstruct history. Every binding is append-only,
+including unknown history: deletion, key retargeting, parent cascade and TRUNCATE
+are refused. Normal order cancellation retains its bindings. This is an additive
+new epoch;033 and its source/receipt guards remain byte-for-byte unchanged.
+
+Current clinical reads carry the closed eight-field `ordered_definition` object.
+Its catalog counter is an exact positive i64 decimal **string**; existing numeric
+Ward review versions and original immutable receipts keep their own contracts.
+Captured facts are publication observations, not effective-dated revisions. Actual
+entered units and collected specimens remain separate facts. Metadata CRUD,
+panel-selection history, ranges, price mappings and automatic assessment remain
+outside this slice. No operation, permission or producer entrypoint is added.

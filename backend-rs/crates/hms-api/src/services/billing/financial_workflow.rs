@@ -1,14 +1,19 @@
 use chrono::Utc;
+use hms_db::auth::assurance::{BusinessFactorActor, FactorError};
+use hms_db::billing::payment_commands::{get_payment_command, PaymentCreateConflict};
 use hms_db::billing::{
     InvoiceListFilters, NewInvoice, NewPayment, NewPaymentReversal, PaymentListFilters,
     PspPaymentIntentFilters, PspSettlementBatchFilters, PspSettlementLineFilters,
 };
 use hms_domain::billing::{
+    AdmissionBillingBalance, AdmissionBillingQueueItem, PaymentCommandReceipt, PaymentCreateResult,
+};
+use hms_domain::billing::{
     BillingDischargeClearance, BillingListQuery, CreateInvoiceRequest, CreatePaymentRequest,
-    FinalizeInvoiceRequest, InvoiceListItem, InvoiceListQuery, PaymentListItem, PaymentListQuery,
-    PaymentReversalLedgerEntry, PspPaymentIntentListItem, PspPaymentIntentListQuery,
-    PspSettlementBatchListItem, PspSettlementBatchListQuery, PspSettlementLineListItem,
-    PspSettlementLineListQuery, ReceiptListItem, ReversePaymentRequest,
+    FinalizeInvoiceRequest, InvoiceListItem, InvoiceListQuery, InvoicePrintDetail, PaymentListItem,
+    PaymentListQuery, PaymentReversalLedgerEntry, PspPaymentIntentListItem,
+    PspPaymentIntentListQuery, PspSettlementBatchListItem, PspSettlementBatchListQuery,
+    PspSettlementLineListItem, PspSettlementLineListQuery, ReceiptListItem, ReversePaymentRequest,
 };
 use hms_domain::deployment::PermissionCode;
 use uuid::Uuid;
@@ -17,6 +22,51 @@ use super::common;
 use crate::error::ApiError;
 use crate::response::{object, ListResponse, ObjectResponse};
 use crate::state::AppState;
+
+fn payment_authority_expired() -> ApiError {
+    ApiError::forbidden(
+        "payment_authorization_expired",
+        "Current billing access is required. Sign in and review your access.",
+    )
+}
+
+fn payment_authority_error(error: &anyhow::Error) -> Option<ApiError> {
+    ApiError::network_publication(error)
+        .or_else(|| error.is::<FactorError>().then(payment_authority_expired))
+}
+
+fn payment_actor(ctx: &hms_access::RequestContext) -> Result<BusinessFactorActor, ApiError> {
+    if ctx.authorization_deadline.is_none() {
+        return Err(payment_authority_expired());
+    }
+    // Reuse the exact identity/network snapshot. The repository retains it
+    // with ordinary session authority, without requiring a privileged factor.
+    let mut actor = crate::services::auth_factor::privileged_actor(ctx)?;
+    if ctx.offsite == hms_access::OffsiteState::OffsiteFreshReauth {
+        actor.identity.valid_until = actor.identity.valid_until.min(ctx.reauth.required_after);
+    }
+    Ok(actor)
+}
+
+fn payment_create_error(error: &anyhow::Error, keyed: bool) -> ApiError {
+    if !keyed {
+        return ApiError::conflict("payment_create_failed", "Payment could not be saved.");
+    }
+    if let Some(error) = payment_authority_error(error) {
+        return error;
+    }
+    match error.downcast_ref::<PaymentCreateConflict>() {
+        Some(PaymentCreateConflict::InvalidRequestId) => common::validation_error(
+            "client_request_id",
+            "Use a non-nil payment request identifier.",
+        ),
+        Some(reason) => ApiError::conflict(reason.code(), reason.message()),
+        None => ApiError::conflict(
+            "payment_create_unconfirmed",
+            "Payment could not be confirmed. Review the saved payment before trying again.",
+        ),
+    }
+}
 
 #[derive(Clone)]
 pub struct FinancialWorkflowService {
@@ -34,6 +84,63 @@ impl FinancialWorkflowService {
 
     fn pool(&self) -> &hms_db::PgPool {
         self.state.db_pool()
+    }
+
+    pub async fn admission_billing_queue(
+        &self,
+        ctx: &hms_access::RequestContext,
+        query: BillingListQuery,
+    ) -> Result<ListResponse<AdmissionBillingQueueItem>, ApiError> {
+        common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingView)?;
+        let (cursor, limit) = common::decode_page(query.cursor.as_deref(), query.limit)?;
+        let cursor = cursor.map(|value| (value.occurred_at, value.id));
+        let rows = hms_db::billing::admission_balances::queue(
+            self.pool(),
+            self.facility_id(),
+            cursor,
+            limit as i64 + 1,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "admission_billing_unavailable",
+                "Discharge billing could not be loaded.",
+            )
+        })?;
+        Ok(common::page_response(rows, limit, |row| {
+            common::encode_cursor(row.requested_at, row.discharge_case_id)
+        }))
+    }
+
+    pub async fn admission_billing_balance(
+        &self,
+        ctx: &hms_access::RequestContext,
+        discharge: Uuid,
+    ) -> Result<ObjectResponse<AdmissionBillingBalance>, ApiError> {
+        common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingView)?;
+        let missing = || ApiError::not_found("discharge_not_found", "The discharge was not found.");
+        let unavailable = |_| {
+            ApiError::conflict(
+                "admission_billing_unavailable",
+                "Discharge billing could not be loaded.",
+            )
+        };
+        let target =
+            hms_db::billing::admission_balances::target(self.pool(), self.facility_id(), discharge)
+                .await
+                .map_err(unavailable)?
+                .ok_or_else(missing)?;
+        common::load_patient_for_access(&self.state, ctx, target.patient_id).await?;
+        let balance = hms_db::billing::admission_balances::balances(
+            self.pool(),
+            self.facility_id(),
+            discharge,
+            target,
+        )
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(missing)?;
+        Ok(object(balance))
     }
 
     pub async fn list_invoices(
@@ -71,15 +178,64 @@ impl FinancialWorkflowService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<ObjectResponse<InvoiceListItem>, ApiError> {
+        let (invoice, _) = self.load_invoice_for_view(ctx, id).await?;
+        Ok(object(invoice))
+    }
+
+    pub async fn invoice_print_detail(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<ObjectResponse<InvoicePrintDetail>, ApiError> {
+        const MAX_PRINT_LINES: i64 = 100;
+
+        let (invoice, patient) = self.load_invoice_for_view(ctx, id).await?;
+        let lines = hms_db::billing::list_invoice_print_lines(
+            self.pool(),
+            self.facility_id(),
+            invoice.id,
+            MAX_PRINT_LINES + 1,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "invoice_print_load_failed",
+                "Invoice lines could not be loaded.",
+            )
+        })?;
+        if lines.len() > MAX_PRINT_LINES as usize {
+            return Err(ApiError::conflict(
+                "invoice_print_limit",
+                "The invoice has too many lines to print from this view.",
+            ));
+        }
+        Ok(object(InvoicePrintDetail {
+            id: invoice.id,
+            patient_code: invoice.patient_code,
+            patient_display_name: patient.display_name(),
+            invoice_number: invoice.invoice_number,
+            status: invoice.status,
+            gross_amount_minor: invoice.gross_amount_minor,
+            paid_amount_minor: invoice.paid_amount_minor,
+            balance_minor: invoice.balance_minor,
+            currency: invoice.currency,
+            issued_at: invoice.issued_at,
+            lines,
+        }))
+    }
+
+    async fn load_invoice_for_view(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<(InvoiceListItem, hms_domain::patients::PatientRecord), ApiError> {
         common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingView)?;
         let invoice = hms_db::billing::get_invoice(self.pool(), self.facility_id(), id)
             .await
             .map_err(|_| ApiError::conflict("invoice_load_failed", "Invoice could not be loaded."))?
             .ok_or_else(|| ApiError::not_found("invoice_not_found", "Invoice was not found."))?;
-        let _patient =
-            common::load_patient_for_access(&self.state, ctx, invoice.patient_id).await?;
-
-        Ok(object(invoice))
+        let patient = common::load_patient_for_access(&self.state, ctx, invoice.patient_id).await?;
+        Ok((invoice, patient))
     }
 
     pub async fn create_invoice(
@@ -129,7 +285,20 @@ impl FinancialWorkflowService {
             },
         )
         .await
-        .map_err(|_| ApiError::conflict("invoice_create_failed", "Invoice could not be saved."))?;
+        .map_err(|error| {
+            use hms_db::billing::price_versions::PriceVersionError;
+            if matches!(
+                error.downcast_ref::<PriceVersionError>(),
+                Some(PriceVersionError::QuoteChanged)
+            ) {
+                ApiError::conflict(
+                    "invoice_service_price_changed",
+                    "Select the current service price and review the invoice.",
+                )
+            } else {
+                ApiError::conflict("invoice_create_failed", "Invoice could not be saved.")
+            }
+        })?;
         Ok(object(invoice))
     }
 
@@ -257,28 +426,79 @@ impl FinancialWorkflowService {
         &self,
         ctx: &hms_access::RequestContext,
         payload: CreatePaymentRequest,
-    ) -> Result<ObjectResponse<PaymentListItem>, ApiError> {
+    ) -> Result<ObjectResponse<PaymentCreateResult>, ApiError> {
         common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingManage)?;
         common::require_positive(payload.amount_minor, "amount_minor")?;
         common::require_invoice_patient_access(&self.state, ctx, payload.invoice_id).await?;
         let id = Uuid::new_v4();
-        let payment = hms_db::billing::create_payment(
+        let payment = NewPayment {
+            id,
+            facility_id: self.facility_id(),
+            invoice_id: payload.invoice_id,
+            receipt_id: Uuid::new_v4(),
+            receipt_number: format!("RCT-{}", &id.simple().to_string()[..10].to_uppercase()),
+            amount_minor: payload.amount_minor,
+            method: payload.method,
+            cash_session_id: payload.cash_session_id,
+            actor_user_id: ctx.user_id,
+        };
+        let result = if let Some(request_id) = payload.client_request_id {
+            hms_db::billing::create_payment_authorized(
+                self.pool(),
+                payment,
+                request_id,
+                payment_actor(ctx)?,
+            )
+            .await
+            .map_err(|error| payment_create_error(&error, true))?
+        } else {
+            let payment = hms_db::billing::create_payment(self.pool(), payment)
+                .await
+                .map_err(|error| payment_create_error(&error, false))?;
+            PaymentCreateResult {
+                payment,
+                command_receipt: None,
+            }
+        };
+        Ok(object(result))
+    }
+
+    pub async fn get_invoice_payment_request(
+        &self,
+        ctx: &hms_access::RequestContext,
+        invoice_id: Uuid,
+        client_request_id: Uuid,
+    ) -> Result<ObjectResponse<PaymentCommandReceipt>, ApiError> {
+        common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingManage)?;
+        common::require_invoice_patient_access(&self.state, ctx, invoice_id).await?;
+        let receipt = get_payment_command(
             self.pool(),
-            NewPayment {
-                id,
-                facility_id: self.facility_id(),
-                invoice_id: payload.invoice_id,
-                receipt_id: Uuid::new_v4(),
-                receipt_number: format!("RCT-{}", &id.simple().to_string()[..10].to_uppercase()),
-                amount_minor: payload.amount_minor,
-                method: payload.method,
-                cash_session_id: payload.cash_session_id,
-                actor_user_id: ctx.user_id,
-            },
+            payment_actor(ctx)?,
+            invoice_id,
+            client_request_id,
         )
         .await
-        .map_err(|_| ApiError::conflict("payment_create_failed", "Payment could not be saved."))?;
-        Ok(object(payment))
+        .map_err(|error| {
+            if let Some(error) = payment_authority_error(&error) {
+                return error;
+            }
+            if error.downcast_ref::<PaymentCreateConflict>()
+                == Some(&PaymentCreateConflict::InvoiceUnavailable)
+            {
+                return ApiError::not_found("invoice_not_found", "Invoice was not found.");
+            }
+            ApiError::conflict(
+                "payment_command_read_failed",
+                "The saved payment could not be loaded.",
+            )
+        })?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "payment_command_not_found",
+                "The saved payment was not found.",
+            )
+        })?;
+        Ok(object(receipt))
     }
 
     pub async fn finalize_invoice(

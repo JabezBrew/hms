@@ -1,5 +1,21 @@
 # Laboratory catalog administration
 
+The catalogue values editor links to RCPA Table 6 and can add an adult sodium
+or chloride draft for the matching test. It captures the facility assay and the
+published specimen, population, and citation. Existing catalogue review applies
+before saving. Catalogue drafts do not determine clinical result flags.
+
+The availability workspace described below uses the 033 governance contract.
+For custom test creation and scalar corrections using the 035 contract, see
+[governed scalar test definitions](definitions/README.md).
+
+Catalog configuration uses the 052 contract. Panel directories offer creation,
+panel details offer renaming, and test details offer an optional turnaround
+estimate in whole hours. Each editor opens from the current catalog authority,
+previews the exact reviewed request, and requires separate confirmation. A lost
+response keeps the original request pending until an authorized original receipt
+can be reviewed. An unknown turnaround is an explicit `null` estimate.
+
 Checkpoint 27 implements existing-definition availability administration against
 the actual compiled 033 backend and generated 549-operation client. Nine catalog
 operations support this scoped BoardUI workspace. Complete component checks pass:

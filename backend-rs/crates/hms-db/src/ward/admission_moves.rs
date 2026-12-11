@@ -2,7 +2,9 @@
 mod access;
 mod commands;
 mod placement;
+mod primary_team;
 mod reads;
+pub mod team_config;
 use crate::clinical::prescription_courses::PrescriptionAuthorization;
 use crate::{codec, PgPool};
 use chrono::{DateTime, Utc};
@@ -33,6 +35,7 @@ pub enum MoveError {
     RequestConflict,
     Busy,
     TaskLimit,
+    PrimaryTeamChanged,
 }
 impl std::fmt::Display for MoveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -46,6 +49,7 @@ impl std::fmt::Display for MoveError {
             Self::RequestConflict => "admission_move_request_conflict",
             Self::Busy => "admission_move_busy",
             Self::TaskLimit => "admission_move_task_limit",
+            Self::PrimaryTeamChanged => "admission_move_primary_team_changed",
         })
     }
 }
@@ -97,6 +101,7 @@ struct Root {
     section_status: Option<String>,
     encounter_id: Option<Uuid>,
     visit_id: Option<Uuid>,
+    episode_binding_consistent: bool,
     status: String,
     admitted_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
@@ -147,6 +152,7 @@ impl Root {
     fn consistent(&self) -> bool {
         self.active()
             && self.admitted_at.is_some()
+            && self.episode_binding_consistent
             && self.bed_id.is_some()
             && self.bed_code.is_some()
             && self.bed_status.as_deref() == Some("occupied")
@@ -156,7 +162,27 @@ impl Root {
             && self.cleaning_minutes >= 0
     }
 }
-const ROOT_SELECT:&str="SELECT a.id,a.patient_id,a.ward_id,w.name AS ward_name,w.status AS ward_status,w.updated_at AS ward_updated_at,b.updated_at AS bed_updated_at,s.updated_at AS section_updated_at,a.bed_id,b.bed_code,b.status AS bed_status,b.section_id,s.name AS section_name,s.status AS section_status,a.encounter_id,a.visit_id,a.status,a.admitted_at,a.updated_at,a.placement_revision,a.placement_history_partial,a.placement_known_from,COALESCE(w.bed_cleaning_minutes_override,60) AS cleaning_minutes FROM admission_cases a JOIN wards w ON w.id=a.ward_id AND w.facility_id=a.facility_id LEFT JOIN beds b ON b.id=a.bed_id AND b.facility_id=a.facility_id AND b.ward_id=a.ward_id LEFT JOIN ward_sections s ON s.id=b.section_id AND s.facility_id=a.facility_id AND s.ward_id=a.ward_id WHERE a.facility_id=$1 AND a.id=$2 AND a.patient_id=$3";
+// The admission identity trigger validates new bindings only. Older rows can
+// still have simple foreign keys to another patient's encounter or visit.
+const ROOT_SELECT: &str = r#"
+    SELECT a.id,a.patient_id,a.ward_id,w.name AS ward_name,w.status AS ward_status,
+           w.updated_at AS ward_updated_at,b.updated_at AS bed_updated_at,s.updated_at AS section_updated_at,
+           a.bed_id,b.bed_code,b.status AS bed_status,b.section_id,s.name AS section_name,s.status AS section_status,
+           CASE WHEN a.visit_id IS NULL OR v.id IS NOT NULL THEN e.id END AS encounter_id,
+           v.id AS visit_id,
+           (a.encounter_id IS NULL OR e.id IS NOT NULL) AND (a.visit_id IS NULL OR v.id IS NOT NULL)
+               AS episode_binding_consistent,
+           a.status,a.admitted_at,a.updated_at,a.placement_revision,a.placement_history_partial,a.placement_known_from,
+           COALESCE(w.bed_cleaning_minutes_override,60) AS cleaning_minutes
+    FROM admission_cases a
+    JOIN wards w ON w.id=a.ward_id AND w.facility_id=a.facility_id
+    LEFT JOIN beds b ON b.id=a.bed_id AND b.facility_id=a.facility_id AND b.ward_id=a.ward_id
+    LEFT JOIN ward_sections s ON s.id=b.section_id AND s.facility_id=a.facility_id AND s.ward_id=a.ward_id
+    LEFT JOIN encounters e ON e.id=a.encounter_id AND e.facility_id=a.facility_id AND e.patient_id=a.patient_id
+        AND e.visit_id IS NOT DISTINCT FROM a.visit_id
+    LEFT JOIN visits v ON v.id=a.visit_id AND v.facility_id=a.facility_id AND v.patient_id=a.patient_id
+    WHERE a.facility_id=$1 AND a.id=$2 AND a.patient_id=$3
+"#;
 async fn root(
     tx: &mut Tx<'_>,
     actor: &AdmissionMoveActor,

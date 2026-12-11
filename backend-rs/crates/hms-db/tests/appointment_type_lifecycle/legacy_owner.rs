@@ -124,10 +124,12 @@ async fn pre029_foreign_scope_memberships_cannot_disappear_into_unrestricted_new
         .fetch_one(&pool)
         .await
         .unwrap();
-    let day = Utc::now().date_naive() + Duration::days(8);
-    let at = day.and_hms_opt(8, 0, 0).unwrap().and_utc();
+    let first_day = Utc::now().date_naive() + Duration::days(8);
     let mut fixtures = Vec::new();
-    for kind in ["foreign", "local", "empty"] {
+    // Give each membership control an independent booking window for this patient.
+    for (index, kind) in ["foreign", "local", "empty"].into_iter().enumerate() {
+        let day = first_day + Duration::days(index as i64);
+        let at = day.and_hms_opt(8, 0, 0).unwrap().and_utc();
         let typ = Uuid::new_v4();
         sqlx::query("INSERT INTO appointment_types(id,facility_id,code,name,default_duration_minutes)VALUES($1,$2,$3,'Synthetic exact child type',30)").bind(typ).bind(f).bind(format!("SYNTH23CHILD{kind}")).execute(&pool).await.unwrap();
         let t = Uuid::new_v4();
@@ -141,11 +143,12 @@ async fn pre029_foreign_scope_memberships_cannot_disappear_into_unrestricted_new
             sqlx::query("INSERT INTO clinic_session_appointment_types(facility_id,clinic_session_id,appointment_type_id)VALUES($1,$2,$3)").bind(child_f).bind(session).bind(typ).execute(&pool).await.unwrap();
         }
         sqlx::query("INSERT INTO appointments(id,facility_id,patient_id,clinic_session_id,appointment_type_id,starts_at,ends_at,status,created_by_user_id)VALUES($1,$2,$3,$4,$5,$6,$7,'scheduled',$8)").bind(old_booking).bind(f).bind(patient).bind(session).bind(if kind=="local" {Some(typ)}else{None}).bind(at).bind(at+Duration::minutes(30)).bind(actor).execute(&pool).await.unwrap();
-        fixtures.push((kind, t, session, old_booking, typ));
+        fixtures.push((kind, t, session, old_booking, typ, at));
     }
     hms_db::migrate::run(&pool).await.unwrap();
     let mut facts = Vec::new();
-    for (kind, t, session, old_booking, typ) in fixtures {
+    for (kind, t, session, old_booking, typ, at) in fixtures {
+        let day = at.date_naive();
         let future: bool = sqlx::query_scalar(
             "SELECT appointment_type_has_future_generator($1,$2,clock_timestamp())",
         )

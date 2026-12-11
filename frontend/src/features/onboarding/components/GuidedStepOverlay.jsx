@@ -380,15 +380,15 @@ export default function GuidedStepOverlay({
   return createPortal(
     <div className="pointer-events-none fixed inset-0 z-[95]" aria-hidden>
       <div
-        className="absolute rounded-xl border-2 border-amber-500/80 bg-amber-500/10 shadow-[0_0_0_9999px_rgba(15,23,42,0.22)] transition-all duration-200"
+        className="absolute rounded-[14px] border-2 border-primary/80 bg-primary/10 shadow-[0_0_0_9999px_rgba(32,51,45,0.22)] transition-all duration-200"
         style={layout.highlightStyle}
       />
       <div
         ref={tooltipRef}
-        className="absolute w-[304px] max-w-[calc(100vw-1.5rem)] rounded-xl border border-amber-500/40 bg-card/95 px-3 py-2.5 shadow-2xl backdrop-blur"
+        className="absolute w-[304px] max-w-[calc(100vw-1.5rem)] rounded-[14px] border border-primary/30 bg-card/95 px-3.5 py-3 shadow-[var(--shadow-card)] backdrop-blur"
         style={layout.tooltipCoordinates}
       >
-        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-amber-600">
+        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary">
           Step {currentStepNumber} of {totalSteps}
         </p>
         {title && <p className="mt-1 text-sm font-semibold leading-tight text-foreground">{title}</p>}
@@ -396,7 +396,7 @@ export default function GuidedStepOverlay({
         {showArrow && (
           <span
             className={cn(
-              'absolute size-3.5 rotate-45 border border-amber-500/40 bg-card/95',
+              'absolute size-3.5 rotate-45 border border-primary/30 bg-card/95',
               arrowClassForPlacement(layout.resolvedPlacement)
             )}
           />

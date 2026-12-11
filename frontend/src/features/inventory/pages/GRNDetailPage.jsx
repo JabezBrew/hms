@@ -366,6 +366,7 @@ function GRNDetailHeader({
   hasQualityIssues,
   canInspect,
   canAccept,
+  acceptLabel,
   inspectPending,
   onBack,
   onRefresh,
@@ -419,7 +420,7 @@ function GRNDetailHeader({
           {canAccept && (
             <Button onClick={onOpenAcceptDialog}>
               <Check className="size-4 mr-2" />
-              Accept & Update Stock
+              {acceptLabel}
             </Button>
           )}
           <DropdownMenu>
@@ -757,6 +758,8 @@ function GRNActivityCard({ grn }) {
 
 function AcceptGRNDialog({
   open,
+  recordsStock,
+  acceptLabel,
   items,
   totalReceived,
   totalAccepted,
@@ -769,38 +772,41 @@ function AcceptGRNDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Accept GRN & Update Stock</DialogTitle>
+          <DialogTitle>{recordsStock ? 'Accept GRN & Update Stock' : 'Accept GRN?'}</DialogTitle>
           <DialogDescription>
-            This will accept the GRN and create stock entries for all accepted items.
-            This action cannot be undone.
+            {recordsStock
+              ? 'This will accept the GRN and create stock entries for all accepted items. This action cannot be undone.'
+              : 'This records the note’s acceptance. Record the delivery in stock separately.'}
           </DialogDescription>
         </DialogHeader>
-        <div className="py-4">
-          <div className="bg-muted/50 rounded-lg p-4 space-y-2">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Items</span>
-              <span className="font-mono">{items.length}</span>
+        {recordsStock && (
+          <div className="py-4">
+            <div className="bg-muted/50 rounded-lg p-4 space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Items</span>
+                <span className="font-mono">{items.length}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Total Received</span>
+                <span className="font-mono">{formatNumber(totalReceived)}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">To Be Accepted</span>
+                <span className="font-mono font-semibold text-emerald-500">
+                  {formatNumber(totalAccepted)}
+                </span>
+              </div>
             </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Total Received</span>
-              <span className="font-mono">{formatNumber(totalReceived)}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">To Be Accepted</span>
-              <span className="font-mono font-semibold text-emerald-500">
-                {formatNumber(totalAccepted)}
-              </span>
-            </div>
+            {hasQualityIssues && (
+              <div className="mt-4 p-3 bg-amber-500/10 rounded-lg flex items-start gap-2">
+                <AlertTriangle className="size-4 text-amber-500 mt-0.5" />
+                <p className="text-sm text-amber-500">
+                  This GRN has quality issues. Only accepted items will be added to stock.
+                </p>
+              </div>
+            )}
           </div>
-          {hasQualityIssues && (
-            <div className="mt-4 p-3 bg-amber-500/10 rounded-lg flex items-start gap-2">
-              <AlertTriangle className="size-4 text-amber-500 mt-0.5" />
-              <p className="text-sm text-amber-500">
-                This GRN has quality issues. Only accepted items will be added to stock.
-              </p>
-            </div>
-          )}
-        </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
@@ -811,7 +817,7 @@ function AcceptGRNDialog({
             ) : (
               <Check className="size-4 mr-2" />
             )}
-            Accept & Update Stock
+            {acceptLabel}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -825,7 +831,9 @@ function AcceptGRNDialog({
 export default function GRNDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const grnItemEditingAvailable = !isRustV2ApiMode();
+  const rustV2 = isRustV2ApiMode();
+  const grnItemEditingAvailable = !rustV2;
+  const acceptLabel = rustV2 ? 'Accept GRN' : 'Accept & Update Stock';
   const [acceptDialogOpen, setAcceptDialogOpen] = useState(false);
   const { data: grn, isLoading, error, refetch } = useGRN(id);
   const inspectMutation = useInspectGRN();
@@ -847,7 +855,7 @@ export default function GRNDetailPage() {
   const handleAccept = async () => {
     try {
       await acceptMutation.mutateAsync(id);
-      toast.success('GRN accepted - stock updated');
+      toast.success(rustV2 ? 'GRN accepted' : 'GRN accepted - stock updated');
       setAcceptDialogOpen(false);
     } catch (error) {
       toast.error(error.message || 'Failed to accept GRN');
@@ -891,6 +899,7 @@ export default function GRNDetailPage() {
         hasQualityIssues={hasQualityIssues}
         canInspect={canInspect}
         canAccept={canAccept}
+        acceptLabel={acceptLabel}
         inspectPending={inspectMutation.isPending}
         onBack={handleBack}
         onRefresh={refetch}
@@ -942,6 +951,8 @@ export default function GRNDetailPage() {
 
         <AcceptGRNDialog
           open={acceptDialogOpen}
+          recordsStock={!rustV2}
+          acceptLabel={acceptLabel}
           items={items}
           totalReceived={totalReceived}
           totalAccepted={totalAccepted}

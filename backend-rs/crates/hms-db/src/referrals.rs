@@ -1,14 +1,19 @@
+pub mod destinations;
 pub mod response_records;
 use chrono::{DateTime, Utc};
 use hms_domain::referrals::{
-    ClinicWaitlistEntryListItem, ClinicWaitlistStatus, ReferralListItem, ReferralPriority,
+    ClinicWaitlistEntryListItem, ClinicWaitlistStatus, ReferralDestination,
+    ReferralDestinationKind, ReferralListItem, ReferralMailbox, ReferralPriority,
     ReferralSlaDashboard, ReferralSlaRiskSummary, ReferralSlaState, ReferralStatus,
 };
 use serde_json::json;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use crate::admin::{insert_audit_event, NewAuditEvent};
+use crate::admin::{insert_audit_event, insert_audit_event_tx, NewAuditEvent};
+use crate::care::{
+    create_booked_appointment_in_transaction, insert_appointment_history, NewBookedAppointment,
+};
 use crate::codec;
 use crate::PgPool;
 
@@ -94,10 +99,13 @@ pub async fn list_referrals(
     cursor: Option<ReferralCursor>,
     limit: i64,
     status: Option<ReferralStatus>,
+    viewer: Uuid,
+    mailbox: Option<ReferralMailbox>,
 ) -> anyhow::Result<Vec<ReferralListItem>> {
     let mut query = referral_query();
     query.push(" WHERE referrals.facility_id = ");
     query.push_bind(facility_id);
+    append_mailbox(&mut query, viewer, mailbox);
     if let Some(status) = status {
         query.push(" AND referrals.status = ");
         query.push_bind(codec::encode(status)?);
@@ -113,10 +121,77 @@ pub async fn list_referrals(
     rows.into_iter().map(referral_from_row).collect()
 }
 
+fn append_mailbox(
+    query: &mut QueryBuilder<'static, Postgres>,
+    viewer: Uuid,
+    mailbox: Option<ReferralMailbox>,
+) {
+    match mailbox {
+        Some(ReferralMailbox::Sent) => {
+            query
+                .push(" AND referrals.created_by_user_id = ")
+                .push_bind(viewer);
+        }
+        Some(ReferralMailbox::Inbox) => {
+            query
+                .push(" AND (referrals.destination_user_id = ")
+                .push_bind(viewer)
+                .push(" OR referrals.destination_unit_id IN (SELECT id FROM organization_units WHERE facility_id = referrals.facility_id AND referral_destination_reviewer(facility_id, ")
+                .push_bind(viewer)
+                .push(", NULL, id)))");
+        }
+        None => {
+            query
+                .push(" AND (NOT (")
+                .push(destinations::PARTICULAR_DESTINATION)
+                .push(") OR referrals.created_by_user_id = ")
+                .push_bind(viewer)
+                .push(" OR referrals.accepted_by_user_id = ")
+                .push_bind(viewer)
+                .push(" OR ")
+                .push(destinations::RECEIVER)
+                .push_bind(viewer)
+                .push(", referrals.destination_user_id, referrals.destination_unit_id))");
+        }
+    }
+}
+
 pub async fn create_referral(
     pool: &PgPool,
     referral: NewReferral,
 ) -> anyhow::Result<ReferralListItem> {
+    create_referral_to(pool, referral, None)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("referral was not created"))
+}
+
+pub async fn create_referral_to(
+    pool: &PgPool,
+    mut referral: NewReferral,
+    destination: Option<ReferralDestination>,
+) -> anyhow::Result<Option<ReferralListItem>> {
+    let mut tx = pool.begin().await?;
+    let destination_kind = destination.as_ref().map(|destination| destination.kind);
+    let (user, unit) = if let Some(destination) = destination {
+        let Some(label) = destinations::label(
+            &mut tx,
+            referral.facility_id,
+            destination.kind,
+            destination.id,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        referral.to_service = label;
+        if destination.kind == ReferralDestinationKind::Clinician {
+            (Some(destination.id), None)
+        } else {
+            (None, Some(destination.id))
+        }
+    } else {
+        (None, None)
+    };
     sqlx::query(
         r#"
         INSERT INTO referrals (
@@ -128,9 +203,11 @@ pub async fn create_referral(
             status,
             reason,
             sla_due_at,
-            created_by_user_id
+            created_by_user_id,
+            destination_user_id,
+            destination_unit_id
         )
-        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
         WHERE EXISTS (
             SELECT 1
             FROM patients
@@ -148,10 +225,36 @@ pub async fn create_referral(
     .bind(referral.reason)
     .bind(referral.sla_due_at)
     .bind(referral.created_by_user_id)
-    .execute(pool)
+    .bind(user)
+    .bind(unit)
+    .execute(&mut *tx)
     .await?;
-
-    referral_by_id(pool, referral.facility_id, referral.id).await
+    let row = referral_query()
+        .push(" WHERE referrals.facility_id = ")
+        .push_bind(referral.facility_id)
+        .push(" AND referrals.id = ")
+        .push_bind(referral.id)
+        .build_query_as::<ReferralRow>()
+        .fetch_optional(&mut *tx)
+        .await?;
+    let result = row.map(referral_from_row).transpose()?;
+    if let (Some(_), Some(kind)) = (&result, destination_kind) {
+        insert_audit_event_tx(
+            &mut tx,
+            NewAuditEvent {
+                facility_id: referral.facility_id,
+                actor_user_id: Some(referral.created_by_user_id),
+                request_id: None,
+                event_type: "referral.addressed".to_owned(),
+                resource_type: "referral".to_owned(),
+                resource_id: Some(referral.id),
+                metadata: json!({"destination_kind": kind}),
+            },
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(result)
 }
 
 /// Trusted fixture/import compatibility. Product HTTP uses proof-bearing
@@ -321,6 +424,27 @@ pub async fn get_referral(
     optional_referral_by_id(pool, facility_id, referral_id).await
 }
 
+pub async fn get_referral_for_view(
+    pool: &PgPool,
+    facility: Uuid,
+    id: Uuid,
+    viewer: Uuid,
+    mailbox: Option<ReferralMailbox>,
+) -> anyhow::Result<Option<ReferralListItem>> {
+    let mut query = referral_query();
+    query
+        .push(" WHERE referrals.facility_id = ")
+        .push_bind(facility)
+        .push(" AND referrals.id = ")
+        .push_bind(id);
+    append_mailbox(&mut query, viewer, mailbox);
+    let row = query
+        .build_query_as::<ReferralRow>()
+        .fetch_optional(pool)
+        .await?;
+    row.map(referral_from_row).transpose()
+}
+
 pub async fn referral_sla_state(
     pool: &PgPool,
     facility_id: Uuid,
@@ -335,6 +459,7 @@ pub async fn referral_sla_state(
 pub async fn referral_sla_dashboard(
     pool: &PgPool,
     facility_id: Uuid,
+    viewer: Uuid,
 ) -> anyhow::Result<ReferralSlaDashboard> {
     let row = sqlx::query_as::<_, ReferralSlaSummaryRow>(
         r#"
@@ -353,9 +478,13 @@ pub async fn referral_sla_dashboard(
                )::bigint AS due_soon
         FROM referrals
         WHERE facility_id = $1
+          AND ((destination_user_id IS NULL AND destination_unit_id IS NULL)
+               OR created_by_user_id = $2 OR accepted_by_user_id = $2
+               OR referral_destination_reviewer(facility_id, $2, destination_user_id, destination_unit_id))
         "#,
     )
     .bind(facility_id)
+    .bind(viewer)
     .fetch_one(pool)
     .await?;
 
@@ -374,10 +503,14 @@ pub async fn list_clinic_waitlist_entries(
     facility_id: Uuid,
     cursor: Option<ReferralCursor>,
     limit: i64,
+    active_only: bool,
 ) -> anyhow::Result<Vec<ClinicWaitlistEntryListItem>> {
     let mut query = clinic_waitlist_query();
     query.push(" WHERE clinic_waitlist_entries.facility_id = ");
     query.push_bind(facility_id);
+    if active_only {
+        query.push(" AND clinic_waitlist_entries.status IN ('waiting', 'offered')");
+    }
     append_cursor(
         &mut query,
         "clinic_waitlist_entries.created_at",
@@ -491,13 +624,49 @@ pub async fn offer_next_clinic_waitlist_entry(
 
 pub async fn promote_clinic_waitlist_entry(
     pool: &PgPool,
-    facility_id: Uuid,
     entry_id: Uuid,
-    appointment_id: Uuid,
-    actor_user_id: Uuid,
+    booking: NewBookedAppointment,
+    manual_reason: Option<&str>,
     request_id: Option<String>,
 ) -> anyhow::Result<Option<ClinicWaitlistEntryListItem>> {
-    let updated_id = sqlx::query_scalar::<_, Uuid>(
+    let facility_id = booking.facility_id;
+    let actor_user_id = booking.created_by_user_id;
+    let mut tx = pool.begin().await?;
+    // Cancel and offer only contend on the waitlist row. The booking engine
+    // takes session and participant locks after this exclusive entry claim.
+    let eligible = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM clinic_waitlist_entries
+         WHERE facility_id = $1 AND id = $2 AND patient_id = $3
+           AND status IN ('waiting', 'offered')
+         FOR UPDATE NOWAIT",
+    )
+    .bind(facility_id)
+    .bind(entry_id)
+    .bind(booking.patient_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if eligible.is_none() {
+        return Ok(None);
+    }
+
+    let appointment = create_booked_appointment_in_transaction(pool, &mut tx, booking).await?;
+    if let Some(reason) = manual_reason {
+        insert_appointment_history(
+            &mut tx,
+            facility_id,
+            appointment.id,
+            "manual_booked",
+            actor_user_id,
+            Some(reason),
+            None,
+            None,
+            Some(appointment.starts_at),
+            Some(appointment.ends_at),
+        )
+        .await?;
+    }
+
+    sqlx::query_scalar::<_, Uuid>(
         r#"
         UPDATE clinic_waitlist_entries
         SET status = $1,
@@ -508,53 +677,51 @@ pub async fn promote_clinic_waitlist_entry(
         WHERE facility_id = $4
           AND id = $5
           AND status IN ($6, $7)
-          AND EXISTS (
-              SELECT 1
-              FROM appointments
-              WHERE appointments.facility_id = clinic_waitlist_entries.facility_id
-                AND appointments.id = $2
-                AND appointments.patient_id = clinic_waitlist_entries.patient_id
-          )
+          AND patient_id = $8
         RETURNING id
         "#,
     )
     .bind(codec::encode(ClinicWaitlistStatus::Promoted)?)
-    .bind(appointment_id)
+    .bind(appointment.id)
     .bind(actor_user_id)
     .bind(facility_id)
     .bind(entry_id)
     .bind(codec::encode(ClinicWaitlistStatus::Waiting)?)
     .bind(codec::encode(ClinicWaitlistStatus::Offered)?)
-    .fetch_optional(pool)
+    .bind(appointment.patient_id)
+    .fetch_one(&mut *tx)
     .await?;
 
-    if let Some(id) = updated_id {
-        insert_audit_event(
-            pool,
-            NewAuditEvent {
-                facility_id,
-                actor_user_id: Some(actor_user_id),
-                request_id,
-                event_type: "clinic_waitlist.promoted".to_owned(),
-                resource_type: "clinic_waitlist_entry".to_owned(),
-                resource_id: Some(id),
-                metadata: json!({ "appointment_id": appointment_id }),
-            },
-        )
-        .await?;
-    }
-
-    optional_waitlist_by_id(pool, facility_id, entry_id).await
+    insert_audit_event_tx(
+        &mut tx,
+        NewAuditEvent {
+            facility_id,
+            actor_user_id: Some(actor_user_id),
+            request_id,
+            event_type: "clinic_waitlist.promoted".to_owned(),
+            resource_type: "clinic_waitlist_entry".to_owned(),
+            resource_id: Some(entry_id),
+            metadata: json!({ "appointment_id": appointment.id }),
+        },
+    )
+    .await?;
+    let entry = optional_waitlist_by_id(&mut *tx, facility_id, entry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("clinic waitlist entry was not found after promotion"))?;
+    tx.commit().await?;
+    Ok(Some(entry))
 }
 
 pub async fn cancel_clinic_waitlist_entry(
     pool: &PgPool,
     facility_id: Uuid,
     entry_id: Uuid,
+    patient_id: Uuid,
     actor_user_id: Uuid,
     reason: String,
     request_id: Option<String>,
 ) -> anyhow::Result<Option<ClinicWaitlistEntryListItem>> {
+    let mut tx = pool.begin().await?;
     let updated_id = sqlx::query_scalar::<_, Uuid>(
         r#"
         UPDATE clinic_waitlist_entries
@@ -566,6 +733,7 @@ pub async fn cancel_clinic_waitlist_entry(
         WHERE facility_id = $4
           AND id = $5
           AND status IN ($6, $7)
+          AND patient_id = $8
         RETURNING id
         "#,
     )
@@ -576,26 +744,31 @@ pub async fn cancel_clinic_waitlist_entry(
     .bind(entry_id)
     .bind(codec::encode(ClinicWaitlistStatus::Waiting)?)
     .bind(codec::encode(ClinicWaitlistStatus::Offered)?)
-    .fetch_optional(pool)
+    .bind(patient_id)
+    .fetch_optional(&mut *tx)
     .await?;
 
-    if let Some(id) = updated_id {
-        insert_audit_event(
-            pool,
-            NewAuditEvent {
-                facility_id,
-                actor_user_id: Some(actor_user_id),
-                request_id,
-                event_type: "clinic_waitlist.cancelled".to_owned(),
-                resource_type: "clinic_waitlist_entry".to_owned(),
-                resource_id: Some(id),
-                metadata: json!({ "reason_recorded": true }),
-            },
-        )
-        .await?;
-    }
-
-    optional_waitlist_by_id(pool, facility_id, entry_id).await
+    let Some(id) = updated_id else {
+        return Ok(None);
+    };
+    insert_audit_event_tx(
+        &mut tx,
+        NewAuditEvent {
+            facility_id,
+            actor_user_id: Some(actor_user_id),
+            request_id,
+            event_type: "clinic_waitlist.cancelled".to_owned(),
+            resource_type: "clinic_waitlist_entry".to_owned(),
+            resource_id: Some(id),
+            metadata: json!({ "reason_recorded": true }),
+        },
+    )
+    .await?;
+    let entry = optional_waitlist_by_id(&mut *tx, facility_id, entry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("clinic waitlist entry was not found after cancellation"))?;
+    tx.commit().await?;
+    Ok(Some(entry))
 }
 
 fn referral_query() -> QueryBuilder<'static, Postgres> {
@@ -671,16 +844,6 @@ fn append_cursor(
     }
 }
 
-async fn referral_by_id(
-    pool: &PgPool,
-    facility_id: Uuid,
-    referral_id: Uuid,
-) -> anyhow::Result<ReferralListItem> {
-    optional_referral_by_id(pool, facility_id, referral_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("referral was not found after write"))
-}
-
 async fn optional_referral_by_id(
     pool: &PgPool,
     facility_id: Uuid,
@@ -708,8 +871,8 @@ async fn waitlist_by_id(
         .ok_or_else(|| anyhow::anyhow!("clinic waitlist entry was not found after write"))
 }
 
-async fn optional_waitlist_by_id(
-    pool: &PgPool,
+async fn optional_waitlist_by_id<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     facility_id: Uuid,
     entry_id: Uuid,
 ) -> anyhow::Result<Option<ClinicWaitlistEntryListItem>> {
@@ -720,7 +883,7 @@ async fn optional_waitlist_by_id(
     query.push_bind(entry_id);
     let row = query
         .build_query_as::<ClinicWaitlistEntryRow>()
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?;
     row.map(waitlist_from_row).transpose()
 }

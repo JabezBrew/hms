@@ -27,7 +27,7 @@ describe('Rust V2 system bridge', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('adapts Rust feature keys to the existing JS route feature keys', async () => {
+  it.each([false, true])('adapts Rust feature keys with department rosters enabled=%s', async (departmentRosters) => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -51,6 +51,7 @@ describe('Rust V2 system bridge', () => {
               referrals: true,
               dashboards: true,
               admin: true,
+              ...(departmentRosters ? { department_rosters: true } : {}),
             },
             capabilities: {
               outpatient_requires_active_clinic_schedule: false,
@@ -89,7 +90,7 @@ describe('Rust V2 system bridge', () => {
       nursing_workflows: true,
       insurance_claims: true,
       audit: true,
-      department_rosters: true,
+      department_rosters: departmentRosters,
     });
     expect(response.capabilities).toMatchObject({
       outpatient_requires_active_clinic_schedule: false,

@@ -1,6 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   usePatientChronicleStartup,
@@ -10,6 +9,7 @@ import {
   usePatientIdentityLookupSession,
 } from '../usePatientQueries';
 import { patientsApi } from '@/features/patients/api';
+import { createClockHarness } from '@/features/laboratory/ordered-definition/__tests__/clockHarness';
 
 vi.mock('@/features/patients/api', () => ({
   patientsApi: {
@@ -21,29 +21,16 @@ vi.mock('@/features/patients/api', () => ({
   },
 }));
 
-function createWrapperWithClient() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        gcTime: 0,
-        retry: false,
-      },
-    },
-  });
-
-  function Wrapper({ children }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  }
-
-  return { queryClient, wrapper: Wrapper };
-}
+let harness;
+const createWrapperWithClient = () => ({ queryClient: harness.model.client, wrapper: harness.Wrapper });
+afterEach(() => { cleanup(); harness?.dispose(); });
 
 function createWrapper() {
   return createWrapperWithClient().wrapper;
 }
 
 describe('usePatientQueries Rust V2 behavior', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     patientsApi.getCurrentContexts.mockResolvedValue({
       patient_id: 'patient-1',
@@ -63,6 +50,7 @@ describe('usePatientQueries Rust V2 behavior', () => {
       candidates: [],
       strong_duplicate_found: false,
     });
+    harness = await createClockHarness();
   });
 
   it('threads React Query AbortSignal into patient history reads', async () => {

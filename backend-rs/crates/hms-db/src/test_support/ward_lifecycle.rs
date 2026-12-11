@@ -205,6 +205,7 @@ pub async fn move_admission(
                 .task_membership_token
                 .ok_or_else(|| anyhow::anyhow!("synthetic task membership unavailable"))?,
             task_policy: AdmissionMoveTaskPolicy::RouteAllClearAssignees,
+            primary_team_review: None,
             reason: "Synthetic reviewed fixture movement".into(),
         },
     )

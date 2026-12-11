@@ -21,13 +21,13 @@ import { authorizationIdentity } from '@/shared/lib/authorizationScope';
 vi.mock('@/hooks/useWebSocket', () => ({ useNotificationWebSocket: vi.fn() }));
 vi.mock('@/components/layout/layout', () => ({ Layout: ({ children }) => <main>{children}</main> }));
 vi.mock('sonner', () => { const fn = vi.fn(); fn.warning = vi.fn(); fn.info = vi.fn(); fn.error = vi.fn(); return { toast: fn }; });
-vi.mock('@/shared/hooks/usePageVisibility', () => ({ usePageVisibility: () => ({ isPageActive: true }) }));
+vi.mock('@/shared/hooks/usePageVisibility', () => ({ usePageVisibility: () => ({ isPageActive }) }));
 const runtime = window.__HMS_RUNTIME_CONFIG__;
-let user, raw, client, paths, permitted;
+let user, raw, client, paths, permitted, isPageActive;
 beforeEach(() => {
   __resetV2ApiClientForTests(); sessionStorage.clear(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2' };
   raw = token(null, { permissions: ['appointment.view', 'appointment.manage', 'patient.demographics.view', 'system.deployment_capabilities.view'], features: ['appointments'], patient_visibility: ['demographics'] });
-  user = providerUser(adaptV2AuthTokenResponse({ data: raw }), 'HMS'); client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }); paths = []; permitted = false;
+  user = providerUser(adaptV2AuthTokenResponse({ data: raw }), 'HMS'); client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }); paths = []; permitted = false; isPageActive = true;
   configureV2ApiClient({ getAccessToken: () => raw.access_token, getFacilityCode: () => 'HMS', canRefreshSession: () => false });
   vi.stubGlobal('fetch', vi.fn(async url => {
     const path = new URL(url).pathname; paths.push(path);
@@ -114,6 +114,45 @@ it('runs authorized notification preview requests and does not turn a denied unr
   await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications unavailable' })).toBeInTheDocument());
   expect(client.getQueryCache().getAll().some(q => q.queryKey[0] === 'referralNotificationCount' && q.state.status === 'error')).toBe(true);
 });
+it('polls bounded Rust referral previews only while the authorized bell is open and the page is active', async () => {
+  grantNotifications();
+  setAuthJSON('user', user);
+  const requests = [];
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/notifications')) {
+      requests.push([parsed.searchParams.get('limit'), parsed.searchParams.has('unread_only')]);
+    }
+    return json([]);
+  });
+  const view = mount(<NotificationCenter />);
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests).toEqual(expect.arrayContaining([['20', false], ['100', true]]));
+
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(requests).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(requests).toHaveLength(4);
+    expect(requests.slice(2)).toEqual(expect.arrayContaining([['20', false], ['100', true]]));
+
+    isPageActive = false;
+    view.rerender(tree(<NotificationCenter />));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(requests).toHaveLength(4);
+
+    user = { ...user, adminAccess: { ...user.adminAccess, capabilities: ['patient.demographics.view'] } };
+    isPageActive = true;
+    view.rerender(tree(<NotificationCenter />));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(requests).toHaveLength(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it.each(['dashboard.view', 'dashboards'])('does not mount an admin snapshot monitor with only %s', async value => {
   user.role = 'admin'; user.adminAccess.capabilities = value === 'dashboard.view' ? [value] : [];
   user.accessContext.features = value === 'dashboards' ? [value] : [];
@@ -123,17 +162,17 @@ it('loads the admin monitor snapshot when the actual capability and feature both
   permitted = true; user.role = 'admin'; user.adminAccess.capabilities.push('dashboard.view'); user.accessContext.features.push('dashboards');
   mount(<CriticalAlertsMonitor />); await waitFor(() => expect(paths).toEqual(['/api/v2/dashboards/snapshot']));
 });
-const inpatientPermissions = ['ward.view', 'admission.manage', 'nursing.task.manage'];
-const inpatientFeatures = ['wards', 'admissions', 'nursing'];
-it.each([...inpatientPermissions, ...inpatientFeatures, 'patient.demographics.view', 'demographics'])('withholds the doctor inpatient preview if %s is absent', async missing => {
-  user.role = 'doctor'; user.adminAccess.capabilities = [...inpatientPermissions, 'patient.demographics.view'].filter(p => p !== missing);
-  user.accessContext.features = inpatientFeatures.filter(f => f !== missing); user.accessContext.patient_visibility = missing === 'demographics' ? [] : ['demographics'];
-  mount(<CriticalAlertsMonitor />); await pause(); expect(paths).toEqual([]);
-});
-it('loads all three inpatient preview requests only with the complete current grants', async () => {
-  permitted = true; user.role = 'doctor'; user.adminAccess.capabilities.push(...inpatientPermissions); user.accessContext.features.push(...inpatientFeatures);
-  mount(<CriticalAlertsMonitor />); await waitFor(() => expect(paths).toHaveLength(3));
-  expect(paths.sort()).toEqual(['/api/v2/discharges', '/api/v2/nursing/tasks', '/api/v2/wards/board']);
+it('keeps the legacy inpatient monitor detached in Rust even with broad current authority', async () => {
+  user.role = 'doctor';
+  user.adminAccess.capabilities = [
+    'ward.view', 'ward_board.view_all', 'admission.manage', 'nursing.task.manage',
+    'patient.demographics.view',
+  ];
+  user.accessContext.features = ['wards', 'admissions', 'nursing'];
+  user.accessContext.patient_visibility = ['demographics', 'full_clinical'];
+  mount(<CriticalAlertsMonitor />);
+  await pause();
+  expect(paths).toEqual([]);
 });
 it('does not render the default admin dashboard without current snapshot grants', async () => {
   user.role = 'admin'; mount(<RoleDashboard />); await pause();

@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 import { wardBoardApi } from '@/features/ward-board/api';
+import { useRustRealtime } from '@/hooks/websocket/useRustRealtime';
 import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { WardBoardWebSocket } from '@/lib/websocket';
@@ -23,12 +25,14 @@ function sanitizeBoardFiltersForKey(filters = {}) {
 
 export const wardBoardKeys = {
   ...baseKeys,
-  context: () => [...baseKeys.all, 'context'],
-  board: (filters) => [...baseKeys.lists(), { filters: sanitizeBoardFiltersForKey(filters) }],
+  context: (scope) => [...baseKeys.all, 'context', ...(scope ? [scope] : [])],
+  board: (filters, scope) => [...baseKeys.lists(), { filters: sanitizeBoardFiltersForKey(filters), ...(scope ? { scope } : {}) }],
   patients: () => [...baseKeys.all, 'patients'],
   patientScoped: (patientId, admissionId, scope) => [...baseKeys.all, 'patients', scope, hashQueryValue(JSON.stringify([patientId, admissionId]))],
   patient: (patientId) => [...baseKeys.all, 'patients', hashQueryValue(patientId)],
 };
+
+const BOARD_REFRESH_INTERVAL = 30_000;
 
 const WARD_BOARD_ROLES = new Set([
   'admin',
@@ -353,18 +357,36 @@ function buildTaskDeltaFromAction(data, variables, fallbackStatus = null) {
 }
 
 export function useWardBoard(filters = {}, options = {}) {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const rust = isRustV2ApiMode();
+  const queryKey = wardBoardKeys.board(filters, rust ? scope : null);
   return useQuery({
-    queryKey: wardBoardKeys.board(filters),
+    queryKey,
     queryFn: ({ signal }) => wardBoardApi.getBoard(filters, { signal }),
     staleTime: 15 * 1000,
-    placeholderData: (previousData) => previousData,
+    // The realtime projection covers placement. HTTP refresh also serves the
+    // rest of the board and stays available between socket connections.
+    refetchInterval: rust ? BOARD_REFRESH_INTERVAL : false,
+    ...(rust ? { retry: false } : {}),
+    placeholderData: (previousData, previousQuery) => {
+      if (!rust) return previousData;
+      const current = queryKey.at(-1);
+      const previous = previousQuery?.queryKey.at(-1);
+      const sameSelection = ['ward', 'ward_id', 'scope', 'patient', 'search'].every(
+        (key) => previous?.filters?.[key] === current.filters[key],
+      );
+      return previous?.scope === current.scope && sameSelection ? previousData : undefined;
+    },
     ...options,
   });
 }
 
 export function useWardBoardContext(options = {}) {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
   return useQuery({
-    queryKey: wardBoardKeys.context(),
+    queryKey: wardBoardKeys.context(isRustV2ApiMode() ? scope : null),
     queryFn: ({ signal }) => wardBoardApi.getBoardContext({ signal }),
     staleTime: 60 * 1000,
     ...options,
@@ -440,8 +462,19 @@ export function useWardBoardTaskAction() {
   });
 }
 
-export function useWardBoardLiveUpdates(options = {}) {
-  const { enabled = true, wardScope = 'all' } = options;
+function useRustWardBoardLiveUpdates(filters, enabled) {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const targetWard = filters.scope === 'all' ? undefined : filters.ward_id ?? filters.ward;
+  return useRustRealtime('ward_board', enabled && Boolean(targetWard), () => {
+    void queryClient.invalidateQueries({
+      queryKey: wardBoardKeys.board(filters, scope), exact: true, type: 'active',
+    });
+  }, targetWard);
+}
+
+function useLegacyWardBoardLiveUpdates(wardScope, enabled) {
   const queryClient = useQueryClient();
   const { isAuthenticated, user, facilityCode, getAccessToken, refreshAccessToken } = useAuth();
 
@@ -456,7 +489,6 @@ export function useWardBoardLiveUpdates(options = {}) {
   const userRole = String(user?.role || user?.user_type || '').toLowerCase();
   const shouldAttemptConnect = (
     enabled
-    && !isRustV2ApiMode()
     && isAuthenticated
     && WARD_BOARD_ROLES.has(userRole)
     && Boolean(facilityCode)
@@ -591,4 +623,11 @@ export function useWardBoardLiveUpdates(options = {}) {
     isConnected: shouldConnect && connectionState.isConnected,
     connectionError: connectionState.connectionError,
   };
+}
+
+export function useWardBoardLiveUpdates({ enabled = true, filters = {}, wardScope = 'all' } = {}) {
+  const rust = isRustV2ApiMode();
+  const rustConnected = useRustWardBoardLiveUpdates(filters, rust && enabled);
+  const legacyState = useLegacyWardBoardLiveUpdates(wardScope, !rust && enabled);
+  return rust ? { isConnected: rustConnected, connectionError: null } : legacyState;
 }

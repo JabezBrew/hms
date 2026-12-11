@@ -3,19 +3,28 @@ import Layers from 'lucide-react/dist/esm/icons/layers.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
-import Pencil from 'lucide-react/dist/esm/icons/square-pen.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { billingKeys } from '@/hooks/useBillingQueries';
+import { BillingCatalogCategoryDirectory } from '../components/BillingCatalogCategoryDirectory';
+import { BillingCatalogChangeRecovery } from '../components/BillingCatalogChangeRecovery';
+import { BillingCatalogMetadataDialog } from '../components/BillingCatalogMetadataDialog';
+import { billingCatalogMetadataKeys } from '../hooks/useBillingCatalogMetadata';
+import { useBillingConfigurationAccess } from '../hooks/useInsuranceLifecycleAccess';
 import { toast } from 'sonner';
 
-import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { useAuth } from '@/lib/auth';
+import { userHasCapability } from '@/shared/lib/access';
+import { ServicePriceVersionDialog } from '@/features/billing/components/ServicePriceVersionDialog';
 import { useDebounce } from '@/hooks/use-debounce';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
 import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
-import { VirtualizedTable } from '@/components/ui/VirtualizedTable';
+import { ServiceCatalogTable, ServiceCategoryTable } from '@/features/billing/components/ServiceCatalogTables';
 import { TablePagination } from '@/components/ui/table-pagination';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -46,11 +55,6 @@ import {
   useUpdateService,
 } from '@/features/billing/hooks';
 
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
 const SERVICE_CATALOG_TABS = ['services', 'categories'];
 
 function normalizeResults(data) {
@@ -59,129 +63,9 @@ function normalizeResults(data) {
   return { results: data.results || [], count: data.count || (data.results ? data.results.length : 0) };
 }
 
-function CatalogStatusBadge({ isActive }) {
-  return (
-    <span className={cn(
-      'font-mono text-xs px-2 py-1 rounded',
-      isActive ? 'badge-chronicle-emerald' : 'bg-muted text-muted-foreground'
-    )}>
-      {isActive ? 'Active' : 'Inactive'}
-    </span>
-  );
-}
-
-function createCategoryColumns({ catalogMutationsAvailable, onEditCategory }) {
-  return [
-    {
-      key: 'name',
-      header: 'Category',
-      width: '260px',
-      render: (row) => (
-        <div>
-          <p className="text-foreground font-medium">{row.name}</p>
-          {row.description ? (
-            <p className="text-xs text-muted-foreground line-clamp-1">{row.description}</p>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      key: 'is_active',
-      header: 'Status',
-      width: '120px',
-      render: (row) => <CatalogStatusBadge isActive={row.is_active} />,
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      width: '140px',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
-      render: (row) => (
-        catalogMutationsAvailable ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="font-mono text-xs"
-            onClick={() => onEditCategory(row)}
-          >
-            <Pencil className="size-3 mr-2" />
-            Edit
-          </Button>
-        ) : null
-      ),
-    },
-  ];
-}
-
-function createServiceColumns({ catalogMutationsAvailable, onEditService }) {
-  return [
-    {
-      key: 'code',
-      header: 'Code',
-      width: '160px',
-      render: (row) => (
-        <span className="font-mono text-xs text-muted-foreground">
-          {row.code || '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'name',
-      header: 'Service',
-      width: '320px',
-      render: (row) => (
-        <div>
-          <p className="text-foreground font-medium">{row.name}</p>
-          <p className="text-xs text-muted-foreground">
-            {row.category_name || 'Uncategorized'}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'base_price',
-      header: 'Base Price',
-      width: '150px',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
-      render: (row) => (
-        <span className="font-mono text-sm text-foreground">
-          {formatCurrency(row.base_price)}
-        </span>
-      ),
-    },
-    {
-      key: 'is_active',
-      header: 'Status',
-      width: '120px',
-      render: (row) => <CatalogStatusBadge isActive={row.is_active} />,
-    },
-    {
-      key: 'actions',
-      header: 'Actions',
-      width: '140px',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
-      render: (row) => (
-        catalogMutationsAvailable ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="font-mono text-xs"
-            onClick={() => onEditService(row)}
-          >
-            <Pencil className="size-3 mr-2" />
-            Edit
-          </Button>
-        ) : null
-      ),
-    },
-  ];
-}
-
 function ServiceCatalogHeader({
   catalogMutationsAvailable,
+  canCreateCategory,
   onNewCategory,
   onNewService,
   onRefresh,
@@ -209,7 +93,7 @@ function ServiceCatalogHeader({
             <RefreshCw className="size-4 mr-2" />
             Refresh
           </Button>
-          {catalogMutationsAvailable && tab === 'categories' ? (
+          {canCreateCategory && tab === 'categories' ? (
             <Button
               size="sm"
               className="font-mono text-xs"
@@ -235,18 +119,10 @@ function ServiceCatalogHeader({
   );
 }
 
-function ServiceCatalogReadOnlyNotice() {
-  return (
-    <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-      Service catalog editing is not available in Rust V2 mode yet. The catalog is
-      read-only until service and category mutation contracts are implemented.
-    </section>
-  );
-}
-
 function ServicesTab({
   activeFilter,
-  serviceColumns,
+  onEditService,
+  onReviewPrice,
   serviceData,
   serviceSearch,
   services,
@@ -268,12 +144,13 @@ function ServicesTab({
           <Input
             value={serviceSearch}
             onChange={(event) => setServiceSearch(event.target.value)}
+            aria-label="Search services"
             placeholder="Search services (name, code, category)"
             className="pl-9 font-mono text-sm"
           />
         </div>
         <Select value={activeFilter} onValueChange={setActiveFilter}>
-          <SelectTrigger className="w-full sm:w-[180px] font-mono text-sm">
+          <SelectTrigger aria-label="Service status" className="w-full sm:w-[180px] font-mono text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -283,16 +160,7 @@ function ServicesTab({
         </Select>
       </div>
 
-      <VirtualizedTable
-        columns={serviceColumns}
-        getRowClassName={(service) => (
-          service.id === targetServiceId ? 'ring-2 ring-primary/50 bg-primary/5' : undefined
-        )}
-        rowKey={(service) => service.id}
-        rows={services}
-        threshold={50}
-        className="rounded-2xl border border-border bg-card"
-      />
+      <ServiceCatalogTable rows={services} targetServiceId={targetServiceId} onEdit={onEditService} onReviewPrice={onReviewPrice} />
 
       <TablePagination
         currentPage={servicePage}
@@ -312,7 +180,7 @@ function ServicesTab({
 
 function CategoriesTab({
   categories,
-  categoryColumns,
+  onEditCategory,
   categorySearch,
   setCategorySearch,
 }) {
@@ -323,17 +191,13 @@ function CategoriesTab({
         <Input
           value={categorySearch}
           onChange={(event) => setCategorySearch(event.target.value)}
+          aria-label="Search categories"
           placeholder="Search categories"
           className="pl-9 font-mono text-sm"
         />
       </div>
 
-      <VirtualizedTable
-        columns={categoryColumns}
-        rows={categories}
-        threshold={50}
-        className="rounded-2xl border border-border bg-card"
-      />
+      <ServiceCategoryTable rows={categories} onEdit={onEditCategory} />
     </TabsContent>
   );
 }
@@ -551,6 +415,10 @@ function ServiceDialog({
 }
 
 export default function ServiceCatalogPage() {
+  const { user } = useAuth();
+  const priceScope = useAuthScope(user);
+  const [selectedPriceService, setSelectedPriceService] = useState(null);
+  const canReviewPrice = isRustV2ApiMode() && userHasCapability(user, 'billing.manage');
   const [tab, setUrlTab, searchParams] = useUrlEnumParam({
     param: 'tab',
     values: SERVICE_CATALOG_TABS,
@@ -572,6 +440,21 @@ export default function ServiceCatalogPage() {
     servicePage,
   } = catalogState;
   const catalogMutationsAvailable = !isRustV2ApiMode();
+  const access = useBillingConfigurationAccess();
+  const queryClient = useQueryClient();
+  const [metadataTarget, setMetadataTarget] = useState(null);
+  const returnFocus = useRef(null);
+  const activeMetadata = metadataTarget?.scope === access.scope && access.canWrite ? metadataTarget : null;
+
+  function openMetadata(mode, id, trigger) {
+    returnFocus.current = trigger;
+    setMetadataTarget({ mode, id, scope: access.scope });
+  }
+
+  function refreshMetadata() {
+    void queryClient.invalidateQueries({ queryKey: billingCatalogMetadataKeys.lists() });
+    void queryClient.invalidateQueries({ queryKey: billingKeys.services() });
+  }
 
   useEffect(() => {
     if (!targetServiceId) return;
@@ -586,7 +469,7 @@ export default function ServiceCatalogPage() {
     page: categoryPage,
     page_size: 25,
     ...(debouncedCategorySearch ? { search: debouncedCategorySearch } : {}),
-  });
+  }, { enabled: catalogMutationsAvailable });
 
   // Services query
   const debouncedServiceSearch = useDebounce(serviceSearch, 250);
@@ -629,10 +512,13 @@ export default function ServiceCatalogPage() {
   });
 
   const isLoading = categoriesQuery.isLoading || servicesQuery.isLoading;
-  const error = categoriesQuery.error || servicesQuery.error;
+  const error = (catalogMutationsAvailable ? categoriesQuery.error : null) || servicesQuery.error;
 
   const handleRefresh = async () => {
-    await Promise.allSettled([categoriesQuery.refetch(), servicesQuery.refetch()]);
+    if (!catalogMutationsAvailable) refreshMetadata();
+    await Promise.allSettled(catalogMutationsAvailable
+      ? [categoriesQuery.refetch(), servicesQuery.refetch()]
+      : [servicesQuery.refetch()]);
     toast.success('Refreshed');
   };
 
@@ -780,16 +666,6 @@ export default function ServiceCatalogPage() {
     }
   };
 
-  const categoryColumns = useMemo(() => createCategoryColumns({
-    catalogMutationsAvailable,
-    onEditCategory: openEditCategoryDialog,
-  }), [catalogMutationsAvailable]);
-
-  const serviceColumns = useMemo(() => createServiceColumns({
-    catalogMutationsAvailable,
-    onEditService: openEditServiceDialog,
-  }), [catalogMutationsAvailable]);
-
   if (isLoading && !categoriesQuery.data && !servicesQuery.data) {
     return (
       <PageState variant="loading" />
@@ -811,14 +687,16 @@ export default function ServiceCatalogPage() {
     <PageShell>
       <ServiceCatalogHeader
         catalogMutationsAvailable={catalogMutationsAvailable}
-        onNewCategory={openNewCategoryDialog}
+        canCreateCategory={catalogMutationsAvailable || access.canWrite}
+        onNewCategory={catalogMutationsAvailable ? openNewCategoryDialog
+          : (event) => openMetadata('new-category', null, event.currentTarget)}
         onNewService={openNewServiceDialog}
         onRefresh={handleRefresh}
         tab={tab}
       />
 
       <div className="p-4 sm:p-6 space-y-4">
-        {!catalogMutationsAvailable ? <ServiceCatalogReadOnlyNotice /> : null}
+        {!catalogMutationsAvailable && <BillingCatalogChangeRecovery key={access.scope} access={access} onSaved={refreshMetadata} />}
 
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList>
@@ -828,7 +706,9 @@ export default function ServiceCatalogPage() {
 
           <ServicesTab
             activeFilter={activeFilter}
-            serviceColumns={serviceColumns}
+            onEditService={catalogMutationsAvailable ? openEditServiceDialog
+              : access.canWrite ? (service, trigger) => openMetadata('service', service.id, trigger) : undefined}
+            onReviewPrice={canReviewPrice ? (service) => setSelectedPriceService({ id: service.id, scope: priceScope }) : undefined}
             serviceData={servicesQuery.data}
             serviceSearch={serviceSearch}
             services={services}
@@ -838,15 +718,31 @@ export default function ServiceCatalogPage() {
             setServiceSearch={setServiceSearch}
           />
 
-          <CategoriesTab
-            categories={categories}
-            categoryColumns={categoryColumns}
-            categorySearch={categorySearch}
-            setCategorySearch={setCategorySearch}
-          />
+          {catalogMutationsAvailable ? (
+            <CategoriesTab categories={categories} onEditCategory={openEditCategoryDialog}
+              categorySearch={categorySearch} setCategorySearch={setCategorySearch} />
+          ) : (
+            <TabsContent value="categories" className="mt-4">
+              <BillingCatalogCategoryDirectory key={access.scope} access={access}
+                onEdit={access.canWrite ? (category, trigger) => openMetadata('category', category.id, trigger) : undefined} />
+            </TabsContent>
+          )}
         </Tabs>
       </div>
 
+      {canReviewPrice && selectedPriceService?.scope === priceScope ? (
+        <ServicePriceVersionDialog
+          key={selectedPriceService.id}
+          serviceId={selectedPriceService.id}
+          scope={priceScope}
+          onClose={() => setSelectedPriceService(null)}
+        />
+      ) : null}
+      {activeMetadata ? (
+        <BillingCatalogMetadataDialog key={`${access.scope}:${activeMetadata.id ?? activeMetadata.mode}`}
+          access={access} target={activeMetadata} onClose={() => setMetadataTarget(null)}
+          returnFocus={() => returnFocus.current?.focus()} onSaved={refreshMetadata} />
+      ) : null}
       <CategoryDialog
         categoryDialog={categoryDialog}
         categoryForm={categoryForm}
@@ -869,9 +765,4 @@ export default function ServiceCatalogPage() {
       />
     </PageShell>
   );
-}
-
-function formatCurrency(amount) {
-  const n = typeof amount === 'string' ? parseFloat(amount) : amount;
-  return GHS_CURRENCY_FORMATTER.format(Number.isFinite(n) ? n : 0);
 }

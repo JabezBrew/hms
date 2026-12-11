@@ -392,6 +392,23 @@ describe('Rust V2 visits and triage bridge', () => {
     ]);
   });
 
+  it('sends the active view and its continuation cursor through the generated client', async () => {
+    globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: [],
+      page: { limit: 25, has_next: false, next_cursor: null },
+    }), { headers: { 'content-type': 'application/json' } }));
+
+    await triageApi.list({ view: 'active', cursor: 'synthetic-active-cursor', limit: 25 });
+
+    const [actualUrl, options] = globalThis.fetch.mock.calls[0];
+    const url = new URL(actualUrl);
+    expect(url.pathname).toBe('/api/v2/triage');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      view: 'active', cursor: 'synthetic-active-cursor', limit: '25',
+    });
+    expect(options.method).toBe('GET');
+  });
+
   it('loads triage entry detail through Rust /api/v2', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(

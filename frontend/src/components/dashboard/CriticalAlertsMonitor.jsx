@@ -52,7 +52,7 @@ export default function CriticalAlertsMonitor() {
   const isInpatientDoctor = ['doctor', 'inpatient_doctor'].includes(userRole);
   const isAdmin = userRole === 'admin';
   const isAdminDashboardRoute = location.pathname === '/dashboards/admin';
-  const inpatientEnabled = shouldMonitor && isInpatientDoctor && (!rust || reads.inpatientPreview);
+  const inpatientEnabled = !rust && shouldMonitor && isInpatientDoctor;
   const adminEnabled = shouldMonitor && isAdmin && !isAdminDashboardRoute && (!rust || reads.dashboardSnapshot);
 
   const { data: nurseAlerts = [], hasNextPage: moreNursingAlerts = false, isError: nursingAlertsFailed = false } = useActiveAlerts({
@@ -65,7 +65,6 @@ export default function CriticalAlertsMonitor() {
   });
 
   const inpatientQuery = useInpatientDashboard({
-    ...(rust ? { queryKey: [...dashboardKeys.inpatient(), scope] } : {}),
     enabled: inpatientEnabled,
     refetchInterval: 30000,
     refetchIntervalInBackground: false,
@@ -78,7 +77,7 @@ export default function CriticalAlertsMonitor() {
     refetchIntervalInBackground: false,
   });
 
-  const inpatientData = !rust || (inpatientEnabled && !inpatientQuery.isError) ? inpatientQuery.data : null;
+  const inpatientData = rust ? null : inpatientQuery.data;
   const adminData = !rust || (adminEnabled && !adminQuery.isError) ? adminQuery.data : null;
   const dashboardData = isInpatientDoctor ? inpatientData : isAdmin ? adminData : null;
 

@@ -92,8 +92,8 @@ export function PageBreadcrumb() {
   }
 
   return (
-    <Breadcrumb aria-label="breadcrumb" className="mb-4">
-      <BreadcrumbList>
+    <Breadcrumb aria-label="breadcrumb" className="px-5 pt-4 pb-1 sm:px-7">
+      <BreadcrumbList className="text-xs text-muted-foreground">
         {breadcrumbs.map((crumb, index) => {
           const isLast = index === breadcrumbs.length - 1;
 

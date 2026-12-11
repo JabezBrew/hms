@@ -2,6 +2,8 @@ export { useCreateVitalSigns, useCreateNursingTask, useCompleteTask, useUpdateTa
 import { nursingRecordsCacheScope } from '@/features/nursing/records/queries';
 import { useFluidBalanceDay } from '@/features/nursing/hooks/useFluidBalanceDay';
 import { physicalStockBasis } from '@/features/pharmacy/prescribing/scheduledStockPolicy';
+import { writeReviewedDispensingIssue } from '@/features/pharmacy/api/dispensingIssue';
+import { treatmentKeys } from '@/features/nursing/treatment/keys';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
 import { getV2ClientScopeKey, v2Api, v2Request } from '@/lib/api/v2/client';
@@ -868,6 +870,7 @@ export const useDispenseMedication = () => {
     retry: false,
     mutationFn: async (medication) => {
       if (isRustV2ApiMode()) {
+        if (medication?.clientRequestId) return writeReviewedDispensingIssue(medication);
         const request = typeof medication === 'object' && medication !== null
           ? medication
           : { fulfillmentId: medication };
@@ -912,13 +915,23 @@ export const useDispenseMedication = () => {
       const response = await apiClient.post(`/pharmacy/dispensing/${medicationId}/dispense/`, {});
       return response;
     },
-    onSettled: () => {
+    onSettled: (_result, _error, request) => {
       queryClient.invalidateQueries({ queryKey: nursingKeys.prnOrdersAll() });
       queryClient.invalidateQueries({ queryKey: nursingKeys.marGridAll() });
       queryClient.invalidateQueries({ queryKey: nursingKeys.pendingDispensingAll() });
       queryClient.invalidateQueries({ queryKey: nursingKeys.readyForAdminAll() });
       queryClient.invalidateQueries({ queryKey: nursingKeys.medicationAdministrationsAll() });
       queryClient.invalidateQueries({ queryKey: nursingKeys.patientMarAll() });
+      if (request?.clientRequestId) {
+        queryClient.invalidateQueries({ queryKey: nursingKeys.medicationAdministrationHistoryAll() });
+        queryClient.invalidateQueries({ queryKey: treatmentKeys.all });
+        void import('./useInventoryQueries').then(({ inventoryKeys }) => Promise.allSettled([
+            inventoryKeys.itemStockByLocation(request.itemId), inventoryKeys.itemDetail(request.itemId),
+            inventoryKeys.locationStock(request.locationId), inventoryKeys.itemMovements(request.itemId).slice(0, -1),
+            inventoryKeys.movements(), inventoryKeys.dashboard(),
+          ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))))
+          .catch(() => { /* Inventory reads can refresh independently. */ });
+      }
     },
   });
 };

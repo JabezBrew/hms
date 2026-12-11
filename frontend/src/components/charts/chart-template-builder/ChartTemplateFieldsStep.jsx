@@ -35,7 +35,7 @@ export function ChartTemplateFieldsStep({
         <Button
           onClick={onAddField}
           size="sm"
-          className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+          className="font-medium"
         >
           <Plus className="size-3.5 mr-1.5" />
           Add Field

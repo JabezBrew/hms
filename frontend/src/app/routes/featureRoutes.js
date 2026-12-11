@@ -1,4 +1,5 @@
 import { appointmentRoutes } from '@/features/appointments/routes'
+import { usesAppointmentSessionFeature } from '@/features/appointments/access'
 import { patientRoutes } from '@/features/patients/routes'
 import { encounterRoutes } from '@/features/encounters/routes'
 import { wardRoutes } from '@/features/wards/routes'
@@ -53,13 +54,6 @@ const patientRouteFeatures = (route) => {
   return ['patient_chronicle']
 }
 
-const clinicalNoteRouteFeatures = (route) => {
-  if (route.path?.startsWith('/encounters')) {
-    return ['clinical_notes', 'outpatient_encounters']
-  }
-  return ['clinical_notes']
-}
-
 const resolveWardTaskBoardRouteModule = (routeModule) => {
   const routes = routeModule.wardTaskBoardRoutes
     || routeModule.wardBoardRoutes
@@ -83,7 +77,7 @@ const resolveWardTaskBoardRouteModule = (routeModule) => {
 const wardTaskBoardRoutes = resolveWardTaskBoardRouteModule({ wardBoardRoutes })
 
 export const featureRoutes = [
-  ...withFeature(appointmentRoutes, 'appointments'),
+  ...withFeature(appointmentRoutes, route => usesAppointmentSessionFeature(route.path) ? [] : ['appointments']),
   ...withFeature(patientRoutes, patientRouteFeatures),
   ...withFeature(encounterRoutes, 'outpatient_encounters'),
   ...withFeature(wardRoutes, 'wards'),
@@ -105,7 +99,7 @@ export const featureRoutes = [
   ...inboxRoutes,
   ...staffRoutes,
   ...workflowRoutes,
-  ...withFeature(clinicalNotesRoutes, clinicalNoteRouteFeatures),
+  ...clinicalNotesRoutes,
   ...chartRoutes,
   ...opsRoutes,
 ]

@@ -182,6 +182,100 @@ impl AdmissionMovesService {
             .map_err(|e| map_error(e, false))?,
         ))
     }
+
+    pub async fn primary_team_allocations(
+        &self,
+        ctx: &hms_access::RequestContext,
+        ward: Uuid,
+        query: WardPrimaryTeamAllocationQuery,
+    ) -> Result<ListResponse<WardPrimaryTeamAllocation>, ApiError> {
+        hms_access::require_admin_authority_access(ctx, self.state.facility_id())?;
+        let actor = crate::services::auth_factor::privileged_actor(ctx)?;
+        let page =
+            cursor_list::page_request(query.cursor.as_deref(), query.limit, 25, 100, |at, id| {
+                (at, id)
+            })?;
+        let fetch_limit = page.fetch_limit();
+        let rows = db::team_config::list(
+            self.state.db_pool(),
+            actor,
+            ward,
+            query.search,
+            page.cursor,
+            fetch_limit,
+        )
+        .await
+        .map_err(|error| allocation_error(error, false))?;
+        Ok(cursor_list::page_response(rows, page.limit, |row| {
+            cursor_list::encode_cursor(row.created_at, row.team.unit_id)
+        }))
+    }
+
+    pub async fn configure_primary_team_allocation(
+        &self,
+        ctx: &hms_access::RequestContext,
+        ward: Uuid,
+        input: WardPrimaryTeamAllocationRequest,
+    ) -> Result<ObjectResponse<WardPrimaryTeamAllocationReceipt>, ApiError> {
+        hms_access::require_admin_authority_access(ctx, self.state.facility_id())?;
+        let actor = crate::services::auth_factor::privileged_actor(ctx)?;
+        Ok(object(
+            db::team_config::configure(self.state.db_pool(), actor, ward, input)
+                .await
+                .map_err(|error| allocation_error(error, true))?,
+        ))
+    }
+
+    pub async fn primary_team_allocation_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        ward: Uuid,
+        request: Uuid,
+    ) -> Result<ObjectResponse<WardPrimaryTeamAllocationReceipt>, ApiError> {
+        hms_access::require_admin_authority_access(ctx, self.state.facility_id())?;
+        let actor = crate::services::auth_factor::privileged_actor(ctx)?;
+        Ok(object(
+            db::team_config::receipt(self.state.db_pool(), actor, ward, request)
+                .await
+                .map_err(|error| allocation_error(error, false))?,
+        ))
+    }
+}
+
+fn allocation_error(error: anyhow::Error, write: bool) -> ApiError {
+    if crate::services::auth_factor::is_authority_error(&error) {
+        return crate::services::auth_factor::error(error);
+    }
+    match error.downcast_ref::<MoveError>() {
+        Some(MoveError::InvalidInput) => ApiError::bad_request(
+            "invalid_primary_team_allocation",
+            "Review the ward, clinical unit and allocation version.",
+        ),
+        Some(MoveError::NotFound) => ApiError::not_found(
+            "primary_team_allocation_not_found",
+            "The ward, clinical unit or original request was not found.",
+        ),
+        Some(MoveError::PrimaryTeamChanged) => ApiError::conflict(
+            "primary_team_allocation_changed",
+            "The ward or unit eligibility changed. Review the current allocation.",
+        ),
+        Some(MoveError::RequestConflict) => ApiError::conflict(
+            "primary_team_allocation_request_conflict",
+            "This reference belongs to another reviewed allocation command.",
+        ),
+        Some(MoveError::Busy) => ApiError::conflict(
+            "primary_team_allocation_busy",
+            "This ward, unit or request is currently in use.",
+        ),
+        _ if write => ApiError::conflict(
+            "primary_team_allocation_write_unconfirmed",
+            "The allocation result could not be confirmed. Check the original request.",
+        ),
+        _ => ApiError::conflict(
+            "primary_team_allocation_read_failed",
+            "The current allocation evidence could not be loaded.",
+        ),
+    }
 }
 pub fn invalid() -> ApiError {
     ApiError::bad_request("invalid_admission_move","Review the supported move fields, explicit destination, source review and request reference.")
@@ -201,7 +295,8 @@ fn map_error(error: anyhow::Error, write: bool) -> ApiError {
     if let Some(e) = error.downcast_ref::<MoveError>() {
         return match e{
   MoveError::InvalidInput=>invalid(),MoveError::Unavailable=>ApiError::forbidden("admission_move_unavailable","Current full clinical care, admission and ward authority is required."),MoveError::NotFound=>ApiError::not_found("admission_move_not_found","The selected placement evidence was not found."),
-  MoveError::SourceChanged=>ApiError::conflict("admission_move_source_changed","The source placement changed. Review its current context."),MoveError::DestinationChanged=>ApiError::conflict("admission_move_destination_changed","The selected destination changed or is unavailable. Select and review a current bed."),MoveError::TasksChanged=>ApiError::conflict("admission_move_tasks_changed","Open nursing work changed. Review the complete current task counts."),MoveError::RequestConflict=>ApiError::conflict("admission_move_request_conflict","This request reference belongs to another reviewed move."),MoveError::Busy=>ApiError::conflict("admission_move_busy","Placement or nursing work is currently in use. Reload current context before reviewing again."),MoveError::TaskLimit=>ApiError::conflict("admission_move_task_limit","This admission exceeds the supported open-task limit. Resolve work before moving.")};
+  MoveError::SourceChanged=>ApiError::conflict("admission_move_source_changed","The source placement changed. Review its current context."),MoveError::DestinationChanged=>ApiError::conflict("admission_move_destination_changed","The selected destination changed or is unavailable. Select and review a current bed."),MoveError::TasksChanged=>ApiError::conflict("admission_move_tasks_changed","Open nursing work changed. Review the complete current task counts."),MoveError::RequestConflict=>ApiError::conflict("admission_move_request_conflict","This request reference belongs to another reviewed move."),MoveError::Busy=>ApiError::conflict("admission_move_busy","Placement or nursing work is currently in use. Reload current context before reviewing again."),MoveError::TaskLimit=>ApiError::conflict("admission_move_task_limit","This admission exceeds the supported open-task limit. Resolve work before moving."),
+  MoveError::PrimaryTeamChanged=>ApiError::conflict("admission_move_primary_team_changed","The reviewed team is no longer eligible for this move. Review the destination again.")};
     }
     if write {
         ApiError::conflict("admission_move_write_unconfirmed","The move outcome could not be confirmed. Keep the exact request reference and review its saved receipt before another change.")

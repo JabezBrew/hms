@@ -635,12 +635,67 @@ pub struct CreateDischargeRequest {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct CancelDischargeRequest {
     pub reason: Option<String>,
+    pub expected_cancellation_revision: Option<i64>,
+    pub expected_placement_revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CompleteDischargeQuery {
+    pub expected_cancellation_revision: Option<i64>,
+    pub expected_placement_revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct DischargeCancellationDetail {
+    pub discharge_case_id: Uuid,
+    pub admission_case_id: Uuid,
+    pub patient_id: Uuid,
+    pub ward_id: Uuid,
+    pub status: DischargeStatus,
+    pub can_cancel: bool,
+    pub cancellation_revision: i64,
+    pub placement_revision: i64,
+    pub evidence: Option<DischargeCancellationEvidence>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct DischargeCancellationEvidence {
+    pub id: Uuid,
+    pub cancelled_at: DateTime<Utc>,
+    pub cancelled_by_user_id: Uuid,
+    pub cancelled_by_current_user: bool,
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct RecordNursingReleaseRequest {
     pub education: String,
     pub instructions: String,
+    pub expected_ward_id: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DischargeNursingReleaseStatus {
+    NotRecorded,
+    Recorded,
+    Incomplete,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct DischargeNursingRelease {
+    pub discharge_case_id: Uuid,
+    pub admission_case_id: Uuid,
+    pub patient_id: Uuid,
+    pub ward_id: Uuid,
+    pub discharge_status: DischargeStatus,
+    pub release_status: DischargeNursingReleaseStatus,
+    pub can_record: bool,
+    pub recorded_at: Option<DateTime<Utc>>,
+    pub recorded_by_current_user: bool,
+    pub education: Option<String>,
+    pub instructions: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -666,6 +721,13 @@ pub struct DischargeCaseListItem {
     pub blockers: Vec<DischargeBlocker>,
     pub invoice_summary: DischargeInvoiceSummary,
     pub schedule_follow_up_action: DischargeWorkflowAction,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct DischargeCaseDetail {
+    #[serde(flatten)]
+    pub case: DischargeCaseListItem,
+    pub cancellation_revision: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]

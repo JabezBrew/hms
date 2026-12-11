@@ -7,6 +7,7 @@ use hms_domain::care::{
 };
 pub use hms_domain::care::{ClinicSessionMode, ClinicSessionOwnerType};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
@@ -14,6 +15,7 @@ use crate::codec;
 use crate::PgPool;
 
 pub mod lifecycle;
+pub mod triage_handoff;
 
 #[derive(Clone, Debug)]
 pub struct CareCursor {
@@ -53,6 +55,18 @@ pub struct TriageFilters {
     pub acuity: Option<TriageAcuity>,
     pub status: Option<TriageStatus>,
     pub assigned_to_user_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug)]
+pub enum TriageQueuePage {
+    Arrival(Option<CareCursor>),
+    Active(Option<ActiveTriageCursor>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveTriageCursor {
+    pub acuity_rank: i32,
+    pub arrival: CareCursor,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +111,9 @@ pub enum BookingRejection {
     CapacityFull,
     OverbookingReasonRequired,
     OverbookingLimitFull,
+    PatientOverlap,
+    PractitionerOverlap,
+    BookingBusy,
 }
 
 impl std::fmt::Display for BookingRejection {
@@ -115,6 +132,11 @@ impl std::fmt::Display for BookingRejection {
             Self::CapacityFull => "clinic session capacity is full",
             Self::OverbookingReasonRequired => "overbooking reason is required",
             Self::OverbookingLimitFull => "clinic session overbook limit is full",
+            Self::PatientOverlap => "patient already has an appointment during this time",
+            Self::PractitionerOverlap => {
+                "practitioner is booked in another session during this time"
+            }
+            Self::BookingBusy => "another booking is being changed; retry after refreshing",
         })
     }
 }
@@ -334,9 +356,9 @@ pub struct EncounterUpdate {
 pub struct NewCareTeamAssignment {
     pub id: Uuid,
     pub encounter_id: Uuid,
+    pub patient_id: Uuid,
     pub user_id: Uuid,
     pub role: CareTeamRole,
-    pub created_by_user_id: Uuid,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -350,6 +372,7 @@ struct AppointmentRow {
     appointment_type_id: Option<Uuid>,
     appointment_type_name: Option<String>,
     practitioner_user_id: Option<Uuid>,
+    practitioner_display_name: Option<String>,
     starts_at: DateTime<Utc>,
     ends_at: DateTime<Utc>,
     status: String,
@@ -625,6 +648,7 @@ pub async fn list_appointments(
                appointments.appointment_type_id,
                appointment_types.name AS appointment_type_name,
                appointments.practitioner_user_id,
+               practitioners.display_name AS practitioner_display_name,
                appointments.starts_at,
                appointments.ends_at,
                appointments.status,
@@ -637,6 +661,7 @@ pub async fn list_appointments(
         LEFT JOIN appointment_types ON appointment_types.id = appointments.appointment_type_id
              AND appointment_types.facility_id = appointments.facility_id
         LEFT JOIN users AS practitioners ON practitioners.id = appointments.practitioner_user_id
+             AND practitioners.facility_id = appointments.facility_id
         WHERE appointments.facility_id =
         "#,
     );
@@ -1149,6 +1174,7 @@ pub(crate) async fn create_booked_appointment_in_transaction(
     if let Some(session) = &session {
         validate_session_booking(transaction, session, &appointment).await?;
     }
+    reserve_booking_time(transaction, &appointment, practitioner_user_id).await?;
 
     let row = sqlx::query_as::<_, AppointmentRow>(
         r#"
@@ -1197,6 +1223,7 @@ pub(crate) async fn create_booked_appointment_in_transaction(
                inserted.appointment_type_id,
                appointment_types.name AS appointment_type_name,
                inserted.practitioner_user_id,
+               practitioners.display_name AS practitioner_display_name,
                inserted.starts_at,
                inserted.ends_at,
                inserted.status,
@@ -1208,6 +1235,8 @@ pub(crate) async fn create_booked_appointment_in_transaction(
         JOIN patients ON patients.id = inserted.patient_id
         LEFT JOIN appointment_types ON appointment_types.id = inserted.appointment_type_id
              AND appointment_types.facility_id = $2
+        LEFT JOIN users AS practitioners ON practitioners.id = inserted.practitioner_user_id
+             AND practitioners.facility_id = $2
         "#,
     )
     .bind(appointment.id)
@@ -1261,6 +1290,7 @@ pub async fn get_appointment(
                appointments.appointment_type_id,
                appointment_types.name AS appointment_type_name,
                appointments.practitioner_user_id,
+               practitioners.display_name AS practitioner_display_name,
                appointments.starts_at,
                appointments.ends_at,
                appointments.status,
@@ -1272,6 +1302,8 @@ pub async fn get_appointment(
         JOIN patients ON patients.id = appointments.patient_id
         LEFT JOIN appointment_types ON appointment_types.id = appointments.appointment_type_id
              AND appointment_types.facility_id = appointments.facility_id
+        LEFT JOIN users AS practitioners ON practitioners.id = appointments.practitioner_user_id
+             AND practitioners.facility_id = appointments.facility_id
         WHERE appointments.facility_id = $1
           AND appointments.id = $2
           AND patients.facility_id = $1
@@ -1315,6 +1347,7 @@ pub async fn update_appointment(
                appointments.appointment_type_id,
                appointment_types.name AS appointment_type_name,
                appointments.practitioner_user_id,
+               practitioners.display_name AS practitioner_display_name,
                appointments.starts_at,
                appointments.ends_at,
                appointments.status,
@@ -1326,6 +1359,8 @@ pub async fn update_appointment(
         JOIN patients ON patients.id = appointments.patient_id
         LEFT JOIN appointment_types ON appointment_types.id = appointments.appointment_type_id
              AND appointment_types.facility_id = appointments.facility_id
+        LEFT JOIN users AS practitioners ON practitioners.id = appointments.practitioner_user_id
+             AND practitioners.facility_id = appointments.facility_id
         WHERE appointments.facility_id = $1
           AND appointments.id = $2
           AND appointments.status = 'scheduled'
@@ -1350,28 +1385,36 @@ pub async fn update_appointment(
     if existing.clinic_session_id != parent {
         anyhow::bail!("appointment session changed; reload before rescheduling");
     }
-    if let Some(session) = locked_session {
-        let validation_appointment = NewBookedAppointment {
-            id: appointment.id,
-            facility_id: appointment.facility_id,
-            patient_id: existing.patient_id,
-            clinic_id: existing.clinic_id,
-            clinic_session_id: existing.clinic_session_id,
-            appointment_type_id: existing.appointment_type_id,
-            practitioner_user_id: existing.practitioner_user_id,
-            starts_at,
-            ends_at,
-            overbook_reason: existing.overbook_reason.clone(),
-            series_id: existing.series_id,
-            created_by_user_id: appointment.actor_user_id,
-        };
+    let proposed = NewBookedAppointment {
+        id: appointment.id,
+        facility_id: appointment.facility_id,
+        patient_id: existing.patient_id,
+        clinic_id: existing.clinic_id,
+        clinic_session_id: existing.clinic_session_id,
+        appointment_type_id: existing.appointment_type_id,
+        practitioner_user_id: existing.practitioner_user_id,
+        starts_at,
+        ends_at,
+        overbook_reason: existing.overbook_reason.clone(),
+        series_id: existing.series_id,
+        created_by_user_id: appointment.actor_user_id,
+    };
+    if let Some(session) = &locked_session {
         validate_session_booking_excluding(
             &mut transaction,
-            &session,
-            &validation_appointment,
+            session,
+            &proposed,
             Some(appointment.id),
         )
         .await?;
+    }
+    if existing.starts_at != starts_at || existing.ends_at != ends_at {
+        let practitioner = proposed.practitioner_user_id.or_else(|| {
+            locked_session
+                .as_ref()
+                .and_then(|session| session.practitioner_user_id)
+        });
+        reserve_booking_time(&mut transaction, &proposed, practitioner).await?;
     }
 
     let row = sqlx::query_as::<_, AppointmentRow>(
@@ -1407,6 +1450,7 @@ pub async fn update_appointment(
                updated.appointment_type_id,
                appointment_types.name AS appointment_type_name,
                updated.practitioner_user_id,
+               practitioners.display_name AS practitioner_display_name,
                updated.starts_at,
                updated.ends_at,
                updated.status,
@@ -1418,6 +1462,8 @@ pub async fn update_appointment(
         JOIN patients ON patients.id = updated.patient_id
         LEFT JOIN appointment_types ON appointment_types.id = updated.appointment_type_id
              AND appointment_types.facility_id = $1
+        LEFT JOIN users AS practitioners ON practitioners.id = updated.practitioner_user_id
+             AND practitioners.facility_id = $1
         WHERE patients.facility_id = $1
         "#,
     )
@@ -1495,6 +1541,7 @@ pub async fn cancel_appointment(
                updated.appointment_type_id,
                appointment_types.name AS appointment_type_name,
                updated.practitioner_user_id,
+               practitioners.display_name AS practitioner_display_name,
                updated.starts_at,
                updated.ends_at,
                updated.status,
@@ -1506,6 +1553,8 @@ pub async fn cancel_appointment(
         JOIN patients ON patients.id = updated.patient_id
         LEFT JOIN appointment_types ON appointment_types.id = updated.appointment_type_id
              AND appointment_types.facility_id = $1
+        LEFT JOIN users AS practitioners ON practitioners.id = updated.practitioner_user_id
+             AND practitioners.facility_id = $1
         WHERE patients.facility_id = $1
         "#,
     )
@@ -1971,44 +2020,54 @@ async fn update_visit_status_tx(
 pub async fn list_triage(
     pool: &PgPool,
     facility_id: Uuid,
-    cursor: Option<CareCursor>,
+    page: TriageQueuePage,
     limit: i64,
     filters: TriageFilters,
 ) -> anyhow::Result<Vec<TriageListItem>> {
+    const ACUITY_RANK: &str = "CASE triage_queue.acuity WHEN 'emergency' THEN 0 WHEN 'urgent' THEN 1 WHEN 'routine' THEN 2 ELSE 3 END";
+
+    let (active, cursor, acuity_rank) = match page {
+        TriageQueuePage::Arrival(cursor) => (false, cursor, None),
+        TriageQueuePage::Active(None) => (true, None, None),
+        TriageQueuePage::Active(Some(cursor)) => {
+            (true, Some(cursor.arrival), Some(cursor.acuity_rank))
+        }
+    };
+    let arrival_order = "triage_queue.created_at, triage_queue.id";
+    let order_columns = if active {
+        format!("{ACUITY_RANK}, {arrival_order}")
+    } else {
+        arrival_order.to_owned()
+    };
+
     let mut query = QueryBuilder::<Postgres>::new(
         r#"
-        SELECT triage_queue.id,
-               triage_queue.visit_id,
-               encounter_scope.id AS encounter_id,
-               triage_queue.patient_id,
-               patients.patient_code,
-               patients.first_name || ' ' || patients.last_name AS patient_display_name,
-               triage_queue.acuity,
-               triage_queue.status,
-               triage_queue.assigned_to_user_id,
-               assigned_to.display_name AS assigned_to_name,
-               triage_queue.triage_notes,
-               triage_queue.created_at
-        FROM triage_queue
-        JOIN patients ON patients.id = triage_queue.patient_id
-        LEFT JOIN users AS assigned_to
-          ON assigned_to.id = triage_queue.assigned_to_user_id
-         AND assigned_to.facility_id = triage_queue.facility_id
-        LEFT JOIN LATERAL (
-            SELECT encounters.id
-            FROM encounters
-            WHERE encounters.facility_id = triage_queue.facility_id
-              AND encounters.visit_id = triage_queue.visit_id
-            ORDER BY encounters.started_at DESC, encounters.id DESC
-            LIMIT 1
-        ) AS encounter_scope ON TRUE
-        WHERE triage_queue.facility_id =
+        WITH triage_page AS (
+            SELECT triage_queue.id,
+                   triage_queue.facility_id,
+                   triage_queue.visit_id,
+                   triage_queue.patient_id,
+                   patients.patient_code,
+                   patients.first_name || ' ' || patients.last_name AS patient_display_name,
+                   triage_queue.acuity,
+                   triage_queue.status,
+                   triage_queue.assigned_to_user_id,
+                   triage_queue.triage_notes,
+                   triage_queue.created_at
+            FROM triage_queue
+            JOIN patients ON patients.id = triage_queue.patient_id
+                         AND patients.facility_id = triage_queue.facility_id
+            JOIN visits ON visits.id = triage_queue.visit_id
+                       AND visits.facility_id = triage_queue.facility_id
+                       AND visits.patient_id = triage_queue.patient_id
+            WHERE triage_queue.facility_id =
         "#,
     );
     query.push_bind(facility_id);
-    query.push(" AND patients.facility_id = ");
-    query.push_bind(facility_id);
 
+    if active {
+        query.push(" AND triage_queue.status IN ('waiting', 'assigned')");
+    }
     if let Some(acuity) = filters.acuity {
         query.push(" AND triage_queue.acuity = ");
         query.push_bind(codec::encode(acuity)?);
@@ -2023,15 +2082,53 @@ pub async fn list_triage(
     }
 
     if let Some(cursor) = cursor {
-        query.push(" AND (triage_queue.created_at, triage_queue.id) > (");
+        query.push(" AND (").push(&order_columns).push(") > (");
+        if let Some(rank) = acuity_rank {
+            query.push_bind(rank).push(", ");
+        }
         query.push_bind(cursor.occurred_at);
         query.push(", ");
         query.push_bind(cursor.id);
         query.push(")");
     }
 
-    query.push(" ORDER BY triage_queue.created_at ASC, triage_queue.id ASC LIMIT ");
-    query.push_bind(limit);
+    query
+        .push(" ORDER BY ")
+        .push(&order_columns)
+        .push(" LIMIT ")
+        .push_bind(limit);
+    query.push(
+        r#"
+        )
+        SELECT triage_queue.id,
+               triage_queue.visit_id,
+               encounter_scope.id AS encounter_id,
+               triage_queue.patient_id,
+               triage_queue.patient_code,
+               triage_queue.patient_display_name,
+               triage_queue.acuity,
+               triage_queue.status,
+               triage_queue.assigned_to_user_id,
+               triage_queue.triage_notes,
+               triage_queue.created_at,
+               assigned_to.display_name AS assigned_to_name
+        FROM triage_page AS triage_queue
+        LEFT JOIN users AS assigned_to
+          ON assigned_to.id = triage_queue.assigned_to_user_id
+         AND assigned_to.facility_id = triage_queue.facility_id
+        LEFT JOIN LATERAL (
+            SELECT encounters.id
+            FROM encounters
+            WHERE encounters.facility_id = triage_queue.facility_id
+              AND encounters.visit_id = triage_queue.visit_id
+              AND encounters.patient_id = triage_queue.patient_id
+            ORDER BY encounters.started_at DESC, encounters.id DESC
+            LIMIT 1
+        ) AS encounter_scope ON TRUE
+        ORDER BY
+        "#,
+    );
+    query.push(&order_columns);
 
     let rows = query.build_query_as::<TriageRow>().fetch_all(pool).await?;
     rows.into_iter().map(triage_from_row).collect()
@@ -2317,12 +2414,45 @@ pub async fn assess_triage(
     row.map(triage_from_row).transpose()
 }
 
+#[derive(Debug)]
+pub struct TriageAssigneeUnavailable;
+
+impl std::fmt::Display for TriageAssigneeUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("triage assignee is unavailable")
+    }
+}
+
+impl std::error::Error for TriageAssigneeUnavailable {}
+
 pub async fn assign_triage(
     pool: &PgPool,
     facility_id: Uuid,
     triage_id: Uuid,
+    patient_id: Uuid,
     assigned_to_user_id: Uuid,
 ) -> anyhow::Result<Option<TriageListItem>> {
+    let mut tx = pool.begin().await?;
+    let assignee = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        SELECT users.id
+        FROM staff_profiles
+        JOIN users ON users.id = staff_profiles.user_id
+                  AND users.facility_id = staff_profiles.facility_id
+        WHERE staff_profiles.facility_id = $1
+          AND staff_profiles.user_id = $2
+          AND users.is_active
+        FOR SHARE OF users, staff_profiles
+        "#,
+    )
+    .bind(facility_id)
+    .bind(assigned_to_user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if assignee.is_none() {
+        return Err(TriageAssigneeUnavailable.into());
+    }
+
     let row = sqlx::query_as::<_, TriageRow>(
         r#"
         WITH updated AS (
@@ -2334,6 +2464,13 @@ pub async fn assign_triage(
             WHERE facility_id = $3
               AND id = $4
               AND status IN ($5, $6)
+              AND patient_id = $7
+              AND EXISTS (
+                  SELECT 1 FROM visits
+                  WHERE visits.id = triage_queue.visit_id
+                    AND visits.facility_id = triage_queue.facility_id
+                    AND visits.patient_id = triage_queue.patient_id
+              )
             RETURNING id,
                       visit_id,
                       patient_id,
@@ -2365,6 +2502,7 @@ pub async fn assign_triage(
             FROM encounters
             WHERE encounters.facility_id = $3
               AND encounters.visit_id = updated.visit_id
+              AND encounters.patient_id = updated.patient_id
             ORDER BY encounters.started_at DESC, encounters.id DESC
             LIMIT 1
         ) AS encounter_scope ON TRUE
@@ -2377,10 +2515,16 @@ pub async fn assign_triage(
     .bind(triage_id)
     .bind(codec::encode(TriageStatus::Waiting)?)
     .bind(codec::encode(TriageStatus::Assigned)?)
-    .fetch_optional(pool)
+    .bind(patient_id)
+    .fetch_optional(&mut *tx)
     .await?;
 
-    row.map(triage_from_row).transpose()
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let triage = triage_from_row(row)?;
+    tx.commit().await?;
+    Ok(Some(triage))
 }
 
 pub async fn cancel_triage(
@@ -2486,6 +2630,9 @@ pub async fn get_triage(
                triage_queue.created_at
         FROM triage_queue
         JOIN patients ON patients.id = triage_queue.patient_id
+        JOIN visits ON visits.id = triage_queue.visit_id
+                   AND visits.facility_id = triage_queue.facility_id
+                   AND visits.patient_id = triage_queue.patient_id
         LEFT JOIN users AS assigned_to
           ON assigned_to.id = triage_queue.assigned_to_user_id
          AND assigned_to.facility_id = triage_queue.facility_id
@@ -2494,6 +2641,7 @@ pub async fn get_triage(
             FROM encounters
             WHERE encounters.facility_id = triage_queue.facility_id
               AND encounters.visit_id = triage_queue.visit_id
+              AND encounters.patient_id = triage_queue.patient_id
             ORDER BY encounters.started_at DESC, encounters.id DESC
             LIMIT 1
         ) AS encounter_scope ON TRUE
@@ -2684,21 +2832,20 @@ pub async fn update_encounter_status(
 
 pub async fn list_care_team_assignments(
     pool: &PgPool,
+    facility_id: Uuid,
     encounter_id: Uuid,
 ) -> anyhow::Result<Vec<CareTeamAssignment>> {
     let rows = sqlx::query_as::<_, CareTeamAssignmentRow>(
         r#"
-        SELECT id,
-               encounter_id,
-               user_id,
-               role,
-               is_active,
-               created_at
-        FROM encounter_care_team_assignments
-        WHERE encounter_id = $1
-        ORDER BY created_at ASC, id ASC
+        SELECT a.id, a.encounter_id, a.user_id, a.role, a.is_active, a.created_at
+        FROM encounter_care_team_assignments a
+        JOIN encounters e ON e.id = a.encounter_id AND e.facility_id = $1
+        JOIN users u ON u.id = a.user_id AND u.facility_id = e.facility_id
+        WHERE a.encounter_id = $2
+        ORDER BY a.created_at ASC, a.id ASC
         "#,
     )
+    .bind(facility_id)
     .bind(encounter_id)
     .fetch_all(pool)
     .await?;
@@ -2710,8 +2857,28 @@ pub async fn list_care_team_assignments(
 
 pub async fn create_care_team_assignment(
     pool: &PgPool,
+    mut actor: lifecycle::CareActor,
     assignment: NewCareTeamAssignment,
-) -> anyhow::Result<CareTeamAssignment> {
+) -> anyhow::Result<Option<CareTeamAssignment>> {
+    use hms_domain::deployment::{FeatureKey, PermissionCode};
+
+    lifecycle::purpose(
+        &actor,
+        PermissionCode::EncounterManage,
+        FeatureKey::Encounters,
+    )?;
+    let facility_id = actor.identity.facility_id;
+    let actor_id = actor.identity.user_id;
+    let mut tx = pool.begin().await?;
+    crate::network::prelock_publication_users_tx(
+        &mut tx,
+        facility_id,
+        actor_id,
+        &[assignment.user_id],
+    )
+    .await?;
+    lifecycle::authority_tx(&mut tx, &mut actor).await?;
+    lifecycle::local_patient_tx(&mut tx, facility_id, assignment.patient_id).await?;
     let row = sqlx::query_as::<_, CareTeamAssignmentRow>(
         r#"
         INSERT INTO encounter_care_team_assignments (
@@ -2721,7 +2888,11 @@ pub async fn create_care_team_assignment(
             role,
             created_by_user_id
         )
-        VALUES ($1, $2, $3, $4, $5)
+        SELECT $1, e.id, u.id, $4, $5
+        FROM encounters e
+        JOIN users u ON u.facility_id = e.facility_id AND u.id = $3 AND u.is_active
+        WHERE e.id = $2 AND e.facility_id = $6 AND e.patient_id = $7
+        FOR SHARE OF e, u
         ON CONFLICT (encounter_id, user_id, role) DO UPDATE
         SET is_active = TRUE
         RETURNING id,
@@ -2736,11 +2907,15 @@ pub async fn create_care_team_assignment(
     .bind(assignment.encounter_id)
     .bind(assignment.user_id)
     .bind(codec::encode(assignment.role)?)
-    .bind(assignment.created_by_user_id)
-    .fetch_one(pool)
+    .bind(actor_id)
+    .bind(facility_id)
+    .bind(assignment.patient_id)
+    .fetch_optional(&mut *tx)
     .await?;
-
-    care_team_assignment_from_row(row)
+    let result = row.map(care_team_assignment_from_row).transpose()?;
+    lifecycle::deadline_tx(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub(crate) async fn load_clinic_session_for_update(
@@ -2985,6 +3160,113 @@ async fn validate_session_booking_excluding(
     Ok(())
 }
 
+fn booking_time_key(facility: Uuid, participant: Uuid, purpose: u8) -> i64 {
+    let mut hash = Sha256::new();
+    hash.update(b"hms.booking.time.v1");
+    hash.update(facility.as_bytes());
+    hash.update([purpose]);
+    hash.update(participant.as_bytes());
+    i64::from_be_bytes(
+        hash.finalize()[..8]
+            .try_into()
+            .expect("fixed digest length"),
+    )
+}
+
+async fn reserve_booking_time(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    appointment: &NewBookedAppointment,
+    practitioner: Option<Uuid>,
+) -> anyhow::Result<()> {
+    let facility = appointment.facility_id;
+    let mut keys = vec![booking_time_key(facility, appointment.patient_id, 0)];
+    if let Some(user) = practitioner {
+        keys.push(booking_time_key(facility, user, 1));
+    }
+    keys.sort_unstable();
+    keys.dedup();
+
+    // Series already hold multiple session locks. Reserve time without waiting
+    // behind an unrelated publisher that might need one of those sessions.
+    // Read committed appointment state in a separate statement after the locks.
+    let reserved: bool = sqlx::query_scalar(
+        r#"
+        SELECT bool_and(locked) FROM (
+            SELECT pg_try_advisory_xact_lock(key) AS locked
+            FROM unnest($1::bigint[]) AS scopes(key)
+            ORDER BY key
+        ) AS reservations
+        "#,
+    )
+    .bind(&keys)
+    .fetch_one(&mut **transaction)
+    .await?;
+    if !reserved {
+        return Err(BookingRejection::BookingBusy.into());
+    }
+
+    if let (None, Some(user)) = (appointment.clinic_session_id, practitioner) {
+        // Session admission already performs both of these checks for its
+        // effective practitioner. A manual booking has no session admission.
+        let active: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE facility_id=$1 AND id=$2 AND is_active FOR SHARE",
+        )
+        .bind(facility)
+        .bind(user)
+        .fetch_optional(&mut **transaction)
+        .await?;
+        if active.is_none() {
+            return Err(BookingRejection::InactivePractitioner.into());
+        }
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM appointment_blocked_times
+                WHERE facility_id=$1 AND practitioner_user_id=$2 AND starts_at<$4 AND ends_at>$3
+            )",
+        )
+        .bind(facility)
+        .bind(user)
+        .bind(appointment.starts_at)
+        .bind(appointment.ends_at)
+        .fetch_one(&mut **transaction)
+        .await?;
+        if blocked {
+            return Err(BookingRejection::BlockedTime.into());
+        }
+    }
+
+    let (patient_overlap, practitioner_overlap): (bool, bool) = sqlx::query_as(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM appointments
+            WHERE facility_id=$1 AND patient_id=$2 AND id<>$3
+              AND status IN ('scheduled', 'checked_in') AND starts_at<$5 AND ends_at>$4
+        ), EXISTS (
+            SELECT 1 FROM appointments
+            WHERE facility_id=$1 AND practitioner_user_id=$6 AND id<>$3
+              AND status IN ('scheduled', 'checked_in') AND starts_at<$5 AND ends_at>$4
+              AND ($7::uuid IS NULL OR clinic_session_id IS DISTINCT FROM $7)
+        )
+        "#,
+    )
+    .bind(facility)
+    .bind(appointment.patient_id)
+    .bind(appointment.id)
+    .bind(appointment.starts_at)
+    .bind(appointment.ends_at)
+    .bind(practitioner)
+    .bind(appointment.clinic_session_id)
+    .fetch_one(&mut **transaction)
+    .await?;
+    if patient_overlap {
+        return Err(BookingRejection::PatientOverlap.into());
+    }
+    if practitioner_overlap {
+        return Err(BookingRejection::PractitionerOverlap.into());
+    }
+    Ok(())
+}
+
 pub(crate) async fn insert_appointment_history(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     facility_id: Uuid,
@@ -3083,6 +3365,7 @@ fn appointment_from_row(row: AppointmentRow) -> anyhow::Result<AppointmentListIt
         appointment_type_id: row.appointment_type_id,
         appointment_type_name: row.appointment_type_name,
         practitioner_user_id: row.practitioner_user_id,
+        practitioner_display_name: row.practitioner_display_name,
         starts_at: row.starts_at,
         ends_at: row.ends_at,
         status: codec::decode(&row.status)?,

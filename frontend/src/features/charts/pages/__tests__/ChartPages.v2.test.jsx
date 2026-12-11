@@ -1,9 +1,21 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import ChartBuilderPage from '../ChartBuilderPage';
 import ChartTemplateListPage from '../ChartTemplateListPage';
+import { chartApi } from '../../configured/api';
+
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { adminAccess: { capabilities: ['clinical_documentation.manage'] } } }) }));
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ canWrite: () => true }) }));
+vi.mock('@/lib/api/v2/client', () => ({ getV2ClientScopeKey: () => 'synthetic-scope' }));
+vi.mock('../../configured/api', () => ({
+  useConfiguredChartScope: () => 'synthetic-scope',
+  configuredChartKeys: (...parts) => ['configured-charts', ...parts],
+  chartApi: { templates: vi.fn(), publish: vi.fn() },
+}));
 
 vi.mock('@/features/charts/hooks', () => ({
   useChartTemplates: () => ({
@@ -49,7 +61,8 @@ vi.mock('@/components/charts', () => ({
 }));
 
 function renderWithRouter(ui) {
-  return render(<MemoryRouter>{ui}</MemoryRouter>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>);
 }
 
 describe('Chart pages Rust V2 guards', () => {
@@ -61,16 +74,15 @@ describe('Chart pages Rust V2 guards', () => {
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
-  it('blocks chart template management in Rust V2 mode because no chart-builder contract exists', () => {
+  it('loads the Rust template directory without using the legacy chart rows', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    chartApi.templates.mockResolvedValue({ data: [{ id: 'synthetic', version: 2, title: 'Published monitoring', scope: 'patient', active: true }], page: { has_next: false } });
 
     renderWithRouter(<ChartTemplateListPage />);
 
-    expect(screen.queryByRole('button', { name: /new template/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Published monitoring' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /new template/i })).toBeInTheDocument();
     expect(screen.queryByText('Vital Signs Sheet')).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/chart template management is not available in rust v2/i),
-    ).toBeInTheDocument();
   });
 
   it('keeps chart template management available outside Rust V2 mode', () => {
@@ -82,15 +94,23 @@ describe('Chart pages Rust V2 guards', () => {
     expect(screen.getByText('Vital Signs Sheet')).toBeInTheDocument();
   });
 
-  it('blocks the chart builder form in Rust V2 mode', () => {
+  it('publishes a reviewed Rust schema version using an existing starter definition', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    chartApi.publish.mockResolvedValue({ version: 1 });
+    const user = userEvent.setup();
 
     renderWithRouter(<ChartBuilderPage />);
 
     expect(screen.queryByText('Chart Template Builder')).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/chart builder is not available in rust v2/i),
-    ).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Starter template'), '2');
+    expect(screen.getByLabelText('Template name')).toHaveValue('Fluid Balance Chart');
+    await user.click(screen.getByRole('button', { name: 'Review publication' }));
+    expect(chartApi.publish).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Publish version' }));
+    expect(chartApi.publish).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      client_request_id: expect.any(String), expected_version: 0, active: true,
+      schema: expect.objectContaining({ title: 'Fluid Balance Chart', scope: 'admission', fields: expect.arrayContaining([expect.objectContaining({ rule: expect.objectContaining({ kind: 'calculated' }) })]) }),
+    }));
   });
 
   it('keeps the chart builder form available outside Rust V2 mode', () => {

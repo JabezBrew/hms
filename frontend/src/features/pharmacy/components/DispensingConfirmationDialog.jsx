@@ -1,6 +1,9 @@
 import { physicalStockBasis } from '../prescribing/scheduledStockPolicy';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { currentNetworkAuthorityScope } from '@/lib/api/v2/networkAccessGuard';
 import { userHasCapability } from '@/shared/lib/access';
 import { useDispenseMedication } from '@/features/nursing/hooks';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -8,13 +11,48 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from '@/shared/components/boardui/Table';
 import { DispensingLocationPicker } from './DispensingLocationPicker';
-export function DispensingConfirmationDialog({ medication, unconfirmed, onUnconfirmed, onClose, onBusy }) {
-  const { user } = useAuth(); const canDispense = userHasCapability(user, 'pharmacy.dispense');
-  const [location, setLocation] = useState(null); const [quantity, setQuantity] = useState(() => Number.isSafeInteger(medication.dose_count) && medication.dose_count > 0 ? String(medication.dose_count) : '');
-  const [saved, setSaved] = useState(null); const [error, setError] = useState(null); const [unknown, setUnknown] = useState(Boolean(unconfirmed));
+
+const receiptTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+
+export function DispensingIssueReceipt({ saved, location, original = false }) {
+  const { dispensed_dose_count: supplied, remaining_dose_count: remaining, issue_receipt: issue } = saved;
+  return <div className="space-y-4">
+    <Alert role="status"><AlertTitle>{original || issue.replayed ? 'Original supply confirmed' : 'Supply confirmed'}</AlertTitle>
+      <AlertDescription>{supplied} {supplied === 1 ? 'dose' : 'doses'} supplied · {remaining} {remaining === 1 ? 'dose' : 'doses'} remaining at the time of issue. The server recorded {saved.issued_stock_quantity} {saved.issued_stock_unit} issued from stock.</AlertDescription>
+    </Alert>
+    <p className="text-sm text-muted-foreground">{location && `${location.name} · `}<time dateTime={issue.recorded_at}>{receiptTime.format(new Date(issue.recorded_at))} UTC</time></p>
+    <Table aria-label="Lots issued" size="sm">
+      <TableHeader>
+        <TableColumn isRowHeader>Batch</TableColumn>
+        <TableColumn>Expiry</TableColumn>
+        <TableColumn>Issued ({saved.issued_stock_unit})</TableColumn>
+      </TableHeader>
+      <TableBody items={issue.lots}>{(lot) => <TableRow id={lot.batch_id}>
+        <TableCell>{lot.batch_number}</TableCell>
+        <TableCell>{lot.expires_on ? <time dateTime={lot.expires_on}>{lot.expires_on}</time> : 'No expiry recorded'}</TableCell>
+        <TableCell>{lot.quantity}</TableCell>
+      </TableRow>}</TableBody>
+    </Table>
+  </div>;
+}
+
+export function DispensingConfirmationDialog({ medication, unresolvedReview, queueAvailable = true, onRefreshQueue, onUnconfirmed, onConfirmed, onClose, onBusy }) {
+  const { user } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const canReadQueue = queueAvailable && network?.canRead !== false;
+  const canDispense = canReadQueue && userHasCapability(user, 'pharmacy.dispense') && (network?.canWrite() ?? true);
+  const [location, setLocation] = useState(unresolvedReview?.location || null);
+  const [quantity, setQuantity] = useState(() => {
+    const doses = unresolvedReview?.command.quantity ?? medication.dose_count;
+    return Number.isSafeInteger(doses) && doses > 0 ? String(doses) : '';
+  });
+  const [saved, setSaved] = useState(null);
+  const [error, setError] = useState(null);
+  const [unknown, setUnknown] = useState(unresolvedReview || null);
   const active = useRef(false); const mounted = useRef(true); const mutation = useDispenseMedication();
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const doses = Number(quantity); const validQuantity = Number.isSafeInteger(doses) && doses > 0 && doses <= medication.dose_count;
   const linked = Boolean(medication.inventory_item_id && medication.inventory_item_name && medication.inventory_item_code && medication.inventory_item_unit);
   const stockPolicy = physicalStockBasis(medication);
@@ -23,28 +61,51 @@ export function DispensingConfirmationDialog({ medication, unconfirmed, onUnconf
   const validStock = Boolean(stockPolicy && Number.isSafeInteger(stockQuantity) && stockQuantity > 0);
   const locked = mutation.isPending || unknown || Boolean(saved);
   const close = () => { if (!active.current) onClose(); };
-  const submit = async () => {
-    if (active.current || locked || !canDispense || !location || !linked || unitsChanged || !validQuantity || !validStock) return;
+  const sendReviewedIssue = async (review) => {
+    if (active.current || mutation.isPending || !canDispense) return;
+    const transport = getV2ClientScopeKey();
+    const authority = currentNetworkAuthorityScope();
+    const isCurrent = () => mounted.current && getV2ClientScopeKey() === transport && currentNetworkAuthorityScope() === authority;
     active.current = true; onBusy?.(true); setError(null);
     try {
-      const response = await mutation.mutateAsync({ fulfillmentId: medication.fulfillment_id || medication.id, itemId: medication.inventory_item_id, locationId: location.id, quantity: doses, stockPolicy });
-      if (mounted.current) setSaved(response.data);
+      const response = await mutation.mutateAsync(review.command);
+      if (isCurrent()) { setSaved(response.data); setUnknown(null); onConfirmed?.(); }
     } catch (value) {
-      if (mounted.current) { setError(value); if (value.name === 'PharmacyDispenseUnconfirmedError') { setUnknown(true); onUnconfirmed(medication.id); } }
+      if (isCurrent()) {
+        setError(value);
+        if (value.name === 'PharmacyDispenseUnconfirmedError') { setUnknown(review); onUnconfirmed(review); }
+      }
     } finally { active.current = false; onBusy?.(false); }
   };
+  const submit = () => {
+    if (active.current || locked || !canDispense || !location || !linked || unitsChanged || !validQuantity || !validStock) return;
+    const command = {
+      fulfillmentId: medication.fulfillment_id || medication.id,
+      itemId: medication.inventory_item_id,
+      locationId: location.id,
+      quantity: doses,
+      stockPolicy: { stock_unit: stockPolicy.stock_unit, stock_units_per_dose: stockPolicy.stock_units_per_dose },
+      clientRequestId: crypto.randomUUID(),
+    };
+    void sendReviewedIssue({ command, location });
+  };
   return <Dialog open onOpenChange={(next) => { if (!next) close(); }}><DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl">
-    <DialogHeader><DialogTitle>Confirm dispensing</DialogTitle><DialogDescription>{medication.patient_name} · {medication.patient_mrn || medication.patient_code || 'Patient identifier unavailable'} · {medication.medication_name} · {medication.dosage || medication.dose} · {medication.route}</DialogDescription></DialogHeader>
-    <div className="min-h-0 space-y-4 overflow-y-auto pr-1">{saved ? <Alert role="status"><AlertTitle>Supply confirmed</AlertTitle><AlertDescription>{saved.dispensed_dose_count} {saved.dispensed_dose_count === 1 ? 'dose' : 'doses'} supplied · {saved.remaining_dose_count} {saved.remaining_dose_count === 1 ? 'dose' : 'doses'} remaining. The server recorded {saved.issued_stock_quantity} {saved.issued_stock_unit} issued from stock.</AlertDescription></Alert> : <>
+    <DialogHeader><DialogTitle>Confirm dispensing</DialogTitle><DialogDescription>{canReadQueue
+      ? [medication.patient_name, medication.patient_mrn || medication.patient_code, medication.medication_name, medication.dosage || medication.dose, medication.route].filter(Boolean).join(' · ')
+      : 'Refresh the dispensing queue to continue.'}</DialogDescription></DialogHeader>
+    <div className="min-h-0 space-y-4 overflow-y-auto pr-1">{!canReadQueue ? <Alert variant="destructive"><AlertDescription>The dispensing queue could not be refreshed. <Button type="button" variant="link" onClick={onRefreshQueue}>Refresh queue</Button></AlertDescription></Alert>
+      : saved ? <DispensingIssueReceipt saved={saved} location={location} /> : <>
       <section className="grid gap-1 rounded-xl border bg-muted/30 p-4" aria-label="Linked stock item"><h3 className="text-sm font-medium">Linked stock item</h3>{linked ? <><p className="text-sm">{medication.inventory_item_name}</p><p className="text-xs text-muted-foreground">{medication.inventory_item_code} · {medication.inventory_item_unit}</p></> : <p role="alert" className="text-sm text-destructive">Linked stock details are unavailable. Refresh the queue before supplying this order.</p>}</section>
       {stockPolicy ? <p className="text-sm">Each dose uses {stockPolicy.stock_units_per_dose} {stockPolicy.stock_unit} of linked stock.</p> : <p role="alert" className="text-sm text-destructive">The saved stock basis is unconfigured. Ask the prescriber to review a new linked course before supply.</p>}
       {unitsChanged && <p role="alert" className="text-sm text-destructive">The catalog unit changed after prescribing. Prescriber review is required before supply.</p>}
       {stockPolicy && validQuantity && !validStock && <p role="alert" className="text-sm text-destructive">This quantity exceeds the supported whole-stock range. Choose fewer doses and review the stock quantity.</p>}
       <DispensingLocationPicker value={location} onSelect={setLocation} disabled={locked || !canDispense} />
       <div className="grid gap-2"><Label htmlFor="pharmacy-doses-to-supply">Doses to supply</Label><Input id="pharmacy-doses-to-supply" type="number" min="1" max={medication.dose_count} step="1" value={quantity} disabled={locked || !canDispense} onChange={(event) => setQuantity(event.target.value)} /><p className="text-xs text-muted-foreground">{medication.dose_count} {medication.dose_count === 1 ? 'dose remains' : 'doses remain'} on this request.{stockQuantity !== null && validQuantity && validStock ? ` This supply uses ${stockQuantity} ${stockPolicy.stock_unit}.` : ''}</p></div>
-      {error && !unknown && <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>}
-      {unknown && <Alert variant="destructive"><AlertTitle>Supply status unknown</AlertTitle><AlertDescription>Supply may have been recorded. Close and review the refreshed queue and stock issue history before issuing more stock.</AlertDescription></Alert>}
+      {error && error.name !== 'PharmacyDispenseUnconfirmedError' && <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>}
+      {unknown && <Alert variant="destructive"><AlertTitle>Supply status unknown</AlertTitle><AlertDescription>Supply may have been recorded. Retry this unchanged issue to check the original result.</AlertDescription></Alert>}
     </>}</div>
-    <DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={close}>{saved ? 'Done' : 'Cancel'}</Button>{!saved && <Button type="button" disabled={locked || !canDispense || !linked || Boolean(unitsChanged) || !location || !validQuantity || !validStock} onClick={submit}>{mutation.isPending ? 'Dispensing…' : 'Confirm Dispense'}</Button>}</DialogFooter>
+    <DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={close}>{saved ? 'Done' : 'Cancel'}</Button>{!saved && <Button type="button" disabled={locked || !canDispense || !linked || Boolean(unitsChanged) || !location || !validQuantity || !validStock} onClick={submit}>{mutation.isPending && !unknown ? 'Dispensing…' : 'Confirm Dispense'}</Button>}
+      {unknown && <Button type="button" disabled={!canDispense || mutation.isPending} onClick={() => sendReviewedIssue(unknown)}>{mutation.isPending ? 'Checking original issue…' : 'Retry unchanged issue'}</Button>}
+    </DialogFooter>
   </DialogContent></Dialog>;
 }

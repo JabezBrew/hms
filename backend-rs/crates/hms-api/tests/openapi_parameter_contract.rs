@@ -98,9 +98,56 @@ fn reviewed_optional_query_filters_match_the_actual_http_query_extractors() {
         ),
         (
             "getAdminOrgUnits",
-            &["cursor", "is_active", "limit", "unit_type"],
+            &[
+                "cursor",
+                "is_active",
+                "limit",
+                "parent_unit_id",
+                "roots_only",
+                "unit_type",
+            ],
         ),
         ("getAdminOrgUnitChildren", &["cursor", "limit"]),
+        (
+            "getAdminStaff",
+            &[
+                "cursor",
+                "department",
+                "is_active",
+                "limit",
+                "position",
+                "practitioners_only",
+                "search",
+                "staff_kind",
+            ],
+        ),
+        ("getClinicWaitlist", &["active_only", "cursor", "limit"]),
+        (
+            "getTriageQueue",
+            &[
+                "acuity",
+                "assigned_to_user_id",
+                "cursor",
+                "limit",
+                "status",
+                "view",
+            ],
+        ),
+        (
+            "getAdminAuditEvents",
+            &[
+                "action",
+                "category",
+                "cursor",
+                "end_date",
+                "limit",
+                "ordering",
+                "resource_type",
+                "search",
+                "start_date",
+                "user_id",
+            ],
+        ),
         (
             "getLaboratoryTestAdministration",
             &[
@@ -148,6 +195,41 @@ fn reviewed_optional_query_filters_match_the_actual_http_query_extractors() {
         );
     }
 }
+#[test]
+fn audit_search_post_exports_the_same_optional_filters_as_get() {
+    let doc = document();
+    let post = &doc["paths"]["/api/v2/admin/audit-events/search"]["post"];
+    assert_eq!(post["operationId"], "postAdminAuditEventsSearch");
+    assert_eq!(post["requestBody"]["required"], true);
+    assert_eq!(
+        post["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/AuditEventListQuery",
+    );
+
+    let schema = &doc["components"]["schemas"]["AuditEventListQuery"];
+    assert!(schema.get("required").is_none());
+    let properties = schema["properties"].as_object().expect("audit body fields");
+    let get_fields: BTreeSet<_> = operation(&doc, "getAdminAuditEvents")["parameters"]
+        .as_array()
+        .expect("audit GET query fields")
+        .iter()
+        .filter(|parameter| parameter["in"] == "query")
+        .map(|parameter| parameter["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        properties
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        get_fields,
+    );
+    assert_eq!(properties["user_id"]["format"], "uuid");
+    assert_eq!(
+        properties["resource_type"]["type"],
+        json!(["string", "null"])
+    );
+}
+
 #[test]
 fn strict_consultation_source_objects_are_closed_in_both_serde_and_export() {
     use hms_domain::referral_consultations::{

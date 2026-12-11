@@ -1,6 +1,34 @@
 use super::*;
 
 #[tokio::test]
+async fn admin_capacity_requires_facility_admin_authority_in_addition_to_dashboard_access() {
+    let app = app().await;
+    let limited_id = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_feature(&app, limited_id, FeatureKey::Dashboards).await;
+    grant_test_feature(&app, limited_id, FeatureKey::Admin).await;
+    grant_test_permission(&app, limited_id, PermissionCode::DashboardView).await;
+
+    let viewer = Actor::login(&app, "limited@hms.local").await;
+    let snapshot = api_get(app.clone(), &viewer, "/api/v2/dashboards/snapshot").await;
+    assert_eq!(snapshot.status(), StatusCode::OK);
+
+    let path = "/api/v2/dashboards/admin-v2/capacity?limit=1";
+    let denied = api_get(app.clone(), &viewer, path).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let denial = json_body(denied).await;
+    assert_eq!(denial["error"]["code"], "permission_denied");
+    assert!(denial.get("data").is_none());
+
+    let admin = Actor::login(&app, "owner@hms.local").await;
+    let capacity = api_get(app, &admin, path).await;
+    assert_eq!(capacity.status(), StatusCode::OK);
+    let body = json_body(capacity).await;
+    let wards = body["data"]["wards"].as_array().expect("wards are listed");
+    assert_eq!(wards.len(), 1);
+    assert!(body["data"]["summary"]["ward_count"].is_i64());
+}
+
+#[tokio::test]
 async fn dashboards_notifications_and_realtime_are_profile_aware_and_phi_safe() {
     let app = app().await;
     let (owner_token, _, _) = login(app.clone(), "owner@hms.local").await;

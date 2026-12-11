@@ -1,0 +1,457 @@
+{
+  "orders": 400,
+  "page_size": 20,
+  "clients": 4,
+  "pool_size": 4,
+  "offered_rates": [
+    60,
+    150
+  ],
+  "postgres_version": "15.15",
+  "rust_source_sha256": "973c7cc4efb40dd8cf7062d97b43527c988d524ad49302369e637732280d9cef",
+  "go_source_sha256": "6cea05d12e60b1f31bd20e49686a42f34b74b71258be96f4c3dbb03ec121d3fb",
+  "full_page_parity": true,
+  "cleanup_complete": true,
+  "sql_sha256": {
+    "first": "1dc32ed33b075146c4b1fe88a4d36e2780361712c8d5dd2882f4a30633d99364",
+    "next": "62a3ea3102a54edeaca63e8b9592a08c813147c246b46d034449829062ed0b25"
+  },
+  "binary_sha256": {
+    "rust": "5c1dea5d492492904ce95b285864c9f5d48f0d7a8495affd9e79ad443873e237",
+    "go": "a2cd4b82dc62835df5d1c4e6717fff40d20c6d073a116de596303a0f96381325",
+    "migrator": "31c7406317659b8e774cf0e848a82469c921e1d37262208d34db700d5a1ed8f4"
+  },
+  "runs": [
+    {
+      "arm": "rust-direct",
+      "round": 1,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 8.7,
+        "p95": 10.521,
+        "p99": 11.474
+      },
+      "scheduled_p99_ms": 16.236,
+      "cpu_ms_per_request": {
+        "http": 4.1556
+      },
+      "sampled_peak_rss_mib": {
+        "http": 36.86
+      },
+      "summed_peak_rss_mib": 36.86
+    },
+    {
+      "arm": "rust-direct",
+      "round": 1,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 5.016,
+        "p95": 7.727,
+        "p99": 13.508
+      },
+      "scheduled_p99_ms": 44.582,
+      "cpu_ms_per_request": {
+        "http": 2.4444
+      },
+      "sampled_peak_rss_mib": {
+        "http": 37.27
+      },
+      "summed_peak_rss_mib": 37.27
+    },
+    {
+      "arm": "rust-worker",
+      "round": 1,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 9.214,
+        "p95": 11.006,
+        "p99": 15.907
+      },
+      "scheduled_p99_ms": 18.264,
+      "cpu_ms_per_request": {
+        "worker": 2.9222,
+        "http": 1.5889
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 15.2,
+        "http": 37.44
+      },
+      "summed_peak_rss_mib": 52.64
+    },
+    {
+      "arm": "rust-worker",
+      "round": 1,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 5.237,
+        "p95": 8.822,
+        "p99": 35.818
+      },
+      "scheduled_p99_ms": 61.071,
+      "cpu_ms_per_request": {
+        "worker": 1.7667,
+        "http": 1.0
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 15.5,
+        "http": 37.77
+      },
+      "summed_peak_rss_mib": 53.27
+    },
+    {
+      "arm": "go-worker",
+      "round": 1,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 7.984,
+        "p95": 11.781,
+        "p99": 40.623
+      },
+      "scheduled_p99_ms": 91.064,
+      "cpu_ms_per_request": {
+        "worker": 1.0,
+        "http": 2.2
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 19.89,
+        "http": 37.66
+      },
+      "summed_peak_rss_mib": 57.48
+    },
+    {
+      "arm": "go-worker",
+      "round": 1,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 149.9,
+      "latency_ms": {
+        "p50": 4.839,
+        "p95": 6.362,
+        "p99": 8.25
+      },
+      "scheduled_p99_ms": 12.217,
+      "cpu_ms_per_request": {
+        "worker": 0.7222,
+        "http": 1.3778
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 19.91,
+        "http": 37.59
+      },
+      "summed_peak_rss_mib": 57.5
+    },
+    {
+      "arm": "rust-worker",
+      "round": 2,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 5.142,
+        "p95": 7.517,
+        "p99": 19.942
+      },
+      "scheduled_p99_ms": 60.016,
+      "cpu_ms_per_request": {
+        "worker": 1.8778,
+        "http": 0.8556
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 15.38,
+        "http": 37.59
+      },
+      "summed_peak_rss_mib": 52.97
+    },
+    {
+      "arm": "rust-worker",
+      "round": 2,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 8.925,
+        "p95": 11.838,
+        "p99": 18.563
+      },
+      "scheduled_p99_ms": 21.407,
+      "cpu_ms_per_request": {
+        "worker": 2.5556,
+        "http": 1.6333
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 15.38,
+        "http": 37.62
+      },
+      "summed_peak_rss_mib": 53.0
+    },
+    {
+      "arm": "go-worker",
+      "round": 2,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 149.9,
+      "latency_ms": {
+        "p50": 4.562,
+        "p95": 6.521,
+        "p99": 8.619
+      },
+      "scheduled_p99_ms": 33.905,
+      "cpu_ms_per_request": {
+        "worker": 0.7222,
+        "http": 1.4
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 19.81,
+        "http": 37.62
+      },
+      "summed_peak_rss_mib": 57.44
+    },
+    {
+      "arm": "go-worker",
+      "round": 2,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 7.335,
+        "p95": 11.469,
+        "p99": 15.945
+      },
+      "scheduled_p99_ms": 20.576,
+      "cpu_ms_per_request": {
+        "worker": 0.9222,
+        "http": 1.8556
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 19.95,
+        "http": 37.62
+      },
+      "summed_peak_rss_mib": 57.58
+    },
+    {
+      "arm": "rust-direct",
+      "round": 2,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 4.796,
+        "p95": 7.178,
+        "p99": 10.625
+      },
+      "scheduled_p99_ms": 18.411,
+      "cpu_ms_per_request": {
+        "http": 2.2
+      },
+      "sampled_peak_rss_mib": {
+        "http": 37.27
+      },
+      "summed_peak_rss_mib": 37.27
+    },
+    {
+      "arm": "rust-direct",
+      "round": 2,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 8.46,
+        "p95": 10.254,
+        "p99": 12.824
+      },
+      "scheduled_p99_ms": 17.1,
+      "cpu_ms_per_request": {
+        "http": 3.7889
+      },
+      "sampled_peak_rss_mib": {
+        "http": 37.3
+      },
+      "summed_peak_rss_mib": 37.3
+    },
+    {
+      "arm": "go-worker",
+      "round": 3,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 8.017,
+        "p95": 10.957,
+        "p99": 15.343
+      },
+      "scheduled_p99_ms": 23.178,
+      "cpu_ms_per_request": {
+        "worker": 1.0222,
+        "http": 2.2222
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 19.89,
+        "http": 37.48
+      },
+      "summed_peak_rss_mib": 57.38
+    },
+    {
+      "arm": "go-worker",
+      "round": 3,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 4.801,
+        "p95": 6.543,
+        "p99": 7.779
+      },
+      "scheduled_p99_ms": 11.781,
+      "cpu_ms_per_request": {
+        "worker": 0.7222,
+        "http": 1.4111
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 19.92,
+        "http": 37.48
+      },
+      "summed_peak_rss_mib": 57.41
+    },
+    {
+      "arm": "rust-direct",
+      "round": 3,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 8.281,
+        "p95": 11.32,
+        "p99": 21.07
+      },
+      "scheduled_p99_ms": 26.712,
+      "cpu_ms_per_request": {
+        "http": 3.8222
+      },
+      "sampled_peak_rss_mib": {
+        "http": 37.05
+      },
+      "summed_peak_rss_mib": 37.05
+    },
+    {
+      "arm": "rust-direct",
+      "round": 3,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 5.066,
+        "p95": 7.677,
+        "p99": 11.275
+      },
+      "scheduled_p99_ms": 14.42,
+      "cpu_ms_per_request": {
+        "http": 2.2889
+      },
+      "sampled_peak_rss_mib": {
+        "http": 37.19
+      },
+      "summed_peak_rss_mib": 37.19
+    },
+    {
+      "arm": "rust-worker",
+      "round": 3,
+      "target_rps": 60,
+      "requests": 900,
+      "observed_rps": 60.0,
+      "latency_ms": {
+        "p50": 9.628,
+        "p95": 12.724,
+        "p99": 18.726
+      },
+      "scheduled_p99_ms": 21.722,
+      "cpu_ms_per_request": {
+        "worker": 2.8,
+        "http": 1.9333
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 15.2,
+        "http": 37.34
+      },
+      "summed_peak_rss_mib": 52.55
+    },
+    {
+      "arm": "rust-worker",
+      "round": 3,
+      "target_rps": 150,
+      "requests": 900,
+      "observed_rps": 150.0,
+      "latency_ms": {
+        "p50": 5.154,
+        "p95": 7.804,
+        "p99": 18.549
+      },
+      "scheduled_p99_ms": 25.597,
+      "cpu_ms_per_request": {
+        "worker": 1.9111,
+        "http": 0.9222
+      },
+      "sampled_peak_rss_mib": {
+        "worker": 15.39,
+        "http": 37.39
+      },
+      "summed_peak_rss_mib": 52.78
+    }
+  ],
+  "platform": {
+    "system": "macOS 26.6.2 arm64",
+    "go": "1.27.1",
+    "rustc": "1.95.0",
+    "rust_profile": "guarded dev (unoptimized, no debug or incremental)",
+    "go_profile": "default optimized; CGO_ENABLED=0"
+  },
+  "build": {
+    "go": {
+      "cold_build": {
+        "seconds": 10.51,
+        "cache_mib": 158.42,
+        "modules_mib": 40.84,
+        "sampled_peak_total_mib": 368.44
+      },
+      "edit_build": {
+        "seconds": 0.43,
+        "cache_mib": 159.55,
+        "modules_mib": 40.84,
+        "sampled_peak_total_mib": 216.34
+      },
+      "unit_tests": {
+        "seconds": 4.67,
+        "cache_mib": 176.96,
+        "modules_mib": 40.84,
+        "sampled_peak_total_mib": 256.68
+      },
+      "binary_mib": 14.77,
+      "go_version": "go version go1.27.1 darwin/arm64"
+    },
+    "go_cross_compile": {
+      "linux_arm64_worker_bytes": 14959787,
+      "linux_arm64_worker_sha256": "4c2e7be7a721eed253e829e371cb24c352c5cd0caa42d3700f958fa67eca794c"
+    },
+    "rust": {
+      "one_literal_edit_s": 6.14,
+      "restore_source_s": 4.73,
+      "original_binary_restored": true,
+      "binary_mib": 26.18,
+      "target_kib_before": 36626848,
+      "target_kib_after": 36917780
+    }
+  },
+  "final_cleanup_smoke": {
+    "matching_requests": 36,
+    "removed_own_database_and_compose_resources": true
+  }
+}

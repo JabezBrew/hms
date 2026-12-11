@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNotificationWebSocket } from '../useWebSocket';
 
@@ -82,9 +82,12 @@ function setAuth(overrides = {}) {
 
 describe('useNotificationWebSocket', () => {
   beforeEach(() => {
+    vi.stubGlobal('__HMS_RUNTIME_CONFIG__', { apiMode: 'legacy' });
     socketMock.instances = [];
     setAuth();
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('connects notification websocket for authenticated doctors with an access token', async () => {
     const { Wrapper } = createWrapper();
@@ -116,6 +119,17 @@ describe('useNotificationWebSocket', () => {
 
     await Promise.resolve();
     expect(socketMock.instances).toHaveLength(0);
+  });
+
+  it('does not request a token or connect to legacy notifications in Rust mode', () => {
+    vi.stubGlobal('__HMS_RUNTIME_CONFIG__', { apiMode: 'rust-v2' });
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(() => useNotificationWebSocket(), { wrapper: Wrapper });
+
+    expect(socketMock.instances).toHaveLength(0);
+    expect(authMock.value.getAccessToken).not.toHaveBeenCalled();
+    expect(authMock.value.refreshAccessToken).not.toHaveBeenCalled();
+    expect(result.current.isConnected).toBe(false);
   });
 
   it('refreshes the access token before connecting when no current token is available', async () => {

@@ -113,6 +113,36 @@ it('shows bounded start metadata without documentation view and cannot open its 
   current = { ...structuredClone(linked), can_resume: false }; user = { ...user, adminAccess: { capabilities: user.adminAccess.capabilities.filter(value => !value.startsWith('clinical_documentation.')) } }; bind(); mount();
   await screen.findByRole('region', { name: 'Recorded consultation link' }); expect(screen.getByRole('button', { name: 'Open clinical note for linked encounter' })).toBeDisabled(); expect(screen.queryByLabelText('Note title')).not.toBeInTheDocument(); expect(noteWrites).toHaveLength(0); expect(writes).toHaveLength(0);
 });
+it('reviews the recorded consultation for a completed referral without offering a new start', async () => {
+  current = {
+    ...linked,
+    referral: { ...linked.referral, status: 'completed' },
+    can_resume: false,
+    current_linked_encounter: { ...encounter, status: 'completed', ended_at: at },
+  };
+  mount();
+
+  expect(await screen.findByRole('region', { name: 'Recorded consultation link' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Open clinical note for linked encounter' })).toBeDisabled();
+  expect(screen.queryByRole('region', { name: 'Choose consultation source' })).not.toBeInTheDocument();
+  expect(reads).toEqual([{ scope: { patientId, referralId }, choice: null }]);
+  expect(writes).toHaveLength(0);
+});
+
+it('shows the terminal availability when a completed referral has no recorded consultation', async () => {
+  current = {
+    ...context,
+    referral: { ...context.referral, status: 'completed' },
+    unavailable_reason: 'referral_state_unavailable',
+  };
+  mount();
+
+  expect(await screen.findByText('The referral is not currently available for a new consultation start.')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Choose consultation source' })).not.toBeInTheDocument();
+  expect(reads).toEqual([{ scope: { patientId, referralId }, choice: null }]);
+  expect(writes).toHaveLength(0);
+});
+
 it('resets unsent review consent when protected patient identity is corrected', async () => {
   mount(); const ev = userEvent.setup(); await choose(ev); await review(ev); expect(screen.getByRole('button', { name: 'Confirm consultation start' })).toBeEnabled();
   current = { ...context, patient: { ...context.patient, display_name: 'Synthetic corrected consultation identity' }, context_token: 'd'.repeat(64) }; await ev.click(screen.getByRole('button', { name: 'Refresh current consultation' }));

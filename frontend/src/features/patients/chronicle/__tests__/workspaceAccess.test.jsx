@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { canMountChronicleWorkspace } from '@/features/patients/chronicle/workspaceRegistry';
+import { chronicleClinicalPermissions } from '../clinicalPermissions';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime; });
 it('requires authoritative Full proof for hosted full workflows and exact action grants for note/vitals/prescription', () => {
@@ -14,4 +15,33 @@ it('preserves demographic insurance and scalar vital trends but denies fluid tre
   expect(canMountChronicleWorkspace('insurance', {})).toBe(true); expect(canMountChronicleWorkspace('trends', { initialTrendTab: 'vitals' })).toBe(true); expect(canMountChronicleWorkspace('trends', {})).toBe(true); expect(canMountChronicleWorkspace('trends', { initialTrendTab: 'fluids' })).toBe(false); expect(canMountChronicleWorkspace('trends', { initialTrendTab: 'fluids', clinicalPermissions: { can_view_full_clinical: true } })).toBe(true);
 });
 
+it('keeps the lab workspace mounted only while current Rust clinical proof permits ordering', () => {
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  const admits = permissions => canMountChronicleWorkspace('labs', {
+    clinicalPermissions: chronicleClinicalPermissions({ permissions }, true),
+  });
+  expect(admits({ can_view_full_clinical: true, can_order_labs: true })).toBe(true);
+  expect(admits({ can_view_full_clinical: true, can_order_labs: false })).toBe(false);
+  expect(admits({ can_view_full_clinical: true })).toBe(false);
+  expect(admits({ can_view_full_clinical: false, can_order_labs: true })).toBe(false);
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
+  expect(canMountChronicleWorkspace('labs', {})).toBe(true);
+});
+
 it('allows preview under authoritative Full read proof without an Add note grant', () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; expect(canMountChronicleWorkspace('noteTemplatePreview', { clinicalPermissions: { can_view_full_clinical: true, can_add_note: false } })).toBe(true); });
+
+it.each(['crossFacility', 'receiveRecord'])('allows %s only on the legacy transport', (id) => {
+  const context = { clinicalPermissions: { can_view_full_clinical: true } };
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  expect(canMountChronicleWorkspace(id, context)).toBe(false);
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
+  expect(canMountChronicleWorkspace(id, context)).toBe(true);
+});
+
+it('requires current consent authority independently of full clinical access', () => {
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  expect(canMountChronicleWorkspace('patientConsent', { clinicalPermissions: { can_view_full_clinical: true } })).toBe(false);
+  expect(canMountChronicleWorkspace('patientConsent', { canUsePatientConsent: true })).toBe(true);
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
+  expect(canMountChronicleWorkspace('patientConsent', { canUsePatientConsent: true })).toBe(false);
+});

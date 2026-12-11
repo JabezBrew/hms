@@ -1,3 +1,7 @@
+import { useObservationScope } from '@/features/laboratory/ordered-definition/readScope';
+import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
+import { observationErrorCode } from '@/features/laboratory/ordered-definition/model';
+import { laboratoryApi } from '@/features/laboratory/api';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import Package from 'lucide-react/dist/esm/icons/package.js';
@@ -6,7 +10,7 @@ import Check from 'lucide-react/dist/esm/icons/check.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
-import { useCallback, useMemo, useReducer } from "react";
+import { useCallback, useMemo, useReducer, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,6 +49,11 @@ const STEPS = [
 ];
 
 const TOTAL_STEPS = STEPS.length;
+const MAX_CLINICAL_NOTES_BYTES = 4000;
+
+function orderClinicalNotes(indication, notes) {
+  return [indication && `Indication: ${indication}`, notes].filter(Boolean).join('\n\n');
+}
 
 const PRIORITY_CONFIG = {
   routine: {
@@ -174,7 +183,7 @@ const getPatientDisplayName = (patient) => {
   return patient?.name || 'Patient';
 };
 
-function LabOrderHeader({ patientName, onClose }) {
+function LabOrderHeader({ patientName, onClose, isSubmitting }) {
   return (
     <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
       <div className="flex items-center gap-3">
@@ -195,6 +204,7 @@ function LabOrderHeader({ patientName, onClose }) {
         variant="destructive"
         size="sm"
         onClick={onClose}
+        disabled={isSubmitting}
         className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
       >
         <X className="size-4 mr-1.5" aria-hidden="true" />
@@ -222,30 +232,30 @@ function LabOrderProgress({ currentStep, onStepClick }) {
 }
 
 function LabOrderFooter({
-  createOrder,
   currentStep,
+  isSubmitting,
+  isUnavailable,
+  draftSaved,
   onBack,
   onClose,
   onNext,
   onSubmit,
-  submitOrder,
 }) {
-  const isSubmitting = createOrder.isPending || submitOrder.isPending;
   return (
     <footer className="border-t border-border bg-card px-6 py-3">
       <WorkflowKeyboardHints totalSteps={TOTAL_STEPS} className="mb-3" />
 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          {currentStep > 1 && (
-            <Button variant="outline" size="sm" onClick={onBack} className="font-mono text-xs">
+          {currentStep > 1 && !draftSaved && !isUnavailable && (
+            <Button variant="outline" size="sm" onClick={onBack} disabled={isSubmitting} className="font-mono text-xs">
               <ChevronLeft className="size-3.5 mr-1" />
               Back
             </Button>
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onClose} className="font-mono text-xs">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={isSubmitting} className="font-mono text-xs">
             Cancel
           </Button>
           {currentStep < TOTAL_STEPS ? (
@@ -257,11 +267,13 @@ function LabOrderFooter({
             <Button
               size="sm"
               onClick={onSubmit}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUnavailable}
               className="bg-sky-600 hover:bg-sky-700 font-mono text-xs"
             >
               {isSubmitting ? (
                 "Submitting..."
+              ) : draftSaved ? (
+                "Retry submission"
               ) : (
                 <>
                   <Check className="size-3.5 mr-1.5" />
@@ -708,7 +720,10 @@ function LabOrderDetailsStep({
           value={formData.clinical_notes}
           onChange={(event) => onFieldChange("clinical_notes", event.target.value)}
           className="min-h-[100px]"
+          aria-invalid={Boolean(errors.clinical_notes)}
+          aria-describedby={errors.clinical_notes ? 'clinical_notes_error' : undefined}
         />
+        {errors.clinical_notes && <p id="clinical_notes_error" className="text-sm text-destructive">{errors.clinical_notes}</p>}
       </div>
 
       <SelectedLabItemsPreview
@@ -900,6 +915,7 @@ function LabOrderClinicalDetailsReview({ formData }) {
  * - Chronicle design system styling
  */
 const LabOrderForm = ({ open, onClose, patient, encounter, onOrderCreated }) => {
+  const scope = useObservationScope();
   // Get patient and encounter IDs
   const patientId = patient?.local_data?.id || patient?.id;
   const encounterId = encounter?.local_data?.id || encounter?.id;
@@ -909,13 +925,14 @@ const LabOrderForm = ({ open, onClose, patient, encounter, onOrderCreated }) => 
 
   return (
     <LabOrderFormContent
-      key={formScopeKey}
+      key={`${scope.rust ? scope.lifetimeScope : 'legacy'}:${formScopeKey}`}
       open={open}
       onClose={onClose}
       patient={patient}
       patientId={patientId}
       encounterId={encounterId}
       onOrderCreated={onOrderCreated}
+      rust={scope.rust}
     />
   );
 };
@@ -927,8 +944,14 @@ const LabOrderFormContent = ({
   patientId,
   encounterId,
   onOrderCreated,
+  rust,
 }) => {
   const [state, dispatch] = useReducer(labOrderFormReducer, INITIAL_FORM_STATE);
+  const [unknown, setUnknown] = useState(false);
+  const [savedDraft, setSavedDraft] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
+  const capture = useScopedNotifications('laboratory-order-entry');
   const { currentStep, formData, searchQuery, activeCategory, errors } = state;
 
   // TODO: Switch to backend search when catalog grows beyond ~500 items
@@ -1019,11 +1042,14 @@ const LabOrderFormContent = ({
       if (!formData.indication || formData.indication.trim() === "") {
         newErrors.indication = "Indication is required";
       }
+      if (rust && new TextEncoder().encode(orderClinicalNotes(formData.indication, formData.clinical_notes)).length > MAX_CLINICAL_NOTES_BYTES) {
+        newErrors.clinical_notes = 'Shorten the indication and notes to a combined 4,000 UTF-8 bytes.';
+      }
     }
 
     dispatch({ type: "set_errors", errors: newErrors });
     return Object.keys(newErrors).length === 0;
-  }, [formData.indication, formData.selected_panels.length, formData.selected_tests.length]);
+  }, [formData.clinical_notes, formData.indication, formData.selected_panels.length, formData.selected_tests.length, rust]);
 
   // Handle next step
   const handleNext = useCallback(() => {
@@ -1044,55 +1070,75 @@ const LabOrderFormContent = ({
     }
   }, [currentStep]);
 
-  // Handle submit
   const handleSubmit = useCallback(async () => {
-    // Validate all steps before submitting
-    if (!validateStep(1) || !validateStep(2)) return;
+    if (unknown || submitting.current || !patientId) return;
+    if (!savedDraft && (!validateStep(1) || !validateStep(2))) return;
+    const publisher = capture();
+    if (!publisher.isCurrent()) return;
 
+    submitting.current = true;
+    setIsSubmitting(true);
+    let order = savedDraft;
     try {
-      // Create order (ordering_provider auto-set by backend from current user)
-      // Combine indication and clinical_notes into clinical_notes field
-      const combinedNotes = [
-        formData.indication && `Indication: ${formData.indication}`,
-        formData.clinical_notes
-      ].filter(Boolean).join('\n\n');
-
-      const orderData = {
-        patient: patientId,
-        encounter: encounterId || null,
-        priority: formData.priority,
-        clinical_notes: combinedNotes,
-        test_ids: formData.selected_tests,
-        panel_ids: formData.selected_panels,
-      };
-
-      const createdOrder = await createOrder.mutateAsync(orderData);
-
-      // Submit order immediately
-      await submitOrder.mutateAsync(createdOrder.id);
-
-      emitOnboardingEvent('labs.order_created', {
-        success: true,
-        order_id: createdOrder.id,
-        patient_id: patientId || null,
-      });
-
-      toast.success("Lab order created and submitted", {
-        description: `Order #${createdOrder.order_number} has been submitted`,
-      });
-
-      if (onOrderCreated) {
-        onOrderCreated(createdOrder);
+      if (order) {
+        const current = await laboratoryApi.getLabOrder(order.id);
+        if (!publisher.isCurrent()) return;
+        if (current?.id !== order.id || current?.patient !== patientId
+          || (current.encounter ?? null) !== (encounterId ?? null)
+          || !['draft', 'ordered'].includes(current.status)) {
+          toast.error('The saved order could not be confirmed. Review it in Lab Orders.');
+          return;
+        }
+        order = current;
+      } else {
+        const clinicalNotes = orderClinicalNotes(formData.indication, formData.clinical_notes);
+        order = await createOrder.mutateAsync({
+          patient: patientId,
+          encounter: encounterId || null,
+          priority: formData.priority,
+          clinical_notes: clinicalNotes,
+          test_ids: formData.selected_tests,
+          panel_ids: formData.selected_panels,
+        });
+        if (!publisher.isCurrent()) return;
+        if (!order?.id || (rust && (order.patient_id !== patientId
+          || (order.encounter_id ?? null) !== (encounterId ?? null) || order.v2_status !== 'ordered'))) {
+          setUnknown(true);
+          return;
+        }
       }
 
-      onClose();
+      // Rust creates an already-placed order. Only the legacy API creates a draft.
+      if (!rust && order.status !== 'ordered') {
+        setSavedDraft(order);
+        await submitOrder.mutateAsync(order.id);
+        if (!publisher.isCurrent()) return;
+      }
+
     } catch (error) {
-      console.error("Error creating lab order:", error);
-      toast.error("Failed to create lab order", {
-        description: error.message || "Please try again",
-      });
+      if (!publisher.isCurrent()) return;
+      if (rust && (/unconfirmed|write_uncertain/.test(observationErrorCode(error) || '')
+        || !(error?.status >= 400 && error.status < 500))) {
+        setUnknown(true);
+      } else {
+        toast.error(order ? 'Could not confirm order submission' : 'Could not create the lab order');
+      }
+      return;
+    } finally {
+      submitting.current = false;
+      setIsSubmitting(false);
     }
+
+    emitOnboardingEvent('labs.order_created', {
+      success: true,
+      order_id: order.id,
+      patient_id: patientId,
+    });
+    toast.success('Lab order submitted');
+    onOrderCreated?.(order);
+    onClose();
   }, [
+    capture,
     createOrder,
     encounterId,
     formData.clinical_notes,
@@ -1103,20 +1149,26 @@ const LabOrderFormContent = ({
     onClose,
     onOrderCreated,
     patientId,
+    rust,
+    savedDraft,
     submitOrder,
+    unknown,
     validateStep,
   ]);
 
+  const canEdit = !isSubmitting && !savedDraft && !unknown;
+  const closeIfIdle = () => { if (!submitting.current) onClose(); };
+
   // Keyboard navigation for workflow
   useWorkflowKeyboard({
-    enabled: open,
+    enabled: open && !isSubmitting,
     currentStep,
     totalSteps: TOTAL_STEPS,
-    onNextStep: handleNext,
-    onPrevStep: handleBack,
-    onGoToStep: goToStep,
+    onNextStep: canEdit ? handleNext : undefined,
+    onPrevStep: canEdit ? handleBack : undefined,
+    onGoToStep: canEdit ? goToStep : undefined,
     onComplete: currentStep === TOTAL_STEPS ? handleSubmit : undefined,
-    onClose,
+    onClose: closeIfIdle,
   });
 
   // Get selected items summary
@@ -1144,8 +1196,10 @@ const LabOrderFormContent = ({
         open ? "translate-x-0" : "translate-x-full"
       )}
     >
-      <LabOrderHeader patientName={patientName} onClose={onClose} />
-      <LabOrderProgress currentStep={currentStep} onStepClick={goToStep} />
+      <LabOrderHeader patientName={patientName} onClose={closeIfIdle} isSubmitting={isSubmitting} />
+      {unknown && <Alert variant="destructive"><AlertDescription>Order placement could not be confirmed. Review Lab Orders before placing it again.</AlertDescription></Alert>}
+      {savedDraft && !isSubmitting && <Alert><AlertDescription>The order was saved. Retry submission to check its current status.</AlertDescription></Alert>}
+      <LabOrderProgress currentStep={currentStep} onStepClick={canEdit ? goToStep : undefined} />
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-6">
@@ -1189,13 +1243,14 @@ const LabOrderFormContent = ({
         </div>
 
         <LabOrderFooter
-          createOrder={createOrder}
           currentStep={currentStep}
+          draftSaved={Boolean(savedDraft)}
+          isSubmitting={isSubmitting}
+          isUnavailable={unknown || !patientId}
           onBack={handleBack}
-          onClose={onClose}
+          onClose={closeIfIdle}
           onNext={handleNext}
           onSubmit={handleSubmit}
-          submitOrder={submitOrder}
         />
     </dialog>
   );

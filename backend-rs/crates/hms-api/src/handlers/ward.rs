@@ -1,21 +1,25 @@
 use axum::extract::{Path, Query, State};
+use axum::http::header::{HeaderName, CACHE_CONTROL};
 use axum::Json;
 use hms_domain::care::CursorListQuery;
+use hms_domain::discharge_supply::DischargeListQuery;
 use hms_domain::ward::{
     AdministerMedicationRequest, AdmissionCaseListItem, AdmitPatientRequest, BedListItem,
-    CancelDischargeRequest, CreateAdmissionCaseRequest, CreateBedRequest, CreateDischargeRequest,
-    CreateFluidBalanceEntryRequest, CreateHandoffRequest, CreateMonitoringEventRequest,
-    CreateNursingAlertRequest, CreateNursingTaskRequest, CreatePatientVitalsRequest,
-    CreateTreatmentSheetRequest, CreateWardRequest, CreateWardSectionRequest,
-    CreateWardStaffAssignmentRequest, CreateWardStockRequestRequest, DischargeBlockerActionRequest,
-    DischargeCaseListItem, FluidBalanceListItem, FluidBalanceListQuery, FluidBalanceSummary,
-    FluidBalanceSummaryQuery, FluidBalanceTrendPoint, HandoffListItem, HandoffListQuery,
-    MedicationAdministrationListItem, MedicationAdministrationListQuery, MonitoringEventListItem,
-    MonitoringEventListQuery, MyWardBoardContextResponse, NursingAlertListItem,
-    NursingAlertListQuery, NursingTaskListItem, NursingTaskListQuery, PatientVitalsListItem,
-    PatientVitalsListQuery, RecordMedicationOutcomeRequest, RecordNursingReleaseRequest,
-    ReserveAdmissionBedRequest, ScheduleMedicationAdministrationRequest, TreatmentSheetListItem,
-    TreatmentSheetListQuery, UpdateBedRequest, UpdateWardRequest, UpdateWardSectionRequest,
+    CancelDischargeRequest, CompleteDischargeQuery, CreateAdmissionCaseRequest, CreateBedRequest,
+    CreateDischargeRequest, CreateFluidBalanceEntryRequest, CreateHandoffRequest,
+    CreateMonitoringEventRequest, CreateNursingAlertRequest, CreateNursingTaskRequest,
+    CreatePatientVitalsRequest, CreateTreatmentSheetRequest, CreateWardRequest,
+    CreateWardSectionRequest, CreateWardStaffAssignmentRequest, CreateWardStockRequestRequest,
+    DischargeBlockerActionRequest, DischargeCancellationDetail, DischargeCaseDetail,
+    DischargeCaseListItem, DischargeNursingRelease, FluidBalanceListItem, FluidBalanceListQuery,
+    FluidBalanceSummary, FluidBalanceSummaryQuery, FluidBalanceTrendPoint, HandoffListItem,
+    HandoffListQuery, MedicationAdministrationListItem, MedicationAdministrationListQuery,
+    MonitoringEventListItem, MonitoringEventListQuery, MyWardBoardContextResponse,
+    NursingAlertListItem, NursingAlertListQuery, NursingTaskListItem, NursingTaskListQuery,
+    PatientVitalsListItem, PatientVitalsListQuery, RecordMedicationOutcomeRequest,
+    RecordNursingReleaseRequest, ReserveAdmissionBedRequest,
+    ScheduleMedicationAdministrationRequest, TreatmentSheetListItem, TreatmentSheetListQuery,
+    UpdateBedRequest, UpdateWardRequest, UpdateWardSectionRequest,
     UpdateWardStaffAssignmentRequest, WardAnalyticsQuery, WardAnalyticsResponse,
     WardBedMapResponse, WardBoardGetQuery, WardBoardItem, WardBoardQuery, WardListItem,
     WardListQuery, WardSectionListItem, WardStaffAssignmentByPractitionerQuery,
@@ -1068,7 +1072,7 @@ pub async fn admit_patient(
     operation_id = "getDischarges",
     tag = "wards",
     security(("bearerAuth" = [])),
-    params(CursorListQuery),
+    params(DischargeListQuery),
     responses(
         (status = 200, description = "Discharge cases", body = ListResponse<DischargeCaseListItem>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
@@ -1078,7 +1082,7 @@ pub async fn admit_patient(
 pub async fn list_discharges(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Query(query): Query<CursorListQuery>,
+    Query(query): Query<DischargeListQuery>,
 ) -> Result<Json<ListResponse<DischargeCaseListItem>>, ApiError> {
     Ok(Json(
         state
@@ -1097,7 +1101,7 @@ pub async fn list_discharges(
     security(("bearerAuth" = [])),
     params(("id" = Uuid, Path, description = "Discharge case id")),
     responses(
-        (status = 200, description = "Discharge case", body = ObjectResponse<DischargeCaseListItem>),
+        (status = 200, description = "Discharge case", body = ObjectResponse<DischargeCaseDetail>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse),
         (status = 404, description = "Discharge not found", body = ApiErrorResponse)
@@ -1107,7 +1111,7 @@ pub async fn get_discharge(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Path(id): Path<Uuid>,
-) -> Result<Json<ObjectResponse<DischargeCaseListItem>>, ApiError> {
+) -> Result<Json<ObjectResponse<DischargeCaseDetail>>, ApiError> {
     Ok(Json(
         state
             .ward_services()
@@ -1164,7 +1168,7 @@ pub async fn request_discharge(
 )]
 pub async fn cancel_discharge(
     State(state): State<AppState>,
-    RequestContext(user): RequestContext,
+    proof: NetworkContext,
     Path(id): Path<Uuid>,
     Json(payload): Json<CancelDischargeRequest>,
 ) -> Result<Json<ObjectResponse<DischargeCaseListItem>>, ApiError> {
@@ -1172,9 +1176,77 @@ pub async fn cancel_discharge(
         state
             .ward_services()
             .discharge_cases()
-            .cancel_discharge(&user, id, payload)
+            .cancel_discharge(&proof.context, id, payload, proof.authorization_deadline)
             .await?,
     ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/discharges/{id}/cancellation",
+    operation_id = "getDischargeCancellation",
+    tag = "wards",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Discharge case id")),
+    responses(
+        (status = 200, description = "Exact current cancellation evidence", body = ObjectResponse<DischargeCancellationDetail>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Cancellation access denied", body = ApiErrorResponse),
+        (status = 404, description = "Discharge not found", body = ApiErrorResponse),
+        (status = 409, description = "Cancellation evidence could not be loaded", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_discharge_cancellation(
+    State(state): State<AppState>,
+    proof: NetworkContext,
+    Path(id): Path<Uuid>,
+) -> Result<
+    (
+        [(HeaderName, &'static str); 1],
+        Json<ObjectResponse<DischargeCancellationDetail>>,
+    ),
+    ApiError,
+> {
+    let detail = state
+        .ward_services()
+        .discharge_cases()
+        .get_discharge_cancellation(&proof.context, id, proof.authorization_deadline)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(detail)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/admissions/cases/{id}/nursing-release",
+    operation_id = "getAdmissionNursingRelease",
+    tag = "wards",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Admission case id")),
+    responses(
+        (status = 200, description = "Exact nursing release for the selected admission", body = ObjectResponse<DischargeNursingRelease>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Nursing access denied", body = ApiErrorResponse),
+        (status = 404, description = "Admission or discharge not found", body = ApiErrorResponse),
+        (status = 409, description = "Nursing release cannot be loaded", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_admission_nursing_release(
+    State(state): State<AppState>,
+    proof: NetworkContext,
+    Path(id): Path<Uuid>,
+) -> Result<
+    (
+        [(HeaderName, &'static str); 1],
+        Json<ObjectResponse<DischargeNursingRelease>>,
+    ),
+    ApiError,
+> {
+    let release = state
+        .ward_services()
+        .discharge_cases()
+        .get_admission_nursing_release(&proof.context, proof.authorization_deadline, id)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(release)))
 }
 
 #[utoipa::path(
@@ -1196,7 +1268,7 @@ pub async fn cancel_discharge(
 )]
 pub async fn record_nursing_release(
     State(state): State<AppState>,
-    RequestContext(user): RequestContext,
+    proof: NetworkContext,
     Path(id): Path<Uuid>,
     Json(payload): Json<RecordNursingReleaseRequest>,
 ) -> Result<Json<ObjectResponse<DischargeCaseListItem>>, ApiError> {
@@ -1204,7 +1276,7 @@ pub async fn record_nursing_release(
         state
             .ward_services()
             .discharge_cases()
-            .record_nursing_release(&user, id, payload.education, payload.instructions)
+            .record_nursing_release(&proof.context, proof.authorization_deadline, id, payload)
             .await?,
     ))
 }
@@ -1279,10 +1351,10 @@ pub async fn override_discharge_blocker(
     operation_id = "postDischargeComplete",
     tag = "wards",
     security(("bearerAuth" = [])),
-    params(("id" = Uuid, Path, description = "Discharge case id")),
+    params(("id" = Uuid, Path, description = "Discharge case id"), CompleteDischargeQuery),
     responses(
         (status = 200, description = "Discharge completed", body = ObjectResponse<DischargeCaseListItem>),
-        (status = 400, description = "This command accepts no additional fields", body = ApiErrorResponse),
+        (status = 400, description = "Invalid reviewed revision or unexpected request body", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse),
         (status = 404, description = "Discharge not found", body = ApiErrorResponse),
@@ -1293,13 +1365,20 @@ pub async fn complete_discharge(
     State(state): State<AppState>,
     proof: crate::extractors::NetworkContext,
     Path(id): Path<Uuid>,
+    Query(query): Query<CompleteDischargeQuery>,
     _body: EmptyAdmissionClosureBody,
 ) -> Result<Json<ObjectResponse<DischargeCaseListItem>>, ApiError> {
     Ok(Json(
         state
             .ward_services()
             .discharge_cases()
-            .complete_discharge(&proof.context, id, proof.authorization_deadline)
+            .complete_discharge(
+                &proof.context,
+                id,
+                proof.authorization_deadline,
+                query.expected_cancellation_revision,
+                query.expected_placement_revision,
+            )
             .await?,
     ))
 }

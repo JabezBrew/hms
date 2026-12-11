@@ -436,6 +436,24 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
         "ready_for_activation"
     );
 
+    let premature_discharge = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v2/discharges")
+                .header(AUTHORIZATION, auth_header.clone())
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "admission_case_id": admission_case_id }).to_string(),
+                ))
+                .expect("request builds"),
+        )
+        .await
+        .expect("premature discharge request completes");
+    let conflict = assert_json_status(premature_discharge, StatusCode::CONFLICT).await;
+    assert_eq!(conflict["error"]["code"], "discharge_create_failed");
+
     let admission_case_detail = app
         .clone()
         .oneshot(
@@ -451,6 +469,10 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
     assert_eq!(admission_case_detail.status(), StatusCode::OK);
     let admission_case_detail_body = json_body(admission_case_detail).await;
     assert_eq!(admission_case_detail_body["data"]["id"], admission_case_id);
+    assert_eq!(
+        admission_case_detail_body["data"]["status"],
+        "ready_for_activation"
+    );
     assert_eq!(
         admission_case_detail_body["data"]["patient_id"],
         case_patient_id
@@ -1004,32 +1026,119 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
     assert_eq!(discharge_detail.status(), StatusCode::OK);
     let discharge_detail_body = json_body(discharge_detail).await;
     assert_eq!(discharge_detail_body["data"]["id"], discharge_id);
+    assert_eq!(discharge_detail_body["data"]["cancellation_revision"], 0);
     assert_eq!(
         discharge_detail_body["data"]["admission_case_id"],
         admission_id
     );
 
+    let cancellation_detail_request = |token: &str| {
+        Request::builder()
+            .uri(format!("/api/v2/discharges/{discharge_id}/cancellation"))
+            .header(AUTHORIZATION, token)
+            .body(Body::empty())
+            .expect("request builds")
+    };
+    let cancel_request = |reason: Option<&str>, revision, placement| {
+        Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/v2/discharges/{discharge_id}/cancel"))
+            .header(AUTHORIZATION, auth_header.clone())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"reason": reason, "expected_cancellation_revision": revision, "expected_placement_revision": placement}).to_string(),
+            ))
+            .expect("request builds")
+    };
+    let request_discharge_again = || {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v2/discharges")
+            .header(AUTHORIZATION, auth_header.clone())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"admission_case_id": admission_id}).to_string(),
+            ))
+            .expect("request builds")
+    };
+    let cancellation_detail = app
+        .clone()
+        .oneshot(cancellation_detail_request(&auth_header))
+        .await
+        .unwrap();
+    assert_eq!(cancellation_detail.status(), StatusCode::OK);
+    assert_eq!(
+        cancellation_detail.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
+    let requested = json_body(cancellation_detail).await;
+    assert_eq!(requested["data"]["cancellation_revision"], 0);
+    assert_eq!(requested["data"]["can_cancel"], true);
+    assert!(requested["data"]["evidence"].is_null());
+    let placement = requested["data"]["placement_revision"].as_i64().unwrap();
+
+    let stale_placement = app
+        .clone()
+        .oneshot(cancel_request(None, 0, placement + 1))
+        .await
+        .unwrap();
+    assert_eq!(stale_placement.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(stale_placement).await["error"]["code"],
+        "discharge_placement_context_changed"
+    );
+
+    let reason = "Patient discharge plan changed";
     let cancel_discharge = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri(format!("/api/v2/discharges/{discharge_id}/cancel"))
-                .header(AUTHORIZATION, auth_header.clone())
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "reason": "Patient discharge plan changed"
-                    })
-                    .to_string(),
-                ))
-                .expect("request builds"),
-        )
+        .oneshot(cancel_request(Some(reason), 0, placement))
         .await
         .expect("discharge cancel succeeds");
     assert_eq!(cancel_discharge.status(), StatusCode::OK);
     let cancel_discharge_body = json_body(cancel_discharge).await;
     assert_eq!(cancel_discharge_body["data"]["status"], "cancelled");
+    assert!(cancel_discharge_body["data"].get("evidence").is_none());
+
+    let duplicate_cancel = app
+        .clone()
+        .oneshot(cancel_request(
+            Some(&format!(" {reason} ")),
+            0,
+            placement + 1,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(duplicate_cancel.status(), StatusCode::OK);
+    let conflicting_cancel = app
+        .clone()
+        .oneshot(cancel_request(Some("Replacement reason"), 0, placement))
+        .await
+        .unwrap();
+    assert_eq!(conflicting_cancel.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(conflicting_cancel).await["error"]["code"],
+        "discharge_cancellation_context_changed"
+    );
+    let exact_cancel = app
+        .clone()
+        .oneshot(cancellation_detail_request(&auth_header))
+        .await
+        .unwrap();
+    assert_eq!(exact_cancel.status(), StatusCode::OK);
+    let exact_cancel = json_body(exact_cancel).await;
+    assert_eq!(exact_cancel["data"]["discharge_case_id"], discharge_id);
+    assert_eq!(exact_cancel["data"]["admission_case_id"], admission_id);
+    assert_eq!(exact_cancel["data"]["cancellation_revision"], 1);
+    assert_eq!(exact_cancel["data"]["can_cancel"], false);
+    assert_eq!(exact_cancel["data"]["evidence"]["reason"], reason);
+    assert_eq!(
+        exact_cancel["data"]["evidence"]["cancelled_by_user_id"],
+        owner_id.to_string()
+    );
+    assert_eq!(
+        exact_cancel["data"]["evidence"]["cancelled_by_current_user"],
+        true
+    );
 
     let admission_after_cancel = app
         .clone()
@@ -1052,26 +1161,108 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
 
     let discharge_response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/v2/discharges")
-                .header(AUTHORIZATION, auth_header.clone())
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "admission_case_id": admission_id
-                    })
-                    .to_string(),
-                ))
-                .expect("request builds"),
-        )
+        .oneshot(request_discharge_again())
         .await
         .expect("discharge recreate succeeds");
     assert_eq!(discharge_response.status(), StatusCode::OK);
     let discharge_body = json_body(discharge_response).await;
     assert_eq!(discharge_body["data"]["id"], discharge_id);
     assert_eq!(discharge_body["data"]["status"], "requested");
+    assert_eq!(
+        discharge_body["data"]["blockers"],
+        discharge_detail_body["data"]["blockers"]
+    );
+    assert!(discharge_body["data"]
+        .get("cancellation_revision")
+        .is_none());
+    let reopened = app
+        .clone()
+        .oneshot(cancellation_detail_request(&auth_header))
+        .await
+        .unwrap();
+    assert_eq!(reopened.status(), StatusCode::OK);
+    let reopened = json_body(reopened).await;
+    assert_eq!(reopened["data"]["cancellation_revision"], 1);
+    assert_eq!(reopened["data"]["can_cancel"], true);
+    assert!(reopened["data"]["evidence"].is_null());
+
+    let stale_finalize = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!(
+                    "/api/v2/discharges/{discharge_id}/complete?expected_cancellation_revision=0"
+                ))
+                .header(AUTHORIZATION, auth_header.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stale_finalize.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(stale_finalize).await["error"]["code"],
+        "discharge_cancellation_context_changed"
+    );
+
+    let stale_cancel = app
+        .clone()
+        .oneshot(cancel_request(Some(reason), 0, placement))
+        .await
+        .unwrap();
+    assert_eq!(stale_cancel.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(stale_cancel).await["error"]["code"],
+        "discharge_cancellation_context_changed"
+    );
+    let second_cancel = app
+        .clone()
+        .oneshot(cancel_request(None, 1, placement))
+        .await
+        .unwrap();
+    assert_eq!(second_cancel.status(), StatusCode::OK);
+    let second_evidence = app
+        .clone()
+        .oneshot(cancellation_detail_request(&auth_header))
+        .await
+        .unwrap();
+    assert_eq!(second_evidence.status(), StatusCode::OK);
+    let second_evidence = json_body(second_evidence).await;
+    assert_eq!(second_evidence["data"]["cancellation_revision"], 2);
+    assert!(second_evidence["data"]["evidence"]["reason"].is_null());
+    assert_ne!(
+        second_evidence["data"]["evidence"]["id"],
+        exact_cancel["data"]["evidence"]["id"]
+    );
+
+    let pool = app.db_pool().await;
+    let discharge_uuid = Uuid::parse_str(discharge_id).unwrap();
+    let retained = sqlx::query_as::<_, (i64, Uuid, Option<String>)>(
+        "SELECT revision, cancelled_by_user_id, reason FROM discharge_cancellation_events WHERE discharge_case_id = $1 ORDER BY revision",
+    )
+    .bind(discharge_uuid)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        retained,
+        vec![(1, owner_id, Some(reason.to_owned())), (2, owner_id, None)]
+    );
+    assert!(sqlx::query(
+        "UPDATE discharge_cancellation_events SET reason = 'changed' WHERE discharge_case_id = $1"
+    )
+    .bind(discharge_uuid)
+    .execute(&pool)
+    .await
+    .is_err());
+
+    let discharge_response = app
+        .clone()
+        .oneshot(request_discharge_again())
+        .await
+        .unwrap();
+    assert_eq!(discharge_response.status(), StatusCode::OK);
 
     let complete_discharge = app
         .clone()
@@ -1093,6 +1284,14 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
     );
 
     let (limited_token, _, _) = login(app.clone(), "limited@hms.local").await;
+    let denied_cancellation_detail = app
+        .clone()
+        .oneshot(cancellation_detail_request(&format!(
+            "Bearer {limited_token}"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(denied_cancellation_detail.status(), StatusCode::FORBIDDEN);
     let denied_detail = app
         .clone()
         .oneshot(

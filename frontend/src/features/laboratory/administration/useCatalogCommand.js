@@ -20,7 +20,7 @@ export function useCatalogCommand(access, onDenied, onRecorded) {
     if (!access.canWrite && attempt && attempt.mode === 'write') { operation.current = null; attempt.abort(); interrupt(); }
   }, [access.canWrite]);
   const run = async (input = null, recover = false) => {
-    if (operation.current || savedResult.current || (recover ? !access.canRecover : !access.canWrite)) return;
+    if (operation.current || (savedResult.current && !recover) || (recover ? !access.canRecover : !access.canWrite)) return;
     if (!fixed.current && input) fixed.current = structuredClone(input);
     const retained = fixed.current; if (!retained) return;
     const lease = capture(); if (!lease.isCurrent()) return;
@@ -37,13 +37,17 @@ export function useCatalogCommand(access, onDenied, onRecorded) {
       if (recover) { assertWriteRecoveryReadCurrent(response); if (uncertainty.current) acknowledgeWriteResponse(uncertainty.current); }
       else acknowledgeWriteResponse(response);
       // No await between final proof/ACK checks and private publication.
-      savedResult.current = result.receipt; setState({ ...initial, saved: result.receipt });
+      const saved = { receipt: result.receipt, lease }; savedResult.current = saved; setState({ ...initial, saved });
       try { await onRecorded(); } catch { if (mounted.current && operation.current === controller && lease.isCurrent()) setState(old => ({ ...old, refreshFailed: true })); }
     } catch (error) {
       if (error.name === 'CatalogWriteUnconfirmed' && fixed.current === retained) uncertainty.current ||= error;
       if (!controller.signal.aborted && mounted.current && operation.current === controller && recover && isCurrentReadDenial(error)) { onDenied(); return; }
       if (interrupted(controller) || controller.signal.aborted || operation.current !== controller || !mounted.current || !lease.isCurrent()) return;
       if (error.status === 403 && error.data?.error?.code !== 'reauth_required') { onDenied(); return; }
+      if (savedResult.current) {
+        setState(old => ({ ...old, pending: false, error: error.status ? errorCopy(error) : 'The original availability result could not be retrieved. Try again.' }));
+        return;
+      }
       const unknown = state.unknown || recover || error.name === 'CatalogWriteUnconfirmed' || Boolean(response);
       if (!unknown) fixed.current = null;
       setState(old => ({ ...old, unknown, pending: false, error: unknown ? uncertainCopy : error.status ? errorCopy(error) : error.message }));

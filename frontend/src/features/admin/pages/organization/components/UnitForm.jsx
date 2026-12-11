@@ -470,7 +470,7 @@ function UnitFormActions({ unit, onCancel, isLoading }) {
       <Button
         type="submit"
         disabled={isLoading}
-        className="bg-amber-600 hover:bg-amber-700 text-white font-mono text-xs"
+        className="font-medium"
       >
         {isLoading && <LoadingSpinner className="mr-2 size-4" />}
         {unit ? 'Update Unit' : 'Create Unit'}

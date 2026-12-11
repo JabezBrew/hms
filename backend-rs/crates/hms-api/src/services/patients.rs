@@ -3,9 +3,9 @@ use base64::Engine;
 use chrono::{DateTime, Datelike, Days, Duration, NaiveDate, Utc};
 use hms_db::auth::{AuditBreakGlassChronicleView, EndBreakGlassGrants, StartBreakGlassGrant};
 use hms_db::patients::{
-    DuplicateOverrideAudit, NewPatient, NewPatientIdentityLookupSession, PatientContextCursor,
-    PatientContextFilters, PatientCursor, PatientIdentityLookupFilters, PatientListOrdering,
-    PatientRegistryFilters, PatientUpdate,
+    DuplicateOverrideAudit, InvalidCanonicalPatient, NewPatient, NewPatientIdentityLookupSession,
+    PatientContextCursor, PatientContextFilters, PatientCursor, PatientIdentityLookupFilters,
+    PatientListOrdering, PatientRegistryFilters, PatientUpdate,
 };
 use hms_domain::auth::{
     BreakGlassGrant, BreakGlassGrantDenialReason, BreakGlassGrantOutcome,
@@ -31,6 +31,8 @@ use crate::cursor_list;
 use crate::error::ApiError;
 use crate::response::{list, object, ListResponse, ObjectResponse, PageInfo};
 use crate::state::AppState;
+
+mod contact_details;
 
 const DEFAULT_LIMIT: u8 = 25;
 const DEFAULT_CONTEXT_LIMIT: u8 = 10;
@@ -139,6 +141,7 @@ pub struct PatientChronicleCareTeamMember {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PatientChronicleLabSummary {
+    pub ordered_definition: hms_domain::laboratory::LabOrderedDefinition,
     pub id: Uuid,
     pub order_id: Uuid,
     pub specimen_id: Uuid,
@@ -817,7 +820,6 @@ impl PatientsService {
             self.facility_id(),
             ctx.user_id,
             patient_id,
-            Utc::now(),
         )
         .await
         .map_err(|_| {
@@ -964,7 +966,12 @@ impl PatientsService {
             },
         )
         .await
-        .map_err(|_| ApiError::conflict("patient_update_failed", "Patient could not be updated."))?
+        .map_err(|error| {
+            if error.is::<InvalidCanonicalPatient>() {
+                return invalid_canonical_patient();
+            }
+            ApiError::conflict("patient_update_failed", "Patient could not be updated.")
+        })?
         .ok_or_else(|| ApiError::not_found("patient_not_found", "Patient was not found."))?;
 
         self.state.invalidate_patient_list_cache();
@@ -1014,7 +1021,8 @@ async fn load_patient_for_chronicle_access(
         "You do not have access to this patient Chronicle.",
     )
     .await?;
-    let now = Utc::now();
+    let clock = ctx.authorization_clock.ok_or_else(ApiError::unauthorized)?;
+    let now = clock.now().ok_or_else(ApiError::unauthorized)?;
     let mut evidence = hms_db::auth::clinical_patient_access_evidence(
         state.db_pool(),
         state.facility_id(),
@@ -1029,6 +1037,15 @@ async fn load_patient_for_chronicle_access(
             "Patient access could not be checked.",
         )
     })?;
+    // Aged database time conservatively checks expiry. A future grant may
+    // only become eligible after a new database observation admits its start.
+    if evidence
+        .break_glass_grant
+        .as_ref()
+        .is_some_and(|grant| !clock.admits_verified_at(grant.started_at))
+    {
+        evidence.break_glass_grant = None;
+    }
     // Referral consultation is a separate ordinary read purpose. Its real actor
     // evidence applies only here; global auth facts and clinical writers keep
     // their existing policies. Intake overrides never substitute for Full or
@@ -1675,6 +1692,7 @@ fn patient_chronicle_lab_from_read(
     read: hms_db::clinical::ChronicleLabResultRead,
 ) -> PatientChronicleLabSummary {
     PatientChronicleLabSummary {
+        ordered_definition: read.ordered_definition,
         id: read.id,
         order_id: read.order_id,
         specimen_id: read.specimen_id,
@@ -1822,13 +1840,17 @@ async fn validate_superseded_patient_update(
         ));
     }
     if canonical.record_status != PatientRecordStatus::Registered {
-        return Err(ApiError::conflict(
-            "invalid_canonical_patient",
-            "Canonical patient record must be a registered patient record.",
-        ));
+        return Err(invalid_canonical_patient());
     }
 
     Ok(())
+}
+
+fn invalid_canonical_patient() -> ApiError {
+    ApiError::conflict(
+        "invalid_canonical_patient",
+        "Canonical patient record must be a registered patient record.",
+    )
 }
 
 fn normalize_name(value: String, field: &'static str) -> Result<String, ApiError> {

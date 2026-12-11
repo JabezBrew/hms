@@ -83,7 +83,7 @@ async fn root(
     write: bool,
 ) -> anyhow::Result<Root> {
     let sql=format!("SELECT id,patient_id,status,to_service,priority,scheduled_appointment_id,created_by_user_id,accepted_by_user_id,updated_at,response_version FROM referrals WHERE facility_id=$1 AND patient_id=$2 AND id=$3 FOR {} NOWAIT",if write {"UPDATE"} else {"SHARE"});
-    observe_db_query(
+    let result = observe_db_query(
         "referrals.consultation.root",
         sqlx::query_as(&sql)
             .bind(actor.facility_id)
@@ -93,7 +93,13 @@ async fn root(
     )
     .await
     .map_err(lock_error)?
-    .ok_or_else(|| ConsultationError::NotFound.into())
+    .ok_or(ConsultationError::NotFound)?;
+    if !crate::referrals::destinations::may_view(&mut **tx, actor.facility_id, id, actor.user_id)
+        .await?
+    {
+        return Err(ConsultationError::NotFound.into());
+    }
+    Ok(result)
 }
 async fn link(
     tx: &mut Tx<'_>,

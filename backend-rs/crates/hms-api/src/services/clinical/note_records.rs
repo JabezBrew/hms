@@ -309,4 +309,55 @@ impl ClinicalService {
                 .map_err(error)?,
         ))
     }
+
+    pub async fn template_review(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+        deadline: DateTime<Utc>,
+    ) -> Result<ObjectResponse<NoteTemplateReview>, ApiError> {
+        read(ctx, self.facility_id())?;
+        Ok(object(
+            templates::read_review(self.pool(), actor(ctx, deadline), id)
+                .await
+                .map_err(template_read_error)?,
+        ))
+    }
+
+    pub async fn change_template_review(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+        input: NoteTemplateReviewCommand,
+        deadline: DateTime<Utc>,
+    ) -> Result<ObjectResponse<NoteTemplateReviewReceipt>, ApiError> {
+        require_template_write_access(ctx, self.facility_id())?;
+        if matches!(&input, NoteTemplateReviewCommand::Publish { .. })
+            && hms_access::require_admin_authority_access(ctx, self.facility_id()).is_err()
+        {
+            return Err(ApiError::forbidden(
+                "clinical_note_template_publisher_required",
+                "Template publication requires current administrative authority.",
+            ));
+        }
+        Ok(object(
+            templates::change_review(self.pool(), actor(ctx, deadline), id, input)
+                .await
+                .map_err(error)?,
+        ))
+    }
+
+    pub async fn template_review_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        key: Uuid,
+        deadline: DateTime<Utc>,
+    ) -> Result<ObjectResponse<NoteTemplateReviewReceipt>, ApiError> {
+        read(ctx, self.facility_id())?;
+        Ok(object(
+            templates::review_receipt(self.pool(), actor(ctx, deadline), key)
+                .await
+                .map_err(template_read_error)?,
+        ))
+    }
 }

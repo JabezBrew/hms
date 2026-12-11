@@ -46,18 +46,25 @@ pub async fn context(
     let (mut tx, scope, r) = begin(pool, &mut actor, patient, case).await?;
     let(count,assigned):(i64,i64)=observe_db_query("ward.moves.tasks.count",sqlx::query_as("SELECT count(*),count(assigned_to_user_id) FROM nursing_tasks WHERE facility_id=$1 AND admission_case_id=$2 AND status='open'").bind(actor.facility_id).bind(case).fetch_one(&mut *tx)).await?;
     access::task_scope(&mut tx, &actor, &r).await?;
-    let task_token = if count <= 500 {
+    let (assigned, task_token) = if count <= 500 {
         let rows = task_routing::read_open_routes_tx(&mut tx, actor.facility_id, case)
             .await
             .map_err(route_error)?;
         if rows.len() as i64 != count {
             return Err(MoveError::TasksChanged.into());
         }
-        Some(membership(&actor, &r, &rows)?)
+        // A task can close as another opens. The displayed assignee count must
+        // describe the exact token membership even when the total stays equal.
+        let assigned = rows
+            .iter()
+            .filter(|row| row.assigned_to_user_id.is_some())
+            .count() as i64;
+        (assigned, Some(membership(&actor, &r, &rows)?))
     } else {
-        None
+        (assigned, None)
     };
     let current = placement::current(&mut tx, &actor, &r).await?;
+    let primary_team = primary_team::current(&mut tx, &actor, &r).await?;
     let reason = if !r.active() {
         Some(AdmissionMoveUnavailableReason::SourceInactive)
     } else if !r.consistent()
@@ -102,6 +109,7 @@ pub async fn context(
         source_cleaning_minutes: r.cleaning_minutes,
         can_move: reason.is_none(),
         unavailable_reason: reason,
+        primary_team,
     })
 }
 pub async fn destinations(
@@ -156,6 +164,19 @@ pub async fn destinations(
             .fetch_all(&mut *tx),
     )
     .await?;
+    let choices = if scope.can_assign_primary_team && r.consistent() {
+        primary_team::choices(
+            &mut tx,
+            &actor,
+            rows.iter()
+                .filter(|row| row.ward_id != r.ward_id)
+                .map(|row| row.ward_id)
+                .collect(),
+        )
+        .await?
+    } else {
+        Default::default()
+    };
     let result = rows
         .into_iter()
         .map(|v| {
@@ -163,6 +184,12 @@ pub async fn destinations(
                 AdmissionMoveDestination {
                     labels: v.labels(),
                     candidate_token: v.token(&actor, &r)?,
+                    primary_team_options: choices
+                        .get(&v.ward_id)
+                        .into_iter()
+                        .flatten()
+                        .map(|choice| choice.option(&actor, &r, v.id))
+                        .collect::<anyhow::Result<Vec<_>>>()?,
                 },
                 v.created_at,
             ))
@@ -227,7 +254,30 @@ pub(super) async fn exact_tx(
     case: Uuid,
     id: Uuid,
 ) -> anyhow::Result<AdmissionMoveDetail> {
-    let row:Option<(Json<AdmissionMoveDetail>,)>=observe_db_query("ward.moves.exact",sqlx::query_as("SELECT detail FROM admission_moves WHERE facility_id=$1 AND admission_case_id=$2 AND patient_id=$3 AND id=$4").bind(actor.facility_id).bind(case).bind(patient).bind(id).fetch_optional(&mut **tx)).await?;
+    let row: Option<(Json<AdmissionMoveDetail>,)> = observe_db_query(
+        "ward.moves.exact",
+        sqlx::query_as(
+            r#"
+            SELECT m.detail
+            FROM admission_moves m
+            CROSS JOIN LATERAL jsonb_to_record(m.detail->'episode')
+                AS episode(encounter_id uuid, visit_id uuid)
+            LEFT JOIN encounters e ON e.id=episode.encounter_id AND e.facility_id=m.facility_id
+                AND e.patient_id=m.patient_id AND e.visit_id IS NOT DISTINCT FROM episode.visit_id
+            LEFT JOIN visits v ON v.id=episode.visit_id AND v.facility_id=m.facility_id
+                AND v.patient_id=m.patient_id
+            WHERE m.facility_id=$1 AND m.admission_case_id=$2 AND m.patient_id=$3 AND m.id=$4
+              AND (episode.encounter_id IS NULL OR e.id IS NOT NULL)
+              AND (episode.visit_id IS NULL OR v.id IS NOT NULL)
+            "#,
+        )
+        .bind(actor.facility_id)
+        .bind(case)
+        .bind(patient)
+        .bind(id)
+        .fetch_optional(&mut **tx),
+    )
+    .await?;
     let value = row.ok_or(MoveError::NotFound)?.0 .0;
     if value.history.id != id
         || value.history.patient_id != patient

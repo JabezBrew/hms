@@ -2,7 +2,7 @@ import { keyWith } from '@/shared/lib/queryKeys';
 
 export const nursingKeys = {
   prnOrdersAll: () => keyWith('prn-orders'),
-  prnOrders: (admissionId, scope) => keyWith('prn-orders', admissionId, scope),
+  prnOrders: (admissionId, scope, patientId) => keyWith('prn-orders', admissionId, scope, patientId),
   patientMonitoring: (wardId, page, pageSize, monitoringFilter = 'all') => (
     keyWith('patient-monitoring', wardId, page, pageSize, monitoringFilter)
   ),
@@ -40,7 +40,7 @@ export const nursingKeys = {
   medicationAdministrationHistoryPage: (scope, query, page) => keyWith('medication-administration-history', 'scoped', scope, query, page),
   patientMar: (patientId, date, scope) => keyWith('patient-mar', patientId, date, scope),
   patientMarAll: () => keyWith('patient-mar'),
-  marGrid: (admissionId, startDate, days, scope) => keyWith('mar-grid', admissionId, startDate, days, scope),
+  marGrid: (admissionId, startDate, days, scope, patientId) => keyWith('mar-grid', admissionId, startDate, days, scope, patientId),
   marGridAll: () => keyWith('mar-grid'),
   pendingDispensing: (patientId, scope) => keyWith('pending-dispensing', patientId, scope),
   pendingDispensingAll: () => keyWith('pending-dispensing'),

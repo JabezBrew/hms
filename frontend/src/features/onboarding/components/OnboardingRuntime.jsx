@@ -40,11 +40,11 @@ export default function OnboardingRuntime() {
       />
 
       <aside className="fixed bottom-4 right-4 z-[90] w-[22rem] max-w-[calc(100vw-1rem)]">
-        <Card className="border-amber-500/30 bg-card/95 shadow-xl backdrop-blur">
+        <Card className="border-primary/25 bg-card/95 shadow-[var(--shadow-card)] backdrop-blur">
           <CardHeader className="pb-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-amber-600">
+                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary">
                   Guided Onboarding
                 </p>
                 <CardTitle className="font-heading text-sm leading-tight">
@@ -74,12 +74,12 @@ export default function OnboardingRuntime() {
                   </span>
                   <span>{progressPercent}%</span>
                 </div>
-                <Progress value={progressPercent} indicatorClassName="bg-amber-500" />
+                <Progress value={progressPercent} indicatorClassName="bg-primary" />
               </div>
 
-              <div className="rounded-lg border border-border/70 bg-muted/25 p-3">
+              <div className="rounded-[12px] border border-border/70 bg-muted/50 p-3">
                 <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Compass className="size-3.5 text-amber-600" />
+                  <Compass className="size-3.5 text-primary" />
                   {currentStep.title}
                 </div>
                 {currentStep.description && (
@@ -92,7 +92,7 @@ export default function OnboardingRuntime() {
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
-                  className="flex-1 font-mono text-xs"
+                  className="flex-1"
                   onClick={openCurrentStep}
                   disabled={isMutating || !currentStep?.action?.route}
                 >

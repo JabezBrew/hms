@@ -20,6 +20,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 const NoteHistoryModal = lazy(() => import("./NoteHistoryModal"));
 const ClinicalNoteDialog = lazy(() => import('@/features/clinical-notes/components/ClinicalNoteDialog'));
+const WardRoundHistoryDialog = lazy(() => import('@/features/patients/chronicle/ward-round/history/WardRoundHistoryDialog'));
 
 /**
  * NoteDetailModal - A generic modal for viewing full note content
@@ -39,6 +40,7 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
   const [historyOpen, setHistoryOpen] = useState(false);
 
   if (!entry) return null;
+  if (isRustV2ApiMode() && entry.entry_type === 'ward_round') return <Suspense fallback={null}><WardRoundHistoryDialog {...{ open, onOpenChange, entry }} /></Suspense>;
   if (isRustV2ApiMode() && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note'].includes(entry.type))) return <Suspense fallback={null}><ClinicalNoteDialog {...{ open, onOpenChange, entry }} /></Suspense>;
 
   // Check if this is an editable note type (has an id, template, and data)

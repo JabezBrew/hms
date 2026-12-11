@@ -175,6 +175,7 @@ const buildPrescriptionPayload = ({
   patientId,
   encounterId,
   admissionCaseId,
+  dischargeCaseId,
   formData,
   marGenerationAvailable,
   generateMAR,
@@ -202,6 +203,9 @@ const buildPrescriptionPayload = ({
 
   if (admissionCaseId) {
     data.admission_case_id = admissionCaseId;
+  }
+  if (dischargeCaseId) {
+    data.discharge_case_id = dischargeCaseId;
   }
 
   if (prnPolicyAvailable && formData.frequency === 'prn') {
@@ -233,7 +237,7 @@ const buildPrescriptionPayload = ({
 const AddPrescriptionSlideOver = (props) => (
   <AddPrescriptionSlideOverContent
     key={JSON.stringify([props.open, props.patient?.local_data?.id || props.patient?.id,
-      props.encounter?.id || props.encounter?.encounter_id,
+      props.encounter?.id || props.encounter?.encounter_id, props.dischargeCaseId,
       props.encounter?.admission_id || props.encounter?.admission_case_id
         || props.patient?.local_data?.current_admission_id || props.patient?.current_admission_id])}
     {...props}
@@ -245,6 +249,7 @@ const AddPrescriptionSlideOverContent = ({
   onClose,
   patient,
   encounter = null,
+  dischargeCaseId = null,
   onPrescriptionCreated
 }) => {
   // Get patient ID
@@ -256,7 +261,8 @@ const AddPrescriptionSlideOverContent = ({
     || patient?.current_admission_id
     || null;
   const encounterId = encounter?.id || encounter?.encounter_id || null;
-  const marGenerationAvailable = !rustV2Mode || Boolean(admissionCaseId);
+  const takeHome = rustV2Mode && Boolean(dischargeCaseId);
+  const marGenerationAvailable = !rustV2Mode || (Boolean(admissionCaseId) && !takeHome);
   const drugSafetyEnhancementsAvailable = !rustV2Mode;
   const creationInFlightRef = useRef(false);
   const savedPrescriptionRef = useRef(null);
@@ -366,6 +372,9 @@ const AddPrescriptionSlideOverContent = ({
     if (rustV2Mode && formData.frequency === 'prn') Object.assign(newErrors, validatePrnPolicyForm(formData));
     if (rustV2Mode && formData.frequency !== 'prn' && formData.inventory_item_id) Object.assign(newErrors, validateScheduledStockForm(formData));
     if (rustV2Mode && formData.frequency !== 'prn' && generateMAR && !formData.inventory_item_id) newErrors.scheduled_stock_units_per_dose = 'Choose a stock item and review its units per dose, or turn off MAR generation to save an unlinked prescription.';
+    if (takeHome && (!formData.inventory_item_id || formData.inventory_item_controlled)) {
+      newErrors.inventory_item_id = 'Choose an eligible pharmacy stock item.';
+    }
     if ([...formData.instructions.trim()].length > 4000) newErrors.instructions = 'Use 4000 characters or fewer.';
     if ([...formData.reason.trim()].length > 2000) newErrors.reason = 'Use 2000 characters or fewer.';
 
@@ -439,6 +448,7 @@ const AddPrescriptionSlideOverContent = ({
       patientId,
       encounterId,
       admissionCaseId,
+      dischargeCaseId: takeHome ? dischargeCaseId : null,
       formData,
       marGenerationAvailable,
       generateMAR,

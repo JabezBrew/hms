@@ -135,6 +135,9 @@ pub const DEFAULT_SUPPLIER_CITY_ID: u128 = 0x80000000000000000000000000000021;
 pub const DEFAULT_SERVICE_CONSULTATION_ID: u128 = 0x90000000000000000000000000000001;
 pub const DEFAULT_SERVICE_LAB_FBC_ID: u128 = 0x90000000000000000000000000000002;
 pub const DEFAULT_SERVICE_MEDICATION_ID: u128 = 0x90000000000000000000000000000003;
+const DEFAULT_SERVICE_CONSULTATION_CODE: &str = "CONSULT";
+const DEFAULT_SERVICE_LAB_FBC_CODE: &str = "LAB-FBC";
+const DEFAULT_SERVICE_MEDICATION_CODE: &str = "MED-GENERIC";
 pub const DEFAULT_PRICE_CONSULTATION_ID: u128 = 0x90000000000000000000000000000010;
 pub const DEFAULT_PRICE_LAB_FBC_ID: u128 = 0x90000000000000000000000000000011;
 pub const DEFAULT_PRICE_MEDICATION_ID: u128 = 0x90000000000000000000000000000012;
@@ -2432,6 +2435,12 @@ async fn seed_demo_billing_path(
     .execute(&mut **transaction)
     .await?;
 
+    let demo_lab_price_id = seed_base_price_id(
+        transaction,
+        baseline.facility_id,
+        DEFAULT_SERVICE_LAB_FBC_CODE,
+    )
+    .await?;
     sqlx::query(
         r#"
         INSERT INTO invoice_lines (
@@ -2457,7 +2466,7 @@ async fn seed_demo_billing_path(
     .bind(demo_uuid(DEMO_INVOICE_LINE_BASE_ID, patient.ordinal))
     .bind(baseline.facility_id)
     .bind(invoice_id)
-    .bind(Uuid::from_u128(DEFAULT_PRICE_LAB_FBC_ID))
+    .bind(demo_lab_price_id)
     .bind(format!("Demo {} care bundle", patient.archetype_label))
     .bind(patient.invoice_amount_minor)
     .bind(issued_at)
@@ -4460,17 +4469,32 @@ async fn seed_chronicle_demo_billing(
 
     for (line_index, (service_price_id, description, line_amount)) in [
         (
-            Uuid::from_u128(DEFAULT_PRICE_CONSULTATION_ID),
+            seed_base_price_id(
+                transaction,
+                hospital.facility_id,
+                DEFAULT_SERVICE_CONSULTATION_CODE,
+            )
+            .await?,
             format!("Synthetic {} consultation", journey.archetype.label),
             amount_minor / 2,
         ),
         (
-            Uuid::from_u128(DEFAULT_PRICE_LAB_FBC_ID),
+            seed_base_price_id(
+                transaction,
+                hospital.facility_id,
+                DEFAULT_SERVICE_LAB_FBC_CODE,
+            )
+            .await?,
             "Synthetic lab bundle".to_owned(),
             amount_minor / 3,
         ),
         (
-            Uuid::from_u128(DEFAULT_PRICE_MEDICATION_ID),
+            seed_base_price_id(
+                transaction,
+                hospital.facility_id,
+                DEFAULT_SERVICE_MEDICATION_CODE,
+            )
+            .await?,
             "Synthetic medication dispense".to_owned(),
             amount_minor - (amount_minor / 2) - (amount_minor / 3),
         ),
@@ -6257,7 +6281,6 @@ pub async fn provision_performance_seed(
     let main_store_id = Uuid::from_u128(DEFAULT_MAIN_STORE_ID);
     let default_category_id = Uuid::from_u128(DEFAULT_INVENTORY_CATEGORY_MED_ID);
     let default_lab_test_id = Uuid::from_u128(DEFAULT_LAB_TEST_FBC_ID);
-    let default_service_price_id = Uuid::from_u128(DEFAULT_PRICE_CONSULTATION_ID);
 
     // Fixed synthetic UUID namespaces are global. Serialize seed operators only;
     // cancellation rolls this transaction back, and a contender waits at most 5s.
@@ -6986,6 +7009,12 @@ pub async fn provision_performance_seed(
     .execute(&mut *tx)
     .await?;
 
+    let default_service_price_id = seed_base_price_id(
+        &mut tx,
+        baseline.facility_id,
+        DEFAULT_SERVICE_CONSULTATION_CODE,
+    )
+    .await?;
     sqlx::query(
         r#"
         WITH generated AS (
@@ -7456,9 +7485,16 @@ async fn seed_lab_catalog(pool: &PgPool, baseline: &BaselineProvisioning) -> any
                 .fetch_optional(&mut *tx)
                 .await?;
         if existing.is_none() {
-            let code_owner: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM lab_tests WHERE facility_id=$1 AND code=$2 FOR SHARE NOWAIT",
+            let definition_governed: bool = sqlx::query_scalar(
+                "SELECT to_regprocedure('public.laboratory_test_code_key(text)') IS NOT NULL",
             )
+            .fetch_one(&mut *tx)
+            .await?;
+            let code_owner: Option<Uuid> = sqlx::query_scalar(if definition_governed {
+                "SELECT id FROM lab_tests WHERE facility_id=$1 AND laboratory_test_code_key(code) COLLATE \"C\"=laboratory_test_code_key($2) COLLATE \"C\" ORDER BY id LIMIT 1 FOR SHARE NOWAIT"
+            } else {
+                "SELECT id FROM lab_tests WHERE facility_id=$1 AND code=$2 FOR SHARE NOWAIT"
+            })
             .bind(baseline.facility_id)
             .bind(code)
             .fetch_optional(&mut *tx)
@@ -7707,84 +7743,92 @@ async fn seed_inventory_baseline(
     Ok(())
 }
 
+async fn seed_base_price_id(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    facility: Uuid,
+    service_code: &str,
+) -> anyhow::Result<Uuid> {
+    Ok(sqlx::query_scalar(
+        "SELECT price.id FROM service_catalog service
+         JOIN service_prices price ON price.facility_id=service.facility_id AND price.service_id=service.id
+         WHERE service.facility_id=$1 AND service.code=$2
+           AND price.currency='GHS' AND price.effective_from IS NULL",
+    )
+    .bind(facility)
+    .bind(service_code)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 async fn seed_billing_baseline(
     pool: &PgPool,
     baseline: &BaselineProvisioning,
 ) -> anyhow::Result<()> {
-    for (id, code, name, service_kind) in [
+    let mut catalog_seed = pool.begin().await?;
+    for (id, code, name, service_kind, price_id, amount_minor) in [
         (
             DEFAULT_SERVICE_CONSULTATION_ID,
-            "CONSULT",
+            DEFAULT_SERVICE_CONSULTATION_CODE,
             "General Consultation",
             ServiceKind::Consultation,
+            DEFAULT_PRICE_CONSULTATION_ID,
+            5_000_i64,
         ),
         (
             DEFAULT_SERVICE_LAB_FBC_ID,
-            "LAB-FBC",
+            DEFAULT_SERVICE_LAB_FBC_CODE,
             "Full Blood Count",
             ServiceKind::Laboratory,
+            DEFAULT_PRICE_LAB_FBC_ID,
+            3_000_i64,
         ),
         (
             DEFAULT_SERVICE_MEDICATION_ID,
-            "MED-GENERIC",
+            DEFAULT_SERVICE_MEDICATION_CODE,
             "Generic Medication Dispense",
             ServiceKind::Pharmacy,
+            DEFAULT_PRICE_MEDICATION_ID,
+            1_500_i64,
         ),
     ] {
-        sqlx::query(
-            r#"
-            INSERT INTO service_catalog (id, facility_id, code, name, service_kind)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (facility_id, code) DO UPDATE
-            SET id = EXCLUDED.id,
-                name = EXCLUDED.name,
-                service_kind = EXCLUDED.service_kind,
-                active = TRUE
-            "#,
+        let inserted: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO service_catalog (id, facility_id, code, name, service_kind)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT DO NOTHING
+             RETURNING id",
         )
         .bind(Uuid::from_u128(id))
         .bind(baseline.facility_id)
         .bind(code)
         .bind(name)
         .bind(codec::encode(service_kind)?)
-        .execute(pool)
+        .fetch_optional(&mut *catalog_seed)
         .await?;
-    }
+        let Some(service_id) = inserted else {
+            let existing: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM service_catalog WHERE facility_id=$1 AND code=$2)",
+            )
+            .bind(baseline.facility_id)
+            .bind(code)
+            .fetch_one(&mut *catalog_seed)
+            .await?;
+            anyhow::ensure!(existing, "baseline_billing_service_review_required");
+            // Keep configured defaults, including an existing service with no baseline.
+            continue;
+        };
 
-    for (id, service_id, amount_minor) in [
-        (
-            DEFAULT_PRICE_CONSULTATION_ID,
-            DEFAULT_SERVICE_CONSULTATION_ID,
-            5_000_i64,
-        ),
-        (
-            DEFAULT_PRICE_LAB_FBC_ID,
-            DEFAULT_SERVICE_LAB_FBC_ID,
-            3_000_i64,
-        ),
-        (
-            DEFAULT_PRICE_MEDICATION_ID,
-            DEFAULT_SERVICE_MEDICATION_ID,
-            1_500_i64,
-        ),
-    ] {
         sqlx::query(
-            r#"
-            INSERT INTO service_prices (id, facility_id, service_id, amount_minor, currency)
-            VALUES ($1, $2, $3, $4, 'GHS')
-            ON CONFLICT (facility_id, service_id, currency) DO UPDATE
-            SET id = EXCLUDED.id,
-                amount_minor = EXCLUDED.amount_minor,
-                active = TRUE
-            "#,
+            "INSERT INTO service_prices (id, facility_id, service_id, amount_minor, currency)
+             VALUES ($1, $2, $3, $4, 'GHS')",
         )
-        .bind(Uuid::from_u128(id))
+        .bind(Uuid::from_u128(price_id))
         .bind(baseline.facility_id)
-        .bind(Uuid::from_u128(service_id))
+        .bind(service_id)
         .bind(amount_minor)
-        .execute(pool)
+        .execute(&mut *catalog_seed)
         .await?;
     }
+    catalog_seed.commit().await?;
 
     for (id, code, name, rule_type) in [
         (
@@ -7853,12 +7897,7 @@ async fn seed_billing_baseline(
             r#"
             INSERT INTO insurance_providers (id, facility_id, code, name, payer_type)
             VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (facility_id, code) DO UPDATE
-            SET id = EXCLUDED.id,
-                name = EXCLUDED.name,
-                payer_type = EXCLUDED.payer_type,
-                is_active = TRUE,
-                updated_at = now()
+            ON CONFLICT DO NOTHING
             "#,
         )
         .bind(Uuid::from_u128(id))
@@ -7870,17 +7909,17 @@ async fn seed_billing_baseline(
         .await?;
     }
 
-    for (id, provider_id, code, name, coverage_percentage) in [
+    for (id, provider_code, code, name, coverage_percentage) in [
         (
             DEFAULT_INSURANCE_PLAN_NHIS_ID,
-            DEFAULT_INSURANCE_PROVIDER_NHIS_ID,
+            "NHIS",
             "NHIS-STANDARD",
             "NHIS Standard Cover",
             100_i32,
         ),
         (
             DEFAULT_INSURANCE_PLAN_PRIVATE_ID,
-            DEFAULT_INSURANCE_PROVIDER_PRIVATE_ID,
+            "AKWAABA",
             "AKWAABA-FAMILY",
             "Akwaaba Family Plan",
             80_i32,
@@ -7891,19 +7930,16 @@ async fn seed_billing_baseline(
             INSERT INTO insurance_plans (
                 id, facility_id, provider_id, code, name, coverage_percentage
             )
-            VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (facility_id, code) DO UPDATE
-            SET id = EXCLUDED.id,
-                provider_id = EXCLUDED.provider_id,
-                name = EXCLUDED.name,
-                coverage_percentage = EXCLUDED.coverage_percentage,
-                is_active = TRUE,
-                updated_at = now()
+            SELECT $1, provider.facility_id, provider.id, $4, $5, $6
+            FROM insurance_providers AS provider
+            WHERE provider.facility_id = $2 AND provider.code = $3 AND provider.is_active
+            FOR SHARE OF provider
+            ON CONFLICT DO NOTHING
             "#,
         )
         .bind(Uuid::from_u128(id))
         .bind(baseline.facility_id)
-        .bind(Uuid::from_u128(provider_id))
+        .bind(provider_code)
         .bind(code)
         .bind(name)
         .bind(coverage_percentage)
@@ -7911,11 +7947,11 @@ async fn seed_billing_baseline(
         .await?;
     }
 
-    for (id, patient_id, plan_id, policy_number, member_id, valid_until, is_active) in [
+    for (id, patient_id, plan_code, policy_number, member_id, valid_until, is_active) in [
         (
             DEFAULT_PATIENT_INSURANCE_ONE_ID,
             PATIENT_ONE_ID,
-            DEFAULT_INSURANCE_PLAN_NHIS_ID,
+            "NHIS-STANDARD",
             "NHIS-000001",
             "NHIS-000001",
             Some(NaiveDate::from_ymd_opt(2027, 12, 31).expect("valid seed date")),
@@ -7924,7 +7960,7 @@ async fn seed_billing_baseline(
         (
             DEFAULT_PATIENT_INSURANCE_TWO_ID,
             PATIENT_TWO_ID,
-            DEFAULT_INSURANCE_PLAN_PRIVATE_ID,
+            "AKWAABA-FAMILY",
             "AKW-000002",
             "AKW-000002",
             Some(NaiveDate::from_ymd_opt(2026, 12, 31).expect("valid seed date")),
@@ -7937,29 +7973,24 @@ async fn seed_billing_baseline(
                 id, facility_id, patient_id, plan_id, policy_number, member_id,
                 subscriber_number, valid_from, valid_until, is_active
             )
-            SELECT $1, $2, $3, $4, $5, $6, $6, DATE '2026-01-01', $7, $8
-            WHERE EXISTS (
+            SELECT $1, $2, $3, plan.id, $5, $6, $6, DATE '2026-01-01', $7, $8
+            FROM insurance_plans AS plan
+            JOIN insurance_providers AS provider ON provider.id = plan.provider_id
+                AND provider.facility_id = plan.facility_id
+            WHERE plan.facility_id = $2 AND plan.code = $4 AND plan.is_active AND provider.is_active AND EXISTS (
                 SELECT 1
                 FROM patients
                 WHERE id = $3
                   AND facility_id = $2
             )
-            ON CONFLICT (facility_id, policy_number) DO UPDATE
-            SET id = EXCLUDED.id,
-                patient_id = EXCLUDED.patient_id,
-                plan_id = EXCLUDED.plan_id,
-                member_id = EXCLUDED.member_id,
-                subscriber_number = EXCLUDED.subscriber_number,
-                valid_from = EXCLUDED.valid_from,
-                valid_until = EXCLUDED.valid_until,
-                is_active = EXCLUDED.is_active,
-                updated_at = now()
+            FOR SHARE OF plan, provider
+            ON CONFLICT DO NOTHING
             "#,
         )
         .bind(Uuid::from_u128(id))
         .bind(baseline.facility_id)
         .bind(Uuid::from_u128(patient_id))
-        .bind(Uuid::from_u128(plan_id))
+        .bind(plan_code)
         .bind(policy_number)
         .bind(member_id)
         .bind(valid_until)

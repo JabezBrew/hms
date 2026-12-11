@@ -1,13 +1,24 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useParams, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { patientsApi } from '@/features/patients/api';
 import PatientForm from '@/components/patients/PatientForm';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
-const PatientEditPage = () => {
+function PatientEditPage() {
+  return isRustV2ApiMode() ? <RustEditRedirect /> : <LegacyPatientEditPage />;
+}
+
+function RustEditRedirect() {
+  const { id } = useParams();
+  const location = useLocation();
+  return <Navigate to={`/patients/${encodeURIComponent(id)}/profile${location.search}`} state={location.state} replace />;
+}
+
+const LegacyPatientEditPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [patient, setPatient] = useState(null);
@@ -18,9 +29,8 @@ const PatientEditPage = () => {
       try {
         const data = await patientsApi.getPatient(id);
         setPatient(data);
-      } catch (error) {
+      } catch {
         toast.error('Failed to load patient details');
-        console.error('Error loading patient:', error);
       } finally {
         setLoading(false);
       }

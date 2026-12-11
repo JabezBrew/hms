@@ -196,6 +196,8 @@ export function WaitingRoomQueue({
               {readyCheckout.map((visit) => (
                 <ActionCard
                   key={getVisitActionId(visit)}
+                  role="article"
+                  aria-label={visit.patient_name}
                   title={
                     <button
                       type="button"
@@ -242,6 +244,8 @@ export function WaitingRoomQueue({
               {called.map((visit) => (
                 <ActionCard
                   key={getVisitActionId(visit)}
+                  role="article"
+                  aria-label={visit.patient_name}
                   title={
                     <button
                       type="button"
@@ -288,6 +292,8 @@ export function WaitingRoomQueue({
               {waiting.map((visit) => (
                 <ActionCard
                   key={getVisitActionId(visit)}
+                  role="article"
+                  aria-label={visit.patient_name}
                   title={
                     <button
                       type="button"

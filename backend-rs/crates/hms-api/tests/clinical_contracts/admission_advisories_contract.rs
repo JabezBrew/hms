@@ -82,6 +82,111 @@ async fn grant_limited(app: &TestApp, full: bool) {
 }
 
 #[tokio::test]
+async fn reviewed_role_inbox_requires_current_workstream_and_patient_access() {
+    let app = app().await;
+    let (patient, case) = fixture(&app, "ready_for_activation").await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let limited_id = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_limited(&app, true).await;
+    grant_test_feature(&app, limited_id, FeatureKey::Nursing).await;
+    grant_test_permission(&app, limited_id, PermissionCode::NursingTaskManage).await;
+    let (limited, _, _) = login(app.clone(), "limited@hms.local").await;
+
+    let root = base(patient, case);
+    let context = context(&app, &owner, patient, case).await;
+    let mut request = create(&context, "infection_control");
+    request["assigned_role"] = json!("nursing");
+    let saved = data(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            root.clone(),
+            Some(request.clone()),
+        )
+        .await,
+    )
+    .await;
+    let id = saved["advisory"]["id"].as_str().unwrap();
+    assert_eq!(saved["advisory"]["assigned_role"], "nursing");
+    let mut changed = request;
+    changed["assigned_role"] = json!("admission_operations");
+    assert_eq!(
+        send(&app, &owner, Method::POST, root.clone(), Some(changed))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    data(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            root.clone(),
+            Some(create(&context, "transport")),
+        )
+        .await,
+    )
+    .await;
+
+    let inbox = "/api/v2/admissions/advisory-inbox";
+    let nursing = format!("{inbox}?assigned_role=nursing&limit=1");
+    let unrelated = data(send(&app, &limited, Method::GET, nursing.clone(), None).await).await;
+    assert_eq!(unrelated, json!([]));
+    relationship(&app, limited_id, patient).await;
+    let visible = data(send(&app, &limited, Method::GET, inbox.into(), None).await).await;
+    let rows = visible.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["admission_case_id"], json!(case));
+    assert_eq!(rows[0]["patient_id"], json!(patient));
+    assert_eq!(rows[0]["assigned_role"], "nursing");
+    assert!(rows[0].get("notes").is_none() && rows[0].get("decision").is_none());
+    assert_eq!(
+        send(
+            &app,
+            &limited,
+            Method::GET,
+            format!("{inbox}?assigned_role=pharmacy"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(
+            &app,
+            &limited,
+            Method::GET,
+            format!("{inbox}?patient_id={patient}"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let decision = json!({"client_request_id":Uuid::new_v4(),"expected_context_token":context["context_token"],"expected_version":1,"decision":"completed"});
+    let terminal = data(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            format!("{root}/{id}/decision"),
+            Some(decision),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(terminal["advisory"]["assigned_role"], "nursing");
+    assert_eq!(
+        data(send(&app, &limited, Method::GET, nursing, None).await).await,
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn eight_real_nonblocking_types_and_distinct_immutable_terminal_decisions() {
     let app = app().await;
     let (patient, case) = fixture(&app, "ready_for_activation").await;

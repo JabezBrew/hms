@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -72,6 +72,49 @@ pub struct DispensePharmacyFulfillmentRequest {
     pub item_id: Uuid,
     pub location_id: Uuid,
     pub quantity: i64,
+    pub client_request_id: Option<Uuid>,
+    pub reviewed_stock_policy: Option<crate::clinical::ScheduledStockPolicy>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+pub struct PharmacyIssuedLot {
+    pub batch_id: Uuid,
+    pub batch_number: String,
+    pub expires_on: Option<NaiveDate>,
+    pub quantity: i64,
+    pub balance_after: i64,
+    pub stock_movement_id: Uuid,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+pub struct PharmacyIssueReceipt {
+    pub issue_id: Uuid,
+    pub client_request_id: Uuid,
+    pub location_id: Uuid,
+    pub recorded_at: DateTime<Utc>,
+    pub lots: Vec<PharmacyIssuedLot>,
+    pub replayed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PharmacyIssueReviewedInput {
+    pub fulfillment_id: Uuid,
+    pub item_id: Uuid,
+    pub location_id: Uuid,
+    pub quantity: i64,
+    pub client_request_id: Uuid,
+    pub reviewed_stock_policy: crate::clinical::ScheduledStockPolicy,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PharmacyIssueRecovery {
+    pub receipt: PharmacyIssueReceipt,
+    pub reviewed_input: PharmacyIssueReviewedInput,
+    pub recorded_by_user_id: Uuid,
+    pub issued_stock_quantity: i64,
+    pub issued_stock_unit: String,
+    pub dispensed_dose_count: i64,
+    pub remaining_dose_count: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -81,4 +124,6 @@ pub struct PharmacyFulfillmentDispenseResult {
     pub fulfillment: PharmacyQueueItem,
     pub dispensed_dose_count: i64,
     pub remaining_dose_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_receipt: Option<PharmacyIssueReceipt>,
 }

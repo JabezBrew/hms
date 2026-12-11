@@ -130,4 +130,18 @@ describe('TimelineEntry note expansion', () => {
     expect(screen.getByText('124/82')).toBeInTheDocument();
     expect(screen.getByText('97%')).toBeInTheDocument();
   });
+
+  it.each([
+    ['temperature', '100.4', '°F', { temperature: '100.4' }, 'Temp', '100.4 °F'],
+    ['pulse', '73', null, { heart_rate: '73' }, 'HR', '73'],
+    ['weight', '114.5', 'lb', { weight: '114.5' }, 'Weight', '114.5 lb'],
+  ])('renders the recorded scalar %s value and unit', (type, value, unit, field, label, display) => {
+    render(<TimelineEntry entry={{
+      id: 'synthetic-vital', type: 'vitals', timestamp: '2026-05-12T09:15:00Z',
+      data: { ...field, entry_type: type, value, unit },
+    }} />);
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText(display)).toBeInTheDocument();
+  });
 });

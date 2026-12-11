@@ -86,3 +86,13 @@ async fn api_refuses_031_before_provisioning_and_accepts_032() {
 async fn api_refuses_032_before_provisioning_and_accepts_033() {
     refuses_before_provisioning_and_accepts_required_schema(202611030033).await;
 }
+
+#[tokio::test]
+async fn api_refuses_033_before_provisioning_and_accepts_034() {
+    refuses_before_provisioning_and_accepts_required_schema(202611040034).await;
+}
+
+#[tokio::test]
+async fn api_refuses_034_before_provisioning_and_accepts_035() {
+    refuses_before_provisioning_and_accepts_required_schema(202611050035).await;
+}

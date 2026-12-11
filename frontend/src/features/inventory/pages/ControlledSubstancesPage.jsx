@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select';
 import { useControlledRegisters, useStorageLocations } from '@/features/inventory/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
@@ -225,7 +226,7 @@ function ControlledSubstancesFilters({
   );
 }
 
-function createRegisterColumns({ onDispense, onCount, onWastage }) {
+function createRegisterColumns({ rustV2Mode, onDispense, onCount, onAdjustment }) {
   return [
     {
       key: 'item',
@@ -291,14 +292,16 @@ function createRegisterColumns({ onDispense, onCount, onWastage }) {
       width: '220px',
       render: (register) => (
         <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={(event) => { event.stopPropagation(); onDispense(register.id); }}>
-            Dispense
-          </Button>
+          {!rustV2Mode && (
+            <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={(event) => { event.stopPropagation(); onDispense(register.id); }}>
+              Dispense
+            </Button>
+          )}
           <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={(event) => { event.stopPropagation(); onCount(register.id); }}>
             Count
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" onClick={(event) => { event.stopPropagation(); onWastage(register.id); }}>
-            Wastage
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" onClick={(event) => { event.stopPropagation(); onAdjustment(register.id); }}>
+            {rustV2Mode ? 'Reduce Stock' : 'Wastage'}
           </Button>
         </div>
       ),
@@ -347,6 +350,7 @@ function ControlledSubstancesTable({
  */
 export default function ControlledSubstancesPage() {
   const navigate = useNavigate();
+  const rustV2Mode = isRustV2ApiMode();
   const {
     search,
     tab,
@@ -377,14 +381,16 @@ export default function ControlledSubstancesPage() {
   const handleCount = useCallback((id) => {
     navigate(`/inventory/controlled/${id}?action=count`);
   }, [navigate]);
-  const handleWastage = useCallback((id) => {
-    navigate(`/inventory/controlled/${id}?action=wastage`);
-  }, [navigate]);
+  const handleAdjustment = useCallback((id) => {
+    const action = rustV2Mode ? 'adjustment' : 'wastage';
+    navigate(`/inventory/controlled/${id}?action=${action}`);
+  }, [navigate, rustV2Mode]);
   const registerColumns = useMemo(() => createRegisterColumns({
+    rustV2Mode,
     onDispense: handleDispense,
     onCount: handleCount,
-    onWastage: handleWastage,
-  }), [handleCount, handleDispense, handleWastage]);
+    onAdjustment: handleAdjustment,
+  }), [rustV2Mode, handleCount, handleDispense, handleAdjustment]);
 
   if (isLoading) {
     return <ControlledSubstancesLoadingState />;

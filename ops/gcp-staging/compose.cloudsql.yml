@@ -5,6 +5,9 @@
 # Docker Postgres and PgBouncer. Current GCP staging must provide
 # HMS_DATABASE_URL in a private env file, pointing at Cloud SQL private IP.
 
+x-archive-build-args: &archive-build-args
+  HMS_BUILD_SHA: ${HMS_ARCHIVE_BUILD_COMMIT:-}
+
 services:
   caddy:
     ports: !override
@@ -13,17 +16,27 @@ services:
       - ../gcp-staging/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_config:/config
 
+  frontend:
+    build:
+      args: *archive-build-args
+
   hms-api:
+    build:
+      args: *archive-build-args
     environment:
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []
 
   hms-worker:
+    build:
+      args: *archive-build-args
     environment:
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []
 
   hms-migrator:
+    build:
+      args: *archive-build-args
     environment:
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []

@@ -496,34 +496,66 @@ function ReferralDetailStatusBadges({ referral }) {
   );
 }
 
+const rustSlaRiskLabels = {
+  on_track: 'On track',
+  due_soon: 'Due soon',
+  breached: 'Breached',
+};
+
 function ReferralSlaPanel({ selectedSlaState }) {
   if (!selectedSlaState) {
     return null;
   }
 
+  const rustV2Mode = isRustV2ApiMode();
+  const deadlineValue = rustV2Mode ? selectedSlaState.sla_due_at : selectedSlaState.deadline_at;
+  const deadline = deadlineValue ? new Date(deadlineValue) : null;
+  const hasDeadline = deadline && Number.isFinite(deadline.getTime());
+  const riskLabel = rustV2Mode
+    ? rustSlaRiskLabels[selectedSlaState.risk_level]
+    : selectedSlaState.risk_band;
+  const dueInMinutes = selectedSlaState.due_in_minutes;
+
   return (
     <div className="bg-muted/50 border border-border rounded-lg p-4 space-y-2">
       <h3 className="font-heading font-semibold text-foreground">SLA Status</h3>
-      <div className="grid gap-2 sm:grid-cols-2 text-sm">
+      <dl className="grid gap-2 sm:grid-cols-2 text-sm">
+        {riskLabel && (
+          <div>
+            <dt className="inline text-muted-foreground">{rustV2Mode ? 'Risk:' : 'Risk band:'}</dt>{' '}
+            <dd className={cn('inline font-semibold text-foreground', !rustV2Mode && 'capitalize')}>{riskLabel}</dd>
+          </div>
+        )}
+        {rustV2Mode ? (
+          Number.isFinite(dueInMinutes) && (
+            <div>
+              <dt className="inline text-muted-foreground">{selectedSlaState.breached ? 'Overdue:' : 'Remaining:'}</dt>{' '}
+              <dd className="inline font-semibold text-foreground">
+                {dueInMinutes === 0 ? 'Less than 1 min' : `${Math.abs(dueInMinutes)} min`}
+              </dd>
+            </div>
+          )
+        ) : (
+          <>
+            <div>
+              <dt className="inline text-muted-foreground">Consumed:</dt>{' '}
+              <dd className="inline font-semibold text-foreground">{selectedSlaState.consumed_percent}%</dd>
+            </div>
+            <div>
+              <dt className="inline text-muted-foreground">Remaining:</dt>{' '}
+              <dd className="inline font-semibold text-foreground">{selectedSlaState.remaining_hours}h</dd>
+            </div>
+          </>
+        )}
         <div>
-          <span className="text-muted-foreground">Risk band:</span>{' '}
-          <span className="capitalize font-semibold text-foreground">{selectedSlaState.risk_band}</span>
+          <dt className="inline text-muted-foreground">Deadline:</dt>{' '}
+          <dd className="inline font-mono text-foreground">
+            {hasDeadline ? (
+              <time dateTime={deadline.toISOString()}>{format(deadline, 'MMM dd, yyyy HH:mm')}</time>
+            ) : 'n/a'}
+          </dd>
         </div>
-        <div>
-          <span className="text-muted-foreground">Consumed:</span>{' '}
-          <span className="font-semibold text-foreground">{selectedSlaState.consumed_percent}%</span>
-        </div>
-        <div>
-          <span className="text-muted-foreground">Remaining:</span>{' '}
-          <span className="font-semibold text-foreground">{selectedSlaState.remaining_hours}h</span>
-        </div>
-        <div>
-          <span className="text-muted-foreground">Deadline:</span>{' '}
-          <span className="font-mono text-foreground">
-            {selectedSlaState.deadline_at ? format(new Date(selectedSlaState.deadline_at), 'MMM dd, yyyy HH:mm') : 'n/a'}
-          </span>
-        </div>
-      </div>
+      </dl>
     </div>
   );
 }
@@ -685,7 +717,7 @@ const ReferralSent = () => {
   const [selectedReferral, setSelectedReferral] = useState(null);
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
 
-  const { data: sentData, isLoading } = useReferralsSent();
+  const { data: sentData, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useReferralsSent();
   const { data: slaDashboard } = useReferralSlaDashboard();
 
   const normalizedReferrals = useMemo(
@@ -758,6 +790,7 @@ const ReferralSent = () => {
           hasActiveFilters={hasActiveFilters}
           onViewDetails={handleViewDetails}
         />
+        {hasNextPage && <Button variant="outline" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>Load more referrals</Button>}
 
         <ReferralDetailDialog
           isOpen={detailDialogOpen}

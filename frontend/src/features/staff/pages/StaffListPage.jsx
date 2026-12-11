@@ -20,8 +20,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import VirtualizedTable from '@/components/ui/VirtualizedTable';
 import { TablePagination } from "@/components/ui/table-pagination";
+import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from '@/shared/components/boardui/Table';
 import { PageHeader } from "@/shared/components/page/PageHeader";
 import { PageShell } from "@/shared/components/page/PageShell";
 import { useDebounce } from "@/hooks/use-debounce";
@@ -46,91 +46,79 @@ const formatRoleLabel = (role) => {
     .join(' ');
 };
 
-const STAFF_COLUMNS = [
-  {
-    key: "staff",
-    header: "Staff",
-    width: "260px",
-    render: (member) => {
-      const displayName =
-        member?.name ||
-        [member?.user_details?.first_name, member?.user_details?.last_name]
-          .filter(Boolean)
-          .join(" ")
-          .trim() ||
-        "Unknown Staff";
-      const email = member?.user_details?.email || member?.email || "No email";
+export function StaffDirectoryTable({ rows, onOpenProfile }) {
+  const handleSpace = (event) => {
+    if (event.key !== ' ' || event.defaultPrevented) return;
+    const target = event.target;
+    if (!target.matches('[role="row"], [role="rowheader"], [role="gridcell"]')) return;
+    const staffId = target.closest('[data-staff-id]')?.dataset.staffId;
+    if (!staffId) return;
 
-      return (
-        <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{displayName}</p>
-          <p className="truncate font-mono text-xs text-muted-foreground">{email}</p>
-        </div>
-      );
-    },
-  },
-  {
-    key: "employee_id",
-    header: "Employee ID",
-    width: "150px",
-    render: (member) => (
-      <span className="font-mono text-sm text-muted-foreground">
-        {member?.employee_id || "—"}
-      </span>
-    ),
-  },
-  {
-    key: "role",
-    header: "Role",
-    width: "160px",
-    render: (member) => (
-      <Badge variant="outline" className="text-xs">
-        {formatRoleLabel(getStaffUserType(member) || "staff")}
-      </Badge>
-    ),
-  },
-  {
-    key: "department",
-    header: "Department",
-    width: "180px",
-    render: (member) => (
-      <span className="text-sm text-muted-foreground">
-        {member?.department || "—"}
-      </span>
-    ),
-  },
-  {
-    key: "position",
-    header: "Position",
-    width: "180px",
-    render: (member) => (
-      <span className="text-sm text-muted-foreground">
-        {member?.position || "—"}
-      </span>
-    ),
-  },
-  {
-    key: "status",
-    header: "Status",
-    width: "120px",
-    render: (member) => {
-      const isActive = getStaffIsActive(member);
-      return (
-        <Badge
-          variant="outline"
-          className={cn(
-            "text-xs",
-            isActive
-              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-              : "border-amber-200 bg-amber-50 text-amber-700"
-          )}
-        >
-          {isActive ? "Active" : "Inactive"}
-        </Badge>
-      );
-    },
-  },
-];
+    // React Aria opens a row on Enter. Retain the directory's Space shortcut.
+    event.preventDefault();
+    onOpenProfile(staffId);
+  };
+
+  return (
+    <div onKeyDownCapture={handleSpace}>
+      <Table aria-label="Staff directory" selectionMode="none" className="table-fixed" style={{ minWidth: 1050 }}>
+        <TableHeader>
+          <TableColumn id="staff" isRowHeader className="w-[25%]">Staff</TableColumn>
+          <TableColumn id="employee_id" className="w-[14%]">Employee ID</TableColumn>
+          <TableColumn id="role" className="w-[15%]">Role</TableColumn>
+          <TableColumn id="department" className="w-[17%]">Department</TableColumn>
+          <TableColumn id="position" className="w-[17%]">Position</TableColumn>
+          <TableColumn id="status">Status</TableColumn>
+        </TableHeader>
+        <TableBody>
+          {rows.map((member) => {
+            const staffId = member?.id || undefined;
+            const displayName = member?.name ||
+              [member?.user_details?.first_name, member?.user_details?.last_name].filter(Boolean).join(' ').trim() ||
+              'Unknown Staff';
+            const email = member?.user_details?.email || member?.email || 'No email';
+            const isActive = getStaffIsActive(member);
+
+            return (
+              <TableRow
+                key={staffId ?? member?.employee_id}
+                id={staffId}
+                textValue={displayName}
+                data-staff-id={staffId}
+                onAction={staffId ? () => onOpenProfile(staffId) : undefined}
+                className={staffId ? 'cursor-pointer data-[hovered]:bg-muted/30' : undefined}
+              >
+                <TableCell>
+                  <p className="truncate font-medium">{displayName}</p>
+                  <p className="truncate font-mono text-xs text-muted-foreground">{email}</p>
+                </TableCell>
+                <TableCell className="font-mono text-muted-foreground">{member?.employee_id || '—'}</TableCell>
+                <TableCell>
+                  <Badge variant="outline" className="text-xs">{formatRoleLabel(getStaffUserType(member) || 'staff')}</Badge>
+                </TableCell>
+                <TableCell className="text-muted-foreground">{member?.department || '—'}</TableCell>
+                <TableCell className="text-muted-foreground">{member?.position || '—'}</TableCell>
+                <TableCell>
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      'text-xs',
+                      isActive
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-amber-200 bg-amber-50 text-amber-700'
+                    )}
+                  >
+                    {isActive ? 'Active' : 'Inactive'}
+                  </Badge>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
 
 function getStaffList(staffData) {
   const staff = Array.isArray(staffData)
@@ -276,7 +264,7 @@ function StaffDirectoryContent({
   hasActiveFilters,
   isLoading,
   onClearFilters,
-  onRowClick,
+  onOpenProfile,
   staffRows,
 }) {
   if (isLoading) return <LoadingSkeleton />;
@@ -284,20 +272,7 @@ function StaffDirectoryContent({
     return <EmptyState hasFilters={hasActiveFilters} onClear={onClearFilters} />;
   }
 
-  return (
-    <div className="overflow-x-auto">
-      <VirtualizedTable
-        rows={staffRows}
-        rowKey={(member, index) => member?.id || index}
-        rowHeight={68}
-        columns={STAFF_COLUMNS}
-        onRowClick={onRowClick}
-        rowClassName="hover:bg-muted/30"
-        className="min-w-[1040px]"
-        headerClassName="bg-muted/50 border-b border-border"
-      />
-    </div>
-  );
+  return <StaffDirectoryTable rows={staffRows} onOpenProfile={onOpenProfile} />;
 }
 
 /**
@@ -438,14 +413,12 @@ const StaffListPage = () => {
     navigate('/staff/create');
   };
 
-  const handleRowClick = (member) => {
-    if (member?.id) {
-      navigate(`/staff/${member.id}`, {
-        state: {
-          returnTo: createReturnToLocation(location),
-        },
-      });
-    }
+  const handleOpenProfile = (staffId) => {
+    navigate(`/staff/${staffId}`, {
+      state: {
+        returnTo: createReturnToLocation(location),
+      },
+    });
   };
 
   const hasActiveFilters = Boolean(searchDraft.trim() || searchQuery) || selectedRole !== "all" || selectedDepartment !== "all";
@@ -478,7 +451,7 @@ const StaffListPage = () => {
           hasActiveFilters={hasActiveFilters}
           isLoading={isLoading}
           onClearFilters={handleClearFilters}
-          onRowClick={handleRowClick}
+          onOpenProfile={handleOpenProfile}
           staffRows={staffList}
         />
 

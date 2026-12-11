@@ -1,0 +1,190 @@
+import { useId, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { v2Api } from '@/lib/api/v2/client'
+import { actionLabels, procurementKeys } from './model'
+
+const MAX_LINES = 100
+const lookupOperations = {
+  Item: 'getInventoryItems',
+  Location: 'getStorageLocations',
+  Supplier: 'getInventorySuppliers',
+}
+
+function Lookup({ label, source, scope, selected, onChange }) {
+  const id = useId()
+  const [search, setSearch] = useState('')
+  const term = search.trim()
+  const filters = source === 'Item' ? { status: 'active' }
+    : source === 'Supplier' ? { is_active: true } : {}
+  const query = useQuery({
+    queryKey: procurementKeys.lookup(scope, source, term),
+    queryFn: ({ signal }) => v2Api[lookupOperations[source]]({
+      signal, query: { search: term, limit: 25, ...filters },
+    }),
+    retry: false,
+  })
+  const rows = query.isError ? [] : (query.data?.data ?? [])
+  const options = source === 'Item'
+    ? rows.filter(row => !row.controlled && ['medication', 'supply'].includes(row.item_type))
+    : rows
+  return <div className="grid gap-2">
+    <label htmlFor={`${id}-query`}>Find {label.toLowerCase()}</label>
+    <Input id={`${id}-query`} type="search" value={search} onChange={event => setSearch(event.target.value)} />
+    <label htmlFor={id}>{label}</label>
+    <select
+      id={id}
+      className="min-h-10 w-full rounded-md border bg-background px-2 text-foreground"
+      value={selected?.id ?? ''}
+      disabled={query.isFetching || query.isError}
+      onChange={event => onChange(options.find(row => row.id === event.target.value))}
+    >
+      <option value="">Select {label.toLowerCase()}</option>
+      {selected && !options.some(row => row.id === selected.id) &&
+        <option value={selected.id}>{selected.name}</option>}
+      {options.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+    </select>
+    {query.isError && <p role="alert">Could not load {label.toLowerCase()} choices.</p>}
+  </div>
+}
+
+function LineList({ lines, onRemove }) {
+  return <ul className="grid gap-2">
+    {lines.map(line => <li key={line.item_id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2">
+      <span className="min-w-0 break-words">{line.name} · {line.quantity} {line.expected_unit}</span>
+      <Button type="button" variant="outline" size="sm" onClick={() => onRemove(line.item_id)} aria-label={`Remove ${line.name}`}>Remove</Button>
+    </li>)}
+  </ul>
+}
+
+export function RequisitionForm({ scope, blocked, onSubmit, onClose }) {
+  const quantityId = useId()
+  const [location, setLocation] = useState()
+  const [item, setItem] = useState()
+  const [quantity, setQuantity] = useState('')
+  const [lines, setLines] = useState([])
+  const units = Number(quantity)
+  const canAdd = item?.unit?.trim() && Number.isSafeInteger(units) && units > 0
+    && lines.length < MAX_LINES && !lines.some(line => line.item_id === item.id)
+  const addLine = () => {
+    if (!canAdd) return
+    setLines([...lines, { item_id: item.id, name: item.name, expected_unit: item.unit, quantity: units }])
+    setItem(undefined)
+    setQuantity('')
+  }
+  return <form className="grid min-w-0 gap-4 rounded-xl border bg-card p-4" onSubmit={event => {
+    event.preventDefault()
+    if (!blocked && location && lines.length) {
+      onSubmit({ action: 'create', requesting_location_id: location.id, lines: lines.map(({ item_id, expected_unit, quantity }) => ({ item_id, expected_unit, quantity })) })
+    }
+  }}>
+    <fieldset className="grid min-w-0 gap-4" disabled={blocked}>
+      <legend className="text-lg font-semibold">New purchase requisition</legend>
+      <Lookup label="Requesting location" source="Location" scope={scope} selected={location} onChange={setLocation} />
+      <div className="grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-2">
+        <Lookup label="Item" source="Item" scope={scope} selected={item} onChange={setItem} />
+        <div className="grid content-start gap-2">
+          <label htmlFor={quantityId}>{item ? `Quantity (${item.unit})` : 'Quantity'}</label>
+          <Input id={quantityId} type="number" min="1" step="1" value={quantity} onChange={event => setQuantity(event.target.value)} />
+          <Button type="button" variant="outline" onClick={addLine} disabled={!canAdd}>Add item</Button>
+        </div>
+      </div>
+      <LineList lines={lines} onRemove={id => setLines(lines.filter(line => line.item_id !== id))} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={!location || !lines.length}>Submit requisition</Button>
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+      </div>
+    </fieldset>
+  </form>
+}
+
+function initialLots(record, action) {
+  const previous = new Map(action === 'correct_receipt'
+    ? record.receipt?.lots.map(lot => [lot.item_id, lot]) : [])
+  return Object.fromEntries(record.lines.map(line => {
+    const saved = previous.get(line.item_id)
+    return [line.item_id, {
+      included: Boolean(saved), batch_number: saved?.batch_number ?? '',
+      expires_on: saved?.expires_on ?? '', quantity_received: saved?.quantity_received ?? '',
+    }]
+  }))
+}
+
+export function ProcurementActionForm({ record, action, scope, blocked, onSubmit, onClose }) {
+  const reasonId = useId()
+  const [supplier, setSupplier] = useState()
+  const [location, setLocation] = useState()
+  const [reason, setReason] = useState('')
+  const [lots, setLots] = useState(() => initialLots(record, action))
+  const editsLots = action === 'record_receipt' || action === 'correct_receipt'
+  const remaining = new Map(record.delivery_progress?.map(line => [line.item_id, line.remaining_quantity]))
+  const includedLots = Object.entries(lots).filter(([, lot]) => lot.included)
+  const lotsReady = includedLots.length > 0 && includedLots.every(([id, lot]) => {
+    const quantity = Number(lot.quantity_received)
+    return lot.batch_number.trim() && Number.isSafeInteger(quantity)
+      && quantity > 0 && quantity <= remaining.get(id)
+  })
+  const ready = action === 'convert' ? Boolean(supplier && location)
+    : action === 'reject_receipt' ? Boolean(reason.trim())
+      : !editsLots || lotsReady
+  const setLotField = (key, field, value) => setLots(current => ({
+    ...current,
+    [key]: { ...current[key], [field]: value },
+  }))
+  const submit = (event) => {
+    event.preventDefault()
+    if (!ready || blocked) return
+    const details = action === 'convert' ? { supplier_id: supplier.id, delivery_location_id: location.id }
+      : action === 'reject_receipt' ? { reason }
+        : editsLots ? { lots: includedLots.map(([id, lot]) => ({
+            item_id: id, batch_number: lot.batch_number, expires_on: lot.expires_on || null,
+            quantity_received: Number(lot.quantity_received),
+          })) } : {}
+    onSubmit({ action, requisition_id: record.requisition.id, expected_version: record.requisition.version, ...details })
+  }
+  return <form onSubmit={submit} className="grid min-w-0 gap-4 rounded-xl border bg-card p-4">
+    <fieldset disabled={blocked} className="grid min-w-0 gap-4">
+      <legend className="text-lg font-semibold">{actionLabels[action]}</legend>
+      {action === 'convert' && <div className="grid gap-4 sm:grid-cols-2">
+        <Lookup label="Supplier" source="Supplier" scope={scope} selected={supplier} onChange={setSupplier} />
+        <Lookup label="Delivery location" source="Location" scope={scope} selected={location} onChange={setLocation} />
+      </div>}
+      {editsLots && record.lines.filter(line => remaining.get(line.item_id) > 0).map(line => {
+        const lot = lots[line.item_id]
+        const id = `${reasonId}-${line.item_id}`
+        const outstanding = remaining.get(line.item_id)
+        return <div className="grid min-w-0 gap-3 rounded-md border p-3" key={line.item_id}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Checkbox id={id} checked={lot.included} onCheckedChange={checked => setLotField(line.item_id, 'included', checked === true)} />
+            <label htmlFor={id} className="break-words font-medium">{line.item_name}</label>
+            <span className="text-sm text-muted-foreground">{outstanding} {line.unit} remaining</span>
+          </div>
+          {lot.included && <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+            <label className="grid gap-2">Batch number
+              <Input required maxLength={120} value={lot.batch_number} onChange={event => setLotField(line.item_id, 'batch_number', event.target.value)} />
+            </label>
+            <label className="grid gap-2">Expiry date
+              <Input type="date" value={lot.expires_on} onChange={event => setLotField(line.item_id, 'expires_on', event.target.value)} />
+            </label>
+            <label className="grid gap-2">Quantity received
+              <Input required type="number" min="1" max={outstanding} step="1" value={lot.quantity_received} onChange={event => setLotField(line.item_id, 'quantity_received', event.target.value)} />
+            </label>
+          </div>}
+        </div>
+      })}
+      {action === 'reject_receipt' && <div className="grid gap-2">
+        <label htmlFor={reasonId}>Rejection reason</label>
+        <Textarea id={reasonId} required maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} />
+      </div>}
+      {action === 'post_receipt' && <p>Post the reviewed quantities and lots to the delivery location shown above.</p>}
+      {action === 'mark_order_sent' && <p>Confirm the purchase order has been sent to the supplier.</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={!ready}>Confirm</Button>
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+      </div>
+    </fieldset>
+  </form>
+}

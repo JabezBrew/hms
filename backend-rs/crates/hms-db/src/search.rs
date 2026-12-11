@@ -204,6 +204,15 @@ async fn search_documents_with_status(
               AND permission_code = ANY($4)
               AND (feature_key IS NULL OR feature_key = ANY($5))
               AND (requires_patient_demographics = false OR $6 = true)
+              AND (resource_type <> 'laboratory'
+                   OR metadata->>'source_table' IS DISTINCT FROM 'lab_results'
+                   OR EXISTS(SELECT 1 FROM lab_results ownership_result
+                       JOIN lab_orders ownership_order ON ownership_order.id=ownership_result.order_id
+                         AND ownership_order.facility_id=ownership_result.facility_id
+                         AND ownership_order.patient_id=ownership_result.patient_id
+                       WHERE ownership_result.id=search_documents.resource_id
+                         AND ownership_result.facility_id=search_documents.facility_id
+                         AND ownership_result.patient_id=search_documents.patient_id))
               AND (
                   to_tsvector('simple', search_text) @@ plainto_tsquery('simple', $2)
                   OR lower(search_text) LIKE '%' || lower($2) || '%'
@@ -335,6 +344,15 @@ async fn search_documents_with_status_short_query(
                   AND search_document.permission_code = ANY($4)
                   AND (search_document.feature_key IS NULL OR search_document.feature_key = ANY($5))
                   AND (search_document.requires_patient_demographics = false OR $6 = true)
+              AND (search_document.resource_type <> 'laboratory'
+                   OR search_document.metadata->>'source_table' IS DISTINCT FROM 'lab_results'
+                   OR EXISTS(SELECT 1 FROM lab_results ownership_result
+                       JOIN lab_orders ownership_order ON ownership_order.id=ownership_result.order_id
+                         AND ownership_order.facility_id=ownership_result.facility_id
+                         AND ownership_order.patient_id=ownership_result.patient_id
+                       WHERE ownership_result.id=search_document.resource_id
+                         AND ownership_result.facility_id=search_document.facility_id
+                         AND ownership_result.patient_id=search_document.patient_id))
                   AND (
                       lower(search_document.title) = lower($2)
                       OR lower(search_document.title) LIKE lower($2) || '%'
@@ -591,6 +609,7 @@ pub async fn rebuild_search_index_for_facility(
     facility_id: Uuid,
 ) -> anyhow::Result<Vec<SearchIndexStatus>> {
     let mut transaction = pool.begin().await?;
+    retain_billing_catalog_projection(&mut transaction, facility_id).await?;
 
     for resource_type in SEARCH_RESOURCE_TYPES {
         mark_index_state(
@@ -1266,8 +1285,9 @@ async fn insert_laboratory_documents(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     facility_id: Uuid,
 ) -> anyhow::Result<i64> {
-    let result = sqlx::query(
-        r#"
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        crate::laboratory::ordered_definition::render(
+            r#"
         INSERT INTO search_documents (
             id,
             facility_id,
@@ -1372,38 +1392,38 @@ async fn insert_laboratory_documents(
                patients.patient_code,
                patients.first_name || ' ' || patients.last_name,
                patients.date_of_birth,
-               lab_tests.name || ' result',
+               @definition_name@ || ' result',
                patients.first_name || ' ' || patients.last_name,
                '/laboratory/results?result=' || lab_results.id::text,
                lab_results.status,
                'laboratory',
                'laboratory.result.verify',
                true,
-               concat_ws(' ', patients.patient_code, patients.first_name, patients.last_name, lab_tests.code, lab_tests.name, lab_results.status),
+               concat_ws(' ', patients.patient_code, patients.first_name, patients.last_name, @definition_code@, @definition_name@, lab_results.status),
                65,
                lab_results.updated_at,
                lab_results.entered_at,
-               jsonb_build_object('source_table', 'lab_results', 'test_id', lab_tests.id, 'test_name', lab_tests.name),
+               jsonb_build_object('source_table', 'lab_results', 'test_id', lab_results.test_id, 'test_name', @definition_name@),
                lab_results.status <> 'cancelled'
         FROM lab_results
-        INNER JOIN patients ON patients.id = lab_results.patient_id
-        INNER JOIN lab_tests ON lab_tests.id = lab_results.test_id
+        INNER JOIN patients ON patients.id = lab_results.patient_id AND patients.facility_id = lab_results.facility_id
+        INNER JOIN lab_orders snapshot_order ON snapshot_order.id = lab_results.order_id
+            AND snapshot_order.facility_id = lab_results.facility_id AND snapshot_order.patient_id = lab_results.patient_id
+        LEFT JOIN lab_order_tests ordered_binding ON ordered_binding.order_id = snapshot_order.id AND ordered_binding.test_id = lab_results.test_id
+        LEFT JOIN lab_tests ON lab_tests.id = lab_results.test_id AND lab_tests.facility_id = lab_results.facility_id
         WHERE lab_results.facility_id = $1
         "#,
-    )
-    .bind(facility_id)
-    .execute(&mut **transaction)
-    .await?;
+        )
+    });
+    let result = sqlx::query(SQL.as_str())
+        .bind(facility_id)
+        .execute(&mut **transaction)
+        .await?;
 
     Ok(result.rows_affected() as i64)
 }
 
-async fn insert_billing_documents(
-    transaction: &mut sqlx::Transaction<'_, Postgres>,
-    facility_id: Uuid,
-) -> anyhow::Result<i64> {
-    let result = sqlx::query(
-        r#"
+const BILLING_DOCUMENT_INSERT: &str = r#"
         INSERT INTO search_documents (
             id,
             facility_id,
@@ -1427,6 +1447,9 @@ async fn insert_billing_documents(
             metadata,
             is_active
         )
+"#;
+
+const BILLING_SERVICE_DOCUMENT_SELECT: &str = r#"
         SELECT gen_random_uuid(),
                service_catalog.facility_id,
                'billing',
@@ -1450,6 +1473,58 @@ async fn insert_billing_documents(
                service_catalog.active
         FROM service_catalog
         WHERE service_catalog.facility_id = $1
+"#;
+
+pub(crate) async fn retain_billing_catalog_projection(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    facility: Uuid,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('billing.search.projection:'||$1::uuid::text, 0))",
+    )
+    .bind(facility)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn update_billing_service_document(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    facility: Uuid,
+    service: Uuid,
+) -> anyhow::Result<()> {
+    let sql = format!(
+        "{BILLING_DOCUMENT_INSERT} {BILLING_SERVICE_DOCUMENT_SELECT} AND service_catalog.id=$2
+         ON CONFLICT (facility_id,resource_type,resource_id) DO UPDATE
+         SET title=EXCLUDED.title, subtitle=EXCLUDED.subtitle, route_path=EXCLUDED.route_path,
+             status_label=EXCLUDED.status_label, feature_key=EXCLUDED.feature_key,
+             permission_code=EXCLUDED.permission_code,
+             requires_patient_demographics=EXCLUDED.requires_patient_demographics,
+             search_text=EXCLUDED.search_text, rank_boost=EXCLUDED.rank_boost,
+             source_updated_at=EXCLUDED.source_updated_at, occurred_at=EXCLUDED.occurred_at,
+             metadata=EXCLUDED.metadata, is_active=EXCLUDED.is_active
+         WHERE search_documents.metadata->>'source_table'='service_catalog'"
+    );
+    let saved = sqlx::query(&sql)
+        .bind(facility)
+        .bind(service)
+        .execute(&mut **tx)
+        .await?;
+    anyhow::ensure!(
+        saved.rows_affected() == 1,
+        "billing service search identity mismatch"
+    );
+    Ok(())
+}
+
+async fn insert_billing_documents(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+) -> anyhow::Result<i64> {
+    let query = format!(
+        r#"
+        {BILLING_DOCUMENT_INSERT}
+        {BILLING_SERVICE_DOCUMENT_SELECT}
         UNION ALL
         SELECT gen_random_uuid(),
                invoices.facility_id,
@@ -1528,10 +1603,11 @@ async fn insert_billing_documents(
         INNER JOIN patients ON patients.id = nhis_claims.patient_id
         WHERE nhis_claims.facility_id = $1
         "#,
-    )
-    .bind(facility_id)
-    .execute(&mut **transaction)
-    .await?;
+    );
+    let result = sqlx::query(&query)
+        .bind(facility_id)
+        .execute(&mut **transaction)
+        .await?;
 
     Ok(result.rows_affected() as i64)
 }
@@ -1709,6 +1785,7 @@ async fn insert_referral_documents(
         FROM referrals
         INNER JOIN patients ON patients.id = referrals.patient_id
         WHERE referrals.facility_id = $1
+          AND referrals.destination_user_id IS NULL AND referrals.destination_unit_id IS NULL
         UNION ALL
         SELECT gen_random_uuid(),
                clinic_waitlist_entries.facility_id,

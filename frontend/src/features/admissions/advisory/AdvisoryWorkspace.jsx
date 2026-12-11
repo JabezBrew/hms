@@ -12,12 +12,12 @@ import { AdvisoryCurrent } from './AdvisoryCurrent';
 import { AdvisoryForm } from './AdvisoryForm';
 import { AdvisoryResult } from './AdvisoryResult';
 
-export function AdvisoryWorkspace({ open, onClose, access, patientId, caseId, label, onCaseChange, onDenied }) {
+export function AdvisoryWorkspace({ open, onClose, access, patientId, caseId, label, onCaseChange, onDenied, initialTaskId }) {
   const client = useQueryClient();
   const refreshEvidence = () => client.invalidateQueries({ queryKey: advisoryKeys.context(access.scope, patientId, caseId) });
   const context = useQuery({ queryKey: advisoryKeys.context(access.scope, patientId, caseId), queryFn: ({ signal }) => advisoryApi.context({ patientId, caseId }, { signal }), enabled: open && Boolean(caseId), retry: false, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: true });
   const command = useAdvisoryCommand(access.scope, patientId, caseId, onDenied);
-  const [selected, setSelected] = useState(null); const [draft, setDraft] = useState(null); const [reviewed, setReviewed] = useState(false);
+  const [selected, setSelected] = useState(initialTaskId || null); const [draft, setDraft] = useState(null); const [reviewed, setReviewed] = useState(false);
   useLayoutEffect(() => { if (context.error?.status === 403) onDenied(); }, [context.error, onDenied]);
   const ready = context.isSuccess && context.isFetchedAfterMount && !context.isFetching && !context.error;
   const stale = draftIsStale(draft, context.data);
@@ -35,7 +35,7 @@ export function AdvisoryWorkspace({ open, onClose, access, patientId, caseId, la
   const browse = () => { const id = command.saved?.advisory.id; command.reset(); setDraft(null); setReviewed(false); setSelected(id || null); context.refetch(); };
   if (!open) return null;
   return <Dialog open onOpenChange={(next) => { if (!next) close(); }}><DialogContent className="flex max-h-[90dvh] min-w-0 flex-col overflow-hidden sm:max-w-5xl" onEscapeKeyDown={(event) => { if (command.pending) event.preventDefault(); }} onInteractOutside={(event) => { if (command.pending) event.preventDefault(); }}>
-    <DialogHeader><DialogTitle>Admission follow-up</DialogTitle><DialogDescription className="min-w-0 break-words leading-6">{label}. This shared checklist does not clear admission blockers, finish intake or prevent discharge. No notification is sent.</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>Admission follow-up</DialogTitle><DialogDescription className="min-w-0 break-words leading-6">{label}. Follow-up is separate from admission and discharge requirements.</DialogDescription></DialogHeader>
     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
       <AdvisoryCasePicker scope={access.scope} patientId={patientId} open={open} selectedId={caseId} disabled={command.pending || command.unknown || Boolean(draft)} onSelect={onCaseChange} onDenied={onDenied} />
       {!caseId ? <p className="rounded-xl border p-5 text-sm text-muted-foreground">Choose an admission case to review its follow-up. No current admission is selected automatically.</p> : !ready ? <div className="space-y-3 rounded-xl border p-5 text-sm">{command.saved && <p role="status">The original follow-up change is confirmed. Current details could not be refreshed.</p>}{command.unknown && <p>A prior change may already be recorded. Its unchanged request is retained.</p>}<p>{context.error ? 'Current admission access and follow-up records could not be confirmed.' : 'Confirming the selected admission and current access…'}</p>{context.error && <Button type="button" variant="outline" onClick={() => context.refetch()}>Refresh follow-up</Button>}</div> : <>

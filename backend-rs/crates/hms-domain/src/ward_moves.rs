@@ -49,6 +49,68 @@ pub struct AdmissionMoveEpisode {
     pub admitted_at: DateTime<Utc>,
     pub status: AdmissionStatus,
 }
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+pub struct AdmissionPrimaryTeam {
+    pub unit_id: Uuid,
+    pub unit_name: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+pub struct AdmissionPrimaryTeamOption {
+    pub team: AdmissionPrimaryTeam,
+    pub review_token: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdmissionPrimaryTeamReview {
+    pub unit_id: Uuid,
+    pub expected_token: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+pub struct AdmissionPrimaryTeamChange {
+    pub previous: Option<AdmissionPrimaryTeam>,
+    pub assigned: AdmissionPrimaryTeam,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+pub struct WardPrimaryTeamAllocationProvenance {
+    pub enabled: bool,
+    pub version: i64,
+    pub configured_by_user_id: Uuid,
+    pub configured_at: DateTime<Utc>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct WardPrimaryTeamAllocation {
+    pub team: AdmissionPrimaryTeam,
+    pub unit_version: i64,
+    pub eligible: bool,
+    pub allocation: Option<WardPrimaryTeamAllocationProvenance>,
+    pub created_at: DateTime<Utc>,
+}
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardPrimaryTeamAllocationQuery {
+    pub search: Option<String>,
+    pub cursor: Option<String>,
+    pub limit: Option<u8>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardPrimaryTeamAllocationRequest {
+    pub client_request_id: Uuid,
+    pub unit_id: Uuid,
+    pub expected_unit_version: i64,
+    pub expected_allocation_version: Option<i64>,
+    pub enabled: bool,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct WardPrimaryTeamAllocationReceipt {
+    pub ward_id: Uuid,
+    pub team: AdmissionPrimaryTeam,
+    pub reviewed_input: WardPrimaryTeamAllocationRequest,
+    pub previous: Option<WardPrimaryTeamAllocationProvenance>,
+    pub allocation: WardPrimaryTeamAllocationProvenance,
+    pub recorded_at: DateTime<Utc>,
+    pub recorded_by_user_id: Uuid,
+}
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AdmissionPlacementContext {
     pub patient_id: Uuid,
@@ -73,12 +135,16 @@ pub struct AdmissionPlacementContext {
     pub source_cleaning_minutes: i32,
     pub can_move: bool,
     pub unavailable_reason: Option<AdmissionMoveUnavailableReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_team: Option<AdmissionPrimaryTeam>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AdmissionMoveDestination {
     #[serde(flatten)]
     pub labels: AdmissionPlacementLabels,
     pub candidate_token: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub primary_team_options: Vec<AdmissionPrimaryTeamOption>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -90,6 +156,8 @@ pub struct AdmissionMoveRequest {
     pub expected_task_membership_token: String,
     pub task_policy: AdmissionMoveTaskPolicy,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_team_review: Option<AdmissionPrimaryTeamReview>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
 pub struct AdmissionMoveTaskResult {
@@ -129,6 +197,8 @@ pub struct AdmissionMoveDetail {
     pub task_result: AdmissionMoveTaskResult,
     pub source_bed_release: AdmissionMoveBedRelease,
     pub placement_history_partial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_team_change: Option<AdmissionPrimaryTeamChange>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AdmissionMoveReceipt {

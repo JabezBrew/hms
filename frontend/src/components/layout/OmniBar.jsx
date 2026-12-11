@@ -32,21 +32,21 @@ export function OmniBar() {
     }
 
     return (
-        <header className="fixed top-0 left-0 right-0 z-50 flex h-16 w-full items-center gap-2 border-b border-border bg-card px-3 sm:gap-4 sm:px-5">
-            <SidebarTrigger />
+        <header className="fixed top-0 left-0 right-0 z-50 flex h-16 w-full items-center gap-2 border-b border-border/70 bg-background/95 backdrop-blur-sm px-3 sm:gap-3 sm:px-5">
+            <SidebarTrigger className="rounded-[10px] text-muted-foreground hover:bg-accent hover:text-foreground" />
 
             <div className="flex min-w-0 flex-1 items-center max-w-xl">
                 <Button
                     variant="outline"
-                    className="h-9 w-full min-w-9 justify-start gap-2 px-2 sm:px-3"
+                    className="h-10 w-full min-w-9 justify-start gap-2.5 rounded-[10px] border-input/80 bg-card px-3 text-sm font-normal shadow-[var(--shadow-control)] hover:bg-accent/70"
                     onClick={openDialog}
                     aria-label="Search patients, pages, or actions"
                     aria-keyshortcuts="Meta+K Control+K"
                 >
-                    <Search data-icon="inline-start" aria-hidden="true" />
+                    <Search data-icon="inline-start" aria-hidden="true" className="text-muted-foreground" />
                     <span className="hidden min-w-0 truncate text-muted-foreground lg:block">Search patients, pages, or actions…</span>
                     <span className="hidden min-w-0 truncate text-muted-foreground sm:block lg:hidden">Search…</span>
-                    <kbd aria-hidden="true" className="pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex">
+                    <kbd aria-hidden="true" className="pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded-md border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex">
                         <span className="text-xs">⌘</span>K
                     </kbd>
                 </Button>

@@ -36,6 +36,122 @@ pub enum LabResultStatus {
     Verified,
 }
 
+/// An observation recorded when this exact order/test binding was published.
+/// It is informational and supplies neither CAS authority nor an as-of revision.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LabOrderedDefinitionState {
+    LegacyUnknown,
+    Captured,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LabOrderedDefinition {
+    pub state: LabOrderedDefinitionState,
+    #[schema(required = true)]
+    pub catalog_version: Option<String>,
+    #[schema(required = true)]
+    pub captured_at: Option<DateTime<Utc>>,
+    #[schema(required = true)]
+    pub code: Option<String>,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    #[schema(required = true)]
+    pub category: Option<String>,
+    #[schema(required = true)]
+    pub specimen_type: Option<String>,
+    #[schema(required = true)]
+    pub result_unit: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for LabOrderedDefinition {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            state: LabOrderedDefinitionState,
+            catalog_version: Option<String>,
+            captured_at: Option<DateTime<Utc>>,
+            code: Option<String>,
+            name: Option<String>,
+            category: Option<String>,
+            specimen_type: Option<String>,
+            result_unit: Option<String>,
+        }
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.as_object().map(|object| object.len()) != Some(8) {
+            return Err(<D::Error as serde::de::Error>::custom(
+                "invalid ordered definition",
+            ));
+        }
+        let wire: Wire = serde_json::from_value(value)
+            .map_err(|_| <D::Error as serde::de::Error>::custom("invalid ordered definition"))?;
+        let valid = match wire.state {
+            LabOrderedDefinitionState::LegacyUnknown => {
+                wire.catalog_version.is_none()
+                    && wire.captured_at.is_none()
+                    && wire.code.is_none()
+                    && wire.name.is_none()
+                    && wire.category.is_none()
+                    && wire.specimen_type.is_none()
+                    && wire.result_unit.is_none()
+            }
+            LabOrderedDefinitionState::Captured => {
+                wire.catalog_version
+                    .as_deref()
+                    .and_then(|value| {
+                        value
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|number| *number > 0 && number.to_string() == value)
+                    })
+                    .is_some()
+                    && wire.captured_at.is_some()
+                    && wire.code.is_some()
+                    && wire.name.is_some()
+                    && wire.specimen_type.is_some()
+            }
+        };
+        if !valid {
+            return Err(<D::Error as serde::de::Error>::custom(
+                "invalid ordered definition",
+            ));
+        }
+        Ok(Self {
+            state: wire.state,
+            catalog_version: wire.catalog_version,
+            captured_at: wire.captured_at,
+            code: wire.code,
+            name: wire.name,
+            category: wire.category,
+            specimen_type: wire.specimen_type,
+            result_unit: wire.result_unit,
+        })
+    }
+}
+
+/// Observed verification rule only; never command authorization or clock proof.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LabResultVerificationEligibility {
+    Eligible,
+    OwnEntry,
+    AlreadyVerified,
+    Unavailable,
+}
+
+/// Whole-order pending candidate rule, independent of visible-page membership.
+/// NoPendingResults does not claim all required tests have results or are complete.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LabOrderVerificationEligibility {
+    Eligible,
+    OwnEntry,
+    NoPendingResults,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct LabTestCatalogItem {
     pub id: Uuid,
@@ -64,6 +180,7 @@ pub struct LabPanelListItem {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct LabOrderListItem {
+    pub order_verification_eligibility: LabOrderVerificationEligibility,
     pub id: Uuid,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
@@ -77,6 +194,40 @@ pub struct LabOrderListItem {
     pub specimens: Vec<SpecimenListItem>,
 }
 
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct LabOrderDetail {
+    #[serde(flatten)]
+    pub order: LabOrderListItem,
+    /// Clinical indication or notes, available only with current laboratory or full clinical visibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clinical_notes: Option<String>,
+    /// Available only with current laboratory or full clinical visibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_panels: Option<LabOrderPanelSelection>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum LabOrderPanelSelection {
+    LegacyUnknown,
+    Captured {
+        /// Shared dictionary of tests expanded from the selected panels.
+        test_ids: Vec<Uuid>,
+        panels: Vec<LabOrderSelectedPanel>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct LabOrderSelectedPanel {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub catalog_version: String,
+    pub membership_generation: String,
+    /// One ASCII bit per entry in the shared test dictionary, in the same order.
+    pub member_bits: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct LabOrderTestItem {
     pub id: Uuid,
@@ -87,6 +238,7 @@ pub struct LabOrderTestItem {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct LabOrderTestSummary {
+    pub ordered_definition: LabOrderedDefinition,
     pub id: Uuid,
     pub code: String,
     pub name: String,
@@ -105,7 +257,7 @@ pub struct LabOrderTestResultSummary {
     pub verified_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct CreateLabOrderRequest {
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
@@ -115,6 +267,8 @@ pub struct CreateLabOrderRequest {
     #[serde(default)]
     pub panel_ids: Vec<Uuid>,
     pub priority: LabPriority,
+    /// Optional order-relevant clinical indication or notes, up to 4,000 UTF-8 bytes.
+    pub clinical_notes: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -140,7 +294,16 @@ pub struct CreateSpecimenRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RejectLaboratorySpecimenRequest {
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct LabResultListItem {
+    pub ordered_definition: LabOrderedDefinition,
+    pub verification_eligibility: LabResultVerificationEligibility,
+    pub order_verification_eligibility: LabOrderVerificationEligibility,
     pub id: Uuid,
     pub order_id: Uuid,
     pub specimen_id: Uuid,

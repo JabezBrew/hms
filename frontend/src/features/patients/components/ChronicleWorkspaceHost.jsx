@@ -4,6 +4,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import MobileWorkspaceContextDock from '@/features/patients/components/MobileWorkspaceContextDock';
+import { ownsModalContextDock, useWorkspaceDialogFocus } from './workspaceDialogFocus';
 
 const chronicleWorkspaceComponents = Object.freeze(Object.fromEntries(
   Object.entries(chronicleWorkspaceLoaders).map(([id, loader]) => [id, lazy(loader)]),
@@ -24,11 +25,15 @@ function useRetainedClinicalWorkspaces(activeWorkspace, context) {
 function RetainedWorkspace({ id, activeWorkspace, context }) {
   const Component = chronicleWorkspaceComponents[id];
   const props = buildChronicleWorkspaceProps(id, context);
-  return props ? <Component {...props} open={activeWorkspace === id} /> : null;
+  const modalContext = ownsModalContextDock(id);
+  const renderMobileContextDock = modalContext && activeWorkspace === id && context.mobileContext
+    ? returnFocusRef => <MobileWorkspaceContextDock key={id} activeWorkspace={id} context={context.mobileContext} triggerPlacement="embedded" returnFocusRef={returnFocusRef} /> : null;
+  return props ? <Component {...props} open={activeWorkspace === id} {...(modalContext ? { renderMobileContextDock, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle } : {})} /> : null;
 }
-function DeniedWorkspace({ onClose }) {
+function DeniedWorkspace({ onClose, workspaceReturnFocus, workspaceFocusCycle, managedFocus }) {
+  const focus = useWorkspaceDialogFocus(workspaceReturnFocus, true, workspaceFocusCycle);
   return <Dialog open onOpenChange={(next) => { if (!next) onClose?.(); }}>
-    <DialogContent><DialogHeader><DialogTitle>Clinical workspace unavailable</DialogTitle><DialogDescription>Current patient clinical access and permission for this action could not be confirmed. Close this panel and refresh your access.</DialogDescription></DialogHeader><Button variant="outline" onClick={onClose}>Close</Button></DialogContent>
+    <DialogContent {...(managedFocus ? { ref: focus.ref, onCloseAutoFocus: focus.onCloseAutoFocus, 'aria-modal': 'true' } : {})}><DialogHeader><DialogTitle>Clinical workspace unavailable</DialogTitle><DialogDescription>Current patient clinical access and permission for this action could not be confirmed. Close this panel and refresh your access.</DialogDescription></DialogHeader><Button variant="outline" onClick={onClose}>Close</Button></DialogContent>
   </Dialog>;
 }
 const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
@@ -39,10 +44,10 @@ const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
   const props = Component ? buildChronicleWorkspaceProps(active, workspaceContext) : null;
   if (!denied && !retained.length && !props) return null;
   return <Suspense fallback={null}>
-    {denied && <DeniedWorkspace onClose={workspaceContext.onClose} />}
+    {denied && <DeniedWorkspace onClose={workspaceContext.onClose} workspaceReturnFocus={workspaceContext.workspaceReturnFocus} workspaceFocusCycle={workspaceContext.workspaceFocusCycle} managedFocus={ownsModalContextDock(activeWorkspace)} />}
     {retained.map((id) => <RetainedWorkspace key={id === 'admissionMove' ? id : `${id}:${workspaceContext.selectedWardId || ''}`} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} />)}
     {Component && props && <Component {...props} />}
-    {activeWorkspace && !denied && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
+    {activeWorkspace && !denied && !ownsModalContextDock(activeWorkspace) && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
   </Suspense>;
 };
 export default ChronicleWorkspaceHost;

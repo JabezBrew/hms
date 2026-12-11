@@ -38,7 +38,7 @@ const EMPTY_FORM = {
   first_name: '',
   last_name: '',
   date_of_birth: '',
-  sex: '',
+  sex: 'unknown',
 };
 
 const LOOKUP_ID_PARAM = 'lookup_id';
@@ -129,7 +129,7 @@ function PatientLookupForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="sex">Sex</Label>
-            <Select value={form.sex || 'unknown'} onValueChange={(value) => onFieldChange('sex', value)}>
+            <Select value={form.sex} onValueChange={(value) => onFieldChange('sex', value)}>
               <SelectTrigger id="sex">
                 <SelectValue />
               </SelectTrigger>
@@ -559,7 +559,7 @@ function useFindOrRegisterPatientWorkflow() {
       first_name: form.first_name,
       last_name: form.last_name,
       date_of_birth: form.date_of_birth,
-      sex: form.sex || 'unknown',
+      sex: form.sex,
       duplicate_review: duplicateReview,
     });
     const patientId = getPatientId(patient);

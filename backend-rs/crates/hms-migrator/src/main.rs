@@ -36,6 +36,7 @@ async fn main() -> anyhow::Result<()> {
     let pool = hms_db::pool::connect_with_max_connections(&database_url, max_connections).await?;
 
     hms_db::migrate::run(&pool).await?;
+    hms_db::schema_compatibility::require_runtime_schema(&pool).await?;
 
     let baseline = baseline_from_env(profile)?;
     let provision_baseline_requested = env::var("HMS_PROVISION_BASELINE")

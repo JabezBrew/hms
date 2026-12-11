@@ -13,6 +13,6 @@ export function optionalReadAccess(user) {
     notifications: allows(['notification.view'], ['dashboards']),
     dashboardSnapshot: allows(['dashboard.view'], ['dashboards']),
     appointmentPreview: allows(['appointment.view'], ['appointments'], true),
-    inpatientPreview: allows(['ward.view', 'admission.manage', 'nursing.task.manage'], ['wards', 'admissions', 'nursing'], true),
+    wardWork: allows(['ward.view'], ['wards'], true),
   };
 }

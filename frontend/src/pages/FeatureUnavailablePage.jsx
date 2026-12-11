@@ -1,13 +1,14 @@
 import { Button } from '@/components/ui/button'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 
 const getRoleHomePage = (role) => {
   if (['nurse', 'head_nurse', 'nurse_practitioner'].includes(role)) {
     return '/patients'
   }
   if (['doctor', 'inpatient_doctor', 'practitioner', 'physician'].includes(role)) {
-    return '/dashboards/inpatient'
+    return isRustV2ApiMode() ? '/my-work' : '/dashboards/inpatient'
   }
   if (['receptionist', 'front_desk'].includes(role)) {
     return '/dashboards/reception'
@@ -24,13 +25,13 @@ export default function FeatureUnavailablePage() {
   const homePage = getRoleHomePage(user?.role)
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center p-4 text-center">
-      <div className="max-w-md space-y-6">
+    <div className="hms-workspace-shell flex min-h-svh flex-col items-center justify-center p-4 text-center">
+      <div className="hms-workspace-sheet w-full max-w-md space-y-6 p-8 sm:p-10">
         <div className="space-y-2">
-          <h1 className="text-3xl font-bold tracking-tighter sm:text-4xl md:text-5xl">
+          <h1 className="font-display text-3xl sm:text-4xl text-foreground">
             Feature Unavailable
           </h1>
-          <p className="text-gray-500 md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed dark:text-gray-400">
+          <p className="text-sm sm:text-base text-muted-foreground">
             This module is not enabled for the current deployment.
           </p>
         </div>

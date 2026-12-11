@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { captureWorkspaceReturnFocus, ownsModalContextDock } from '@/features/patients/components/workspaceDialogFocus';
 
 import { useMultipleSlideOvers } from "@/hooks/useSlideOver";
 import {
@@ -20,6 +21,11 @@ export function useChronicleWorkspaceRouting({
   const [workspaceOptions, setWorkspaceOptions] = useState(null);
   const openSlideOver = rawSlideOvers.open;
   const closeSlideOver = rawSlideOvers.close;
+  const focusLifetime = useRef({ mounted: false, cycle: 0 });
+  useLayoutEffect(() => {
+    const lifetime = focusLifetime.current; lifetime.mounted = true; lifetime.cycle++;
+    return () => { lifetime.mounted = false; lifetime.cycle++; };
+  }, [id, pathname]);
 
   useEffect(() => {
     prefetchedActionsRef.current = new Set();
@@ -37,8 +43,12 @@ export function useChronicleWorkspaceRouting({
   }, [patientLocalId, queryClient]);
 
   const openChronicleWorkspace = useCallback((workspaceId, options = null) => {
+    const lifetime = focusLifetime.current, cycle = ++lifetime.cycle;
+    const workspaceReturnFocus = ownsModalContextDock(workspaceId)
+      ? captureWorkspaceReturnFocus(() => lifetime.mounted && lifetime.cycle === cycle) : null;
     prefetchWorkspaceForOpen(workspaceId);
-    setWorkspaceOptions(options && typeof options === 'object' ? options : null);
+    setWorkspaceOptions(workspaceReturnFocus ? { ...(options && typeof options === 'object' ? options : {}), workspaceReturnFocus, workspaceFocusCycle: Object.freeze({}) }
+      : options && typeof options === 'object' ? options : null);
     openSlideOver(workspaceId);
   }, [openSlideOver, prefetchWorkspaceForOpen]);
 

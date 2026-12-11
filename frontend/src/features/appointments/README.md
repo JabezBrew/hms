@@ -29,6 +29,11 @@ Scope: appointments, availability, schedule slots, and appointment forms.
 - Appointment lists must preserve cancellation through `AbortSignal`.
 - Overbooking and arrival rules are backend policy.
 
+The active waitlist follows one server page at a time. A linked entry is marked
+when it appears on the displayed page. Rust provides no exact waitlist entry read,
+so the user can move to the next page when the linked entry is outside the first
+page.
+
 ## Multiple appointments
 
 The Rust create page supports explicit groups of real session-backed slots with

@@ -14,7 +14,7 @@ use axum::{
 };
 use hms_domain::patient_handover::*;
 use uuid::Uuid;
-fn body<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
+pub(super) fn body<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
     value.map(|Json(v)| v).map_err(|_| {
         ApiError::bad_request(
             "invalid_patient_handover_request",
@@ -22,7 +22,7 @@ fn body<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
         )
     })
 }
-fn query<T>(value: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
+pub(super) fn query<T>(value: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
     value.map(|Query(v)| v).map_err(|_| {
         ApiError::bad_request(
             "invalid_patient_handover_query",

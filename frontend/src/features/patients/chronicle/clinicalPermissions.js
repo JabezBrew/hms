@@ -4,7 +4,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { userHasCapability } from '@/shared/lib/access';
 
 export const ChronicleClinicalPermissionsContext = createContext(null);
-const flags = ['can_view_full_clinical', 'can_add_note', 'can_record_vitals', 'can_prescribe'];
+const flags = ['can_view_full_clinical', 'can_add_note', 'can_record_vitals', 'can_prescribe', 'can_order_labs'];
 export function chronicleClinicalPermissions(context, rustV2) {
   const full = !rustV2 || context?.permissions?.can_view_full_clinical === true;
   return Object.fromEntries(flags.map((flag) => [flag, full && (!rustV2 || context?.permissions?.[flag] === true)]));

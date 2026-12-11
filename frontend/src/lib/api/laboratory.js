@@ -4,7 +4,11 @@
 import { apiClient, handleApiError } from '../api-client';
 import { handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
-import { v2Api, v2Request } from './v2/client';
+import { v2Api, v2Request, v2ApiWithResponseValidation } from './v2/client';
+import { isCurrentReadDenial } from './v2/readDenials';
+import { observedLabOrder, observedLabResult, laboratoryResponseValidators, observationErrorCode } from '@/features/laboratory/ordered-definition/model';
+import { decodeSelectedPanels } from '@/features/laboratory/ordered-definition/selectedPanels';
+const observedApis = Object.fromEntries(Object.entries(laboratoryResponseValidators).map(([kind, validator]) => [kind, v2ApiWithResponseValidation(validator)]));
 import {
   cacheCursorForNextPage as cacheScopedCursorForNextPage,
   resolveCursorPage as resolveScopedCursorPage,
@@ -18,6 +22,7 @@ function rethrowAbortError(error) {
 
 function rethrowV2Error(error, message) {
   rethrowAbortError(error);
+  if (isCurrentReadDenial(error) || ['laboratory_observation_unavailable', 'write_response_unconfirmed'].includes(observationErrorCode(error))) throw error;
   throw new Error(handleV2ApiError(error, message));
 }
 
@@ -85,7 +90,8 @@ function testPlaceholders(orderId, testCount) {
   }));
 }
 
-function adaptV2LabOrder(item = {}) {
+function adaptV2LabOrder(value = {}) {
+  const { clinical_notes: _clinicalNotes, selected_panels: _selectedPanels, ...item } = observedLabOrder(value);
   const patientCode = item.patient_code || '';
   const orderNumber = item.order_number || String(item.id || '').slice(0, 8).toUpperCase();
   const patientName = item.patient_display_name || item.patient_name || patientCode || 'Unknown patient';
@@ -117,7 +123,18 @@ function adaptV2LabOrder(item = {}) {
   };
 }
 
-function adaptV2LabResult(item = {}) {
+function adaptV2LabOrderDetail(value = {}) {
+  const order = adaptV2LabOrder(value);
+  const selectedPanels = decodeSelectedPanels(value.selected_panels, order.order_tests);
+  return {
+    ...order,
+    ...(typeof value.clinical_notes === 'string' && { clinical_notes: value.clinical_notes }),
+    ...(selectedPanels && { selected_panels: selectedPanels }),
+  };
+}
+
+function adaptV2LabResult(value = {}) {
+  const item = observedLabResult(value);
   const patientCode = item.patient_code || '';
   const orderNumber = item.order_number || String(item.order_id || '').slice(0, 8).toUpperCase();
   const patientName = item.patient_display_name || item.patient_name || patientCode || 'Unknown patient';
@@ -240,11 +257,12 @@ async function requestV2LabOrders(params = {}, options = {}) {
     return v2Request({
       method: 'POST',
       path: '/api/v2/laboratory/orders/search',
+      validateResponse: laboratoryResponseValidators['orders'],
       body: query,
       signal: options.signal,
     });
   }
-  return v2Api.getLaboratoryOrders({
+  return observedApis['orders'].getLaboratoryOrders({
     query,
     signal: options.signal,
   });
@@ -256,11 +274,12 @@ async function requestV2LabResults(params = {}, options = {}) {
     return v2Request({
       method: 'POST',
       path: '/api/v2/laboratory/results/search',
+      validateResponse: laboratoryResponseValidators['results'],
       body: query,
       signal: options.signal,
     });
   }
-  return v2Api.getLaboratoryResults({
+  return observedApis['results'].getLaboratoryResults({
     query,
     signal: options.signal,
   });
@@ -307,6 +326,7 @@ function buildV2LabOrderPayload(data = {}) {
     test_ids: pickEntityIds(data.test_ids ?? data.tests),
     panel_ids: pickEntityIds(data.panel_ids ?? data.panels),
     priority: data.priority || 'routine',
+    ...(typeof data.clinical_notes === 'string' ? { clinical_notes: data.clinical_notes } : {}),
   };
 }
 
@@ -651,10 +671,10 @@ export const laboratoryApi = {
   getLabOrder: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.getLaboratoryOrderById({ id }, {
+        const response = await observedApis['order'].getLaboratoryOrderById({ id }, {
           signal: options.signal,
         });
-        return v2Object(response, adaptV2LabOrder);
+        return v2Object(response, adaptV2LabOrderDetail);
       }
 
       return await apiClient.get(`/laboratory/orders/${id}/`);
@@ -670,7 +690,7 @@ export const laboratoryApi = {
   createLabOrder: async (data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryOrders(
+        const response = await observedApis['order'].postLaboratoryOrders(
           buildV2LabOrderPayload(data),
           { signal: options.signal || data?.signal },
         );
@@ -679,9 +699,7 @@ export const laboratoryApi = {
 
       return await apiClient.post('/laboratory/orders/', data);
     } catch (error) {
-      if (isRustV2ApiMode()) {
-        rethrowV2Error(error, 'Failed to create lab order');
-      }
+      if (isRustV2ApiMode()) throw error;
       throw new Error(handleApiError(error, 'Failed to create lab order'));
     }
   },
@@ -701,7 +719,7 @@ export const laboratoryApi = {
   submitLabOrder: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryOrderSubmit({ id }, {
+        const response = await observedApis['order'].postLaboratoryOrderSubmit({ id }, {
           signal: options.signal,
         });
         return v2Object(response, adaptV2LabOrder);
@@ -719,7 +737,7 @@ export const laboratoryApi = {
   collectLabOrder: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryOrderCollect({ id }, {
+        const response = await observedApis['order'].postLaboratoryOrderCollect({ id }, {
           signal: options.signal,
         });
         return v2Object(response, adaptV2LabOrder);
@@ -749,7 +767,7 @@ export const laboratoryApi = {
   startProcessingLabOrder: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryOrderStartProcessing({ id }, {
+        const response = await observedApis['order'].postLaboratoryOrderStartProcessing({ id }, {
           signal: options.signal,
         });
         return v2Object(response, adaptV2LabOrder);
@@ -779,7 +797,7 @@ export const laboratoryApi = {
   cancelLabOrder: async (id, cancellationReason, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryOrderCancel(
+        const response = await observedApis['order'].postLaboratoryOrderCancel(
           { id },
           { cancellation_reason: cancellationReason || null },
           { signal: options.signal },
@@ -863,7 +881,15 @@ export const laboratoryApi = {
   receiveLabSpecimen: async (id, data = {}, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratorySpecimenReceive({ id }, {
+        const expected = options.expectedSpecimen;
+        const client = expected ? v2ApiWithResponseValidation(response => {
+          const receipt = response?.data;
+          if (receipt?.id !== id || receipt.order_id !== expected.order_id
+            || receipt.patient_id !== expected.patient_id || receipt.status !== 'received') {
+            throw new Error('Specimen receipt could not be confirmed.');
+          }
+        }) : v2Api;
+        const response = await client.postLaboratorySpecimenReceive({ id }, {
           signal: options.signal || data?.signal,
         });
         return v2Object(response, adaptV2LabSpecimen);
@@ -872,6 +898,7 @@ export const laboratoryApi = {
       return await apiClient.post(`/laboratory/specimens/${id}/receive/`, data);
     } catch (error) {
       if (isRustV2ApiMode()) {
+        if (options.expectedSpecimen) throw error;
         rethrowV2Error(error, 'Failed to receive specimen');
       }
       throw new Error(handleApiError(error, 'Failed to receive specimen'));
@@ -921,7 +948,7 @@ export const laboratoryApi = {
   getLabResult: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.getLaboratoryResultById({ id }, {
+        const response = await observedApis['result'].getLaboratoryResultById({ id }, {
           signal: options.signal,
         });
         return v2Object(response, adaptV2LabResult);
@@ -940,7 +967,7 @@ export const laboratoryApi = {
   createLabResult: async (data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryResults(
+        const response = await observedApis['result'].postLaboratoryResults(
           buildV2LabResultPayload(data),
           { signal: options.signal || data?.signal },
         );
@@ -959,7 +986,7 @@ export const laboratoryApi = {
   verifyLabResult: async (id, verificationNotes = '', options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryResultVerify({ id }, {
+        const response = await observedApis['result'].postLaboratoryResultVerify({ id }, {
           signal: options.signal,
         });
         return v2Object(response, adaptV2LabResult);
@@ -987,11 +1014,11 @@ export const laboratoryApi = {
   bulkCreateResults: async (data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postLaboratoryResultBulkCreate(
+        const response = await observedApis['bulk-results'].postLaboratoryResultBulkCreate(
           buildV2BulkLabResultsPayload(data),
           { signal: options.signal || data?.signal },
         );
-        return response?.data || {};
+        return { ...response.data, results: response.data.results.map(adaptV2LabResult) };
       }
 
       return await apiClient.post('/laboratory/results/bulk/', data);

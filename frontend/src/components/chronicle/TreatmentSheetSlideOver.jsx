@@ -11,6 +11,7 @@ const TreatmentSheetSlideOver = ({
   admission,
 }) => {
   const admissionId = admission?.id;
+  const patientId = patient?.local_data?.id || patient?.id;
   const patientName = patient?.local_data?.user_details
     ? `${patient.local_data.user_details.first_name || ''} ${patient.local_data.user_details.last_name || ''}`.trim()
     : patient?.name || 'Patient';
@@ -41,10 +42,11 @@ const TreatmentSheetSlideOver = ({
       </header>
 
       <div className="flex-1 overflow-y-auto">
-        <TreatmentSheetContent
+        {open && <TreatmentSheetContent
           admissionId={admissionId}
+          patientId={patientId}
           showHeader={false}
-        />
+        />}
       </div>
     </div>
   );

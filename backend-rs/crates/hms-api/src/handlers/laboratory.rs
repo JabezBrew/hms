@@ -3,10 +3,11 @@ use axum::Json;
 use hms_domain::laboratory::{
     BulkCreateLabResultsRequest, BulkCreateLabResultsResponse, BulkVerifyLabResultsRequest,
     BulkVerifyLabResultsResponse, CancelLabOrderRequest, CreateLabOrderRequest,
-    CreateLabResultRequest, CreateSpecimenRequest, LabOrderListItem, LabPanelListItem,
-    LabResultListItem, LabTestCatalogItem, LaboratoryCatalogQuery, LaboratoryListQuery,
-    LaboratoryOrderListGetQuery, LaboratoryOrderListQuery, LaboratoryResultListGetQuery,
-    LaboratoryResultListQuery, SpecimenListItem,
+    CreateLabResultRequest, CreateSpecimenRequest, LabOrderDetail, LabOrderListItem,
+    LabPanelListItem, LabResultListItem, LabTestCatalogItem, LaboratoryCatalogQuery,
+    LaboratoryListQuery, LaboratoryOrderListGetQuery, LaboratoryOrderListQuery,
+    LaboratoryResultListGetQuery, LaboratoryResultListQuery, RejectLaboratorySpecimenRequest,
+    SpecimenListItem,
 };
 use uuid::Uuid;
 
@@ -187,7 +188,7 @@ pub async fn search_orders(
     security(("bearerAuth" = [])),
     params(("id" = Uuid, Path, description = "Laboratory order id")),
     responses(
-        (status = 200, description = "Laboratory order", body = ObjectResponse<LabOrderListItem>),
+        (status = 200, description = "Laboratory order", body = ObjectResponse<LabOrderDetail>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Patient access denied", body = ApiErrorResponse),
         (status = 404, description = "Laboratory order not found", body = ApiErrorResponse)
@@ -197,7 +198,7 @@ pub async fn get_order(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Path(id): Path<Uuid>,
-) -> Result<Json<ObjectResponse<LabOrderListItem>>, ApiError> {
+) -> Result<Json<ObjectResponse<LabOrderDetail>>, ApiError> {
     Ok(Json(
         state
             .laboratory_services()
@@ -464,6 +465,44 @@ pub async fn receive_specimen(
             .laboratory_services()
             .specimens()
             .receive_specimen(&user, id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v2/laboratory/specimens/{id}/reject",
+    operation_id = "postLaboratorySpecimenReject",
+    tag = "laboratory",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Laboratory specimen id")),
+    request_body = RejectLaboratorySpecimenRequest,
+    responses(
+        (status = 200, body = ObjectResponse<SpecimenListItem>),
+        (status = 400, body = ApiErrorResponse),
+        (status = 401, body = ApiErrorResponse),
+        (status = 403, body = ApiErrorResponse),
+        (status = 404, body = ApiErrorResponse),
+        (status = 409, body = ApiErrorResponse)
+    )
+)]
+pub async fn reject_specimen(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    payload: Result<Json<RejectLaboratorySpecimenRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ObjectResponse<SpecimenListItem>>, ApiError> {
+    let Json(payload) = payload.map_err(|_| {
+        ApiError::bad_request(
+            "specimen_rejection_reason_invalid",
+            "Enter a reason for rejecting the specimen.",
+        )
+    })?;
+    Ok(Json(
+        state
+            .laboratory_services()
+            .specimens()
+            .reject_specimen(&user, id, payload)
             .await?,
     ))
 }

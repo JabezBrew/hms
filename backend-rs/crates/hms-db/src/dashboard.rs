@@ -143,6 +143,124 @@ pub async fn read_dashboard_projection(
     })
 }
 
+/// Read committed dashboard freshness without loading the projection payload.
+pub async fn realtime_dashboard_revision(
+    pool: &PgPool,
+    facility_id: Uuid,
+) -> anyhow::Result<Option<(DeploymentProfile, DateTime<Utc>)>> {
+    let row = hms_observability::observe_db_query(
+        "dashboard.realtime_projection_revision",
+        sqlx::query_as::<_, (String, DateTime<Utc>)>(
+            "SELECT deployment_profile, generated_at FROM dashboard_snapshots
+             WHERE facility_id = $1 AND snapshot_key = $2",
+        )
+        .bind(facility_id)
+        .bind(DASHBOARD_SNAPSHOT_KEY)
+        .fetch_optional(pool),
+    )
+    .await?;
+    row.map(|(profile, revision)| Ok((codec::decode(&profile)?, revision)))
+        .transpose()
+}
+
+/// Fingerprint the bounded recent and unread notification windows per recipient.
+/// These values stay inside the API. Rows and recipient IDs never enter a frame.
+pub async fn realtime_notification_revisions(
+    pool: &PgPool,
+    facility_id: Uuid,
+    recipients: &[Uuid],
+) -> anyhow::Result<Vec<(Uuid, String)>> {
+    let rows = hms_observability::observe_db_query(
+        "dashboard.realtime_notification_revisions",
+        sqlx::query_as::<_, (Uuid, String)>(
+            r#"
+            SELECT recipient.id, md5(concat(
+                (SELECT string_agg(id::text || ':' || (read_at IS NULL)::int, ',' ORDER BY created_at DESC, id DESC)
+                 FROM (
+                    SELECT id, read_at, created_at FROM notifications
+                    WHERE facility_id = $1 AND recipient_user_id = recipient.id
+                    ORDER BY created_at DESC, id DESC LIMIT 100
+                 ) recent), ';',
+                (SELECT string_agg(id::text, ',' ORDER BY created_at DESC, id DESC)
+                 FROM (
+                    SELECT id, created_at FROM notifications
+                    WHERE facility_id = $1 AND recipient_user_id = recipient.id AND read_at IS NULL
+                    ORDER BY created_at DESC, id DESC LIMIT 100
+                 ) unread)
+            ))
+            FROM unnest($2::uuid[]) AS recipient(id)
+            "#,
+        )
+        .bind(facility_id)
+        .bind(recipients)
+        .fetch_all(pool),
+    )
+    .await?;
+    Ok(rows)
+}
+
+/// A bounded fingerprint of the current admission placement window for each
+/// selected ward. Clinical fields never enter the projected revision.
+pub async fn realtime_ward_placement_revisions(
+    pool: &PgPool,
+    facility_id: Uuid,
+    wards: &[Uuid],
+) -> anyhow::Result<Vec<(Uuid, String)>> {
+    let rows = hms_observability::observe_db_query(
+        "dashboard.realtime_ward_placement_revisions",
+        sqlx::query_as::<_, (Uuid, String)>(
+            r#"
+            SELECT ward.id, md5(coalesce((
+                SELECT string_agg(
+                    placement.id::text || ':' || placement.placement_revision || ':' || status.value,
+                    ',' ORDER BY status.value, placement.admitted_at DESC, placement.id DESC
+                )
+                FROM (VALUES ('admitted'), ('discharge_pending')) AS status(value)
+                CROSS JOIN LATERAL (
+                    SELECT a.id, a.placement_revision, a.admitted_at
+                    FROM admission_cases a
+                    JOIN patients p ON p.id = a.patient_id AND p.facility_id = a.facility_id
+                    WHERE a.facility_id = $1 AND a.ward_id = ward.id AND a.status = status.value
+                    ORDER BY a.admitted_at DESC, a.id DESC
+                    LIMIT 100
+                ) placement
+            ), ''))
+            FROM unnest($2::uuid[]) AS target(id)
+            JOIN wards ward ON ward.id = target.id AND ward.facility_id = $1
+            "#,
+        )
+        .bind(facility_id)
+        .bind(wards)
+        .fetch_all(pool),
+    )
+    .await?;
+    Ok(rows)
+}
+
+/// Commit-backed order status revisions for exact authorized orders.
+pub async fn realtime_laboratory_order_revisions(
+    pool: &PgPool,
+    facility_id: Uuid,
+    orders: &[Uuid],
+) -> anyhow::Result<Vec<(Uuid, Uuid, String, DateTime<Utc>)>> {
+    let rows = hms_observability::observe_db_query(
+        "dashboard.realtime_laboratory_order_revisions",
+        sqlx::query_as::<_, (Uuid, Uuid, String, DateTime<Utc>)>(
+            r#"
+            SELECT o.id, o.patient_id, o.status, o.updated_at
+            FROM unnest($2::uuid[]) AS target(id)
+            JOIN lab_orders o ON o.id = target.id AND o.facility_id = $1
+            JOIN patients p ON p.id = o.patient_id AND p.facility_id = o.facility_id
+            "#,
+        )
+        .bind(facility_id)
+        .bind(orders)
+        .fetch_all(pool),
+    )
+    .await?;
+    Ok(rows)
+}
+
 pub async fn refresh_dashboard_projection(
     pool: &PgPool,
     facility_id: Uuid,

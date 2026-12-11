@@ -1,6 +1,359 @@
 use super::*;
 
 #[tokio::test]
+async fn addressed_referrals_are_visible_and_actionable_in_the_exact_receiving_queue() {
+    let app = app().await;
+    let facility = app.state().facility_id();
+    let pool = app.db_pool().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let (sender, receiver, patient): (Uuid, Uuid, Uuid) = sqlx::query_as(
+        "SELECT (SELECT id FROM users WHERE facility_id=$1 AND email='owner@hms.local'),
+                (SELECT id FROM users WHERE facility_id=$1 AND email='limited@hms.local'),
+                (SELECT id FROM patients WHERE facility_id=$1 LIMIT 1)",
+    )
+    .bind(facility)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO user_features(user_id, feature_key) VALUES ($1,'patients'),($1,'referrals') ON CONFLICT DO NOTHING")
+        .bind(receiver).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO user_permissions(user_id, permission_code) VALUES ($1,'patient.demographics.view'),($1,'referral.manage') ON CONFLICT DO NOTHING")
+        .bind(receiver).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO user_patient_visibility(user_id, visibility) VALUES ($1,'demographics') ON CONFLICT DO NOTHING")
+        .bind(receiver).execute(&pool).await.unwrap();
+    let receiver_actor = Actor::login(&app, "limited@hms.local").await;
+    let unit: Uuid = sqlx::query_scalar("INSERT INTO organization_units(id,facility_id,code,name,unit_type) VALUES (gen_random_uuid(),$1,'TEST-RECEIVE','Synthetic receiving service','service') RETURNING id")
+        .bind(facility).fetch_one(&pool).await.unwrap();
+    let create = |destination| json!({ "patient_id": patient, "destination": { "kind": "service", "id": destination }, "priority": "routine" });
+    let impossible = api_post_json(
+        app.clone(),
+        &owner,
+        "/api/v2/referrals",
+        create(Uuid::new_v4()),
+    )
+    .await;
+    assert_json_status(impossible, StatusCode::CONFLICT).await;
+    let referral = assert_json_status(
+        api_post_json(app.clone(), &owner, "/api/v2/referrals", create(unit)).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        referral["data"]["to_service"],
+        "Synthetic receiving service"
+    );
+    let referral_id = referral["data"]["id"].as_str().unwrap();
+    let detail = format!("/api/v2/referrals/{referral_id}");
+    let accept = format!("{detail}/accept");
+    assert_json_status(
+        api_get(app.clone(), &receiver_actor, &detail).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let sent = assert_json_status(
+        api_get(app.clone(), &owner, "/api/v2/referrals?mailbox=sent").await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(sent["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == referral_id));
+    assert_json_status(
+        api_post_json(app.clone(), &owner, &accept, json!({})).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+
+    sqlx::query("INSERT INTO permission_assignments(id,facility_id,grantee_user_id,permission_code,scope_type,scope_id,granted_by_user_id,status) VALUES(gen_random_uuid(),$1,$2,'referral.manage','organization_unit',$3,$4,'active')")
+        .bind(facility).bind(receiver).bind(unit).bind(sender).execute(&pool).await.unwrap();
+    let inbox = assert_json_status(
+        api_get(
+            app.clone(),
+            &receiver_actor,
+            "/api/v2/referrals?mailbox=inbox",
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(inbox["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == referral_id));
+    let accepted = assert_json_status(
+        api_post_json(app.clone(), &receiver_actor, accept, json!({})).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(accepted["data"]["status"], "accepted");
+}
+
+#[tokio::test]
+async fn clinic_waitlist_promotion_and_cancel_publish_with_audit_atomically() {
+    let app = app().await;
+    let facility = app.state().facility_id();
+    let pool = app.db_pool().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let patient: Uuid =
+        sqlx::query_scalar("SELECT id FROM patients WHERE facility_id = $1 LIMIT 1")
+            .bind(facility)
+            .fetch_one(&pool)
+            .await
+            .expect("synthetic local patient exists");
+    let created = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/referrals/clinic-waitlist",
+            json!({"patient_id": patient, "service": "Medicine", "priority": "routine"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let entry: Uuid = created["data"]["id"].as_str().unwrap().parse().unwrap();
+    let entry_path = format!("/api/v2/referrals/clinic-waitlist/{entry}");
+    let promote_path = format!("{entry_path}/promote");
+    let cancel_path = format!("{entry_path}/cancel");
+    let first_start = "2099-02-13T10:00:00Z"
+        .parse::<chrono::DateTime<Utc>>()
+        .unwrap();
+    let second_start = first_start + Duration::hours(1);
+    let booking = |starts_at| {
+        json!({
+            "starts_at": starts_at,
+            "ends_at": starts_at + Duration::minutes(30),
+            "manual_booking_reason": "Synthetic waitlist promotion"
+        })
+    };
+    let cancellation = json!({"reason": "Synthetic waitlist cancellation"});
+
+    // A rejected audit must roll back the booking and entry transition.
+    sqlx::query(
+        "ALTER TABLE audit_events ADD CONSTRAINT test_reject_waitlist_audit
+         CHECK (event_type NOT IN ('clinic_waitlist.promoted', 'clinic_waitlist.cancelled')) NOT VALID",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_json_status(
+        api_post_json(app.clone(), &owner, &promote_path, booking(first_start)).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_json_status(
+        api_post_json(app.clone(), &owner, &cancel_path, cancellation.clone()).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let unchanged = assert_json_status(
+        api_get(app.clone(), &owner, &entry_path).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(unchanged["data"]["status"], "waiting");
+    assert!(unchanged["data"]["scheduled_appointment_id"].is_null());
+    let booking_counts = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(DISTINCT a.id), count(h.id)
+             FROM appointments a
+             LEFT JOIN appointment_history h ON h.appointment_id = a.id
+               AND h.facility_id = a.facility_id AND h.event_type = 'manual_booked'
+             WHERE a.facility_id = $1 AND a.patient_id = $2 AND a.starts_at IN ($3, $4)",
+        )
+        .bind(facility)
+        .bind(patient)
+        .bind(first_start)
+        .bind(second_start)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(booking_counts().await, (0, 0));
+    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT test_reject_waitlist_audit")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Different non-overlapping times isolate waitlist exclusivity from
+    // the ordinary patient/time overlap rule.
+    let (first, second) = tokio::join!(
+        api_post_json(app.clone(), &owner, &promote_path, booking(first_start)),
+        api_post_json(app.clone(), &owner, &promote_path, booking(second_start)),
+    );
+    let (winner, rejected) = if first.status() == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let promoted = assert_json_status(winner, StatusCode::OK).await;
+    assert_eq!(promoted["data"]["status"], "promoted");
+    assert_json_status(rejected, StatusCode::CONFLICT).await;
+    assert_json_status(
+        api_post_json(app.clone(), &owner, &promote_path, booking(first_start)).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_json_status(
+        api_post_json(app, &owner, &cancel_path, cancellation).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(booking_counts().await, (1, 1));
+
+    let audit: Vec<(String, serde_json::Value)> = sqlx::query_as(
+        "SELECT event_type, metadata FROM audit_events
+         WHERE facility_id = $1 AND resource_type = 'clinic_waitlist_entry' AND resource_id = $2",
+    )
+    .bind(facility)
+    .bind(entry)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit,
+        vec![(
+            "clinic_waitlist.promoted".to_owned(),
+            json!({"appointment_id": promoted["data"]["scheduled_appointment_id"]}),
+        )],
+    );
+}
+
+#[tokio::test]
+async fn clinic_waitlist_filters_active_entries_before_cursor_paging() {
+    let app = app().await;
+    let facility = app.state().facility_id();
+    let pool = app.db_pool().await;
+    grant_test_patient_visibility(
+        &app,
+        Uuid::from_u128(hms_db::provision::OWNER_USER_ID),
+        PatientDataVisibility::Demographics,
+    )
+    .await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let patient: Uuid =
+        sqlx::query_scalar("SELECT id FROM patients WHERE facility_id = $1 LIMIT 1")
+            .bind(facility)
+            .fetch_one(&pool)
+            .await
+            .expect("synthetic local patient exists");
+
+    let oldest = "2000-01-01T00:00:00Z"
+        .parse::<chrono::DateTime<Utc>>()
+        .expect("valid fixture timestamp");
+    for (position, status) in ["cancelled", "waiting", "offered", "promoted"]
+        .into_iter()
+        .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO clinic_waitlist_entries
+                (id, facility_id, patient_id, service, priority, status, created_at)
+             VALUES ($1, $2, $3, 'Medicine', 'routine', $4, $5)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(facility)
+        .bind(patient)
+        .bind(status)
+        .bind(oldest + Duration::seconds(position as i64))
+        .execute(&pool)
+        .await
+        .expect("synthetic waitlist entry inserts");
+    }
+
+    let active_path = "/api/v2/referrals/clinic-waitlist?limit=1&active_only=true";
+    let first = api_get(app.clone(), &owner, active_path).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = json_body(first).await;
+    assert_eq!(first["data"].as_array().unwrap().len(), 1);
+    assert_eq!(first["data"][0]["status"], "waiting");
+    assert_eq!(first["page"]["has_next"], true);
+    let cursor = first["page"]["next_cursor"].as_str().expect("next cursor");
+
+    let second = api_get(
+        app.clone(),
+        &owner,
+        format!("{active_path}&cursor={cursor}"),
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second = json_body(second).await;
+    assert_eq!(second["data"].as_array().unwrap().len(), 1);
+    assert_eq!(second["data"][0]["status"], "offered");
+    assert_eq!(second["page"]["has_next"], false);
+    assert!(second["page"]["next_cursor"].is_null());
+    let offered_id = second["data"][0]["id"].as_str().unwrap();
+    let offered_path = format!("/api/v2/referrals/clinic-waitlist/{offered_id}");
+    let exact = api_get(app.clone(), &owner, &offered_path).await;
+    assert_eq!(exact.status(), StatusCode::OK);
+    assert_eq!(json_body(exact).await["data"], second["data"][0]);
+
+    let foreign_facility = Uuid::new_v4();
+    let foreign_entry = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         SELECT $1, 'SYN-WAIT-FOREIGN', 'Synthetic foreign waitlist', deployment_profile
+         FROM facilities WHERE id = $2",
+    )
+    .bind(foreign_facility)
+    .bind(facility)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO clinic_waitlist_entries (id, facility_id, patient_id, service, priority, status)
+         VALUES ($1, $2, $3, 'Medicine', 'routine', 'offered')",
+    )
+    .bind(foreign_entry)
+    .bind(foreign_facility)
+    .bind(patient)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for id in [foreign_entry, Uuid::new_v4()] {
+        let missing = api_get(
+            app.clone(),
+            &owner,
+            format!("/api/v2/referrals/clinic-waitlist/{id}"),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            json_body(missing).await["error"]["code"],
+            "clinic_waitlist_not_found"
+        );
+    }
+
+    for unfiltered_path in [
+        "/api/v2/referrals/clinic-waitlist?limit=1",
+        "/api/v2/referrals/clinic-waitlist?limit=1&active_only=false",
+    ] {
+        let unfiltered = api_get(app.clone(), &owner, unfiltered_path).await;
+        assert_eq!(unfiltered.status(), StatusCode::OK);
+        let unfiltered = json_body(unfiltered).await;
+        assert_eq!(unfiltered["data"][0]["status"], "cancelled");
+        let cancelled_id = unfiltered["data"][0]["id"].as_str().unwrap();
+        let cancelled = api_get(
+            app.clone(),
+            &owner,
+            format!("/api/v2/referrals/clinic-waitlist/{cancelled_id}"),
+        )
+        .await;
+        assert_eq!(cancelled.status(), StatusCode::NOT_FOUND);
+    }
+
+    let limited = Actor::login(&app, "limited@hms.local").await;
+    let denied = api_get(app.clone(), &limited, active_path).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        api_get(app, &limited, offered_path).await.status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
 async fn referrals_sla_and_clinic_waitlist_are_patient_access_scoped() {
     let app = app().await;
     grant_test_patient_visibility(

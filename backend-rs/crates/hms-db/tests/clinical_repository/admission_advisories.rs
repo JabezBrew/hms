@@ -97,6 +97,7 @@ impl Fixture {
             expected_context_token: self.context().await.context_token,
             task_type: kind,
             notes: "Synthetic reviewed admission follow-up".into(),
+            assigned_role: None,
         }
     }
     async fn create(&self, kind: AdmissionAdvisoryType) -> AdmissionAdvisoryReceipt {
@@ -629,6 +630,86 @@ async fn pending_followup_does_not_block_discharge_and_actorless_completion_cann
 }
 
 #[tokio::test]
+async fn reviewed_completion_rejects_a_same_id_rerequest_with_unchanged_clearance() {
+    let f = Fixture::new().await;
+    let pool = f.db.pool();
+    let facility = f.actor.facility_id;
+    let discharge_id = f.discharge().await;
+    let reviewed = hms_db::ward::get_discharge_case_detail(pool, facility, discharge_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reviewed.cancellation_revision, 0);
+    hms_db::ward::cancel_discharge(pool, facility, discharge_id, f.actor.user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let admission = hms_db::ward::get_admission_context(pool, facility, f.case_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let rerequested = hms_db::ward::request_discharge(
+        pool,
+        Uuid::new_v4(),
+        facility,
+        &admission,
+        None,
+        None,
+        f.actor.user_id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rerequested.id, discharge_id);
+    assert_eq!(rerequested.requested_at, reviewed.case.requested_at);
+    assert_eq!(
+        serde_json::to_value(&rerequested.blockers).unwrap(),
+        serde_json::to_value(&reviewed.case.blockers).unwrap()
+    );
+    let stale = hms_db::ward::complete_discharge_reviewed(
+        pool,
+        f.closure(),
+        discharge_id,
+        Some(reviewed.cancellation_revision),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(stale.is::<hms_db::ward::DischargeCancellationContextChanged>());
+
+    let current = hms_db::ward::get_discharge_case_detail(pool, facility, discharge_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.cancellation_revision, 1);
+    let placement = hms_db::ward::get_admission_case(pool, facility, f.case_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .placement_revision;
+    let stale_placement = hms_db::ward::complete_discharge_reviewed(
+        pool,
+        f.closure(),
+        discharge_id,
+        Some(current.cancellation_revision),
+        Some(placement + 1),
+    )
+    .await
+    .unwrap_err();
+    assert!(stale_placement.is::<hms_db::ward::DischargePlacementContextChanged>());
+    let completed = hms_db::ward::complete_discharge_reviewed(
+        pool,
+        f.closure(),
+        discharge_id,
+        Some(current.cancellation_revision),
+        Some(placement),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(completed.status, DischargeStatus::Completed);
+}
+
+#[tokio::test]
 async fn audit_failure_rolls_back_advisory_and_both_canonical_closure_outcomes() {
     for discharge in [false, true] {
         let f = Fixture::new().await;
@@ -835,10 +916,26 @@ async fn assigned_actor(f: &Fixture, ward: Uuid) -> (AdvisoryActor, Uuid) {
 #[tokio::test]
 async fn actual_current_ward_filters_before_limit_and_transfer_preserves_creation_ward() {
     let f = Fixture::new().await;
-    let selected = f.create(AdmissionAdvisoryType::SocialWork).await;
+    let mut reviewed = f.input(AdmissionAdvisoryType::SocialWork).await;
+    reviewed.assigned_role = Some(AdmissionAdvisoryRole::AdmissionOperations);
+    let selected = create(f.db.pool(), f.actor.clone(), f.patient, f.case_id, reviewed)
+        .await
+        .unwrap();
     let other_ward = Uuid::new_v4();
     sqlx::query("INSERT INTO wards(id,facility_id,code,name,status) VALUES($1,$2,'SYNTHETIC-OTHER','Synthetic other ward','active')").bind(other_ward).bind(f.actor.facility_id).execute(f.db.pool()).await.unwrap();
     let (assigned, assignment) = assigned_actor(&f, f.ward).await;
+    sqlx::query("INSERT INTO user_permissions(user_id,permission_code) VALUES ($1,'admission.manage'),($1,'patient.demographics.view'),($1,'clinical_documentation.view')")
+        .bind(assigned.user_id).execute(f.db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO user_features(user_id,feature_key) VALUES ($1,'patients'),($1,'encounters'),($1,'admissions')")
+        .bind(assigned.user_id).execute(f.db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO user_patient_visibility(user_id,visibility) VALUES ($1,'demographics'),($1,'full_clinical')")
+        .bind(assigned.user_id).execute(f.db.pool()).await.unwrap();
+    let inbox = list_inbox(f.db.pool(), assigned.clone(), None, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].id, selected.advisory.summary.id);
+    assert_eq!(inbox[0].current_ward_id, f.ward);
     sqlx::query("INSERT INTO admission_cases(id,facility_id,patient_id,ward_id,status,created_at) SELECT gen_random_uuid(),$1,$2,$3,'cancelled',clock_timestamp()+n*interval '1 second' FROM generate_series(1,125) n").bind(f.actor.facility_id).bind(f.patient).bind(other_ward).execute(f.db.pool()).await.unwrap();
     let q = AdmissionAdvisoryCaseQuery {
         include_closed: Some(true),
@@ -868,6 +965,10 @@ async fn actual_current_ward_filters_before_limit_and_transfer_preserves_creatio
     hms_db::test_support::ward_lifecycle::move_admission(&f.db, f.case_id, destination.id)
         .await
         .unwrap();
+    assert!(list_inbox(f.db.pool(), assigned.clone(), None, None, 1)
+        .await
+        .unwrap()
+        .is_empty());
     error(
         get(
             f.db.pool(),
@@ -895,6 +996,12 @@ async fn actual_current_ward_filters_before_limit_and_transfer_preserves_creatio
     let current = context(f.db.pool(), assigned.clone(), f.patient, f.case_id)
         .await
         .unwrap();
+    let inbox = list_inbox(f.db.pool(), assigned.clone(), None, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].id, selected.advisory.summary.id);
+    assert_eq!(inbox[0].current_ward_id, other_ward);
     assert_ne!(current.context_token, old_context.context_token);
     let mut input = f
         .decision(
@@ -930,6 +1037,14 @@ async fn actual_current_ward_filters_before_limit_and_transfer_preserves_creatio
     .await
     .unwrap();
     assert_eq!(result.advisory.summary.captured_ward_id, f.ward);
+    assert_eq!(
+        result.advisory.summary.assigned_role,
+        Some(AdmissionAdvisoryRole::AdmissionOperations)
+    );
+    assert!(list_inbox(f.db.pool(), assigned.clone(), None, None, 1)
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         result.advisory.decision.as_ref().unwrap().ward_id,
         other_ward

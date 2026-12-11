@@ -73,7 +73,7 @@ const AppointmentCreatePage = () => {
 
               <AppointmentCreateTimePanel
                 serviceAvailable={!isRustV2ApiMode() || controller.serviceAvailable}
-                seriesEntry={<SeriesBookingEntry serviceAvailable={controller.serviceAvailable} disabled={controller.isWaitlistPromotion || controller.submitting} context={{ patientId: controller.watchPatientId, clinicId: controller.watchClinicId, serviceId: controller.watchAppointmentTypeId, practitionerId: controller.requiresPractitioner ? controller.watchPractitionerId : undefined, patientName: controller.selectedPatientName, clinicName: controller.selectedClinic?.name, serviceName: controller.selectedTypeName }} />}
+                seriesEntry={<SeriesBookingEntry serviceAvailable={controller.serviceAvailable} disabled={controller.isWaitlistPromotion || controller.submitting} context={{ patientId: controller.watchPatientId, clinicId: controller.watchClinicId, serviceId: controller.watchAppointmentTypeId, practitionerId: controller.requiresPractitioner ? controller.watchPractitionerId : undefined, practitionerName: controller.selectedPractitionerName, patientName: controller.selectedPatientName, clinicName: controller.selectedClinic?.name, serviceName: controller.selectedTypeName }} />}
                 form={controller.form}
                 handleSlotSelect={controller.handleSlotSelect}
                 isPoolClinic={controller.isPoolClinic}

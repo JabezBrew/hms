@@ -1,13 +1,15 @@
 use chrono::{DateTime, Utc};
 use hms_domain::care::CursorListQuery;
 use hms_domain::deployment::PermissionCode;
+use hms_domain::discharge_supply::DischargeListQuery;
 use hms_domain::ward::{
-    CancelDischargeRequest, CreateDischargeRequest, DischargeBlockerKind, DischargeCaseListItem,
-    DischargeStatus,
+    CancelDischargeRequest, CreateDischargeRequest, DischargeBlockerKind,
+    DischargeCancellationDetail, DischargeCaseDetail, DischargeCaseListItem,
+    DischargeNursingRelease, DischargeStatus, RecordNursingReleaseRequest,
 };
 use uuid::Uuid;
 
-use super::common;
+use super::{common, nursing_access};
 use crate::error::ApiError;
 use crate::response::{object, ListResponse, ObjectResponse};
 use crate::state::AppState;
@@ -20,6 +22,50 @@ pub struct DischargeCasesService {
 const MAX_BLOCKER_REASON_LEN: usize = 500;
 const MAX_NURSING_RELEASE_TEXT_LEN: usize = 2_000;
 
+fn release_actor(
+    ctx: &hms_access::RequestContext,
+    deadline: DateTime<Utc>,
+) -> hms_db::ward::nursing_access::NursingActor {
+    let mut actor = nursing_access::actor(ctx, deadline);
+    // Authority can expire while the operation is waiting for discharge placement.
+    let permission_deadline = |permission| {
+        if ctx.has_permission(permission) {
+            return Some(deadline);
+        }
+        ctx.active_authorities
+            .iter()
+            .filter(|authority| {
+                authority.facility_id == ctx.facility_id
+                    && authority.permission_code == Some(permission)
+                    && authority.scope.covers_facility()
+            })
+            .map(|authority| authority.ends_at.unwrap_or(deadline))
+            .max()
+    };
+    for permission in [
+        PermissionCode::NursingTaskManage,
+        PermissionCode::PatientDemographicsView,
+    ] {
+        if let Some(expires_at) = permission_deadline(permission) {
+            actor.valid_until = actor.valid_until.min(expires_at);
+        }
+    }
+    if actor.can_view_all_wards {
+        let expires_at = [
+            PermissionCode::WardBoardViewAll,
+            PermissionCode::AdminStaffManage,
+            PermissionCode::AdminAuthorityManage,
+        ]
+        .into_iter()
+        .filter_map(permission_deadline)
+        .max();
+        if let Some(expires_at) = expires_at {
+            actor.valid_until = actor.valid_until.min(expires_at);
+        }
+    }
+    actor
+}
+
 impl DischargeCasesService {
     pub(super) fn new(state: AppState) -> Self {
         Self { state }
@@ -28,19 +74,26 @@ impl DischargeCasesService {
     pub async fn list_discharges(
         &self,
         ctx: &hms_access::RequestContext,
-        query: CursorListQuery,
+        query: DischargeListQuery,
     ) -> Result<ListResponse<DischargeCaseListItem>, ApiError> {
         common::require_patient_workflow_access(
             ctx,
             self.state.facility_id(),
             PermissionCode::AdmissionManage,
         )?;
-        let page = common::page_request(query)?;
+        if let Some(admission_id) = query.admission_case_id {
+            common::load_admission_for_access(&self.state, ctx, admission_id).await?;
+        }
+        let page = common::page_request(CursorListQuery {
+            cursor: query.cursor,
+            limit: query.limit,
+        })?;
         let page_size = page.limit;
         let fetch_limit = page.fetch_limit();
         let rows = hms_db::ward::list_discharge_cases(
             self.state.db_pool(),
             self.state.facility_id(),
+            query.admission_case_id,
             page.cursor,
             fetch_limit,
         )
@@ -58,23 +111,22 @@ impl DischargeCasesService {
         &self,
         ctx: &hms_access::RequestContext,
         id: Uuid,
-    ) -> Result<ObjectResponse<DischargeCaseListItem>, ApiError> {
+    ) -> Result<ObjectResponse<DischargeCaseDetail>, ApiError> {
         common::require_patient_workflow_access(
             ctx,
             self.state.facility_id(),
             PermissionCode::AdmissionManage,
         )?;
-        let discharge =
-            hms_db::ward::get_discharge_case(self.state.db_pool(), self.state.facility_id(), id)
-                .await
-                .map_err(|_| {
-                    ApiError::conflict("discharge_load_failed", "Discharge could not be loaded.")
-                })?
-                .ok_or_else(|| {
-                    ApiError::not_found("discharge_not_found", "Discharge was not found.")
-                })?;
+        let discharge = hms_db::ward::get_discharge_case_detail(
+            self.state.db_pool(),
+            self.state.facility_id(),
+            id,
+        )
+        .await
+        .map_err(|_| ApiError::conflict("discharge_load_failed", "Discharge could not be loaded."))?
+        .ok_or_else(|| ApiError::not_found("discharge_not_found", "Discharge was not found."))?;
         let _patient =
-            common::load_patient_for_access(&self.state, ctx, discharge.patient_id).await?;
+            common::load_patient_for_access(&self.state, ctx, discharge.case.patient_id).await?;
         Ok(object(discharge))
     }
 
@@ -143,6 +195,7 @@ impl DischargeCasesService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
         payload: CancelDischargeRequest,
+        deadline: DateTime<Utc>,
     ) -> Result<ObjectResponse<DischargeCaseListItem>, ApiError> {
         common::require_facility_permission(
             ctx,
@@ -153,38 +206,73 @@ impl DischargeCasesService {
             payload.reason.as_deref(),
             common::MAX_DISCHARGE_REASON_LEN,
         )?;
-        let existing =
-            hms_db::ward::get_discharge_case(self.state.db_pool(), self.state.facility_id(), id)
-                .await
-                .map_err(|_| {
-                    ApiError::conflict("discharge_load_failed", "Discharge could not be loaded.")
-                })?
-                .ok_or_else(|| {
-                    ApiError::not_found("discharge_not_found", "Discharge was not found.")
-                })?;
-        let _patient =
-            common::load_patient_for_access(&self.state, ctx, existing.patient_id).await?;
+        if payload
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains('\0'))
+        {
+            return Err(ApiError::bad_request(
+                "invalid_text",
+                "The cancellation reason contains an unsupported character.",
+            ));
+        }
+        validate_cancellation_revision(payload.expected_cancellation_revision)?;
+        validate_placement_revision(payload.expected_placement_revision)?;
+        let existing = self.load_cancellation_scope(ctx, id).await?;
         if existing.status == DischargeStatus::Completed {
             return Err(ApiError::conflict(
                 "discharge_cancel_invalid_status",
                 "Completed discharges cannot be cancelled.",
             ));
         }
-        let discharge =
-            hms_db::ward::cancel_discharge(self.state.db_pool(), self.state.facility_id(), id)
-                .await
-                .map_err(|_| {
-                    ApiError::conflict(
-                        "discharge_cancel_failed",
-                        "Discharge could not be cancelled.",
-                    )
-                })?
-                .ok_or_else(|| {
-                    ApiError::conflict(
-                        "discharge_cancel_invalid_status",
-                        "Discharge could not be cancelled in its current state.",
-                    )
-                })?;
+        let discharge = hms_db::ward::cancel_discharge_authorized(
+            self.state.db_pool(),
+            self.reviewed_closure_actor(ctx, deadline),
+            hms_db::ward::DischargeCancellationCommand {
+                discharge_case_id: id,
+                admission_case_id: existing.admission_case_id,
+                patient_id: existing.patient_id,
+                reason: payload.reason.as_deref(),
+                expected_revision: payload.expected_cancellation_revision,
+                expected_placement_revision: payload.expected_placement_revision,
+            },
+        )
+        .await
+        .map_err(|error| {
+            if error.is::<hms_db::ward::DischargeCancellationContextChanged>() {
+                return ApiError::conflict(
+                    "discharge_cancellation_context_changed",
+                    "The discharge request changed. Review its current status before cancelling.",
+                );
+            }
+            if error.is::<hms_db::ward::DischargePlacementContextChanged>() {
+                return placement_context_changed();
+            }
+            if error.is::<hms_db::ward::DischargeAdmissionNotPending>() {
+                return ApiError::conflict(
+                    "discharge_cancel_invalid_status",
+                    "The admission is no longer pending discharge.",
+                );
+            }
+            if let Some(publication_error) = ApiError::network_publication(&error) {
+                return publication_error;
+            }
+            if error.is::<hms_db::ward::admission_advisories::AdvisoryError>()
+                || error.is::<hms_db::clinical::prescription_courses::PrescriptionCourseError>()
+            {
+                return super::admission_advisories::map_error(error, true);
+            }
+            ApiError::conflict(
+                "discharge_cancel_write_unconfirmed",
+                "Discharge cancellation could not be confirmed. Check its current status before trying again.",
+            )
+        })?
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "discharge_cancel_invalid_status",
+                "Discharge could not be cancelled in its current state.",
+            )
+        })?;
 
         self.state.invalidate_ward_board_cache();
         self.state.invalidate_patient_list_cache();
@@ -192,53 +280,143 @@ impl DischargeCasesService {
         Ok(object(discharge))
     }
 
-    pub async fn record_nursing_release(
+    pub async fn get_discharge_cancellation(
         &self,
         ctx: &hms_access::RequestContext,
         id: Uuid,
-        education: String,
-        instructions: String,
-    ) -> Result<ObjectResponse<DischargeCaseListItem>, ApiError> {
+        deadline: DateTime<Utc>,
+    ) -> Result<ObjectResponse<DischargeCancellationDetail>, ApiError> {
         common::require_facility_permission(
             ctx,
             self.state.facility_id(),
-            PermissionCode::NursingTaskManage,
+            PermissionCode::AdmissionManage,
         )?;
+        let scope = self.load_cancellation_scope(ctx, id).await?;
+        let detail = hms_db::ward::get_discharge_cancellation(
+            self.state.db_pool(),
+            self.reviewed_closure_actor(ctx, deadline),
+            id,
+            scope.patient_id,
+        )
+        .await
+        .map_err(|error| super::admission_advisories::map_error(error, false))?
+        .ok_or_else(|| ApiError::not_found("discharge_not_found", "Discharge was not found."))?;
+        Ok(object(detail))
+    }
+
+    async fn load_cancellation_scope(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<hms_db::ward::DischargeCancellationScope, ApiError> {
+        let scope = hms_db::ward::get_discharge_cancellation_scope(
+            self.state.db_pool(),
+            self.state.facility_id(),
+            id,
+        )
+        .await
+        .map_err(|_| ApiError::conflict("discharge_load_failed", "Discharge could not be loaded."))?
+        .ok_or_else(|| ApiError::not_found("discharge_not_found", "Discharge was not found."))?;
+        common::load_patient_for_access(&self.state, ctx, scope.patient_id).await?;
+        Ok(scope)
+    }
+
+    fn reviewed_closure_actor(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+    ) -> hms_db::ward::admission_advisories::AdmissionClosureActor {
+        let facility_id = self.state.facility_id();
+        let mut actor = super::admission_advisories::closure_actor(ctx, facility_id, deadline);
+        for permission in [
+            PermissionCode::AdmissionManage,
+            PermissionCode::PatientDemographicsView,
+        ] {
+            if ctx.has_permission(permission) {
+                continue;
+            }
+            if let Some(expires_at) = ctx
+                .active_authorities
+                .iter()
+                .filter(|authority| {
+                    authority.facility_id == facility_id
+                        && authority.permission_code == Some(permission)
+                        && authority.scope.covers_facility()
+                })
+                .map(|authority| authority.ends_at.unwrap_or(deadline))
+                .max()
+            {
+                actor.authorization.valid_until = actor.authorization.valid_until.min(expires_at);
+            }
+        }
+        actor
+    }
+
+    pub async fn get_admission_nursing_release(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+        admission_id: Uuid,
+    ) -> Result<ObjectResponse<DischargeNursingRelease>, ApiError> {
+        nursing_access::require(ctx, self.state.facility_id(), true)?;
+        let admission = common::load_admission_for_access(&self.state, ctx, admission_id).await?;
+        let release = hms_db::ward::read_admission_nursing_release(
+            self.state.db_pool(),
+            release_actor(ctx, deadline),
+            admission_id,
+            admission.patient_id,
+            admission.ward_id,
+        )
+        .await
+        .map_err(|error| nursing_access::error(error, false))?
+        .ok_or_else(|| ApiError::not_found("discharge_not_found", "Discharge was not found."))?;
+        Ok(object(release))
+    }
+
+    pub async fn record_nursing_release(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+        id: Uuid,
+        payload: RecordNursingReleaseRequest,
+    ) -> Result<ObjectResponse<DischargeCaseListItem>, ApiError> {
+        nursing_access::require(ctx, self.state.facility_id(), true)?;
         let education = common::normalize_required_text(
-            Some(education),
+            Some(payload.education),
             "education",
             MAX_NURSING_RELEASE_TEXT_LEN,
         )?;
         let instructions = common::normalize_required_text(
-            Some(instructions),
+            Some(payload.instructions),
             "instructions",
             MAX_NURSING_RELEASE_TEXT_LEN,
         )?;
-        let existing =
-            hms_db::ward::get_discharge_case(self.state.db_pool(), self.state.facility_id(), id)
-                .await
-                .map_err(|_| {
-                    ApiError::conflict("discharge_load_failed", "Discharge could not be loaded.")
-                })?
-                .ok_or_else(|| {
-                    ApiError::not_found("discharge_not_found", "Discharge was not found.")
-                })?;
-        let _patient =
-            common::load_patient_for_access(&self.state, ctx, existing.patient_id).await?;
-        let discharge = hms_db::ward::record_nursing_release(
+        let mut target = hms_db::ward::nursing_release_target(
             self.state.db_pool(),
             self.state.facility_id(),
             id,
-            education,
-            instructions,
-            ctx.user_id,
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "discharge_nursing_release_failed",
-                "Nursing release could not be recorded.",
-            )
+        .map_err(|error| nursing_access::error(error, false))?
+        .ok_or_else(|| ApiError::not_found("discharge_not_found", "Discharge was not found."))?;
+        common::load_patient_for_access(&self.state, ctx, target.patient_id).await?;
+        target.ward_id = payload.expected_ward_id.unwrap_or(target.ward_id);
+        let discharge = hms_db::ward::record_nursing_release_authorized(
+            self.state.db_pool(),
+            release_actor(ctx, deadline),
+            target,
+            education,
+            instructions,
+        )
+        .await
+        .map_err(|error| {
+            if error.is::<hms_db::ward::NursingReleaseAlreadyRecorded>() {
+                return ApiError::conflict(
+                    "discharge_nursing_release_already_recorded",
+                    "Nursing release is already recorded for this discharge.",
+                );
+            }
+            nursing_access::error(error, true)
         })?
         .ok_or_else(|| {
             ApiError::conflict(
@@ -247,6 +425,8 @@ impl DischargeCasesService {
             )
         })?;
 
+        self.state.invalidate_ward_board_cache();
+        self.state.invalidate_patient_chronicle_cache();
         Ok(object(discharge))
     }
 
@@ -370,12 +550,16 @@ impl DischargeCasesService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
         deadline: DateTime<Utc>,
+        expected_cancellation_revision: Option<i64>,
+        expected_placement_revision: Option<i64>,
     ) -> Result<ObjectResponse<DischargeCaseListItem>, ApiError> {
         common::require_patient_workflow_access(
             ctx,
             self.state.facility_id(),
             PermissionCode::AdmissionManage,
         )?;
+        validate_cancellation_revision(expected_cancellation_revision)?;
+        validate_placement_revision(expected_placement_revision)?;
         let existing =
             hms_db::ward::get_discharge_case(self.state.db_pool(), self.state.facility_id(), id)
                 .await
@@ -387,13 +571,32 @@ impl DischargeCasesService {
                 })?;
         let _patient =
             common::load_patient_for_access(&self.state, ctx, existing.patient_id).await?;
-        let discharge = hms_db::ward::complete_discharge_authorized(
+        let discharge = hms_db::ward::complete_discharge_reviewed(
             self.state.db_pool(),
-            super::admission_advisories::closure_actor(ctx, self.state.facility_id(), deadline),
+            self.reviewed_closure_actor(ctx, deadline),
             id,
+            expected_cancellation_revision,
+            expected_placement_revision,
         )
         .await
-        .map_err(|e| super::admission_advisories::map_error(e, true))?
+        .map_err(|error| {
+            if error.is::<hms_db::ward::DischargeCancellationContextChanged>() {
+                return ApiError::conflict(
+                    "discharge_cancellation_context_changed",
+                    "The discharge request changed. Review its current status before finalizing.",
+                );
+            }
+            if error.is::<hms_db::ward::DischargePlacementContextChanged>() {
+                return placement_context_changed();
+            }
+            if error.is::<hms_db::ward::DischargeAdmissionNotPending>() {
+                return ApiError::conflict(
+                    "discharge_admission_not_pending",
+                    "The admission must be pending discharge before it can be completed.",
+                );
+            }
+            super::admission_advisories::map_error(error, true)
+        })?
         .ok_or_else(|| ApiError::not_found("discharge_not_found", "Discharge was not found."))?;
 
         self.state.invalidate_ward_board_cache();
@@ -401,4 +604,31 @@ impl DischargeCasesService {
         self.state.invalidate_patient_chronicle_cache();
         Ok(object(discharge))
     }
+}
+
+fn validate_cancellation_revision(revision: Option<i64>) -> Result<(), ApiError> {
+    if revision.is_some_and(|revision| revision < 0) {
+        return Err(ApiError::bad_request(
+            "invalid_discharge_cancellation_revision",
+            "The reviewed cancellation revision is invalid.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_placement_revision(revision: Option<i64>) -> Result<(), ApiError> {
+    if revision.is_some_and(|revision| revision < 0) {
+        return Err(ApiError::bad_request(
+            "invalid_discharge_placement_revision",
+            "The reviewed placement revision is invalid.",
+        ));
+    }
+    Ok(())
+}
+
+fn placement_context_changed() -> ApiError {
+    ApiError::conflict(
+        "discharge_placement_context_changed",
+        "The admission placement changed. Review the current discharge before continuing.",
+    )
 }

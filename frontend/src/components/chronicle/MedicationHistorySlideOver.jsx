@@ -73,7 +73,7 @@ const MedicationHistorySlideOver = ({
     setPageCursors([undefined]);
   }
 
-  const { data, isLoading, isFetching, error, refetch } = useMedicationAdministrationHistory(
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useMedicationAdministrationHistory(
     {
       patient: patientId,
       status: statusFilter,
@@ -88,10 +88,12 @@ const MedicationHistorySlideOver = ({
   );
 
   const records = useMemo(() => data?.results ?? [], [data]);
+  const cursorLoop = rustV2Mode && data?.has_next && pageCursors.slice(0, page).includes(data.next_cursor);
+  const failed = error || cursorLoop;
   const changePage = (nextPage) => {
     if (isFetching) return;
     if (rustV2Mode && nextPage > page) {
-      if (!data?.has_next || !data.next_cursor) return;
+      if (failed || !data?.has_next || !data.next_cursor) return;
       setPageCursors((current) => [...current.slice(0, page), data.next_cursor]);
     }
     setPage(nextPage);
@@ -140,10 +142,10 @@ const MedicationHistorySlideOver = ({
           </div>
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-full sm:w-[190px] font-mono">
+            <SelectTrigger aria-label="Medication status" className="w-full sm:w-[190px] font-mono">
               <SelectValue placeholder="All statuses" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="z-[200]">
               <SelectItem value="all" className="font-mono">All statuses</SelectItem>
               <SelectItem value="administered" className="font-mono">Administered</SelectItem>
               <SelectItem value="scheduled" className="font-mono">Scheduled</SelectItem>
@@ -157,11 +159,11 @@ const MedicationHistorySlideOver = ({
       </div>
 
       <ScrollArea className="flex-1 p-6">
-        {isLoading ? (
+        {isLoading || isPlaceholderData ? (
           <div className="flex items-center justify-center py-16">
             <LoadingSpinner className="size-6 text-muted-foreground" />
           </div>
-        ) : error ? (
+        ) : failed ? (
           <div role="alert" className="space-y-3 py-16 text-center">
             <p className="text-sm text-destructive">Medication history could not be loaded.</p>
             <Button type="button" variant="outline" onClick={() => refetch()}>Retry</Button>
@@ -191,7 +193,7 @@ const MedicationHistorySlideOver = ({
                         variant="outline"
                         className={cn('font-mono text-[10px]', STATUS_BADGE_CLASS[record.status])}
                       >
-                        {record.status_display}
+                        {record.prescription_held ? 'Prescription on hold' : record.status_display}
                       </Badge>
                     </div>
                     <p className="font-mono text-xs text-muted-foreground mt-1">
@@ -240,7 +242,7 @@ const MedicationHistorySlideOver = ({
           className="border-t-0 py-0"
           countExact={data?.count_exact !== false && data?.total_is_lower_bound !== true}
           currentPage={data?.page ?? page}
-          hasNextPage={!isFetching && !error && Boolean(data?.has_next || data?.next)}
+          hasNextPage={!isFetching && !failed && Boolean(data?.has_next || data?.next)}
           hasPrevPage={Boolean(data?.has_previous || data?.previous) || page > 1}
           itemLabel="records"
           onPageChange={changePage}

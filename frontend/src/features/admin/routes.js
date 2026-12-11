@@ -1,5 +1,6 @@
 import { lazy } from 'react'
 import { organizationRouteAccess } from './organization/access'
+import { rosterPaths, rosterRouteAccess } from './roster/access'
 import { ROUTE_LAYOUTS, SIDEBARS } from '@/app/routes/routeTypes'
 import { ADMIN_CAPABILITIES, ROLES, ROLE_GROUPS } from '@/shared/constants/roles'
 
@@ -8,9 +9,7 @@ const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage'))
 const OrganizationPage = lazy(() => import('./organization/OrganizationRoute'))
 const UnitTypesPage = lazy(() => import('./pages/organization/UnitTypesPage'))
 const LeadershipRolesPage = lazy(() => import('./pages/organization/LeadershipRolesPage'))
-const DutyRosterPage = lazy(() => import('./pages/organization/DutyRosterPage'))
-const RosterSetupPage = lazy(() => import('./pages/organization/RosterSetupPage'))
-const RosterBuilderPage = lazy(() => import('./pages/organization/RosterBuilderPage'))
+const RosterRoute = lazy(() => import('./roster/RosterRoute'))
 
 const ADMIN_BREADCRUMB = { label: 'Admin', path: '/admin/organization' }
 const ORG_BREADCRUMB = { label: 'Organization', path: '/admin/organization' }
@@ -58,39 +57,37 @@ export const adminRoutes = [
     component: LeadershipRolesPage,
     roles: ROLE_GROUPS.ADMIN_ONLY,
     capabilities: [ADMIN_CAPABILITIES.ORGANIZATION_MANAGE],
+    rustV2Supported: false,
     layout: ROUTE_LAYOUTS.APP,
     sidebar: SIDEBARS.ADMIN,
     title: 'Leadership Roles | Hospital Management System',
     breadcrumbs: [ADMIN_BREADCRUMB, ORG_BREADCRUMB, { label: 'Leadership Roles', path: '/admin/organization/leadership-roles' }],
   },
   {
-    path: '/admin/organization/duty-roster',
-    component: DutyRosterPage,
-    roles: [ROLES.ADMIN, ROLES.HEAD_NURSE],
-    capabilities: [ADMIN_CAPABILITIES.ROSTER_VIEW],
-    features: ['department_rosters'],
+    path: rosterPaths.duty,
+    component: RosterRoute,
+    props: { mode: 'duty' },
+    ...rosterRouteAccess('duty'),
     layout: ROUTE_LAYOUTS.APP,
     sidebar: SIDEBARS.ADMIN,
     title: 'Duty Roster | Hospital Management System',
     breadcrumbs: [ADMIN_BREADCRUMB, ORG_BREADCRUMB, { label: 'Duty Roster', path: '/admin/organization/duty-roster' }],
   },
   {
-    path: '/admin/organization/roster-setup',
-    component: RosterSetupPage,
-    roles: [ROLES.ADMIN, ROLES.HEAD_NURSE],
-    capabilities: [ADMIN_CAPABILITIES.ROSTER_MANAGE],
-    features: ['department_rosters'],
+    path: rosterPaths.setup,
+    component: RosterRoute,
+    props: { mode: 'setup' },
+    ...rosterRouteAccess('setup'),
     layout: ROUTE_LAYOUTS.APP,
     sidebar: SIDEBARS.ADMIN,
     title: 'Roster Setup | Hospital Management System',
     breadcrumbs: [ADMIN_BREADCRUMB, ORG_BREADCRUMB, { label: 'Roster Setup', path: '/admin/organization/roster-setup' }],
   },
   {
-    path: '/admin/organization/roster-builder',
-    component: RosterBuilderPage,
-    roles: [ROLES.ADMIN, ROLES.HEAD_NURSE],
-    capabilities: [ADMIN_CAPABILITIES.ROSTER_MANAGE],
-    features: ['department_rosters'],
+    path: rosterPaths.builder,
+    component: RosterRoute,
+    props: { mode: 'builder' },
+    ...rosterRouteAccess('builder'),
     layout: ROUTE_LAYOUTS.APP,
     sidebar: SIDEBARS.ADMIN,
     title: 'Roster Builder | Hospital Management System',

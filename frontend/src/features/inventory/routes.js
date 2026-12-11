@@ -5,6 +5,7 @@ import { transferRouteAccess } from './transfers/access'
 import { categoryRouteAccess } from './categories/access'
 import { supplierRouteAccess } from './suppliers/access'
 import { catalogRouteAccess } from './catalog/access'
+import { procurementRouteAccess } from './procurement/access'
 import { storageLocationRouteAccess } from './locations/access'
 
 const InventorySupplierPage = lazy(() => import('./suppliers/InventorySupplierPage'))
@@ -18,6 +19,7 @@ const RequisitionsPage = lazy(() => import('./pages/RequisitionsPage'))
 const RequisitionDetailPage = lazy(() => import('./pages/RequisitionDetailPage'))
 const PurchaseOrdersPage = lazy(() => import('./pages/PurchaseOrdersPage'))
 const PurchaseOrderDetailPage = lazy(() => import('./pages/PurchaseOrderDetailPage'))
+const ProcurementPage = lazy(() => import('./procurement/ProcurementPage'))
 const GRNsPage = lazy(() => import('./pages/GRNsPage'))
 const GRNDetailPage = lazy(() => import('./pages/GRNDetailPage'))
 const InternalRequisitionsPage = lazy(() => import('./pages/InternalRequisitionsPage'))
@@ -118,6 +120,15 @@ export const inventoryRoutes = [
       { label: 'Requisitions', path: '/inventory/requisitions' },
       { label: 'Requisition', path: '/inventory/requisitions/:id' },
     ],
+  },
+  {
+    path: '/inventory/procurement/*',
+    component: ProcurementPage,
+    ...procurementRouteAccess(),
+    layout: ROUTE_LAYOUTS.APP,
+    sidebar: SIDEBARS.INVENTORY,
+    title: 'Inventory Procurement | Hospital Management System',
+    breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Procurement', path: '/inventory/procurement' }],
   },
   {
     path: '/inventory/purchase-orders',

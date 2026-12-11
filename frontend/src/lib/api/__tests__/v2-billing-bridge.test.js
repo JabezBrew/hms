@@ -3,6 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { billingApi } from '../billing';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '../v2/client';
 
+vi.mock('../v2/generated/client', async (importOriginal) => {
+  const generated = await importOriginal();
+  return {
+    ...generated,
+    createGeneratedClient(request) {
+      const client = generated.createGeneratedClient(request);
+      // Once the SDK contains this operation, exercise its generated implementation.
+      client.getBillingInvoicePrintDetail ??= (pathParams, { signal } = {}) => request({
+        method: 'GET', path: '/api/v2/billing/invoices/{id}/print-detail', pathParams, signal,
+      });
+      return client;
+    },
+  };
+});
+
 describe('Rust V2 billing bridge', () => {
   const originalFetch = globalThis.fetch;
   const originalRuntimeConfig = globalThis.window.__HMS_RUNTIME_CONFIG__;
@@ -622,6 +637,7 @@ describe('Rust V2 billing bridge', () => {
 
   it('loads receipt detail through Rust V2 receipt contracts without list-and-find fetching', async () => {
     const issuedAt = '2026-05-12T08:00:00Z';
+    const expectedLine = { service_name: 'Service recorded at issuance', quantity: 2, unit_price: 50, total_price: 100, currency: 'GHS' };
     globalThis.fetch
       .mockResolvedValueOnce(
         jsonResponse({
@@ -650,6 +666,22 @@ describe('Rust V2 billing bridge', () => {
           },
           meta: {},
         }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            id: 'invoice-1',
+            patient_display_name: 'Test Patient',
+            patient_code: 'P-0001',
+            invoice_number: 'INV-1',
+            currency: 'GHS',
+            gross_amount_minor: 10000,
+            paid_amount_minor: 4000,
+            balance_minor: 6000,
+            issued_at: issuedAt,
+            lines: [{ description: expectedLine.service_name, quantity: 2, unit_amount_minor: 5000, line_amount_minor: 10000, currency: 'GHS' }],
+          },
+        }),
       );
 
     const generated = await billingApi.generateReceipt('payment-1');
@@ -665,13 +697,90 @@ describe('Rust V2 billing bridge', () => {
       'http://localhost:8080/api/v2/billing/receipts/receipt-1',
       expect.objectContaining({ method: 'GET', credentials: 'include' }),
     );
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:8080/api/v2/billing/invoices/invoice-1/print-detail',
+      expect.objectContaining({ method: 'GET', credentials: 'include' }),
+    );
     expect(generated).toEqual(expect.objectContaining({ id: 'receipt-1', receipt_number: 'RCT-1', amount: 40 }));
     expect(printDetail).toEqual(expect.objectContaining({
       id: 'receipt-1',
       receipt_number: 'RCT-1',
       amount: 40,
-      items: [],
+      invoice_number: 'INV-1',
+      patient_name: 'Test Patient',
+      patient_mrn: 'P-0001',
+      invoice_current_balance: 60,
+      invoice_total: 100,
+      invoice_items: [expectedLine],
+      payment_details: { amount: 40 },
+      items: [expectedLine],
     }));
+  });
+
+  it.each([
+    [{ id: 'invoice-1', currency: 'GHS' }, 'unavailable'],
+    [{ id: 'invoice-2', currency: 'GHS', balance_minor: 5000 }, 'Invoice print details could not be confirmed.'],
+    [{ id: 'invoice-1', currency: 'USD', balance_minor: 5000 }, 'The invoice linked to this receipt could not be confirmed.'],
+  ])('requires matching invoice and currency evidence to print a current balance (%j)', async (invoice, outcome) => {
+    globalThis.fetch
+      .mockResolvedValueOnce(jsonResponse({ data: {
+        id: 'receipt-1', invoice_id: 'invoice-1', amount_minor: 4000, currency: 'GHS',
+      } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { gross_amount_minor: 10000, paid_amount_minor: 4000, lines: [], ...invoice } }));
+
+    const printDetail = billingApi.getReceiptPrintDetail('receipt-1');
+    if (outcome === 'unavailable') {
+      await expect(printDetail).resolves.toMatchObject({ invoice_current_balance: null });
+    } else {
+      await expect(printDetail).rejects.toThrow(outcome);
+    }
+  });
+
+  it('keeps the exact issued quantities and minor-unit amounts on an invoice print', async () => {
+    globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: {
+      id: 'invoice-1',
+      currency: 'USD',
+      issued_at: '2026-05-12T08:00:00Z',
+      gross_amount_minor: 3003,
+      paid_amount_minor: 0,
+      balance_minor: 3003,
+      lines: [{ description: 'Issued label', quantity: 3, unit_amount_minor: 1001, line_amount_minor: 3003, currency: 'USD' }],
+    } }));
+
+    await expect(billingApi.getInvoicePrintDetail('invoice-1')).resolves.toMatchObject({
+      invoice_date: '2026-05-12T08:00:00Z',
+      print_currency: 'USD',
+      total_amount: 30.03,
+      items: [{ service_name: 'Issued label', quantity: 3, unit_price: 10.01, total_price: 30.03, currency: 'USD' }],
+    });
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+    expect(globalThis.fetch).toHaveBeenCalledWith('http://localhost:8080/api/v2/billing/invoices/invoice-1/print-detail', expect.objectContaining({ method: 'GET' }));
+  });
+
+  it.each([
+    { unit_amount_minor: 1000, line_amount_minor: 3000 },
+    { currency: 'USD' },
+    { unit_amount_minor: 1000 },
+  ])('withholds printed lines when their saved evidence disagrees with the invoice (%j)', async (mismatch) => {
+    globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: {
+      id: 'invoice-1', currency: 'GHS', gross_amount_minor: 3003, paid_amount_minor: 0, balance_minor: 3003,
+      lines: [{ description: 'Mismatched line', quantity: 3, unit_amount_minor: 1001, line_amount_minor: 3003, currency: 'GHS', ...mismatch }],
+    } }));
+
+    await expect(billingApi.getInvoicePrintDetail('invoice-1')).resolves.toMatchObject({ total_amount: 30.03, items: [] });
+  });
+
+  it('does not read an invoice after the receipt access context changes', async () => {
+    globalThis.fetch.mockImplementationOnce(async () => {
+      configureV2ApiClient({ getAccessToken: () => 'another-synthetic-token', getFacilityCode: () => 'HMS' });
+      return jsonResponse({ data: {
+        id: 'receipt-1', invoice_id: 'invoice-1', amount_minor: 4000, currency: 'GHS',
+      } });
+    });
+
+    await expect(billingApi.getReceiptPrintDetail('receipt-1')).rejects.toThrow('The payment receipt could not be confirmed.');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('loads billing rules through bounded Rust V2 filters', async () => {
@@ -707,6 +816,18 @@ describe('Rust V2 billing bridge', () => {
         is_active: true,
       }),
     ]);
+  });
+
+  it('rejects multiple invoice items before any Rust V2 request', async () => {
+    await expect(billingApi.createInvoice({
+      patient: 'patient-1',
+      items: [
+        { service_price_id: 'price-1', quantity: 2 },
+        { service_price_id: 'price-2', quantity: 1 },
+      ],
+    })).rejects.toThrow('An invoice can contain only one service.');
+
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('routes billing write workflows through Rust V2 endpoints with abort signals', async () => {
@@ -1371,7 +1492,7 @@ describe('Rust V2 billing bridge', () => {
     );
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       2,
-      'http://localhost:8080/api/v2/billing/cash-sessions?status=open&limit=1',
+      'http://localhost:8080/api/v2/billing/cash-sessions?status=open&mine=true&limit=1',
       expect.objectContaining({ method: 'GET', credentials: 'include' }),
     );
     expect(settings).toEqual([

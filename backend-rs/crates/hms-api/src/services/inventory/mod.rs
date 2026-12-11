@@ -1,3 +1,4 @@
+pub(crate) mod analytics;
 mod catalog;
 mod categories;
 pub use categories::InventoryCategoryService;
@@ -11,8 +12,10 @@ mod common;
 mod controlled_substances;
 mod pharmacy;
 mod procurement;
+pub(crate) mod procurement_lifecycle;
 mod standing_orders;
 mod stock_control;
+mod transfers;
 pub use standing_orders::StandingOrderTemplateService;
 
 pub use catalog::InventoryCatalogService;
@@ -20,6 +23,7 @@ pub use controlled_substances::ControlledSubstancesService;
 pub use pharmacy::PharmacyService;
 pub use procurement::ProcurementService;
 pub use stock_control::StockControlService;
+pub(crate) use transfers::StockTransferService;
 
 use crate::state::AppState;
 
@@ -67,6 +71,10 @@ impl InventoryServices {
 
     pub fn stock_control(&self) -> StockControlService {
         StockControlService::new(self.state.clone())
+    }
+
+    pub(crate) fn transfers(&self) -> StockTransferService {
+        StockTransferService::new(self.state.clone())
     }
     pub fn standing_orders(&self) -> StandingOrderTemplateService {
         StandingOrderTemplateService::new(self.state.clone())

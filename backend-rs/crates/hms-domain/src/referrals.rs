@@ -36,6 +36,57 @@ pub struct ReferralListQuery {
     pub cursor: Option<String>,
     pub limit: Option<u8>,
     pub status: Option<ReferralStatus>,
+    pub mailbox: Option<ReferralMailbox>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferralMailbox {
+    Inbox,
+    Sent,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReferralDetailQuery {
+    pub mailbox: Option<ReferralMailbox>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferralDestinationKind {
+    Clinician,
+    Department,
+    Service,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReferralDestination {
+    pub kind: ReferralDestinationKind,
+    pub id: Uuid,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReferralDestinationsQuery {
+    pub kind: ReferralDestinationKind,
+    pub search: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ReferralDestinationOption {
+    pub id: Uuid,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, Serialize)]
+#[into_params(parameter_in = Query)]
+pub struct ClinicWaitlistListQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<u8>,
+    /// Return waiting and offered entries only.
+    pub active_only: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -64,7 +115,8 @@ pub struct ReferralListItem {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct CreateReferralRequest {
     pub patient_id: Uuid,
-    pub to_service: String,
+    pub to_service: Option<String>,
+    pub destination: Option<ReferralDestination>,
     pub priority: ReferralPriority,
     pub reason: Option<String>,
 }
@@ -108,6 +160,61 @@ pub struct ScheduleReferralAppointmentRequest {
     pub practitioner_user_id: Option<Uuid>,
     pub overbook_reason: Option<String>,
     pub manual_booking_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReferralScheduleCommandRequest {
+    pub client_request_id: Uuid,
+    pub expected_referral_updated_at: DateTime<Utc>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: DateTime<Utc>,
+    pub session_id: Option<Uuid>,
+    pub service_id: Option<Uuid>,
+    pub clinic_id: Option<Uuid>,
+    pub practitioner_user_id: Option<Uuid>,
+    pub overbook_reason: Option<String>,
+    pub manual_booking_reason: Option<String>,
+}
+
+impl From<ReferralScheduleCommandRequest> for ScheduleReferralAppointmentRequest {
+    fn from(input: ReferralScheduleCommandRequest) -> Self {
+        Self {
+            starts_at: input.starts_at,
+            ends_at: input.ends_at,
+            session_id: input.session_id,
+            service_id: input.service_id,
+            clinic_id: input.clinic_id,
+            practitioner_user_id: input.practitioner_user_id,
+            overbook_reason: input.overbook_reason,
+            manual_booking_reason: input.manual_booking_reason,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ReferralScheduledAppointment {
+    pub id: Uuid,
+    pub clinic_id: Option<Uuid>,
+    pub session_id: Option<Uuid>,
+    pub service_id: Option<Uuid>,
+    pub practitioner_user_id: Option<Uuid>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: DateTime<Utc>,
+    pub overbook_reason_present: bool,
+    pub manual_booking_reason_present: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ReferralScheduleReceipt {
+    pub client_request_id: Uuid,
+    pub patient_id: Uuid,
+    pub referral_id: Uuid,
+    pub recorded_by_user_id: Uuid,
+    pub input_digest: String,
+    pub recorded_at: DateTime<Utc>,
+    pub appointment: ReferralScheduledAppointment,
+    pub replayed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

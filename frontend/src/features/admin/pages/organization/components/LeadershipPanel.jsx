@@ -119,7 +119,7 @@ export function LeadershipPanel({ unitId }) {
         <Button
           size="sm"
           onClick={() => setShowAddDialog(true)}
-          className="bg-amber-600 hover:bg-amber-700 text-white font-mono text-xs"
+          className="font-medium"
         >
           <Plus className="size-4 mr-1.5" />
           Add Leader
@@ -269,7 +269,7 @@ export function LeadershipPanel({ unitId }) {
             <Button
               onClick={handleAdd}
               disabled={!newLeadership.role || !newLeadership.user || createLeadership.isPending}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-mono text-xs"
+              className="font-medium"
             >
               Add Assignment
             </Button>

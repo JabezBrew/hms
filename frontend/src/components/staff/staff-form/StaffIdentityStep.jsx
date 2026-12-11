@@ -29,7 +29,7 @@ import { cn } from '@/lib/utils';
 import { isPractitionerUserType, staffRoleOptions } from '../staffForm.utils';
 import { MIN_STAFF_DATE } from './staffFormDate';
 
-export function StaffIdentityStep({ form, currentDate, onUserTypeChange }) {
+export function StaffIdentityStep({ form, currentDate, includePersonalDetails, onUserTypeChange }) {
   return (
     <TabsContent value="identity" className="space-y-4 mt-4">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -83,7 +83,7 @@ export function StaffIdentityStep({ form, currentDate, onUserTypeChange }) {
           )}
         />
 
-        <FormField
+        {includePersonalDetails && <FormField
           control={form.control}
           name="phone_number"
           render={({ field }) => (
@@ -97,11 +97,11 @@ export function StaffIdentityStep({ form, currentDate, onUserTypeChange }) {
               <FormMessage />
             </FormItem>
           )}
-        />
+        />}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <FormField
+        {includePersonalDetails && <FormField
           control={form.control}
           name="date_of_birth"
           render={({ field }) => (
@@ -137,7 +137,7 @@ export function StaffIdentityStep({ form, currentDate, onUserTypeChange }) {
               <FormMessage />
             </FormItem>
           )}
-        />
+        />}
 
         <FormField
           control={form.control}
@@ -145,7 +145,7 @@ export function StaffIdentityStep({ form, currentDate, onUserTypeChange }) {
           render={({ field }) => (
             <FormItem>
               <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-                User Type <span className="text-rose-500">*</span>
+                {includePersonalDetails ? 'User Type' : 'Staff Profile'} <span className="text-rose-500">*</span>
               </FormLabel>
               <Select
                 onValueChange={(value) => {
@@ -158,7 +158,7 @@ export function StaffIdentityStep({ form, currentDate, onUserTypeChange }) {
               >
                 <FormControl>
                   <SelectTrigger>
-                    <SelectValue placeholder="Select user type" />
+                    <SelectValue placeholder={includePersonalDetails ? 'Select user type' : 'Select staff profile'} />
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>

@@ -184,17 +184,36 @@ async fn full_clinical_data_class_does_not_grant_unassigned_ward_access() {
     grant_nursing(&app, limited, true).await;
     let (token, _, _) = login(app.clone(), "limited@hms.local").await;
     for(method,path,body)in[(Method::GET,format!("/api/v2/nursing/patient-handovers?patient_id={patient}&admission_case_id={admission}"),None),(Method::GET,format!("/api/v2/nursing/patient-handovers/recipients?patient_id={patient}&admission_case_id={admission}"),None),(Method::POST,"/api/v2/nursing/patient-handovers".into(),Some(input(patient,admission)))]{let r=send(app.clone(),&token,method,path,body).await;assert_eq!(r.status(),StatusCode::FORBIDDEN);assert_eq!(json_body(r).await["error"]["code"],"handover_ward_scope_denied");}
+    let mut with_ineligible_recipient = input(patient, admission);
+    with_ineligible_recipient["intended_recipient_user_id"] = json!(limited);
+    let rejected = send(
+        app.clone(),
+        &token,
+        Method::POST,
+        "/api/v2/nursing/patient-handovers".into(),
+        Some(with_ineligible_recipient.clone()),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(rejected).await["error"]["code"],
+        "handover_ward_scope_denied"
+    );
     assign(&app, limited, ward).await;
     let recorded = send(
         app.clone(),
         &token,
         Method::POST,
         "/api/v2/nursing/patient-handovers".into(),
-        Some(input(patient, admission)),
+        Some(with_ineligible_recipient),
     )
     .await;
     assert_eq!(recorded.status(), StatusCode::OK);
     let saved = json_body(recorded).await["data"].clone();
+    assert_eq!(
+        saved["handover"]["intended_recipient_user_id"],
+        limited.to_string()
+    );
     let id = saved["handover"]["id"].as_str().unwrap();
     let (owner_token, _, _) = login(app.clone(), "owner@hms.local").await;
     let other_actor = send(
@@ -223,6 +242,91 @@ async fn full_clinical_data_class_does_not_grant_unassigned_ward_access() {
             StatusCode::FORBIDDEN
         );
     }
+}
+
+#[tokio::test]
+async fn handover_recipient_lookup_binds_care_context_and_preserves_the_original_ward() {
+    let placement = super::admission_moves_contract::MoveFixture::new().await;
+    let app = placement.app.clone();
+    let patient = placement.patient;
+    let admission = placement.case;
+    let original_ward = placement.source;
+    let destination_ward = placement.destination;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    let other_patient = Uuid::new_v4();
+    let other_admission = Uuid::new_v4();
+    sqlx::query("INSERT INTO patients(id,facility_id,patient_code,first_name,last_name,date_of_birth,sex,status) VALUES($1,$2,'SYN-HANDOVER-UNRELATED','Synthetic','Other',DATE '1990-01-01','female','active')")
+        .bind(other_patient)
+        .bind(facility)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO admission_cases(id,facility_id,patient_id,ward_id,status) VALUES($1,$2,$3,$4,'admitted')")
+        .bind(other_admission)
+        .bind(facility)
+        .bind(other_patient)
+        .bind(destination_ward)
+        .execute(&pool)
+        .await
+        .unwrap();
+    grant_nursing(&app, limited, true).await;
+    assign(&app, owner, original_ward).await;
+    assign(&app, limited, destination_ward).await;
+
+    let saved = send(
+        app.clone(),
+        &placement.token,
+        Method::POST,
+        "/api/v2/nursing/patient-handovers".into(),
+        Some(input(patient, admission)),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let saved = json_body(saved).await;
+    let id = saved["data"]["handover"]["id"].as_str().unwrap();
+    placement.move_to_destination().await;
+
+    let (token, _, _) = login(app.clone(), "limited@hms.local").await;
+    let picker = "/api/v2/nursing/patient-handovers/recipients";
+    let current = format!("{picker}?patient_id={patient}&admission_case_id={admission}");
+    let historical = format!("{current}&handover_id={id}");
+    let result = send(app.clone(), &token, Method::GET, current, None).await;
+    assert_eq!(result.status(), StatusCode::OK);
+    let result = json_body(result).await;
+    let options = result["data"].as_array().unwrap();
+    assert!(options
+        .iter()
+        .any(|entry| entry["user_id"] == limited.to_string()));
+    assert!(!options
+        .iter()
+        .any(|entry| entry["user_id"] == owner.to_string()));
+
+    for handover_id in [id.to_owned(), Uuid::new_v4().to_string()] {
+        let wrong_context = format!("{picker}?patient_id={other_patient}&admission_case_id={other_admission}&handover_id={handover_id}");
+        let result = send(app.clone(), &token, Method::GET, wrong_context, None).await;
+        assert_eq!(result.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            json_body(result).await["error"]["code"],
+            "patient_handover_not_found"
+        );
+    }
+    let denied = send(app.clone(), &token, Method::GET, historical.clone(), None).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "handover_ward_scope_denied"
+    );
+    assign(&app, limited, original_ward).await;
+    let allowed = send(app, &token, Method::GET, historical, None).await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    assert!(json_body(allowed).await["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["user_id"] == owner.to_string()));
 }
 
 #[tokio::test]

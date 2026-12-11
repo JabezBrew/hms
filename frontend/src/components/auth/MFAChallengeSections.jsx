@@ -13,11 +13,11 @@ import { Label } from '@/components/ui/label';
 export function MFAChallengeHeader({ enrollmentRequired }) {
   return (
     <div className="text-center space-y-3">
-      <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-amber-500/10 text-amber-600">
-        <Shield className="size-7" aria-hidden="true" />
+      <div className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-border bg-secondary text-primary">
+        <Shield className="size-6" aria-hidden="true" />
       </div>
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
+        <h1 className="font-display text-3xl text-foreground">
           {enrollmentRequired ? 'Secure Your Account' : 'Verify Identity'}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -78,16 +78,16 @@ export function TotpChallengeSection({
       )}
 
       {totpSecret && (
-        <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3 space-y-2">
+        <div className="rounded-[12px] border border-border bg-secondary/50 p-3 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wider text-amber-700">
+            <span className="text-xs font-medium uppercase tracking-wider text-primary">
               Secret Key
             </span>
             <button
               type="button"
               onClick={onCopySecret}
               aria-label={copiedSecret ? 'Copied to clipboard' : 'Copy secret key'}
-              className="inline-flex items-center gap-1 text-xs text-amber-600 hover:text-amber-700 transition-colors py-2 px-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="inline-flex items-center gap-1 text-xs text-primary hover:underline underline-offset-4 transition-colors py-1.5 px-1.5 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               {copiedSecret ? (
                 <>
@@ -127,7 +127,7 @@ export function TotpChallengeSection({
       {!totpConfirmed && (
         <Button
           type="button"
-          className="w-full bg-amber-600 hover:bg-amber-700 text-white"
+          className="w-full"
           onClick={enrollmentRequired ? onConfirm : onVerify}
           disabled={isBusy || !totpCode || totpCode.length < 6}
         >

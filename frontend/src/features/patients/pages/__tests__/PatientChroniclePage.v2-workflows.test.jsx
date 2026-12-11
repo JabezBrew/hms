@@ -2,7 +2,7 @@ import { webcrypto } from 'node:crypto'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,8 +15,12 @@ import { activateWriteUncertainty } from '@/lib/api/v2/writeUncertainty'
 import { authorizationIdentity } from '@/shared/lib/authorizationScope'
 import { inputDigest, redactedIntent } from '@/features/referrals/consultations/model'
 import { actorId, at, context as consultationContext, facilityId, link, linked, patientId, referralId, selected } from '@/features/referrals/consultations/__tests__/fixtures'
+import { createClockHarness, json as clockJson } from '@/features/laboratory/ordered-definition/__tests__/clockHarness'
+import { buildChronicleWorkspaceProps } from '../../chronicle/workspaceRegistry'
 
 const authState = vi.hoisted(() => ({ user: null }));
+const realHookState = vi.hoisted(() => ({ enabled: false }));
+let realChronicleHarness;
 const patientHookState = vi.hoisted(() => ({
   data: {
     id: 'patient-1',
@@ -96,56 +100,57 @@ const summarySidebarState = vi.hoisted(() => ({
   lastProps: null,
 }))
 
-vi.mock('@/features/patients/hooks/usePatientQueries', () => ({
-  patientKeys: {
-    detail: (id) => ['patients', 'detail', id],
-    chronicleTimeline: (id, params = {}) => ['patients', 'detail', id, 'chronicle', 'timeline', params],
-  },
-  usePatient: (_id, _options) => ({
-    data: patientHookState.data,
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-  usePatientChronicleStartup: (patientId, params, options) => {
+vi.mock('@/features/patients/hooks/usePatientQueries', async importOriginal => {
+  const actual = await importOriginal()
+  const useSyntheticPatient = () => ({ data: patientHookState.data, isLoading: false, error: null, refetch: vi.fn() })
+  function useSyntheticStartup(patientId, params, options) {
     const [, refresh] = useState(0)
     chronicleStartupState.force = () => refresh(value => value + 1)
     chronicleStartupState.calls.push({ patientId, params, options })
     if (chronicleStartupState.calls.length > 100) throw new Error('Synthetic bounded render diagnostic')
-    return {
-      data: chronicleStartupState.data,
-      isLoading: false,
-      error: chronicleStartupState.error,
-      refetch: async () => { const result = await chronicleStartupState.refetch?.(); refresh(value => value + 1); return result },
-    }
-  },
-  usePatientChronicleTimeline: (patientId, params, options) => {
-    timelineHookState.calls.push({ patientId, params, options })
-    const data = options?.enabled === false && timelineHookState.returnNoDataWhenDisabled
-      ? undefined
-      : {
-          pages: [{
-            results: timelineHookState.entries,
-            count: timelineHookState.totalCount || timelineHookState.entries.length,
-          }],
-        }
+    return { data: chronicleStartupState.data, isLoading: false, error: chronicleStartupState.error,
+      refetch: async () => { const result = await chronicleStartupState.refetch?.(); refresh(value => value + 1); return result } }
+  }
+  const useSyntheticTimeline = (_patientId, _params, options) => ({
+    data: options?.enabled === false && timelineHookState.returnNoDataWhenDisabled ? undefined
+      : { pages: [{ results: timelineHookState.entries, count: timelineHookState.totalCount || timelineHookState.entries.length }] },
+    fetchNextPage: vi.fn(), hasNextPage: false, isFetchingNextPage: false, isLoading: false, refetch: vi.fn(),
+  })
+  // The implementation is selected before mounting and remains fixed for that
+  // mounted tree. The single seed test uses genuine producers and admission.
+  return {
+    ...actual,
+    patientKeys: { detail: id => ['patients', 'detail', id],
+      chronicleTimeline: (id, params = {}) => ['patients', 'detail', id, 'chronicle', 'timeline', params] },
+    usePatient: (...args) => {
+      const useSelectedPatient = realHookState.enabled ? actual.usePatient : useSyntheticPatient
+      return useSelectedPatient(...args)
+    },
+    usePatientChronicleStartup: (patientId, params, options) => {
+      if (realHookState.enabled) chronicleStartupState.calls.push({ patientId, params, options })
+      const useSelectedStartup = realHookState.enabled ? actual.usePatientChronicleStartup : useSyntheticStartup
+      return useSelectedStartup(patientId, params, options)
+    },
+    usePatientChronicleTimeline: (patientId, params, options) => {
+      timelineHookState.calls.push({ patientId, params, options })
+      const useSelectedTimeline = realHookState.enabled ? actual.usePatientChronicleTimeline : useSyntheticTimeline
+      const query = useSelectedTimeline(patientId, params, options)
+      // Restrict the display seam only after the real hook validates the seed.
+      // Its provider, clock, patient/filter ownership and admission stay real.
+      return realHookState.enabled && query.initialPageAdmitted && timelineHookState.returnNoDataWhenDisabled
+        ? { ...query, data: undefined } : query
+    },
+  }
+})
 
-    return {
-      data,
-      fetchNextPage: vi.fn(),
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      isLoading: false,
-      refetch: vi.fn(),
-    }
-  },
-}))
-
-vi.mock('@/lib/auth', () => ({
-  useAuth: () => ({
-    user: authState.user,
-  }),
-}))
+vi.mock('@/lib/auth', async () => {
+  const { useAuth } = await import('@/lib/auth/AuthContext')
+  const useSyntheticAuth = () => ({ user: authState.user })
+  return { useAuth: () => {
+    const useSelectedAuth = realHookState.enabled ? useAuth : useSyntheticAuth
+    return useSelectedAuth()
+  } }
+})
 
 vi.mock('@/hooks/useTimelineQueries', () => ({
   usePatientTimeline: () => ({
@@ -207,7 +212,7 @@ vi.mock('@/hooks/useSystemQueries', () => ({
 }))
 
 vi.mock('@/components/chronicle/PatientIdentityHero', () => ({
-  default: ({ onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe }) => (
+  default: ({ onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe, onShareRecord, onReceiveRecord, onOrderLabs }) => (
     <div>
       <span data-testid="ask-chronicle-action">{String(Boolean(onAskChronicle))}</span>
       <span data-testid="ward-round-action">{String(Boolean(onStartWardRound))}</span>
@@ -215,7 +220,10 @@ vi.mock('@/components/chronicle/PatientIdentityHero', () => ({
       <span data-testid="note-action">{String(Boolean(onAddNote))}</span>
       <span data-testid="vitals-action">{String(Boolean(onRecordVitals))}</span>
       <span data-testid="prescribe-action">{String(Boolean(onPrescribe))}</span>
+      {onOrderLabs && <button type="button" onClick={onOrderLabs}>Order labs</button>}
       <span data-testid="discharge-action">{String(Boolean(onStartDischarge))}</span>
+      <span data-testid="share-record-action">{String(Boolean(onShareRecord))}</span>
+      <span data-testid="receive-record-action">{String(Boolean(onReceiveRecord))}</span>
     </div>
   ),
 }))
@@ -292,15 +300,8 @@ vi.mock('@/hooks/use-mobile', () => ({
 
 function RouteCommandProbe() { const { search } = useLocation(); return <div data-testid="route-action-consumed">{new URLSearchParams(search).has('action') ? 'pending' : 'consumed'}</div>; }
 
-function renderPage(initialEntry = '/patients/patient-1/chronicle') {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-
-  return render(
-    <QueryClientProvider client={queryClient}>
-<ReadOnlyModeProvider network={{ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite', policy_version: 1 } }}>
-      <SidebarProvider>
+function renderPage(initialEntry = '/patients/patient-1/chronicle', harness) {
+  const page = <SidebarProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
           <RouteCommandProbe />
           <Routes>
@@ -310,6 +311,12 @@ function renderPage(initialEntry = '/patients/patient-1/chronicle') {
           </Routes>
         </MemoryRouter>
       </SidebarProvider>
+  if (harness) return render(page, { wrapper: harness.Wrapper })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ReadOnlyModeProvider network={{ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite', policy_version: 1 } }}>
+        {page}
       </ReadOnlyModeProvider>
     </QueryClientProvider>
   )
@@ -318,6 +325,8 @@ function renderPage(initialEntry = '/patients/patient-1/chronicle') {
 describe('PatientChroniclePage Rust V2 workflow guards', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    realHookState.enabled = false
+    realChronicleHarness = null
     authState.user = { id: 'synthetic-clinician', role: 'admin', user_type: 'doctor', facilityCode: 'HMS', adminAccess: { capabilities: ['clinical_documentation.view', 'clinical_documentation.manage', 'nursing.task.manage'] }, accessContext: { facility_id: 'synthetic-facility', active_profile: 'hospital', session_version: 1, permission_version: 1, features: ['encounters', 'nursing'], patient_visibility: ['demographics', 'clinical_summary', 'full_clinical'] } }
     chronicleHookState.calls = []
     chronicleStartupState.calls = []
@@ -385,6 +394,9 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
   })
 
   afterEach(() => {
+    cleanup()
+    realChronicleHarness?.dispose()
+    realHookState.enabled = false
     delete window.__HMS_RUNTIME_CONFIG__
   })
 
@@ -404,6 +416,15 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
 
     expect(screen.getByTestId('ask-chronicle-action')).toHaveTextContent('false')
   })
+
+  it.each(['rust-v2', 'django'])('offers record exchange actions only on the legacy Chronicle (%s)', async (apiMode) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode };
+    chronicleStartupState.data.permissions = { can_view_full_clinical: true };
+    renderPage();
+    const expected = String(apiMode === 'django');
+    expect(await screen.findByTestId('share-record-action')).toHaveTextContent(expected);
+    expect(screen.getByTestId('receive-record-action')).toHaveTextContent(expected);
+  });
 
   it('keeps the clinical summary sticky without forcing it to fill the timeline height', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
@@ -622,30 +643,28 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(await screen.findByText(/Focused on Current visit/)).toBeInTheDocument()
   })
 
-  it('renders the Rust startup all-history timeline when the disabled infinite query has no materialized pages', async () => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+  it('renders the admitted Rust startup seed with a further page available and no timeline HTTP read', async () => {
+    realHookState.enabled = true
     timelineHookState.returnNoDataWhenDisabled = true
-    chronicleStartupState.data = {
-      permissions: { can_view_full_clinical: true, can_add_note: true, can_record_vitals: true, can_prescribe: true },
-      ...chronicleStartupState.data,
-      timeline: {
-        results: [{
-          id: 'problem-1',
+    const entries = Array.from({ length: 20 }, (_, index) => ({
+          id: `problem-${index + 1}`,
           type: 'problem',
           entry_type: 'problem',
           title: 'Hypertension',
           content: 'Hypertension',
           timestamp: '2026-05-12T09:00:00Z',
           data: { name: 'Hypertension' },
-        }],
-        has_next: true,
-        next_cursor: 'cursor-2',
-        page_size: 20,
-        count: 20,
-      },
-    }
+        }))
+    realChronicleHarness = await createClockHarness(url => {
+      if (!new URL(url).pathname.endsWith('/chronicle')) throw new Error('Unexpected synthetic route category')
+      return clockJson({ patient: { id: 'patient-1', patient_code: 'SYNTHETIC', display_name: 'Synthetic patient' },
+        permissions: { can_view_full_clinical: true, can_add_note: true, can_record_vitals: true, can_prescribe: true },
+        active_context: {}, active_medications: [], lab_results: [], summaries: { labs: [] },
+        timeline: { data: entries, page: { limit: 20, has_next: true, next_cursor: 'cursor-2' } } })
+    })
 
-    renderPage('/patients/patient-1/chronicle?visit=all')
+    renderPage('/patients/patient-1/chronicle?visit=all', realChronicleHarness)
+    expect((await screen.findAllByText('Timeline entry'))[0]).toBeInTheDocument()
 
     expect(timelineHookState.calls.at(-1)).toEqual(
       expect.objectContaining({
@@ -654,7 +673,8 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
           encounterId: undefined,
         }),
         options: expect.objectContaining({
-          enabled: false,
+          enabled: true,
+          suppressInitialFetch: true,
           initialPage: expect.objectContaining({
             results: expect.arrayContaining([
               expect.objectContaining({ id: 'problem-1' }),
@@ -663,8 +683,33 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
         }),
       }),
     )
-    expect(await screen.findByText('Timeline entry')).toBeInTheDocument()
-    expect(await screen.findByText('20 entries')).toBeInTheDocument()
+    expect(timelineHookState.calls.at(-1).options.initialPage.results).toHaveLength(20)
+    expect(timelineHookState.calls.at(-1).options.initialPage.has_next).toBe(true)
+    expect(timelineHookState.calls.at(-1).options.initialPage.next_cursor).toBe('cursor-2')
+    const timelineHeading = screen.getByRole('heading', { name: 'Clinical Chronicle' })
+    expect(within(timelineHeading.parentElement).getByText('21 entries')).toBeInTheDocument()
+    expect(realChronicleHarness.fetchMock.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/chronicle/timeline'))).toHaveLength(0)
+  })
+
+  it.each([['encounter-2', 'encounter-2'], ['all', null]])('binds a Rust lab order to Chronicle scope %s', async (visit, encounterId) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    chronicleStartupState.data = {
+      ...chronicleStartupState.data,
+      permissions: { ...chronicleStartupState.data.permissions, can_order_labs: true },
+      encounters: [
+        chronicleStartupState.data.active_encounter,
+        { id: 'encounter-2', encounter_type: 'outpatient', status: 'completed', started_at: '2026-03-21T09:00:00Z' },
+      ],
+    }
+    const user = userEvent.setup()
+    renderPage(`/patients/patient-1/chronicle?visit=${visit}`)
+    await screen.findByTestId('active-workspace')
+    await user.click(screen.getByRole('button', { name: 'Order labs' }))
+    await waitFor(() => expect(screen.getByTestId('active-workspace')).toHaveTextContent('labs'))
+    const { workspaceContext } = workspaceHostState.lastProps
+    expect(workspaceContext.activeEncounter.id).toBe('encounter-1')
+    const { encounter } = buildChronicleWorkspaceProps('labs', workspaceContext)
+    expect(encounter?.id ?? null).toBe(encounterId)
   })
 
   it('uses the Rust startup encounter list for documented visit focus options', async () => {
@@ -795,7 +840,7 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     })
   })
   it.each([undefined, { can_view_full_clinical: false, can_add_note: true, can_record_vitals: true, can_prescribe: true }])('fails closed for missing or summary-only authoritative action facts (%j)', async (permissions) => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data = { ...chronicleStartupState.data, permissions }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('false'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.getByText(/Summary access:/)).toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions).toEqual({ can_view_full_clinical: false, can_add_note: false, can_record_vitals: false, can_prescribe: false });
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data = { ...chronicleStartupState.data, permissions }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('false'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.getByText(/Summary access:/)).toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions).toEqual({ can_view_full_clinical: false, can_add_note: false, can_record_vitals: false, can_prescribe: false, can_order_labs: false });
   });
   it('does not infer write authority from full clinical visibility or an admin role', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data.permissions = { can_view_full_clinical: true, can_add_note: true, can_record_vitals: false, can_prescribe: false }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('true'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.queryByText(/Summary access:/)).not.toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions.can_prescribe).toBe(false);

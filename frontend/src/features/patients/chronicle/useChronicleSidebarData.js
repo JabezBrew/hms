@@ -1,4 +1,6 @@
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useMemo } from "react";
+import { SCALAR_VITAL_LABELS } from './scalarVitals';
 
 const VITAL_SIDEBAR_FIELDS = [
   {
@@ -119,6 +121,27 @@ function normalizeLatestVitalsForSidebar(latestVitals) {
   });
 }
 
+function normalizeScalarVitals(entries) {
+  const latestByType = new Map();
+
+  // Chronicle startup orders observations by measured time, newest first.
+  for (const entry of entries) {
+    const type = entry?.entry_type;
+    const name = SCALAR_VITAL_LABELS.get(type);
+    if (!name || latestByType.has(type) || !hasDisplayValue(entry.value)) continue;
+
+    latestByType.set(type, {
+      id: entry.id,
+      name,
+      value: entry.value,
+      unit: entry.unit ?? null,
+      timestamp: entry.measured_at,
+    });
+  }
+
+  return Array.from(latestByType.values());
+}
+
 function normalizeLabResultsForSidebar(results) {
   if (!Array.isArray(results)) {
     return [];
@@ -127,14 +150,17 @@ function normalizeLabResultsForSidebar(results) {
   return results.reduce((normalizedResults, result) => {
     const normalizedResult = {
       id: result.id,
-      name: result.name || result.test_name || result.title || result.order_number || 'Lab result',
+      name: isRustV2ApiMode() && result.ordered_definition?.state === 'captured'
+        ? result.ordered_definition.name
+        : result.name || result.test_name || result.title || result.order_number || 'Lab result',
       value: result.value ?? result.result_value ?? result.status_display ?? result.status ?? null,
-      unit: result.unit || result.result_unit || null,
+      unit: isRustV2ApiMode() ? result.unit : result.unit || result.result_unit || null,
+      ordered_definition: result.ordered_definition,
       timestamp: result.timestamp || result.entered_at || result.completed_at || result.ordered_at || result.created_at || null,
       is_abnormal: result.is_abnormal === true || ['low', 'high', 'abnormal', 'critical_low', 'critical_high'].includes(result.flag),
       abnormal_direction: result.abnormal_direction || result.flag || null,
     };
-    if (hasDisplayValue(normalizedResult.name) || hasDisplayValue(normalizedResult.value)) {
+    if ((isRustV2ApiMode() && normalizedResult.ordered_definition) || hasDisplayValue(normalizedResult.name) || hasDisplayValue(normalizedResult.value)) {
       normalizedResults.push(normalizedResult);
     }
     return normalizedResults;
@@ -159,9 +185,13 @@ export function useChronicleSidebarData({ chronicleContext, patient }) {
     [chronicleContext?.active_medications, chronicleContext?.summaries?.medications],
   );
   const latestVitals = chronicleContext?.latest_vitals;
-  const recentVitals = useMemo(() => (
-    normalizeLatestVitalsForSidebar(latestVitals)
-  ), [latestVitals]);
+  const scalarVitals = chronicleContext?.summaries?.vitals;
+  const rustV2Mode = isRustV2ApiMode();
+  const recentVitals = useMemo(() => {
+    if (rustV2Mode && Array.isArray(scalarVitals)) return normalizeScalarVitals(scalarVitals);
+    if (rustV2Mode && latestVitals?.entry_type) return normalizeScalarVitals([latestVitals]);
+    return normalizeLatestVitalsForSidebar(latestVitals);
+  }, [latestVitals, rustV2Mode, scalarVitals]);
   const labResults = useMemo(() => {
     const shapedLabs = chronicleContext?.lab_results || chronicleContext?.summaries?.labs || [];
     return normalizeLabResultsForSidebar(shapedLabs);

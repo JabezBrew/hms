@@ -3,18 +3,20 @@ use axum::extract::{
     rejection::{JsonRejection, PathRejection, QueryRejection},
     Path, Query, State,
 };
+use axum::http::header::{HeaderName, CACHE_CONTROL};
 use axum::Json;
 use hms_domain::admin::{
     AdminLimitQuery, AdminListQuery, AuditEventListGetQuery, AuditEventListItem,
-    AuditEventListQuery, AuthorityAppointmentListItem, CommitteeListItem,
-    CreateAuthorityAppointmentRequest, CreateCommitteeRequest, CreateDelegationRequest,
-    CreateOrganizationUnitRequest, CreatePermissionAssignmentRequest, CreatePositionRequest,
-    CreatePositionTemplateRequest, CreateStaffRequest, DelegationListItem,
+    AuditEventListQuery, AuditEventStatistics, AuditExportDownload, AuditExportReceipt,
+    AuthorityAppointmentListItem, AuthorityAppointmentStaff, AuthorityAppointmentStaffQuery,
+    CommitteeListItem, CreateAuthorityAppointmentRequest, CreateCommitteeRequest,
+    CreateDelegationRequest, CreateOrganizationUnitRequest, CreatePermissionAssignmentRequest,
+    CreatePositionRequest, CreatePositionTemplateRequest, CreateStaffRequest, DelegationListItem,
     FeatureEntitlementListItem, OrganizationUnitListItem, OrganizationUnitListQuery,
     PermissionAssignmentListItem, PositionListItem, PositionTemplateListItem, PractitionerListItem,
-    PractitionerListQuery, StaffDirectoryItem, StaffFilterFacetQuery, StaffFilterFacets,
-    StaffListItem, StaffListQuery, UpdateFeatureEntitlementRequest, UpdateStaffRequest,
-    UpsertPractitionerProfileRequest,
+    PractitionerListQuery, PrepareAuditExport, StaffDirectoryItem, StaffFilterFacetQuery,
+    StaffFilterFacets, StaffListItem, StaffListQuery, UpdateFeatureEntitlementRequest,
+    UpdateStaffRequest, UpsertPractitionerProfileRequest,
 };
 use hms_domain::deployment::FeatureKey;
 use uuid::Uuid;
@@ -186,6 +188,35 @@ pub async fn list_authority_appointments(
             .admin_service()
             .list_authority_appointments(&user, query)
             .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/admin/authority-appointments/eligible-staff", operation_id = "getAdminAuthorityAppointmentStaff", tag = "admin", security(("bearerAuth" = [])), params(AuthorityAppointmentStaffQuery), responses((status = 200, body = ListResponse<AuthorityAppointmentStaff>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+pub async fn list_authority_appointment_staff(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    query: Result<Query<AuthorityAppointmentStaffQuery>, QueryRejection>,
+) -> Result<
+    (
+        [(HeaderName, &'static str); 1],
+        Json<ListResponse<AuthorityAppointmentStaff>>,
+    ),
+    ApiError,
+> {
+    let Query(query) = query.map_err(|_| {
+        ApiError::bad_request(
+            "invalid_authority_appointment_staff_query",
+            "Review the staff search or reference.",
+        )
+    })?;
+    Ok((
+        [(CACHE_CONTROL, "no-store")],
+        Json(
+            state
+                .admin_service()
+                .list_authority_appointment_staff(&user, query)
+                .await?,
+        ),
     ))
 }
 
@@ -471,7 +502,7 @@ pub async fn create_delegation(
     ))
 }
 
-#[utoipa::path(get, path = "/api/v2/admin/audit-events", operation_id = "getAdminAuditEvents", tag = "admin", security(("bearerAuth" = [])), params(AuditEventListGetQuery), responses((status = 200, body = ListResponse<AuditEventListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/admin/audit-events", operation_id = "getAdminAuditEvents", tag = "admin", security(("bearerAuth" = [])), params(AuditEventListGetQuery), responses((status = 200, body = ListResponse<AuditEventListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
 pub async fn list_audit_events(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -485,7 +516,17 @@ pub async fn list_audit_events(
     ))
 }
 
-#[utoipa::path(post, path = "/api/v2/admin/audit-events/search", operation_id = "postAdminAuditEventsSearch", tag = "admin", security(("bearerAuth" = [])), request_body = AuditEventListQuery, responses((status = 200, body = ListResponse<AuditEventListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/admin/audit-events/stats", operation_id = "getAdminAuditEventStatistics", tag = "admin", security(("bearerAuth" = [])), responses((status = 200, body = ObjectResponse<AuditEventStatistics>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 503, body = ApiErrorResponse)))]
+pub async fn audit_event_statistics(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+) -> Result<Json<ObjectResponse<AuditEventStatistics>>, ApiError> {
+    Ok(Json(
+        state.admin_service().audit_event_statistics(&user).await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/admin/audit-events/search", operation_id = "postAdminAuditEventsSearch", tag = "admin", security(("bearerAuth" = [])), request_body = AuditEventListQuery, responses((status = 200, body = ListResponse<AuditEventListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
 pub async fn search_audit_events(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -497,4 +538,45 @@ pub async fn search_audit_events(
             .list_audit_events(&user, query)
             .await?,
     ))
+}
+
+type AuditExportResponse<T> = ([(HeaderName, &'static str); 1], Json<ObjectResponse<T>>);
+
+#[utoipa::path(post, path = "/api/v2/admin/audit-exports", operation_id = "postAdminAuditExport", tag = "admin", security(("bearerAuth" = [])), request_body = PrepareAuditExport, responses((status = 200, body = ObjectResponse<AuditExportReceipt>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse), (status = 429, body = ApiErrorResponse)))]
+pub async fn prepare_audit_export(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Json(input): Json<PrepareAuditExport>,
+) -> Result<AuditExportResponse<AuditExportReceipt>, ApiError> {
+    let receipt = state
+        .admin_service()
+        .prepare_audit_export(&user, input)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(receipt)))
+}
+
+#[utoipa::path(get, path = "/api/v2/admin/audit-exports/{request_id}", operation_id = "getAdminAuditExportReceipt", tag = "admin", security(("bearerAuth" = [])), params(("request_id" = Uuid, Path, description = "Original request UUID")), responses((status = 200, body = ObjectResponse<AuditExportReceipt>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn get_audit_export_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(request_id): Path<Uuid>,
+) -> Result<AuditExportResponse<AuditExportReceipt>, ApiError> {
+    let receipt = state
+        .admin_service()
+        .audit_export_receipt(&user, request_id)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(receipt)))
+}
+
+#[utoipa::path(post, path = "/api/v2/admin/audit-exports/{request_id}/download", operation_id = "postAdminAuditExportDownload", tag = "admin", security(("bearerAuth" = [])), params(("request_id" = Uuid, Path, description = "Original request UUID")), responses((status = 200, body = ObjectResponse<AuditExportDownload>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn download_audit_export(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(request_id): Path<Uuid>,
+) -> Result<AuditExportResponse<AuditExportDownload>, ApiError> {
+    let download = state
+        .admin_service()
+        .download_audit_export(&user, request_id)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(download)))
 }

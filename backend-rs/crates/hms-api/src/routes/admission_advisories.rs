@@ -5,6 +5,7 @@ use axum::{
 };
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v2/admissions/advisory-inbox", get(h::inbox))
         .route("/api/v2/patients/:patient_id/chronicle/admission-advisory-cases",get(h::cases))
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:case_id/advisories",get(h::context).post(h::create))
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:case_id/advisories/requests/:request_id",get(h::receipt))

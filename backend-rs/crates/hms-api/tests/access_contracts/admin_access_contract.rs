@@ -72,6 +72,115 @@ async fn grant(app: &TestApp, code: PermissionCode, end: Option<chrono::DateTime
 }
 
 #[tokio::test]
+async fn authority_only_actor_can_pick_minimal_local_staff_and_create_with_current_proof() {
+    let app = app().await;
+    let facility = app.state().facility_id();
+    let pool = app.db_pool().await;
+    let actor = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    let (denied, _, _) = login(app.clone(), "limited@hms.local").await;
+    let path = "/api/v2/admin/authority-appointments/eligible-staff";
+    assert_eq!(
+        get(&app, &denied, path).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    grant(&app, PermissionCode::AdminAuthorityManage, None).await;
+    enroll_test_passkey(&app, actor).await;
+    let (token, _, _) = login(app.clone(), "limited@hms.local").await;
+    assert_eq!(
+        get(&app, &token, "/api/v2/admin/staff").await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get(&app, &token_with_stale_reauth(&token), path)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN,
+    );
+
+    let foreign = Uuid::new_v4();
+    sqlx::query("INSERT INTO facilities(id,code,name,deployment_profile) VALUES($1,'AUTH-STAFF-FOREIGN','Synthetic foreign facility','hospital')")
+        .bind(foreign).execute(&pool).await.unwrap();
+    let [first, second, inactive, other_facility, non_staff] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    for (id, target_facility, active, profile, label) in [
+        (first, facility, true, true, "Authority Target One"),
+        (second, facility, true, true, "Authority Target Two"),
+        (inactive, facility, false, true, "Authority Target Inactive"),
+        (
+            other_facility,
+            foreign,
+            true,
+            true,
+            "Authority Target Foreign",
+        ),
+        (
+            non_staff,
+            facility,
+            true,
+            false,
+            "Authority Target Nonstaff",
+        ),
+    ] {
+        sqlx::query("INSERT INTO users(id,facility_id,email,display_name,password_hash,is_active) VALUES($1,$2,$3,$4,'unused',$5)")
+            .bind(id).bind(target_facility).bind(format!("{id}@example.invalid")).bind(label).bind(active)
+            .execute(&pool).await.unwrap();
+        if profile {
+            sqlx::query("INSERT INTO staff_profiles(id,facility_id,user_id,employee_id,department,position,hire_date) VALUES(gen_random_uuid(),$1,$2,$3,'Synthetic department','Synthetic position',CURRENT_DATE)")
+                .bind(target_facility).bind(id).bind(id.to_string()).execute(&pool).await.unwrap();
+        }
+    }
+    let query = format!("{path}?search=authority%20target&limit=1");
+    let response = get(&app, &token, &query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    let first_page = json_body(response).await;
+    assert_eq!(first_page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(first_page["page"]["has_next"], true);
+    let cursor = first_page["page"]["next_cursor"].as_str().unwrap();
+    let second_page = json_body(get(&app, &token, &format!("{query}&cursor={cursor}")).await).await;
+    assert_eq!(second_page["page"]["has_next"], false);
+    let mut rows = [
+        first_page["data"][0].clone(),
+        second_page["data"][0].clone(),
+    ];
+    rows.sort_by_key(|row| row["display_name"].as_str().unwrap().to_owned());
+    assert_eq!(
+        rows,
+        [
+            json!({"user_id":first,"display_name":"Authority Target One"}),
+            json!({"user_id":second,"display_name":"Authority Target Two"}),
+        ]
+    );
+    for excluded in [inactive, other_facility, non_staff] {
+        let result =
+            json_body(get(&app, &token, &format!("{path}?user_id={excluded}")).await).await;
+        assert_eq!(result["data"], json!([]));
+    }
+    let exact = json_body(get(&app, &token, &format!("{path}?user_id={first}")).await).await;
+    assert_eq!(
+        exact["data"],
+        json!([{"user_id":first,"display_name":"Authority Target One"}])
+    );
+
+    let unit: Uuid = sqlx::query_scalar(
+        "SELECT id FROM organization_units WHERE facility_id=$1 AND is_active ORDER BY id LIMIT 1",
+    )
+    .bind(facility)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let position: Uuid = sqlx::query_scalar("INSERT INTO positions(id,facility_id,org_unit_id,code,title,status) VALUES(gen_random_uuid(),$1,$2,'AUTH-STAFF-PICK','Synthetic authority position','active') RETURNING id")
+        .bind(facility).bind(unit).fetch_one(&pool).await.unwrap();
+    let response = post(&app, &token, "/api/v2/admin/authority-appointments", json!({
+        "position_id":position,"user_id":first,"appointment_type":"acting","starts_at":null,"ends_at":null
+    })).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json_body(response).await;
+    assert_eq!(saved["data"]["user_id"], json!(first));
+    assert_eq!(saved["data"]["position_id"], json!(position));
+}
+
+#[tokio::test]
 async fn managed_revocation_denies_warm_sessions_across_independent_api_instances() {
     let (a, b) = pair().await;
     enroll_owner_test_passkey(&a).await;

@@ -38,7 +38,7 @@ export function AvailabilityHeader({
                 Block Time
               </Button>
               <Button
-                className="bg-amber-600 hover:bg-amber-700 font-mono text-xs"
+                className="font-medium"
                 onClick={onCreateAvailability}
               >
                 <Plus className="size-3.5 mr-1.5" />

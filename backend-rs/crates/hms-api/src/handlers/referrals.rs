@@ -1,11 +1,12 @@
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use hms_domain::care::CursorListQuery;
 use hms_domain::referrals::{
     AcceptReferralRequest, CancelClinicWaitlistEntryRequest, ClinicWaitlistEntryListItem,
-    CompleteReferralRequest, CreateClinicWaitlistEntryRequest, CreateReferralRequest,
-    DeclineReferralRequest, OfferNextClinicWaitlistEntryRequest, PromoteClinicWaitlistEntryRequest,
-    ReferralListItem, ReferralListQuery, ReferralSlaDashboard, ReferralSlaState,
+    ClinicWaitlistListQuery, CompleteReferralRequest, CreateClinicWaitlistEntryRequest,
+    CreateReferralRequest, DeclineReferralRequest, OfferNextClinicWaitlistEntryRequest,
+    PromoteClinicWaitlistEntryRequest, ReferralDestinationOption, ReferralDestinationsQuery,
+    ReferralDetailQuery, ReferralListItem, ReferralListQuery, ReferralScheduleCommandRequest,
+    ReferralScheduleReceipt, ReferralSlaDashboard, ReferralSlaState,
     ScheduleReferralAppointmentRequest,
 };
 use uuid::Uuid;
@@ -14,6 +15,22 @@ use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::RequestContext;
 use crate::response::{ListResponse, ObjectResponse};
 use crate::state::AppState;
+
+#[utoipa::path(get, path = "/api/v2/referrals/destinations", operation_id = "getReferralDestinations", tag = "referrals", security(("bearerAuth" = [])), params(ReferralDestinationsQuery), responses((status = 200, body = ObjectResponse<Vec<ReferralDestinationOption>>), (status = 400, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+pub async fn list_destinations(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Query(query): Query<ReferralDestinationsQuery>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    let result = state
+        .referrals_service()
+        .destination_options(&user, query)
+        .await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(result),
+    ))
+}
 
 #[utoipa::path(
     get,
@@ -75,7 +92,7 @@ pub async fn create_referral(
     operation_id = "getReferralById",
     tag = "referrals",
     security(("bearerAuth" = [])),
-    params(("id" = Uuid, Path, description = "Referral id")),
+    params(("id" = Uuid, Path, description = "Referral id"), ReferralDetailQuery),
     responses(
         (status = 200, description = "Referral detail", body = ObjectResponse<ReferralListItem>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
@@ -87,9 +104,13 @@ pub async fn get_referral(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Path(id): Path<Uuid>,
+    Query(query): Query<ReferralDetailQuery>,
 ) -> Result<Json<ObjectResponse<ReferralListItem>>, ApiError> {
     Ok(Json(
-        state.referrals_service().get_referral(&user, id).await?,
+        state
+            .referrals_service()
+            .get_referral(&user, id, query.mailbox)
+            .await?,
     ))
 }
 
@@ -212,6 +233,53 @@ pub async fn schedule_referral_appointment(
     ))
 }
 
+#[utoipa::path(post,path="/api/v2/patients/{patient_id}/referrals/{referral_id}/scheduling/commands",operation_id="postReferralScheduleCommand",tag="referrals",security(("bearerAuth"=[])),params(("patient_id"=Uuid,Path),("referral_id"=Uuid,Path)),request_body=ReferralScheduleCommandRequest,responses((status=200,body=ObjectResponse<ReferralScheduleReceipt>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn schedule_command(
+    State(state): State<AppState>,
+    network: crate::extractors::NetworkContext,
+    Path((patient, id)): Path<(Uuid, Uuid)>,
+    input: Result<Json<ReferralScheduleCommandRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ObjectResponse<ReferralScheduleReceipt>>, ApiError> {
+    let Json(input) = input.map_err(|_| {
+        ApiError::bad_request(
+            "invalid_referral_schedule_command",
+            "Provide the reviewed booking fields in the required format.",
+        )
+    })?;
+    Ok(Json(
+        state
+            .referrals_service()
+            .schedule_command(
+                &network.context,
+                network.authorization_deadline,
+                patient,
+                id,
+                input,
+            )
+            .await?,
+    ))
+}
+
+#[utoipa::path(get,path="/api/v2/patients/{patient_id}/referrals/{referral_id}/scheduling/requests/{request_id}",operation_id="getReferralScheduleRequestReceipt",tag="referrals",security(("bearerAuth"=[])),params(("patient_id"=Uuid,Path),("referral_id"=Uuid,Path),("request_id"=Uuid,Path)),responses((status=200,body=ObjectResponse<ReferralScheduleReceipt>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn schedule_receipt(
+    State(state): State<AppState>,
+    network: crate::extractors::NetworkContext,
+    Path((patient, id, key)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<ObjectResponse<ReferralScheduleReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .referrals_service()
+            .schedule_receipt(
+                &network.context,
+                network.authorization_deadline,
+                patient,
+                id,
+                key,
+            )
+            .await?,
+    ))
+}
+
 #[utoipa::path(
     get,
     path = "/api/v2/referrals/{id}/sla-state",
@@ -269,7 +337,7 @@ pub async fn get_referral_sla_dashboard(
     operation_id = "getClinicWaitlist",
     tag = "referrals",
     security(("bearerAuth" = [])),
-    params(CursorListQuery),
+    params(ClinicWaitlistListQuery),
     responses(
         (status = 200, description = "Clinic waitlist entries", body = ListResponse<ClinicWaitlistEntryListItem>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
@@ -279,12 +347,39 @@ pub async fn get_referral_sla_dashboard(
 pub async fn list_clinic_waitlist_entries(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Query(query): Query<CursorListQuery>,
+    Query(query): Query<ClinicWaitlistListQuery>,
 ) -> Result<Json<ListResponse<ClinicWaitlistEntryListItem>>, ApiError> {
     Ok(Json(
         state
             .referrals_service()
             .list_clinic_waitlist_entries(&user, query)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/referrals/clinic-waitlist/{id}",
+    operation_id = "getClinicWaitlistEntry",
+    tag = "referrals",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Clinic waitlist entry id")),
+    responses(
+        (status = 200, description = "Active clinic waitlist entry", body = ObjectResponse<ClinicWaitlistEntryListItem>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Access denied", body = ApiErrorResponse),
+        (status = 404, description = "Clinic waitlist entry not found", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_clinic_waitlist_entry(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<ClinicWaitlistEntryListItem>>, ApiError> {
+    Ok(Json(
+        state
+            .referrals_service()
+            .get_clinic_waitlist_entry(&user, id)
             .await?,
     ))
 }

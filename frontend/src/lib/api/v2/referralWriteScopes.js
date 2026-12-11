@@ -93,6 +93,7 @@ export async function referralManualProtocol(action, input, store, protocol = 'r
 export async function classifyReferralWriteScope(path) {
   const parts = String(path).split('?')[0].split('/').filter(Boolean);
   if (parts[6] === 'consultation') return (await import('./consultationWriteScopes')).classifyConsultationWriteScope(path);
+  if (parts[6] === 'scheduling') return (await import('./referralScheduleWriteScopes')).classifyReferralScheduleWriteScope(path);
   return classifyReferralResponseWriteScope(path);
 }
 export async function consultationManualProtocol(...args) {

@@ -9,7 +9,7 @@ async fn publish_reference(app: &TestApp, id: Uuid, edge: usize) -> (Uuid, &'sta
     let (table,sql)=match edge{
       0=>("stock_batches","INSERT INTO stock_batches(id,facility_id,item_id,location_id,batch_number,quantity_on_hand)SELECT gen_random_uuid(),facility,item,location,'SYNTHETIC-HISTORY',0 FROM f RETURNING id"),
       1=>("stock_movements","INSERT INTO stock_movements(id,facility_id,item_id,location_id,movement_type,quantity,balance_after,reason)SELECT gen_random_uuid(),facility,item,location,'adjustment',0,0,'Synthetic history' FROM f RETURNING id"),
-      2=>("stock_transfers","INSERT INTO stock_transfers(id,facility_id,item_id,from_location_id,to_location_id,quantity,status,requested_unit)SELECT gen_random_uuid(),facility,item,location,other,1,'completed','tablet' FROM f RETURNING id"),
+      2=>("stock_transfers","INSERT INTO stock_transfers(id,facility_id,item_id,from_location_id,to_location_id,quantity,status,requested_unit)SELECT gen_random_uuid(),facility,item,location,other,1,'requested','tablet' FROM f RETURNING id"),
       3=>("controlled_substance_register","INSERT INTO controlled_substance_register(id,facility_id,item_id,location_id,movement_type,quantity_delta,balance_after)SELECT gen_random_uuid(),facility,item,location,'count',0,0 FROM f RETURNING id"),
       4=>("pharmacy_dispenses","INSERT INTO pharmacy_dispenses(id,facility_id,patient_id,item_id,location_id,quantity,status)SELECT gen_random_uuid(),facility,patient,item,location,1,'dispensed' FROM f RETURNING id"),
       5=>("prescriptions","INSERT INTO prescriptions(id,facility_id,patient_id,medication_name,dose,frequency,status,inventory_item_id)SELECT gen_random_uuid(),facility,patient,'Synthetic history','historical','daily','stopped',item FROM f RETURNING id"),

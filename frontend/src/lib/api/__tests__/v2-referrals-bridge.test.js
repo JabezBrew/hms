@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { apiClient } from '@/lib/api-client';
 import { referralsApi } from '../referrals';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '../v2/client';
 
@@ -74,7 +75,7 @@ describe('Rust V2 referrals bridge', () => {
 
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       1,
-      'http://localhost:8080/api/v2/referrals?limit=50',
+      'http://localhost:8080/api/v2/referrals?limit=50&mailbox=inbox',
       expect.objectContaining({
         method: 'GET',
         credentials: 'include',
@@ -86,7 +87,7 @@ describe('Rust V2 referrals bridge', () => {
     );
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       2,
-      'http://localhost:8080/api/v2/referrals?limit=50',
+      'http://localhost:8080/api/v2/referrals?limit=50&mailbox=sent',
       expect.objectContaining({ method: 'GET' }),
     );
     expect(inbox).toEqual({
@@ -149,6 +150,54 @@ describe('Rust V2 referrals bridge', () => {
         v2_status: 'sent',
       }),
     ]);
+  });
+
+  it('carries the active waitlist cursor and cancellation through the generated transport', async () => {
+    const page = { limit: 50, has_next: true, next_cursor: 'opaque-next' };
+    globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: [{ id: 'wait-next', patient_display_name: 'Synthetic Patient', status: 'offered' }],
+      page,
+      meta: {},
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const signal = new AbortController().signal;
+
+    const result = await referralsApi.getClinicWaitlistPage({
+      cursor: 'opaque-current', page_size: 50, active_only: true,
+    }, { signal });
+
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'http://localhost:8080/api/v2/referrals/clinic-waitlist?cursor=opaque-current&limit=50&active_only=true',
+      expect.objectContaining({ method: 'GET', signal }),
+    );
+    expect(result).toEqual({
+      data: [expect.objectContaining({ id: 'wait-next', patient_name: 'Synthetic Patient', status: 'offered' })],
+      page,
+    });
+  });
+
+  it('reads a single legacy waitlist page and preserves the older adapter response', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
+    const legacyPage = {
+      results: [{ id: 'wait-legacy', status: 'waiting' }],
+      next: 'https://example.invalid/api/referrals/clinic-waitlist/?page=3',
+    };
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue(legacyPage);
+    const signal = new AbortController().signal;
+    try {
+      const filters = { cursor: '2', page_size: 50, active_only: true };
+      await expect(referralsApi.getClinicWaitlistPage(filters, { signal })).resolves.toEqual({
+        data: legacyPage.results,
+        page: { has_next: true, next_cursor: '3' },
+      });
+      expect(get).toHaveBeenCalledOnce();
+      expect(get).toHaveBeenCalledWith('/referrals/clinic-waitlist/', {
+        signal, params: { page: 2, page_size: 50, active_only: true },
+      });
+      await expect(referralsApi.getClinicWaitlist({ active_only: true })).resolves.toBe(legacyPage);
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it('creates, accepts and declines referrals while retiring the unsafe completion shortcut', async () => {
@@ -433,7 +482,8 @@ describe('Rust V2 referrals bridge', () => {
         ),
       );
 
-    const waitlist = await referralsApi.getClinicWaitlist({ page_size: 50 });
+    const signal = new AbortController().signal;
+    const waitlist = await referralsApi.getClinicWaitlist({ page_size: 50, active_only: true }, { signal });
     await referralsApi.createClinicWaitlistEntry({
       patient: 'patient-2',
       service: 'Medicine',
@@ -464,8 +514,8 @@ describe('Rust V2 referrals bridge', () => {
     ]);
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       1,
-      'http://localhost:8080/api/v2/referrals/clinic-waitlist?limit=50',
-      expect.objectContaining({ method: 'GET' }),
+      'http://localhost:8080/api/v2/referrals/clinic-waitlist?limit=50&active_only=true',
+      expect.objectContaining({ method: 'GET', signal }),
     );
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       2,

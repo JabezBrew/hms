@@ -13,18 +13,15 @@ function MetricTile({ icon: Icon, label, value }) {
 }
 
 export function AppointmentMetrics({
-  activeWaitlistCount,
   remainingCapacity,
   sessionCount,
   sessionsIcon,
   capacityIcon,
-  waitlistIcon,
 }) {
   return (
-    <section className="grid gap-3 md:grid-cols-3">
+    <section className="grid gap-3 md:grid-cols-2">
       <MetricTile icon={sessionsIcon} label="Today's sessions" value={sessionCount} />
       <MetricTile icon={capacityIcon} label="Open capacity" value={remainingCapacity} />
-      <MetricTile icon={waitlistIcon} label="Active waitlist" value={activeWaitlistCount} />
     </section>
   );
 }

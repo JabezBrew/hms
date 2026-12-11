@@ -359,6 +359,11 @@ async fn clinic_session_overbooking_blocked_time_types_and_series_are_policy_bou
         .registered_patient()
         .await
         .expect("patient exists");
+    let second_patient = db
+        .scenario("session-policy-overbook")
+        .registered_patient()
+        .await
+        .expect("second patient exists");
     let clinic = hms_db::care::create_clinic(
         db.pool(),
         NewClinic {
@@ -459,7 +464,7 @@ async fn clinic_session_overbooking_blocked_time_types_and_series_are_policy_bou
         NewBookedAppointment {
             id: uuid::Uuid::new_v4(),
             facility_id: db.facility_id(),
-            patient_id: patient.id,
+            patient_id: second_patient.id,
             clinic_id: Some(clinic.id),
             clinic_session_id: Some(session.id),
             appointment_type_id: Some(appointment_type.id),
@@ -479,7 +484,7 @@ async fn clinic_session_overbooking_blocked_time_types_and_series_are_policy_bou
         NewBookedAppointment {
             id: uuid::Uuid::new_v4(),
             facility_id: db.facility_id(),
-            patient_id: patient.id,
+            patient_id: second_patient.id,
             clinic_id: Some(clinic.id),
             clinic_session_id: Some(session.id),
             appointment_type_id: Some(appointment_type.id),
@@ -551,6 +556,145 @@ async fn clinic_session_overbooking_blocked_time_types_and_series_are_policy_bou
         .appointments
         .iter()
         .all(|appointment| appointment.series_id == Some(series.series_id)));
+}
+
+#[tokio::test]
+async fn booking_conflicts_span_distinct_sessions_and_reschedules() {
+    use hms_db::care::BookingRejection;
+    use uuid::Uuid;
+
+    let db = hms_db::test_support::TestDb::hospital().await.unwrap();
+    let first_patient = db
+        .scenario("booking-conflict-first")
+        .registered_patient()
+        .await
+        .unwrap();
+    let second_patient = db
+        .scenario("booking-conflict-second")
+        .registered_patient()
+        .await
+        .unwrap();
+    let clinic = hms_db::care::create_clinic(
+        db.pool(),
+        NewClinic {
+            id: Uuid::new_v4(),
+            facility_id: db.facility_id(),
+            code: "BOOKING-CONFLICT".to_owned(),
+            name: "Synthetic Booking Conflicts".to_owned(),
+            actor_user_id: db.owner_user_id(),
+        },
+    )
+    .await
+    .unwrap();
+    let base = Utc.with_ymd_and_hms(2050, 6, 3, 8, 0, 0).unwrap();
+    let at = |minutes| base + chrono::Duration::minutes(minutes);
+    let mut sessions = Vec::new();
+    for label in ["First session", "Second session"] {
+        let session = hms_db::care::create_clinic_session(
+            db.pool(),
+            NewClinicSession {
+                id: Uuid::new_v4(),
+                facility_id: db.facility_id(),
+                clinic_id: Some(clinic.id),
+                service_code: None,
+                practitioner_user_id: None,
+                owner_type: ClinicSessionOwnerType::Clinic,
+                owner_id: Some(clinic.id),
+                name: label.to_owned(),
+                mode: ClinicSessionMode::CapacityBlock,
+                starts_at: base,
+                ends_at: at(240),
+                slot_minutes: None,
+                capacity: 5,
+                allow_overbooking: false,
+                overbook_limit: 0,
+                created_by_user_id: db.owner_user_id(),
+            },
+        )
+        .await
+        .unwrap();
+        sessions.push(session.id);
+    }
+
+    let candidate = |patient_id, session, practitioner_user_id, minute| NewBookedAppointment {
+        id: Uuid::new_v4(),
+        facility_id: db.facility_id(),
+        patient_id,
+        clinic_id: Some(clinic.id),
+        clinic_session_id: Some(sessions[session]),
+        appointment_type_id: None,
+        practitioner_user_id,
+        starts_at: at(minute),
+        ends_at: at(minute + 30),
+        overbook_reason: None,
+        series_id: None,
+        created_by_user_id: db.owner_user_id(),
+    };
+    let (left, right) = tokio::join!(
+        hms_db::care::create_booked_appointment(db.pool(), candidate(first_patient.id, 0, None, 0),),
+        hms_db::care::create_booked_appointment(db.pool(), candidate(first_patient.id, 1, None, 0),),
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    let refusal = left.err().or_else(|| right.err()).unwrap();
+    assert!(matches!(
+        refusal.downcast_ref::<BookingRejection>(),
+        Some(BookingRejection::PatientOverlap | BookingRejection::BookingBusy)
+    ));
+
+    let practitioner = Some(db.owner_user_id());
+    let booked = hms_db::care::create_booked_appointment(
+        db.pool(),
+        candidate(first_patient.id, 0, practitioner, 60),
+    )
+    .await
+    .unwrap();
+    let conflict = hms_db::care::create_booked_appointment(
+        db.pool(),
+        candidate(second_patient.id, 1, practitioner, 60),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        conflict.downcast_ref::<BookingRejection>(),
+        Some(&BookingRejection::PractitionerOverlap),
+    );
+    let adjacent = hms_db::care::create_booked_appointment(
+        db.pool(),
+        candidate(second_patient.id, 1, practitioner, 90),
+    )
+    .await
+    .expect("half-open adjacent slots are allowed");
+
+    let move_to_overlap = AppointmentUpdate {
+        id: adjacent.id,
+        facility_id: db.facility_id(),
+        starts_at: Some(booked.starts_at),
+        ends_at: Some(booked.ends_at),
+        actor_user_id: db.owner_user_id(),
+    };
+    let conflict = hms_db::care::update_appointment(db.pool(), move_to_overlap.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        conflict.downcast_ref::<BookingRejection>(),
+        Some(&BookingRejection::PractitionerOverlap),
+    );
+
+    // Model a conflict that already existed before the invariant. Supplying
+    // the same range again does not rewrite or refuse the retained booking.
+    sqlx::query("UPDATE appointments SET starts_at=$1, ends_at=$2 WHERE id=$3")
+        .bind(booked.starts_at)
+        .bind(booked.ends_at)
+        .bind(adjacent.id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let retained = hms_db::care::update_appointment(db.pool(), move_to_overlap)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.id, adjacent.id);
+    assert_eq!(retained.starts_at, booked.starts_at);
 }
 
 #[tokio::test]
@@ -1042,7 +1186,7 @@ async fn visit_repository_filters_waiting_room_by_clinic() {
     let urgent_completed_triage = hms_db::care::list_triage(
         &pool,
         facility_id,
-        None,
+        hms_db::care::TriageQueuePage::Arrival(None),
         10,
         TriageFilters {
             acuity: Some(TriageAcuity::Emergency),
@@ -1060,7 +1204,7 @@ async fn visit_repository_filters_waiting_room_by_clinic() {
     let cross_facility_filtered_triage = hms_db::care::list_triage(
         &pool,
         uuid::Uuid::new_v4(),
-        None,
+        hms_db::care::TriageQueuePage::Arrival(None),
         10,
         TriageFilters {
             acuity: Some(TriageAcuity::Emergency),

@@ -1,4 +1,8 @@
+use hms_db::billing::insurance_admin::{self, InsuranceChangeError};
 use hms_db::billing::{InsurancePlanFilters, InsuranceProviderFilters, PatientInsuranceFilters};
+use hms_domain::billing::insurance_admin::{
+    InsuranceChangeReceipt, InsuranceRecord, InsuranceRecordKind, RecordInsuranceChangeRequest,
+};
 use hms_domain::billing::{
     BillingListQuery, InsurancePlanListItem, InsurancePlanListQuery, InsuranceProviderListItem,
     InsuranceProviderListQuery, PatientInsuranceListItem, PatientInsuranceListQuery,
@@ -8,13 +12,17 @@ use uuid::Uuid;
 
 use super::common;
 use crate::error::ApiError;
-use crate::response::ListResponse;
+use crate::response::{object, ListResponse, ObjectResponse};
+use crate::services::auth_factor;
 use crate::state::AppState;
 
 fn mask_sensitive_identifier(value: &str) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return String::new();
+    }
+    if trimmed.chars().take(5).count() <= 4 {
+        return "redacted".to_owned();
     }
     let suffix = trimmed
         .chars()
@@ -158,5 +166,120 @@ impl InsuranceService {
         Ok(common::page_response(rows, page_size, |item| {
             common::encode_cursor(item.created_at, item.id)
         }))
+    }
+
+    pub async fn record_detail(
+        &self,
+        ctx: &hms_access::RequestContext,
+        kind: InsuranceRecordKind,
+        id: Uuid,
+    ) -> Result<ObjectResponse<InsuranceRecord>, ApiError> {
+        common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingView)?;
+        let detail =
+            insurance_admin::detail(self.pool(), auth_factor::privileged_actor(ctx)?, kind, id)
+                .await
+                .map_err(|error| change_error(error, false))?;
+        self.check_policy_patient(ctx, detail.fields.patient_id())
+            .await?;
+        Ok(object(detail))
+    }
+
+    pub async fn record_change(
+        &self,
+        ctx: &hms_access::RequestContext,
+        request: RecordInsuranceChangeRequest,
+    ) -> Result<ObjectResponse<InsuranceChangeReceipt>, ApiError> {
+        common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingManage)?;
+        hms_access::require_offsite_write_allowed(ctx)?;
+        self.check_policy_patient(ctx, request.fields.patient_id())
+            .await?;
+        let mut actor = auth_factor::privileged_actor(ctx)?;
+        if ctx.offsite == hms_access::OffsiteState::OffsiteFreshReauth {
+            actor.identity.valid_until = actor.identity.valid_until.min(ctx.reauth.required_after);
+        }
+        let receipt = insurance_admin::record_change(self.pool(), actor, request)
+            .await
+            .map_err(|error| change_error(error, true))?;
+        Ok(object(receipt))
+    }
+
+    pub async fn own_change_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<ObjectResponse<InsuranceChangeReceipt>, ApiError> {
+        common::require_billing_access(ctx, self.facility_id(), PermissionCode::BillingManage)?;
+        let receipt =
+            insurance_admin::own_receipt(self.pool(), auth_factor::privileged_actor(ctx)?, id)
+                .await
+                .map_err(|error| change_error(error, false))?;
+        self.check_policy_patient(ctx, receipt.result.fields.patient_id())
+            .await?;
+        Ok(object(receipt))
+    }
+
+    async fn check_policy_patient(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Option<Uuid>,
+    ) -> Result<(), ApiError> {
+        if let Some(id) = id {
+            common::load_patient_for_access(&self.state, ctx, id).await?;
+        }
+        Ok(())
+    }
+}
+
+fn change_error(error: anyhow::Error, write: bool) -> ApiError {
+    use InsuranceChangeError::*;
+    match error.downcast_ref::<InsuranceChangeError>() {
+        Some(NotFound) => ApiError::not_found(
+            "insurance_record_not_found",
+            "The insurance record was not found.",
+        ),
+        Some(InvalidInput) => ApiError::bad_request(
+            "insurance_change_invalid",
+            "Review the insurance record fields.",
+        ),
+        Some(IdentityChanged) => ApiError::conflict(
+            "insurance_identity_changed",
+            "This record's original identity must remain associated with it.",
+        ),
+        Some(VersionChanged) => ApiError::conflict(
+            "insurance_version_changed",
+            "Reload the insurance record before saving.",
+        ),
+        Some(InactiveParent) => ApiError::conflict(
+            "insurance_inactive_parent",
+            "Choose an active provider and plan.",
+        ),
+        Some(IdentifierInUse) => ApiError::conflict(
+            "insurance_identifier_used",
+            "A record already uses this identifier.",
+        ),
+        Some(RequestConflict) => ApiError::conflict(
+            "insurance_request_conflict",
+            "This request was used for a different change.",
+        ),
+        None if auth_factor::is_authority_error(&error) => auth_factor::error(error),
+        None if write => ApiError::conflict(
+            "insurance_change_unconfirmed",
+            "Check the original insurance change before submitting again.",
+        ),
+        None => ApiError::conflict(
+            "insurance_record_unavailable",
+            "The insurance record could not be loaded.",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mask_sensitive_identifier;
+
+    #[test]
+    fn short_policy_identifiers_never_expose_the_entire_value() {
+        assert_eq!(mask_sensitive_identifier("ABCD"), "redacted");
+        assert_eq!(mask_sensitive_identifier("ABC12"), "redacted-BC12");
     }
 }

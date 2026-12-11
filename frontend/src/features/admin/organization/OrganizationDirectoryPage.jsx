@@ -5,21 +5,16 @@ import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageState } from '@/shared/components/page/PageState';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { organizationApi } from './api';
 import { organizationKeys } from './keys';
-import { UNIT_TYPES, parentLabel } from './model';
 import { useOrganizationAccess } from './useOrganizationAccess';
 import { useOrganizationCommand } from './useOrganizationCommand';
 import { DirectoryFilters, DirectoryPagination } from './components/DirectoryControls';
+import { OrganizationDirectoryTable } from './components/OrganizationDirectoryTable';
 import { OrganizationReloadRecovery } from './components/OrganizationReloadRecovery';
 import { OrganizationChangeDialog } from './components/OrganizationChangeDialog';
-function DirectoryTable({ rows, onSelect, disabled }) {
-  return <div className="overflow-x-auto rounded-xl border bg-card"><Table><TableHeader><TableRow><TableHead>Unit</TableHead><TableHead>Type and parent</TableHead><TableHead>Status</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{rows.map(unit => <TableRow key={unit.id}><TableCell className="max-w-72 whitespace-normal break-words"><p className="font-medium">{unit.name}</p><p className="mt-1 text-xs text-muted-foreground">{unit.code} · Version {unit.version}</p></TableCell><TableCell className="max-w-64 whitespace-normal break-words"><p>{UNIT_TYPES[unit.unit_type]}</p><p className="mt-1 text-xs text-muted-foreground">{parentLabel(unit)}</p></TableCell><TableCell><Badge variant="secondary">{unit.is_active ? 'Active' : 'Inactive'}</Badge></TableCell><TableCell><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onSelect({ action: 'rename', unit })} aria-label={`Rename ${unit.name}`}>Rename</Button><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onSelect({ action: unit.is_active ? 'retire' : 'reactivate', unit })} aria-label={`${unit.is_active ? 'Retire' : 'Reactivate'} ${unit.name}`}>{unit.is_active ? 'Retire' : 'Reactivate'}</Button></div></TableCell></TableRow>)}</TableBody></Table></div>;
-}
 function Unavailable({ onRetry }) { return <PageShell><PageState variant="error" title="Organization administration unavailable" description="Current organization management authority and the Admin feature are required. Protected unit content and local review copies are hidden." action={onRetry} /></PageShell>; }
 function Directory({ access, onDenied }) {
   const client = useQueryClient();
@@ -44,7 +39,7 @@ function Directory({ access, onDenied }) {
       {blocked && !controller.unknown && <Alert><AlertTitle>A previous change needs review</AlertTitle><AlertDescription>Resolve the existing recovery notice before submitting a new organization change. A directory refresh cannot confirm that earlier change.</AlertDescription></Alert>}
       {blocked && !controller.locked && <OrganizationReloadRecovery {...{ access, onDenied }} />}
       {error && <p role="alert">{error}</p>}
-      {query.isLoading ? <PageState variant="loading" title="Loading organization units" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Organization units could not be loaded" description="Cached units are hidden until a current request succeeds." action={() => query.refetch()} fullHeight={false} /> : query.data?.data.length ? <DirectoryTable rows={query.data.data} onSelect={select} disabled={rowDisabled} /> : <PageState variant="empty" title="No units on this page" description="Change the type or status filters to browse other units." fullHeight={false} />}
+      {query.isLoading ? <PageState variant="loading" title="Loading organization units" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Organization units could not be loaded" description="Cached units are hidden until a current request succeeds." action={() => query.refetch()} fullHeight={false} /> : query.data?.data.length ? <OrganizationDirectoryTable rows={query.data.data} onSelect={select} disabled={rowDisabled} /> : <PageState variant="empty" title="No units on this page" description="Change the type or status filters to browse other units." fullHeight={false} />}
       <DirectoryPagination page={paging.page} hasNext={!query.isError && query.data?.page.has_next} busy={query.isFetching || controller.busy} onPrevious={() => setPaging(old => ({ ...old, page: old.page - 1 }))} onNext={next} />
       <aside className="grid gap-2 rounded-xl border bg-muted/20 p-4"><h2 className="font-medium">Staffing and service setup</h2><p className="text-sm text-muted-foreground">Staff membership, leadership assignments, cross-unit coverage and department–clinic service links are not available in this directory. Creating or reactivating a unit does not assign or restore those relationships.</p></aside>
     </div>

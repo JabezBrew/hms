@@ -8,7 +8,7 @@ const FAMILY_ALIASES = { 'nursing/prn-dose-requests': 'nursing/medication-admini
 let store; let fault = false; let currentScope = null; let currentContext = null; let activation = 0; let serial = Promise.resolve();
 const active = new Map(); const subscribers = new Set();
 let snapshot = { entries: [], unavailable: false };
-const readDispatch = new WeakMap(), readReviews = new WeakMap(), readResponses = new WeakMap(); let readOrder = 0; let lastReadDenial = 0;
+const readDispatch = new WeakMap(), readReviews = new WeakMap(), readResponses = new WeakMap(), exactReadResponses = new WeakMap(); let readOrder = 0; let lastReadDenial = 0;
 const error = (code = 'write_review_required', message = 'A previous change needs review before a new change can be submitted. Open and refresh the affected workflow, review its saved records, then acknowledge the recovery notice.') => apiErrorFromEnvelope(409, { error: { code, message } });
 function publish() { snapshot = { entries: (store?.entries || []).filter((entry) => entry.scope === currentScope && (!active.has(entry.id) || entry.state === 'uncertain' || active.get(entry.id).some((handle) => handle.authority !== currentContext?.authority || handle.transport !== currentContext?.transport))).map(({ id, operation, created_at, reviewed_at }) => ({ id, operation, created_at, reviewed: Boolean(reviewed_at) })), unavailable: fault }; subscribers.forEach((notify) => notify()); }
 export const subscribeWriteUncertainty = (notify) => { subscribers.add(notify); return () => subscribers.delete(notify); };
@@ -27,7 +27,7 @@ function load() {
       if (raw.length > MAX_BYTES) throw error();
       const candidate = JSON.parse(raw);
       if (candidate?.version !== 1 || !UUID.test(candidate.salt) || !Array.isArray(candidate.entries) || candidate.entries.length > MAX_ENTRIES
-        || candidate.entries.some((entry) => !UUID.test(entry.id) || !UUID.test(entry.uncertainty_id) || !HEX.test(entry.scope) || !HEX.test(entry.fingerprint) || !HEX.test(entry.family) || !(entry.primary_reference == null || HEX.test(entry.primary_reference)) || !Array.isArray(entry.references) || entry.references.length > 100 || entry.references.some((hash) => !HEX.test(hash)) || !/^(POST|PUT|PATCH|DELETE) \/api\/v2\/(admin|auth|billing|clinical|encounters|inventory|laboratory|nhis|nursing|patients|pharmacy|scheduling|visits|wards|appointments|workflow)\/:workflow$/.test(entry.operation) || !['pending', 'uncertain'].includes(entry.state) || !Number.isFinite(entry.created_at) || !Number.isFinite(entry.uncertain_at) || !(entry.uuid === null || UUID.test(entry.uuid)) || !(entry.reviewed_at === null || Number.isFinite(entry.reviewed_at)))) throw error();
+        || candidate.entries.some((entry) => !UUID.test(entry.id) || !UUID.test(entry.uncertainty_id) || !HEX.test(entry.scope) || !HEX.test(entry.fingerprint) || (entry.receipt_fingerprint != null && !HEX.test(entry.receipt_fingerprint)) || !HEX.test(entry.family) || !(entry.primary_reference == null || HEX.test(entry.primary_reference)) || !Array.isArray(entry.references) || entry.references.length > 100 || entry.references.some((hash) => !HEX.test(hash)) || !/^(POST|PUT|PATCH|DELETE) \/api\/v2\/(admin|auth|billing|clinical|encounters|inventory|laboratory|nhis|nursing|patients|pharmacy|scheduling|visits|wards|appointments|workflow)\/:workflow$/.test(entry.operation) || !['pending', 'uncertain'].includes(entry.state) || !Number.isFinite(entry.created_at) || !Number.isFinite(entry.uncertain_at) || !(entry.uuid === null || UUID.test(entry.uuid)) || !(entry.reviewed_at === null || Number.isFinite(entry.reviewed_at)))) throw error();
       // A response reviewed in an earlier page lifetime is not a fresh review.
       store = { ...candidate, entries: candidate.entries.map((entry) => ({ ...entry, reviewed_at: null })) };
     } else { store = { version: 1, salt: crypto.randomUUID(), entries: [] }; persist(); }
@@ -56,6 +56,7 @@ function primaryReference(request) { for (const key of ['admission_case_id', 'pa
 
 function family(path) { const parts = String(path).split('?')[0].split('/').filter(Boolean); if (parts[0] !== 'api') parts.unshift('api', 'v2'); const alias = FAMILY_ALIASES[parts.slice(2, 4).join('/')]; return alias ? `api/v2/${alias}` : parts.slice(0, 4).map((part) => UUID.test(part) ? part.toLowerCase() : part).join('/'); }
 
+const affectsAttempt = (entry, candidate) => !entry.audit_export_only || entry.family === candidate.family;
 const queue = (work) => { const next = serial.then(work, work); serial = next.catch(() => {}); return next; };
 export async function beginWriteAttempt(request, context) {
   // Only the mounted Rust authority boundary enables this transport layer.
@@ -65,15 +66,17 @@ export async function beginWriteAttempt(request, context) {
     const [admission, replayPolicy] = await Promise.all([admissionScope(request), import('./writeReplayPolicy')]);
     const { route, replayable, input } = replayPolicy.prepareWriteIntent(request, method);
     const primary = admission?.primary || primaryReference(request);
-    const [fingerprint, referenceHashes, familyHash, primaryHash] = await Promise.all([digest(input), references(request.body, request.pathParams, request.query), digest(`family:${admission?.family || family(request.resolvedPath)}`), primary ? digest(`reference:${primary.toLowerCase()}`) : null]);
-    const uuid = replayable && (replayPolicy.supportsCommandReplay(method, route) || admission?.retryTemplate === `${method} ${route}`) && UUID.test(request.body?.client_request_id) ? request.body.client_request_id : null;
-    const unresolved = load().entries.filter((entry) => entry.scope === scope && (entry.state === 'uncertain' || !active.has(entry.id) || active.get(entry.id).some((live) => live.authority !== context.authority || live.transport !== context.transport)));
+    const replayRequestId = admission?.replayRequestId ?? request.body?.client_request_id;
+    const uuid = replayable && (replayPolicy.supportsCommandReplay(method, route) || admission?.retryTemplate === `${method} ${route}`) && UUID.test(replayRequestId ?? '') ? replayRequestId : null;
+    const receiptIntent = uuid ? admission?.intentFingerprint : admission?.unkeyedReviewFingerprint;
+    const [fingerprint, referenceHashes, familyHash, primaryHash, receiptFingerprint] = await Promise.all([digest(input), references(request.body, request.pathParams, request.query), digest(`family:${admission?.family || family(request.resolvedPath)}`), primary ? digest(`reference:${primary.toLowerCase()}`) : null, receiptIntent?.(request, digest) ?? null]);
+    const unresolved = load().entries.filter((entry) => entry.scope === scope && affectsAttempt(entry, { family: familyHash }) && (entry.state === 'uncertain' || !active.has(entry.id) || active.get(entry.id).some((live) => live.authority !== context.authority || live.transport !== context.transport)));
     const exact = unresolved.find((entry) => uuid && entry.uuid === uuid && entry.fingerprint === fingerprint);
     if (unresolved.length && (!exact || unresolved.some((entry) => entry.id !== exact.id))) throw error();
     if (exact && active.has(exact.id)) throw error();
     if (!exact && load().entries.length >= MAX_ENTRIES) throw error('write_review_storage_full');
     const root = String(request.path).split('/').filter(Boolean)[2];
-    const entry = exact || { id: crypto.randomUUID(), uncertainty_id: crypto.randomUUID(), scope, operation: `${method} /api/v2/${ROOTS.has(root) ? root : 'workflow'}/:workflow`, uuid, fingerprint, family: familyHash, primary_reference: primaryHash, references: referenceHashes, created_at: Date.now(), uncertain_at: Date.now(), reviewed_at: null, state: 'pending' };
+    const entry = exact || { id: crypto.randomUUID(), uncertainty_id: crypto.randomUUID(), scope, operation: `${method} /api/v2/${ROOTS.has(root) ? root : 'workflow'}/:workflow`, uuid, fingerprint, ...(receiptFingerprint ? { receipt_fingerprint: receiptFingerprint } : {}), ...(admission?.auditExportOnly ? { audit_export_only: true } : {}), family: familyHash, primary_reference: primaryHash, references: referenceHashes, created_at: Date.now(), uncertain_at: Date.now(), reviewed_at: null, state: 'pending' };
     const handle = { entry: { ...entry }, previous: Boolean(exact), authority: context.authority, transport: context.transport };
     if (!exact) { if (JSON.stringify({ ...store, entries: [...store.entries, entry] }).length > MAX_BYTES) throw error('write_review_storage_full'); store.entries.push(entry); }
     active.set(entry.id, [...(active.get(entry.id) || []), handle]); persist(); return handle;
@@ -81,7 +84,7 @@ export async function beginWriteAttempt(request, context) {
 }
 export function assertWriteAttemptDispatchAllowed(handle) {
   if (!handle) return;
-  if (load().entries.some((entry) => entry.id !== handle.entry.id && entry.scope === handle.entry.scope && (entry.state === 'uncertain' || !active.has(entry.id) || active.get(entry.id).some((live) => live.authority !== handle.authority || live.transport !== handle.transport)))) throw error();
+  if (load().entries.some((entry) => entry.id !== handle.entry.id && entry.scope === handle.entry.scope && affectsAttempt(entry, handle.entry) && (entry.state === 'uncertain' || !active.has(entry.id) || active.get(entry.id).some((live) => live.authority !== handle.authority || live.transport !== handle.transport)))) throw error();
 }
 function finish(handle) { if (!handle) return; const remaining = (active.get(handle.entry.id) || []).filter((item) => item !== handle); if (remaining.length) active.set(handle.entry.id, remaining); else active.delete(handle.entry.id); }
 function remove(handle) { if (!handle) return; load(); store.entries = store.entries.filter((entry) => entry.id !== handle.entry.id || entry.fingerprint !== handle.entry.fingerprint); persist(); }
@@ -114,6 +117,10 @@ export function assertWriteRecoveryReadCurrent(response) {
   load();
   if (!readResponses.get(response)?.()) throw error();
 }
+export function assertExactWriteRecoveryReviewCurrent(response, entryId) {
+  assertWriteRecoveryReadCurrent(response);
+  if (!exactReadResponses.get(response)?.get(entryId)?.()) throw error();
+}
 export function invalidateWriteRecoveryReads() {
   lastReadDenial = ++readOrder;
   // A newer denial invalidates published review as well as pending dispatches.
@@ -140,7 +147,11 @@ export async function recordWriteRecoveryRead(request, response, context) {
     admissionScope, load, scopeFor, digest, references, family, active, persist,
     current: () => ({ scope: currentScope, context: currentContext }),
     readLease: evidence => readDispatch.get(evidence),
-    review: (entry, proof) => readReviews.set(entry, proof),
+    review: (entry, proof) => {
+      readReviews.set(entry, proof);
+      if (!exactReadResponses.has(response)) exactReadResponses.set(response, new Map());
+      exactReadResponses.get(response).set(entry.id, proof);
+    },
   });
 }
 export async function acknowledgeWriteReview(id, principal) {
@@ -152,19 +163,79 @@ function manualStore() {
   return { current: () => ({ scope: currentScope, context: currentContext, activation }), digest, load, queue, active: id => active.has(id),
     remove: (id, uncertaintyId) => { store.entries = load().entries.filter(entry => entry.id !== id || entry.uncertainty_id !== uncertaintyId); persist(); } };
 }
+
+export async function billingCatalogMetadataRecoveryCandidate() {
+  return (await import('./billingCatalogMetadataWriteScope')).findBillingCatalogChangeRecovery(manualStore());
+}
+
+export async function insuranceChangeRecoveryCandidate() {
+  return (await import('./insuranceWriteScope')).insuranceRecoveryCandidate(manualStore());
+}
+export async function servicePriceVersionRecoveryCandidate(serviceId) {
+  return (await import('./priceVersionWriteScope')).findPriceVersionRecovery(manualStore(), serviceId);
+}
+export async function configuredChartPublicationRecoveryCandidate() {
+  const store = manualStore();
+  const origin = store.current();
+  return (await import('./configuredChartPublicationWriteScope')).chartPublicationRecoveryCandidate(store, origin);
+}
+export async function configuredChartCommandRecoveryCandidate(patientId) {
+  const store = manualStore();
+  const origin = store.current();
+  return (await import('./configuredChartCommandWriteScope')).chartCommandRecoveryCandidate(patientId, store, origin);
+}
+export async function cashSessionReviewRecoveryCandidate(sessionId) {
+  return (await import('./cashSessionReviewWriteScope')).cashSessionReviewRecoveryCandidate(manualStore(), sessionId);
+}
+export async function auditExportRecoveryCandidate() {
+  return (await import('./auditExportWriteScope')).auditExportRecoveryCandidate(manualStore());
+}
+export async function cashMovementRecoveryCandidate(sessionId) {
+  return (await import('./cashMovementWriteScope')).cashMovementRecoveryCandidate(manualStore(), sessionId);
+}
+export async function paymentRecordRecoveryCandidate(invoiceId) {
+  const store = manualStore();
+  const origin = store.current();
+  return (await import('./paymentRecordWriteScope')).paymentRecordRecoveryCandidate(store, origin, invoiceId);
+}
 // Deliberately narrow manual recovery; its lazy protocol accepts only actual
 // transport-stamped current referral reads and an explicit separate gesture.
 export async function referralResponseManualReview(action, input, protocol = 'response') {
   return (await import('./referralWriteScopes')).referralManualProtocol(action, input, manualStore(), protocol);
 }
+export async function referralScheduleCommandRecoveryCandidate(target) {
+  const store = manualStore(), origin = store.current();
+  return (await import('./referralScheduleWriteScopes')).referralScheduleRecoveryCandidate(target, store, origin);
+}
+
+export async function consentCommandRecoveryCandidate(patient) {
+  const store = manualStore(); const origin = store.current();
+  return (await import('./patientConsentWriteScope')).patientConsentRecoveryCandidate(patient, store, origin);
+}
+export async function triageHandoffCommandRecoveryCandidate(triageId) {
+  const store = manualStore(), origin = store.current();
+  return (await import('./triageHandoffWriteScope')).triageHandoffRecoveryCandidate(triageId, store, origin);
+}
 export async function admissionMoveManualReview(action, input) {
   return (await import('./moveWriteScopes')).moveManualProtocol(action, input, manualStore());
+}
+export async function wardPrimaryTeamAllocationRecoveryCandidate(wardId) {
+  const store = manualStore(), origin = store.current();
+  return (await import('./wardPrimaryTeamAllocationWriteScope')).findWardPrimaryTeamAllocationRecovery(store, origin, wardId);
 }
 // A reload can locate only a singleton current organization command UUID. The
 // original actor-bound receipt and a separate acknowledgment are still required.
 export async function organizationCommandRecoveryCandidate() {
   const store = manualStore(), origin = store.current();
   return (await import('./writeScopeRouter')).organizationRecoveryCandidate(store, origin);
+}
+export async function rosterCommandRecoveryCandidate(departmentId) {
+  const store = manualStore(), origin = store.current();
+  return (await import('./rosterWriteScopes')).rosterRecoveryCandidate(store, origin, departmentId);
+}
+export async function appointmentScheduleRecoveryCandidate(patientId) {
+  const store = manualStore(), origin = store.current();
+  return (await import('./appointmentScheduleWriteScope')).findScheduleRecovery(store, origin, patientId);
 }
 // The body never survives a reload; only an existing singleton actor UUID can be located.
 export async function storageLocationCommandRecoveryCandidate() {
@@ -191,10 +262,62 @@ export async function inventorySupplierCommandRecoveryCandidate() {
   const store = manualStore(), origin = store.current();
   return (await import('./writeScopeRouter')).inventorySupplierRecoveryCandidate(store, origin);
 }
+export async function stockTransferExceptionCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./writeScopeRouter')).stockTransferExceptionRecoveryCandidate(store, origin);
+}
+export async function stockTransferCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./writeScopeRouter')).stockTransferRecoveryCandidate(store, origin);
+}
+export async function pharmacyIssueCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./pharmacyIssueWriteScopes')).pharmacyIssueRecoveryCandidate(store, origin);
+}
+export async function inventoryProcurementCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./writeScopeRouter')).inventoryProcurementRecoveryCandidate(store, origin);
+}
+export async function controlledStockReconciliationRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./controlledReconciliationWriteScopes')).controlledReconciliationRecoveryCandidate(store, origin);
+}
 export function resetWriteUncertaintyForTests({ preserveStorage = false } = {}) { store = undefined; fault = false; currentScope = null; currentContext = null; activation += 1; active.clear(); serial = Promise.resolve(); if (!preserveStorage) sessionStorage.removeItem(WRITE_UNCERTAINTY_KEY); publish(); }
 
 // Only a singleton existing cross-kind laboratory command UUID is discoverable.
 export async function laboratoryCatalogCommandRecoveryCandidate() {
   const store = manualStore(), origin = store.current();
   return (await import('./writeScopeRouter')).laboratoryCatalogRecoveryCandidate(store, origin);
+}
+
+// Separate definition family; shared global unknown-write barrier is unchanged.
+export async function laboratoryDefinitionCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./writeScopeRouter')).laboratoryDefinitionRecoveryCandidate(store, origin);
+}
+
+export async function laboratoryConfigurationCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./laboratoryConfigurationWriteScope')).laboratoryConfigurationRecoveryCandidate(store, origin);
+}
+
+export async function laboratoryValuesCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./laboratoryCatalogValuesWriteScope')).laboratoryValuesRecoveryCandidate(store, origin);
+}
+
+export async function laboratoryPanelMembershipCommandRecoveryCandidate() {
+  const store = manualStore(), origin = store.current();
+  return (await import('./writeScopeRouter')).laboratoryPanelMembershipRecoveryCandidate(store, origin);
+}
+
+export async function nhisSettlementCommandRecoveryCandidate() {
+  const origin = { scope: currentScope, context: currentContext, activation };
+  const store = { current: () => ({ scope: currentScope, context: currentContext, activation }), load, digest, active: (id) => active.has(id) };
+  return (await import('./writeScopeRouter')).nhisSettlementRecoveryCandidate(store, origin);
+}
+
+export async function takeHomeIssueRecoveryCandidate(discharge) {
+  const store = manualStore(), origin = store.current();
+  return (await import('./dischargeSupplyIssueWriteScope')).dischargeSupplyIssueRecoveryCandidate(store, origin, discharge);
 }

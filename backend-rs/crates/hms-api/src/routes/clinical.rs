@@ -1,7 +1,7 @@
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
 
-use crate::handlers::clinical;
+use crate::handlers::{clinical, configured_charts};
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -98,5 +98,41 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v2/patients/:patient_id/clinical/chart-entries",
             get(clinical::list_chart_entries).post(clinical::create_chart_entry),
+        )
+        .route(
+            "/api/v2/clinical/configured-chart-templates",
+            get(configured_charts::templates),
+        )
+        .route(
+            "/api/v2/clinical/configured-chart-templates/:id",
+            get(configured_charts::template).put(configured_charts::publish),
+        )
+        .route(
+            "/api/v2/clinical/configured-chart-templates/publication-requests/:request_id",
+            get(configured_charts::publication_receipt),
+        )
+        .route(
+            "/api/v2/clinical/configured-chart-templates/:id/versions/:version",
+            get(configured_charts::version),
+        )
+        .route(
+            "/api/v2/patients/:patient_id/clinical/configured-charts",
+            get(configured_charts::assignments).post(configured_charts::assign),
+        )
+        .route(
+            "/api/v2/patients/:patient_id/clinical/configured-charts/command-requests/:kind/:request_id",
+            get(configured_charts::command_receipt),
+        )
+        .route(
+            "/api/v2/patients/:patient_id/clinical/configured-charts/:id",
+            get(configured_charts::assignment).patch(configured_charts::change_assignment),
+        )
+        .route(
+            "/api/v2/patients/:patient_id/clinical/configured-charts/:id/observations",
+            get(configured_charts::observations).post(configured_charts::record_observation),
+        )
+        .route(
+            "/api/v2/patients/:patient_id/clinical/configured-charts/:id/trend",
+            get(configured_charts::trend),
         )
 }

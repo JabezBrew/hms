@@ -281,7 +281,7 @@ function ChartEntryFooter({
             size="sm"
             onClick={onSubmit}
             disabled={isSubmitting || !template}
-            className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+            className="font-medium"
           >
             {isSubmitting ? (
               <>

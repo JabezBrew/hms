@@ -1,9 +1,31 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CategoryCurrent } from '../components/CategoryCurrent';
+import { CategoryDirectoryTable } from '../components/CategoryDirectoryTable';
 import { CategoryHistory } from '../components/CategoryHistory';
-import { category, historyId, parentId, stamp } from './fixtures';
+import { category, historyId, listItem, parent, parentId, stamp } from './fixtures';
 afterEach(cleanup);
+it('keeps category rows in server order and opens exact detail by keyboard', async () => {
+  const child = { ...category, parent_id: parentId };
+  const onView = vi.fn();
+  const user = userEvent.setup();
+  render(<CategoryDirectoryTable rows={[listItem(child), listItem(parent)]} onView={onView} />);
+
+  const grid = within(screen.getByRole('grid', { name: 'Inventory categories' }));
+  expect(grid.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Category', 'Direct parent', 'Status', 'Actions']);
+  const [childHeader, parentHeader] = grid.getAllByRole('rowheader');
+  expect(childHeader).toHaveTextContent(child.name);
+  expect(parentHeader).toHaveTextContent(parent.name);
+  expect(grid.getByText('Recorded direct parent')).toBeInTheDocument();
+  expect(grid.queryByText(parentId)).not.toBeInTheDocument();
+
+  await user.tab();
+  await user.keyboard('{ArrowRight>4}');
+  expect(grid.getByRole('button', { name: `View category details for ${child.name}` })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(onView).toHaveBeenCalledExactlyOnceWith(child.id);
+});
 it('renders exact historical metadata and retained unavailable parent without foreign labels or an actionable manager control for readers', () => {
   const value = { ...category, code: '', name: 'x'.repeat(121), description: '  raw\ntext  ', parent_id: parentId, parent: null };
   render(<CategoryCurrent category={value} eligibility={{ lifecycle_blocked_by: 'item_reference', parent_unavailable: true }} access={{ canManage: false, canWrite: false }} onAction={vi.fn()} />);

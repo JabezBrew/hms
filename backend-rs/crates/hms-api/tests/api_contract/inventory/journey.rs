@@ -1,6 +1,250 @@
 use super::*;
 
 #[tokio::test]
+async fn grn_writes_require_a_same_facility_purchase_order() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let foreign_facility = Uuid::new_v4();
+    let foreign_purchase_order = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO facilities(id, code, name, deployment_profile)
+         VALUES ($1, 'GRN_SCOPE_OTHER', 'Synthetic other facility', 'hospital')",
+    )
+    .bind(foreign_facility)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO purchase_orders(id, facility_id, supplier_name, status)
+         VALUES ($1, $2, 'Synthetic other supplier', 'sent')",
+    )
+    .bind(foreign_purchase_order)
+    .bind(foreign_facility)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let path = "/api/v2/inventory/goods-received-notes";
+    for parent in [Uuid::new_v4(), foreign_purchase_order] {
+        let response = assert_json_status(
+            api_post_json(
+                app.clone(),
+                &owner,
+                path,
+                json!({ "purchase_order_id": parent }),
+            )
+            .await,
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(response["error"]["code"], "grn_create_failed");
+    }
+    let written = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM goods_received_notes WHERE purchase_order_id = $1",
+    )
+    .bind(foreign_purchase_order)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(written, 0);
+
+    for (action, status) in [("inspect", "pending_inspection"), ("accept", "inspecting")] {
+        let imported_note = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO goods_received_notes(id, facility_id, purchase_order_id, status)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(imported_note)
+        .bind(facility_id)
+        .bind(foreign_purchase_order)
+        .bind(status)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let response = assert_json_status(
+            api_post_json(
+                app.clone(),
+                &owner,
+                format!("{path}/{imported_note}/{action}"),
+                json!(null),
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+        assert_eq!(response["error"]["code"], "goods_received_note_not_found");
+        let retained_status = sqlx::query_scalar::<_, String>(
+            "SELECT status FROM goods_received_notes WHERE id = $1",
+        )
+        .bind(imported_note)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(retained_status, status);
+    }
+}
+
+#[tokio::test]
+async fn grn_transitions_reject_wrong_states_and_allow_same_state_replays() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let order = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/inventory/purchase-orders",
+            json!({ "supplier_name": "Synthetic supplier" }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let path = "/api/v2/inventory/goods-received-notes";
+    let note = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            path,
+            json!({ "purchase_order_id": order["data"]["id"] }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let note_id = note["data"]["id"].as_str().unwrap();
+    let detail_path = format!("{path}/{note_id}");
+    for (action, expected_http, expected_status) in [
+        ("accept", StatusCode::CONFLICT, "pending_inspection"),
+        ("inspect", StatusCode::OK, "inspecting"),
+        ("inspect", StatusCode::OK, "inspecting"),
+        ("accept", StatusCode::OK, "accepted"),
+        ("accept", StatusCode::OK, "accepted"),
+        ("inspect", StatusCode::CONFLICT, "accepted"),
+    ] {
+        let response = assert_json_status(
+            api_post_json(
+                app.clone(),
+                &owner,
+                format!("{detail_path}/{action}"),
+                json!(null),
+            )
+            .await,
+            expected_http,
+        )
+        .await;
+        if expected_http == StatusCode::CONFLICT {
+            assert_eq!(response["error"]["code"], "grn_state_changed");
+        } else {
+            assert_eq!(response["data"]["status"], expected_status);
+        }
+        let current = assert_json_status(
+            api_get(app.clone(), &owner, &detail_path).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(current["data"]["status"], expected_status);
+    }
+}
+
+#[tokio::test]
+async fn expiry_alert_pages_exclude_depleted_batches_and_keep_batch_history() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let item_id = Uuid::from_u128(hms_db::provision::DEFAULT_INVENTORY_ITEM_PARACETAMOL_ID);
+    let location_id = Uuid::from_u128(hms_db::provision::DEFAULT_PHARMACY_STORE_ID);
+
+    for (position, (batch_number, days_until_expiry, quantity_on_hand)) in [
+        ("EXPIRED-OLDER", -2_i32, 5_i64),
+        ("EXPIRING-LAST-DAY", 30, 5),
+        ("EXPIRED-YESTERDAY", -1, 5),
+        ("EXPIRING-TODAY", 0, 5),
+        ("EXPIRED-DEPLETED", -1, 0),
+        ("EXPIRING-DEPLETED", 7, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO stock_batches (
+                id, facility_id, item_id, location_id, batch_number, expires_on,
+                quantity_on_hand, received_at
+             ) VALUES ($1, $2, $3, $4, $5, CURRENT_DATE + $6::int, $7,
+                       now() + INTERVAL '1 day' + $8::int * INTERVAL '1 second')",
+        )
+        .bind(Uuid::new_v4())
+        .bind(facility_id)
+        .bind(item_id)
+        .bind(location_id)
+        .bind(batch_number)
+        .bind(days_until_expiry)
+        .bind(quantity_on_hand)
+        .bind(i32::try_from(position).unwrap())
+        .execute(&pool)
+        .await
+        .expect("expiry alert fixture batch inserts");
+    }
+
+    let batches_path = "/api/v2/inventory/stock-batches";
+    for (filter, first_batch, second_batch) in [
+        ("expired=true", "EXPIRED-YESTERDAY", "EXPIRED-OLDER"),
+        (
+            "expiring_within_days=30",
+            "EXPIRING-TODAY",
+            "EXPIRING-LAST-DAY",
+        ),
+    ] {
+        let path = format!("{batches_path}?{filter}&limit=1");
+        let first =
+            assert_json_status(api_get(app.clone(), &owner, &path).await, StatusCode::OK).await;
+        assert_cursor_page(&first, 1);
+        assert_eq!(first["data"].as_array().unwrap().len(), 1);
+        assert_eq!(first["data"][0]["batch_number"], first_batch);
+        assert_eq!(first["page"]["has_next"], true);
+
+        let cursor = first["page"]["next_cursor"].as_str().unwrap();
+        let second = assert_json_status(
+            api_get(app.clone(), &owner, format!("{path}&cursor={cursor}")).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_cursor_page(&second, 1);
+        assert_eq!(second["data"].as_array().unwrap().len(), 1);
+        assert_eq!(second["data"][0]["batch_number"], second_batch);
+        assert_eq!(second["page"]["has_next"], false);
+        assert!(second["page"]["next_cursor"].is_null());
+    }
+
+    let summary = assert_json_status(
+        api_get(
+            app.clone(),
+            &owner,
+            "/api/v2/inventory/dashboard-summary?expiring_within_days=30",
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(summary["data"]["expiring_soon_count"], 2);
+    assert_eq!(summary["data"]["expiring_count"], 2);
+
+    let history = assert_json_status(
+        api_get(app, &owner, format!("{batches_path}?limit=10")).await,
+        StatusCode::OK,
+    )
+    .await;
+    let rows = history["data"].as_array().unwrap();
+    for batch_number in ["EXPIRED-DEPLETED", "EXPIRING-DEPLETED"] {
+        assert!(rows
+            .iter()
+            .any(|row| row["batch_number"] == batch_number && row["quantity_on_hand"] == 0));
+    }
+}
+
+#[tokio::test]
 async fn pharmacy_dispense_hot_page_reuses_scoped_cache() {
     let app = app().await;
     let (access_token, _, _) = login(app.clone(), "owner@hms.local").await;

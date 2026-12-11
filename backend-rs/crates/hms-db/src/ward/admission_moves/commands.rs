@@ -9,6 +9,10 @@ pub(super) fn validate(input: &AdmissionMoveRequest) -> anyhow::Result<()> {
         || !valid_token(&input.expected_placement_token)
         || !valid_token(&input.expected_destination_token)
         || !valid_token(&input.expected_task_membership_token)
+        || input
+            .primary_team_review
+            .as_ref()
+            .is_some_and(|team| team.unit_id.is_nil() || !valid_token(&team.expected_token))
         || input.reason != input.reason.trim()
         || !(1..=1000).contains(&input.reason.chars().count())
     {
@@ -114,6 +118,14 @@ pub async fn move_admission(
     if destination.token(&actor, &r)? != input.expected_destination_token {
         return Err(MoveError::DestinationChanged.into());
     }
+    let primary_team_change = if let Some(reviewed) = input.primary_team_review.as_ref() {
+        if !scope.can_assign_primary_team {
+            return Err(MoveError::Unavailable.into());
+        }
+        Some(primary_team::review(&mut tx, &actor, &r, &destination, reviewed).await?)
+    } else {
+        None
+    };
     let source = placement::current(&mut tx, &actor, &r)
         .await?
         .filter(|p| p.placement_revision == r.placement_revision)
@@ -192,9 +204,13 @@ pub async fn move_admission(
             cleaning_due_at: due,
         },
         placement_history_partial: r.placement_history_partial,
+        primary_team_change,
     };
     let ids: Vec<Uuid> = reviewed.iter().map(|v| v.id).collect();
     observe_db_query("ward.moves.command.record",sqlx::query("INSERT INTO admission_moves(id,facility_id,admission_case_id,patient_id,placement_revision,actor_user_id,actor_display_name,moved_at,source_ward_id,source_bed_id,destination_ward_id,destination_bed_id,reason,source_cleaning_minutes,source_cleaning_due_at,routed_task_count,cleared_assignee_count,reviewed_task_ids,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)").bind(move_id).bind(actor.facility_id).bind(case).bind(patient).bind(revision).bind(actor.user_id).bind(actor_name).bind(at).bind(r.ward_id).bind(r.bed_id).bind(destination.ward_id).bind(destination.id).bind(&input.reason).bind(r.cleaning_minutes).bind(due).bind(task_result.routed_task_count as i32).bind(task_result.cleared_assignee_count as i32).bind(&ids).bind(Json(&movement)).execute(&mut *tx)).await?;
+    if let Some(change) = movement.primary_team_change.as_ref() {
+        primary_team::record(&mut tx, &actor, &movement, change).await?;
+    }
     let closed=observe_db_query("ward.moves.command.close_source",sqlx::query("UPDATE admission_placements SET ended_at=$3,close_kind='move',closing_move_id=$4 WHERE facility_id=$1 AND id=$2 AND ended_at IS NULL").bind(actor.facility_id).bind(source.id).bind(at).bind(move_id).execute(&mut *tx)).await?;
     if closed.rows_affected() != 1 {
         return Err(MoveError::SourceChanged.into());

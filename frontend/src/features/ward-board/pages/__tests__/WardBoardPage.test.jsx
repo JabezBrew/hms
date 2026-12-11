@@ -4,7 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import WardBoardPage from '../WardBoardPage';
 import { AuthContext } from '@/lib/auth/AuthContext';
-const testActor = { id: 'synthetic-test-actor', accessContext: { patient_visibility: ['full_clinical'], features: ['nursing'] }, adminAccess: { capabilities: ['nursing.task.manage'] } };
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+const testActor = { id: 'synthetic-test-actor', accessContext: { facility_id: 'synthetic-facility', active_profile: 'hospital', patient_visibility: ['full_clinical'], features: ['nursing'] }, adminAccess: { capabilities: ['nursing.task.manage'] } };
 import {
   useWardBoard,
   useWardBoardContext,
@@ -25,6 +26,7 @@ vi.mock('@/features/ward-board/hooks', () => ({
 vi.mock('@/lib/api/v2/runtime', () => ({
   isRustV2ApiMode: vi.fn(() => false),
 }));
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: vi.fn() }));
 
 vi.mock('@/shared/hooks/usePageMeta', () => ({
   usePageMeta: () => null,
@@ -123,6 +125,7 @@ function renderPageWithLocation(route, onLocation) {
             </>
           )}
         />
+        <Route path="/patients/:patientId/chronicle" element={<LocationProbe onLocation={onLocation} />} />
       </Routes>
     </MemoryRouter></AuthContext.Provider>
   );
@@ -131,6 +134,7 @@ function renderPageWithLocation(route, onLocation) {
 describe('WardBoardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useReadOnlyMode).mockReturnValue(undefined);
     mockIsRustV2ApiMode.mockReturnValue(false);
     mockUseWardBoard.mockReturnValue({
       data: boardResponse(),
@@ -251,6 +255,30 @@ describe('WardBoardPage', () => {
       page_size: 30,
     });
     expect(screen.getByText('Ward A')).toBeInTheDocument();
+  });
+
+  it('opens the selected nursing release in Patient Chronicle from a requested board discharge', async () => {
+    mockIsRustV2ApiMode.mockReturnValue(true);
+    vi.mocked(useReadOnlyMode).mockReturnValue({ canRead: true, canWrite: () => true });
+    const patientId = '12000000-0000-4000-8000-000000000001';
+    const admissionId = '12000000-0000-4000-8000-000000000002';
+    const caseId = '12000000-0000-4000-8000-000000000003';
+    const wardId = '12000000-0000-4000-8000-000000000004';
+    const board = boardResponse();
+    mockUseWardBoard.mockReturnValue({
+      data: { ...board, results: [{ ...board.results[0], patient_id: patientId, admission_id: admissionId, ward_id: wardId, discharge_case_id: caseId, discharge_status: 'requested' }] },
+      isLoading: false, isFetching: false, isError: false,
+    });
+    const onLocation = vi.fn();
+    renderPageWithLocation(`/wards/${wardId}/board?view=discharge`, onLocation);
+
+    const patientRows = await screen.findAllByLabelText(/Open ward-board details for Ama Mensah/);
+    fireEvent.click(patientRows[0]);
+    fireEvent.click(await screen.findByRole('link', { name: 'Review nursing release' }));
+    expect(onLocation).toHaveBeenLastCalledWith(expect.objectContaining({
+      pathname: `/patients/${patientId}/chronicle`, hash: '#nursing-release', search: '',
+      state: { nursingRelease: { admissionId, wardId, caseId } },
+    }));
   });
 
   it('shows the empty board state when no patients match', async () => {

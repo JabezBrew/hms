@@ -84,3 +84,13 @@ Laboratory epoch033 extends the explicit read-only epoch chain through
 The schema probe remains non-provisioning/read-only and is not itself permission
 to start an older runtime. Current fixtures preserve historical032 as an upgrade
 input.033 source-only authoring does not establish migration or rollback acceptance.
+
+### Ordered-definition epoch
+
+The required runtime epoch advances to034 only when its committed checksum and
+complete additive snapshot columns/default/check/functions/row and statement
+guards match, after all predecessor proofs including033. API and worker startup
+share this requirement before provisioning/serving. Old033 runtimes are not
+assumed future-aware: deployment quiescence/skip/rollback fences remain required.
+The migration preserves original clinical rows and marks old links unknown; it
+never backfills today's catalog into historic observations.

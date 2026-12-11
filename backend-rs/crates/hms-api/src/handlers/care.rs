@@ -7,7 +7,8 @@ use hms_domain::care::{
     CreateEncounterRequest, CreateTriageRequest, CursorListQuery, EmergencyIntakeRequest,
     EmergencyIntakeResponse, EncounterListGetQuery, EncounterListItem, EncounterListQuery,
     InpatientIntakeRequest, InpatientIntakeResponse, OutpatientIntakeRequest,
-    OutpatientIntakeResponse, TriageAssessmentRequest, TriageListItem, TriageListQuery,
+    OutpatientIntakeResponse, TriageAssessmentRequest, TriageClinicHandoffOriginalReceipt,
+    TriageClinicHandoffReceipt, TriageClinicHandoffRequest, TriageListItem, TriageListQuery,
     UpdateAppointmentRequest, UpdateClinicRequest, UpdateEncounterRequest, VisitListItem,
     VisitListQuery,
 };
@@ -741,7 +742,8 @@ pub async fn assess_triage(
         (status = 200, description = "Triage item assigned", body = ObjectResponse<TriageListItem>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse),
-        (status = 404, description = "Triage item not found", body = ApiErrorResponse)
+        (status = 404, description = "Triage item not found", body = ApiErrorResponse),
+        (status = 409, description = "Assignment could not be completed", body = ApiErrorResponse)
     )
 )]
 pub async fn assign_triage(
@@ -779,6 +781,94 @@ pub async fn cancel_triage(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ObjectResponse<TriageListItem>>, ApiError> {
     Ok(Json(state.care_service().cancel_triage(&user, id).await?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/triage/{id}/clinic-handoff",
+    operation_id = "getTriageClinicHandoff",
+    tag = "care",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Triage id")),
+    responses(
+        (status = 200, description = "Current triage clinic handoff, if recorded", body = ObjectResponse<Option<TriageClinicHandoffReceipt>>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Permission denied", body = ApiErrorResponse),
+        (status = 404, description = "Triage item not found", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_triage_clinic_handoff(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<Option<TriageClinicHandoffReceipt>>>, ApiError> {
+    Ok(Json(
+        state
+            .care_service()
+            .get_triage_clinic_handoff(&user, id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v2/triage/{id}/clinic-handoff",
+    operation_id = "postTriageClinicHandoff",
+    tag = "care",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Triage id")),
+    request_body = TriageClinicHandoffRequest,
+    responses(
+        (status = 200, description = "Clinic appointment booked and linked to the completed triage", body = ObjectResponse<TriageClinicHandoffReceipt>),
+        (status = 400, description = "Invalid handoff", body = ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Permission denied", body = ApiErrorResponse),
+        (status = 404, description = "Triage item not found", body = ApiErrorResponse),
+        (status = 409, description = "Triage or booking context changed", body = ApiErrorResponse)
+    )
+)]
+pub async fn book_triage_clinic_handoff(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<TriageClinicHandoffRequest>,
+) -> Result<Json<ObjectResponse<TriageClinicHandoffReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .care_service()
+            .book_triage_clinic_handoff(&user, id, payload)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/triage/{id}/clinic-handoff/receipts/{client_request_id}",
+    operation_id = "getTriageClinicHandoffReceipt",
+    tag = "care",
+    security(("bearerAuth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Triage id"),
+        ("client_request_id" = Uuid, Path, description = "Original request UUID")
+    ),
+    responses(
+        (status = 200, description = "Original triage clinic handoff receipt", body = ObjectResponse<TriageClinicHandoffOriginalReceipt>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Permission denied", body = ApiErrorResponse),
+        (status = 404, description = "Original request was not found", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_triage_clinic_handoff_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path((id, client_request_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<ObjectResponse<TriageClinicHandoffOriginalReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .care_service()
+            .get_triage_clinic_handoff_receipt(&user, id, client_request_id)
+            .await?,
+    ))
 }
 
 #[utoipa::path(

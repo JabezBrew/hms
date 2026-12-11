@@ -323,7 +323,7 @@ async fn encounter_tx(
 
 async fn binding_tx(tx: &mut Tx<'_>, facility: Uuid, id: Uuid) -> anyhow::Result<bool> {
     Ok(observe_db_query("care.lifecycle.encounter_binding", sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM admission_cases WHERE facility_id=$1 AND encounter_id=$2) OR EXISTS(SELECT 1 FROM referral_consultation_starts WHERE facility_id=$1 AND encounter_id=$2)",
+        "SELECT EXISTS(SELECT 1 FROM admission_cases WHERE facility_id=$1 AND encounter_id=$2) OR EXISTS(SELECT 1 FROM referral_consultation_starts WHERE facility_id=$1 AND encounter_id=$2) OR EXISTS(SELECT 1 FROM patient_handovers WHERE facility_id=$1 AND encounter_id=$2)",
     ).bind(facility).bind(id).fetch_one(&mut **tx)).await?)
 }
 

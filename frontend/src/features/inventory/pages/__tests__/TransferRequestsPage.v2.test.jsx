@@ -75,7 +75,7 @@ describe('TransferRequestsPage Rust V2 guards', () => {
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
-  it('keeps transfer creation visible but hides unsupported action controls in Rust V2 mode', () => {
+  it('keeps transfer creation visible while the list has no lifecycle authority', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
 
     renderPage();
@@ -88,9 +88,6 @@ describe('TransferRequestsPage Rust V2 guards', () => {
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /dispatch/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /receive/i })).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/transfer approval, dispatch, and receiving are not available in rust v2/i),
-    ).toBeInTheDocument();
   });
 
   it('keeps transfer action controls available outside Rust V2 mode', () => {

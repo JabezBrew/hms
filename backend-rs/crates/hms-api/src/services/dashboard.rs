@@ -20,6 +20,8 @@ use crate::error::ApiError;
 use crate::response::{list, object, ListResponse, ObjectResponse, PageInfo};
 use crate::state::AppState;
 
+pub(crate) mod realtime;
+
 const DEFAULT_LIMIT: u8 = 25;
 const MAX_LIMIT: u8 = 100;
 const DEFAULT_CAPACITY_LIMIT: u8 = 8;
@@ -107,6 +109,12 @@ impl DashboardService {
         query: AdminCapacityQuery,
     ) -> Result<ObjectResponse<AdminCapacitySummary>, ApiError> {
         require_dashboard_access(ctx, self.facility_id())?;
+        hms_access::require_admin_authority_access(ctx, self.facility_id()).map_err(|_| {
+            ApiError::forbidden(
+                "permission_denied",
+                "You do not have permission to view administrative capacity.",
+            )
+        })?;
         let limit = query
             .limit
             .unwrap_or(DEFAULT_CAPACITY_LIMIT)
@@ -248,6 +256,8 @@ impl DashboardService {
         let payload = serde_json::to_value(initial_realtime_delta(
             self.facility_id(),
             channel_kind,
+            false,
+            occurred_at.timestamp_millis(),
             occurred_at,
         )?)
         .map_err(|_| ApiError::conflict("realtime_delta_failed", "Realtime delta failed."))?;
@@ -382,6 +392,8 @@ fn require_realtime_access(
 fn initial_realtime_delta(
     facility_id: Uuid,
     channel_kind: RealtimeChannelKind,
+    continuous: bool,
+    version: i64,
     occurred_at: DateTime<Utc>,
 ) -> Result<RealtimeDeltaEnvelope, ApiError> {
     let (event_type, entity_type, changed_fields) = match channel_kind {
@@ -395,10 +407,20 @@ fn initial_realtime_delta(
             "notification_summary",
             vec!["unread"],
         ),
+        RealtimeChannelKind::WardBoard if continuous => (
+            "ward_board.projection_freshness",
+            "ward_board_projection",
+            vec!["placement_revision"],
+        ),
         RealtimeChannelKind::WardBoard => (
             "ward_board.projection_freshness",
             "ward_board_projection",
             vec!["generated_at", "open_task_count", "queue_status"],
+        ),
+        RealtimeChannelKind::Laboratory if continuous => (
+            "laboratory.order_status_summary_updated",
+            "laboratory_order_summary",
+            vec!["status"],
         ),
         RealtimeChannelKind::Laboratory => (
             "laboratory.order_status_summary_updated",
@@ -411,7 +433,7 @@ fn initial_realtime_delta(
         facility_id,
         entity_type,
         facility_id,
-        occurred_at.timestamp_millis(),
+        version,
         changed_fields,
         occurred_at,
     )

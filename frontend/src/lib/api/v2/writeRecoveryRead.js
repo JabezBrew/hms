@@ -25,13 +25,22 @@ export async function recordRecoveryRead(request, response, context, state) {
   if (!currentRead()) return;
   const pathParts = String(request.resolvedPath).split('?')[0].split('/').filter(Boolean); if (pathParts[0] !== 'api') pathParts.unshift('api', 'v2');
   const collectionResponse = Array.isArray(response.data) && (pathParts.length === 4 || (pathParts.length === 5 && pathParts[4] === 'search'));
-  const receiptMatches = !admission?.receiptRequestId || await admission.receiptMatches(response, context.principal);
+  const receiptMatches = !admission?.receiptRequestId || await admission.receiptMatches(response, context.principal, context);
   if (!currentRead() || !receiptMatches) return;
-  const receiptFingerprint = admission?.receiptFingerprint ? await admission.receiptFingerprint(response, digest) : null;
+  const receiptFingerprint = admission?.receiptFingerprint ? await admission.receiptFingerprint(response, digest, context) : null;
   if (!currentRead()) return;
-  const candidateCurrent = entry => load().entries.includes(entry) && entry.scope === scope && entry.family === familyHash && (!receiptFingerprint || entry.fingerprint === receiptFingerprint) && readProofs.get(entry.id) === entry.uncertainty_id && !active.has(entry.id);
+  const needsLegacyMatch = receiptFingerprint && admission?.legacyReceiptFingerprints
+    && load().entries.some(entry => !entry.receipt_fingerprint && entry.fingerprint !== receiptFingerprint
+      && entry.uuid === admission.receiptRequestId && entry.scope === scope && entry.family === familyHash
+      && readProofs.get(entry.id) === entry.uncertainty_id && !active.has(entry.id));
+  const legacyFingerprints = needsLegacyMatch ? await admission.legacyReceiptFingerprints(response, digest) : [];
+  if (!currentRead()) return;
+  const fingerprintMatches = entry => context.auditExportUnavailable ? entry.audit_export_only === true
+    : !receiptFingerprint || (entry.receipt_fingerprint ?? entry.fingerprint) === receiptFingerprint
+      || (!entry.receipt_fingerprint && legacyFingerprints.includes(entry.fingerprint));
+  const candidateCurrent = entry => load().entries.includes(entry) && entry.scope === scope && entry.family === familyHash && fingerprintMatches(entry) && readProofs.get(entry.id) === entry.uncertainty_id && !active.has(entry.id);
   for (const entry of load().entries) {
-    if ((!admission?.receiptRequestId || entry.uuid === admission.receiptRequestId) && entry.scope === scope && entry.family === familyHash && (!receiptFingerprint || entry.fingerprint === receiptFingerprint) && readProofs.get(entry.id) === entry.uncertainty_id && !active.has(entry.id)
+    if ((!admission?.receiptRequestId || entry.uuid === admission.receiptRequestId) && entry.scope === scope && entry.family === familyHash && fingerprintMatches(entry) && readProofs.get(entry.id) === entry.uncertainty_id && !active.has(entry.id)
       && (entry.primary_reference ? relatedIds.has(entry.primary_reference) : (collectionResponse || !entry.references.length || entry.references.some((hash) => relatedIds.has(hash))))) { reviewed.push(entry); }
   }
   // Receipt matching and hashing may finish after a newer denial or an

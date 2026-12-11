@@ -3,10 +3,11 @@ use hms_domain::billing::{
     BillingDashboardSummary, BillingDischargeClearance, BillingRuleListItem, BillingRuleType,
     BillingSourceType, CashDrawerListItem, CashSessionListItem, CashSessionStatus, ClaimListItem,
     ClaimStatus, InsurancePlanListItem, InsuranceProviderListItem, InvoiceListItem,
-    InvoiceLockReason, InvoiceLockState, InvoiceStatus, NhisArAdjustmentEntry,
+    InvoiceLockReason, InvoiceLockState, InvoicePrintLine, InvoiceStatus, NhisArAdjustmentEntry,
     NhisArAdjustmentKind, NhisBatchExport, NhisBatchListItem, NhisBatchStatus, NhisClaimArState,
-    NhisExportJobListItem, NhisServiceMappingListItem, PatientInsuranceListItem, PaymentListItem,
-    PaymentMethod, PaymentReversalLedgerEntry, PaymentStatus, PspPaymentIntentListItem,
+    NhisExportJobListItem, NhisServiceMappingListItem, PatientInsuranceListItem,
+    PaymentCommandReviewedInput, PaymentCreateResult, PaymentListItem, PaymentMethod,
+    PaymentReversalLedgerEntry, PaymentStatus, PspPaymentIntentListItem,
     PspSettlementBatchListItem, PspSettlementLineListItem, ReceiptListItem,
     RemittanceImportListItem, RemittanceImportStatus, RemittanceLineListItem, ReversalKind,
     ServiceCatalogItem, ServiceKind, ServicePriceListItem,
@@ -15,10 +16,18 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use crate::auth::assurance::BusinessFactorActor;
 use crate::codec;
 use crate::PgPool;
 
 mod approval;
+pub mod cash_movements;
+pub mod cash_review;
+pub mod catalog_metadata;
+pub mod insurance_admin;
+pub mod nhis_settlement;
+pub mod payment_commands;
+pub mod price_versions;
 pub use approval::BillingApproverError;
 
 /// Explicit pre-write business conflicts are definite rejections. SQL, codec
@@ -30,6 +39,7 @@ pub enum FinancialWriteConflict {
     ReversalExceedsRemaining,
     ClaimUnavailable,
     AdjustmentExceedsReceivable,
+    ClaimUsesBatchSettlement,
 }
 impl std::fmt::Display for FinancialWriteConflict {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,6 +49,7 @@ impl std::fmt::Display for FinancialWriteConflict {
             Self::ReversalExceedsRemaining => "The reversal exceeds the remaining payment.",
             Self::ClaimUnavailable => "The claim is unavailable.",
             Self::AdjustmentExceedsReceivable => "The adjustment exceeds the receivable.",
+            Self::ClaimUsesBatchSettlement => "This claim uses batch remittance.",
         })
     }
 }
@@ -185,6 +196,7 @@ pub struct NewPayment {
 #[derive(Clone, Debug, Default)]
 pub struct CashSessionFilters {
     pub status: Option<CashSessionStatus>,
+    pub opened_by_user_id: Option<Uuid>,
     pub search: Option<String>,
     pub is_flagged: Option<bool>,
 }
@@ -261,16 +273,6 @@ pub struct NewNhisBatch {
 }
 
 #[derive(Clone, Debug)]
-pub struct NewRemittanceImport {
-    pub id: Uuid,
-    pub facility_id: Uuid,
-    pub batch_id: Uuid,
-    pub reference: String,
-    pub total_paid_minor: i64,
-    pub actor_user_id: Uuid,
-}
-
-#[derive(Clone, Debug)]
 pub struct NewPaymentReversal {
     pub id: Uuid,
     pub facility_id: Uuid,
@@ -331,6 +333,8 @@ struct ServiceRow {
     code: String,
     name: String,
     service_kind: String,
+    category_id: Option<Uuid>,
+    category_name: Option<String>,
     active: bool,
     active_price_id: Option<Uuid>,
     active_price_amount_minor: Option<i64>,
@@ -535,6 +539,7 @@ struct InvoiceContextRow {
     gross_amount_minor: i64,
     paid_amount_minor: i64,
     currency: String,
+    status: String,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -586,11 +591,21 @@ struct PaymentReversalRow {
     created_at: DateTime<Utc>,
 }
 
+#[derive(FromRow)]
+struct PaymentInvoiceSource {
+    invoice_id: Uuid,
+    patient_id: Uuid,
+    admission_case_id: Option<Uuid>,
+    encounter_id: Option<Uuid>,
+    visit_id: Option<Uuid>,
+}
+
 #[derive(Clone, Debug, FromRow)]
 struct PaymentReversalContextRow {
     invoice_id: Uuid,
     amount_minor: i64,
     currency: String,
+    cash_session_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -730,6 +745,7 @@ pub async fn list_service_catalog(
                    service_catalog.code,
                    service_catalog.name,
                    service_catalog.service_kind,
+                   service_catalog.category_id,
                    service_catalog.active,
                    service_catalog.created_at
             FROM service_catalog
@@ -745,7 +761,7 @@ pub async fn list_service_catalog(
         query.push(" AND service_catalog.id = ");
         query.push_bind(service_id);
     }
-    if let Some(pattern) = like_contains_pattern(filters.search.as_deref()) {
+    for pattern in billing_search_patterns(filters.search.as_deref()) {
         query.push(" AND (service_catalog.name ILIKE ");
         query.push_bind(pattern.clone());
         query.push(" ESCAPE '\\' OR service_catalog.code ILIKE ");
@@ -774,18 +790,20 @@ pub async fn list_service_catalog(
                service_page.code,
                service_page.name,
                service_page.service_kind,
+               service_page.category_id,
+               category.name AS category_name,
                service_page.active,
                active_prices.id AS active_price_id,
                active_prices.amount_minor AS active_price_amount_minor,
                active_prices.currency AS active_price_currency,
                service_page.created_at
         FROM service_page
+        LEFT JOIN billing_service_categories category
+          ON category.facility_id=service_page.facility_id AND category.id=service_page.category_id
         LEFT JOIN LATERAL (
             SELECT service_prices.id, service_prices.amount_minor, service_prices.currency
-            FROM service_prices
-            WHERE service_prices.facility_id = service_page.facility_id
-              AND service_prices.service_id = service_page.id
-              AND service_prices.active = TRUE
+            FROM effective_service_prices(service_page.facility_id, service_page.id,
+                (statement_timestamp() AT TIME ZONE 'UTC')::date) AS service_prices
             ORDER BY service_prices.created_at DESC, service_prices.id DESC
             LIMIT 1
         ) active_prices ON TRUE
@@ -809,10 +827,21 @@ pub async fn list_service_prices(
                service_prices.amount_minor,
                service_prices.currency,
                service_prices.active
-        FROM service_prices
-        INNER JOIN service_catalog ON service_catalog.id = service_prices.service_id
-        WHERE service_prices.facility_id = $1
-        ORDER BY service_catalog.code ASC
+        FROM service_catalog
+        JOIN LATERAL (
+            SELECT selected.id, selected.service_id, selected.amount_minor, selected.currency, selected.active
+            FROM effective_service_prices(service_catalog.facility_id, service_catalog.id,
+                (statement_timestamp() AT TIME ZONE 'UTC')::date) AS selected
+            UNION ALL
+            SELECT baseline.id, baseline.service_id, baseline.amount_minor, baseline.currency, baseline.active
+            FROM service_prices baseline
+            WHERE baseline.facility_id = service_catalog.facility_id AND baseline.service_id = service_catalog.id
+                AND baseline.effective_from IS NULL AND NOT baseline.active
+                AND NOT EXISTS (SELECT 1 FROM effective_service_prices(service_catalog.facility_id,
+                    service_catalog.id, (statement_timestamp() AT TIME ZONE 'UTC')::date, baseline.currency))
+        ) service_prices ON TRUE
+        WHERE service_catalog.facility_id = $1
+        ORDER BY service_catalog.code ASC, service_prices.currency ASC, service_prices.id ASC
         LIMIT 100
         "#,
     )
@@ -994,38 +1023,66 @@ pub async fn list_invoices(
 }
 
 pub async fn create_invoice(pool: &PgPool, invoice: NewInvoice) -> anyhow::Result<InvoiceListItem> {
-    let price = sqlx::query_as::<_, PriceContextRow>(
-        r#"
-        SELECT service_catalog.name AS service_name,
-               service_prices.amount_minor,
-               service_prices.currency
+    let mut transaction = pool.begin().await?;
+    // An admission-linked INSERT takes the admission's FK row lock. Holding
+    // its episode lock first would invert discharge's admission lock order.
+    if invoice.admission_case_id.is_none()
+        && (invoice.encounter_id.is_some() || invoice.visit_id.is_some())
+    {
+        crate::ward::fence_independent_invoice_issue(
+            &mut transaction,
+            invoice.facility_id,
+            invoice.patient_id,
+            invoice.encounter_id,
+            invoice.visit_id,
+        )
+        .await?;
+    }
+    let (service_id, currency) = sqlx::query_as::<_, (Uuid, String)>(
+        r#"SELECT service_catalog.id, service_prices.currency
         FROM service_prices
-        INNER JOIN service_catalog ON service_catalog.id = service_prices.service_id
-        WHERE service_prices.facility_id = $1
-          AND service_prices.id = $2
-          AND service_prices.active = TRUE
-          AND service_catalog.active = TRUE
-        "#,
+        JOIN service_catalog ON service_catalog.id = service_prices.service_id
+            AND service_catalog.facility_id = service_prices.facility_id
+        WHERE service_prices.facility_id = $1 AND service_prices.id = $2 AND service_catalog.active
+        FOR SHARE OF service_catalog"#,
     )
     .bind(invoice.facility_id)
     .bind(invoice.service_price_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await?
-    .ok_or_else(|| anyhow::anyhow!("service price was not found"))?;
+    .ok_or(price_versions::PriceVersionError::QuoteChanged)?;
+    // Take the issue instant and the price-selection snapshot after locking the
+    // service shared with the version publisher. Both use the same UTC day.
+    let issued_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *transaction)
+        .await?;
+    let price = sqlx::query_as::<_, PriceContextRow>(
+        r#"SELECT catalog.name AS service_name, selected.amount_minor, selected.currency
+        FROM service_catalog catalog
+        JOIN LATERAL effective_service_prices($1,$2,$3,$4) selected ON selected.id = $5
+        WHERE catalog.facility_id = $1 AND catalog.id = $2"#,
+    )
+    .bind(invoice.facility_id)
+    .bind(service_id)
+    .bind(issued_at.date_naive())
+    .bind(currency)
+    .bind(invoice.service_price_id)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or(price_versions::PriceVersionError::QuoteChanged)?;
     let line_amount = price
         .amount_minor
         .checked_mul(invoice.quantity)
         .ok_or_else(|| anyhow::anyhow!("invoice amount overflow"))?;
 
-    let mut transaction = pool.begin().await?;
     let source_type = invoice.source_type.map(codec::encode).transpose()?;
     sqlx::query(
         r#"
         INSERT INTO invoices (
             id, facility_id, patient_id, invoice_number, status, gross_amount_minor,
-            paid_amount_minor, currency, encounter_id, visit_id, admission_case_id, issued_by_user_id
+            paid_amount_minor, currency, encounter_id, visit_id, admission_case_id, issued_by_user_id, issued_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10, $11)
+        VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(invoice.id)
@@ -1039,6 +1096,7 @@ pub async fn create_invoice(pool: &PgPool, invoice: NewInvoice) -> anyhow::Resul
     .bind(invoice.visit_id)
     .bind(invoice.admission_case_id)
     .bind(invoice.actor_user_id)
+    .bind(issued_at)
     .execute(&mut *transaction)
     .await?;
 
@@ -1066,10 +1124,11 @@ pub async fn create_invoice(pool: &PgPool, invoice: NewInvoice) -> anyhow::Resul
     .execute(&mut *transaction)
     .await?;
 
-    transaction.commit().await?;
-    fetch_invoice_by_id(pool, invoice.facility_id, invoice.id)
+    let saved = fetch_invoice_by_id(&mut *transaction, invoice.facility_id, invoice.id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("created invoice was not found"))
+        .ok_or_else(|| anyhow::anyhow!("created invoice was not found"))?;
+    transaction.commit().await?;
+    Ok(saved)
 }
 
 pub async fn invoice_context(
@@ -1141,43 +1200,140 @@ pub async fn payment_invoice_id(
 }
 
 pub async fn create_payment(pool: &PgPool, payment: NewPayment) -> anyhow::Result<PaymentListItem> {
+    Ok(create_payment_inner(pool, payment, None).await?.payment)
+}
+
+pub async fn create_payment_authorized(
+    pool: &PgPool,
+    payment: NewPayment,
+    client_request_id: Uuid,
+    actor: BusinessFactorActor,
+) -> anyhow::Result<PaymentCreateResult> {
+    create_payment_inner(pool, payment, Some((client_request_id, actor))).await
+}
+
+async fn create_payment_inner(
+    pool: &PgPool,
+    payment: NewPayment,
+    mut authorization: Option<(Uuid, BusinessFactorActor)>,
+) -> anyhow::Result<PaymentCreateResult> {
+    use payment_commands::{
+        lock_payment_command, lock_payment_invoice_scope, payment_deadline,
+        retain_payment_authority, saved_payment_command, PaymentCreateConflict,
+    };
+
+    let client_request_id = authorization.as_ref().map(|(key, _)| *key);
     let mut transaction = pool.begin().await?;
+    if let Some((request_id, actor)) = authorization.as_mut() {
+        let request_id = *request_id;
+        if request_id.is_nil() {
+            return Err(PaymentCreateConflict::InvalidRequestId.into());
+        }
+        // Serialize the request ID before acquiring any business row locks.
+        // Concurrent replays see the committed posting before checking its balance
+        // or requiring its cash session to still be open.
+        lock_payment_command(&mut transaction, payment.facility_id, request_id).await?;
+        retain_payment_authority(
+            &mut transaction,
+            actor,
+            payment.facility_id,
+            payment.actor_user_id,
+        )
+        .await?;
+        if let Some(receipt) = saved_payment_command(
+            &mut *transaction,
+            payment.facility_id,
+            request_id,
+            None,
+            None,
+        )
+        .await?
+        {
+            let found = lock_payment_invoice_scope(
+                &mut transaction,
+                payment.facility_id,
+                payment.invoice_id,
+            )
+            .await?;
+            payment_deadline(&mut transaction, actor).await?;
+            if !found {
+                return Err(PaymentCreateConflict::InvoiceUnavailable.into());
+            }
+            let expected = PaymentCommandReviewedInput {
+                client_request_id: request_id,
+                invoice_id: payment.invoice_id,
+                method: payment.method,
+                amount_minor: payment.amount_minor,
+                cash_session_id: payment.cash_session_id,
+            };
+            if receipt.actor_user_id != payment.actor_user_id || receipt.reviewed_input != expected
+            {
+                return Err(PaymentCreateConflict::RequestConflict.into());
+            }
+            let saved =
+                fetch_payment_by_id(&mut *transaction, payment.facility_id, receipt.result.id)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("committed payment was not found"))?;
+            payment_deadline(&mut transaction, actor).await?;
+            transaction.commit().await?;
+            return Ok(PaymentCreateResult {
+                payment: saved,
+                command_receipt: Some(receipt),
+            });
+        }
+    }
+    let actor = authorization.as_ref().map(|(_, actor)| actor);
+
+    // Retain authority before taking business locks, like reversals. Keep
+    // the drawer-before-invoice order shared with cash closeout.
+    let session_currency = if let Some(session_id) = payment.cash_session_id {
+        let currency = sqlx::query_scalar::<_, String>(
+            "SELECT currency FROM cash_sessions \
+                 WHERE facility_id = $1 AND id = $2 AND opened_by_user_id = $3 \
+                   AND status = 'open' FOR UPDATE",
+        )
+        .bind(payment.facility_id)
+        .bind(session_id)
+        .bind(payment.actor_user_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if let Some(actor) = actor {
+            payment_deadline(&mut transaction, actor).await?;
+        }
+        Some(currency.ok_or(PaymentCreateConflict::DrawerUnavailable)?)
+    } else {
+        None
+    };
     let invoice = sqlx::query_as::<_, InvoiceContextRow>(
         r#"
-        SELECT gross_amount_minor, paid_amount_minor, currency
-        FROM invoices
-        WHERE facility_id = $1 AND id = $2
-        FOR UPDATE
+        SELECT i.gross_amount_minor, i.paid_amount_minor, i.currency, i.status
+        FROM invoices i JOIN patients p ON p.id=i.patient_id AND p.facility_id=i.facility_id
+        WHERE i.facility_id = $1 AND i.id = $2
+        FOR UPDATE OF i
         "#,
     )
     .bind(payment.facility_id)
     .bind(payment.invoice_id)
     .fetch_optional(&mut *transaction)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("invoice was not found"))?;
+    .await?;
+    if let Some(actor) = actor {
+        payment_deadline(&mut transaction, actor).await?;
+    }
+    let invoice = invoice.ok_or(PaymentCreateConflict::InvoiceUnavailable)?;
+    if invoice.status == "void" {
+        return Err(PaymentCreateConflict::InvoiceVoid.into());
+    }
     let balance = invoice.gross_amount_minor - invoice.paid_amount_minor;
     if payment.amount_minor <= 0 || payment.amount_minor > balance {
-        anyhow::bail!("payment amount is invalid for invoice balance");
+        return Err(PaymentCreateConflict::BalanceChanged.into());
     }
 
     if matches!(payment.method, PaymentMethod::Cash) {
-        let Some(cash_session_id) = payment.cash_session_id else {
-            anyhow::bail!("cash session is required for cash payments");
+        let Some(session_currency) = session_currency else {
+            return Err(PaymentCreateConflict::CashSessionRequired.into());
         };
-        let open = sqlx::query_as::<_, (Uuid,)>(
-            r#"
-            SELECT id
-            FROM cash_sessions
-            WHERE facility_id = $1 AND id = $2 AND status = $3
-            "#,
-        )
-        .bind(payment.facility_id)
-        .bind(cash_session_id)
-        .bind(codec::encode(CashSessionStatus::Open)?)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if open.is_none() {
-            anyhow::bail!("cash session is not open");
+        if session_currency != invoice.currency {
+            return Err(PaymentCreateConflict::DrawerCurrencyMismatch.into());
         }
     }
 
@@ -1185,9 +1341,9 @@ pub async fn create_payment(pool: &PgPool, payment: NewPayment) -> anyhow::Resul
         r#"
         INSERT INTO payments (
             id, facility_id, invoice_id, cash_session_id, receipt_number, amount_minor,
-            currency, method, status, recorded_by_user_id
+            currency, method, status, recorded_by_user_id, client_request_id, command_actor_user_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(payment.id)
@@ -1200,6 +1356,8 @@ pub async fn create_payment(pool: &PgPool, payment: NewPayment) -> anyhow::Resul
     .bind(codec::encode(payment.method)?)
     .bind(codec::encode(PaymentStatus::Recorded)?)
     .bind(payment.actor_user_id)
+    .bind(client_request_id)
+    .bind(client_request_id.map(|_| payment.actor_user_id))
     .execute(&mut *transaction)
     .await?;
 
@@ -1246,10 +1404,31 @@ pub async fn create_payment(pool: &PgPool, payment: NewPayment) -> anyhow::Resul
     .execute(&mut *transaction)
     .await?;
 
-    transaction.commit().await?;
-    fetch_payment_by_id(pool, payment.facility_id, payment.id)
+    let saved = fetch_payment_by_id(&mut *transaction, payment.facility_id, payment.id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("created payment was not found"))
+        .ok_or_else(|| anyhow::anyhow!("created payment was not found"))?;
+    let command_receipt = match client_request_id {
+        Some(request_id) => Some(
+            saved_payment_command(
+                &mut *transaction,
+                payment.facility_id,
+                request_id,
+                None,
+                None,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("created payment command was not found"))?,
+        ),
+        None => None,
+    };
+    if let Some(actor) = actor {
+        payment_deadline(&mut transaction, actor).await?;
+    }
+    transaction.commit().await?;
+    Ok(PaymentCreateResult {
+        payment: saved,
+        command_receipt,
+    })
 }
 
 pub async fn list_receipts(
@@ -1606,30 +1785,28 @@ pub async fn export_nhis_batch(
         }
         NhisBatchStatus::Draft => {}
     }
-    if !(1..=100).contains(&row.claim_count)
-        || row.export_checksum.is_some()
-        || row.exported_at.is_some()
-    {
+    if row.export_checksum.is_some() || row.exported_at.is_some() {
         return Err(NhisWriteConflict::ExportSnapshotInvalid.into());
     }
-    let claims = sqlx::query_as::<_, ClaimAmountRow>(
-        r#"SELECT nhis_claims.amount_minor, nhis_claims.currency, nhis_claims.status
-        FROM nhis_claims
-        INNER JOIN nhis_batch_claims
-          ON nhis_batch_claims.claim_id = nhis_claims.id
-         AND nhis_batch_claims.facility_id = nhis_claims.facility_id
-        WHERE nhis_batch_claims.facility_id = $1 AND nhis_batch_claims.batch_id = $2
-        ORDER BY nhis_claims.id
-        LIMIT 101
-        FOR UPDATE OF nhis_claims"#,
+    let claims = nhis_settlement::verified_batch_members(
+        &mut transaction,
+        facility_id,
+        batch_id,
+        row.claim_count,
+        true,
     )
-    .bind(facility_id)
-    .bind(batch_id)
-    .fetch_all(&mut *transaction)
-    .await?;
-    if claims.len() as i64 != row.claim_count
-        || claims.iter().any(|claim| claim.currency != row.currency)
-    {
+    .await
+    .map_err(|error| {
+        if matches!(
+            error.downcast_ref::<nhis_settlement::NhisSettlementConflict>(),
+            Some(nhis_settlement::NhisSettlementConflict::BatchIneligible)
+        ) {
+            NhisWriteConflict::ExportSnapshotInvalid.into()
+        } else {
+            error
+        }
+    })?;
+    if claims.iter().any(|claim| claim.currency != row.currency) {
         return Err(NhisWriteConflict::ExportSnapshotInvalid.into());
     }
     let mut total = 0_i64;
@@ -1673,6 +1850,7 @@ pub async fn export_nhis_batch(
     .execute(&mut *transaction)
     .await?;
 
+    let invoice_ids: Vec<_> = claims.iter().map(|claim| claim.invoice_id).collect();
     sqlx::query(
         r#"
         UPDATE invoices
@@ -1680,20 +1858,12 @@ pub async fn export_nhis_batch(
             locked_reason = $1,
             updated_at = now()
         WHERE facility_id = $2
-          AND id IN (
-              SELECT nhis_claims.invoice_id
-              FROM nhis_claims
-              INNER JOIN nhis_batch_claims
-                ON nhis_batch_claims.claim_id = nhis_claims.id
-               AND nhis_batch_claims.facility_id = nhis_claims.facility_id
-              WHERE nhis_claims.facility_id = $2
-                AND nhis_batch_claims.batch_id = $3
-          )
+          AND id = ANY($3)
         "#,
     )
     .bind(codec::encode(InvoiceLockReason::NhisBatchExported)?)
     .bind(facility_id)
-    .bind(batch_id)
+    .bind(&invoice_ids)
     .execute(&mut *transaction)
     .await?;
 
@@ -1767,72 +1937,6 @@ pub async fn list_remittance_imports(
         .fetch_all(pool)
         .await?;
     rows.into_iter().map(remittance_from_row).collect()
-}
-
-pub async fn create_remittance_import(
-    pool: &PgPool,
-    import: NewRemittanceImport,
-) -> anyhow::Result<RemittanceImportListItem> {
-    let mut transaction = pool.begin().await?;
-    let batch = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT id, currency FROM nhis_batches WHERE facility_id = $1 AND id = $2 FOR UPDATE",
-    )
-    .bind(import.facility_id)
-    .bind(import.batch_id)
-    .fetch_optional(&mut *transaction)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("NHIS batch was not found"))?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO remittance_imports (
-            id, facility_id, batch_id, reference, status, total_paid_minor, currency,
-            imported_by_user_id
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        "#,
-    )
-    .bind(import.id)
-    .bind(import.facility_id)
-    .bind(import.batch_id)
-    .bind(&import.reference)
-    .bind(codec::encode(RemittanceImportStatus::Imported)?)
-    .bind(import.total_paid_minor)
-    .bind(&batch.1)
-    .bind(import.actor_user_id)
-    .execute(&mut *transaction)
-    .await?;
-
-    sqlx::query("UPDATE nhis_batches SET status = $1 WHERE facility_id = $2 AND id = $3")
-        .bind(codec::encode(NhisBatchStatus::Remitted)?)
-        .bind(import.facility_id)
-        .bind(import.batch_id)
-        .execute(&mut *transaction)
-        .await?;
-
-    sqlx::query(
-        r#"
-        UPDATE nhis_claims
-        SET status = $1,
-            updated_at = now()
-        WHERE facility_id = $2
-          AND id IN (
-              SELECT claim_id
-              FROM nhis_batch_claims
-              WHERE facility_id = $2 AND batch_id = $3
-          )
-        "#,
-    )
-    .bind(codec::encode(ClaimStatus::Remitted)?)
-    .bind(import.facility_id)
-    .bind(import.batch_id)
-    .execute(&mut *transaction)
-    .await?;
-
-    transaction.commit().await?;
-    fetch_remittance_by_id(pool, import.facility_id, import.id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("created remittance import was not found"))
 }
 
 pub async fn finalize_invoice(
@@ -1970,6 +2074,28 @@ async fn record_payment_reversal_inner(
         ReversalKind::Void => "billing.payment_void.recorded",
     };
     let mut transaction = pool.begin().await?;
+    // The clinical side takes its exclusive fence before actor proof. Retain
+    // this shared fence before any actor, payment, cash, or invoice row locks.
+    let invoice = sqlx::query_as::<_, PaymentInvoiceSource>(
+        "SELECT i.id AS invoice_id, i.patient_id, i.admission_case_id, i.encounter_id, i.visit_id
+         FROM payments p
+         JOIN invoices i ON i.id = p.invoice_id AND i.facility_id = p.facility_id
+         WHERE p.facility_id = $1 AND p.id = $2",
+    )
+    .bind(reversal.facility_id)
+    .bind(reversal.payment_id)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or(FinancialWriteConflict::PaymentUnavailable)?;
+    crate::ward::fence_invoice_balance_increase(
+        &mut transaction,
+        reversal.facility_id,
+        invoice.patient_id,
+        invoice.admission_case_id,
+        invoice.encounter_id,
+        invoice.visit_id,
+    )
+    .await?;
     let approver_deadline = approval::lock(
         &mut transaction,
         reversal.facility_id,
@@ -1996,17 +2122,28 @@ async fn record_payment_reversal_inner(
         r#"
         SELECT payments.invoice_id,
                payments.amount_minor,
-               payments.currency
+               payments.currency,
+               CASE WHEN payments.method = 'cash' THEN payments.cash_session_id END AS cash_session_id
         FROM payments
-        WHERE payments.facility_id = $1 AND payments.id = $2
+        WHERE payments.facility_id = $1 AND payments.id = $2 AND payments.invoice_id = $3
         FOR UPDATE
         "#,
     )
     .bind(reversal.facility_id)
     .bind(reversal.payment_id)
+    .bind(invoice.invoice_id)
     .fetch_optional(&mut *transaction)
     .await?
     .ok_or(FinancialWriteConflict::PaymentUnavailable)?;
+    if let Some(session_id) = payment.cash_session_id {
+        let _session = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM cash_sessions WHERE facility_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(reversal.facility_id)
+        .bind(session_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+    }
     // Read the ledger in a fresh statement after acquiring the parent lock.
     // A subquery in SELECT ... FOR UPDATE can retain its pre-wait snapshot.
     let reversed_amount_minor: i64 = sqlx::query_scalar(
@@ -2056,7 +2193,7 @@ async fn record_payment_reversal_inner(
     .bind(reversal.payment_id)
     .execute(&mut *transaction)
     .await?;
-    sqlx::query(
+    let updated = sqlx::query(
         r#"
         UPDATE invoices
         SET paid_amount_minor = GREATEST(paid_amount_minor - $1, 0),
@@ -2066,7 +2203,10 @@ async fn record_payment_reversal_inner(
                 ELSE $4
             END,
             updated_at = now()
-        WHERE facility_id = $5 AND id = $6
+        WHERE facility_id = $5 AND id = $6 AND patient_id = $7
+          AND admission_case_id IS NOT DISTINCT FROM $8
+          AND encounter_id IS NOT DISTINCT FROM $9
+          AND visit_id IS NOT DISTINCT FROM $10
         "#,
     )
     .bind(reversal.amount_minor)
@@ -2075,8 +2215,17 @@ async fn record_payment_reversal_inner(
     .bind(codec::encode(InvoiceStatus::PartiallyPaid)?)
     .bind(reversal.facility_id)
     .bind(payment.invoice_id)
+    .bind(invoice.patient_id)
+    .bind(invoice.admission_case_id)
+    .bind(invoice.encounter_id)
+    .bind(invoice.visit_id)
     .execute(&mut *transaction)
     .await?;
+    // Roll back the ledger and payment writes if the source we fenced changed
+    // during the transaction, including a legacy FK maintenance operation.
+    if updated.rows_affected() != 1 {
+        return Err(FinancialWriteConflict::PaymentUnavailable.into());
+    }
 
     sqlx::query(
         r#"
@@ -2417,7 +2566,12 @@ pub async fn list_psp_settlement_lines(
                fee_amount_minor, amount_net_minor, paid_at, status, match_status,
                mismatch_reason, created_at
         FROM psp_settlement_lines
-        WHERE facility_id =
+        WHERE EXISTS (
+            SELECT 1 FROM psp_settlement_batches
+            WHERE psp_settlement_batches.id = psp_settlement_lines.batch_id
+              AND psp_settlement_batches.facility_id = psp_settlement_lines.facility_id
+        )
+          AND facility_id =
         "#,
     );
     query.push_bind(facility_id);
@@ -2499,6 +2653,27 @@ pub async fn list_remittance_lines(
     query.push_bind(facility_id);
     query.push(" AND import_id = ");
     query.push_bind(import_id);
+    query.push(
+        r#" AND EXISTS (
+            SELECT 1 FROM remittance_imports imports
+            WHERE imports.id = remittance_import_lines.import_id
+              AND imports.facility_id = remittance_import_lines.facility_id
+              AND (imports.reviewed_input IS NULL OR EXISTS (
+                  SELECT 1 FROM nhis_batch_claims membership
+                  JOIN nhis_claims claims ON claims.id = membership.claim_id
+                      AND claims.facility_id = membership.facility_id
+                  JOIN invoices ON invoices.id = claims.invoice_id
+                      AND invoices.facility_id = claims.facility_id
+                      AND invoices.patient_id = claims.patient_id
+                  JOIN patients ON patients.id = claims.patient_id
+                      AND patients.facility_id = claims.facility_id
+                  WHERE membership.batch_id = imports.batch_id
+                    AND membership.facility_id = imports.facility_id
+                    AND claims.id = remittance_import_lines.claim_id
+                    AND invoices.id = remittance_import_lines.invoice_id
+              ))
+        )"#,
+    );
     if let Some(match_status) = filters
         .match_status
         .as_deref()
@@ -2583,6 +2758,27 @@ async fn record_nhis_ar_adjustment_inner(
     .fetch_optional(&mut *transaction)
     .await?
     .ok_or(FinancialWriteConflict::ClaimUnavailable)?;
+
+    // Submission locks all member claims before it records the batch marker.
+    // After any wait for that lock, read the marker in a fresh statement. A
+    // standalone adjustment never acquires a batch lock after the claim lock.
+    let uses_batch_settlement: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM nhis_batch_claims membership
+             JOIN nhis_batches batches
+                 ON batches.id = membership.batch_id
+                AND batches.facility_id = membership.facility_id
+             WHERE membership.facility_id = $1 AND membership.claim_id = $2
+               AND batches.submitted_at IS NOT NULL
+         )",
+    )
+    .bind(adjustment.facility_id)
+    .bind(adjustment.claim_id)
+    .fetch_one(&mut *transaction)
+    .await?;
+    if uses_batch_settlement {
+        return Err(FinancialWriteConflict::ClaimUsesBatchSettlement.into());
+    }
 
     let (payer_delta, patient_delta, written_off_delta, reconciled) =
         match adjustment.adjustment_kind {
@@ -2964,6 +3160,10 @@ fn apply_cash_session_filters(
         query.push(" AND cash_sessions.status = ");
         query.push_bind(codec::encode(status)?);
     }
+    if let Some(opened_by_user_id) = filters.opened_by_user_id {
+        query.push(" AND cash_sessions.opened_by_user_id = ");
+        query.push_bind(opened_by_user_id);
+    }
     if let Some(pattern) = like_contains_pattern(filters.search.as_deref()) {
         query.push(" AND (cash_drawers.code ILIKE ");
         query.push_bind(pattern.clone());
@@ -2997,12 +3197,16 @@ pub async fn open_cash_session(
     pool: &PgPool,
     session: NewCashSession,
 ) -> anyhow::Result<CashSessionListItem> {
-    sqlx::query(
+    let mut transaction = pool.begin().await?;
+    let result = sqlx::query(
         r#"
         INSERT INTO cash_sessions (
             id, facility_id, drawer_id, opened_by_user_id, status, opening_float_minor, currency
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'GHS')
+        SELECT $1, drawers.facility_id, drawers.id, $4, $5, $6, 'GHS'
+        FROM cash_drawers AS drawers
+        WHERE drawers.facility_id = $2 AND drawers.id = $3 AND drawers.active
+        FOR SHARE OF drawers
         "#,
     )
     .bind(session.id)
@@ -3011,12 +3215,17 @@ pub async fn open_cash_session(
     .bind(session.actor_user_id)
     .bind(codec::encode(CashSessionStatus::Open)?)
     .bind(session.opening_float_minor)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
+    if result.rows_affected() == 0 {
+        anyhow::bail!("cash drawer is unavailable");
+    }
 
-    fetch_cash_session_by_id(pool, session.facility_id, session.id)
+    let saved = fetch_cash_session_by_id(&mut *transaction, session.facility_id, session.id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("created cash session was not found"))
+        .ok_or_else(|| anyhow::anyhow!("created cash session was not found"))?;
+    transaction.commit().await?;
+    Ok(saved)
 }
 
 pub async fn close_cash_session(
@@ -3027,57 +3236,39 @@ pub async fn close_cash_session(
     actor_user_id: Uuid,
 ) -> anyhow::Result<Option<CashSessionListItem>> {
     let mut transaction = pool.begin().await?;
-    let session = sqlx::query_as::<_, (Uuid, i64)>(
-        r#"
-        SELECT id,
-               opening_float_minor
-               + COALESCE((
-                    SELECT SUM(amount_minor)
-                    FROM payments
-                    WHERE payments.facility_id = cash_sessions.facility_id
-                      AND payments.cash_session_id = cash_sessions.id
-                      AND payments.status = $1
-                      AND payments.method = $2
-               )::bigint, 0) AS expected_cash_minor
-        FROM cash_sessions
-        WHERE facility_id = $3 AND id = $4 AND status = $5
-        FOR UPDATE
-        "#,
+    let session = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM cash_sessions WHERE facility_id = $1 AND id = $2 AND status = 'open' FOR UPDATE",
     )
-    .bind(codec::encode(PaymentStatus::Recorded)?)
-    .bind(codec::encode(PaymentMethod::Cash)?)
     .bind(facility_id)
     .bind(session_id)
-    .bind(codec::encode(CashSessionStatus::Open)?)
     .fetch_optional(&mut *transaction)
     .await?;
-
-    let Some((_id, expected_cash_minor)) = session else {
+    if session.is_none() {
         return Ok(None);
-    };
-    let variance = counted_cash_minor - expected_cash_minor;
-    sqlx::query(
-        r#"
-        UPDATE cash_sessions
-        SET status = $1,
-            counted_cash_minor = $2,
-            variance_minor = $3,
-            closed_by_user_id = $4,
-            closed_at = now()
-        WHERE facility_id = $5 AND id = $6
-        "#,
-    )
-    .bind(codec::encode(CashSessionStatus::Closed)?)
-    .bind(counted_cash_minor)
-    .bind(variance)
-    .bind(actor_user_id)
-    .bind(facility_id)
-    .bind(session_id)
-    .execute(&mut *transaction)
-    .await?;
+    }
+    // A statement that waited for a session writer can still have an older
+    // MVCC snapshot. Compute the balance in a fresh statement after the lock.
+    let mut close = QueryBuilder::<Postgres>::new(
+        "UPDATE cash_sessions SET status = 'closed', counted_cash_minor = ",
+    );
+    close.push_bind(counted_cash_minor);
+    close.push(", variance_minor = ");
+    close.push_bind(counted_cash_minor);
+    close.push(" - ");
+    close.push(OPEN_SESSION_EXPECTED_CASH);
+    close.push(", closed_by_user_id = ");
+    close.push_bind(actor_user_id);
+    close.push(", closed_at = clock_timestamp() WHERE facility_id = ");
+    close.push_bind(facility_id);
+    close.push(" AND id = ");
+    close.push_bind(session_id);
+    close.build().execute(&mut *transaction).await?;
 
+    let saved = fetch_cash_session_by_id(&mut *transaction, facility_id, session_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("closed cash session was not found"))?;
     transaction.commit().await?;
-    fetch_cash_session_by_id(pool, facility_id, session_id).await
+    Ok(Some(saved))
 }
 
 async fn lock_invoice_in_transaction(
@@ -3251,8 +3442,30 @@ fn remittance_query() -> QueryBuilder<'static, Postgres> {
     )
 }
 
+const OPEN_SESSION_EXPECTED_CASH: &str = r#"
+    (cash_sessions.opening_float_minor + COALESCE((
+        SELECT SUM(payments.amount_minor - COALESCE((
+            SELECT SUM(reversals.amount_minor)
+            FROM payment_reversal_ledger AS reversals
+            WHERE reversals.facility_id = payments.facility_id
+              AND reversals.payment_id = payments.id
+        ), 0))
+        FROM payments
+        WHERE payments.facility_id = cash_sessions.facility_id
+          AND payments.cash_session_id = cash_sessions.id
+          AND payments.status = 'recorded'
+          AND payments.method = 'cash'
+    ), 0) + COALESCE((
+        SELECT SUM(CASE movements.direction WHEN 'in' THEN movements.amount_minor
+                       ELSE -movements.amount_minor END)
+        FROM cash_session_movements AS movements
+        WHERE movements.facility_id = cash_sessions.facility_id
+          AND movements.cash_session_id = cash_sessions.id
+    ), 0))::bigint
+"#;
+
 fn cash_session_query() -> QueryBuilder<'static, Postgres> {
-    QueryBuilder::new(
+    let mut query = QueryBuilder::new(
         r#"
         SELECT cash_sessions.id,
                cash_sessions.drawer_id,
@@ -3261,15 +3474,15 @@ fn cash_session_query() -> QueryBuilder<'static, Postgres> {
                users.display_name AS opened_by_display_name,
                cash_sessions.status,
                cash_sessions.opening_float_minor,
-               cash_sessions.opening_float_minor
-               + COALESCE((
-                    SELECT SUM(amount_minor)
-                    FROM payments
-                    WHERE payments.facility_id = cash_sessions.facility_id
-                      AND payments.cash_session_id = cash_sessions.id
-                      AND payments.status = 'recorded'
-                      AND payments.method = 'cash'
-               )::bigint, 0) AS expected_cash_minor,
+               COALESCE(CASE WHEN cash_sessions.status = 'closed'
+                   THEN cash_sessions.counted_cash_minor - cash_sessions.variance_minor
+               END,
+        "#,
+    );
+    query.push(OPEN_SESSION_EXPECTED_CASH);
+    query.push(
+        r#"
+               ) AS expected_cash_minor,
                cash_sessions.counted_cash_minor,
                cash_sessions.variance_minor,
                cash_sessions.currency,
@@ -3280,7 +3493,8 @@ fn cash_session_query() -> QueryBuilder<'static, Postgres> {
             AND cash_drawers.facility_id = cash_sessions.facility_id
         LEFT JOIN users ON users.id = cash_sessions.opened_by_user_id
         "#,
-    )
+    );
+    query
 }
 
 async fn fetch_invoice_by_id<'e, E>(
@@ -3312,8 +3526,40 @@ pub async fn get_invoice(
     fetch_invoice_by_id(pool, facility_id, invoice_id).await
 }
 
-async fn fetch_payment_by_id(
+pub async fn list_invoice_print_lines(
     pool: &PgPool,
+    facility_id: Uuid,
+    invoice_id: Uuid,
+    limit: i64,
+) -> anyhow::Result<Vec<InvoicePrintLine>> {
+    let rows = sqlx::query_as::<_, (String, i64, i64, i64, String)>(
+        "SELECT description, quantity, unit_amount_minor, line_amount_minor, currency
+         FROM invoice_lines WHERE facility_id=$1 AND invoice_id=$2
+         ORDER BY created_at, id LIMIT $3",
+    )
+    .bind(facility_id)
+    .bind(invoice_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(description, quantity, unit_amount_minor, line_amount_minor, currency)| {
+                InvoicePrintLine {
+                    description,
+                    quantity,
+                    unit_amount_minor,
+                    line_amount_minor,
+                    currency,
+                }
+            },
+        )
+        .collect())
+}
+
+async fn fetch_payment_by_id<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
     facility_id: Uuid,
     id: Uuid,
 ) -> anyhow::Result<Option<PaymentListItem>> {
@@ -3324,7 +3570,7 @@ async fn fetch_payment_by_id(
     query.push_bind(id);
     query
         .build_query_as::<PaymentRow>()
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?
         .map(payment_from_row)
         .transpose()
@@ -3516,29 +3762,14 @@ async fn fetch_batch_by_id(
         .transpose()
 }
 
-async fn fetch_remittance_by_id(
-    pool: &PgPool,
+async fn fetch_cash_session_by_id<'e, E>(
+    executor: E,
     facility_id: Uuid,
     id: Uuid,
-) -> anyhow::Result<Option<RemittanceImportListItem>> {
-    let mut query = remittance_query();
-    query.push(" WHERE facility_id = ");
-    query.push_bind(facility_id);
-    query.push(" AND id = ");
-    query.push_bind(id);
-    query
-        .build_query_as::<RemittanceRow>()
-        .fetch_optional(pool)
-        .await?
-        .map(remittance_from_row)
-        .transpose()
-}
-
-async fn fetch_cash_session_by_id(
-    pool: &PgPool,
-    facility_id: Uuid,
-    id: Uuid,
-) -> anyhow::Result<Option<CashSessionListItem>> {
+) -> anyhow::Result<Option<CashSessionListItem>>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
     let mut query = cash_session_query();
     query.push(" WHERE cash_sessions.facility_id = ");
     query.push_bind(facility_id);
@@ -3546,7 +3777,7 @@ async fn fetch_cash_session_by_id(
     query.push_bind(id);
     query
         .build_query_as::<CashSessionRow>()
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?
         .map(cash_session_from_row)
         .transpose()
@@ -3589,7 +3820,7 @@ fn push_invoice_filters(
         filters.date_from,
         filters.date_to,
     );
-    if let Some(pattern) = like_contains_pattern(filters.search.as_deref()) {
+    for pattern in billing_search_patterns(filters.search.as_deref()) {
         push_billing_search_filter(
             query,
             &["invoices.invoice_number"],
@@ -3742,9 +3973,47 @@ fn start_of_day_utc(date: NaiveDate) -> DateTime<Utc> {
 
 fn like_contains_pattern(search: Option<&str>) -> Option<String> {
     let search = search?.trim();
-    if search.is_empty() {
-        return None;
+    (!search.is_empty()).then(|| literal_contains_pattern(search))
+}
+
+fn billing_search_patterns(search: Option<&str>) -> Vec<String> {
+    const MAX_SEARCH_TERMS: usize = 16;
+    static TERMS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,]+"#)
+            .expect("constant billing search expression")
+    });
+
+    let Some(search) = search else {
+        return Vec::new();
+    };
+    let mut patterns = Vec::new();
+    for term in TERMS.find_iter(search).map(|term| term.as_str()) {
+        if patterns.len() == MAX_SEARCH_TERMS {
+            // Preserve the former phrase search for long queries and bound SQL predicate growth.
+            return like_contains_pattern(Some(search)).into_iter().collect();
+        }
+        if let Some(phrase) = term
+            .strip_prefix('"')
+            .and_then(|term| term.strip_suffix('"'))
+        {
+            patterns.push(literal_contains_pattern(
+                &phrase.replace(r#"\""#, "\"").replace(r"\\", r"\"),
+            ));
+        } else if let Some(phrase) = term
+            .strip_prefix('\'')
+            .and_then(|term| term.strip_suffix('\''))
+        {
+            patterns.push(literal_contains_pattern(
+                &phrase.replace(r"\'", "'").replace(r"\\", r"\"),
+            ));
+        } else {
+            patterns.push(literal_contains_pattern(term));
+        }
     }
+    patterns
+}
+
+fn literal_contains_pattern(search: &str) -> String {
     let mut escaped = String::with_capacity(search.len());
     for ch in search.chars() {
         match ch {
@@ -3754,7 +4023,7 @@ fn like_contains_pattern(search: Option<&str>) -> Option<String> {
             _ => escaped.push(ch),
         }
     }
-    Some(format!("%{escaped}%"))
+    format!("%{escaped}%")
 }
 
 fn service_from_row(row: ServiceRow) -> anyhow::Result<ServiceCatalogItem> {
@@ -3763,6 +4032,8 @@ fn service_from_row(row: ServiceRow) -> anyhow::Result<ServiceCatalogItem> {
         code: row.code,
         name: row.name,
         service_kind: codec::decode::<ServiceKind>(&row.service_kind)?,
+        category_id: row.category_id,
+        category_name: row.category_name,
         active: row.active,
         active_price_id: row.active_price_id,
         active_price_amount_minor: row.active_price_amount_minor,
@@ -4121,3 +4392,4 @@ fn export_checksum(
     hasher.update(total_amount_minor.to_be_bytes());
     format!("{:x}", hasher.finalize())
 }
+pub mod admission_balances;

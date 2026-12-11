@@ -131,6 +131,16 @@ async function holdDenialBody(read, { malformed = false, code = 'permission_deni
   await waitFor(() => expect(screen.getByLabelText('Actual workflow access')).toHaveTextContent('blocked'));
   return { originalDecision, release: () => act(async () => { await release(); }) };
 }
+function holdNextScopeDigest() {
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  let resumeScopeDigest;
+  const scopeDigestGate = new Promise(resolve => { resumeScopeDigest = resolve; });
+  vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    await scopeDigestGate;
+    return digest(...args);
+  });
+  return resumeScopeDigest;
+}
 async function primeReload(kind) {
   await expect(definitions[kind].api.write(command)).rejects.toMatchObject({ name: kind === 'service' ? 'ServiceUnconfirmedError' : 'StorageLocationUnconfirmedError' });
   resetWriteUncertaintyForTests({ preserveStorage: true }); activate();
@@ -204,7 +214,8 @@ it.each(kinds.flatMap(kind => [false, true].map(malformed => [kind, malformed]))
   await waitFor(() => expect(witnesses.some(value => value.method === 'original' && value.current)).toBe(true)); await screen.findByText('Own current consumer denied');
   expect(screen.queryByText(/Original action:/)).not.toBeInTheDocument(); assertUnresolved();
   await act(async () => { await establish(); view.update(); });
-  expect(screen.getByText('Own current consumer denied')).toBeInTheDocument(); expect(screen.queryByText(/Original action:/)).not.toBeInTheDocument(); assertUnresolved();
+  expect(screen.getByText('Own current consumer denied')).toBeInTheDocument(); expect(screen.queryByText(/Original action:/)).not.toBeInTheDocument();
+  await waitFor(() => assertUnresolved());
 });
 it.each(kinds)('settles an old %s original read after unrelated403 without publishing or acknowledging its successful body', async kind => {
   await prepareKind(kind); await primeReload(kind); mount(kind, 'reload'); fireEvent.click(screen.getByRole('button', { name: definitions[kind].find })); await waitFor(() => expect(ownReads).toHaveLength(1));
@@ -214,13 +225,28 @@ it.each(kinds)('settles an old %s original read after unrelated403 without publi
   expect(screen.getByRole('button', { name: definitions[kind].find })).toBeDisabled(); expect(screen.queryByText(/Original action:/)).not.toBeInTheDocument(); assertUnresolved();
 });
 it('does not apply an old location original403 after a committed actor A→B→A', async () => {
-  await prepareKind('location'); await primeReload('location'); const originalUser = structuredClone(user), view = mount('location', 'reload');
+  await prepareKind('location'); await primeReload('location');
+  const originalMarker = sessionStorage.getItem(WRITE_UNCERTAINTY_KEY);
+  const originalEntryId = getWriteUncertaintySnapshot().entries[0].id;
+  const originalUser = structuredClone(user), view = mount('location', 'reload');
   fireEvent.click(screen.getByRole('button', { name: definitions.location.find })); await waitFor(() => expect(ownReads).toHaveLength(1)); const old = ownReads[0];
   user = { ...user, id: '21212121-2121-4121-8121-000000000099' }; issueBearer(); await act(async () => { await establish(); view.update(); });
-  user = originalUser; issueBearer(); await act(async () => { await establish(); view.update(); });
-  expect(old.signal.aborted).toBe(true); await releaseRead(old, failure('old_actor_denial', 403));
-  expect(screen.queryByText('Own current consumer denied')).not.toBeInTheDocument(); expect(witnesses.some(value => value.method === 'original' && value.current)).toBe(false);
-  expect(screen.getByRole('button', { name: definitions.location.find })).toBeEnabled(); assertUnresolved();
+  const resumeScopeDigest = holdNextScopeDigest();
+  try {
+    user = originalUser; issueBearer(); await act(async () => { await establish(); view.update(); });
+    expect(old.signal.aborted).toBe(true); await releaseRead(old, failure('old_actor_denial', 403));
+    expect(screen.queryByText('Own current consumer denied')).not.toBeInTheDocument();
+    expect(witnesses.some(value => value.method === 'original' && value.current)).toBe(false);
+    expect(sessionStorage.getItem(WRITE_UNCERTAINTY_KEY)).toBe(originalMarker);
+  } finally {
+    resumeScopeDigest();
+  }
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: definitions.location.find })).toBeEnabled();
+    assertUnresolved();
+  });
+  expect(getWriteUncertaintySnapshot().entries[0].id).toBe(originalEntryId);
+  expect(sessionStorage.getItem(WRITE_UNCERTAINTY_KEY)).toBe(originalMarker);
 });
 async function startUncertainServiceRecovery() {
   await prepareKind('service'); const view = mount('service', 'command');
@@ -236,11 +262,28 @@ it('confirms an explicit current service original GET without a second POST', as
   expect(command.input).toEqual(originalInput); expect(posts).toHaveLength(1); expect(recorded).toHaveBeenCalledTimes(1); expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
 });
 it.each([false, true])('accepts a current service recover-only403 without self-cancelling its witness, malformed=%s', async malformed => {
-  const { view, read, originalInput } = await startUncertainServiceRecovery(), held = await holdDenialBody(read, { malformed });
+  const { view, read, originalInput } = await startUncertainServiceRecovery();
+  const originalMarker = sessionStorage.getItem(WRITE_UNCERTAINTY_KEY);
+  const originalEntryId = getWriteUncertaintySnapshot().entries[0]?.id;
+  expect(originalMarker).toContain(originalInput.client_request_id);
+  const held = await holdDenialBody(read, { malformed });
   try { expect(read.signal.aborted).toBe(false); } finally { await held.release(); }
   await screen.findByText('Own current consumer denied'); expect(witnesses.some(value => value.method === 'recover' && value.current)).toBe(true);
   expect(command.input).toEqual(originalInput); assertUnresolved(); expect(recorded).not.toHaveBeenCalled();
-  await act(async () => { await establish(); view.update(); }); expect(screen.getByText('Own current consumer denied')).toBeInTheDocument(); assertUnresolved();
+  // The network refresh can finish before the uncertainty ledger republishes
+  // the same principal's entries. Hold that digest to exercise the ordering.
+  const resumeScopeDigest = holdNextScopeDigest();
+  try {
+    await act(async () => { await establish(); view.update(); });
+    expect(screen.getByText('Own current consumer denied')).toBeInTheDocument();
+    expect(sessionStorage.getItem(WRITE_UNCERTAINTY_KEY)).toBe(originalMarker);
+    expect(posts).toHaveLength(1);
+  } finally {
+    resumeScopeDigest();
+  }
+  await waitFor(() => assertUnresolved());
+  expect(getWriteUncertaintySnapshot().entries[0].id).toBe(originalEntryId);
+  expect(sessionStorage.getItem(WRITE_UNCERTAINTY_KEY)).toBe(originalMarker);
 });
 it('keeps an actual service recovery reauth_required unresolved without terminal access denial or automatic replay', async () => {
   const { read, originalInput } = await startUncertainServiceRecovery(), held = await holdDenialBody(read, { code: 'reauth_required' });

@@ -2,16 +2,16 @@ import { cn } from '@/lib/utils'
 
 const SIZE_STYLES = {
   md: {
-    padding: 'px-4 sm:px-6 py-4 sm:py-6',
-    title: 'text-3xl sm:text-4xl',
-    description: 'mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground',
-    meta: 'mb-1 text-xs font-medium text-muted-foreground',
+    padding: 'px-5 sm:px-7 py-5',
+    title: 'text-[26px] sm:text-[30px]',
+    description: 'mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground',
+    meta: 'mb-1 text-xs font-medium tracking-[0.01em] text-muted-foreground',
   },
   lg: {
-    padding: 'px-4 sm:px-6 py-6 sm:py-8',
-    title: 'text-4xl sm:text-5xl',
-    description: 'mt-2 max-w-2xl text-sm sm:text-base leading-relaxed text-muted-foreground',
-    meta: 'mb-2 text-xs font-medium text-muted-foreground',
+    padding: 'px-5 sm:px-7 py-6 sm:py-7',
+    title: 'text-[30px] sm:text-[36px]',
+    description: 'mt-2 max-w-2xl text-sm sm:text-[15px] leading-relaxed text-muted-foreground',
+    meta: 'mb-1.5 text-xs font-medium tracking-[0.01em] text-muted-foreground',
   },
 }
 

@@ -1,15 +1,19 @@
 use chrono::{DateTime, Utc};
 use hms_domain::ward::{
     AdmissionStatus, BedStatus, DischargeBlocker, DischargeBlockerKind, DischargeBlockerStatus,
-    DischargeCaseListItem, DischargeInvoiceSummary, DischargeStatus, DischargeWorkflowAction,
+    DischargeCancellationDetail, DischargeCancellationEvidence, DischargeCaseDetail,
+    DischargeCaseListItem, DischargeInvoiceSummary, DischargeNursingRelease,
+    DischargeNursingReleaseStatus, DischargeStatus, DischargeWorkflowAction,
 };
 use hms_observability::observe_db_query;
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::codec;
 use crate::PgPool;
 
+use super::nursing_access::{self, NursingActor, NursingError};
 use super::{AdmissionContext, WardCursor};
 
 #[derive(Clone, Debug, FromRow)]
@@ -56,15 +60,31 @@ struct DischargeCompletionContextRow {
     bed_id: Option<Uuid>,
 }
 
+#[derive(Debug)]
+pub struct DischargeAdmissionNotPending;
+
+impl std::fmt::Display for DischargeAdmissionNotPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the admission is not pending discharge")
+    }
+}
+
+impl std::error::Error for DischargeAdmissionNotPending {}
+
 pub async fn list_discharge_cases(
     pool: &PgPool,
     facility_id: Uuid,
+    admission_case_id: Option<Uuid>,
     cursor: Option<WardCursor>,
     limit: i64,
 ) -> anyhow::Result<Vec<DischargeCaseListItem>> {
     let mut query = discharge_query();
     query.push(" WHERE discharge_cases.facility_id = ");
     query.push_bind(facility_id);
+    if let Some(admission_case_id) = admission_case_id {
+        query.push(" AND discharge_cases.admission_case_id = ");
+        query.push_bind(admission_case_id);
+    }
     if let Some(cursor) = cursor {
         query.push(" AND (discharge_cases.requested_at, discharge_cases.id) > (");
         query.push_bind(cursor.occurred_at);
@@ -103,6 +123,45 @@ pub async fn get_discharge_case(
     row.map(discharge_from_row).transpose()
 }
 
+#[derive(FromRow)]
+struct DischargeCaseDetailRow {
+    #[sqlx(flatten)]
+    case: DischargeCaseRow,
+    cancellation_revision: i64,
+}
+
+pub async fn get_discharge_case_detail(
+    pool: &PgPool,
+    facility_id: Uuid,
+    discharge_case_id: Uuid,
+) -> anyhow::Result<Option<DischargeCaseDetail>> {
+    let mut query = QueryBuilder::<Postgres>::new(
+        "SELECT detail.*, COALESCE((SELECT revision FROM discharge_cancellation_events WHERE facility_id = ",
+    );
+    query.push_bind(facility_id);
+    query.push(" AND discharge_case_id = detail.id ORDER BY revision DESC LIMIT 1), 0) AS cancellation_revision FROM (");
+    query.push(discharge_query().sql());
+    query.push(" WHERE discharge_cases.facility_id = ");
+    query.push_bind(facility_id);
+    query.push(" AND discharge_cases.id = ");
+    query.push_bind(discharge_case_id);
+    query.push(") detail");
+    let row = observe_db_query(
+        "ward.discharge_cases.get_detail",
+        query
+            .build_query_as::<DischargeCaseDetailRow>()
+            .fetch_optional(pool),
+    )
+    .await?;
+    row.map(|row| {
+        Ok(DischargeCaseDetail {
+            case: discharge_from_row(row.case)?,
+            cancellation_revision: row.cancellation_revision,
+        })
+    })
+    .transpose()
+}
+
 pub async fn request_discharge(
     pool: &PgPool,
     id: Uuid,
@@ -113,7 +172,8 @@ pub async fn request_discharge(
     actor_user_id: Uuid,
 ) -> anyhow::Result<DischargeCaseListItem> {
     let mut transaction = pool.begin().await?;
-    observe_db_query(
+    // Take the discharge row before updating its admission, as completion does.
+    let discharge = observe_db_query(
         "ward.discharge_cases.request.insert",
         sqlx::query(
             r#"
@@ -133,6 +193,9 @@ pub async fn request_discharge(
             encounter_id = COALESCE(EXCLUDED.encounter_id, discharge_cases.encounter_id),
             visit_id = COALESCE(EXCLUDED.visit_id, discharge_cases.visit_id),
             updated_at = now()
+        WHERE discharge_cases.facility_id = EXCLUDED.facility_id
+          AND discharge_cases.patient_id = EXCLUDED.patient_id
+          AND discharge_cases.status IN ('requested', 'cancelled')
         "#,
         )
         .bind(id)
@@ -146,28 +209,232 @@ pub async fn request_discharge(
         .execute(&mut *transaction),
     )
     .await?;
+    if discharge.rows_affected() == 0 {
+        anyhow::bail!("discharge can no longer be requested");
+    }
 
-    observe_db_query(
+    let admission_update = observe_db_query(
         "ward.discharge_cases.request.mark_admission_pending",
         sqlx::query(
             r#"
         UPDATE admission_cases
         SET status = $1,
             updated_at = now()
-        WHERE facility_id = $2 AND id = $3
+        WHERE facility_id = $2 AND id = $3 AND patient_id = $4
+          AND status IN ('admitted', 'discharge_pending')
         "#,
         )
         .bind(codec::encode(AdmissionStatus::DischargePending)?)
         .bind(facility_id)
         .bind(admission.id)
+        .bind(admission.patient_id)
         .execute(&mut *transaction),
     )
     .await?;
+    if admission_update.rows_affected() == 0 {
+        anyhow::bail!("discharge requires an active admission");
+    }
 
+    let item = discharge_item_by_admission(&mut *transaction, facility_id, admission.id).await?;
     transaction.commit().await?;
-    discharge_item_by_admission(pool, facility_id, admission.id).await
+    Ok(item)
 }
 
+/// Exact case scope resolved by the service before accepting nursing narrative.
+#[derive(Clone, Copy, FromRow)]
+pub struct NursingReleaseTarget {
+    pub discharge_id: Uuid,
+    pub admission_id: Uuid,
+    pub patient_id: Uuid,
+    pub ward_id: Uuid,
+}
+
+#[derive(Debug)]
+pub struct NursingReleaseAlreadyRecorded;
+
+impl std::fmt::Display for NursingReleaseAlreadyRecorded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("nursing release already recorded")
+    }
+}
+
+impl std::error::Error for NursingReleaseAlreadyRecorded {}
+
+#[derive(FromRow)]
+struct NursingReleaseSource {
+    admission_case_id: Uuid,
+    patient_id: Uuid,
+    status: String,
+    nursing_release_education: Option<String>,
+    nursing_release_instructions: Option<String>,
+    nursing_released_at: Option<DateTime<Utc>>,
+    nursing_released_by_user_id: Option<Uuid>,
+}
+
+impl NursingReleaseSource {
+    fn has_evidence(&self) -> bool {
+        self.nursing_released_at.is_some()
+            || self.nursing_released_by_user_id.is_some()
+            || self.nursing_release_education.is_some()
+            || self.nursing_release_instructions.is_some()
+    }
+}
+
+#[derive(FromRow)]
+struct NursingReleaseReadRow {
+    id: Uuid,
+    #[sqlx(flatten)]
+    source: NursingReleaseSource,
+    has_local_author: bool,
+}
+
+#[derive(FromRow)]
+struct NursingReleaseAdmission {
+    ward_id: Uuid,
+    status: String,
+    ward_active: bool,
+}
+
+impl NursingReleaseAdmission {
+    fn allows_release(&self) -> bool {
+        self.status == "discharge_pending" && self.ward_active
+    }
+}
+
+pub async fn nursing_release_target(
+    pool: &PgPool,
+    facility_id: Uuid,
+    discharge_id: Uuid,
+) -> anyhow::Result<Option<NursingReleaseTarget>> {
+    Ok(observe_db_query(
+        "ward.discharge_cases.nursing_release.target",
+        sqlx::query_as(
+            r#"
+            SELECT d.id AS discharge_id, d.admission_case_id AS admission_id,
+                   d.patient_id, a.ward_id
+            FROM discharge_cases d
+            JOIN admission_cases a ON a.facility_id = d.facility_id
+                 AND a.id = d.admission_case_id AND a.patient_id = d.patient_id
+            WHERE d.facility_id = $1 AND d.id = $2
+            "#,
+        )
+        .bind(facility_id)
+        .bind(discharge_id)
+        .fetch_optional(pool),
+    )
+    .await?)
+}
+
+pub async fn read_admission_nursing_release(
+    pool: &PgPool,
+    mut actor: NursingActor,
+    admission_id: Uuid,
+    patient_id: Uuid,
+    expected_ward_id: Uuid,
+) -> anyhow::Result<Option<DischargeNursingRelease>> {
+    let facility_id = actor.facility_id;
+    let mut tx = pool.begin().await?;
+    // Lock in the same order as the release write and discharge completion.
+    let source = observe_db_query(
+        "ward.discharge_cases.nursing_release.read",
+        sqlx::query_as::<_, NursingReleaseReadRow>(
+            r#"
+            SELECT d.id, d.admission_case_id, d.patient_id, d.status, d.nursing_release_education,
+                   d.nursing_release_instructions, d.nursing_released_at, d.nursing_released_by_user_id,
+                   EXISTS (SELECT 1 FROM users u WHERE u.id = d.nursing_released_by_user_id
+                                                  AND u.facility_id = d.facility_id) AS has_local_author
+            FROM discharge_cases d
+            WHERE d.facility_id = $1 AND d.admission_case_id = $2
+            FOR SHARE OF d
+            "#,
+        )
+        .bind(facility_id)
+        .bind(admission_id)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    let admission =
+        lock_nursing_release_admission(&mut tx, facility_id, admission_id, patient_id).await?;
+    let wards = nursing_access::verify(&mut tx, &mut actor).await?;
+    nursing_access::ward(&wards, admission.ward_id)?;
+    if admission.ward_id != expected_ward_id {
+        return Err(NursingError::InvalidContext.into());
+    }
+
+    let result = if let Some(NursingReleaseReadRow {
+        id,
+        source,
+        has_local_author,
+    }) = source
+    {
+        if source.patient_id != patient_id {
+            return Err(NursingError::InvalidContext.into());
+        }
+        let discharge_status = codec::decode(&source.status)?;
+        let has_text = |text: Option<&str>| text.is_some_and(|text| !text.trim().is_empty());
+        let release_status = if source.nursing_released_at.is_some()
+            && has_local_author
+            && has_text(source.nursing_release_education.as_deref())
+            && has_text(source.nursing_release_instructions.as_deref())
+        {
+            DischargeNursingReleaseStatus::Recorded
+        } else if source.has_evidence() {
+            DischargeNursingReleaseStatus::Incomplete
+        } else {
+            DischargeNursingReleaseStatus::NotRecorded
+        };
+        Some(DischargeNursingRelease {
+            discharge_case_id: id,
+            admission_case_id: admission_id,
+            patient_id,
+            ward_id: admission.ward_id,
+            discharge_status,
+            release_status,
+            can_record: release_status == DischargeNursingReleaseStatus::NotRecorded
+                && discharge_status == DischargeStatus::Requested
+                && admission.allows_release(),
+            recorded_at: source.nursing_released_at,
+            recorded_by_current_user: source.nursing_released_by_user_id == Some(actor.user_id)
+                && release_status == DischargeNursingReleaseStatus::Recorded,
+            education: source.nursing_release_education,
+            instructions: source.nursing_release_instructions,
+        })
+    } else {
+        None
+    };
+    nursing_access::deadline(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn lock_nursing_release_admission(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+    admission_id: Uuid,
+    patient_id: Uuid,
+) -> anyhow::Result<NursingReleaseAdmission> {
+    observe_db_query(
+        "ward.discharge_cases.nursing_release.admission",
+        sqlx::query_as(
+            r#"
+            SELECT a.ward_id, a.status, w.status = 'active' AS ward_active
+            FROM admission_cases a
+            JOIN patients p ON p.id = a.patient_id AND p.facility_id = a.facility_id
+            JOIN wards w ON w.id = a.ward_id AND w.facility_id = a.facility_id
+            WHERE a.facility_id = $1 AND a.id = $2 AND a.patient_id = $3
+            FOR SHARE OF a, p, w
+            "#,
+        )
+        .bind(facility_id)
+        .bind(admission_id)
+        .bind(patient_id)
+        .fetch_optional(&mut **tx),
+    )
+    .await?
+    .ok_or_else(|| NursingError::InvalidContext.into())
+}
+
+/// Trusted repository entry point. HTTP writes must retain the nursing actor proof.
 pub async fn record_nursing_release(
     pool: &PgPool,
     facility_id: Uuid,
@@ -176,38 +443,141 @@ pub async fn record_nursing_release(
     instructions: String,
     actor_user_id: Uuid,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
-    let row = observe_db_query(
-        "ward.discharge_cases.nursing_release",
-        sqlx::query_as::<_, DischargeContextRow>(
+    record_nursing_release_inner(
+        pool,
+        facility_id,
+        discharge_case_id,
+        education,
+        instructions,
+        actor_user_id,
+        None,
+    )
+    .await
+}
+
+pub async fn record_nursing_release_authorized(
+    pool: &PgPool,
+    actor: NursingActor,
+    target: NursingReleaseTarget,
+    education: String,
+    instructions: String,
+) -> anyhow::Result<Option<DischargeCaseListItem>> {
+    record_nursing_release_inner(
+        pool,
+        actor.facility_id,
+        target.discharge_id,
+        education,
+        instructions,
+        actor.user_id,
+        Some((actor, target)),
+    )
+    .await
+}
+
+async fn record_nursing_release_inner(
+    pool: &PgPool,
+    facility_id: Uuid,
+    discharge_case_id: Uuid,
+    education: String,
+    instructions: String,
+    actor_user_id: Uuid,
+    mut authorization: Option<(NursingActor, NursingReleaseTarget)>,
+) -> anyhow::Result<Option<DischargeCaseListItem>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    // Follow discharge -> admission ordering used by request, cancel and completion.
+    let source = observe_db_query(
+        "ward.discharge_cases.nursing_release.source",
+        sqlx::query_as::<_, NursingReleaseSource>(
             r#"
-        UPDATE discharge_cases
-        SET nursing_release_education = $1,
-            nursing_release_instructions = $2,
-            nursing_released_at = now(),
-            nursing_released_by_user_id = $3,
-            updated_at = now()
-        WHERE facility_id = $4
-          AND id = $5
-          AND status = $6
-        RETURNING admission_case_id
-        "#,
+            SELECT admission_case_id, patient_id, status, nursing_release_education,
+                   nursing_release_instructions, nursing_released_at, nursing_released_by_user_id
+            FROM discharge_cases
+            WHERE facility_id = $1 AND id = $2
+            FOR UPDATE
+            "#,
         )
-        .bind(education)
-        .bind(instructions)
-        .bind(actor_user_id)
         .bind(facility_id)
         .bind(discharge_case_id)
-        .bind(codec::encode(DischargeStatus::Requested)?)
-        .fetch_optional(pool),
+        .fetch_optional(&mut *tx),
     )
     .await?;
-
-    match row {
-        Some(row) => Ok(Some(
-            discharge_item_by_admission(pool, facility_id, row.admission_case_id).await?,
-        )),
-        None => Ok(None),
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    let admission = lock_nursing_release_admission(
+        &mut tx,
+        facility_id,
+        source.admission_case_id,
+        source.patient_id,
+    )
+    .await?;
+    if let Some((actor, target)) = authorization.as_mut() {
+        let wards = nursing_access::verify(&mut tx, actor).await?;
+        nursing_access::ward(&wards, admission.ward_id)?;
+        if source.patient_id != target.patient_id
+            || source.admission_case_id != target.admission_id
+            || admission.ward_id != target.ward_id
+        {
+            return Err(NursingError::InvalidContext.into());
+        }
     }
+    if source.status != codec::encode(DischargeStatus::Requested)? || !admission.allows_release() {
+        return Ok(None);
+    }
+
+    if source.has_evidence() {
+        // Existing or partially imported evidence is immutable. A retry is only
+        // a read when the complete original record matches this actor and text.
+        if source.nursing_released_at.is_none()
+            || source.nursing_released_by_user_id != Some(actor_user_id)
+            || source.nursing_release_education.as_deref() != Some(education.as_str())
+            || source.nursing_release_instructions.as_deref() != Some(instructions.as_str())
+        {
+            return Err(NursingReleaseAlreadyRecorded.into());
+        }
+    } else {
+        observe_db_query(
+            "ward.discharge_cases.nursing_release.record",
+            sqlx::query(
+                r#"
+                UPDATE discharge_cases
+                SET nursing_release_education = $1,
+                    nursing_release_instructions = $2,
+                    nursing_released_at = statement_timestamp(),
+                    nursing_released_by_user_id = $3,
+                    updated_at = statement_timestamp()
+                WHERE facility_id = $4 AND id = $5
+                "#,
+            )
+            .bind(education)
+            .bind(instructions)
+            .bind(actor_user_id)
+            .bind(facility_id)
+            .bind(discharge_case_id)
+            .execute(&mut *tx),
+        )
+        .await?;
+        if let Some((actor, _)) = authorization.as_ref() {
+            nursing_access::audit(
+                &mut tx,
+                actor,
+                discharge_case_id,
+                "nursing.discharge_release.recorded",
+                "discharge_case",
+            )
+            .await?;
+        }
+    }
+    let result =
+        discharge_item_by_admission(&mut *tx, facility_id, source.admission_case_id).await?;
+    if let Some((actor, _)) = authorization.as_ref() {
+        nursing_access::deadline(&mut tx, actor).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(result))
 }
 
 pub async fn hold_discharge_blocker(
@@ -229,6 +599,7 @@ pub async fn hold_discharge_blocker(
             WHERE facility_id = $1
               AND id = $2
               AND status = $3
+            FOR UPDATE
         ),
         upserted AS (
             INSERT INTO discharge_blocker_holds (
@@ -409,51 +780,121 @@ pub async fn complete_discharge(
     facility_id: Uuid,
     discharge_case_id: Uuid,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
-    complete_discharge_inner(pool, facility_id, discharge_case_id, None).await
+    complete_discharge_inner(pool, facility_id, discharge_case_id, None, None, None).await
 }
 pub async fn complete_discharge_authorized(
     pool: &PgPool,
     actor: super::admission_advisories::AdmissionClosureActor,
     discharge_case_id: Uuid,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
-    complete_discharge_inner(pool, actor.facility_id, discharge_case_id, Some(actor)).await
+    complete_discharge_reviewed(pool, actor, discharge_case_id, None, None).await
+}
+
+pub async fn complete_discharge_reviewed(
+    pool: &PgPool,
+    actor: super::admission_advisories::AdmissionClosureActor,
+    discharge_case_id: Uuid,
+    expected_cancellation_revision: Option<i64>,
+    expected_placement_revision: Option<i64>,
+) -> anyhow::Result<Option<DischargeCaseListItem>> {
+    complete_discharge_inner(
+        pool,
+        actor.facility_id,
+        discharge_case_id,
+        Some(actor),
+        expected_cancellation_revision,
+        expected_placement_revision,
+    )
+    .await
 }
 async fn complete_discharge_inner(
     pool: &PgPool,
     facility_id: Uuid,
     discharge_case_id: Uuid,
     mut actor: Option<super::admission_advisories::AdmissionClosureActor>,
+    expected_cancellation_revision: Option<i64>,
+    expected_placement_revision: Option<i64>,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
-    let existing = get_discharge_case(pool, facility_id, discharge_case_id).await?;
-    let Some(existing) = existing else {
-        return Ok(None);
-    };
-    let open_blockers: Vec<_> = existing
-        .blockers
-        .iter()
-        .filter(|blocker| blocker.blocking && blocker.status != DischargeBlockerStatus::Completed)
-        .filter(|blocker| blocker.status != DischargeBlockerStatus::Overridden)
-        .collect();
-    if !open_blockers.is_empty() {
-        anyhow::bail!("discharge blockers are still open");
-    }
-
     let mut transaction = pool.begin().await?;
+    // Refresh the clearance snapshot after waiting for a financial writer,
+    // even if this connection normally uses a fixed transaction snapshot.
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *transaction)
+        .await?;
     // Preserve canonical discharge -> admission -> bed ordering. The locked
     // admission refreshes actual placement after waits before retiring children.
-    let source:Option<(Uuid,Uuid)>=sqlx::query_as("SELECT admission_case_id,patient_id FROM discharge_cases WHERE facility_id=$1 AND id=$2 AND status='requested' FOR UPDATE")
-        .bind(facility_id).bind(discharge_case_id).fetch_optional(&mut *transaction).await?;
-    let Some((admission_id, patient_id)) = source else {
+    let source: Option<(Uuid, Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT admission_case_id, patient_id, encounter_id, visit_id
+         FROM discharge_cases
+         WHERE facility_id = $1 AND id = $2 AND status = 'requested'
+         FOR UPDATE",
+    )
+    .bind(facility_id)
+    .bind(discharge_case_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some((admission_id, patient_id, discharge_encounter, discharge_visit)) = source else {
         return Ok(None);
     };
-    let admission:Option<Uuid>=sqlx::query_scalar("SELECT id FROM admission_cases WHERE facility_id=$1 AND id=$2 AND patient_id=$3 FOR UPDATE")
-        .bind(facility_id).bind(admission_id).bind(patient_id).fetch_optional(&mut *transaction).await?;
-    if admission.is_none() {
+    let admission: Option<(String, Option<Uuid>, Option<Uuid>, i64)> = sqlx::query_as(
+        "SELECT status, encounter_id, visit_id, placement_revision FROM admission_cases
+         WHERE facility_id = $1 AND id = $2 AND patient_id = $3
+         FOR UPDATE",
+    )
+    .bind(facility_id)
+    .bind(admission_id)
+    .bind(patient_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some((admission_status, admission_encounter, admission_visit, placement_revision)) =
+        admission
+    else {
         return Ok(None);
-    }
+    };
+    let inherited_source = discharge_encounter
+        .or(admission_encounter)
+        .map(|id| ("encounter", id))
+        .or_else(|| discharge_visit.or(admission_visit).map(|id| ("visit", id)));
+    // Take the financial fence before retaining actor authority. Reversal takes
+    // its shared fence before locking the billing actor and reviewer.
+    lock_discharge_billing_sources(
+        &mut transaction,
+        facility_id,
+        patient_id,
+        [Some(("admission", admission_id)), inherited_source],
+        true,
+    )
+    .await?;
     if let Some(actor) = actor.as_mut() {
         super::admission_advisories::verify_closure(&mut transaction, actor).await?;
     }
+    if let Some(expected) = expected_cancellation_revision {
+        let current =
+            latest_cancellation_revision(&mut transaction, facility_id, discharge_case_id).await?;
+        if expected != current {
+            return Err(DischargeCancellationContextChanged.into());
+        }
+    }
+    if codec::decode::<AdmissionStatus>(&admission_status)? != AdmissionStatus::DischargePending {
+        return Err(DischargeAdmissionNotPending.into());
+    }
+    if expected_placement_revision.is_some_and(|expected| expected != placement_revision) {
+        return Err(DischargePlacementContextChanged.into());
+    }
+
+    // Read live blocker sources after waiting for the discharge, admission and
+    // actor. The discharge lock serializes the release, hold and override commands.
+    let current = discharge_item_by_admission(&mut *transaction, facility_id, admission_id).await?;
+    if current.blockers.iter().any(|blocker| {
+        blocker.blocking
+            && !matches!(
+                blocker.status,
+                DischargeBlockerStatus::Completed | DischargeBlockerStatus::Overridden
+            )
+    }) {
+        anyhow::bail!("discharge blockers are still open");
+    }
+
     let at: DateTime<Utc> = observe_db_query(
         "ward.discharge_cases.complete.clock",
         sqlx::query_scalar("SELECT clock_timestamp()").fetch_one(&mut *transaction),
@@ -552,48 +993,346 @@ async fn complete_discharge_inner(
         hms_domain::admission_advisories::AdmissionAdvisorySystemReason::AdmissionDischarged,
     )
     .await?;
+    let result = discharge_item_by_admission(&mut *transaction, facility_id, admission_id).await?;
     if let Some(actor) = actor.as_ref() {
         super::admission_advisories::closure_deadline(&mut transaction, actor).await?;
     }
     transaction.commit().await?;
-    Ok(Some(
-        discharge_item_by_admission(pool, facility_id, row.admission_case_id).await?,
-    ))
+    Ok(Some(result))
+}
+
+#[derive(Debug)]
+pub struct DischargeCancellationContextChanged;
+
+impl std::fmt::Display for DischargeCancellationContextChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the discharge cancellation context changed")
+    }
+}
+
+impl std::error::Error for DischargeCancellationContextChanged {}
+
+#[derive(Debug)]
+pub struct DischargePlacementContextChanged;
+
+impl std::fmt::Display for DischargePlacementContextChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the discharge admission placement changed")
+    }
+}
+
+impl std::error::Error for DischargePlacementContextChanged {}
+
+#[derive(FromRow)]
+struct DischargeCancellationRow {
+    discharge_case_id: Uuid,
+    admission_case_id: Uuid,
+    patient_id: Uuid,
+    ward_id: Uuid,
+    status: String,
+    can_cancel: bool,
+    cancellation_revision: i64,
+    placement_revision: i64,
+    evidence_id: Option<Uuid>,
+    cancelled_at: Option<DateTime<Utc>>,
+    cancelled_by_user_id: Option<Uuid>,
+    reason: Option<String>,
+}
+
+pub struct DischargeCancellationScope {
+    pub admission_case_id: Uuid,
+    pub patient_id: Uuid,
+    pub status: DischargeStatus,
+}
+
+pub async fn get_discharge_cancellation_scope(
+    pool: &PgPool,
+    facility_id: Uuid,
+    discharge_case_id: Uuid,
+) -> anyhow::Result<Option<DischargeCancellationScope>> {
+    let row = observe_db_query(
+        "ward.discharge_cases.cancellation_scope",
+        sqlx::query_as::<_, (Uuid, Uuid, String)>(
+            "SELECT admission_case_id, patient_id, status FROM discharge_cases WHERE facility_id = $1 AND id = $2",
+        )
+        .bind(facility_id)
+        .bind(discharge_case_id)
+        .fetch_optional(pool),
+    )
+    .await?;
+    row.map(|(admission_case_id, patient_id, status)| {
+        Ok(DischargeCancellationScope {
+            admission_case_id,
+            patient_id,
+            status: codec::decode(&status)?,
+        })
+    })
+    .transpose()
+}
+
+pub async fn get_discharge_cancellation(
+    pool: &PgPool,
+    mut actor: super::admission_advisories::AdmissionClosureActor,
+    discharge_case_id: Uuid,
+    patient_id: Uuid,
+) -> anyhow::Result<Option<DischargeCancellationDetail>> {
+    let mut transaction = pool.begin().await?;
+    super::admission_advisories::verify_closure(&mut transaction, &mut actor).await?;
+    let row = observe_db_query(
+        "ward.discharge_cases.cancellation_detail",
+        sqlx::query_as::<_, DischargeCancellationRow>(
+            r#"
+            SELECT d.id AS discharge_case_id, d.admission_case_id, d.patient_id, a.ward_id, d.status,
+                   d.status = 'requested' AND a.status = 'discharge_pending' AS can_cancel,
+                   COALESCE(latest.revision, 0) AS cancellation_revision, a.placement_revision,
+                   e.id AS evidence_id, e.cancelled_at, e.cancelled_by_user_id, e.reason
+            FROM discharge_cases d
+            JOIN admission_cases a ON (a.facility_id, a.id, a.patient_id) = (d.facility_id, d.admission_case_id, d.patient_id)
+            LEFT JOIN LATERAL (
+                SELECT revision FROM discharge_cancellation_events
+                WHERE discharge_case_id = d.id AND facility_id = d.facility_id
+                ORDER BY revision DESC LIMIT 1
+            ) latest ON true
+            LEFT JOIN discharge_cancellation_events e ON e.discharge_case_id = d.id
+                AND e.facility_id = d.facility_id AND e.revision = latest.revision
+                AND d.status = 'cancelled' AND d.updated_at = e.cancelled_at
+            WHERE d.facility_id = $1 AND d.id = $2 AND d.patient_id = $3
+            "#,
+        )
+        .bind(actor.facility_id)
+        .bind(discharge_case_id)
+        .bind(patient_id)
+        .fetch_optional(&mut *transaction),
+    )
+    .await?;
+    super::admission_advisories::closure_deadline(&mut transaction, &actor).await?;
+    transaction.commit().await?;
+    row.map(|row| {
+        let evidence = match (row.evidence_id, row.cancelled_at, row.cancelled_by_user_id) {
+            (Some(id), Some(cancelled_at), Some(cancelled_by_user_id)) => {
+                Some(DischargeCancellationEvidence {
+                    id,
+                    cancelled_at,
+                    cancelled_by_user_id,
+                    cancelled_by_current_user: cancelled_by_user_id == actor.user_id,
+                    reason: row.reason,
+                })
+            }
+            _ => None,
+        };
+        Ok(DischargeCancellationDetail {
+            discharge_case_id: row.discharge_case_id,
+            admission_case_id: row.admission_case_id,
+            patient_id: row.patient_id,
+            ward_id: row.ward_id,
+            status: codec::decode(&row.status)?,
+            can_cancel: row.can_cancel,
+            cancellation_revision: row.cancellation_revision,
+            placement_revision: row.placement_revision,
+            evidence,
+        })
+    })
+    .transpose()
 }
 
 pub async fn cancel_discharge(
     pool: &PgPool,
     facility_id: Uuid,
     discharge_case_id: Uuid,
+    actor_user_id: Uuid,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
-    let mut transaction = pool.begin().await?;
-    let row = observe_db_query(
-        "ward.discharge_cases.cancel.mark_discharge",
-        sqlx::query_as::<_, DischargeContextRow>(
-            r#"
-        UPDATE discharge_cases
-        SET status = $1,
-            discharged_at = NULL,
-            updated_at = now()
-        WHERE facility_id = $2
-          AND id = $3
-          AND status <> $4
-        RETURNING admission_case_id
-        "#,
+    cancel_discharge_inner(pool, facility_id, discharge_case_id, actor_user_id, None).await
+}
+
+pub struct DischargeCancellationCommand<'a> {
+    pub discharge_case_id: Uuid,
+    pub admission_case_id: Uuid,
+    pub patient_id: Uuid,
+    pub reason: Option<&'a str>,
+    pub expected_revision: Option<i64>,
+    pub expected_placement_revision: Option<i64>,
+}
+
+impl<'a> DischargeCancellationCommand<'a> {
+    fn evidence_reason(&self) -> Option<&'a str> {
+        if self.expected_revision.is_some() {
+            self.reason
+                .map(str::trim)
+                .filter(|reason| !reason.is_empty())
+        } else {
+            self.reason
+        }
+    }
+}
+
+pub async fn cancel_discharge_authorized(
+    pool: &PgPool,
+    actor: super::admission_advisories::AdmissionClosureActor,
+    command: DischargeCancellationCommand<'_>,
+) -> anyhow::Result<Option<DischargeCaseListItem>> {
+    cancel_discharge_inner(
+        pool,
+        actor.facility_id,
+        command.discharge_case_id,
+        actor.user_id,
+        Some((actor, command)),
+    )
+    .await
+}
+
+async fn latest_cancellation_revision(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+    discharge_case_id: Uuid,
+) -> anyhow::Result<i64> {
+    Ok(observe_db_query(
+        "ward.discharge_cases.cancellation_revision",
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE((SELECT revision FROM discharge_cancellation_events WHERE facility_id = $1 AND discharge_case_id = $2 ORDER BY revision DESC LIMIT 1), 0)",
         )
-        .bind(codec::encode(DischargeStatus::Cancelled)?)
         .bind(facility_id)
         .bind(discharge_case_id)
-        .bind(codec::encode(DischargeStatus::Completed)?)
+        .fetch_one(&mut **transaction),
+    )
+    .await?)
+}
+
+async fn cancel_discharge_inner(
+    pool: &PgPool,
+    facility_id: Uuid,
+    discharge_case_id: Uuid,
+    actor_user_id: Uuid,
+    mut authorization: Option<(
+        super::admission_advisories::AdmissionClosureActor,
+        DischargeCancellationCommand<'_>,
+    )>,
+) -> anyhow::Result<Option<DischargeCaseListItem>> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *transaction)
+        .await?;
+    let source = observe_db_query(
+        "ward.discharge_cases.cancel.lock_discharge",
+        sqlx::query_as::<_, (Uuid, Uuid, String)>(
+            r#"
+            SELECT admission_case_id, patient_id, status FROM discharge_cases
+            WHERE facility_id = $1 AND id = $2 FOR UPDATE
+            "#,
+        )
+        .bind(facility_id)
+        .bind(discharge_case_id)
         .fetch_optional(&mut *transaction),
     )
     .await?;
-
-    let Some(row) = row else {
+    let Some((admission_id, patient_id, status)) = source else {
         return Ok(None);
     };
+    if authorization.as_ref().is_some_and(|(_, command)| {
+        admission_id != command.admission_case_id || patient_id != command.patient_id
+    }) {
+        return Err(DischargeCancellationContextChanged.into());
+    }
 
-    observe_db_query(
+    let admission = observe_db_query(
+        "ward.discharge_cases.cancel.lock_admission",
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT status, placement_revision FROM admission_cases WHERE facility_id = $1 AND id = $2 AND patient_id = $3 FOR UPDATE",
+        )
+        .bind(facility_id)
+        .bind(admission_id)
+        .bind(patient_id)
+        .fetch_optional(&mut *transaction),
+    )
+    .await?;
+    if let Some((actor, _)) = authorization.as_mut() {
+        super::admission_advisories::verify_closure(&mut transaction, actor).await?;
+    }
+
+    let status = codec::decode::<DischargeStatus>(&status)?;
+    let command = authorization.as_ref().map(|(_, command)| command);
+    if status == DischargeStatus::Completed {
+        return Ok(None);
+    }
+    if status == DischargeStatus::Cancelled {
+        if let Some((command, expected)) = command.and_then(|command| {
+            command
+                .expected_revision
+                .map(|revision| (command, revision))
+        }) {
+            let published_revision = expected
+                .checked_add(1)
+                .ok_or(DischargeCancellationContextChanged)?;
+            let exact_replay = observe_db_query(
+                "ward.discharge_cases.cancel.replay",
+                sqlx::query_scalar::<_, bool>(
+                    r#"
+                    SELECT EXISTS (
+                        SELECT 1 FROM discharge_cancellation_events e
+                        JOIN discharge_cases d ON (d.facility_id, d.id, d.updated_at) = (e.facility_id, e.discharge_case_id, e.cancelled_at)
+                        WHERE e.facility_id = $1 AND e.discharge_case_id = $2 AND e.revision = $3
+                          AND e.cancelled_by_user_id = $4 AND e.reason IS NOT DISTINCT FROM $5
+                          AND d.status = 'cancelled'
+                    )
+                    "#,
+                )
+                .bind(facility_id)
+                .bind(discharge_case_id)
+                .bind(published_revision)
+                .bind(actor_user_id)
+                .bind(command.evidence_reason())
+                .fetch_one(&mut *transaction),
+            )
+            .await?;
+            if !exact_replay {
+                return Err(DischargeCancellationContextChanged.into());
+            }
+        }
+        let result =
+            discharge_item_by_admission(&mut *transaction, facility_id, admission_id).await?;
+        if let Some((actor, _)) = authorization.as_ref() {
+            super::admission_advisories::closure_deadline(&mut transaction, actor).await?;
+        }
+        transaction.commit().await?;
+        return Ok(Some(result));
+    }
+    let Some((admission_status, placement_revision)) = admission else {
+        return Err(DischargeAdmissionNotPending.into());
+    };
+    if admission_status != "discharge_pending" {
+        return Err(DischargeAdmissionNotPending.into());
+    }
+
+    let revision =
+        latest_cancellation_revision(&mut transaction, facility_id, discharge_case_id).await?;
+    if command
+        .and_then(|command| command.expected_revision)
+        .is_some_and(|expected| expected != revision)
+    {
+        return Err(DischargeCancellationContextChanged.into());
+    }
+    if command
+        .and_then(|command| command.expected_placement_revision)
+        .is_some_and(|expected| expected != placement_revision)
+    {
+        return Err(DischargePlacementContextChanged.into());
+    }
+    let cancelled_at = observe_db_query(
+        "ward.discharge_cases.cancel.mark_discharge",
+        sqlx::query_scalar::<_, DateTime<Utc>>(
+            r#"
+        UPDATE discharge_cases
+        SET status = 'cancelled', discharged_at = NULL, updated_at = clock_timestamp()
+        WHERE facility_id = $1 AND id = $2 AND status = 'requested'
+        RETURNING updated_at
+        "#,
+        )
+        .bind(facility_id)
+        .bind(discharge_case_id)
+        .fetch_one(&mut *transaction),
+    )
+    .await?;
+
+    let restored = observe_db_query(
         "ward.discharge_cases.cancel.restore_admission",
         sqlx::query(
             r#"
@@ -603,21 +1342,169 @@ pub async fn cancel_discharge(
             updated_at = now()
         WHERE facility_id = $2
           AND id = $3
-          AND status <> $4
+          AND status = $4
+          AND patient_id = $5
         "#,
         )
         .bind(codec::encode(AdmissionStatus::Admitted)?)
         .bind(facility_id)
-        .bind(row.admission_case_id)
-        .bind(codec::encode(AdmissionStatus::Discharged)?)
+        .bind(admission_id)
+        .bind(codec::encode(AdmissionStatus::DischargePending)?)
+        .bind(patient_id)
+        .execute(&mut *transaction),
+    )
+    .await?;
+    if restored.rows_affected() == 0 {
+        return Err(DischargeAdmissionNotPending.into());
+    }
+
+    observe_db_query(
+        "ward.discharge_cases.cancel.record_event",
+        sqlx::query(
+            r#"
+            INSERT INTO discharge_cancellation_events (
+                id, facility_id, discharge_case_id, admission_case_id, patient_id,
+                cancelled_by_user_id, cancelled_at, reason, revision
+            )
+            VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)
+            "#,
+        )
+        .bind(facility_id)
+        .bind(discharge_case_id)
+        .bind(admission_id)
+        .bind(patient_id)
+        .bind(actor_user_id)
+        .bind(cancelled_at)
+        .bind(command.and_then(DischargeCancellationCommand::evidence_reason))
+        .bind(
+            revision
+                .checked_add(1)
+                .ok_or(DischargeCancellationContextChanged)?,
+        )
         .execute(&mut *transaction),
     )
     .await?;
 
+    let result = discharge_item_by_admission(&mut *transaction, facility_id, admission_id).await?;
+    if let Some((actor, _)) = authorization.as_ref() {
+        super::admission_advisories::closure_deadline(&mut transaction, actor).await?;
+    }
     transaction.commit().await?;
-    Ok(Some(
-        discharge_item_by_admission(pool, facility_id, row.admission_case_id).await?,
-    ))
+    Ok(Some(result))
+}
+
+/// Coordinate increases to the live discharge balance on exact invoice
+/// provenance, even when a discharge has not yet been requested.
+/// An explicit admission takes precedence over encounter and visit fallback.
+pub(crate) async fn fence_invoice_balance_increase(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+    patient_id: Uuid,
+    admission_id: Option<Uuid>,
+    encounter_id: Option<Uuid>,
+    visit_id: Option<Uuid>,
+) -> anyhow::Result<()> {
+    let sources = if let Some(id) = admission_id {
+        [Some(("admission", id)), None]
+    } else {
+        [
+            encounter_id.map(|id| ("encounter", id)),
+            visit_id.map(|id| ("visit", id)),
+        ]
+    };
+    lock_discharge_billing_sources(tx, facility_id, patient_id, sources, false).await
+}
+
+async fn lock_discharge_billing_sources(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+    patient_id: Uuid,
+    sources: [Option<(&str, Uuid)>; 2],
+    completing: bool,
+) -> anyhow::Result<()> {
+    let mut keys: Vec<i64> = sources
+        .into_iter()
+        .flatten()
+        .map(|(source_type, source_id)| {
+            let mut hash = Sha256::new();
+            hash.update(b"hms.discharge.billing.v1");
+            hash.update(facility_id.as_bytes());
+            hash.update(patient_id.as_bytes());
+            hash.update(source_type.as_bytes());
+            hash.update(source_id.as_bytes());
+            i64::from_be_bytes(hash.finalize()[..8].try_into().expect("fixed hash size"))
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let sql = if completing {
+        "SELECT pg_advisory_xact_lock($1)"
+    } else {
+        "SELECT pg_advisory_xact_lock_shared($1)"
+    };
+    for key in keys {
+        observe_db_query(
+            "ward.discharge_cases.billing_fence",
+            sqlx::query(sql).bind(key).execute(&mut **tx),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Match the independent invoice branch of the discharge clearance query.
+pub(crate) async fn fence_independent_invoice_issue(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+    patient_id: Uuid,
+    encounter_id: Option<Uuid>,
+    visit_id: Option<Uuid>,
+) -> anyhow::Result<()> {
+    // Preserve discharge-row ordering when a request already exists. Take
+    // this lock before the episode lock, matching completion's order.
+    let _ = observe_db_query(
+        "ward.discharge_cases.fence_independent_invoice_issue",
+        sqlx::query_scalar::<_, Uuid>(
+            r#"
+            SELECT discharge_cases.id
+            FROM admission_cases
+            JOIN discharge_cases
+              ON discharge_cases.admission_case_id = admission_cases.id
+             AND discharge_cases.facility_id = admission_cases.facility_id
+             AND discharge_cases.patient_id = admission_cases.patient_id
+            WHERE admission_cases.facility_id = $1
+              AND admission_cases.patient_id = $2
+              AND admission_cases.status = 'discharge_pending'
+              AND discharge_cases.status = 'requested'
+              AND (
+                  COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id) = $3
+                  OR (
+                      COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id) IS NULL
+                      AND COALESCE(discharge_cases.visit_id, admission_cases.visit_id) = $4
+                  )
+              )
+            FOR SHARE OF discharge_cases
+            "#,
+        )
+        .bind(facility_id)
+        .bind(patient_id)
+        .bind(encounter_id)
+        .bind(visit_id)
+        .fetch_optional(&mut **transaction),
+    )
+    .await?;
+
+    // An invoice can start while there is no discharge row to lock. Retain
+    // the same episode keys that completion locks before reading balances.
+    fence_invoice_balance_increase(
+        transaction,
+        facility_id,
+        patient_id,
+        None,
+        encounter_id,
+        visit_id,
+    )
+    .await
 }
 
 fn discharge_query() -> QueryBuilder<'static, Postgres> {
@@ -626,8 +1513,8 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
         SELECT discharge_cases.id,
                discharge_cases.admission_case_id,
                discharge_cases.patient_id,
-               discharge_cases.encounter_id,
-               discharge_cases.visit_id,
+               COALESCE(discharge_encounter.id, admission_encounter.id) AS encounter_id,
+               discharge_visit.id AS visit_id,
                patients.patient_code,
                patients.first_name || ' ' || patients.last_name AS patient_display_name,
                admission_cases.ward_id,
@@ -638,9 +1525,9 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
                discharge_cases.nursing_release_education,
                discharge_cases.nursing_release_instructions,
                discharge_cases.nursing_released_at,
-               discharge_cases.pharmacy_required,
+               pharmacy_sources.required AS pharmacy_required,
                summary_sources.completed_at AS discharge_summary_posted_at,
-               pharmacy_sources.dispensed_at AS pharmacy_dispensed_at,
+               pharmacy_sources.completed_at AS pharmacy_dispensed_at,
                COALESCE(invoice_sources.invoice_count, 0) AS invoice_count,
                COALESCE(invoice_sources.patient_balance_due_minor, 0) AS patient_balance_due_minor,
                invoice_sources.currency AS invoice_currency,
@@ -659,43 +1546,32 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
         JOIN admission_cases
           ON admission_cases.id = discharge_cases.admission_case_id
          AND admission_cases.facility_id = discharge_cases.facility_id
+         AND admission_cases.patient_id = discharge_cases.patient_id
+        LEFT JOIN encounters AS discharge_encounter
+          ON discharge_encounter.id = discharge_cases.encounter_id
+         AND discharge_encounter.facility_id = discharge_cases.facility_id
+         AND discharge_encounter.patient_id = discharge_cases.patient_id
+        LEFT JOIN encounters AS admission_encounter
+          ON (admission_encounter.facility_id,admission_encounter.patient_id,admission_encounter.id)
+             = (admission_cases.facility_id,admission_cases.patient_id,admission_cases.encounter_id)
+        LEFT JOIN visits AS discharge_visit
+          ON discharge_visit.id = discharge_cases.visit_id
+         AND discharge_visit.facility_id = discharge_cases.facility_id
+         AND discharge_visit.patient_id = discharge_cases.patient_id
         JOIN wards
           ON wards.id = admission_cases.ward_id
          AND wards.facility_id = admission_cases.facility_id
-        LEFT JOIN LATERAL (
-            SELECT max(updated_at) AS completed_at
-            FROM clinical_notes
-            WHERE clinical_notes.facility_id = discharge_cases.facility_id
-              AND clinical_notes.patient_id = discharge_cases.patient_id
-              AND clinical_notes.note_type = 'doctor_note'
-              AND lower(clinical_notes.title) = 'discharge summary'
-              AND clinical_notes.status IN ('signed', 'amended')
-              AND (
-                  (
-                      COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id) IS NOT NULL
-                      AND clinical_notes.encounter_id = COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id)
-                  )
-                  OR (
-                      COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id) IS NULL
-                      AND COALESCE(discharge_cases.visit_id, admission_cases.visit_id) IS NOT NULL
-                      AND EXISTS (
-                          SELECT 1
-                          FROM encounters
-                          WHERE encounters.facility_id = discharge_cases.facility_id
-                            AND encounters.id = clinical_notes.encounter_id
-                            AND encounters.visit_id = COALESCE(discharge_cases.visit_id, admission_cases.visit_id)
-                      )
-                  )
-              )
-        ) summary_sources ON true
-        LEFT JOIN LATERAL (
-            SELECT max(pharmacy_fulfillments.dispensed_at) AS dispensed_at
-            FROM pharmacy_fulfillments
-            WHERE pharmacy_fulfillments.facility_id = discharge_cases.facility_id
-              AND pharmacy_fulfillments.patient_id = discharge_cases.patient_id
-              AND pharmacy_fulfillments.admission_case_id = discharge_cases.admission_case_id
-              AND pharmacy_fulfillments.status = 'dispensed'
-        ) pharmacy_sources ON true
+        CROSS JOIN LATERAL (
+            SELECT medical_discharge_summary_clearance(
+                discharge_cases.facility_id, discharge_cases.id, admission_cases.id, discharge_cases.patient_id,
+                COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id),
+                COALESCE(discharge_cases.visit_id, admission_cases.visit_id)
+            ) AS completed_at
+        ) summary_sources
+        CROSS JOIN LATERAL discharge_prescription_supply_clearance(
+            discharge_cases.facility_id, discharge_cases.id, discharge_cases.admission_case_id,
+            discharge_cases.patient_id, discharge_cases.pharmacy_required
+        ) pharmacy_sources
         LEFT JOIN LATERAL (
             SELECT count(*) FILTER (WHERE invoices.status <> 'void') AS invoice_count,
                    COALESCE(sum(GREATEST(invoices.gross_amount_minor - invoices.paid_amount_minor, 0))
@@ -808,10 +1684,14 @@ fn blockers_from_row(row: &DischargeCaseRow) -> anyhow::Result<Vec<DischargeBloc
             row,
             DischargeBlockerKind::DischargeSummary,
             "Discharge summary",
-            format!(
-                "/patients/{}?action=add_note&note_type=doctor_note&title=Discharge%20summary",
-                row.patient_id
-            ),
+            if let Some(encounter) = row.encounter_id {
+                format!("/patients/{}?action=medical_discharge_summary&summary_case={}&visit={encounter}", row.patient_id, row.id)
+            } else {
+                format!(
+                    "/ward-board?view=discharge&patient={}&case={}",
+                    row.patient_id, row.id
+                )
+            },
             row.discharge_summary_posted_at,
             row.discharge_summary_hold_reason.clone(),
             row.discharge_summary_override_reason.clone(),
@@ -831,7 +1711,7 @@ fn blockers_from_row(row: &DischargeCaseRow) -> anyhow::Result<Vec<DischargeBloc
         blocker(
             row,
             DischargeBlockerKind::BillingClearance,
-            "Billing clearance",
+            "Billing follow-up",
             format!("/billing/discharges?case={}", row.id),
             (row.patient_balance_due_minor <= 0).then_some(row.requested_at),
             row.billing_clearance_hold_reason.clone(),
@@ -899,7 +1779,7 @@ fn blocker(
         id: format!("{}:{encoded_kind}", row.id),
         blocker_type: kind,
         status,
-        blocking: true,
+        blocking: kind != DischargeBlockerKind::BillingClearance,
         workflow_label: label.to_owned(),
         workflow_path: path,
         hold_reason,

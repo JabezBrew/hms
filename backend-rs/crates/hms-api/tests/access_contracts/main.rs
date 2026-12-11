@@ -26,4 +26,5 @@ mod ops_factor_lifetime_contract;
 mod password_reset_delivery_contract;
 mod preview_lock_order_contract;
 mod privileged_clinical_lock_contract;
+mod roster_contract;
 mod webauthn_crypto_contract;

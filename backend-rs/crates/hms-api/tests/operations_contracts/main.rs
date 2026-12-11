@@ -14,5 +14,6 @@ mod inventory_item_governance_contract;
 mod laboratory_catalog_selection_contract;
 mod organization_lifecycle_contract;
 mod pharmacy_locations_contract;
+mod realtime_contract;
 mod scheduling_contract;
 mod storage_location_lifecycle_contract;

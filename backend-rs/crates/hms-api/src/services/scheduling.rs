@@ -346,6 +346,43 @@ impl SchedulingService {
         ctx: &hms_access::RequestContext,
         payload: BookAppointmentRequest,
     ) -> Result<ObjectResponse<BookAppointmentResponse>, ApiError> {
+        let (booking, manual_reason) = self.prepare_booking(ctx, payload).await?;
+        let appointment = hms_db::scheduling::book_appointment(self.pool(), booking)
+            .await
+            .map_err(|_| {
+                ApiError::conflict(
+                    "appointment_booking_failed",
+                    "Appointment could not be booked into the selected capacity.",
+                )
+            })?;
+
+        if let Some(reason) = manual_reason {
+            hms_db::scheduling::record_manual_booking_history(
+                self.pool(),
+                self.facility_id(),
+                appointment.id,
+                ctx.user_id,
+                &reason,
+                appointment.starts_at,
+                appointment.ends_at,
+            )
+            .await
+            .map_err(|_| {
+                ApiError::conflict(
+                    "appointment_booking_audit_failed",
+                    "Appointment was booked but manual booking audit could not be recorded.",
+                )
+            })?;
+        }
+
+        Ok(object(BookAppointmentResponse { appointment }))
+    }
+
+    pub(super) async fn prepare_booking(
+        &self,
+        ctx: &hms_access::RequestContext,
+        payload: BookAppointmentRequest,
+    ) -> Result<(hms_db::care::NewBookedAppointment, Option<String>), ApiError> {
         require_workflow_access(ctx, self.facility_id(), PermissionCode::AppointmentManage)?;
         let _patient = load_patient_for_access(&self.state, ctx, payload.patient_id).await?;
         validate_time_range(payload.starts_at, payload.ends_at, "invalid_appointment")?;
@@ -381,8 +418,7 @@ impl SchedulingService {
             }
         }
 
-        let appointment = hms_db::scheduling::book_appointment(
-            self.pool(),
+        Ok((
             hms_db::care::NewBookedAppointment {
                 id: Uuid::new_v4(),
                 facility_id: self.facility_id(),
@@ -397,35 +433,8 @@ impl SchedulingService {
                 series_id: None,
                 created_by_user_id: ctx.user_id,
             },
-        )
-        .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "appointment_booking_failed",
-                "Appointment could not be booked into the selected capacity.",
-            )
-        })?;
-
-        if let Some(reason) = manual_reason {
-            hms_db::scheduling::record_manual_booking_history(
-                self.pool(),
-                self.facility_id(),
-                appointment.id,
-                ctx.user_id,
-                &reason,
-                appointment.starts_at,
-                appointment.ends_at,
-            )
-            .await
-            .map_err(|_| {
-                ApiError::conflict(
-                    "appointment_booking_audit_failed",
-                    "Appointment was booked but manual booking audit could not be recorded.",
-                )
-            })?;
-        }
-
-        Ok(object(BookAppointmentResponse { appointment }))
+            manual_reason,
+        ))
     }
 
     pub async fn create_exception(

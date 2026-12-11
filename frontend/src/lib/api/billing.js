@@ -1,8 +1,10 @@
 import { apiClient, handleApiError } from '../api-client';
 import { handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
-import { v2Api, v2Request } from './v2/client';
-import { acknowledgeWriteResponse, markWriteResponseUncertain } from './v2/writeUncertainty';
+import { getV2ClientScopeKey, v2Api, v2ApiWithResponseValidation, v2Request } from './v2/client';
+import { currentNetworkAuthorityScope, currentNetworkReadOwnerValue } from './v2/networkAccessGuard';
+import { acknowledgeWriteResponse, assertExactWriteRecoveryReviewCurrent, markWriteResponseUncertain } from './v2/writeUncertainty';
+import { validatePaymentCommandReceipt } from '@/features/billing/paymentCommand';
 import {
   cacheCursorForNextPage as cacheScopedCursorForNextPage,
   resolveCursorPage as resolveScopedCursorPage,
@@ -452,8 +454,8 @@ function adaptV2ServiceCatalogItem(item, price) {
     id: item.id,
     service_id: item.id,
     service_price_id: priceId,
-    category: item.service_kind,
-    category_name: titleCase(item.service_kind) || 'Other',
+    category: item.category_id ?? item.service_kind,
+    category_name: item.category_name ?? (Object.hasOwn(item, 'category_id') ? 'Unassigned' : titleCase(item.service_kind) || 'Other'),
     base_price: amount,
     total_price: amount,
     price: amount,
@@ -549,6 +551,51 @@ async function findV2Invoice(id, options = {}) {
     { signal: options.signal },
   );
   return adaptV2Invoice(response?.data || response || {});
+}
+
+function captureBillingPrintRead() {
+  const scope = getV2ClientScopeKey();
+  const authority = currentNetworkAuthorityScope();
+  const readOwner = currentNetworkReadOwnerValue();
+  return () => getV2ClientScopeKey() === scope
+    && currentNetworkAuthorityScope() === authority
+    && currentNetworkReadOwnerValue() === readOwner;
+}
+
+async function findV2InvoicePrintDetail(id, options, isCurrent) {
+  const response = await v2Api.getBillingInvoicePrintDetail({ id }, { signal: options.signal });
+  const invoice = response?.data;
+  if (!isCurrent() || invoice?.id !== id || !/^[A-Z]{3}$/.test(invoice.currency)
+    || !Number.isSafeInteger(invoice.gross_amount_minor) || !Number.isSafeInteger(invoice.paid_amount_minor)
+    || !Array.isArray(invoice.lines) || invoice.lines.some((line) => (
+      typeof line?.description !== 'string' || !Number.isSafeInteger(line.quantity)
+      || !Number.isSafeInteger(line.unit_amount_minor) || !Number.isSafeInteger(line.line_amount_minor)
+      || !/^[A-Z]{3}$/.test(line.currency)
+    ))) {
+    throw new Error('Invoice print details could not be confirmed.');
+  }
+
+  // A retained invoice can predate complete line evidence. Display invoice
+  // totals independently and omit a partial or incompatible line projection.
+  const lines = invoice.lines.every((line) => line.currency === invoice.currency && line.quantity > 0
+    && BigInt(line.quantity) * BigInt(line.unit_amount_minor) === BigInt(line.line_amount_minor))
+    && invoice.lines.reduce((total, line) => total + BigInt(line.line_amount_minor), 0n) === BigInt(invoice.gross_amount_minor)
+    ? invoice.lines : [];
+
+  return {
+    ...adaptV2Invoice(invoice),
+    invoice_date: invoice.issued_at,
+    print_currency: invoice.currency,
+    balance_due: Number.isSafeInteger(invoice.balance_minor) ? minorToMajor(invoice.balance_minor) : null,
+    items: lines.map((line) => ({
+      service_name: line.description,
+      quantity: line.quantity,
+      unit_price: minorToMajor(line.unit_amount_minor),
+      total_price: minorToMajor(line.line_amount_minor),
+      currency: line.currency,
+    })),
+    payments: [],
+  };
 }
 
 async function getV2Receipt(id, options = {}) {
@@ -757,8 +804,7 @@ export const billingApi = {
   getInvoicePrintDetail: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const invoice = await findV2Invoice(id, options);
-        return { ...invoice, items: [], payments: [] };
+        return await findV2InvoicePrintDetail(id, options, captureBillingPrintRead());
       }
 
       return await apiClient.get(`/billing/invoices/${id}/print_detail/`);
@@ -813,15 +859,18 @@ export const billingApi = {
     try {
       if (isRustV2ApiMode()) {
         const signal = options.signal || data?.signal;
-        const firstItem = (Array.isArray(data.items) ? data.items : [])
-          .find((item) => item?.service || item?.service_price_id);
-        if (!firstItem) {
-          throw new Error('Select at least one billable service.');
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (items.length > 1) {
+          throw new Error('An invoice can contain only one service.');
         }
-        let servicePriceId = firstItem.service_price_id || null;
+        const [item] = items;
+        if (!item?.service && !item?.service_price_id) {
+          throw new Error('Select a billable service.');
+        }
+        let servicePriceId = item.service_price_id || null;
         if (!servicePriceId) {
           const services = await getV2ServicesPage({ is_active: true }, { signal });
-          servicePriceId = services.results.find((service) => service.id === firstItem.service)?.service_price_id;
+          servicePriceId = services.results.find((service) => service.id === item.service)?.service_price_id;
         }
         if (!servicePriceId) {
           throw new Error('Selected service does not have an active Rust V2 price.');
@@ -832,11 +881,11 @@ export const billingApi = {
           visit_id: normalizeEntityId(data.visit_id || data.visit),
           admission_case_id: normalizeEntityId(data.admission_case_id || data.admission),
           service_price_id: servicePriceId,
-          quantity: Number.parseInt(String(firstItem.quantity || 1), 10) || 1,
-          source_type: firstItem.source_type || data.source_type || undefined,
-          source_id: normalizeEntityId(firstItem.source_id || data.source_id),
+          quantity: Number.parseInt(String(item.quantity || 1), 10) || 1,
+          source_type: item.source_type || data.source_type || undefined,
+          source_id: normalizeEntityId(item.source_id || data.source_id),
         };
-        if (firstItem.is_auto_generated || data.is_auto_generated) {
+        if (item.is_auto_generated || data.is_auto_generated) {
           invoicePayload.is_auto_generated = true;
         }
         const response = await v2Api.postBillingInvoices(invoicePayload, {
@@ -890,12 +939,25 @@ export const billingApi = {
   recordPayment: async (invoiceId, data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postBillingPayments({
+        const request = {
           invoice_id: invoiceId,
           amount_minor: data.amount_minor ?? majorToMinor(data.amount),
           method: data.method || data.payment_method || 'cash',
-          cash_session_id: data.cash_session_id || null,
-        }, {
+          cash_session_id: data.cash_session_id ?? null,
+          ...(data.client_request_id ? { client_request_id: data.client_request_id } : {}),
+        };
+        const operation = request.client_request_id ? v2ApiWithResponseValidation(({ data: payment } = {}) => {
+          const { result } = validatePaymentCommandReceipt(payment?.command_receipt, {
+            actorId: options.actorId, invoiceId, requestId: request.client_request_id, request,
+          });
+          if (payment.invoice_id !== invoiceId || payment.method !== request.method
+            || payment.amount_minor !== request.amount_minor
+            || !['recorded', 'void'].includes(payment.status)
+            || ['id', 'receipt_number', 'currency', 'paid_at'].some((field) => payment[field] !== result[field])) {
+            throw new Error('The recorded payment could not be confirmed.');
+          }
+        }) : v2Api;
+        const response = await operation.postBillingPayments(request, {
           signal: options.signal || data?.signal,
         });
         return adaptV2Payment(response?.data);
@@ -905,11 +967,20 @@ export const billingApi = {
         headers: { 'Idempotency-Key': generateIdempotencyKey() },
       });
     } catch (error) {
-      if (isRustV2ApiMode()) {
-        rethrowV2Error(error, 'Failed to record payment');
-      }
+      if (isRustV2ApiMode()) throw error;
       throw new Error(handleApiError(error, 'Failed to record payment'));
     }
+  },
+
+  getRecordedPaymentCommand: async (invoiceId, candidate, { actorId, signal } = {}) => {
+    const expected = { actorId, invoiceId, requestId: candidate.requestId };
+    const operation = v2ApiWithResponseValidation((response) => validatePaymentCommandReceipt(response?.data, expected));
+    const envelope = await operation.getInvoicePaymentRequest(
+      { id: invoiceId, client_request_id: candidate.requestId },
+      { signal },
+    );
+    assertExactWriteRecoveryReviewCurrent(envelope, candidate.entryId);
+    return envelope.data;
   },
 
   /**
@@ -1064,6 +1135,7 @@ export const billingApi = {
             limit: normalizeLimit(params),
             cursor: normalizeCursor(params, BILLING_LIST_SCOPES.cashSessions),
             ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
+            ...(params.mine === true ? { mine: true } : {}),
             ...(params.search ? { search: String(params.search).trim() } : {}),
             ...(params.is_flagged !== undefined && params.is_flagged !== null && params.is_flagged !== ''
               ? { is_flagged: params.is_flagged === true || params.is_flagged === 'true' || params.is_flagged === '1' }
@@ -1089,19 +1161,28 @@ export const billingApi = {
     try {
       if (isRustV2ApiMode()) {
         const response = await v2Api.getCashSessions({
-          query: { status: 'open', limit: 1 },
+          query: { status: 'open', mine: true, limit: 1 },
           signal: options.signal,
         });
         const session = v2List(response).map(adaptV2CashSession)[0] || null;
         return { session };
       }
 
-      return await apiClient.get('/billing/cash-sessions/current/');
+      return await apiClient.get('/billing/cash-sessions/current/', { signal: options.signal });
     } catch (error) {
       if (isRustV2ApiMode()) {
         rethrowV2Error(error, 'Failed to fetch current cash session');
       }
       throw new Error(handleApiError(error, 'Failed to fetch current cash session'));
+    }
+  },
+
+  getCashDrawers: async ({ signal } = {}) => {
+    try {
+      const response = await v2Api.getCashDrawers({ signal });
+      return v2List(response).filter((drawer) => drawer.active);
+    } catch (error) {
+      rethrowV2Error(error, 'Failed to fetch cash drawers');
     }
   },
 
@@ -1497,7 +1578,8 @@ export const billingApi = {
     }
   },
 
-  getRemittanceLines: async (jobId, params = {}) => {
+  getRemittanceLines: async (jobId, params = {}, options = {}) => {
+    const signal = options.signal ?? params.signal;
     try {
       if (isRustV2ApiMode()) {
         const scope = `${BILLING_LIST_SCOPES.remittanceLines}:${jobId}`;
@@ -1505,14 +1587,14 @@ export const billingApi = {
           path: `/api/v2/nhis/remittance-imports/${jobId}/lines`,
           searchPath: `/api/v2/nhis/remittance-imports/${jobId}/lines/search`,
           query: buildSafeBillingCursorQuery(params, scope),
-          signal: params.signal,
+          signal,
         });
         return v2Page(response, params, adaptV2RemittanceLine, scope);
       }
 
       const queryString = new URLSearchParams(params).toString();
       const endpoint = `/billing/nhis/remittances/${jobId}/lines/${queryString ? `?${queryString}` : ''}`;
-      return await apiClient.getWithPagination(endpoint, { signal: params.signal });
+      return await apiClient.getWithPagination(endpoint, { signal });
     } catch (error) {
       if (isRustV2ApiMode()) {
         rethrowV2Error(error, 'Failed to fetch remittance lines');
@@ -1618,13 +1700,33 @@ export const billingApi = {
   /**
    * Get receipt details for printing (includes invoice items)
    * @param {string} receiptId - Receipt ID
-   * @returns {Promise<Object>} Full receipt data with invoice items
+   * @returns {Promise<Object>} Receipt data and available invoice details
    */
   getReceiptPrintDetail: async (receiptId, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
+        const receiptReadCurrent = captureBillingPrintRead();
         const receipt = await getV2Receipt(receiptId, options);
-        return { ...receipt, items: [] };
+        if (!receiptReadCurrent() || receipt.id !== receiptId || !receipt.invoice_id
+          || !Number.isSafeInteger(receipt.amount_minor) || !/^[A-Z]{3}$/.test(receipt.currency)) {
+          throw new Error('The payment receipt could not be confirmed.');
+        }
+        const invoice = await findV2InvoicePrintDetail(receipt.invoice_id, options, receiptReadCurrent);
+        if (invoice.currency !== receipt.currency) {
+          throw new Error('The invoice linked to this receipt could not be confirmed.');
+        }
+
+        return {
+          ...receipt,
+          invoice_number: invoice.invoice_number,
+          patient_name: invoice.patient_name,
+          patient_mrn: invoice.patient_mrn,
+          invoice_current_balance: invoice.balance_due,
+          invoice_total: invoice.total_amount,
+          invoice_items: invoice.items,
+          payment_details: { amount: receipt.amount },
+          items: invoice.items,
+        };
       }
 
       return await apiClient.get(`/billing/receipts/${receiptId}/print_detail/`);

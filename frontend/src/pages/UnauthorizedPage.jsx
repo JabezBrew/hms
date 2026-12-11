@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
+import { isRustV2ApiMode } from "@/lib/api/v2/runtime";
 
 // Get role-specific home page
 const getRoleHomePage = (role) => {
@@ -8,7 +9,7 @@ const getRoleHomePage = (role) => {
     return '/patients';
   }
   if (['doctor', 'inpatient_doctor', 'practitioner', 'physician'].includes(role)) {
-    return '/dashboards/inpatient';
+    return isRustV2ApiMode() ? '/my-work' : '/dashboards/inpatient';
   }
   if (['receptionist', 'front_desk'].includes(role)) {
     return '/dashboards/reception';
@@ -35,19 +36,19 @@ export default function UnauthorizedPage() {
   const homePage = getRoleHomePage(user?.role);
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen p-4 text-center">
-      <div className="space-y-6 max-w-md">
+    <div className="hms-workspace-shell flex flex-col items-center justify-center min-h-svh p-4 text-center">
+      <div className="hms-workspace-sheet space-y-6 max-w-md w-full p-8 sm:p-10">
         <div className="space-y-2">
-          <h1 className="text-3xl font-bold tracking-tighter sm:text-4xl md:text-5xl">Access Denied</h1>
-          <p className="text-gray-500 md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed dark:text-gray-400">
+          <h1 className="font-display text-3xl sm:text-4xl text-foreground">Access Denied</h1>
+          <p className="text-sm sm:text-base text-muted-foreground">
             You don't have permission to access this page.
           </p>
         </div>
-        <div className="space-y-2">
-          <p className="text-gray-500 dark:text-gray-400">
-            Your current role: <span className="font-semibold">{user?.role || "Unknown"}</span>
+        <div className="space-y-2 rounded-[12px] bg-muted/60 px-4 py-3 text-sm text-muted-foreground">
+          <p>
+            Your current role: <span className="font-medium text-foreground">{user?.role || "Unknown"}</span>
           </p>
-          <p className="text-gray-500 dark:text-gray-400">
+          <p>
             Please contact an administrator if you believe this is an error.
           </p>
         </div>

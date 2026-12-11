@@ -81,11 +81,32 @@ impl Default for AccountSetupDeliveryConfig {
     }
 }
 
+/// Explicit operator configuration, not a proof of backend session affinity.
+/// Migration routes must be direct/session-affine and target the intended DB.
+#[derive(Clone)]
+pub struct MigrationEndpointConfig(String);
+
+impl MigrationEndpointConfig {
+    pub fn new(value: String) -> anyhow::Result<Self> {
+        if value.trim().is_empty() {
+            bail!("The dedicated migration endpoint must not be empty.");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl std::fmt::Debug for MigrationEndpointConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("MigrationEndpointConfig([REDACTED])")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub environment: String,
     pub listen_addr: SocketAddr,
     pub database_url: String,
+    pub migration_database_url: Option<MigrationEndpointConfig>,
     pub database_max_connections: u32,
     pub redis_addr: Option<String>,
     pub facility_code: String,
@@ -111,6 +132,21 @@ pub struct Config {
 }
 
 impl Config {
+    /// No application/auth-pool fallback is permitted for optional migration.
+    pub(crate) fn migration_endpoint(&self) -> anyhow::Result<Option<&str>> {
+        if !self.auto_migrate {
+            return Ok(None);
+        }
+        self.migration_database_url
+            .as_ref()
+            .map(|value| Some(value.0.as_str()))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "HMS_MIGRATION_DATABASE_URL is required when HMS_AUTO_MIGRATE=true."
+                )
+            })
+    }
+
     pub fn from_env() -> anyhow::Result<Self> {
         let environment = env::var("HMS_ENV").unwrap_or_else(|_| "development".to_owned());
         let listen_addr = env::var("HMS_API_LISTEN_ADDR")
@@ -179,6 +215,12 @@ impl Config {
             Ok(value) => parse_bool(&value, "HMS_AUTO_MIGRATE")?,
             Err(_) => false,
         };
+        let migration_database_url = env_optional("HMS_MIGRATION_DATABASE_URL")
+            .map(MigrationEndpointConfig::new)
+            .transpose()?;
+        if auto_migrate && migration_database_url.is_none() {
+            bail!("HMS_MIGRATION_DATABASE_URL is required when HMS_AUTO_MIGRATE=true.");
+        }
         let provision_baseline = match env::var("HMS_PROVISION_BASELINE") {
             Ok(value) => parse_bool(&value, "HMS_PROVISION_BASELINE")?,
             Err(_) => false,
@@ -233,6 +275,7 @@ impl Config {
             environment,
             listen_addr,
             database_url,
+            migration_database_url,
             database_max_connections,
             redis_addr,
             facility_code,
@@ -259,10 +302,16 @@ impl Config {
     }
 
     pub fn for_tests_with_database_url(database_url: String) -> Self {
+        // The caller supplies the isolated Docker test database's explicit route.
+        let migration_database_url = Some(
+            MigrationEndpointConfig::new(database_url.clone())
+                .expect("explicit isolated test migration endpoint"),
+        );
         Self {
             environment: "test".to_owned(),
             listen_addr: "127.0.0.1:0".parse().expect("static test address parses"),
             database_url,
+            migration_database_url,
             database_max_connections: 10,
             redis_addr: None,
             facility_code: "HMS".to_owned(),
@@ -578,5 +627,40 @@ mod webauthn_config_tests {
             "HMS".to_owned()
         )
         .is_ok());
+    }
+}
+
+#[cfg(test)]
+mod migration_endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn migration_route_is_explicit_optional_and_never_inferred_from_app_url() {
+        let mut config =
+            Config::for_tests_with_database_url("synthetic application route".to_owned());
+        config.migration_database_url = None;
+        assert!(config.migration_endpoint().is_err());
+        config.auto_migrate = false;
+        assert_eq!(config.migration_endpoint().unwrap(), None);
+        config.migration_database_url =
+            Some(MigrationEndpointConfig::new("synthetic dedicated route".to_owned()).unwrap());
+        assert_eq!(config.migration_endpoint().unwrap(), None);
+        config.auto_migrate = true;
+        assert_eq!(
+            config.migration_endpoint().unwrap(),
+            Some("synthetic dedicated route")
+        );
+    }
+
+    #[test]
+    fn migration_endpoint_debug_never_exposes_its_value() {
+        let endpoint =
+            MigrationEndpointConfig::new("synthetic credential-bearing endpoint".to_owned())
+                .unwrap();
+        assert_eq!(
+            format!("{endpoint:?}"),
+            "MigrationEndpointConfig([REDACTED])"
+        );
+        assert!(MigrationEndpointConfig::new("  ".to_owned()).is_err());
     }
 }

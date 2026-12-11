@@ -29,6 +29,17 @@ struct GrnRow {
     received_at: DateTime<Utc>,
 }
 
+#[derive(Debug)]
+pub struct GrnUnexpectedStatus;
+
+impl std::fmt::Display for GrnUnexpectedStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("goods received note status does not allow this action")
+    }
+}
+
+impl std::error::Error for GrnUnexpectedStatus {}
+
 pub async fn list_purchase_orders(
     pool: &PgPool,
     facility_id: Uuid,
@@ -187,12 +198,26 @@ pub async fn create_grn(
     pool: &PgPool,
     grn: NewGoodsReceivedNote,
 ) -> anyhow::Result<GoodsReceivedNoteListItem> {
-    sqlx::query(
+    let row = sqlx::query_as::<_, GrnRow>(
         r#"
-        INSERT INTO goods_received_notes (
-            id, facility_id, purchase_order_id, status, received_by_user_id
+        WITH purchase_order AS (
+            SELECT id, facility_id, supplier_name
+            FROM purchase_orders
+            WHERE facility_id = $2 AND id = $3
+            FOR SHARE
+        ),
+        inserted AS (
+            INSERT INTO goods_received_notes (
+                id, facility_id, purchase_order_id, status, received_by_user_id
+            )
+            SELECT $1, facility_id, id, $4, $5
+            FROM purchase_order
+            RETURNING id, purchase_order_id, status, received_at
         )
-        VALUES ($1, $2, $3, $4, $5)
+        SELECT inserted.id, inserted.purchase_order_id, purchase_order.supplier_name,
+               inserted.status, inserted.received_at
+        FROM inserted
+        JOIN purchase_order ON purchase_order.id = inserted.purchase_order_id
         "#,
     )
     .bind(grn.id)
@@ -200,11 +225,9 @@ pub async fn create_grn(
     .bind(grn.purchase_order_id)
     .bind(codec::encode(GoodsReceivedStatus::PendingInspection)?)
     .bind(grn.actor_user_id)
-    .execute(pool)
+    .fetch_one(pool)
     .await?;
-    fetch_grn_by_id(pool, grn.facility_id, grn.id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("created GRN was not found"))
+    grn_from_row(row)
 }
 
 pub async fn inspect_grn(
@@ -219,7 +242,6 @@ pub async fn inspect_grn(
         &[
             GoodsReceivedStatus::Received,
             GoodsReceivedStatus::PendingInspection,
-            GoodsReceivedStatus::Inspecting,
         ],
         GoodsReceivedStatus::Inspecting,
     )
@@ -235,10 +257,7 @@ pub async fn accept_grn(
         pool,
         facility_id,
         grn_id,
-        &[
-            GoodsReceivedStatus::Inspecting,
-            GoodsReceivedStatus::Accepted,
-        ],
+        &[GoodsReceivedStatus::Inspecting],
         GoodsReceivedStatus::Accepted,
     )
     .await
@@ -316,22 +335,32 @@ async fn transition_grn_status(
 ) -> anyhow::Result<Option<GoodsReceivedNoteListItem>> {
     let allowed = codec::encode_slice(allowed_statuses)?;
     let target = codec::encode(target_status)?;
-    sqlx::query(
+    let updated = sqlx::query_as::<_, GrnRow>(
         r#"
-        UPDATE goods_received_notes
+        UPDATE goods_received_notes AS grn
         SET status = $4
-        WHERE facility_id = $1
-          AND id = $2
-          AND status = ANY($3)
+        FROM purchase_orders AS po
+        WHERE grn.facility_id = $1
+          AND grn.id = $2
+          AND grn.status = ANY($3)
+          AND po.id = grn.purchase_order_id
+          AND po.facility_id = grn.facility_id
+        RETURNING grn.id, grn.purchase_order_id, po.supplier_name, grn.status, grn.received_at
         "#,
     )
     .bind(facility_id)
     .bind(grn_id)
     .bind(allowed)
     .bind(target)
-    .execute(pool)
+    .fetch_optional(pool)
     .await?;
-    fetch_grn_by_id(pool, facility_id, grn_id).await
+    match updated {
+        Some(row) => Ok(Some(grn_from_row(row)?)),
+        None => match fetch_grn_by_id(pool, facility_id, grn_id).await? {
+            Some(note) if note.status != target_status => Err(GrnUnexpectedStatus.into()),
+            current => Ok(current),
+        },
+    }
 }
 
 fn purchase_order_query() -> QueryBuilder<'static, Postgres> {

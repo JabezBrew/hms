@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { ClinicDashboardWebSocket, DoctorDashboardWebSocket } from '@/lib/websocket';
 import {
   patchDashboardProjectionFreshness,
@@ -44,7 +45,11 @@ export function useDoctorDashboardLiveUpdates(options = {}) {
   const normalizedPractitionerId = normalizeToken(practitionerId);
   const normalizedTargetDate = normalizeDateToken(targetDate);
   const userRole = String(user?.role || '').toLowerCase();
-  const shouldConnect = enabled && isAuthenticated && DOCTOR_ROLES.has(userRole) && Boolean(facilityCode);
+  const shouldConnect = enabled
+    && !isRustV2ApiMode()
+    && isAuthenticated
+    && DOCTOR_ROLES.has(userRole)
+    && Boolean(facilityCode);
   const [wsToken, setWsToken] = useDashboardWebSocketToken({ shouldConnect, getAccessToken, refreshAccessToken });
 
   useEffect(() => {

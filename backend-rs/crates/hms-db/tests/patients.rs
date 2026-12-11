@@ -9,8 +9,8 @@ use hms_db::patients::{
     PatientContextCursor, PatientContextFilters, PatientIdentityLookupFilters, PatientListOrdering,
     PatientRegistryFilters, PatientUpdate,
 };
-use hms_db::ward::NewAdmissionCase;
 use hms_db::test_support::TestDatabase;
+use hms_db::ward::NewAdmissionCase;
 use hms_domain::care::EncounterType;
 use hms_domain::clinical::{
     AllergySeverity, AllergyStatus, ChartEntryType, ClinicalNoteType, PrescriptionStatus,

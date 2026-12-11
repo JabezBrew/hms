@@ -5,6 +5,7 @@
  */
 
 import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLatest } from '@/hooks/useLatest';
 import { useAuthenticatedWebSocketToken } from '@/hooks/websocket/useAuthenticatedWebSocketToken';
@@ -33,8 +34,9 @@ export function useNotificationWebSocket(options = {}) {
   const { getAccessToken, refreshAccessToken, isAuthenticated, user } = useAuth();
   const queryClient = useQueryClient();
   const onNotificationRef = useLatest(onNotification);
+  const legacyEnabled = enabled && !isRustV2ApiMode();
   const activeToken = useAuthenticatedWebSocketToken({
-    enabled,
+    enabled: legacyEnabled,
     isAuthenticated,
     getAccessToken,
     refreshAccessToken,

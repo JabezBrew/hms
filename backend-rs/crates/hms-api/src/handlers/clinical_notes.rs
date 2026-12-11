@@ -201,3 +201,43 @@ pub async fn template_receipt(
             .await?,
     ))
 }
+
+#[utoipa::path(get,path="/api/v2/clinical/note-templates/{id}/review",operation_id="getClinicalNoteTemplateReview",tag="clinical",security(("bearerAuth"=[])),params(("id"=Uuid,Path)),responses((status=200,body=ObjectResponse<NoteTemplateReview>),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn template_review(
+    State(s): State<AppState>,
+    n: NetworkContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<NoteTemplateReview>>, ApiError> {
+    Ok(Json(
+        s.clinical_service()
+            .template_review(&n.context, id, n.authorization_deadline)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/api/v2/clinical/note-templates/{id}/review",operation_id="postClinicalNoteTemplateReview",tag="clinical",security(("bearerAuth"=[])),params(("id"=Uuid,Path)),request_body=NoteTemplateReviewCommand,responses((status=200,body=ObjectResponse<NoteTemplateReviewReceipt>),(status=400,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn change_template_review(
+    State(s): State<AppState>,
+    n: NetworkContext,
+    Path(id): Path<Uuid>,
+    payload: Result<Json<NoteTemplateReviewCommand>, JsonRejection>,
+) -> Result<Json<ObjectResponse<NoteTemplateReviewReceipt>>, ApiError> {
+    Ok(Json(
+        s.clinical_service()
+            .change_template_review(&n.context, id, body(payload)?, n.authorization_deadline)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get,path="/api/v2/clinical/note-templates/review-requests/{request_id}",operation_id="getClinicalNoteTemplateReviewReceipt",tag="clinical",security(("bearerAuth"=[])),params(("request_id"=Uuid,Path)),responses((status=200,body=ObjectResponse<NoteTemplateReviewReceipt>),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn template_review_receipt(
+    State(s): State<AppState>,
+    n: NetworkContext,
+    Path(request_id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<NoteTemplateReviewReceipt>>, ApiError> {
+    Ok(Json(
+        s.clinical_service()
+            .template_review_receipt(&n.context, request_id, n.authorization_deadline)
+            .await?,
+    ))
+}

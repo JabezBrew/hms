@@ -131,14 +131,23 @@ pub async fn create(
     if !c.open() || c.token(actor.facility_id)? != input.expected_context_token {
         return Err(AdvisoryError::ContextChanged.into());
     }
+    if let Some(role) = input.assigned_role {
+        access::features(
+            &mut tx,
+            actor.facility_id,
+            actor.authorization.active_profile,
+            &[role.access().0],
+        )
+        .await?;
+    }
     let phase = if c.status == "ready_for_activation" {
         AdmissionAdvisoryPhase::PreActivation
     } else {
         AdmissionAdvisoryPhase::PostActivation
     };
     let id = Uuid::new_v4();
-    let inserted:Option<Uuid>=sqlx::query_scalar("INSERT INTO admission_advisories(id,facility_id,patient_id,admission_case_id,captured_ward_id,captured_ward_name,task_type,phase,notes,status,version,created_by_user_id,created_by_display_name) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',1,u.id,u.display_name FROM users u WHERE u.id=$10 AND u.facility_id=$2 ON CONFLICT(facility_id,admission_case_id,task_type) DO NOTHING RETURNING id")
-        .bind(id).bind(actor.facility_id).bind(patient).bind(case_id).bind(c.ward_id).bind(&c.ward_name).bind(codec::encode(input.task_type)?).bind(codec::encode(phase)?).bind(&input.notes).bind(actor.user_id).fetch_optional(&mut *tx).await?;
+    let inserted:Option<Uuid>=sqlx::query_scalar("INSERT INTO admission_advisories(id,facility_id,patient_id,admission_case_id,captured_ward_id,captured_ward_name,task_type,phase,notes,status,version,created_by_user_id,created_by_display_name,assigned_role) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',1,u.id,u.display_name,$11 FROM users u WHERE u.id=$10 AND u.facility_id=$2 ON CONFLICT(facility_id,admission_case_id,task_type) DO NOTHING RETURNING id")
+        .bind(id).bind(actor.facility_id).bind(patient).bind(case_id).bind(c.ward_id).bind(&c.ward_name).bind(codec::encode(input.task_type)?).bind(codec::encode(phase)?).bind(&input.notes).bind(actor.user_id).bind(input.assigned_role.map(codec::encode).transpose()?).fetch_optional(&mut *tx).await?;
     if inserted.is_none() {
         return Err(AdvisoryError::TypeExists.into());
     }

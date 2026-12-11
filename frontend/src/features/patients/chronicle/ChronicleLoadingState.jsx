@@ -4,7 +4,7 @@ export function ChronicleLoadingState({ pageMeta }) {
   return (
     <>
       {pageMeta}
-      <div className="min-h-screen bg-background">
+      <div className="min-h-[calc(100svh-10rem)] bg-transparent">
         <div className="bg-card border-b border-border px-6 py-8">
           <Skeleton className="h-12 w-64 mb-4" />
           <Skeleton className="h-4 w-96 mb-2" />

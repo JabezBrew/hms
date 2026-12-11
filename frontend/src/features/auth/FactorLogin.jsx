@@ -46,8 +46,8 @@ export function FactorLogin() {
     finally { if (operation.current === controller) operation.current = null; if (active()) { setBusy(false); setCode(''); setBootstrap(''); } }
   };
   const cancel = () => { operation.current?.abort(); setCode(''); setBootstrap(''); cancelPendingLogin(); };
-  return <div className="mx-auto grid w-full max-w-md gap-5 px-5 py-6">
-    <div className="space-y-2"><h1 className="font-display text-2xl font-semibold">{setup ? 'Set up trusted account access' : 'Verify your sign-in'}</h1><p className="text-sm text-muted-foreground">{setup ? 'Ask your facility administrator for a one-time setup token. After you add a passkey, use it to finish signing in.' : 'Your password was accepted. Use an existing passkey or an unused recovery code before your account opens.'}</p></div>
+  return <div className="mx-auto grid w-full max-w-md gap-5 py-2">
+    <div className="space-y-2"><h1 className="font-display text-3xl text-foreground">{setup ? 'Set up trusted account access' : 'Verify your sign-in'}</h1><p className="text-sm text-muted-foreground">{setup ? 'Ask your facility administrator for a one-time setup token. After you add a passkey, use it to finish signing in.' : 'Your password was accepted. Use an existing passkey or an unused recovery code before your account opens.'}</p></div>
     {expired && <Alert variant="destructive"><AlertDescription>This request has expired. Restart sign-in to continue.</AlertDescription></Alert>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {setup ? <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void run('setup'); }}><Label htmlFor="bootstrap-token">Operator setup token</Label><Input id="bootstrap-token" type="password" autoComplete="off" value={bootstrap} disabled={busy || expired} onChange={(event) => setBootstrap(event.target.value)} /><Button type="submit" disabled={busy || expired || !bootstrap}>{busy ? 'Waiting for passkey…' : 'Register a passkey'}</Button></form>

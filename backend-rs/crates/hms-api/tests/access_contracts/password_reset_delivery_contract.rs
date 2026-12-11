@@ -2,8 +2,13 @@ use crate::support::*;
 use hms_api::config::AccountSetupDeliveryMode;
 
 async fn request_reset(app: &TestApp, email: &str, facility: &str) -> Value {
-    let response = app
-        .clone()
+    let response = raw_reset_request(app, email, facility).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await
+}
+
+async fn raw_reset_request(app: &TestApp, email: &str, facility: &str) -> axum::response::Response {
+    app.clone()
         .oneshot(
             Request::builder()
                 .method(Method::POST)
@@ -15,9 +20,7 @@ async fn request_reset(app: &TestApp, email: &str, facility: &str) -> Value {
                 .unwrap(),
         )
         .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    json_body(response).await
+        .unwrap()
 }
 
 async fn forced_password_bearer(app: &TestApp) -> String {
@@ -82,6 +85,67 @@ async fn reset_links_reach_the_trusted_sink_without_token_persistence_and_have_a
     );
     // A delivery budget never consumes the user's password sign-in budget.
     let _actor = Actor::login(&app, "limited@hms.local").await;
+}
+
+#[tokio::test]
+async fn reset_request_event_insert_failure_leaves_no_token_or_delivery() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let user_id = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_reset_request_event() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            IF NEW.event_type = 'auth.password_reset_requested' THEN
+                RAISE EXCEPTION 'synthetic reset request event failure';
+            END IF;
+            RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER reject_reset_request_event BEFORE INSERT ON domain_events
+         FOR EACH ROW EXECUTE FUNCTION reject_reset_request_event();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let response = raw_reset_request(&app, "limited@hms.local", "HMS").await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        "password_reset_failed"
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM password_reset_tokens WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+    assert!(app
+        .state()
+        .latest_test_password_reset_delivery(user_id)
+        .is_none());
+
+    sqlx::query("DROP TRIGGER reject_reset_request_event ON domain_events")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let response = request_reset(&app, "limited@hms.local", "HMS").await;
+    assert_eq!(response["data"]["accepted"], true);
+    assert!(app
+        .state()
+        .latest_test_password_reset_delivery(user_id)
+        .is_some());
+    let saved: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM password_reset_tokens WHERE user_id = $1),
+                (SELECT count(*) FROM domain_events WHERE aggregate_id = $1
+                 AND event_type = 'auth.password_reset_requested' AND payload = '{}'::jsonb)",
+    )
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (1, 1));
 }
 
 #[tokio::test]

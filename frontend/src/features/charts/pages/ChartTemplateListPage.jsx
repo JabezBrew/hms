@@ -22,7 +22,6 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import VirtualizedTable from "@/components/ui/VirtualizedTable";
 import {
   Select,
@@ -60,6 +59,7 @@ import {
 import { PageHeader } from "@/shared/components/page/PageHeader";
 import { PageShell } from "@/shared/components/page/PageShell";
 import { isRustV2ApiMode } from "@/lib/api/v2/runtime";
+import { ConfiguredChartDirectory } from '../configured/ConfiguredChartPages';
 
 function ChartTemplatesHeader({ onCreate, showCreateAction }) {
   return (
@@ -77,7 +77,7 @@ function ChartTemplatesHeader({ onCreate, showCreateAction }) {
       actions={showCreateAction ? (
         <Button
           onClick={onCreate}
-          className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+          className="font-medium"
           data-onboarding="chart-template-create"
         >
           <Plus className="size-4 mr-1.5" />
@@ -86,23 +86,6 @@ function ChartTemplatesHeader({ onCreate, showCreateAction }) {
       ) : null}
       contentClassName="max-w-7xl mx-auto w-full"
     />
-  );
-}
-
-function ChartTemplateUnavailableState() {
-  return (
-    <PageShell>
-      <ChartTemplatesHeader showCreateAction={false} />
-
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        <Alert>
-          <ClipboardList className="size-4" />
-          <AlertDescription>
-            Chart template management is not available in Rust V2 mode yet because no generated /api/v2 chart-builder contract exists.
-          </AlertDescription>
-        </Alert>
-      </div>
-    </PageShell>
   );
 }
 
@@ -375,7 +358,7 @@ function ChartTemplatesContent({
           {!hasActiveFilters && (
             <Button
               onClick={onCreate}
-              className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+              className="font-medium"
               data-onboarding="chart-template-create"
             >
               <Plus className="size-4 mr-1.5" />
@@ -450,7 +433,7 @@ function DeleteTemplateDialog({
   );
 }
 
-const ChartTemplateListPage = () => {
+const LegacyChartTemplateListPage = () => {
   const navigate = useNavigate();
   const chartTemplateManagementAvailable = !isRustV2ApiMode();
 
@@ -588,10 +571,6 @@ const ChartTemplateListPage = () => {
     handleToggleActive,
   ]);
 
-  if (!chartTemplateManagementAvailable) {
-    return <ChartTemplateUnavailableState />;
-  }
-
   const hasActiveFilters = searchQuery || categoryFilter || visibilityFilter || activeFilter;
 
   return (
@@ -633,4 +612,6 @@ const ChartTemplateListPage = () => {
   );
 };
 
-export default ChartTemplateListPage;
+export default function ChartTemplateListPage() {
+  return isRustV2ApiMode() ? <ConfiguredChartDirectory /> : <LegacyChartTemplateListPage />;
+}

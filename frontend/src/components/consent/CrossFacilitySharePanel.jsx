@@ -68,7 +68,7 @@ function sharePanelReducer(state, action) {
 }
 
 const CrossFacilitySharePanel = ({ open, onClose, patient, patientIdentityId }) => {
-  if (!open) {
+  if (!open || isRustV2ApiMode()) {
     return null;
   }
 
@@ -101,12 +101,6 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
   const consentMutation = useCreateConsentGrant();
   const tokenMutation = useIssueConsentToken();
   const exportMutation = useCreateRecordExport();
-  const rustV2Mode = isRustV2ApiMode();
-  const workflowSteps = useMemo(
-    () => (rustV2Mode ? STEP_CONFIG.filter((step) => step.id === "consent") : STEP_CONFIG),
-    [rustV2Mode]
-  );
-
   const patientName = useMemo(() => {
     if (!patient) return "Patient";
     const details = patient?.local_data?.user_details || patient?.user_details;
@@ -116,9 +110,9 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
     return patient?.name || patient?.full_name || "Patient";
   }, [patient]);
 
-  const safeStepIndex = Math.min(stepIndex, workflowSteps.length - 1);
-  const currentStep = workflowSteps[safeStepIndex];
-  const patientShareId = patientIdentityId || (rustV2Mode ? patient?.id || patient?.local_data?.id : null);
+  const safeStepIndex = Math.min(stepIndex, STEP_CONFIG.length - 1);
+  const currentStep = STEP_CONFIG[safeStepIndex];
+  const patientShareId = patientIdentityId;
   const identityMissing = !patientShareId;
 
   const handleCreateReferral = async () => {
@@ -138,7 +132,7 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
         reason_code: reasonCode.trim(),
       });
       referralRef.current = created;
-      dispatchShare({ type: "advance", maxStepIndex: workflowSteps.length - 1 });
+      dispatchShare({ type: "advance", maxStepIndex: STEP_CONFIG.length - 1 });
       toast.success("Referral requested", {
         description: `Referral sent to ${created.target_facility_code}.`,
       });
@@ -169,7 +163,6 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
 
     try {
       const created = await consentMutation.mutateAsync({
-        patient_id: rustV2Mode ? patientShareId : undefined,
         patient_identity_id: patientShareId,
         target_facility_code: targetFacilityCode.trim().toUpperCase(),
         scope: "full_record",
@@ -177,7 +170,7 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
         expires_at: expiresAt,
       });
       updateShareField("consent", created);
-      dispatchShare({ type: "advance", maxStepIndex: workflowSteps.length - 1 });
+      dispatchShare({ type: "advance", maxStepIndex: STEP_CONFIG.length - 1 });
       toast.success("Consent granted", {
         description: `Consent active for ${created.target_facility_code}.`,
       });
@@ -264,15 +257,13 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
       <SharePanelHeader patientName={patientName} onClose={onClose} />
 
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
-        {identityMissing && (
-          <MissingIdentityNotice rustV2Mode={rustV2Mode} />
-        )}
+        {identityMissing && <MissingIdentityNotice />}
         <WorkflowStepSummary
           currentStep={currentStep}
           safeStepIndex={safeStepIndex}
-          workflowSteps={workflowSteps}
+          workflowSteps={STEP_CONFIG}
         />
-        <WorkflowStepPills safeStepIndex={safeStepIndex} workflowSteps={workflowSteps} />
+        <WorkflowStepPills safeStepIndex={safeStepIndex} workflowSteps={STEP_CONFIG} />
         <ShareStepFields
           consentReason={consentReason}
           currentStepId={currentStep.id}
@@ -330,13 +321,11 @@ function SharePanelHeader({ patientName, onClose }) {
   );
 }
 
-function MissingIdentityNotice({ rustV2Mode }) {
+function MissingIdentityNotice() {
   return (
     <Card className="border border-rose-200 bg-rose-50">
       <CardContent className="p-4 text-sm text-rose-700">
-        {rustV2Mode
-          ? "Patient record id is missing. Open a valid patient before sharing records."
-          : "MPI identity is missing for this patient. Create the patient identity before sharing records."}
+        MPI identity is missing for this patient. Create the patient identity before sharing records.
       </CardContent>
     </Card>
   );

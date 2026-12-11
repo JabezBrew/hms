@@ -127,9 +127,37 @@ That command archives the committed checkout, uploads it to the app VM,
 preserves the private env file on the VM, deploys from `/opt/hms`, and runs the
 GCP edge verifier from the operator machine. The archive is streamed over SSH
 instead of `gcloud compute scp`, and the wrapper verifies the remote byte count
-before it starts the VM-side install. Each run gets a unique remote temp
-directory and log, and the VM-side install uses `/tmp/hms-deploy.lock` so a
-second deploy cannot race an active one. The install runs detached and the
+before it starts the VM-side install.
+
+The archived release uses the full Git commit recorded by `git archive`.
+The installer compares that commit to the requested revision before extraction
+and passes it into both application image builds. After an authorized release,
+run the read-only release verifier on the app VM using the full commit recorded
+by the deploy command, the effective Compose project and the public origin.
+
+```bash
+python3 ops/gcp-staging/verify-release.py \
+  --revision "$expected_commit" \
+  --compose-project "$staging_compose_project" \
+  --base-url "https://$staging_domain"
+```
+
+The verifier checks each healthy API, worker and frontend container against its
+running image ID and the image's OCI revision. It also compares the configured
+Rust runtime revision and the frontend build metadata served over HTTPS, then
+checks public API readiness. It uses the local Docker Unix socket and fetches
+only the two public JSON endpoints. A source or rollback build without the
+verified archive stamp fails these checks.
+
+Keep the reported image IDs with the release record. The result confirms the
+observed revision and readiness. Artifact attestation requires trusted image
+pins. Compare the protected Ops runtime build SHA through the operator's
+authorized access path. Include the separate edge verification and workflow
+smoke checks in staging acceptance.
+
+Each run gets a unique remote temp directory and log. The VM-side install takes
+the shared host deployment lease so a second deploy cannot race an active one.
+The install runs detached and the
 wrapper polls `/tmp/hms-deploy-<run-id>.log` plus the remote PID for a final
 `REMOTE_INSTALL_EXIT_STATUS` marker, so a long build, SSH session reset, or
 dead remote runner does not require remembering a second deploy command. By
@@ -607,3 +635,43 @@ its population-dependent work separately from protected request latency. Retain
 a verified compatible release and governed backup/restore anchors. Process
 fixtures and a local native migration do not establish live deployment, off-host
 backup verification or a supported restoration drill.
+
+
+Migration `202611040034_laboratory_ordered_definition_snapshots.sql` uses runtime
+epoch `202611040034` for ordered laboratory definition observations and append-only
+order-test bindings. This extension is under preparation; checkpoint27 acceptance/
+archive and the snapshot feature's full checks are prerequisites to release, not
+results established by this runbook. Deploy matching API, worker, migrator and
+compiled/generated frontend under the existing deployment lease. The supported
+protocol requires033 and the complete023–032 predecessor chain, drains API/worker
+writers before034 can commit, and admits services only after the actual migrator
+compatibility probe confirms the required034 schema/layout. `--skip-migrations`
+is a recovery mode with the same actual-schema requirement, never a bypass.
+
+The new epoch records eight-field ordered-definition observations for genuinely
+new bindings. Existing links remain explicitly historical-unknown without backfill
+from current names, prices, ranges, timestamps or033's version1. Inline captured
+facts and unknown bindings are immutable: row DELETE, identity-key UPDATE, parent
+cascading DELETE and statement TRUNCATE are refused. Normal cancellation retains
+the bindings. Transaction rollback remains supported; this is not permission to
+restart an older runtime.033 and earlier migration/function/trigger bodies stay
+exact, with new guards validated separately. This DML protection is not a claim
+to resist schema-owner DDL or trigger disabling.
+
+Runtime033 or earlier is not a supported rollback after034 commits. An old
+artifact's readiness response does not establish future write compatibility.
+Archive/migration failure after writer drain keeps unsafe or unconfirmed old
+runtimes stopped, retains release/backup anchors and never automatically restores
+the database. Only actual authoritative schema proof may permit a compatible
+source/runtime recovery; otherwise use a reviewed forward release or the
+separately governed database restore procedure. Process fixtures prove deployment
+control flow only. Real old033→034 upgrade, exact snapshot/TRUNCATE guard faults,
+API/worker/migrator startup, skip-migration checks and local native/performance/UI
+acceptance remain separate; no remote deployment or restore drill is implied.
+
+Breaking migrations 035, 036, 042, and 043 extend the same fence. The candidate
+archive must include the complete prerequisite chain through its declared
+epoch. The current runtime requires 043 and waits for the migrator to confirm
+that layout after draining the API and worker. A 042 or older runtime cannot be
+restarted against a committed 043 database. Retain the previous source and
+backup anchors for reviewed recovery.

@@ -68,6 +68,10 @@ pub fn routes() -> Router<AppState> {
             get(inventory::list_categories),
         )
         .route(
+            "/api/v2/inventory/analytics/consumption",
+            get(inventory::analytics::posted_dispensing),
+        )
+        .route(
             "/api/v2/inventory/dashboard-summary",
             get(inventory::dashboard_summary),
         )
@@ -173,6 +177,30 @@ pub fn routes() -> Router<AppState> {
             get(inventory::get_transfer),
         )
         .route(
+            "/api/v2/inventory/transfers/:id/commands",
+            post(inventory::transfers::command),
+        )
+        .route(
+            "/api/v2/inventory/transfers/:id/exception-review",
+            get(inventory::transfers::exception_review),
+        )
+        .route(
+            "/api/v2/inventory/transfers/:id/isolation-commands",
+            post(inventory::transfers::isolate_exception),
+        )
+        .route(
+            "/api/v2/inventory/transfers/:id/return-release-commands",
+            post(inventory::transfers::release_return),
+        )
+        .route(
+            "/api/v2/inventory/transfer-exception-commands/:client_request_id",
+            get(inventory::transfers::exception_receipt),
+        )
+        .route(
+            "/api/v2/inventory/transfer-commands/:client_request_id",
+            get(inventory::transfers::receipt),
+        )
+        .route(
             "/api/v2/inventory/requisitions",
             get(inventory::list_requisitions).post(inventory::create_requisition),
         )
@@ -237,6 +265,26 @@ pub fn routes() -> Router<AppState> {
             post(inventory::send_purchase_order),
         )
         .route(
+            "/api/v2/inventory/procurement",
+            get(inventory::procurement_lifecycle::list),
+        )
+        .route(
+            "/api/v2/inventory/procurement/:id",
+            get(inventory::procurement_lifecycle::detail),
+        )
+        .route(
+            "/api/v2/inventory/procurement/:id/posted-deliveries",
+            get(inventory::procurement_lifecycle::posted_deliveries),
+        )
+        .route(
+            "/api/v2/inventory/procurement-commands",
+            post(inventory::procurement_lifecycle::command),
+        )
+        .route(
+            "/api/v2/inventory/procurement-commands/:client_request_id",
+            get(inventory::procurement_lifecycle::receipt),
+        )
+        .route(
             "/api/v2/inventory/goods-received-notes",
             get(inventory::list_grns).post(inventory::create_grn),
         )
@@ -255,6 +303,22 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v2/pharmacy/controlled-substances/register",
             get(inventory::list_controlled_register).post(inventory::create_controlled_movement),
+        )
+        .route(
+            "/api/v2/pharmacy/controlled-substances/register/:id/reconciliation-basis",
+            get(inventory::controlled_reconciliation::basis),
+        )
+        .route(
+            "/api/v2/pharmacy/controlled-substances/reconciliations",
+            post(inventory::controlled_reconciliation::prepare),
+        )
+        .route(
+            "/api/v2/pharmacy/controlled-substances/reconciliations/:id",
+            get(inventory::controlled_reconciliation::review),
+        )
+        .route(
+            "/api/v2/pharmacy/controlled-substances/reconciliations/:id/approve",
+            post(inventory::controlled_reconciliation::approve),
         )
         .route(
             "/api/v2/pharmacy/controlled-substances/discrepancies",

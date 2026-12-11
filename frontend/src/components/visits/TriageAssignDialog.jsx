@@ -31,7 +31,6 @@ import { clinicsApi } from '@/features/clinics/api';
 import { appointmentsApi } from '@/features/appointments/api';
 import { staffApi } from '@/lib/api/staff';
 import { useAuth } from '@/lib/auth';
-import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { keyWith } from '@/shared/lib/queryKeys';
 
 const triageAssignKeys = {
@@ -42,19 +41,15 @@ const triageAssignKeys = {
 
 const ANY_PRACTITIONER_VALUE = '__any_available';
 
-function buildAssignSchema({ practitionerRequired }) {
-  return z.object({
-    clinic_id: z.string().min(1, 'Clinic is required'),
-    appointment_type_id: z.string().min(1, 'Appointment type is required'),
-    start_time: z.string().min(1, 'Start time is required'),
-    practitioner_id: practitionerRequired
-      ? z.string().min(1, 'Practitioner is required in Rust V2 mode')
-      : z.string().optional(),
-  });
-}
+const assignSchema = z.object({
+  clinic_id: z.string().min(1, 'Clinic is required'),
+  appointment_type_id: z.string().min(1, 'Appointment type is required'),
+  start_time: z.string().min(1, 'Start time is required'),
+  practitioner_id: z.string().optional(),
+});
 
 /**
- * TriageAssignDialog - Dialog for assigning triaged patient to a clinic
+ * Legacy clinic appointment handoff for a triaged patient.
  *
  * @param {Object} props
  * @param {boolean} props.open - Whether dialog is open
@@ -86,11 +81,6 @@ export function TriageAssignDialog({ open, onClose, entry, onSuccess }) {
 function TriageAssignForm({ open, onClose, entry, onSuccess }) {
   const { facilityCode } = useAuth();
   const { assignToClinic } = useTriageActions();
-  const isRustV2 = isRustV2ApiMode();
-  const assignSchema = React.useMemo(
-    () => buildAssignSchema({ practitionerRequired: isRustV2 }),
-    [isRustV2],
-  );
   const initialFormValues = React.useMemo(() => ({
     clinic_id: '',
     appointment_type_id: '',
@@ -296,7 +286,7 @@ function TriageAssignForm({ open, onClose, entry, onSuccess }) {
           <div className="space-y-2">
             <Label htmlFor="practitioner_id" className="flex items-center gap-2">
               <User className="size-4" />
-              {isRustV2 ? 'Practitioner *' : 'Practitioner (Optional)'}
+              Practitioner (Optional)
             </Label>
             <Select
               value={watch('practitioner_id')}
@@ -308,12 +298,10 @@ function TriageAssignForm({ open, onClose, entry, onSuccess }) {
               disabled={!clinicId}
             >
               <SelectTrigger>
-                <SelectValue placeholder={isRustV2 ? 'Select practitioner...' : 'Any available...'} />
+                <SelectValue placeholder="Any available..." />
               </SelectTrigger>
               <SelectContent>
-                {!isRustV2 && (
-                  <SelectItem value={ANY_PRACTITIONER_VALUE}>Any available</SelectItem>
-                )}
+                <SelectItem value={ANY_PRACTITIONER_VALUE}>Any available</SelectItem>
                 {practitionersLoading ? (
                   <SelectItem value="__loading_practitioners" disabled>
                     Loading…
@@ -331,11 +319,6 @@ function TriageAssignForm({ open, onClose, entry, onSuccess }) {
                 )}
               </SelectContent>
             </Select>
-            {isRustV2 && (
-              <p className="text-sm text-muted-foreground">
-                Select a practitioner before assigning this triage entry to a clinic.
-              </p>
-            )}
             {errors.practitioner_id && (
               <p className="text-sm text-rose-400">{errors.practitioner_id.message}</p>
             )}
@@ -347,7 +330,7 @@ function TriageAssignForm({ open, onClose, entry, onSuccess }) {
             </Button>
             <Button
               type="submit"
-              disabled={assignToClinic.isPending || (isRustV2 && !watch('practitioner_id'))}
+              disabled={assignToClinic.isPending}
             >
               {assignToClinic.isPending ? 'Assigning...' : 'Assign to Clinic'}
             </Button>

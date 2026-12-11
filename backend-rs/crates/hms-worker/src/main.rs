@@ -14,6 +14,9 @@ use sqlx::Row;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
+mod appointment_scheduler;
+mod standing_stock;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_tracing();
@@ -43,6 +46,17 @@ async fn main() -> anyhow::Result<()> {
         .parse::<SocketAddr>()
         .context("HMS_WORKER_METRICS_LISTEN_ADDR must be a socket address")?;
 
+    let scheduler_setting = env::var("HMS_APPOINTMENT_SCHEDULER_SERVICE_ID");
+    let appointment_scheduler =
+        hms_db::appointment_series::AppointmentSchedulerServiceIdentity::from_setting(
+            match &scheduler_setting {
+                Ok(value) => Some(value.as_str()),
+                Err(env::VarError::NotPresent) => None,
+                Err(env::VarError::NotUnicode(_)) => {
+                    bail!("HMS_APPOINTMENT_SCHEDULER_SERVICE_ID must be a non-nil UUID")
+                }
+            },
+        )?;
     let pool = hms_db::pool::connect_with_max_connections(&database_url, max_connections).await?;
     hms_db::schema_compatibility::require_runtime_schema(&pool).await?;
     let worker_id = worker_id();
@@ -57,28 +71,59 @@ async fn main() -> anyhow::Result<()> {
         "hms-worker started"
     );
 
-    let mut interval = tokio::time::interval(Duration::from_secs(poll_interval));
-    loop {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                info!("hms-worker shutdown requested");
-                break;
-            }
-            _ = interval.tick() => {
-                if let Err(error) =
-                    process_dashboard_projection_jobs(&pool, &worker_id, job_batch_size).await
-                {
-                    warn!(error_class = safe_error_class(&error), "dashboard projection job processing failed");
-                }
-                if let Err(error)=hms_db::auth::assurance::cleanup_ephemeral_auth(&pool,100).await {warn!(error_class=safe_error_class(&error),"expired authentication state cleanup failed");}
-                if let Err(error) = refresh_worker_metrics(&pool).await {
-                    warn!(error_class = safe_error_class(&error), "worker metrics refresh failed");
-                }
-            }
-        }
+    let interval = Duration::from_secs(poll_interval);
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => info!("hms-worker shutdown requested"),
+        _ = run_maintenance(&pool, &worker_id, job_batch_size, interval) => {},
+        _ = appointment_scheduler::run(&pool, appointment_scheduler, job_batch_size, interval) => {},
     }
 
     Ok(())
+}
+
+async fn run_maintenance(
+    pool: &hms_db::PgPool,
+    worker_id: &str,
+    job_batch_size: usize,
+    poll_interval: Duration,
+) {
+    let mut interval = tokio::time::interval(poll_interval);
+    loop {
+        interval.tick().await;
+        if let Err(error) = process_dashboard_projection_jobs(pool, worker_id, job_batch_size).await
+        {
+            warn!(
+                error_class = safe_error_class(&error),
+                "dashboard projection job processing failed"
+            );
+        }
+        standing_stock::poll(pool, worker_id, job_batch_size).await;
+        if let Err(error) = hms_db::auth::assurance::cleanup_ephemeral_auth(pool, 100).await {
+            warn!(
+                error_class = safe_error_class(&error),
+                "expired authentication state cleanup failed"
+            );
+        }
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            hms_db::admin::audit_exports::prune_expired_results(pool, 100),
+        )
+        .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => warn!(
+                error_class = safe_error_class(&error),
+                "expired audit export cleanup failed"
+            ),
+            Err(_) => warn!("expired audit export cleanup timed out"),
+        }
+        if let Err(error) = refresh_worker_metrics(pool).await {
+            warn!(
+                error_class = safe_error_class(&error),
+                "worker metrics refresh failed"
+            );
+        }
+    }
 }
 
 async fn process_dashboard_projection_jobs(

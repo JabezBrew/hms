@@ -1,3 +1,14 @@
+import { SpecimenRejectionControl } from '@/features/laboratory/specimens/SpecimenRejectionControl';
+import { specimenRejectionAvailable } from '@/features/laboratory/specimens/rejectionApi';
+import { observationAdmitted } from '@/features/laboratory/ordered-definition/readScope';
+import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { useRustRealtime } from '@/hooks/websocket/useRustRealtime';
+import { userHasCapability } from '@/shared/lib/access';
+import { OrderedPanelsDetails } from '@/features/laboratory/ordered-definition/components/OrderedPanelsDetails';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
@@ -208,7 +219,7 @@ function OrderInformation({ order }) {
         {order.clinical_notes && (
           <div className="col-span-2">
             <span className="text-muted-foreground">Clinical Notes:</span>
-            <p className="mt-1 text-foreground">{order.clinical_notes}</p>
+            <p className="mt-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{order.clinical_notes}</p>
           </div>
         )}
       </div>
@@ -228,15 +239,16 @@ function TestsOrdered({ tests }) {
             key={orderTest.id || index}
             className="flex items-center justify-between py-2 px-3 bg-background rounded-md"
           >
-            <div>
-              <span className="text-sm font-medium">
-                {orderTest.test?.name || orderTest.test?.short_name || "Unknown Test"}
+            <div className="min-w-0 flex-1 space-y-2">
+              <span className="break-words text-sm font-medium [overflow-wrap:anywhere]">
+                {orderTest.test?.ordered_definition?.state === 'captured' ? (orderTest.test.name === '' ? 'Blank text' : orderTest.test.name) : orderTest.test?.name || orderTest.test?.short_name || "Unknown Test"}
               </span>
               {orderTest.test?.code && (
                 <span className="ml-2 font-mono text-xs text-muted-foreground">
                   ({orderTest.test.code})
                 </span>
               )}
+              <OrderedDefinitionDetails definition={orderTest.test?.ordered_definition} currentLabel={orderTest.test?.name} />
             </div>
             <Badge variant="outline" className="text-xs">
               {orderTest.status_display || orderTest.status}
@@ -281,7 +293,8 @@ function StatusTimeline({ order }) {
   );
 }
 
-function SpecimensList({ specimens }) {
+function SpecimensList({ order, canReject, onSpecimenResolved }) {
+  const { specimens } = order;
   if (!specimens || specimens.length === 0) return null;
 
   return (
@@ -325,6 +338,15 @@ function SpecimensList({ specimens }) {
                   {formatDate(specimen.collected_at)}
                 </p>
               )}
+              {canReject && specimen.status === 'collected' && specimen.id && (
+                <div className="mt-2">
+                  <SpecimenRejectionControl
+                    specimen={specimen}
+                    order={order}
+                    onResolved={onSpecimenResolved}
+                  />
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -348,15 +370,16 @@ function CancellationReason({ order }) {
   );
 }
 
-function LabOrderDetailContent({ order }) {
+function LabOrderDetailContent({ order, canReject, onSpecimenResolved }) {
   return (
     <div className="space-y-6">
       <OrderBadges order={order} />
       <PatientInformation order={order} />
       <OrderInformation order={order} />
+      {isRustV2ApiMode() && <OrderedPanelsDetails selection={order.selected_panels} />}
       <TestsOrdered tests={order.order_tests} />
       <StatusTimeline order={order} />
-      <SpecimensList specimens={order.specimens} />
+      <SpecimensList order={order} canReject={canReject} onSpecimenResolved={onSpecimenResolved} />
       <CancellationReason order={order} />
     </div>
   );
@@ -379,7 +402,7 @@ function LabOrderActionFooter({
           {canCollect && (
             <Button
               onClick={onCollect}
-              className="bg-amber-600 hover:bg-amber-700 text-white"
+              className="font-medium"
             >
               <Droplet className="size-4 mr-2" />
               Collect Specimen
@@ -430,21 +453,33 @@ const LabOrderDetailSlideOver = ({
   onOrderCancelled,
   onSpecimenCollected,
   onResultsEntered,
+  onWorklistRefresh,
 }) => {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [collectDialogOpen, setCollectDialogOpen] = useState(false);
   const [resultEntryOpen, setResultEntryOpen] = useState(false);
 
-  const { data: order, isLoading, refetch } = useLabOrder(orderId);
+  const { data: order, isLoading, error, refetch } = useLabOrder(open ? orderId : null);
+  const admitted = observationAdmitted(order);
+  const realtimeOrderId = open && admitted && typeof orderId === 'string'
+    && order.id === orderId.toLowerCase() ? order.id : null;
+  useRustRealtime('laboratory', Boolean(realtimeOrderId), () => {
+    if (!realtimeOrderId || !observationAdmitted(order)) return;
+    void refetch({ cancelRefetch: false });
+    void onWorklistRefresh?.({ cancelRefetch: false });
+  }, realtimeOrderId);
 
   const canCancel = order && !["completed", "cancelled"].includes(order.status);
-  const canCollect = order && order.status === "ordered";
-  const canEnterResults = order &&
-    ["received", "processing"].includes(order.status) &&
-    order.specimens &&
-    order.specimens.length > 0;
-
-  const specimenForResults = order?.specimens?.find(s => s.status !== "rejected") || order?.specimens?.[0];
+  const specimenForResults = order?.specimens?.find(specimen => specimen.status !== 'rejected');
+  const canCollect = order && (order.status === 'ordered'
+    || (specimenRejectionAvailable() && !specimenForResults && order.specimens?.length > 0
+      && ['collected', 'received', 'processing'].includes(order.status)));
+  const canEnterResults = Boolean(specimenForResults && ['received', 'processing'].includes(order.status));
+  const { user } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const canReject = open && specimenRejectionAvailable() && admitted
+    && network?.networkConfirmed === true && network?.isReadOnly === false
+    && userHasCapability(user, 'laboratory.order.manage');
 
   const handleCancelSuccess = () => {
     refetch();
@@ -474,10 +509,10 @@ const LabOrderDetailSlideOver = ({
         <LabOrderSlideOverHeader order={order} onClose={onClose} />
 
         <div className="flex-1 overflow-y-auto p-6 chronicle-scrollbar">
-          {isLoading ? (
+          {error ? <ObservationUnavailable onRetry={refetch} /> : isLoading ? (
             <LabOrderLoadingState />
           ) : order ? (
-            <LabOrderDetailContent order={order} />
+            <LabOrderDetailContent order={order} canReject={canReject} onSpecimenResolved={refetch} />
           ) : (
             <LabOrderNotFoundState />
           )}
@@ -503,6 +538,7 @@ const LabOrderDetailSlideOver = ({
       />
 
       <SpecimenCollectionDialog
+        fromOrderPanel
         open={collectDialogOpen}
         onOpenChange={setCollectDialogOpen}
         order={order}
@@ -510,7 +546,7 @@ const LabOrderDetailSlideOver = ({
       />
 
       <LabResultEntrySlideOver
-        open={resultEntryOpen}
+        open={resultEntryOpen && Boolean(specimenForResults)}
         onClose={() => setResultEntryOpen(false)}
         order={order}
         specimen={specimenForResults}

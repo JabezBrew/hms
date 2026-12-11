@@ -35,6 +35,10 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { MedicationOutcomeDialog } from './MedicationOutcomeDialog';
 import { PrnOrders } from './PrnOrders';
 
+const utcDoseTime = new Intl.DateTimeFormat('en-GB', {
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+});
+
 // Status colors for dose indicators
 const DOSE_STATUS = {
   administered: {
@@ -81,13 +85,15 @@ const DOSE_STATUS = {
 // Single dose indicator component
 function DoseIndicator({ dose, medication, date, onAdminister }) {
   const status = DOSE_STATUS[dose.status] || DOSE_STATUS.scheduled;
-  const isClickable = (isRustV2ApiMode() ? ['scheduled', 'due'] : ['scheduled', 'due', 'missed']).includes(dose.status);
+  const rustV2Mode = isRustV2ApiMode();
+  const statusLabel = dose.prescription_held ? 'Prescription on hold' : status.label;
+  const isClickable = (rustV2Mode ? ['scheduled', 'due'] : ['scheduled', 'due', 'missed']).includes(dose.status);
 
   const stockReview = isClickable ? scheduledDoseReviewReason(dose) : null;
 
-  const administerDose = () => {
+  const administerDose = (event) => {
     if (isClickable && onAdminister) {
-      onAdminister({ medication, date, dose });
+      onAdminister({ medication, date, dose, trigger: event.currentTarget });
     }
   };
 
@@ -95,11 +101,13 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
   const formatTime = (isoString) => {
     if (!isoString) return null;
     try {
-      return format(new Date(isoString), 'h:mm a');
+      const instant = new Date(isoString);
+      return rustV2Mode ? `${utcDoseTime.format(instant)} UTC` : format(instant, 'h:mm a');
     } catch {
       return null;
     }
   };
+  const scheduledTime = formatTime(dose.scheduled_time);
 
   return (
     <TooltipProvider>
@@ -108,8 +116,8 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
           <button
             type="button"
             onClick={administerDose}
-            disabled={!isClickable}
-            aria-label={`${isClickable ? 'Record outcome' : status.label}: ${medication.medication_name}, dose ${dose.dose_number}, ${date}`}
+            disabled={!isClickable || !onAdminister}
+            aria-label={`${isClickable ? 'Record outcome' : statusLabel}: ${dose.medication_name || medication.medication_name}, dose ${dose.dose_number}, ${date}${scheduledTime ? `, ${scheduledTime}` : ''}`}
             className={cn(
               "size-7 rounded-full border-2 flex items-center justify-center transition-all",
               status.bg,
@@ -126,11 +134,11 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
             {['refused', 'held'].includes(dose.status) && <XCircle className="size-3.5" />}
           </button>
         </TooltipTrigger>
-        <TooltipContent side="top" className="max-w-xs">
+        <TooltipContent side="top" className="z-[200] max-w-xs">
           <div className="text-sm space-y-1">
-            <p className="font-semibold">{status.label}</p>
+            <p className="font-semibold">{statusLabel}</p>
             <p className="text-xs">{medication.medication_name} {medication.dosage}</p>
-            <p className="text-xs text-muted-foreground">Dose {dose.dose_number} of {medication.doses_per_day} for {date}</p>
+            <p className="text-xs">Scheduled {date}{scheduledTime ? ` at ${scheduledTime}` : ''}</p>
             {dose.administered_time && (
               <p className="text-xs text-emerald-600 font-medium">
                 Given at {formatTime(dose.administered_time)}
@@ -168,7 +176,7 @@ function DayDoses({ dayData, medication, date, onAdminister }) {
       <div className="flex items-center gap-1.5 flex-wrap justify-center">
         {doses.map((dose) => (
           <DoseIndicator
-            key={dose.dose_number}
+            key={dose.id ?? dose.dose_number}
             dose={dose}
             medication={medication}
             date={date}
@@ -260,11 +268,12 @@ function MedicationRow({ medication, dateHeaders, onAdminister }) {
 }
 
 export function TreatmentSheetContent(props) {
-  return <TreatmentSheetWorkspace key={props.admissionId || 'no-admission'} {...props} />;
+  return <TreatmentSheetWorkspace key={`${props.patientId ?? ''}:${props.admissionId ?? ''}`} {...props} />;
 }
 
 function TreatmentSheetWorkspace({
   admissionId,
+  patientId,
   showHeader = true,
   onBack = null,
 }) {
@@ -276,7 +285,9 @@ function TreatmentSheetWorkspace({
   const [startDate, setStartDate] = useState(() => rustV2Mode ? new Date().toISOString().slice(0, 10) : format(new Date(), 'yyyy-MM-dd'));
   const [daysToShow] = useState(7);
 
-  const { data: marData, isLoading, error, refetch } = useMARGrid(admissionId, startDate, daysToShow);
+  const { data, isFetchedAfterMount, isFetching, isLoading, error, errorUpdateCount, refetch } = useMARGrid(admissionId, startDate, daysToShow, patientId);
+  const loading = isLoading || (rustV2Mode && !isFetchedAfterMount && !error);
+  const marData = error || loading ? null : data;
   const administerMutation = useAdministerMedication();
   const createAndAdministerMutation = useCreateAndAdminister();
 
@@ -296,10 +307,11 @@ function TreatmentSheetWorkspace({
   };
 
   // Handle administer click
-  const handleAdminister = async ({ medication, date, dose }) => {
+  const handleAdminister = async ({ medication, date, dose, trigger }) => {
     if (rustV2Mode) {
+      if (isFetching) return;
       if (!dose.id) { toast.error('Reload the prescribed schedule before recording this dose.'); return; }
-      setSelectedDose({ ...dose, medication_name: medication.medication_name, dosage: medication.dosage, route_display: medication.route_display });
+      setSelectedDose({ rowId: medication.id, date, doseId: dose.id, trigger, errorUpdateCount });
       return;
     }
     if (dose.id) {
@@ -361,12 +373,21 @@ function TreatmentSheetWorkspace({
   }
 
   const headerDescription = marData
-    ? `${marData.patient_name} · MRN: ${marData.patient_mrn}`
-    : 'Track medication administration across the current admission.';
+    ? [marData.patient_name, marData.patient_mrn && `MRN: ${marData.patient_mrn}`].filter(Boolean).join(' · ')
+    : '';
+  const currentDose = selectedDose && selectedDose.errorUpdateCount === errorUpdateCount && marData?.medications
+    .find(({ id }) => id === selectedDose.rowId)?.days?.[selectedDose.date]?.doses
+    .find(({ id }) => id === selectedDose.doseId);
 
   return (
     <>
-      {selectedDose && <MedicationOutcomeDialog key={selectedDose.id} medication={selectedDose} onClose={() => setSelectedDose(null)} onRecorded={refetch} />}
+      {currentDose && <MedicationOutcomeDialog
+        key={currentDose.id}
+        medication={currentDose}
+        canRecord={!isFetching && ['scheduled', 'due'].includes(currentDose.status)}
+        returnFocusTo={selectedDose.trigger}
+        onClose={() => setSelectedDose(null)}
+      />}
       {showHeader && (
         <PageHeader
           title="Medication Administration Record"
@@ -387,7 +408,7 @@ function TreatmentSheetWorkspace({
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                Current admission
+                Selected admission{rustV2Mode ? ' · UTC' : ''}
               </p>
               <p className="text-sm text-muted-foreground">{headerDescription}</p>
             </div>
@@ -404,7 +425,7 @@ function TreatmentSheetWorkspace({
 
       <div className="p-6 space-y-4">
 
-      {rustV2Mode && <PrnOrders admissionId={admissionId} />}
+      {rustV2Mode && !error && <PrnOrders admissionId={admissionId} patientId={patientId} />}
 
       {/* Legend */}
       <div className="flex items-center gap-4 text-sm flex-wrap">
@@ -437,13 +458,14 @@ function TreatmentSheetWorkspace({
       {error && (
         <Alert variant="destructive">
           <AlertDescription>
-            {error.message || 'Failed to load medication administration record'}
+            The medication schedule could not be loaded.
+            <Button type="button" variant="link" disabled={isFetching} onClick={() => refetch()}>Reload schedule</Button>
           </AlertDescription>
         </Alert>
       )}
 
       {/* Loading State */}
-      {isLoading && (
+      {loading && (
         <Card>
           <CardContent className="p-6">
             <div className="space-y-4">
@@ -457,7 +479,7 @@ function TreatmentSheetWorkspace({
       )}
 
       {/* MAR Grid */}
-      {!isLoading && marData && (
+      {marData && (
         <Card className="overflow-hidden">
           <CardContent className="p-0 overflow-x-auto">
             <div className="min-w-[900px]">
@@ -474,14 +496,13 @@ function TreatmentSheetWorkspace({
                       header.is_today && "bg-primary/10"
                     )}
                   >
-                    <div className="text-xs text-muted-foreground font-medium">{header.day_name}</div>
-                    <div className={cn(
-                      "text-xl font-bold font-mono",
-                      header.is_today && "text-primary"
-                    )}>
-                      {header.day_num}
-                    </div>
-                    <div className="text-xs text-muted-foreground">{header.month}</div>
+                    <time dateTime={header.date}>
+                      <span className="block text-xs text-muted-foreground font-medium">{header.day_name}</span>
+                      <span className={cn('block text-xl font-bold font-mono', header.is_today && 'text-primary')}>
+                        {header.day_num}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">{header.month}</span>
+                    </time>
                   </div>
                 ))}
               </div>
@@ -493,7 +514,7 @@ function TreatmentSheetWorkspace({
                     key={medication.id}
                     medication={medication}
                     dateHeaders={marData.date_headers || []}
-                    onAdminister={handleAdminister}
+                    onAdminister={rustV2Mode && isFetching ? null : handleAdminister}
                   />
                 ))
               ) : (

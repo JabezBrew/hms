@@ -529,7 +529,7 @@ function OrganizationSidebarHeader({
           </div>
           <h1 className="font-display text-xl font-semibold tracking-tight">Organization</h1>
         </div>
-        <Button onClick={onCreateUnit} size="sm" className="bg-amber-600 hover:bg-amber-700 text-white font-mono text-xs">
+        <Button onClick={onCreateUnit} size="sm" className="font-medium">
           <Plus className="size-4 mr-1.5" />
           Add Unit
         </Button>

@@ -98,7 +98,7 @@ async fn legacy() -> Legacy {
     ] {
         sqlx::query("INSERT INTO inventory_item_catalog_versions(id,facility_id,item_id,effective_from,effective_to,code,name,unit,reason,created_at)VALUES($1,$2,$3,$4,$5,$6,'Legacy evidence','legacy tablet','Historical review',$7)").bind(id).bind(f).bind(item).bind(date).bind(until).bind(code).bind(stamp).execute(&pool).await.unwrap();
     }
-    sqlx::query("INSERT INTO stock_transfers(id,facility_id,item_id,from_location_id,to_location_id,quantity,status)VALUES($1,$2,$3,$4,$5,1,'requested')").bind(transfer).bind(f).bind(item).bind(Uuid::from_u128(hms_db::provision::DEFAULT_MAIN_STORE_ID)).bind(Uuid::from_u128(hms_db::provision::DEFAULT_PHARMACY_STORE_ID)).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO stock_transfers(id,facility_id,item_id,from_location_id,to_location_id,quantity,status)VALUES($1,$2,$3,$4,$5,1,'completed')").bind(transfer).bind(f).bind(item).bind(Uuid::from_u128(hms_db::provision::DEFAULT_MAIN_STORE_ID)).bind(Uuid::from_u128(hms_db::provision::DEFAULT_PHARMACY_STORE_ID)).execute(&pool).await.unwrap();
     let before = sqlx::query_scalar(
         "SELECT jsonb_agg(to_jsonb(v) ORDER BY id) FROM inventory_item_catalog_versions v",
     )
@@ -171,12 +171,15 @@ async fn historical_raw_catalog_future_rows_and_nullable_transfer_stamps_remain_
         .iter()
         .find(|v| v["id"] == l.transfer.to_string())
         .unwrap();
+    assert_eq!(old["status"], "completed");
     assert!(old["requested_unit"].is_null());
-    sqlx::query("UPDATE stock_transfers SET status='completed' WHERE id=$1")
-        .bind(l.transfer)
-        .execute(&pool)
-        .await
-        .unwrap();
+    assert!(
+        sqlx::query("UPDATE stock_transfers SET status='requested' WHERE id=$1")
+            .bind(l.transfer)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
     let stamp: Option<String> =
         sqlx::query_scalar("SELECT requested_unit FROM stock_transfers WHERE id=$1")
             .bind(l.transfer)

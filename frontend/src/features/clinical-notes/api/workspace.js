@@ -1,6 +1,7 @@
 import { v2Api } from '@/lib/api/v2/client';
 import { acknowledgeWriteResponse, assertWriteRecoveryReadCurrent, copyWriteResponseMetadata, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
 import { NOTE_TYPES, validDate, validId } from '../model';
+import { reviewReceipt, templateReview } from './templateReview';
 
 const noteType = (value) => NOTE_TYPES.some(([key]) => key === value);
 const nullableId = (value) => value === null || validId(value);
@@ -20,7 +21,8 @@ export function noteDetail(value, { id, patientId } = {}) {
 export function templateSummary(value, { id } = {}) {
   if (!validId(value?.id) || (id && value.id !== id) || !noteType(value.note_type) || typeof value.title !== 'string' || !value.title.trim() || typeof value.is_active !== 'boolean'
     || !Number.isSafeInteger(value.version) || value.version < 1 || !validId(value.current_revision_id) || !nullableId(value.owner_user_id)
-    || !(value.owner_display_name === null || typeof value.owner_display_name === 'string') || typeof value.can_manage !== 'boolean' || !validDate(value.updated_at)) throw new Error('The template and its current revision could not be confirmed.');
+    || !(value.owner_display_name === null || typeof value.owner_display_name === 'string') || typeof value.can_manage !== 'boolean' || !validDate(value.updated_at)
+    || (value.visibility !== undefined && !['facility_shared', 'private'].includes(value.visibility))) throw new Error('The template and its current revision could not be confirmed.');
   return value;
 }
 export function templateDetail(value, scope) { templateSummary(value, scope); if (typeof value.body_template !== 'string') throw new Error('The selected template content could not be confirmed.'); return value; }
@@ -40,7 +42,9 @@ function version(value, noteId, versionId) {
 function receipt(value, command) {
   const { payload, kind, source, patientId } = command;
   if (value?.client_request_id !== payload.client_request_id || typeof value.replayed !== 'boolean') throw unavailable();
-  if (kind === 'record' || kind === 'amend') {
+  if (kind === 'templateProposal' || kind === 'templateReviewDecision') {
+    return reviewReceipt(value, command, templateDetail);
+  } else if (kind === 'record' || kind === 'amend') {
     const saved = noteDetail(value.note, { id: source?.id, patientId });
     if (value.action !== (kind === 'record' ? 'recorded' : 'amended') || saved.body !== payload.body || saved.version !== (kind === 'record' ? 1 : payload.expected_version + 1) || value.reason !== (kind === 'amend' ? payload.reason : null)) throw unavailable();
     if (saved.status !== (kind === 'record' ? 'draft' : 'amended') || saved.author_user_id !== (source ? source.author_user_id : command.actorId) || (source && saved.created_at !== source.created_at)) throw unavailable();
@@ -52,6 +56,7 @@ function receipt(value, command) {
     const saved = templateDetail(value.template, { id: source?.id });
     if (value.action !== (kind === 'templateRecord' ? 'created' : 'changed') || saved.version !== (source ? payload.expected_version + 1 : 1)
       || ['title', 'note_type', 'body_template', 'is_active'].some((key) => saved[key] !== payload[key])) throw unavailable();
+    if ((saved.visibility ?? 'facility_shared') !== (source?.visibility ?? payload.visibility ?? 'facility_shared')) throw unavailable();
     if (saved.can_manage !== false || (command.copySource && (saved.id === command.copySource.templateId || saved.current_revision_id === command.copySource.revisionId)) || saved.owner_user_id !== (source ? source.owner_user_id : command.actorId) || (source && saved.current_revision_id === source.current_revision_id)) throw unavailable();
   }
   return value;
@@ -63,10 +68,15 @@ export const noteWorkspaceApi = {
   async version(id, versionId, { signal } = {}) { const value = version((await v2Api.getClinicalNoteVersion({ note_id: id, version_id: versionId }, { signal }))?.data, id, versionId); if (typeof value.body !== 'string') throw unavailable(); return value; },
   async templates(query, { signal } = {}) { return page(await v2Api.getClinicalNoteTemplates({ query, signal }), query, (row) => { templateSummary(row); if (query.activity === 'active' && !row.is_active) throw unavailable(); return row; }); },
   async template(id, { signal } = {}) { return templateDetail((await v2Api.getClinicalNoteTemplateById({ id }, { signal }))?.data, { id }); },
+  async review(id, { signal } = {}) { return templateReview((await v2Api.getClinicalNoteTemplateReview({ id }, { signal }))?.data, id); },
   async write(command, { signal } = {}) {
     const { kind, payload, source, patientId } = command; let response;
     try {
-      response = kind === 'record' ? await v2Api.postClinicalNoteRecord({ patient_id: patientId }, payload, { signal }) : kind === 'amend' ? await v2Api.postClinicalNoteAmendment({ note_id: source.id }, payload, { signal }) : kind === 'templateRecord' ? await v2Api.postClinicalNoteTemplateRecord(payload, { signal }) : await v2Api.postClinicalNoteTemplateChange({ id: source.id }, payload, { signal });
+      if (kind === 'templateProposal' || kind === 'templateReviewDecision') response = await v2Api.postClinicalNoteTemplateReview({ id: source.id }, payload, { signal });
+      else if (kind === 'record') response = await v2Api.postClinicalNoteRecord({ patient_id: patientId }, payload, { signal });
+      else if (kind === 'amend') response = await v2Api.postClinicalNoteAmendment({ note_id: source.id }, payload, { signal });
+      else if (kind === 'templateRecord') response = await v2Api.postClinicalNoteTemplateRecord(payload, { signal });
+      else response = await v2Api.postClinicalNoteTemplateChange({ id: source.id }, payload, { signal });
       const saved = receipt(response?.data, command); acknowledgeWriteResponse(response); return saved;
     } catch (error) {
       if (error.status >= 400 && error.status < 500 && !error.data?.error?.code?.endsWith('_write_unconfirmed')) throw error;
@@ -74,7 +84,11 @@ export const noteWorkspaceApi = {
     }
   },
   async recover(command, { signal } = {}) {
-    const response = command.kind.startsWith('template') ? await v2Api.getClinicalNoteTemplateRequestReceipt({ request_id: command.payload.client_request_id }, { signal }) : await v2Api.getClinicalNoteRequestReceipt({ patient_id: command.patientId, request_id: command.payload.client_request_id }, { signal });
+    const params = { request_id: command.payload.client_request_id };
+    let response;
+    if (command.kind === 'templateProposal' || command.kind === 'templateReviewDecision') response = await v2Api.getClinicalNoteTemplateReviewReceipt(params, { signal });
+    else if (command.kind.startsWith('template')) response = await v2Api.getClinicalNoteTemplateRequestReceipt(params, { signal });
+    else response = await v2Api.getClinicalNoteRequestReceipt({ patient_id: command.patientId, ...params }, { signal });
     const saved = receipt(response?.data, command); assertWriteRecoveryReadCurrent(response); return saved;
   },
 };

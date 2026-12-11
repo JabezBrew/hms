@@ -1,6 +1,144 @@
 use super::*;
 
 #[tokio::test]
+async fn audit_statistics_count_current_facility_events_and_distinct_active_users() {
+    let app = app().await;
+    enroll_owner_test_passkey(&app).await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let _second_owner_session = login(app.clone(), "owner@hms.local").await;
+    let (limited, _, _) = login(app.clone(), "limited@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
+        .await
+        .expect("facility query succeeds")
+        .expect("fixture facility exists");
+    let foreign_facility = Uuid::new_v4();
+
+    sqlx::query(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         VALUES ($1, 'AUDIT-STATS-OTHER', 'Synthetic audit facility', 'hospital')",
+    )
+    .bind(foreign_facility)
+    .execute(&pool)
+    .await
+    .expect("foreign facility inserts");
+
+    sqlx::query("DELETE FROM audit_events")
+        .execute(&pool)
+        .await
+        .expect("fixture begins with an empty audit log");
+    let anchor: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT statement_timestamp() - interval '1 second'")
+            .fetch_one(&pool)
+            .await
+            .expect("read fixture time");
+    sqlx::query(
+        "INSERT INTO audit_events (id, facility_id, event_type, resource_type, occurred_at)
+         SELECT gen_random_uuid(), scope, 'audit.fixture.created', 'audit_fixture', recorded_at
+         FROM (
+             SELECT $1::uuid AS scope, $3::timestamptz AS recorded_at FROM generate_series(1, 105)
+             UNION ALL SELECT $1, $3 - interval '6 days'
+             UNION ALL SELECT $1, $3 - interval '8 days'
+             UNION ALL SELECT $1, $3 + interval '1 day'
+             UNION ALL SELECT $2, $3
+             UNION ALL SELECT NULL, $3
+         ) AS fixtures",
+    )
+    .bind(facility_id)
+    .bind(foreign_facility)
+    .bind(anchor)
+    .execute(&pool)
+    .await
+    .expect("local, foreign, unscoped and out-of-window audit events insert");
+
+    sqlx::query(
+        "WITH accounts AS (
+             INSERT INTO users (id, facility_id, email, display_name, password_hash, is_active)
+             SELECT gen_random_uuid(), CASE WHEN fixture = 'foreign' THEN $2 ELSE $1 END,
+                    fixture || '@synthetic.hms.local', fixture, 'placeholder', fixture <> 'inactive'
+             FROM (VALUES ('foreign'), ('inactive'), ('expired'), ('idle'),
+                          ('absolute'), ('revoked'), ('session_version'), ('permission_version'),
+                          ('foreign_session')) AS fixtures(fixture)
+             RETURNING id, facility_id, display_name
+         ), sessions AS (
+             SELECT accounts.*, gen_random_uuid() AS session_id FROM accounts
+         )
+         INSERT INTO refresh_sessions (
+             token_hash, session_id, session_family_id, user_id, facility_id, session_version,
+             permission_version_at_issue, csrf_token_hash, expires_at, revoked_at,
+             session_started_at, idle_expires_at, absolute_expires_at
+         )
+         SELECT session_id::text, session_id, session_id, id,
+                CASE WHEN display_name = 'foreign_session' THEN $2 ELSE facility_id END,
+                CASE WHEN display_name = 'session_version' THEN 2 ELSE 1 END,
+                CASE WHEN display_name = 'permission_version' THEN 2 ELSE 1 END, 'fixture-csrf',
+                CASE WHEN display_name = 'expired' THEN now() - interval '1 minute'
+                     ELSE now() + interval '1 hour' END,
+                CASE WHEN display_name = 'revoked' THEN now() ELSE NULL END,
+                now() - interval '2 hours',
+                CASE WHEN display_name IN ('idle', 'absolute') THEN now() - interval '1 minute'
+                     ELSE now() + interval '1 hour' END,
+                CASE WHEN display_name = 'absolute' THEN now() - interval '1 minute'
+                     ELSE now() + interval '2 hours' END
+         FROM sessions",
+    )
+    .bind(facility_id)
+    .bind(foreign_facility)
+    .execute(&pool)
+    .await
+    .expect("ineligible sessions insert");
+
+    let request = |token: Option<&str>| {
+        let mut builder = Request::builder().uri("/api/v2/admin/audit-events/stats");
+        if let Some(token) = token {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        builder
+            .body(Body::empty())
+            .expect("statistics request builds")
+    };
+    for (token, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(limited.as_str()), StatusCode::FORBIDDEN),
+    ] {
+        let response = app.clone().oneshot(request(token)).await.unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let response = app.clone().oneshot(request(Some(&owner))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(
+        body["data"].as_object().expect("statistics fields").len(),
+        5
+    );
+    let statistics: hms_domain::admin::AuditEventStatistics =
+        serde_json::from_value(body["data"].clone()).expect("minimal statistics response");
+    assert!(statistics.as_of > anchor);
+    assert_eq!(statistics.total_logs, 107);
+    assert_eq!(statistics.logs_last_7_days, 106);
+    let expected_today = if statistics.as_of.date_naive() == anchor.date_naive() {
+        105
+    } else {
+        0
+    };
+    assert_eq!(statistics.logs_today_utc, expected_today);
+    assert_eq!(statistics.active_users, 2);
+
+    let mut blocker = pool.begin().await.expect("begin blocked-report fixture");
+    sqlx::query("LOCK TABLE audit_events IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .expect("hold the audit source across its report deadline");
+    let unavailable = app.clone().oneshot(request(Some(&owner))).await.unwrap();
+    blocker.rollback().await.expect("release audit source");
+    assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(unavailable).await["error"]["code"],
+        "audit_statistics_unavailable"
+    );
+}
+
+#[tokio::test]
 async fn admin_authority_workflows_are_permission_scoped_and_audited() {
     let app = app().await;
     enroll_owner_test_passkey(&app).await;
@@ -473,10 +611,11 @@ async fn admin_authority_workflows_are_permission_scoped_and_audited() {
     assert_eq!(delegation_event["actor_user_id"], owner_id.to_string());
 
     let filtered_audit_events = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/api/v2/admin/audit-events?limit=10&search=delegation&category=ADMIN&action=CREATE")
+                .uri(format!("/api/v2/admin/audit-events?limit=10&search=delegation&category=ADMIN&action=CREATE&user_id={owner_id}&resource_type=delegation"))
                 .header(AUTHORIZATION, format!("Bearer {owner_token}"))
                 .body(Body::empty())
                 .expect("request builds"),
@@ -492,4 +631,101 @@ async fn admin_authority_workflows_are_permission_scoped_and_audited() {
         .filter_map(|event| event["event_type"].as_str())
         .collect();
     assert_eq!(filtered_event_types, vec!["admin.delegation.created"]);
+
+    for (method, path, payload, code) in [
+        (
+            Method::GET,
+            "/api/v2/admin/audit-events?category=unknown",
+            None,
+            "invalid_audit_filter",
+        ),
+        (
+            Method::POST,
+            "/api/v2/admin/audit-events/search",
+            Some(json!({"action": "unknown"})),
+            "invalid_audit_filter",
+        ),
+        (
+            Method::POST,
+            "/api/v2/admin/audit-events/search",
+            Some(json!({"resource_type": " "})),
+            "invalid_audit_filter",
+        ),
+        (
+            Method::GET,
+            "/api/v2/admin/audit-events?start_date=2026-12-12&end_date=2026-12-10",
+            None,
+            "invalid_audit_date_range",
+        ),
+        (
+            Method::POST,
+            "/api/v2/admin/audit-events/search",
+            Some(json!({"end_date": chrono::NaiveDate::MAX})),
+            "invalid_audit_date_range",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(AUTHORIZATION, format!("Bearer {owner_token}"))
+                    .header("content-type", "application/json")
+                    .body(payload.map_or_else(Body::empty, |json| Body::from(json.to_string())))
+                    .expect("audit query request builds"),
+            )
+            .await
+            .expect("invalid audit query is rejected");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = json_body(response).await;
+        assert_eq!(body["error"]["code"], code);
+        assert!(body.get("data").is_none());
+    }
+
+    // Authority changes retire the old token. Test authorization with a current session.
+    let (current_limited_token, _, _) = login(app.clone(), "limited@hms.local").await;
+
+    for (token, user_id, resource_type, status, count) in [
+        (&owner_token, owner_id, "delegation", StatusCode::OK, 1),
+        (&owner_token, limited_id, "delegation", StatusCode::OK, 0),
+        (&owner_token, owner_id, "deleg", StatusCode::OK, 0),
+        (
+            &current_limited_token,
+            owner_id,
+            "delegation",
+            StatusCode::FORBIDDEN,
+            0,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v2/admin/audit-events/search")
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "limit": 10,
+                            "search": "delegation",
+                            "user_id": user_id,
+                            "resource_type": resource_type
+                        })
+                        .to_string(),
+                    ))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("audit search succeeds");
+        assert_eq!(response.status(), status);
+        if status == StatusCode::OK {
+            let body = json_body(response).await;
+            assert_eq!(
+                body["data"].as_array().expect("search results").len(),
+                count
+            );
+        }
+    }
 }

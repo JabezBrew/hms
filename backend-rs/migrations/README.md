@@ -84,3 +84,15 @@ API/worker/migrator; refuse032 startup on the new runtime and do not restart old
 binaries against033. Actual old032 future-schema behavior is a separate diagnostic,
 not supported rollback. Preserve a verified schema-compatible release/backup.
 This isolated draft has not applied the migration or established deploy acceptance.
+
+###034 ordered-definition observations
+
+`202611040034_laboratory_ordered_definition_snapshots.sql` is additive to033. It
+retains existing composite identities, makes **all** published links append-only,
+and captures only genuine new bindings from the exact retained source. Old links
+receive only the unknown/null state. Original rows, entered units, specimens,
+clinical times, catalog definitions and completed command/seed receipts are not
+rewritten. A scoped disposable result-document repair preserves UUID/unrelated
+metadata and refuses foreign ownership; normal rebuild also uses recorded labels.
+No previous migration/function body is replaced and no new metadata CRUD or
+public publisher is introduced. This guard is not a claim of DDL-owner immunity.

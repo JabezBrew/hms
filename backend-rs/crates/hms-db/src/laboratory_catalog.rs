@@ -8,7 +8,11 @@ use sqlx::{FromRow, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
 mod commands;
+pub mod configuration;
+pub mod panel_membership;
 mod reads;
+pub mod test_definitions;
+pub mod values;
 pub use commands::{command, receipt};
 pub use reads::{detail, history, list};
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -35,6 +39,7 @@ pub enum LabCatalogError {
     Invalid,
     NotFound,
     VersionConflict,
+    CodeConflict,
     RequestConflict,
     Authority,
     Busy,
@@ -55,6 +60,19 @@ pub fn database_error(error: &sqlx::Error) -> Option<LabCatalogError> {
         return Some(LabCatalogError::Busy);
     }
     match database.message() {
+        "laboratory_test_code_conflict" | "laboratory_panel_code_conflict" => {
+            Some(LabCatalogError::CodeConflict)
+        }
+        "laboratory_test_definition_request_conflict" => Some(LabCatalogError::RequestConflict),
+        "laboratory_test_definition_invalid"
+        | "laboratory_catalog_values_invalid"
+        | "laboratory_catalog_values_immutable"
+        | "laboratory_catalog_configuration_invalid"
+        | "laboratory_catalog_configuration_immutable"
+        | "laboratory_panel_membership_invalid"
+        | "laboratory_panel_membership_immutable"
+        | "laboratory_test_definition_immutable"
+        | "laboratory_test_definition_incomplete" => Some(LabCatalogError::Invalid),
         "laboratory_catalog_projection_conflict" => Some(LabCatalogError::ProjectionConflict),
         "laboratory_order_source_unavailable" => Some(LabCatalogError::OrderUnavailable),
         "laboratory_catalog_version_exhausted" => Some(LabCatalogError::VersionExhausted),

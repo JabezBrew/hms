@@ -1,5 +1,6 @@
 use hms_db::inventory::{
-    GoodsReceivedNoteFilters, NewGoodsReceivedNote, NewPurchaseOrder, PurchaseOrderFilters,
+    GoodsReceivedNoteFilters, GrnUnexpectedStatus, NewGoodsReceivedNote, NewPurchaseOrder,
+    PurchaseOrderFilters,
 };
 use hms_domain::deployment::PermissionCode;
 use hms_domain::inventory::{
@@ -208,8 +209,9 @@ impl ProcurementService {
         require_procurement_write_access(ctx, self.facility_id())?;
         let grn = hms_db::inventory::inspect_grn(self.pool(), self.facility_id(), id)
             .await
-            .map_err(|_| {
-                ApiError::conflict(
+            .map_err(|error| {
+                grn_transition_error(
+                    error,
                     "grn_inspect_failed",
                     "Goods received note could not be inspected.",
                 )
@@ -226,14 +228,30 @@ impl ProcurementService {
         require_procurement_write_access(ctx, self.facility_id())?;
         let grn = hms_db::inventory::accept_grn(self.pool(), self.facility_id(), id)
             .await
-            .map_err(|_| {
-                ApiError::conflict(
+            .map_err(|error| {
+                grn_transition_error(
+                    error,
                     "grn_accept_failed",
                     "Goods received note could not be accepted.",
                 )
             })?
             .ok_or_else(grn_not_found)?;
         Ok(object(grn))
+    }
+}
+
+fn grn_transition_error(
+    error: anyhow::Error,
+    failure_code: &'static str,
+    failure_message: &'static str,
+) -> ApiError {
+    if error.is::<GrnUnexpectedStatus>() {
+        ApiError::conflict(
+            "grn_state_changed",
+            "The current goods received note status does not allow this action. Refresh the note and review its status.",
+        )
+    } else {
+        ApiError::conflict(failure_code, failure_message)
     }
 }
 

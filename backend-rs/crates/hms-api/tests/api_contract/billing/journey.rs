@@ -486,6 +486,62 @@ async fn billing_and_nhis_workflows_are_patient_scoped_and_cash_controlled() {
         .expect("invoice amount exists");
     assert!(gross_amount > 0);
 
+    let invoice_uuid = Uuid::parse_str(&invoice_id).expect("saved invoice uses a UUID");
+    let pool = app.db_pool().await;
+    let issued_description: String =
+        sqlx::query_scalar("SELECT description FROM invoice_lines WHERE invoice_id=$1")
+            .bind(invoice_uuid)
+            .fetch_one(&pool)
+            .await
+            .expect("saved line has a description");
+    sqlx::query(
+        "UPDATE service_catalog SET name=$2 WHERE id=(
+            SELECT service_prices.service_id FROM invoice_lines
+            JOIN service_prices ON service_prices.id=invoice_lines.service_price_id
+            WHERE invoice_lines.invoice_id=$1
+         )",
+    )
+    .bind(invoice_uuid)
+    .bind(format!("{issued_description} (updated for test)"))
+    .execute(&pool)
+    .await
+    .expect("catalog label can change after issuance");
+
+    let print_path = format!("/api/v2/billing/invoices/{invoice_id}/print-detail");
+    for (token, expected) in [
+        (owner_token.as_str(), StatusCode::OK),
+        (limited_token.as_str(), StatusCode::FORBIDDEN),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(print_path.as_str())
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("request builds"),
+            )
+            .await
+            .expect("print detail request succeeds");
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let print = json_body(response).await;
+            assert_eq!(print["data"]["id"], invoice_id);
+            assert!(print["data"].get("patient_id").is_none());
+            assert_eq!(
+                print["data"]["lines"],
+                json!([{
+                    "description": issued_description,
+                    "quantity": 2,
+                    "unit_amount_minor": gross_amount / 2,
+                    "line_amount_minor": gross_amount,
+                    "currency": invoice["data"]["currency"],
+                }])
+            );
+        }
+    }
+
     let invoice_detail_response = app
         .clone()
         .oneshot(
@@ -503,6 +559,7 @@ async fn billing_and_nhis_workflows_are_patient_scoped_and_cash_controlled() {
     assert_eq!(invoice_detail["data"]["id"], invoice_id);
     assert_eq!(invoice_detail["data"]["patient_id"], patient_id);
     assert_eq!(invoice_detail["data"]["gross_amount_minor"], gross_amount);
+    assert!(invoice_detail["data"].get("lines").is_none());
 
     let payment_response = app
         .clone()
@@ -829,7 +886,17 @@ async fn billing_and_nhis_workflows_are_patient_scoped_and_cash_controlled() {
         )
         .await
         .expect("remittance create succeeds");
-    assert_eq!(remittance_response.status(), StatusCode::OK);
+    assert_eq!(remittance_response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(remittance_response).await["error"]["code"],
+        "nhis_remittance_allocations_required"
+    );
+    let batch_status: String = sqlx::query_scalar("SELECT status FROM nhis_batches WHERE id = $1")
+        .bind(batch_id.parse::<Uuid>().expect("batch id is UUID"))
+        .fetch_one(&app.db_pool().await)
+        .await
+        .expect("batch remains readable");
+    assert_eq!(batch_status, "exported");
 
     let close_response = app
         .clone()
@@ -865,6 +932,84 @@ async fn billing_and_nhis_workflows_are_patient_scoped_and_cash_controlled() {
     let limited_status = limited_response.status();
     let limited_body = json_body(limited_response).await;
     assert_eq!(limited_status, StatusCode::FORBIDDEN, "{limited_body}");
+}
+
+#[tokio::test]
+async fn invoice_search_matches_all_terms_across_invoice_and_patient() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let patient = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/patients",
+            json!({
+                "first_name": "Synthetic",
+                "last_name": "Billinginvoicefixture",
+                "date_of_birth": "1992-04-12",
+                "sex": "female"
+            }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let prices = assert_json_status(
+        api_get(app.clone(), &owner, "/api/v2/billing/service-prices").await,
+        StatusCode::OK,
+    )
+    .await;
+    let invoice = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/billing/invoices",
+            json!({
+                "patient_id": patient["data"]["id"],
+                "service_price_id": prices["data"][0]["id"],
+                "quantity": 1
+            }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let number = invoice["data"]["invoice_number"]
+        .as_str()
+        .expect("invoice number exists");
+
+    for (search, matches) in [
+        (
+            format!("billinginvoicefixture,{}", number.to_lowercase()),
+            true,
+        ),
+        (format!("{number} synthetic billinginvoicefixture"), true),
+        (
+            format!(r#"{number},"Synthetic Billinginvoicefixture""#),
+            true,
+        ),
+        (format!("{number} unmatchedpatientfixture"), false),
+        (format!("{number} %_"), false),
+    ] {
+        let page = assert_json_status(
+            api_post_json(
+                app.clone(),
+                &owner,
+                "/api/v2/billing/invoices/search",
+                json!({"search": search, "status": "issued", "limit": 2}),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let rows = page["data"].as_array().expect("invoice page rows exist");
+        if matches {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], invoice["data"]["id"]);
+        } else {
+            assert!(rows.is_empty());
+        }
+    }
 }
 
 #[tokio::test]

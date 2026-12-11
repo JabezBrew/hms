@@ -3,6 +3,8 @@ import { patientsApi } from '@/features/patients/api';
 import { useSearchQuery } from '@/hooks/useSearchQuery';
 import { immutableMetadataQueryOptions } from '@/lib/react-query';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
+import { useObservationQuery, useObservationScope, observationKey, readObservation } from '@/features/laboratory/ordered-definition/readScope';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
 // Query keys
 const baseKeys = createKeyFactory('patients');
@@ -16,9 +18,14 @@ export const patientKeys = {
   identityLookup: (lookupId) => [...patientKeys.all, 'identity-lookup', lookupId],
   currentContexts: (id) => [...patientKeys.detail(id), 'current-contexts'],
   chronicle: (id) => [...patientKeys.detail(id), 'chronicle'],
-  chronicleStartup: (id, params = {}) => [...patientKeys.chronicle(id), 'startup', params],
-  chronicleTimeline: (id, params = {}) => [...patientKeys.chronicle(id), 'timeline', params],
+  chronicleStartup: (id, params = {}) => [...patientKeys.chronicle(id), 'startup', chronicleKeyParams(params)],
+  chronicleTimeline: (id, params = {}) => [...patientKeys.chronicle(id), 'timeline', chronicleKeyParams(params)],
 };
+
+function chronicleKeyParams(params) {
+  const { search, ...rest } = params;
+  return search ? { ...rest, search_hash: hashQueryValue(search) } : rest;
+}
 
 const patientSearchKeySalt = (() => {
   const bytes = new Uint32Array(2);
@@ -112,11 +119,21 @@ export function usePatientCurrentContexts(id, options = {}) {
   });
 }
 
+// The startup timeline may seed only this exact patient/filter target. These
+// raw facts are private read-scope metadata, never additional query-key fields.
+function chronicleObservationOwner(id, params) {
+  return { resource: 'patient-chronicle-timeline', patient_id: id,
+    type: params.type || params.entry_type || 'all', search: params.search || '',
+    encounter_id: params.encounterId || params.encounter_id || null,
+    cursor: params.cursor || params.next_cursor || null };
+}
+
 export function usePatientChronicleStartup(id, params = {}, options = {}) {
   const { enabled = true, staleTime = 30 * 1000, refetchOnMount } = options;
-  return useQuery({
+  return useObservationQuery({
     queryKey: patientKeys.chronicleStartup(id, params),
-    queryFn: ({ signal }) => patientsApi.getPatientChronicleStartup(id, params, { signal }),
+    readOwner: chronicleObservationOwner(id, params),
+    read: (signal) => patientsApi.getPatientChronicleStartup(id, params, { signal }),
     enabled: !!id && enabled,
     staleTime,
     refetchOnWindowFocus: false,
@@ -125,25 +142,32 @@ export function usePatientChronicleStartup(id, params = {}, options = {}) {
 }
 
 export function usePatientChronicleTimeline(id, params = {}, options = {}) {
-  const { enabled = true, initialPage } = options;
-  return useInfiniteQuery({
-    queryKey: patientKeys.chronicleTimeline(id, params),
-    queryFn: ({ pageParam = null, signal }) => patientsApi.getPatientChronicleTimeline(
+  const { enabled = true, initialPage, suppressInitialFetch = false } = options;
+  const displayAdmitted = Boolean(id && enabled);
+  const scope = useObservationScope(displayAdmitted, patientKeys.chronicleTimeline(id, params), chronicleObservationOwner(id, params));
+  const baseKey = scope.rust && !scope.snapshotValid ? ['patients', 'chronicle', 'observation-unavailable'] : patientKeys.chronicleTimeline(id, params);
+  const key = scope.rust ? observationKey(baseKey, scope.requestScope, scope.lifetimeScope) : baseKey;
+  const admittedInitialPage = initialPage && (!scope.rust || scope.admits(initialPage, { related: true }));
+  const rejectedSeed = scope.rust && initialPage && !admittedInitialPage;
+  const query = useInfiniteQuery({
+    queryKey: key,
+    queryFn: ({ pageParam = null, signal }) => readObservation(scope, () => patientsApi.getPatientChronicleTimeline(
       id,
       {
         ...params,
         cursor: pageParam || undefined,
       },
       { signal },
-    ),
+    ), signal),
     initialPageParam: null,
     getNextPageParam: (lastPage) => (
       lastPage?.has_next ? lastPage.next_cursor : undefined
     ),
-    enabled: !!id && enabled,
+    enabled: displayAdmitted && scope.readReady && (!suppressInitialFetch || !admittedInitialPage),
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,
-    ...(initialPage
+    ...(scope.rust ? { retry: false, staleTime: 0, structuralSharing: false, refetchOnMount: 'always' } : {}),
+    ...(admittedInitialPage
       ? {
           initialData: {
             pages: [initialPage],
@@ -152,6 +176,11 @@ export function usePatientChronicleTimeline(id, params = {}, options = {}) {
         }
       : {}),
   });
+  const current = !scope.rust || Boolean(displayAdmitted && scope.readReady && !query.error && !rejectedSeed
+    && query.data?.pages?.every(page => scope.admits(page, { related: true })));
+  return { ...query, error: query.error || (scope.rust && displayAdmitted && (!scope.readReady || rejectedSeed) ? new Error('Current laboratory access is being confirmed.') : null),
+    data: current ? query.data : undefined, observationQueryKey: key,
+    initialPageAdmitted: Boolean(scope.readReady && admittedInitialPage) };
 }
 
 /**

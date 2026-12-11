@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -18,6 +19,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useTriageActions } from '@/hooks/useVisitQueries';
 import { useCreateChartEntries } from '@/hooks/useChartQueries';
+import { getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { currentNetworkAuthorityScope, currentNetworkReadOwnerValue } from '@/lib/api/v2/networkAccessGuard';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { toast } from 'sonner';
 
 const optionalNumericField = z.string().trim().optional().refine(
@@ -126,23 +130,17 @@ export function TriageAssessmentDialog({ open, onClose, entry, onSuccess }) {
   if (!entry) return null;
 
   return (
-    <Dialog
+    <TriageAssessmentForm
+      key={`${entry.id}:${open ? 'open' : 'closed'}`}
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
-      }}
-    >
-      <TriageAssessmentForm
-        key={`${entry.id}:${open ? 'open' : 'closed'}`}
-        entry={entry}
-        onClose={onClose}
-        onSuccess={onSuccess}
-      />
-    </Dialog>
+      entry={entry}
+      onClose={onClose}
+      onSuccess={onSuccess}
+    />
   );
 }
 
-function TriageAssessmentForm({ entry, onClose, onSuccess }) {
+function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
   const { triagePatient } = useTriageActions();
   const createChartEntries = useCreateChartEntries();
 
@@ -152,7 +150,7 @@ function TriageAssessmentForm({ entry, onClose, onSuccess }) {
     watch,
     setValue,
     reset,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(triageSchema),
     defaultValues: {
@@ -192,6 +190,16 @@ function TriageAssessmentForm({ entry, onClose, onSuccess }) {
       return;
     }
 
+    const rust = isRustV2ApiMode();
+    const transport = getV2ClientScopeKey();
+    const authority = currentNetworkAuthorityScope();
+    const readOwner = currentNetworkReadOwnerValue();
+    const isCurrent = () => !rust || (
+      transport === getV2ClientScopeKey()
+      && authority === currentNetworkAuthorityScope()
+      && readOwner === currentNetworkReadOwnerValue()
+    );
+
     try {
       await triagePatient.mutateAsync({
         id: entry.id,
@@ -199,15 +207,18 @@ function TriageAssessmentForm({ entry, onClose, onSuccess }) {
         notes: data.notes || '',
       });
 
+      if (!isCurrent()) return;
+
       if (vitalEntries.length > 0) {
         try {
           await createChartEntries.mutateAsync(vitalEntries);
-          toast.success('Vitals recorded in Chronicle');
+          if (isCurrent()) toast.success('Vitals recorded in Chronicle');
         } catch {
-          toast.error('Triage saved, but vitals could not be recorded in Chronicle');
+          if (isCurrent()) toast.error('Triage saved, but vitals could not be recorded in Chronicle');
         }
       }
 
+      if (!isCurrent()) return;
       reset();
       onSuccess?.();
     } catch {
@@ -216,156 +227,160 @@ function TriageAssessmentForm({ entry, onClose, onSuccess }) {
   };
 
   const handleClose = () => {
+    if (isSubmitting) return;
     reset();
     onClose();
   };
 
   return (
-    <DialogContent className="sm:max-w-2xl">
-      <DialogHeader>
-        <DialogTitle className="font-display text-xl">
-          Triage Assessment
-        </DialogTitle>
-      </DialogHeader>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="font-display text-xl">
+            Triage Assessment
+          </DialogTitle>
+          <DialogDescription className="sr-only">Record triage acuity and observations.</DialogDescription>
+        </DialogHeader>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-        {/* Patient Info */}
-        <div className="rounded-lg border border-border bg-card p-4">
-          <h4 className="font-heading font-semibold mb-1">
-            {entry.patient_name}
-          </h4>
-          {entry.chief_complaint && (
-            <p className="text-sm text-muted-foreground">
-              Chief complaint: {entry.chief_complaint}
-            </p>
-          )}
-        </div>
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+          {/* Patient Info */}
+          <div className="rounded-lg border border-border bg-card p-4">
+            <h4 className="font-heading font-semibold mb-1">
+              {entry.patient_name}
+            </h4>
+            {entry.chief_complaint && (
+              <p className="text-sm text-muted-foreground">
+                Chief complaint: {entry.chief_complaint}
+              </p>
+            )}
+          </div>
 
-        {/* Priority Selection */}
-        <div className="space-y-3">
-          <Label>Priority Level</Label>
-          <RadioGroup
-            value={priority}
-            onValueChange={(value) => setValue('priority', value)}
-            className="grid grid-cols-3 gap-3"
-          >
-            <div>
-              <RadioGroupItem
-                value="emergency"
-                id="emergency"
-                className="peer sr-only"
-              />
-              <Label
-                htmlFor="emergency"
-                className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-rose-500 peer-data-[state=checked]:bg-rose-500/10"
-              >
-                <AlertTriangle className="size-6 text-rose-400 mb-2" />
-                <span className="text-sm font-medium text-rose-400">
-                  Emergency
-                </span>
-              </Label>
-            </div>
-            <div>
-              <RadioGroupItem
-                value="urgent"
-                id="urgent"
-                className="peer sr-only"
-              />
-              <Label
-                htmlFor="urgent"
-                className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-amber-500 peer-data-[state=checked]:bg-amber-500/10"
-              >
-                <AlertCircle className="size-6 text-amber-400 mb-2" />
-                <span className="text-sm font-medium text-amber-400">
-                  Urgent
-                </span>
-              </Label>
-            </div>
-            <div>
-              <RadioGroupItem
-                value="routine"
-                id="routine"
-                className="peer sr-only"
-              />
-              <Label
-                htmlFor="routine"
-                className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-sky-500 peer-data-[state=checked]:bg-sky-500/10"
-              >
-                <Clock className="size-6 text-sky-400 mb-2" />
-                <span className="text-sm font-medium text-sky-400">
-                  Routine
-                </span>
-              </Label>
-            </div>
-          </RadioGroup>
-          {errors.priority && (
-            <p className="text-sm text-rose-400">{errors.priority.message}</p>
-          )}
-        </div>
+          {/* Priority Selection */}
+          <div className="space-y-3">
+            <Label>Priority Level</Label>
+            <RadioGroup
+              value={priority}
+              onValueChange={(value) => setValue('priority', value)}
+              className="grid grid-cols-3 gap-3"
+            >
+              <div>
+                <RadioGroupItem
+                  value="emergency"
+                  id="emergency"
+                  className="peer sr-only"
+                />
+                <Label
+                  htmlFor="emergency"
+                  className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-rose-500 peer-data-[state=checked]:bg-rose-500/10"
+                >
+                  <AlertTriangle className="size-6 text-rose-400 mb-2" />
+                  <span className="text-sm font-medium text-rose-400">
+                    Emergency
+                  </span>
+                </Label>
+              </div>
+              <div>
+                <RadioGroupItem
+                  value="urgent"
+                  id="urgent"
+                  className="peer sr-only"
+                />
+                <Label
+                  htmlFor="urgent"
+                  className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-amber-500 peer-data-[state=checked]:bg-amber-500/10"
+                >
+                  <AlertCircle className="size-6 text-amber-400 mb-2" />
+                  <span className="text-sm font-medium text-amber-400">
+                    Urgent
+                  </span>
+                </Label>
+              </div>
+              <div>
+                <RadioGroupItem
+                  value="routine"
+                  id="routine"
+                  className="peer sr-only"
+                />
+                <Label
+                  htmlFor="routine"
+                  className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-sky-500 peer-data-[state=checked]:bg-sky-500/10"
+                >
+                  <Clock className="size-6 text-sky-400 mb-2" />
+                  <span className="text-sm font-medium text-sky-400">
+                    Routine
+                  </span>
+                </Label>
+              </div>
+            </RadioGroup>
+            {errors.priority && (
+              <p className="text-sm text-rose-400">{errors.priority.message}</p>
+            )}
+          </div>
 
-        <div className="space-y-3">
-          <Label>Vitals</Label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="temperature" className="text-xs text-muted-foreground">Temperature (C)</Label>
-              <Input id="temperature" type="number" step="0.1" inputMode="decimal" {...register('temperature')} />
-              {errors.temperature && <p className="text-xs text-rose-400">{errors.temperature.message}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="pulse" className="text-xs text-muted-foreground">Pulse (bpm)</Label>
-              <Input id="pulse" type="number" inputMode="numeric" {...register('pulse')} />
-              {errors.pulse && <p className="text-xs text-rose-400">{errors.pulse.message}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="respiratory_rate" className="text-xs text-muted-foreground">Respiratory Rate (/min)</Label>
-              <Input id="respiratory_rate" type="number" inputMode="numeric" {...register('respiratory_rate')} />
-              {errors.respiratory_rate && <p className="text-xs text-rose-400">{errors.respiratory_rate.message}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="oxygen_saturation" className="text-xs text-muted-foreground">Oxygen Saturation (%)</Label>
-              <Input id="oxygen_saturation" type="number" inputMode="numeric" {...register('oxygen_saturation')} />
-              {errors.oxygen_saturation && <p className="text-xs text-rose-400">{errors.oxygen_saturation.message}</p>}
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
+          <div className="space-y-3">
+            <Label>Vitals</Label>
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="systolic" className="text-xs text-muted-foreground">Systolic</Label>
-                <Input id="systolic" type="number" inputMode="numeric" {...register('systolic')} />
-                {errors.systolic && <p className="text-xs text-rose-400">{errors.systolic.message}</p>}
+                <Label htmlFor="temperature" className="text-xs text-muted-foreground">Temperature (C)</Label>
+                <Input id="temperature" type="number" step="0.1" inputMode="decimal" {...register('temperature')} />
+                {errors.temperature && <p className="text-xs text-rose-400">{errors.temperature.message}</p>}
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="diastolic" className="text-xs text-muted-foreground">Diastolic</Label>
-                <Input id="diastolic" type="number" inputMode="numeric" {...register('diastolic')} />
-                {errors.diastolic && <p className="text-xs text-rose-400">{errors.diastolic.message}</p>}
+                <Label htmlFor="pulse" className="text-xs text-muted-foreground">Pulse (bpm)</Label>
+                <Input id="pulse" type="number" inputMode="numeric" {...register('pulse')} />
+                {errors.pulse && <p className="text-xs text-rose-400">{errors.pulse.message}</p>}
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="weight" className="text-xs text-muted-foreground">Weight (kg)</Label>
-              <Input id="weight" type="number" step="0.1" inputMode="decimal" {...register('weight')} />
-              {errors.weight && <p className="text-xs text-rose-400">{errors.weight.message}</p>}
+              <div className="space-y-1.5">
+                <Label htmlFor="respiratory_rate" className="text-xs text-muted-foreground">Respiratory Rate (/min)</Label>
+                <Input id="respiratory_rate" type="number" inputMode="numeric" {...register('respiratory_rate')} />
+                {errors.respiratory_rate && <p className="text-xs text-rose-400">{errors.respiratory_rate.message}</p>}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="oxygen_saturation" className="text-xs text-muted-foreground">Oxygen Saturation (%)</Label>
+                <Input id="oxygen_saturation" type="number" inputMode="numeric" {...register('oxygen_saturation')} />
+                {errors.oxygen_saturation && <p className="text-xs text-rose-400">{errors.oxygen_saturation.message}</p>}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="systolic" className="text-xs text-muted-foreground">Systolic</Label>
+                  <Input id="systolic" type="number" inputMode="numeric" {...register('systolic')} />
+                  {errors.systolic && <p className="text-xs text-rose-400">{errors.systolic.message}</p>}
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="diastolic" className="text-xs text-muted-foreground">Diastolic</Label>
+                  <Input id="diastolic" type="number" inputMode="numeric" {...register('diastolic')} />
+                  {errors.diastolic && <p className="text-xs text-rose-400">{errors.diastolic.message}</p>}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="weight" className="text-xs text-muted-foreground">Weight (kg)</Label>
+                <Input id="weight" type="number" step="0.1" inputMode="decimal" {...register('weight')} />
+                {errors.weight && <p className="text-xs text-rose-400">{errors.weight.message}</p>}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Triage Notes */}
-        <div className="space-y-2">
-          <Label htmlFor="notes">Triage Notes</Label>
-          <Textarea
-            id="notes"
-            {...register('notes')}
-            placeholder="Enter assessment notes, vital signs, observations..."
-            rows={4}
-          />
-        </div>
+          {/* Triage Notes */}
+          <div className="space-y-2">
+            <Label htmlFor="notes">Triage Notes</Label>
+            <Textarea
+              id="notes"
+              {...register('notes')}
+              placeholder="Enter assessment notes, vital signs, observations..."
+              rows={4}
+            />
+          </div>
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={handleClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={triagePatient.isPending || createChartEntries.isPending}>
-            {triagePatient.isPending || createChartEntries.isPending ? 'Saving...' : 'Save Assessment'}
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={handleClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? 'Saving…' : 'Save Assessment'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

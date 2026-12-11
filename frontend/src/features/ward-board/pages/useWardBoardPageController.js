@@ -206,16 +206,18 @@ export function useWardBoardPageController() {
   );
 
   const {
-    data: boardData,
+    data: boardReadData,
     isLoading,
     isFetching,
     isError,
+    isPlaceholderData,
     error,
     refetch,
   } = useWardBoard(queryFilters, {
     enabled: shouldLoadBoard,
   });
 
+  const boardData = rustV2Mode && isError ? undefined : boardReadData;
   const patients = useMemo(() => getBoardPatients(boardData), [boardData]);
   const summary = useMemo(() => getBoardSummary(boardData, patients), [boardData, patients]);
   const assignedWards = useMemo(
@@ -259,7 +261,8 @@ export function useWardBoardPageController() {
   const captureTaskNotifications = useScopedNotifications(taskContext);
   const taskRequest = useRef(null);
   const { isConnected: isLiveConnected } = useWardBoardLiveUpdates({
-    enabled: shouldLoadBoard && !isLoading,
+    enabled: shouldLoadBoard && !isLoading && (!rustV2Mode || Boolean(boardData && !isPlaceholderData)),
+    filters: queryFilters,
     wardScope: allWardScope ? 'all' : (effectiveWard || 'all'),
   });
 

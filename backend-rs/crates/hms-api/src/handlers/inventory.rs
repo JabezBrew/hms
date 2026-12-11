@@ -1,12 +1,16 @@
+pub mod analytics;
 pub mod categories;
+pub mod controlled_reconciliation;
 pub mod suppliers;
 use hms_domain::inventory_items::{InventoryCategoriesQuery, InventoryItemCommandReceipt};
 pub mod items;
+pub mod procurement_lifecycle;
 pub mod storage_locations;
+pub mod transfers;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use hms_domain::inventory::{
-    ControlledDiscrepancyListItem, ControlledRegisterListQuery,
+    ControlledDiscrepancyListItem, ControlledDiscrepancyListQuery, ControlledRegisterListQuery,
     ControlledSubstanceBalanceValidation, ControlledSubstanceRegisterEntryItem,
     ControlledSubstanceRegisterItem, CreateControlledSubstanceCountRequest,
     CreateControlledSubstanceMovementRequest, CreateGoodsReceivedNoteRequest,
@@ -663,7 +667,7 @@ pub async fn get_grn(
     ))
 }
 
-#[utoipa::path(post, path = "/api/v2/inventory/goods-received-notes", operation_id = "postGoodsReceivedNotes", tag = "inventory", security(("bearerAuth" = [])), request_body = CreateGoodsReceivedNoteRequest, responses((status = 200, body = ObjectResponse<GoodsReceivedNoteListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(post, path = "/api/v2/inventory/goods-received-notes", operation_id = "postGoodsReceivedNotes", tag = "inventory", security(("bearerAuth" = [])), request_body = CreateGoodsReceivedNoteRequest, responses((status = 200, body = ObjectResponse<GoodsReceivedNoteListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn create_grn(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -678,7 +682,7 @@ pub async fn create_grn(
     ))
 }
 
-#[utoipa::path(post, path = "/api/v2/inventory/goods-received-notes/{id}/inspect", operation_id = "postGoodsReceivedNoteInspect", tag = "inventory", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Goods received note ID")), responses((status = 200, body = ObjectResponse<GoodsReceivedNoteListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+#[utoipa::path(post, path = "/api/v2/inventory/goods-received-notes/{id}/inspect", operation_id = "postGoodsReceivedNoteInspect", tag = "inventory", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Goods received note ID")), responses((status = 200, body = ObjectResponse<GoodsReceivedNoteListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn inspect_grn(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -693,7 +697,7 @@ pub async fn inspect_grn(
     ))
 }
 
-#[utoipa::path(post, path = "/api/v2/inventory/goods-received-notes/{id}/accept", operation_id = "postGoodsReceivedNoteAccept", tag = "inventory", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Goods received note ID")), responses((status = 200, body = ObjectResponse<GoodsReceivedNoteListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+#[utoipa::path(post, path = "/api/v2/inventory/goods-received-notes/{id}/accept", operation_id = "postGoodsReceivedNoteAccept", tag = "inventory", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Goods received note ID")), responses((status = 200, body = ObjectResponse<GoodsReceivedNoteListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn accept_grn(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -769,11 +773,11 @@ pub async fn validate_controlled_register_balance(
     ))
 }
 
-#[utoipa::path(get, path = "/api/v2/pharmacy/controlled-substances/discrepancies", operation_id = "getControlledSubstanceDiscrepancies", tag = "pharmacy", security(("bearerAuth" = [])), params(InventoryListQuery), responses((status = 200, body = ListResponse<ControlledDiscrepancyListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/pharmacy/controlled-substances/discrepancies", operation_id = "getControlledSubstanceDiscrepancies", tag = "pharmacy", security(("bearerAuth" = [])), params(ControlledDiscrepancyListQuery), responses((status = 200, body = ListResponse<ControlledDiscrepancyListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
 pub async fn list_controlled_discrepancies(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Query(query): Query<InventoryListQuery>,
+    Query(query): Query<ControlledDiscrepancyListQuery>,
 ) -> Result<Json<ListResponse<ControlledDiscrepancyListItem>>, ApiError> {
     Ok(Json(
         state

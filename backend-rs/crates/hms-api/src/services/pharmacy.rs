@@ -1,8 +1,8 @@
 use hms_domain::deployment::PermissionCode;
 use hms_domain::pharmacy::{
     DispensePharmacyFulfillmentRequest, PharmacyDispensingLocation,
-    PharmacyDispensingLocationsQuery, PharmacyFulfillmentDispenseResult, PharmacyQueueItem,
-    PharmacyQueueQuery,
+    PharmacyDispensingLocationsQuery, PharmacyFulfillmentDispenseResult, PharmacyIssueRecovery,
+    PharmacyQueueItem, PharmacyQueueQuery,
 };
 use uuid::Uuid;
 
@@ -146,6 +146,31 @@ impl PharmacyService {
         Ok(object(item))
     }
 
+    pub async fn recover_reviewed_issue(
+        &self,
+        ctx: &hms_access::RequestContext,
+        request: Uuid,
+        authorization_deadline: chrono::DateTime<chrono::Utc>,
+    ) -> Result<ObjectResponse<PharmacyIssueRecovery>, ApiError> {
+        require_pharmacy_access(ctx, self.state.facility_id())?;
+        crate::services::clinical::medication_access::require_pharmacy_purpose(ctx)?;
+        let (patient, recovery) = hms_db::pharmacy::recover_reviewed_issue_authorized(
+            self.state.db_pool(),
+            crate::services::clinical::medication_access::actor(ctx, authorization_deadline),
+            request,
+        )
+        .await
+        .map_err(|error| crate::services::clinical::medication_access::error(error, false))?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "pharmacy_issue_receipt_not_found",
+                "Issue receipt was not found.",
+            )
+        })?;
+        load_patient_for_access(&self.state, ctx, patient).await?;
+        Ok(object(recovery))
+    }
+
     pub async fn dispense(
         &self,
         ctx: &hms_access::RequestContext,
@@ -158,6 +183,19 @@ impl PharmacyService {
         if payload.quantity <= 0 {
             return Err(validation_error("quantity", "Quantity must be positive."));
         }
+        let review = match (payload.client_request_id, payload.reviewed_stock_policy) {
+            (None, None) => None,
+            (Some(client_request_id), Some(policy)) if !client_request_id.is_nil() => {
+                Some(hms_db::pharmacy::ReviewedFulfillmentIssue {
+                    client_request_id,
+                    policy,
+                })
+            }
+            _ => return Err(ApiError::bad_request(
+                "pharmacy_issue_review_required",
+                "Provide the request ID and reviewed stock unit and quantity per dose together.",
+            )),
+        };
         let item = hms_db::pharmacy::get_fulfillment_authorized(
             self.state.db_pool(),
             crate::services::clinical::medication_access::actor(ctx, authorization_deadline),
@@ -172,20 +210,27 @@ impl PharmacyService {
             )
         })?;
         let _patient = load_patient_for_access(&self.state, ctx, item.patient_id).await?;
-        let result = hms_db::pharmacy::dispense_fulfillment_authorized(
-            self.state.db_pool(),
-            hms_db::pharmacy::DispenseFulfillmentCommand {
- authorization: Some(crate::services::clinical::prescription_courses::authorization(ctx, authorization_deadline)),
-                facility_id: self.state.facility_id(),
-                fulfillment_id: id,
-                item_id: payload.item_id,
-                location_id: payload.location_id,
-                quantity: payload.quantity,
-                actor_user_id: ctx.user_id,
-            },
-            crate::services::clinical::medication_access::actor(ctx,authorization_deadline),
-        )
-        .await
+        let command = hms_db::pharmacy::DispenseFulfillmentCommand {
+            authorization: Some(
+                crate::services::clinical::prescription_courses::authorization(
+                    ctx,
+                    authorization_deadline,
+                ),
+            ),
+            facility_id: self.state.facility_id(),
+            fulfillment_id: id,
+            item_id: payload.item_id,
+            location_id: payload.location_id,
+            quantity: payload.quantity,
+            actor_user_id: ctx.user_id,
+        };
+        let pool = self.state.db_pool();
+        let actor =
+            crate::services::clinical::medication_access::actor(ctx, authorization_deadline);
+        let result = match review {
+            Some(review) => hms_db::pharmacy::dispense_reviewed_fulfillment_authorized(pool, command, actor, review).await,
+            None => hms_db::pharmacy::dispense_fulfillment_authorized(pool, command, actor).await,
+        }
         .map_err(|error| {
             if let Some(error) = ApiError::network_publication(&error) { return error; }
             if error.is::<hms_db::clinical::medication_access::MedicationAccessError>() {return crate::services::clinical::medication_access::error(error,true);}
@@ -195,7 +240,15 @@ impl PharmacyService {
                 return ApiError::conflict("prescription_not_actionable",reason.message());
             }
             let message = error.to_string();
-            if matches!(message.as_str(), "prescription_not_active" | "prescription_regimen_stale") {
+            if message == "pharmacy_issue_review_required" {
+                ApiError::conflict("pharmacy_issue_review_required", "The recorded stock unit or quantity per dose has changed. Review the current stock details before dispensing.")
+            } else if message == "pharmacy_issue_request_conflict" {
+                ApiError::conflict("pharmacy_issue_request_conflict", "This request ID is already used for a different issue.")
+            } else if message == "pharmacy_issue_lot_limit" {
+                ApiError::conflict("pharmacy_issue_lot_limit", "This issue would require more than 100 lots. Review a smaller dose quantity before dispensing.")
+            } else if message == "dispensing_location_not_actionable" {
+                ApiError::conflict("dispensing_location_not_actionable", "This dispensing location is no longer available.")
+            } else if matches!(message.as_str(), "prescription_not_active" | "prescription_regimen_stale") {
                 ApiError::conflict("prescription_not_actionable", "This prescription can no longer be dispensed. Reload the queue and check the current medication plan.")
             } else if message.contains("controlled_item_requires_controlled_workflow") {
                 ApiError::conflict(

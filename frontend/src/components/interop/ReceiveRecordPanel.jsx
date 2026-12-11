@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 import { useAuth } from "@/lib/auth";
+import { isRustV2ApiMode } from "@/lib/api/v2/runtime";
 import { useRetrieveRecordExport } from "@/hooks/useInteropQueries";
 
 const initialReceiveRecordState = Object.freeze({
@@ -61,12 +62,15 @@ function receiveRecordReducer(state, action) {
   }
 }
 
-const ReceiveRecordPanel = (props) => (
-  <ReceiveRecordPanelContent
-    key={props.open ? "receive-record-open" : "receive-record-closed"}
-    {...props}
-  />
-);
+const ReceiveRecordPanel = (props) => {
+  if (isRustV2ApiMode()) return null;
+  return (
+    <ReceiveRecordPanelContent
+      key={props.open ? "receive-record-open" : "receive-record-closed"}
+      {...props}
+    />
+  );
+};
 
 const ReceiveRecordPanelContent = ({ open, onClose, patient }) => {
   const { facilityCode } = useAuth();

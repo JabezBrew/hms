@@ -20,44 +20,33 @@ function rethrowAbortError(error) {
   }
 }
 
-function normalizeConsentScope(scope) {
-  const normalized = String(scope || '').trim().toLowerCase();
-  if (RUST_V2_CONSENT_SCOPES.has(normalized)) {
-    return normalized;
-  }
-  if (['full_record', 'record_export', 'cross_facility', 'referral'].includes(normalized)) {
-    return 'referral_coordination';
-  }
-  return 'referral_coordination';
-}
-
-function normalizeConsentPurpose(payload = {}) {
-  const purpose = String(
+function normalizeConsentPurpose(payload) {
+  return String(
     payload.purpose
       || payload.reason
       || payload.consent_reason
       || payload.summary
       || '',
   ).trim();
-  if (purpose) {
-    return purpose;
-  }
-  const targetFacilityCode = String(payload.target_facility_code || '').trim().toUpperCase();
-  if (targetFacilityCode) {
-    return `Cross-facility access for ${targetFacilityCode}`;
-  }
-  return 'Patient consent grant';
 }
 
 function v2ConsentGrantPayload(payload = {}) {
-  const patientId = payload.patient_id || payload.patient || payload.patient_identity_id;
+  if (payload.patient_identity_id != null || payload.target_facility_code != null || payload.source_facility_code != null) {
+    throw new Error('Cross-facility consent is unavailable.');
+  }
+  const patientId = payload.patient_id || payload.patient;
   if (!patientId) {
     throw new Error('Patient id is required to create a Rust V2 consent grant');
   }
 
+  const scope = String(payload.scope || '').trim().toLowerCase();
+  if (!RUST_V2_CONSENT_SCOPES.has(scope)) {
+    throw new Error('Select a supported consent scope.');
+  }
+
   const grant = {
     patient_id: patientId,
-    scope: normalizeConsentScope(payload.scope),
+    scope,
     purpose: normalizeConsentPurpose(payload),
   };
 
@@ -68,15 +57,13 @@ function v2ConsentGrantPayload(payload = {}) {
   return grant;
 }
 
-function adaptV2ConsentGrant(grant, source = {}) {
+function adaptV2ConsentGrant(grant) {
   if (!grant) {
     return grant;
   }
   return {
     ...grant,
     patient: grant.patient_id,
-    patient_identity_id: source.patient_identity_id || source.patient_id || grant.patient_id,
-    target_facility_code: source.target_facility_code || grant.target_facility_code || null,
     reason: grant.purpose,
     consent_reason: grant.purpose,
   };
@@ -101,7 +88,7 @@ export const consentApi = {
           v2ConsentGrantPayload(payload),
           { signal: options.signal },
         );
-        return adaptV2ConsentGrant(response?.data, payload);
+        return adaptV2ConsentGrant(response?.data);
       }
       return await apiClient.post('/consent/grants/', payload);
     } catch (error) {

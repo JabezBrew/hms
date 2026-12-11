@@ -37,7 +37,7 @@ impl LabResultsService {
     ) -> Result<ListResponse<LabResultListItem>, ApiError> {
         common::require_laboratory_list_access(ctx, self.facility_id())?;
         let (cursor, page_size) = common::page_request(query.cursor, query.limit)?;
-        let rows = hms_db::laboratory::list_results(
+        let rows = hms_db::laboratory::list_results_for_viewer(
             self.pool(),
             self.facility_id(),
             cursor,
@@ -48,6 +48,7 @@ impl LabResultsService {
                 search: query.search,
                 critical_only: query.critical_only.unwrap_or(false),
             },
+            ctx.user_id,
         )
         .await
         .map_err(|_| {
@@ -66,14 +67,17 @@ impl LabResultsService {
     ) -> Result<ObjectResponse<LabResultListItem>, ApiError> {
         common::require_laboratory_list_access(ctx, self.facility_id())?;
         let _context = common::load_result_for_access(&self.state, ctx, id).await?;
-        let result = hms_db::laboratory::get_result_by_id(self.pool(), self.facility_id(), id)
-            .await
-            .map_err(|_| {
-                ApiError::conflict("lab_result_load_failed", "Lab result could not be loaded.")
-            })?
-            .ok_or_else(|| {
-                ApiError::not_found("lab_result_not_found", "Lab result was not found.")
-            })?;
+        let result = hms_db::laboratory::get_result_by_id_for_viewer(
+            self.pool(),
+            self.facility_id(),
+            id,
+            ctx.user_id,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict("lab_result_load_failed", "Lab result could not be loaded.")
+        })?
+        .ok_or_else(|| ApiError::not_found("lab_result_not_found", "Lab result was not found."))?;
 
         Ok(object(result))
     }
@@ -169,11 +173,12 @@ impl LabResultsService {
                 actor_user_id: ctx.user_id,
             })
             .collect();
-        let created = hms_db::laboratory::create_results(
+        let created = hms_db::laboratory::create_results_for_viewer(
             self.pool(),
             self.facility_id(),
             specimen.order_id,
             records,
+            ctx.user_id,
         )
         .await
         .map_err(|_| {
@@ -214,6 +219,18 @@ impl LabResultsService {
         .map_err(|error| {
             if crate::services::auth_factor::is_authority_error(&error) {
                 return crate::services::auth_factor::error(error);
+            }
+            if error.downcast_ref::<hms_db::laboratory::VerificationTargetUnavailable>().is_some() {
+                return ApiError::forbidden(
+                    "lab_verification_unavailable",
+                    "The selected results could not be verified.",
+                );
+            }
+            if error.downcast_ref::<hms_db::laboratory::SelfVerificationDenied>().is_some() {
+                return ApiError::forbidden(
+                    "lab_result_self_verification_denied",
+                    "The staff member who entered a result cannot verify it.",
+                );
             }
             ApiError::conflict(
                 "lab_result_verify_write_unconfirmed",
@@ -272,6 +289,18 @@ impl LabResultsService {
         .map_err(|error| {
             if crate::services::auth_factor::is_authority_error(&error) {
                 return crate::services::auth_factor::error(error);
+            }
+            if error.downcast_ref::<hms_db::laboratory::VerificationTargetUnavailable>().is_some() {
+                return ApiError::forbidden(
+                    "lab_verification_unavailable",
+                    "The selected results could not be verified.",
+                );
+            }
+            if error.downcast_ref::<hms_db::laboratory::SelfVerificationDenied>().is_some() {
+                return ApiError::forbidden(
+                    "lab_result_self_verification_denied",
+                    "The staff member who entered a result cannot verify it.",
+                );
             }
             ApiError::conflict(
                 "lab_results_bulk_verify_write_unconfirmed",

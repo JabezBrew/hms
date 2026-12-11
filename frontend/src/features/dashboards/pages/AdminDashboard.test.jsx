@@ -1,0 +1,105 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { __resetV2ApiClientForTests, configureV2ApiClient } from '@/lib/api/v2/client';
+import AdminDashboard from './AdminDashboard';
+
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ facilityCode: 'HMS', user: { id: 'synthetic-admin' } }) }));
+vi.mock('@/components/layout/layout', () => ({ Layout: ({ children }) => children }));
+vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
+vi.mock('@/shared/hooks/useAfterInitialPaint', () => ({ useAfterInitialPaint: ({ enabled }) => enabled }));
+vi.mock('@/features/dashboards/hooks', async () => ({
+  ...await import('@/hooks/useDashboardQueries'),
+  useAdminDashboardLiveUpdates: () => ({ isConnected: true }),
+  useDashboardModuleGates: () => ({
+    hasFeatureMap: true,
+    wardsEnabled: true,
+    inpatientAdmissionsEnabled: true,
+    rostersEnabled: true,
+    auditEnabled: true,
+    enabledFeatures: [],
+    canUse: () => true,
+  }),
+}));
+
+const originalRuntime = window.__HMS_RUNTIME_CONFIG__;
+const generatedAt = '2026-05-12T03:26:23Z';
+const waiting = { key: 'waiting_visits', label: 'Waiting Visits', value: 0, feature: 'appointments', permission: 'appointment.view' };
+
+function reply(body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+function snapshot(metrics, meta = {}) {
+  return reply({
+    data: { id: 'snapshot-id', deployment_profile: 'hospital', generated_at: generatedAt, metrics, navigation: { groups: [] } },
+    meta: { generated_at: generatedAt, is_stale: false, refresh_queued: false, ...meta },
+  });
+}
+
+function openDashboard() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><AdminDashboard /></MemoryRouter></QueryClientProvider>);
+}
+
+describe('Rust Admin dashboard evidence', () => {
+  beforeEach(() => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' };
+    vi.stubGlobal('fetch', vi.fn());
+    __resetV2ApiClientForTests();
+    configureV2ApiClient({ getAccessToken: () => 'synthetic-token', getFacilityCode: () => 'HMS' });
+  });
+
+  afterEach(() => {
+    __resetV2ApiClientForTests();
+    window.__HMS_RUNTIME_CONFIG__ = originalRuntime;
+    vi.unstubAllGlobals();
+  });
+
+  it('shows an admitted zero by its source label and opens real ward capacity', async () => {
+    fetch.mockResolvedValueOnce(snapshot([waiting]));
+    fetch.mockResolvedValueOnce(reply({ data: {
+      summary: { ward_count: 1, high_occupancy_wards: 0 },
+      wait_time: { median_minutes: 0, p95_minutes: 0 },
+      wards: [{ ward_id: 'ward-id', ward_name: 'Synthetic ward', total_beds: 10, occupied_beds: 5, available_beds: 5, occupancy_pct: 50 }],
+    } }));
+    openDashboard();
+
+    const label = await screen.findByText('Waiting Visits');
+    expect(within(label.parentElement).getByText('0')).toBeVisible();
+    expect(screen.queryByText('Active Patients')).not.toBeInTheDocument();
+    expect(screen.queryByText('Appointment Throughput')).not.toBeInTheDocument();
+    expect(screen.queryByText('No critical alerts right now.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workforce')).not.toBeInTheDocument();
+    expect(screen.queryByText('Compliance')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand capacity' }));
+    expect(await screen.findByText('Synthetic ward')).toBeVisible();
+    expect(screen.getByText('0 of 1')).toBeVisible();
+    expect(screen.queryByText('Wait time')).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenLastCalledWith('http://localhost:8080/api/v2/dashboards/admin-v2/capacity?limit=8', expect.any(Object));
+  });
+
+  it.each([
+    ['initial', [], { generated_at: null, is_stale: true }, 'Waiting for the first metrics update.'],
+    ['empty', [], {}, 'No dashboard metrics available.'],
+    ['stale', [waiting], { is_stale: true }, 'Dashboard metrics are out of date.'],
+  ])('does not show a live value when the snapshot is %s', async (_state, metrics, meta, message) => {
+    fetch.mockResolvedValueOnce(snapshot(metrics, meta));
+    openDashboard();
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText('Waiting Visits')).not.toBeInTheDocument();
+  });
+
+  it('drops previously admitted values after a refresh is denied', async () => {
+    fetch.mockResolvedValueOnce(snapshot([waiting]));
+    fetch.mockResolvedValueOnce(reply({ error: { code: 'permission_denied', message: 'Access denied.' } }, 403));
+    openDashboard();
+    expect(await screen.findByText('Waiting Visits')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh dashboard' }));
+    expect(await screen.findByText('Failed to load admin dashboard')).toBeVisible();
+    expect(screen.queryByText('Waiting Visits')).not.toBeInTheDocument();
+  });
+});

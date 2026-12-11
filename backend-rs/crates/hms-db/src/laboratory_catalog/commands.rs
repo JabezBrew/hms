@@ -55,6 +55,11 @@ async fn command_inner(
         .bind(input.client_request_id)
         .execute(&mut *tx)
         .await?;
+    let definition_family: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM laboratory_test_definition_commands WHERE facility_id=$1 AND request_key_hash=$2) OR EXISTS(SELECT 1 FROM laboratory_panel_membership_commands WHERE facility_id=$1 AND request_key_hash=$2) OR EXISTS(SELECT 1 FROM laboratory_catalog_configuration_commands WHERE facility_id=$1 AND request_key_hash=$2) OR EXISTS(SELECT 1 FROM laboratory_catalog_value_commands WHERE facility_id=$1 AND request_key_hash=$2)")
+        .bind(actor.facility_id).bind(&key_hash).fetch_one(&mut *tx).await?;
+    if definition_family {
+        return Err(LabCatalogError::RequestConflict.into());
+    }
     let saved: Option<Saved> = hms_observability::observe_db_query("laboratory.catalog.original",
         sqlx::query_as("SELECT actor_user_id,payload_digest,receipt FROM laboratory_catalog_commands WHERE facility_id=$1 AND request_key_hash=$2")
             .bind(actor.facility_id).bind(&key_hash).fetch_optional(&mut *tx)).await?;

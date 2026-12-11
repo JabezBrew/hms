@@ -214,6 +214,103 @@ async fn actual_http_template_catalog_is_metadata_and_selected_revision_is_pinne
     );
 }
 #[tokio::test]
+async fn actual_http_reviewed_note_sections_require_unambiguous_clinical_evidence() {
+    let app = app().await;
+    let patient = fixture(&app).await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let template = send(
+        app.clone(),
+        &token,
+        Method::POST,
+        "/api/v2/clinical/note-templates/record".into(),
+        Some(json!({
+            "client_request_id": Uuid::new_v4(),
+            "title": "Synthetic structured evidence template",
+            "note_type": "doctor_note",
+            "body_template": r#"[{"name":"Assessment","required":true}]"#,
+            "is_active": true,
+        })),
+    )
+    .await;
+    assert_eq!(template.status(), StatusCode::OK);
+    let revision = json_body(template).await["data"]["template"]["current_revision_id"].clone();
+    let record_path = format!("/api/v2/patients/{patient}/clinical/notes/record");
+    let mut command = input();
+    command["template_revision_id"] = revision;
+    let rejected_bodies = [
+        r#"{"_assessment":"Synthetic metadata without clinical evidence"}"#,
+        r#"{"Assessment":"Synthetic evidence", "assessment":""}"#,
+    ];
+    for body in rejected_bodies {
+        command["body"] = json!(body);
+        let rejected = send(
+            app.clone(),
+            &token,
+            Method::POST,
+            record_path.clone(),
+            Some(command.clone()),
+        )
+        .await;
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json_body(rejected).await["error"]["code"],
+            "invalid_clinical_note_command"
+        );
+    }
+
+    // The same request ID can now record valid evidence. The rejected bodies
+    // did not leave a completed or reserved command behind.
+    command["body"] = json!(r#"{"Assessment":false,"_assessment":"Synthetic metadata"}"#);
+    let recorded = send(
+        app.clone(),
+        &token,
+        Method::POST,
+        record_path,
+        Some(command.clone()),
+    )
+    .await;
+    assert_eq!(recorded.status(), StatusCode::OK);
+    let original = json_body(recorded).await["data"]["note"].clone();
+    assert_eq!(original["body"], command["body"]);
+    let id = original["id"].as_str().unwrap();
+    let amendment_path = format!("/api/v2/clinical/notes/{id}/amendments");
+    let mut amendment = json!({
+        "client_request_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "reason": "Synthetic reviewed correction",
+    });
+    for body in rejected_bodies {
+        amendment["body"] = json!(body);
+        let rejected = send(
+            app.clone(),
+            &token,
+            Method::POST,
+            amendment_path.clone(),
+            Some(amendment.clone()),
+        )
+        .await;
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json_body(rejected).await["error"]["code"],
+            "invalid_clinical_note_command"
+        );
+    }
+
+    amendment["body"] = json!(r#"{"assessment":0,"_assessment":"Synthetic metadata"}"#);
+    let amended = send(
+        app.clone(),
+        &token,
+        Method::POST,
+        amendment_path,
+        Some(amendment.clone()),
+    )
+    .await;
+    assert_eq!(amended.status(), StatusCode::OK);
+    let saved = json_body(amended).await["data"]["note"].clone();
+    assert_eq!(saved["version"], 2);
+    assert_eq!(saved["body"], amendment["body"]);
+}
+#[tokio::test]
 async fn legacy_mutations_and_unknown_clinical_fields_fail_without_writes_or_echo() {
     let app = app().await;
     let patient = fixture(&app).await;
@@ -411,4 +508,352 @@ async fn actual_http_waiting_reads_and_amendment_cannot_outlive_managed_permissi
 #[tokio::test]
 async fn actual_http_waiting_reads_and_amendment_reject_revoked_session() {
     waiting_note_requires_live_authority(false).await;
+}
+
+async fn grant_template_editor(app: &TestApp) {
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_feature(app, limited, FeatureKey::Encounters).await;
+    for visibility in [
+        PatientDataVisibility::Demographics,
+        PatientDataVisibility::FullClinical,
+    ] {
+        grant_test_patient_visibility(app, limited, visibility).await;
+    }
+    for permission in [
+        PermissionCode::PatientDemographicsView,
+        PermissionCode::ClinicalDocumentationView,
+        PermissionCode::ClinicalDocumentationManage,
+    ] {
+        grant_test_permission(app, limited, permission).await;
+    }
+}
+
+async fn save_governed_template(
+    app: &TestApp,
+    token: &str,
+    title: &str,
+    visibility: &str,
+) -> Value {
+    let response = send(app.clone(), token, Method::POST, "/api/v2/clinical/note-templates/record".into(), Some(json!({
+        "client_request_id": Uuid::new_v4(), "title": title, "visibility": visibility,
+        "note_type": "doctor_note", "body_template": "Synthetic baseline starter", "is_active": true,
+    }))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await["data"]["template"].clone()
+}
+
+#[tokio::test]
+async fn actual_http_private_template_filters_catalog_history_and_new_note_use() {
+    let app = app().await;
+    let patient = fixture(&app).await;
+    grant_template_editor(&app).await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let (other, _, _) = login(app.clone(), "limited@hms.local").await;
+    let shared = save_governed_template(
+        &app,
+        &owner,
+        "Synthetic scoped shared template",
+        "facility_shared",
+    )
+    .await;
+    let private =
+        save_governed_template(&app, &owner, "Synthetic scoped private template", "private").await;
+    assert_eq!(private["visibility"], "private");
+    let id = private["id"].as_str().unwrap();
+    let revision = private["current_revision_id"].as_str().unwrap();
+    let catalog = send(
+        app.clone(),
+        &other,
+        Method::GET,
+        "/api/v2/clinical/note-templates?search=Synthetic%20scoped&limit=1".into(),
+        None,
+    )
+    .await;
+    assert_eq!(catalog.status(), StatusCode::OK);
+    let catalog = json_body(catalog).await;
+    assert_eq!(catalog["data"][0]["id"], shared["id"]);
+    assert_eq!(catalog["page"]["has_next"], false);
+    for suffix in [
+        String::new(),
+        "/history".into(),
+        format!("/versions/{revision}"),
+        "/review".into(),
+    ] {
+        let path = format!("/api/v2/clinical/note-templates/{id}{suffix}");
+        assert_eq!(
+            send(app.clone(), &other, Method::GET, path.clone(), None)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(app.clone(), &owner, Method::GET, path, None)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let mut command = input();
+    command["template_revision_id"] = json!(revision);
+    let path = format!("/api/v2/patients/{patient}/clinical/notes/record");
+    let denied = send(
+        app.clone(),
+        &other,
+        Method::POST,
+        path.clone(),
+        Some(command.clone()),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "clinical_note_template_unavailable"
+    );
+    let recorded = send(
+        app.clone(),
+        &owner,
+        Method::POST,
+        path,
+        Some(command.clone()),
+    )
+    .await;
+    assert_eq!(recorded.status(), StatusCode::OK);
+    let record = json_body(recorded).await;
+    assert_eq!(record["data"]["note"]["template_revision"]["id"], revision);
+    let note_id = record["data"]["note"]["id"].as_str().unwrap();
+    let historical = send(
+        app,
+        &other,
+        Method::GET,
+        format!("/api/v2/clinical/notes/{note_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(historical.status(), StatusCode::OK);
+    let historical = json_body(historical).await;
+    assert_eq!(historical["data"]["body"], command["body"]);
+    assert_eq!(historical["data"]["template_revision"], Value::Null);
+}
+
+#[tokio::test]
+async fn actual_http_note_replays_hide_private_template_after_administrative_access_is_removed() {
+    let app = app().await;
+    let patient = fixture(&app).await;
+    grant_template_editor(&app).await;
+    let author_id = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_feature(&app, author_id, FeatureKey::Admin).await;
+    grant_test_permission(&app, author_id, PermissionCode::AdminAuthorityManage).await;
+    enroll_test_passkey(&app, author_id).await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let (admin, _, _) = login(app.clone(), "limited@hms.local").await;
+    let private = save_governed_template(&app, &owner, "Synthetic private source", "private").await;
+    let mut record = input();
+    record["template_revision_id"] = private["current_revision_id"].clone();
+    let record_path = format!("/api/v2/patients/{patient}/clinical/notes/record");
+    let response = send(
+        app.clone(),
+        &admin,
+        Method::POST,
+        record_path.clone(),
+        Some(record.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = json_body(response).await;
+    let id = response["data"]["note"]["id"].as_str().unwrap();
+    assert_eq!(
+        response["data"]["note"]["template_revision"]["id"],
+        private["current_revision_id"]
+    );
+    let amend_path = format!("/api/v2/clinical/notes/{id}/amendments");
+    let amend = json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"reason":"Synthetic update","body":"Synthetic clinical amendment"});
+    let response = send(
+        app.clone(),
+        &admin,
+        Method::POST,
+        amend_path.clone(),
+        Some(amend.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(response).await["data"]["note"]["template_revision"]["id"],
+        private["current_revision_id"]
+    );
+
+    let pool = app.db_pool().await;
+    let permission = hms_db::codec::encode(PermissionCode::AdminAuthorityManage).unwrap();
+    sqlx::query("DELETE FROM user_permissions WHERE user_id=$1 AND permission_code=$2")
+        .bind(author_id)
+        .bind(permission)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET permission_version=permission_version+1 WHERE id=$1")
+        .bind(author_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (author, _, _) = login(app.clone(), "limited@hms.local").await;
+    let note = send(
+        app.clone(),
+        &author,
+        Method::GET,
+        format!("/api/v2/clinical/notes/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(note.status(), StatusCode::OK);
+    let note = json_body(note).await;
+    assert_eq!(note["data"]["template_revision"], Value::Null);
+    assert_eq!(note["data"]["body"], amend["body"]);
+    assert_eq!(note["data"]["can_amend"], true);
+
+    for (path, command, expected_version) in [(record_path, record, 1), (amend_path, amend, 2)] {
+        let request = command["client_request_id"].as_str().unwrap();
+        let stored = send(
+            app.clone(),
+            &author,
+            Method::GET,
+            format!("/api/v2/patients/{patient}/clinical/note-requests/{request}"),
+            None,
+        )
+        .await;
+        let replay = send(
+            app.clone(),
+            &author,
+            Method::POST,
+            path,
+            Some(command.clone()),
+        )
+        .await;
+        for response in [stored, replay] {
+            assert_eq!(response.status(), StatusCode::OK);
+            let receipt = json_body(response).await;
+            assert_eq!(receipt["data"]["replayed"], true);
+            assert_eq!(receipt["data"]["note"]["version"], expected_version);
+            assert_eq!(receipt["data"]["note"]["body"], command["body"]);
+            assert_eq!(receipt["data"]["note"]["template_revision"], Value::Null);
+        }
+    }
+}
+
+#[tokio::test]
+async fn actual_http_template_review_keeps_proposals_out_of_published_history_until_admin_publish()
+{
+    let app = app().await;
+    grant_template_editor(&app).await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let (author, _, _) = login(app.clone(), "limited@hms.local").await;
+    let root =
+        save_governed_template(&app, &author, "Synthetic review source", "facility_shared").await;
+    let id = root["id"].as_str().unwrap();
+    let current_path = format!("/api/v2/clinical/note-templates/{id}");
+    let review_path = format!("{current_path}/review");
+    let body = "  Synthetic exact reviewed starter\n";
+    let proposed = json!({ "client_request_id": Uuid::new_v4(), "action":"propose", "base_revision_id":root["current_revision_id"], "title":"Synthetic proposed revision", "note_type":"doctor_note", "body_template":body, "is_active":true, "change_summary":"Synthetic change summary" });
+    let response = send(
+        app.clone(),
+        &author,
+        Method::POST,
+        review_path.clone(),
+        Some(proposed),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let proposal = json_body(response).await["data"]["proposal"].clone();
+    assert_eq!(proposal["status"], "draft");
+    assert_eq!(proposal["body_template"], body);
+    let current = send(app.clone(), &owner, Method::GET, current_path.clone(), None).await;
+    assert_eq!(
+        json_body(current).await["data"]["current_revision_id"],
+        root["current_revision_id"]
+    );
+    let history = send(
+        app.clone(),
+        &owner,
+        Method::GET,
+        format!("{current_path}/history"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        json_body(history).await["data"].as_array().unwrap().len(),
+        1
+    );
+
+    let publish =
+        json!({"client_request_id":Uuid::new_v4(),"action":"publish","proposal_id":proposal["id"]});
+    let response = send(
+        app.clone(),
+        &owner,
+        Method::POST,
+        review_path.clone(),
+        Some(publish.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let submit =
+        json!({"client_request_id":Uuid::new_v4(),"action":"submit","proposal_id":proposal["id"]});
+    let response = send(
+        app.clone(),
+        &author,
+        Method::POST,
+        review_path.clone(),
+        Some(submit),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(response).await["data"]["proposal"]["status"],
+        "submitted"
+    );
+    let response = send(
+        app.clone(),
+        &author,
+        Method::POST,
+        review_path.clone(),
+        Some(publish.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = send(
+        app.clone(),
+        &owner,
+        Method::POST,
+        review_path,
+        Some(publish.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json_body(response).await["data"].clone();
+    assert_eq!(saved["published_template"]["version"], 2);
+    assert_eq!(saved["published_template"]["body_template"], body);
+    assert_eq!(
+        saved["proposal"]["published_revision_id"],
+        saved["published_template"]["current_revision_id"]
+    );
+
+    let key = publish["client_request_id"].as_str().unwrap();
+    let receipt_path = format!("/api/v2/clinical/note-templates/review-requests/{key}");
+    assert_eq!(
+        send(
+            app.clone(),
+            &author,
+            Method::GET,
+            receipt_path.clone(),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    let recovered = send(app, &owner, Method::GET, receipt_path, None).await;
+    assert_eq!(recovered.status(), StatusCode::OK);
+    let recovered = json_body(recovered).await;
+    assert_eq!(recovered["data"]["replayed"], true);
+    assert_eq!(
+        recovered["data"]["published_template"],
+        saved["published_template"]
+    );
 }

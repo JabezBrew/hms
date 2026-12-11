@@ -10,17 +10,23 @@ import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
 const authorityNow = () => { const value = currentNetworkAuthorityScope(); return value ? hashQueryValue(value) : null; };
 
+export function scopedNotificationLifetime(user, transport, access, opaqueContext = null, rust = isRustV2ApiMode()) {
+  const decision = access?.networkDecision;
+  const authority = rust ? hashQueryValue(authorizationIdentity(user)) : null;
+  const expiresAt = decision?.classification === 'offsite' && decision.mode === 'fresh_reauth' ? Date.parse(decision.reauth_expires_at) : null;
+  const eligible = Boolean(user?.id) && (!rust || (access?.networkConfirmed === true && access.canRead === true));
+  const scope = hashQueryValue(JSON.stringify([authorizationScope(user, transport), opaqueContext, eligible,
+    access?.isReadOnly, decision?.policy_version, decision?.classification, decision?.mode, decision?.reauth_required, expiresAt]));
+  return { scope, authority, expiresAt, eligible };
+}
+
 /** Capture before awaiting work. A later callback must use that same publisher. */
 export function useScopedNotifications(opaqueContext = null) {
   const { user } = useAuth();
   const access = useReadOnlyMode({ optional: true });
   const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
   const rust = isRustV2ApiMode(); const decision = access?.networkDecision;
-  const authority = rust ? hashQueryValue(authorizationIdentity(user)) : null;
-  const expiresAt = decision?.classification === 'offsite' && decision.mode === 'fresh_reauth' ? Date.parse(decision.reauth_expires_at) : null;
-  const eligible = Boolean(user?.id) && (!rust || (access?.networkConfirmed === true && access.canRead === true));
-  const scope = hashQueryValue(JSON.stringify([authorizationScope(user, transport), opaqueContext, eligible,
-    access?.isReadOnly, decision?.policy_version, decision?.classification, decision?.mode, decision?.reauth_required, expiresAt]));
+  const { scope, authority, expiresAt, eligible } = scopedNotificationLifetime(user, transport, access, opaqueContext, rust);
   const committed = useRef(null);
   useLayoutEffect(() => {
     const lease = { active: eligible, authority, transport, expiresAt, decision: null }; committed.current = lease;

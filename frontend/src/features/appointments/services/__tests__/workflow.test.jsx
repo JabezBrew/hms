@@ -61,6 +61,39 @@ async function review(ev) { await ev.click(screen.getByRole('button', { name: 'R
 it('browses with real authority, no appointment role or privileged-factor invention and no mount write', async () => { mount(); await screen.findByText(service.name); expect(queries[0]).toEqual({ limit: 25 }); expect(writes).toHaveLength(0); expect(screen.getByRole('button', { name: 'Add service' })).toBeEnabled(); });
 it.each(['capability', 'feature', 'demographics', 'visibility'])('guards current %s before mounting a directory query', missing => { if (missing === 'capability') user.adminAccess.capabilities = []; if (missing === 'feature') user.accessContext.features = []; if (missing === 'demographics') user.adminAccess.capabilities = ['appointment.view', 'appointment.manage']; if (missing === 'visibility') user.accessContext.patient_visibility = []; user.role = 'admin'; mount(); expect(screen.getByText('Bookable service administration unavailable')).toBeInTheDocument(); expect(queries).toHaveLength(0); expect(legacyDirectory).not.toHaveBeenCalled(); });
 it('uses actual cursor pages and resets the cursor on an explicit retired filter', async () => { mount(); const ev = userEvent.setup(); await screen.findByText(service.name); await ev.click(screen.getByRole('button', { name: 'Next' })); await screen.findByText('Synthetic service beyond first hundred'); expect(queries.at(-1).cursor).toBe('synthetic-cursor-page-2'); fireEvent.keyDown(screen.getByRole('combobox', { name: 'Status' }), { key: 'ArrowDown' }); await ev.click(screen.getByRole('option', { name: 'Retired' })); await screen.findByText(service.name); expect(queries.at(-1)).toEqual({ limit: 25, is_active: false }); });
+it('reaches the second service review by keyboard and disables row actions during read-only access', async () => {
+  const second = { ...service, id: otherId, code: 'SECOND', name: 'Second synthetic service' };
+  serviceApi.list.mockResolvedValueOnce(envelope([service, second]));
+  const view = mount(), ev = userEvent.setup();
+  const grid = await screen.findByRole('grid', { name: 'Bookable services' });
+  const secondRow = within(grid).getByRole('row', { name: new RegExp(second.name) });
+  const edit = within(secondRow).getByRole('button', { name: `Edit details for ${second.name}` });
+
+  act(() => {
+    readOnly = true;
+    bind();
+    view.update();
+  });
+  expect(edit).toBeDisabled();
+  act(() => {
+    readOnly = false;
+    bind();
+    view.update();
+  });
+  expect(edit).toBeEnabled();
+
+  act(() => screen.getByRole('button', { name: 'Search services' }).focus());
+  await ev.tab();
+  await ev.keyboard('{ArrowDown}');
+  expect(secondRow).toContainElement(document.activeElement);
+  await ev.tab();
+  expect(edit).toHaveFocus();
+  await ev.keyboard('{Enter}');
+
+  const dialog = await screen.findByRole('dialog', { name: 'Edit service details' });
+  expect(within(dialog).getByLabelText('Service name')).toHaveValue(second.name);
+  expect(writes).toHaveLength(0);
+});
 it('reviews the fresh exact version and both metadata fields before a separate confirmation', async () => { current.version = 4; mount(); const ev = userEvent.setup(); await openMetadata(ev); fireEvent.change(screen.getByLabelText('Default duration (minutes)'), { target: { value: '45' } }); expect(screen.getByText('Permanent code: SYNTHETIC')).toBeInTheDocument(); expect(screen.queryByLabelText('Permanent code')).not.toBeInTheDocument(); await review(ev); expect(writes).toHaveLength(0); await ev.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText('Original change confirmed'); expect(writes[0].input).toEqual({ action: 'metadata', client_request_id: expect.any(String), service_id: service.id, expected_version: 4, name: 'Synthetic reviewed new name', default_duration_minutes: 45 }); });
 it('clears unsent review when fields change or a new source response is observed', async () => { mount(); const ev = userEvent.setup(); await openMetadata(ev); await review(ev); fireEvent.change(screen.getByLabelText('Default duration (minutes)'), { target: { value: '20' } }); expect(screen.queryByLabelText('I reviewed this exact service change')).not.toBeInTheDocument(); await review(ev); await act(async () => client.invalidateQueries()); await waitFor(() => expect(screen.queryByLabelText('I reviewed this exact service change')).not.toBeInTheDocument()); expect(writes).toHaveLength(0); });
 it('retains one exact unknown UUID/body across ordinary close, paging, missing original and unchanged retry', async () => { mount(); const ev = userEvent.setup(); await openMetadata(ev); await review(ev); mode = 'lost'; await ev.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText('Change needs reconciliation'); const original = writes[0].input; await ev.click(screen.getByRole('button', { name: 'Close review', exact: true })); await ev.click(screen.getByRole('button', { name: 'Next' })); await screen.findByText('Synthetic service beyond first hundred'); await ev.click(screen.getByRole('button', { name: 'Review pending change' })); await ev.click(screen.getByRole('button', { name: 'Check original result' })); await screen.findByText(/A missing result does not authorize/); mode = 'ready'; await ev.click(screen.getByRole('button', { name: 'Retry unchanged reviewed change' })); await screen.findByText('Original change confirmed'); expect(writes).toHaveLength(2); expect(writes[1].input).toEqual(original); });

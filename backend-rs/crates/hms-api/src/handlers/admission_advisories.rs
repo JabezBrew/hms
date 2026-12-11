@@ -14,6 +14,21 @@ use axum::{
 use hms_domain::admission_advisories::*;
 use uuid::Uuid;
 
+#[utoipa::path(get,path="/api/v2/admissions/advisory-inbox",operation_id="getAdmissionAdvisoryInbox",tag="wards",security(("bearerAuth"=[])),params(AdmissionAdvisoryInboxQuery),responses((status=200,description="Bounded pending admission follow-up scoped to the current workstream and ward",body=ListResponse<AdmissionAdvisoryInboxItem>),(status=400,description="Invalid query",body=ApiErrorResponse),(status=401,description="Authentication required",body=ApiErrorResponse),(status=403,description="Current clinical and workstream authority required",body=ApiErrorResponse),(status=409,description="Read unavailable",body=ApiErrorResponse)))]
+pub async fn inbox(
+    State(s): State<AppState>,
+    n: NetworkContext,
+    q: Result<Query<AdmissionAdvisoryInboxQuery>, QueryRejection>,
+) -> Result<Json<ListResponse<AdmissionAdvisoryInboxItem>>, ApiError> {
+    let Query(q) = q.map_err(|_| invalid())?;
+    Ok(Json(
+        s.ward_services()
+            .admission_advisories()
+            .inbox(&n.context, n.authorization_deadline, q)
+            .await?,
+    ))
+}
+
 #[utoipa::path(get,path="/api/v2/patients/{patient_id}/chronicle/admission-advisory-cases",operation_id="getPatientChronicleAdmissionAdvisoryCases",tag="wards",security(("bearerAuth"=[])),params(("patient_id"=Uuid,Path,description="Authorized patient"),AdmissionAdvisoryCaseQuery),responses((status=200,description="Bounded authorized case choices",body=ListResponse<AdmissionAdvisoryCase>),(status=400,description="Invalid query",body=ApiErrorResponse),(status=401,description="Authentication required",body=ApiErrorResponse),(status=403,description="Current clinical and ward authority required",body=ApiErrorResponse),(status=404,description="Patient not found",body=ApiErrorResponse),(status=409,description="Read unavailable",body=ApiErrorResponse)))]
 pub async fn cases(
     State(s): State<AppState>,

@@ -9,6 +9,29 @@ beforeEach(() => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBa
 afterEach(() => { globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = originalRuntime; __resetV2ApiClientForTests(); });
 function last() { const [url, options] = globalThis.fetch.mock.calls.at(-1); return { path: new URL(url).pathname, method: options.method, body: options.body && JSON.parse(options.body), signal: options.signal }; }
 describe('appointment group real generated contracts', () => {
+  it('previews recurrence using a cancellable generated GET and verifies the anchor', async () => {
+    const signal = new AbortController().signal;
+    const slots = payload.occurrences.map(({ session_id, starts_at, ends_at }) => ({
+      session_id, starts_at, ends_at, session_name: 'Synthetic session',
+    }));
+    const query = {
+      patient_id: payload.patient_id, clinic_id: payload.clinic_id, service_id: payload.service_id,
+      anchor_session_id: slots[0].session_id, anchor_starts_at: slots[0].starts_at,
+      anchor_ends_at: slots[0].ends_at, frequency: 'weekly', interval: 1, occurrence_count: 2,
+    };
+    globalThis.fetch.mockResolvedValueOnce(json({ data: { slots } }));
+    await expect(seriesApi.previewRecurrence(query, { signal })).resolves.toMatchObject([
+      { session_id: slots[0].session_id, start: slots[0].starts_at, end: slots[0].ends_at },
+      { session_id: slots[1].session_id, start: slots[1].starts_at, end: slots[1].ends_at },
+    ]);
+    expect(last()).toEqual({ path: '/api/v2/scheduling/appointment-series/recurrence-preview', method: 'GET', body: undefined, signal });
+    const url = new URL(globalThis.fetch.mock.calls[0][0]);
+    expect(url.searchParams.get('frequency')).toBe('weekly');
+    expect(url.searchParams.get('anchor_starts_at')).toBe(query.anchor_starts_at);
+    globalThis.fetch.mockResolvedValueOnce(json({ data: { slots: slots.toReversed() } }));
+    await expect(seriesApi.previewRecurrence(query)).rejects.toThrow(/slots could not be confirmed/);
+  });
+
   it('posts one flat atomic request and reads the exact group/by-request contracts with cancellation', async () => {
     const signal = new AbortController().signal;
     globalThis.fetch.mockResolvedValueOnce(json({ data: detail })); await expect(seriesApi.create(payload, { signal })).resolves.toEqual(detail); expect(last()).toEqual({ path: '/api/v2/scheduling/appointment-series', method: 'POST', body: payload, signal });

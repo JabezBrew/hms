@@ -22,6 +22,24 @@ async fn send(
     let s = r.status();
     (s, json_body(r).await)
 }
+async fn register_series_patient(app: &TestApp, token: &str) -> Uuid {
+    let (status, body) = send(
+        app,
+        token,
+        Method::POST,
+        "/api/v2/patients",
+        Some(json!({
+            "first_name": "Synthetic",
+            "last_name": "Seriesfixture",
+            "date_of_birth": "1997-07-13",
+            "sex": "female"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    body["data"]["id"].as_str().unwrap().parse().unwrap()
+}
+
 #[tokio::test]
 async fn canonical_facility_sessions_are_bookable_as_independent_clinic_and_service_sessions_are() {
     let app = app().await;
@@ -43,22 +61,24 @@ async fn canonical_facility_sessions_are_bookable_as_independent_clinic_and_serv
         .unwrap()
         .parse()
         .unwrap();
+    let series_patient = register_series_patient(&app, &token).await;
+    let first_date = Utc::now().date_naive() + Duration::days(2);
     let mut facts = Vec::new();
-    for (kind, owner) in [
+    for (index, (kind, owner)) in [
         ("clinic", Some(clinic)),
         ("service", Some(typ)),
         ("facility", Some(f)),
         ("facility", None),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let date = first_date + Duration::days(2 * index as i64);
+        let last = date + Duration::days(1);
         let mut occurrences = Vec::new();
         let mut ids = Vec::new();
-        for day in [2, 3] {
-            let at = Utc::now()
-                .date_naive()
-                .and_hms_opt(9, 0, 0)
-                .unwrap()
-                .and_utc()
-                + Duration::days(day);
+        for day in [date, last] {
+            let at = day.and_hms_opt(9, 0, 0).unwrap().and_utc();
             let(s,b)=send(&app,&token,Method::POST,"/api/v2/scheduling/sessions",Some(json!({"clinic_id":clinic,"owner_type":kind,"owner_id":owner,"name":"Synthetic exact owner baseline session","mode":"capacity_block","starts_at":at,"ends_at":at+Duration::hours(1),"capacity":4,"allowed_service_ids":[typ]}))).await;
             assert_eq!(
                 s,
@@ -69,8 +89,6 @@ async fn canonical_facility_sessions_are_bookable_as_independent_clinic_and_serv
             ids.push(b["data"]["id"].as_str().unwrap().parse::<Uuid>().unwrap());
             occurrences.push(json!({"session_id":b["data"]["id"],"starts_at":at,"ends_at":at+Duration::hours(1)}));
         }
-        let date = Utc::now().date_naive() + Duration::days(2);
-        let last = Utc::now().date_naive() + Duration::days(3);
         let(s,b)=send(&app,&token,Method::GET,&format!("/api/v2/scheduling/availability?start_date={date}&end_date={last}&clinic_id={clinic}&service_id={typ}&limit=100"),None).await;
         assert_eq!(s, StatusCode::OK);
         assert!(
@@ -84,7 +102,7 @@ async fn canonical_facility_sessions_are_bookable_as_independent_clinic_and_serv
         let first = &occurrences[0];
         let(book,b)=send(&app,&token,Method::POST,"/api/v2/appointments",Some(json!({"patient_id":patient,"clinic_id":clinic,"clinic_session_id":first["session_id"],"appointment_type_id":typ,"starts_at":first["starts_at"],"ends_at":first["ends_at"]}))).await;
         let book_code = b["error"]["code"].as_str().unwrap_or("none").to_owned();
-        let(series,b)=send(&app,&token,Method::POST,"/api/v2/scheduling/appointment-series",Some(json!({"client_request_id":Uuid::new_v4(),"patient_id":patient,"clinic_id":clinic,"service_id":typ,"occurrences":occurrences}))).await;
+        let(series,b)=send(&app,&token,Method::POST,"/api/v2/scheduling/appointment-series",Some(json!({"client_request_id":Uuid::new_v4(),"patient_id":series_patient,"clinic_id":clinic,"service_id":typ,"occurrences":occurrences}))).await;
         let series_code = b["error"]["code"].as_str().unwrap_or("none").to_owned();
         facts.push((kind, book.as_u16(), series.as_u16(), book_code, series_code));
     }
@@ -291,18 +309,22 @@ async fn pre029_mismatched_facility_owner_refuses_new_booking_and_series_but_pre
             .fetch_one(&pool)
             .await
             .unwrap();
-    let at = Utc::now()
+    let first_at = Utc::now()
         .date_naive()
         .and_hms_opt(9, 0, 0)
         .unwrap()
         .and_utc()
         + Duration::days(8);
     let mut fixtures = Vec::new();
-    for (kind, owner) in [
+    for (index, (kind, owner)) in [
         ("foreign", Some(foreign)),
         ("current", Some(f)),
         ("none", None),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = first_at + Duration::days(2 * index as i64);
         let mut occurrences = Vec::new();
         let mut first = Uuid::nil();
         for day in [0, 1] {
@@ -319,19 +341,20 @@ async fn pre029_mismatched_facility_owner_refuses_new_booking_and_series_but_pre
         }
         let old = Uuid::new_v4();
         sqlx::query("INSERT INTO appointments(id,facility_id,patient_id,clinic_id,clinic_session_id,appointment_type_id,starts_at,ends_at,status,created_by_user_id)VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scheduled',$9)").bind(old).bind(f).bind(patient).bind(clinic).bind(first).bind(typ).bind(at).bind(at+Duration::minutes(15)).bind(actor).execute(&pool).await.unwrap();
-        fixtures.push((kind, first, old, occurrences));
+        fixtures.push((kind, first, old, at, occurrences));
     }
     hms_db::migrate::run(&pool).await.unwrap();
     let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
     config.auto_migrate = false;
     let app = app_with_config(config, database).await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let series_patient = register_series_patient(&app, &token).await;
     let mut facts = Vec::new();
-    for (kind, session, old, occurrences) in fixtures {
+    for (kind, session, old, at, occurrences) in fixtures {
         let before:(i64,i64)=sqlx::query_as("SELECT(SELECT count(*) FROM appointments WHERE clinic_session_id=$1),(SELECT count(*) FROM appointment_series WHERE facility_id=$2)").bind(session).bind(f).fetch_one(&pool).await.unwrap();
         let (book,b)=send(&app,&token,Method::POST,"/api/v2/appointments",Some(json!({"patient_id":patient,"clinic_id":clinic,"clinic_session_id":session,"appointment_type_id":typ,"starts_at":at+Duration::minutes(30),"ends_at":at+Duration::minutes(45)}))).await;
         let book_code = b["error"]["code"].as_str().unwrap_or("none").to_string();
-        let (series,b)=send(&app,&token,Method::POST,"/api/v2/scheduling/appointment-series",Some(json!({"client_request_id":Uuid::new_v4(),"patient_id":patient,"clinic_id":clinic,"service_id":typ,"occurrences":occurrences}))).await;
+        let (series,b)=send(&app,&token,Method::POST,"/api/v2/scheduling/appointment-series",Some(json!({"client_request_id":Uuid::new_v4(),"patient_id":series_patient,"clinic_id":clinic,"service_id":typ,"occurrences":occurrences}))).await;
         let series_code = b["error"]["code"].as_str().unwrap_or("none").to_string();
         let after:(i64,i64)=sqlx::query_as("SELECT(SELECT count(*) FROM appointments WHERE clinic_session_id=$1),(SELECT count(*) FROM appointment_series WHERE facility_id=$2)").bind(session).bind(f).fetch_one(&pool).await.unwrap();
         let raw_new=sqlx::query("INSERT INTO appointments(id,facility_id,patient_id,clinic_id,clinic_session_id,appointment_type_id,starts_at,ends_at,status,created_by_user_id)VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scheduled',$9)").bind(Uuid::new_v4()).bind(f).bind(patient).bind(clinic).bind(session).bind(typ).bind(at+Duration::hours(2)).bind(at+Duration::hours(2)+Duration::minutes(15)).bind(actor).execute(&pool).await.is_ok();

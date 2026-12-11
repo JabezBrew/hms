@@ -12,18 +12,20 @@ import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import CalendarPlus from 'lucide-react/dist/esm/icons/calendar-plus.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import { useState, useEffect, useMemo } from 'react';
+import { useState } from 'react';
 import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { toast } from 'sonner';
+import { Button as AriaButton, Label, ListBox, ListBoxItem, Popover, Select, SelectValue } from 'react-aria-components';
 import format from 'date-fns/format';
+import parseISO from 'date-fns/parseISO';
 import { cn } from '@/lib/utils';
-import { usePatientDemographics, useUpdatePatient, patientKeys } from '@/features/patients/hooks/usePatientQueries';
+import { usePatientDemographics, useUpdatePatient } from '@/features/patients/hooks/usePatientQueries';
 import { usePatientInsurance } from '@/features/billing/hooks';
-import { useQueryClient } from '@tanstack/react-query';
 import { navigateToReturnTo } from '@/shared/lib/returnTo';
+import { userHasCapability } from '@/shared/lib/access';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -38,8 +40,11 @@ import {
 import { DatePicker } from '@/components/ui/date-picker';
 import WalkInCheckInDialog from '@/features/clinics/components/WalkInCheckInDialog';
 import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { resolvePatientDisplayName } from '@/features/patients/utils/resolvePatientDisplayName';
+import PatientContactDetails from '@/features/patients/components/PatientContactDetails';
 
 // Edit form validation schema
 const demographicsSchema = z.object({
@@ -48,6 +53,7 @@ const demographicsSchema = z.object({
   email: z.string().email('Invalid email').optional().or(z.literal('')),
   phone_number: z.string().optional(),
   date_of_birth: z.date().optional(),
+  sex: z.enum(['female', 'male', 'other', 'unknown']).optional(),
   nhis_id: z.string().optional(),
   emergency_contact_name: z.string().optional(),
   emergency_contact_phone: z.string().optional(),
@@ -66,6 +72,7 @@ const DEMOGRAPHICS_FORM_DEFAULTS = {
   email: '',
   phone_number: '',
   date_of_birth: undefined,
+  sex: undefined,
   nhis_id: '',
   emergency_contact_name: '',
   emergency_contact_phone: '',
@@ -93,15 +100,16 @@ const EMERGENCY_CONTACT_FORM_FIELDS = [
   ['emergency_contact_relationship', 'Relationship', 'e.g., Spouse, Parent'],
 ];
 
-function getDemographicsFormValues(patient) {
+const SEX_LABELS = { female: 'Female', male: 'Male', other: 'Other', unknown: 'Unknown' };
+
+function getDemographicsFormValues(patient, identity) {
   return {
-    first_name: patient?.user_details?.first_name || patient?.user?.first_name || '',
-    last_name: patient?.user_details?.last_name || patient?.user?.last_name || '',
+    first_name: identity.first_name || '',
+    last_name: identity.last_name || '',
     email: patient?.user_details?.email || patient?.user?.email || '',
     phone_number: patient?.user_details?.phone_number || patient?.user?.phone_number || '',
-    date_of_birth: patient?.user_details?.date_of_birth || patient?.user?.date_of_birth
-      ? new Date(patient.user_details?.date_of_birth || patient.user?.date_of_birth)
-      : undefined,
+    date_of_birth: identity.date_of_birth ? parseISO(identity.date_of_birth) : undefined,
+    sex: identity.gender,
     nhis_id: patient?.nhis_id || '',
     emergency_contact_name: patient?.emergency_contact_name || '',
     emergency_contact_phone: patient?.emergency_contact_phone || '',
@@ -115,14 +123,18 @@ function getDemographicsFormValues(patient) {
   };
 }
 
-function getDemographicsUpdatePayload(data) {
+function getDemographicsUpdatePayload(data, rustV2, sexChanged) {
+  const identity = {
+    first_name: data.first_name,
+    last_name: data.last_name,
+    date_of_birth: data.date_of_birth ? format(data.date_of_birth, 'yyyy-MM-dd') : undefined,
+  };
+  if (rustV2) return { ...identity, ...(sexChanged ? { sex: data.sex } : {}) };
   return {
     user: {
-      first_name: data.first_name,
-      last_name: data.last_name,
+      ...identity,
       email: data.email || undefined,
       phone_number: data.phone_number || undefined,
-      date_of_birth: data.date_of_birth ? format(data.date_of_birth, 'yyyy-MM-dd') : undefined,
     },
     nhis_id: data.nhis_id || undefined,
     emergency_contact_name: data.emergency_contact_name || undefined,
@@ -154,7 +166,7 @@ function PatientDemographicsLoadingState({ pageMeta }) {
   return (
     <>
       {pageMeta}
-      <div className="min-h-screen bg-background">
+      <div className="min-h-[calc(100svh-10rem)] bg-transparent">
         <header className="bg-card border-b border-border">
           <div className="max-w-4xl mx-auto p-4 sm:p-6">
             <Skeleton className="h-8 w-32 mb-4" />
@@ -180,7 +192,7 @@ function PatientDemographicsErrorState({ error, onBack, pageMeta }) {
   return (
     <>
       {pageMeta}
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-[calc(100svh-10rem)] bg-transparent flex items-center justify-center">
         <div className="text-center">
           <AlertCircle className="size-12 text-destructive mx-auto mb-4" />
           <h2 className="text-lg font-semibold mb-2">Failed to load patient</h2>
@@ -193,6 +205,7 @@ function PatientDemographicsErrorState({ error, onBack, pageMeta }) {
 }
 
 function DemographicsHeader({
+  canEdit,
   dob,
   fullName,
   isEditing,
@@ -202,6 +215,7 @@ function DemographicsHeader({
   onCancelEdit,
   onEdit,
   onSave,
+  rustV2,
 }) {
   return (
     <header className="bg-card border-b border-border">
@@ -226,15 +240,15 @@ function DemographicsHeader({
                 </Button>
                 <Button size="sm" onClick={onSave} disabled={isSaving}>
                   <Save className="size-4 mr-2" />
-                  {isSaving ? 'Saving...' : 'Save'}
+                  {isSaving ? 'Saving...' : rustV2 ? 'Save personal information' : 'Save'}
                 </Button>
               </>
-            ) : (
+            ) : canEdit ? (
               <Button variant="outline" size="sm" onClick={onEdit}>
                 <Edit className="size-4 mr-2" />
-                Edit
+                {rustV2 ? 'Edit personal information' : 'Edit'}
               </Button>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -260,7 +274,7 @@ function DemographicsHeader({
             </div>
             {dob && (
               <p className="text-sm text-muted-foreground">
-                Born {format(new Date(dob), 'MMMM d, yyyy')}
+                Born {format(parseISO(dob), 'MMMM d, yyyy')}
               </p>
             )}
           </div>
@@ -270,7 +284,7 @@ function DemographicsHeader({
   );
 }
 
-function PersonalInformationSection({ dob, form, isEditing, nhisId, patient }) {
+function PersonalInformationSection({ form, identity, isEditing, nhisId, rustV2 }) {
   return (
     <section>
       <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
@@ -319,7 +333,27 @@ function PersonalInformationSection({ dob, form, isEditing, nhisId, patient }) {
                 </FormItem>
               )}
             />
-            <FormField
+            {rustV2 && <FormField control={form.control} name="sex" render={({ field }) => (
+              <FormItem>
+                <Select name={field.name} selectedKey={field.value ?? null} onSelectionChange={field.onChange}>
+                  <Label className="text-sm font-medium">Sex</Label>
+                  <AriaButton ref={field.ref} onBlur={field.onBlur}
+                    className="mt-2 flex h-9 w-full items-center justify-between rounded-md border border-input px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
+                    <SelectValue />
+                    <span aria-hidden="true">⌄</span>
+                  </AriaButton>
+                  <Popover isNonModal className="z-50 w-(--trigger-width) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md">
+                    <ListBox className="outline-none">
+                      {Object.entries(SEX_LABELS).map(([key, label]) => (
+                        <ListBoxItem key={key} id={key} className="cursor-default rounded-sm px-2 py-1 text-sm outline-none data-focused:bg-accent data-focused:text-accent-foreground data-selected:font-semibold">{label}</ListBoxItem>
+                      ))}
+                    </ListBox>
+                  </Popover>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )} />}
+            {!rustV2 && <FormField
               control={form.control}
               name="nhis_id"
               render={({ field }) => (
@@ -331,14 +365,15 @@ function PersonalInformationSection({ dob, form, isEditing, nhisId, patient }) {
                   <FormMessage />
                 </FormItem>
               )}
-            />
+            />}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
-            <InfoItem label="First Name" value={patient?.user_details?.first_name || patient?.user?.first_name} icon={User} />
-            <InfoItem label="Last Name" value={patient?.user_details?.last_name || patient?.user?.last_name} icon={User} />
-            <InfoItem label="Date of Birth" value={dob ? format(new Date(dob), 'MMM d, yyyy') : null} icon={Calendar} />
-            <InfoItem label="NHIS ID" value={nhisId} icon={FileText} />
+            <InfoItem label="First Name" value={identity.first_name} icon={User} />
+            <InfoItem label="Last Name" value={identity.last_name} icon={User} />
+            <InfoItem label="Date of Birth" value={identity.date_of_birth ? format(parseISO(identity.date_of_birth), 'MMM d, yyyy') : null} icon={Calendar} />
+            {rustV2 && <InfoItem label="Sex" value={SEX_LABELS[identity.gender]} />}
+            {!rustV2 && <InfoItem label="NHIS ID" value={nhisId} icon={FileText} />}
           </div>
         )}
       </div>
@@ -539,6 +574,7 @@ function InsuranceSection({ insurance }) {
 }
 
 function DemographicsQuickActions({
+  canEdit,
   canWalkInCheckIn,
   isEditing,
   onEdit,
@@ -558,7 +594,7 @@ function DemographicsQuickActions({
             Arrived Now
           </Button>
         )}
-        {!isEditing && (
+        {canEdit && !isEditing && (
           <Button variant="outline" size="sm" onClick={onEdit}>
             <Edit className="size-4 mr-2" />
             Edit Information
@@ -586,10 +622,13 @@ const PatientDemographicsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const queryClient = useQueryClient();
-  const [isEditing, setIsEditing] = useState(false);
+  const [editingPatientId, setEditingPatientId] = useState(null);
   const [walkInOpen, setWalkInOpen] = useState(false);
   const { user } = useAuth();
+  const rustV2 = isRustV2ApiMode();
+  const network = useReadOnlyMode({ optional: true });
+  const canEdit = !rustV2 || (userHasCapability(user, 'patient.update') && network?.canWrite() === true);
+  const editing = canEdit && editingPatientId === id;
   const canWalkInCheckIn = user?.role === 'receptionist' || user?.role === 'admin';
 
   // Fetch patient demographics
@@ -613,23 +652,25 @@ const PatientDemographicsPage = () => {
     defaultValues: DEMOGRAPHICS_FORM_DEFAULTS,
   });
 
-  // Populate form when patient data loads
-  useEffect(() => {
-    if (patient) {
-      form.reset(getDemographicsFormValues(patient));
-    }
-  }, [patient, form]);
+  const identity = rustV2 ? (patient ?? {}) : {
+    first_name: patient?.user_details?.first_name || patient?.user?.first_name,
+    last_name: patient?.user_details?.last_name || patient?.user?.last_name,
+    date_of_birth: patient?.user_details?.date_of_birth || patient?.user?.date_of_birth,
+  };
+
+  const handleEdit = () => {
+    form.reset(getDemographicsFormValues(patient, identity));
+    setEditingPatientId(id);
+  };
 
   // Handle save
   const onSubmit = async (data) => {
+    if (!canEdit) return;
     try {
-      await updateMutation.mutateAsync({ id, data: getDemographicsUpdatePayload(data) });
-
-      // Invalidate queries to refresh data
-      queryClient.invalidateQueries({ queryKey: patientKeys.detail(id) });
-
+      const payload = getDemographicsUpdatePayload(data, rustV2, form.getFieldState('sex').isDirty);
+      await updateMutation.mutateAsync({ id, data: payload });
       toast.success('Patient information updated');
-      setIsEditing(false);
+      setEditingPatientId(null);
     } catch (err) {
       toast.error(err.message || 'Failed to update patient');
     }
@@ -638,16 +679,15 @@ const PatientDemographicsPage = () => {
   // Cancel edit
   const handleCancelEdit = () => {
     form.reset();
-    setIsEditing(false);
+    setEditingPatientId(null);
   };
 
   // Extract display data
-  const fullName = useMemo(() => resolvePatientDisplayName(patient), [patient]);
+  const fullName = isError || isLoading ? null : resolvePatientDisplayName(patient);
   const pageMeta = useDemographicsPageMeta({ fullName, id });
   const mrn = patient?.medical_record_number || 'N/A';
   const email = patient?.user_details?.email || patient?.user?.email;
   const phone = patient?.user_details?.phone_number || patient?.user?.phone_number;
-  const dob = patient?.user_details?.date_of_birth || patient?.user?.date_of_birth;
   const nhisId = patient?.nhis_id;
 
   // Loading state
@@ -669,56 +709,50 @@ const PatientDemographicsPage = () => {
   return (
     <>
       {pageMeta}
-      <div className="min-h-screen bg-background">
+      <div className="min-h-[calc(100svh-10rem)] bg-transparent">
         <DemographicsHeader
-          dob={dob}
+          canEdit={canEdit}
+          dob={identity.date_of_birth}
           fullName={fullName}
-          isEditing={isEditing}
+          isEditing={editing}
           isSaving={updateMutation.isPending}
           mrn={mrn}
           onBack={() => navigateToReturnTo(navigate, location, '/patients')}
           onCancelEdit={handleCancelEdit}
-          onEdit={() => setIsEditing(true)}
+          onEdit={handleEdit}
           onSave={form.handleSubmit(onSubmit)}
+          rustV2={rustV2}
         />
 
       {/* Content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
         <Form {...form}>
           <PersonalInformationSection
-            dob={dob}
             form={form}
-            isEditing={isEditing}
+            identity={identity}
+            isEditing={editing}
             nhisId={nhisId}
-            patient={patient}
+            rustV2={rustV2}
           />
 
-          <ContactInformationSection
-            email={email}
-            form={form}
-            isEditing={isEditing}
-            phone={phone}
-          />
-
-          <AddressSection
-            form={form}
-            isEditing={isEditing}
-            patient={patient}
-          />
-
-          <EmergencyContactSection
-            form={form}
-            isEditing={isEditing}
-            patient={patient}
-          />
+          {!rustV2 && (
+            <>
+              <ContactInformationSection email={email} form={form} isEditing={editing} phone={phone} />
+              <AddressSection form={form} isEditing={editing} patient={patient} />
+              <EmergencyContactSection form={form} isEditing={editing} patient={patient} />
+            </>
+          )}
         </Form>
+
+        {rustV2 && id && patient?.id?.toLowerCase() === id.toLowerCase() && <PatientContactDetails patientId={id} />}
 
         <InsuranceSection insurance={insurance} />
 
         <DemographicsQuickActions
+          canEdit={canEdit}
           canWalkInCheckIn={canWalkInCheckIn}
-          isEditing={isEditing}
-          onEdit={() => setIsEditing(true)}
+          isEditing={editing}
+          onEdit={handleEdit}
           onScheduleAppointment={() => navigate(`/appointments/create?patient=${id}`)}
           onWalkInCheckIn={() => setWalkInOpen(true)}
         />

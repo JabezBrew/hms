@@ -3,8 +3,21 @@
 Active Rust V2 route: `/admin/access-grants`. The dedicated
 `admin.authority.manage` capability and Admin feature are required by the UI and
 server. This is a cursor-paginated review and revocation workflow for permission
-assignments, delegations and authority appointments; it does not introduce a new
-organization or role editor.
+assignments, delegations and authority appointments. An authority administrator
+can also create an appointment from an existing position and active staff
+account on a confirmed writable connection.
+
+Appointment creation uses the bounded positions list and a dedicated eligible
+staff lookup with only the active local staff user's ID and display name. That
+lookup uses the same current credential and authority requirements as creation.
+The
+review shows the organization unit from the chosen position. If the current
+session needs proof, the administrator confirms their password and passkey
+before opening the appointment. The submit action then rechecks current proof
+and rereads the source unit and staff record. The server validates their
+eligibility in the privileged transaction and records the appointment and audit
+event. An uncertain outcome offers review of the saved grant list. The create
+contract does not provide a command receipt or replay operation.
 
 `GET /api/v2/admin/access-grants` returns facility-scoped grant summaries.
 `POST /api/v2/admin/access-grants/{kind}/{id}/revoke` retains the original grant,

@@ -375,6 +375,7 @@ export function useChronicleTimelineViewModel({
       labs: labResults.slice(0, 4).map((lab, index) => ({
         id: lab.id || `${lab.name || 'lab'}-${lab.timestamp || index}`,
         name: lab.name,
+        ordered_definition: lab.ordered_definition,
         detail: compactLabDetail(lab),
         flag: lab.abnormal_direction || (lab.is_abnormal ? 'abnormal' : null),
       })),

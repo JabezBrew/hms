@@ -1,3 +1,6 @@
+import { useObservationScope } from '@/features/laboratory/ordered-definition/readScope';
+import { OrderedDefinitionDetails, OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
@@ -66,6 +69,7 @@ import { Label } from "@/components/ui/label";
 
 import format from "date-fns/format";
 import { useAuth } from "@/lib/auth";
+import { OrderVerificationAction, ResultVerificationAction, VerificationFlowProvider } from '@/features/laboratory/verification/VerificationFlow';
 import {
   usePaginatedLabResults,
   useLabResult,
@@ -87,7 +91,7 @@ const RESULT_VERIFICATION_OPTIONS = [
 ];
 
 function isCriticalLabFlag(flag) {
-  return ["critical_low", "critical_high"].includes(flag);
+  return ["critical", "critical_low", "critical_high"].includes(flag);
 }
 
 function formatLabResultDate(dateString) {
@@ -101,6 +105,8 @@ function formatLabResultDate(dateString) {
 
 function getLabResultFlagConfig(flag) {
   const configs = {
+    unassessed: { label: "Not assessed", className: "text-muted-foreground", icon: null },
+    critical: { label: "Critical", className: "text-destructive font-semibold", icon: AlertTriangle },
     normal: { label: "Normal", className: "text-emerald-600", icon: null },
     low: { label: "Low", className: "text-amber-600", icon: TrendingDown },
     high: { label: "High", className: "text-amber-600", icon: TrendingUp },
@@ -494,7 +500,7 @@ function LabResultGroupActions({
           Interpret
         </Button>
       ) : null}
-      {canVerify && unverifiedCount > 0 ? (
+      {isRustV2ApiMode() ? <OrderVerificationAction orderId={group.order_id} results={group.results} /> : canVerify && unverifiedCount > 0 ? (
         <Button
           variant="ghost"
           size="sm"
@@ -763,7 +769,7 @@ function TargetLabResultPanel({ isLoading, result }) {
     );
   }
 
-  const flag = result.flag || (result.is_critical ? "critical_high" : "normal");
+  const flag = isRustV2ApiMode() ? (result.is_critical ? "critical" : "unassessed") : result.flag || (result.is_critical ? "critical_high" : "normal");
   const flagConfig = getLabResultFlagConfig(flag);
 
   return (
@@ -772,8 +778,9 @@ function TargetLabResultPanel({ isLoading, result }) {
         <div className="min-w-0">
           <p className="font-mono text-[11px] uppercase text-muted-foreground">Selected result</p>
           <h3 className="mt-1 truncate text-sm font-semibold text-foreground">
-            {result.test_name || "Lab result"}
+            {result.test_name === '' ? 'Blank text' : result.test_name || "Lab result"}
           </h3>
+          <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
           <p className="mt-1 text-xs text-muted-foreground">
             {result.patient_name || "Unknown patient"} · Order {result.order_number || result.order_id || "unknown"}
           </p>
@@ -904,7 +911,7 @@ function ExpandedResultGroupHeader({
             Interpret Order
           </Button>
         ) : null}
-        {canVerify && unverifiedCount > 0 ? (
+        {isRustV2ApiMode() ? <OrderVerificationAction orderId={group.order_id} results={group.results} /> : canVerify && unverifiedCount > 0 ? (
           <Button
             size="sm"
             onClick={() => onBatchVerify(group)}
@@ -1045,7 +1052,8 @@ function ExpandedResultRow({
       )}
     >
       <td className="px-4 py-2.5">
-        <span className="font-medium">{result.test_name}</span>
+        <span className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</span>
+        <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
         {result.test_code ? (
           <span className="ml-2 text-xs text-muted-foreground">
             ({result.test_code})
@@ -1084,7 +1092,7 @@ function ExpandedResultRow({
               Interpret
             </Button>
           ) : null}
-          {canVerify && !result.is_verified ? (
+          {isRustV2ApiMode() ? <ResultVerificationAction result={result} /> : canVerify && !result.is_verified ? (
             <Button
               variant="ghost"
               size="sm"
@@ -1461,6 +1469,7 @@ function VerifySingleResultSummary({ selectedResult }) {
       <div className="flex justify-between text-sm">
         <span className="text-muted-foreground">Test:</span>
         <span className="font-medium">{selectedResult.test_name}</span>
+        <OrderedDefinitionStatus definition={selectedResult.ordered_definition} currentLabel={selectedResult.test_name} />
       </div>
       <div className="flex justify-between text-sm">
         <span className="text-muted-foreground">Result:</span>
@@ -1471,7 +1480,7 @@ function VerifySingleResultSummary({ selectedResult }) {
       <div className="flex justify-between text-sm">
         <span className="text-muted-foreground">Flag:</span>
         <span className={getLabResultFlagConfig(selectedResult.flag).className}>
-          {selectedResult.flag_display || selectedResult.flag}
+          {isRustV2ApiMode() ? getLabResultFlagConfig(selectedResult.flag).label : selectedResult.flag_display || selectedResult.flag}
         </span>
       </div>
     </div>
@@ -1488,7 +1497,7 @@ function VerifySingleResultSummary({ selectedResult }) {
  * - Individual result verification
  * - Filter by verification status, critical values
  */
-export default function LabResultsPage() {
+function LabResultsPageContent() {
   const { search: routeSearch } = useLocation();
   const routeSearchParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch]);
   const targetResultId = routeSearchParams.get("result") || "";
@@ -1549,8 +1558,8 @@ export default function LabResultsPage() {
   }, [verificationFilter, activeTab, debouncedSearchQuery, page]);
 
   // Fetch results
-  const { data: resultsData, isLoading, isFetching, refetch } = usePaginatedLabResults(queryFilters);
-  const { data: targetResult, isLoading: targetResultLoading } = useLabResult(targetResultId);
+  const { data: resultsData, error: resultsError, isLoading, isFetching, refetch } = usePaginatedLabResults(queryFilters);
+  const { data: targetResult, error: targetError, isLoading: targetResultLoading, refetch: refetchTargetResult } = useLabResult(targetResultId);
 
   // Mutations
   const verifyMutation = useVerifyLabResult();
@@ -1758,6 +1767,8 @@ export default function LabResultsPage() {
     }
   };
 
+  if (resultsError || targetError) return <ObservationUnavailable onRetry={() => Promise.all([refetch(), ...(targetResultId ? [refetchTargetResult()] : [])])} />;
+
   return (
     <PageShell>
       <LabResultsHeader
@@ -1827,7 +1838,7 @@ export default function LabResultsPage() {
         onOpenChange={handleInterpretationDialogOpenChange}
       />
 
-      <LabVerifyDialog
+      {!isRustV2ApiMode() && <LabVerifyDialog
         isSubmitting={isSubmitting}
         onNotesChange={setVerificationNotes}
         onOpenChange={setVerifyDialogOpen}
@@ -1836,7 +1847,12 @@ export default function LabResultsPage() {
         verificationNotes={verificationNotes}
         verifyDialogOpen={verifyDialogOpen}
         verifyMode={verifyMode}
-      />
+      />}
     </PageShell>
   );
+}
+
+export default function LabResultsPage() {
+  const scope = useObservationScope();
+  return <VerificationFlowProvider><LabResultsPageContent key={scope.rust ? scope.lifetimeScope : 'legacy'} /></VerificationFlowProvider>;
 }

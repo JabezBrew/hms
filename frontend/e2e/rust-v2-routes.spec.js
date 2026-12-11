@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
 const adminEmail = process.env.E2E_ADMIN_EMAIL || 'owner@hms.local';
 const adminPassword = process.env.E2E_ADMIN_PASSWORD;
-const patientDetailRoutePattern = /\/patients\/[0-9a-f-]{36}(?:\/chronicle)?$/;
+const assignedPatientName = process.env.E2E_SMOKE_PATIENT_NAME || 'Smoke Patient';
+const patientProfileRoutePattern = /\/patients\/[0-9a-f-]{36}\/profile$/;
 const appointmentDetailRoutePattern = /\/appointments\/[0-9a-f-]{36}$/;
 const encounterDetailRoutePattern = /\/encounters\/[0-9a-f-]{36}$/;
 
@@ -71,59 +73,46 @@ async function signInAsAdmin(page) {
   await page.waitForURL((url) => !url.pathname.endsWith('/login'));
 }
 
-async function selectOutpatientDepartment(page) {
-  await page.getByRole('combobox').filter({ hasText: /Select department/i }).click();
-  await expect(page.getByRole('option', { name: 'Outpatient Department' })).toBeVisible();
-  await page.getByRole('option', { name: 'Outpatient Department' }).click();
-}
-
-async function fillMinimumPatientIdentity(page, email, identity = {}) {
-  await page.getByPlaceholder('First name').fill(identity.firstName || 'Playwright');
-  await page.getByPlaceholder('Last name').fill(identity.lastName || 'Smoke');
-  await page.getByText('Pick a date').click();
-  await expect(page.locator('[role=grid] button').filter({ hasText: /^15$/ })).toBeVisible();
-  await page.locator('[role=grid] button').filter({ hasText: /^15$/ }).click();
-  await page.keyboard.press('Escape');
-  await page.getByRole('combobox').filter({ hasText: /Select sex/i }).click();
+async function checkPatientIdentity(page, { firstName = 'Playwright', lastName = 'Smoke' } = {}) {
+  // A distinct synthetic birth date per workflow keeps shared fixture names
+  // from matching patients created by an earlier browser test.
+  const dateOfBirth = new Date(Date.UTC(1970, 0, test.info().line)).toISOString().slice(0, 10);
+  await page.getByRole('textbox', { name: 'First name' }).fill(firstName);
+  await page.getByRole('textbox', { name: 'Last name' }).fill(lastName);
+  await page.getByLabel('Date of birth').fill(dateOfBirth);
+  await page.getByRole('combobox', { name: 'Sex' }).click();
   await page.getByRole('option', { name: 'Female' }).click();
-  await page.getByPlaceholder('Email address').fill(email);
+
+  const [response] = await Promise.all([
+    page.waitForResponse((result) => (
+      new URL(result.url()).pathname === '/api/v2/patients/identity/lookup'
+      && result.request().method() === 'POST'
+    )),
+    page.getByRole('button', { name: 'Check for Existing Patient' }).click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  await expect(page.getByText(/No match found/)).toBeVisible();
 }
 
 async function submitMinimumPatientRegistration(page, identity = {}) {
   await page.goto('/patients/create');
-  await selectOutpatientDepartment(page);
-  await page.getByRole('button', { name: 'Next' }).click();
-  await fillMinimumPatientIdentity(page, `playwright.${Date.now()}@example.test`, identity);
+  await expect(page.getByRole('heading', { name: 'Find or Register Patient' })).toBeVisible();
+  await checkPatientIdentity(page, identity);
 
-  const createPatientResponse = page.waitForResponse((response) => (
-    response.url().includes('/api/v2/patients') &&
-    response.request().method() === 'POST'
-  ));
-
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    if (patientDetailRoutePattern.test(new URL(page.url()).pathname)) {
-      break;
-    }
-    const registerButton = page.getByRole('button', { name: 'Register Patient' });
-    if (await registerButton.isVisible({ timeout: 500 }).catch(() => false)) {
-      await registerButton.click({ force: true });
-      break;
-    }
-    const nextButton = page.getByRole('button', { name: 'Next' });
-    if (!(await nextButton.isVisible({ timeout: 500 }).catch(() => false))) {
-      break;
-    }
-    await nextButton.click();
-  }
-
-  const response = await createPatientResponse;
-  expect(response.status()).toBeLessThan(300);
-  await expect(page).toHaveURL(patientDetailRoutePattern);
+  const [response] = await Promise.all([
+    page.waitForResponse((result) => (
+      new URL(result.url()).pathname === '/api/v2/patients' && result.request().method() === 'POST'
+    )),
+    page.getByRole('button', { name: 'Continue New Registration' }).click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  const { data: patient } = await response.json();
+  await expect(page).toHaveURL(patientProfileRoutePattern);
+  return patient.id;
 }
 
 async function createSmokePatient(page, identity = {}) {
-  await submitMinimumPatientRegistration(page, identity);
-  return new URL(page.url()).pathname.match(/\/patients\/([0-9a-f-]{36})/)?.[1];
+  return submitMinimumPatientRegistration(page, identity);
 }
 
 async function createSmokeAppointment(page, identity = {}) {
@@ -137,13 +126,34 @@ async function createSmokeAppointment(page, identity = {}) {
   await page.getByRole('option', { name: /General Clinic/i }).click();
 
   await page.getByRole('combobox').filter({ hasText: /Select type/i }).click();
-  await page.getByRole('option', { name: /General/i }).click();
+  const [availability] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v2/scheduling/availability' && url.searchParams.has('service_id');
+    }),
+    page.getByRole('option', { name: /General/i }).click(),
+  ]);
+  expect(availability.ok()).toBe(true);
+  const { data } = await availability.json();
+  const slot = data.slots.find((candidate) => candidate.capacity.remaining > 0 && Date.parse(candidate.start) > Date.now());
+  expect(slot, 'General Clinic needs a future bookable session for the scheduling tests').toBeTruthy();
+  const date = await page.evaluate((start) => {
+    const day = new Date(start);
+    return {
+      dayOfMonth: String(day.getDate()),
+      label: day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),
+    };
+  }, slot.start);
+  if (!(await page.getByRole('heading', { name: date.label, exact: true }).isVisible())) {
+    await page.getByRole('gridcell', { name: date.dayOfMonth, exact: true })
+      .filter({ has: page.locator('button:not(.day-outside)') }).click();
+  }
 
   await expect(page.getByText(/No slots for this date/i)).toHaveCount(0);
   await page.getByRole('button', { name: /\d{1,2}:\d{2} [AP]M - \d{1,2}:\d{2} [AP]M/ }).first().click();
 
   const createAppointmentResponse = page.waitForResponse((response) => (
-    response.url().includes('/api/v2/appointments') &&
+    new URL(response.url()).pathname === '/api/v2/scheduling/appointments/book' &&
     response.request().method() === 'POST'
   ));
 
@@ -334,15 +344,25 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
 
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Profile: Manage your personal information/i })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Security: Password, multi-factor authentication/i })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Preferences: Theme, notifications/i })).toBeVisible();
+  const profile = page.getByRole('button', {
+    name: 'Profile: Manage your personal information and contact details',
+    exact: true,
+  });
+  await expect(profile).toBeVisible();
+  await expect(page.getByRole('button', {
+    name: 'Security: Password, passkeys, recovery codes, and active sessions',
+    exact: true,
+  })).toBeVisible();
+  await expect(page.getByRole('button', {
+    name: 'Preferences: Light, dark, or device appearance for your workspace',
+    exact: true,
+  })).toBeVisible();
 
   const profileResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/auth/me') &&
     response.request().method() === 'GET'
   ));
-  await page.getByRole('button', { name: /Profile: Manage your personal information/i }).click();
+  await profile.click();
   const profileResponse = await profileResponsePromise;
   expect(profileResponse.status()).toBeLessThan(300);
   await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
@@ -354,21 +374,28 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
     response.url().endsWith('/api/v2/auth/sessions') &&
     response.request().method() === 'GET'
   ));
+  const assuranceResponsePromise = page.waitForResponse((response) => (
+    response.url().endsWith('/api/v2/auth/assurance') &&
+    response.request().method() === 'GET'
+  ));
   await page.goto('/settings/security');
-  const sessionsResponse = await sessionsResponsePromise;
+  const [sessionsResponse, assuranceResponse] = await Promise.all([sessionsResponsePromise, assuranceResponsePromise]);
   expect(sessionsResponse.status()).toBeLessThan(300);
+  expect(assuranceResponse.status()).toBeLessThan(300);
   await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Change Password' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Active Sessions' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Multi-Factor Authentication' })).toBeVisible();
-  await expect(page.getByText('MFA Management Unavailable')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Passkeys & Recovery', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Verify an existing passkey', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Replace recovery codes', exact: true })).toBeVisible();
 
   await page.goto('/settings/preferences');
   await expect(page.getByRole('heading', { name: 'Preferences', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
-  await page.getByRole('button', { name: /Dark/i }).click();
-  await expect(page.getByRole('button', { name: /Dark/i })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^Use device theme/ })).toBeVisible();
+  const darkTheme = page.getByRole('button', { name: 'Dark Easy on the eyes in low light', exact: true });
+  await darkTheme.click();
+  await expect(darkTheme).toHaveAttribute('aria-pressed', 'true');
 
   expect(failures).toEqual([]);
 });
@@ -424,7 +451,8 @@ test('Rust V2 inbox lists marks read and exposes PHI-safe realtime subscriptions
   expect(v2DataList(inboxPayload).some((item) => item.id === notification.id)).toBe(true);
 
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
-  const notificationCard = page.locator('article').filter({ hasText: notification.title }).first();
+  await expect(page.getByRole('button', { name: 'Refresh inbox' })).toBeVisible();
+  const notificationCard = page.getByRole('article').filter({ has: page.getByText(notification.title, { exact: true }) });
   await expect(notificationCard).toBeVisible();
   await expect(notificationCard.getByRole('button', { name: /Mark read/i })).toBeVisible();
 
@@ -444,12 +472,12 @@ test('Rust V2 inbox lists marks read and exposes PHI-safe realtime subscriptions
       && url.searchParams.get('unread_only') === 'true'
       && response.request().method() === 'GET';
   });
-  await page.getByRole('button', { name: /Unread/i }).click();
+  await page.getByRole('button', { name: /^Unread/i }).click();
   const unreadResponse = await unreadResponsePromise;
   expect(unreadResponse.status()).toBeLessThan(300);
   const unreadPayload = await unreadResponse.json();
   expect(v2DataList(unreadPayload).some((item) => item.id === notification.id)).toBe(false);
-  await expect(page.locator('article').filter({ hasText: notification.title })).toHaveCount(0);
+  await expect(notificationCard).toHaveCount(0);
 
   expect(failures).toEqual([]);
 });
@@ -527,23 +555,32 @@ test('Rust V2 role dashboards render generated snapshot and operational lists', 
   await page.goto('/dashboards/admin');
   await expect(page.getByRole('heading', { name: 'Admin Dashboard' })).toBeVisible();
   await expect(page.getByText('Current operational posture')).toBeVisible();
-  await expect(page.getByText('Bed Occupancy')).toBeVisible();
+  await expect(page.getByText('Bed Occupancy', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Appointment Throughput', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('No critical alerts right now.', { exact: true })).toHaveCount(0);
 
-  const adminSnapshotResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith('/api/v2/dashboards/snapshot')
-      && response.request().method() === 'GET'
-  ));
-  await page.getByRole('button', { name: 'Refresh dashboard' }).click();
-  const adminSnapshotResponse = await adminSnapshotResponsePromise;
-  expect(adminSnapshotResponse.status()).toBeLessThan(300);
-  const adminSnapshotPayload = await adminSnapshotResponse.json();
-  const snapshotMetricKeys = v2DataList({ data: adminSnapshotPayload?.data?.metrics })
-    .map((metric) => metric.key);
-  expect(snapshotMetricKeys).toEqual(expect.arrayContaining([
-    'active_patients',
-    'waiting_visits',
-    'open_invoices',
-  ]));
+  // The live worker may need to publish the first projection after navigation.
+  const refreshDashboard = page.getByRole('button', { name: 'Refresh dashboard' });
+  await expect(async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse((candidate) => (
+        candidate.url().endsWith('/api/v2/dashboards/snapshot')
+          && candidate.request().method() === 'GET'
+      )),
+      refreshDashboard.click(),
+    ]);
+    expect(response.ok()).toBeTruthy();
+    const payload = await response.json();
+    expect(payload.meta).toMatchObject({ generated_at: expect.any(String), is_stale: false });
+    expect(payload.data.metrics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'active_patients', label: 'Active Patients' }),
+      expect.objectContaining({ key: 'waiting_visits', label: 'Waiting Visits' }),
+      expect.objectContaining({ key: 'open_invoices', label: 'Open Invoices' }),
+    ]));
+  }).toPass({ timeout: 10_000 });
+  for (const label of ['Active Patients', 'Waiting Visits', 'Open Invoices']) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
 
   const capacityResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -551,12 +588,13 @@ test('Rust V2 role dashboards render generated snapshot and operational lists', 
       && url.searchParams.get('limit') === '8'
       && response.request().method() === 'GET';
   });
-  await page.getByRole('button', { name: /Expand/ }).first().click();
+  await page.getByRole('button', { name: 'Expand capacity', exact: true }).click();
   const capacityResponse = await capacityResponsePromise;
   expect(capacityResponse.status()).toBeLessThan(300);
   const capacityPayload = await capacityResponse.json();
   expect(capacityPayload?.data?.summary?.ward_count).toBeGreaterThan(0);
   await expect(page.getByText(/High occupancy wards/i)).toBeVisible();
+  await expect(page.getByText('Wait time', { exact: true })).toHaveCount(0);
 
   const receptionAppointmentsResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -673,7 +711,7 @@ test('Rust V2 referrals create inbox sent SLA and waitlist workflows use generat
   const patientPayload = await postV2FromBrowser(page, '/api/v2/patients', {
     first_name: 'Playwright',
     last_name: patientName.replace('Playwright ', ''),
-    date_of_birth: '1989-08-18',
+    date_of_birth: '1984-03-14',
     sex: 'female',
   });
   const patientId = patientPayload?.data?.id;
@@ -853,7 +891,7 @@ test('Rust V2 consent grant stays inside patient context and uses generated cons
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 patient registration exposes seeded departments without requiring roster clinic schedules', async ({ page }) => {
+test('Rust V2 patient registration requires an identity check without requiring a clinic', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
@@ -870,14 +908,16 @@ test('Rust V2 patient registration exposes seeded departments without requiring 
   await signInAsAdmin(page);
   await page.goto('/patients/create');
 
-  await expect(page.getByRole('heading', { name: /Register New Patient/i })).toBeVisible();
-  await selectOutpatientDepartment(page);
-  await expect(page.getByText(/Registration will continue under the selected department/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Find or Register Patient' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check for Existing Patient' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Continue New Registration' })).toHaveCount(0);
+  await checkPatientIdentity(page);
+  await expect(page.getByRole('button', { name: 'Continue New Registration' })).toBeEnabled();
 
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 patient registration submits the existing multi-step form', async ({ page }) => {
+test('Rust V2 patient registration creates the reviewed identity and opens its profile', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
@@ -898,7 +938,7 @@ test('Rust V2 patient registration submits the existing multi-step form', async 
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 patient edit preloads and updates demographics from the existing form', async ({ page }) => {
+test('Rust V2 patient profile preloads and updates demographics', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
@@ -914,42 +954,30 @@ test('Rust V2 patient edit preloads and updates demographics from the existing f
 
   await signInAsAdmin(page);
   await submitMinimumPatientRegistration(page);
-  await page.getByRole('link', { name: /Edit Demographics/i }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
 
-  await expect(page.getByPlaceholder('First name')).toHaveValue('Playwright');
-  await expect(page.getByPlaceholder('Last name')).toHaveValue('Smoke');
-  await page.getByPlaceholder('Last name').fill('Updated');
+  await expect(page.getByRole('textbox', { name: 'First Name' })).toHaveValue('Playwright');
+  await expect(page.getByRole('textbox', { name: 'Last Name' })).toHaveValue('Smoke');
+  await page.getByRole('textbox', { name: 'Last Name' }).fill('Updated');
 
-  const updatePatientResponse = page.waitForResponse((response) => (
-    /\/api\/v2\/patients\/[0-9a-f-]+$/.test(new URL(response.url()).pathname) &&
-    response.request().method() === 'PATCH'
-  ));
-
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    if (patientDetailRoutePattern.test(new URL(page.url()).pathname)) {
-      break;
-    }
-    const updateButton = page.getByRole('button', { name: 'Update Patient' });
-    if (await updateButton.isVisible({ timeout: 500 }).catch(() => false)) {
-      await updateButton.click({ force: true });
-      break;
-    }
-    const nextButton = page.getByRole('button', { name: 'Next' });
-    if (!(await nextButton.isVisible({ timeout: 500 }).catch(() => false))) {
-      break;
-    }
-    await nextButton.click();
-  }
-
-  const response = await updatePatientResponse;
-  expect(response.status()).toBeLessThan(300);
-  await expect(page).toHaveURL(patientDetailRoutePattern);
+  const [response] = await Promise.all([
+    page.waitForResponse((result) => (
+      /\/api\/v2\/patients\/[0-9a-f-]+$/.test(new URL(result.url()).pathname)
+      && result.request().method() === 'PATCH'
+    )),
+    page.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({ first_name: 'Playwright', last_name: 'Updated' });
+  await expect(page).toHaveURL(patientProfileRoutePattern);
+  await expect(page.getByRole('heading', { name: 'Playwright Updated' })).toBeVisible();
+  await page.reload();
   await expect(page.getByRole('heading', { name: 'Playwright Updated' })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 patient registry searches real patients and opens detail through generated endpoints', async ({ page }) => {
+test('Rust V2 Patient Directory searches real patients and opens detail through generated endpoints', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
@@ -965,44 +993,35 @@ test('Rust V2 patient registry searches real patients and opens detail through g
 
   await signInAsAdmin(page);
 
-  const suffix = Date.now().toString(36).toUpperCase();
-  const firstName = 'Registry';
-  const lastName = `Search${suffix}`;
-  const createdPatientPayload = await postV2FromBrowser(page, '/api/v2/patients', {
-    first_name: firstName,
-    last_name: lastName,
-    date_of_birth: '1990-01-15',
-    sex: 'female',
-  });
-  const patientId = createdPatientPayload?.data?.id;
-  expect(patientId).toBeTruthy();
-
   await page.goto('/patients');
-  await expect(page.getByRole('heading', { name: 'Patient Registry' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Patient Directory', exact: true })).toBeVisible();
 
   const searchResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/patients')
-      && url.searchParams.get('search') === lastName
-      && response.request().method() === 'GET';
+    return url.pathname === '/api/v2/patients/search'
+      && response.request().method() === 'POST'
+      && response.request().postDataJSON()?.search === assignedPatientName;
   });
-  await page.getByPlaceholder('Search by name, MRN, or NHIS ID...').fill(lastName);
+  await page.getByRole('textbox', { name: 'Search by name, MRN, or NHIS ID' }).fill(assignedPatientName);
   const searchResponse = await searchResponsePromise;
   expect(searchResponse.status()).toBeLessThan(300);
+  expect(new URL(searchResponse.url()).search).toBe('');
+  const patient = v2DataList(await searchResponse.json()).find((row) => row.display_name === assignedPatientName);
+  expect(patient?.id).toBeTruthy();
 
-  const resultRow = page.getByRole('row', { name: new RegExp(`${firstName} ${lastName}`, 'i') }).first();
+  const resultRow = page.getByRole('row', { name: `Open ${assignedPatientName} chart`, exact: true });
   await expect(resultRow).toBeVisible();
-  await expect(resultRow).toContainText('Active');
+  await expect(resultRow.getByRole('cell', { name: 'Registered', exact: true })).toBeVisible();
 
   const detailResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith(`/api/v2/patients/${patientId}`)
+    new URL(response.url()).pathname === `/api/v2/patients/${patient.id}/chronicle`
       && response.request().method() === 'GET'
   ));
   await resultRow.click();
   const detailResponse = await detailResponsePromise;
   expect(detailResponse.status()).toBeLessThan(300);
-  await expect(page).toHaveURL(new RegExp(`/patients/${patientId}(?:/chronicle)?$`));
-  await expect(page.getByRole('heading', { name: `${firstName} ${lastName}` })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/patients/${patient.id}/chronicle$`));
+  await expect(page.getByRole('heading', { name: assignedPatientName })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
@@ -1034,7 +1053,7 @@ test('Rust V2 my patients page renders context patients from the generated endpo
   const contextPayload = await contextResponse.json();
   const contextPatients = v2DataList(contextPayload);
   expect(contextPatients.length).toBeGreaterThan(0);
-  const contextPatient = contextPatients[0];
+  const contextPatient = contextPatients.find((patient) => patient.display_name === assignedPatientName);
   expect(contextPatient?.id).toBeTruthy();
   expect(contextPatient?.display_name).toBeTruthy();
 
@@ -1049,18 +1068,19 @@ test('Rust V2 my patients page renders context patients from the generated endpo
   await expect(patientRow).toContainText('Context');
 
   const detailResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith(`/api/v2/patients/${contextPatient.id}`)
+    new URL(response.url()).pathname === `/api/v2/patients/${contextPatient.id}/chronicle`
       && response.request().method() === 'GET'
   ));
   await patientRow.click();
   const detailResponse = await detailResponsePromise;
   expect(detailResponse.status()).toBeLessThan(300);
-  await expect(page).toHaveURL(new RegExp(`/patients/${contextPatient.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/patients/${contextPatient.id}/chronicle$`));
+  await expect(page.getByRole('heading', { name: assignedPatientName })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 pharmacy dispensing surface calls generated dispenses without surfacing completed work', async ({ page }) => {
+test('Rust V2 pharmacy pending queue omits a completed stock dispense', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
@@ -1101,6 +1121,7 @@ test('Rust V2 pharmacy dispensing surface calls generated dispenses without surf
   await postV2FromBrowser(page, '/api/v2/inventory/stock-batches', {
     item_id: stockItem.id,
     location_id: pharmacyLocation.id,
+    expected_unit: stockItem.unit,
     batch_number: `PWD-${suffix}`,
     expires_on: '2027-02-28',
     quantity_received: 6,
@@ -1118,22 +1139,17 @@ test('Rust V2 pharmacy dispensing surface calls generated dispenses without surf
 
   const queueResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/pharmacy/dispenses')
-      && url.searchParams.get('limit') === '50'
-      && response.request().method() === 'GET';
+    return url.pathname === '/api/v2/pharmacy/dispensing-queue' && response.request().method() === 'GET';
   });
 
   await page.goto('/pharmacy/dispensing');
   const queueResponse = await queueResponsePromise;
   expect(queueResponse.status()).toBeLessThan(300);
   const queuePayload = await queueResponse.json();
-  expect(v2DataList(queuePayload).some((row) => row.id === dispenseId)).toBe(true);
+  expect(v2DataList(queuePayload).some((row) => row.id === dispenseId || row.patient_id === patientId)).toBe(false);
 
   const pharmacyMain = page.locator('main');
   await expect(page.getByRole('heading', { name: 'Pharmacy Dispensing' })).toBeVisible();
-  await expect(
-    pharmacyMain.getByText(/Pharmacy dispensing actions from the nursing queue are not available in Rust V2 mode yet/i),
-  ).toBeVisible();
   await expect(pharmacyMain.getByRole('heading', { name: 'Queue Empty' })).toBeVisible();
   await expect(pharmacyMain.getByText(stockItem.name, { exact: true })).toHaveCount(0);
   await expect(pharmacyMain.getByRole('button', { name: /^Dispense$/i })).toHaveCount(0);
@@ -1196,7 +1212,11 @@ test('Rust V2 billing invoice creation detail and manual payment use generated e
     service.name,
   );
   await page.locator('input[type="number"]').first().fill('2');
-  await page.getByPlaceholder('Any additional notes for this invoice...').fill('Rust V2 billing smoke invoice.');
+  await expect(page.getByRole('heading', { name: 'Invoice Item', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Item' })).toHaveCount(0);
+  await expect(page.getByLabel('Due Date')).toHaveCount(0);
+  await expect(page.getByPlaceholder('Service or item description')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Notes', exact: true })).toHaveCount(0);
 
   const createInvoiceResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/billing/invoices')
@@ -1267,7 +1287,7 @@ test('Rust V2 billing invoice creation detail and manual payment use generated e
   const receiptNumber = paymentPayload?.data?.receipt_number;
   expect(paymentId).toBeTruthy();
   expect(receiptNumber).toBeTruthy();
-  await expect(paymentPanel).toHaveClass(/translate-x-full/);
+  await expect(paymentPanel).toBeHidden();
   await expect(page.getByRole('button', { name: 'Record Payment', exact: true })).toHaveCount(0);
   await expect(page.getByText(/^Paid$/i).first()).toBeVisible();
 
@@ -1328,52 +1348,55 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
   expect(orgTreeResponse.status()).toBeLessThan(300);
   await expect(page.getByRole('heading', { name: 'Organization' })).toBeVisible();
 
-  await page.getByRole('button', { name: /Add Unit/i }).click();
-  await expect(page.getByRole('heading', { name: 'Create Unit' })).toBeVisible();
-  await selectByVisibleText(
-    page,
-    page.getByRole('combobox').filter({ hasText: /Select unit type/i }).first(),
-    'Department',
-  );
-  await page.getByRole('textbox', { name: /Code/i }).fill(orgCode);
-  await page.getByRole('textbox', { name: /Short Name/i }).fill(`PW ${suffix.slice(-4)}`);
-  await page.getByRole('textbox', { name: /Full Name/i }).fill(orgName);
+  await page.getByRole('button', { name: 'Create unit', exact: true }).click();
+  const organizationDialog = page.getByRole('dialog', { name: 'Create organization unit' });
+  await organizationDialog.getByLabel('Permanent unit type').click();
+  await page.getByRole('option', { name: 'Department', exact: true }).click();
+  await organizationDialog.getByLabel('Permanent code').fill(orgCode);
+  await organizationDialog.getByLabel('Unit name').fill(orgName);
+  await organizationDialog.getByRole('radio', { name: 'No parent unit' }).click();
+  await organizationDialog.getByRole('button', { name: 'Refresh and review change' }).click();
+  await organizationDialog.getByRole('checkbox', { name: 'I reviewed this exact organization change' }).click();
 
   const createOrgResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/admin/org-units')
       && response.request().method() === 'POST'
   ));
-  await page.getByRole('button', { name: 'Create Unit' }).click();
+  await organizationDialog.getByRole('button', { name: 'Confirm reviewed change' }).click();
 
   const createOrgResponse = await createOrgResponsePromise;
   expect(createOrgResponse.status()).toBeLessThan(300);
-  expect(createOrgResponse.request().postDataJSON()).toEqual({
+  const orgCommand = createOrgResponse.request().postDataJSON();
+  expect(orgCommand).toEqual({
     code: orgCode,
     name: orgName,
     unit_type: 'department',
     parent_unit_id: null,
+    client_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
   });
   const createdOrgPayload = await createOrgResponse.json();
-  const createdOrgUnit = createdOrgPayload?.data;
+  const createdOrgUnit = createdOrgPayload?.data?.unit;
   expect(createdOrgUnit?.id).toBeTruthy();
-  expect(createdOrgUnit?.name).toBe(orgName);
-  await expect(page.locator('div.fixed.inset-y-0.right-0').filter({ hasText: 'Create Unit' })).toHaveClass(/translate-x-full/);
+  expect(createdOrgPayload.data).toMatchObject({
+    client_request_id: orgCommand.client_request_id,
+    changed: true,
+    unit: { name: orgName, code: orgCode },
+    reviewed_input: { action: 'create', code: orgCode, name: orgName, unit_type: 'department', parent_unit_id: null },
+  });
+  await expect(organizationDialog.getByText('Original change confirmed')).toBeVisible();
+  await organizationDialog.getByRole('button', { name: 'Refresh directory and finish review' }).click();
 
   const departmentsPayload = await getV2FromBrowser(page, '/api/v2/admin/org-units?unit_type=department&is_active=true&limit=100');
   const availableDepartments = v2DataList(departmentsPayload);
-  const staffDepartment = availableDepartments.find((department) => department.id === createdOrgUnit.id)
-    || availableDepartments.find((department) => department.name === orgName)
-    || availableDepartments[0];
-  expect(staffDepartment?.name).toBeTruthy();
+  const staffDepartment = availableDepartments.find((department) => department.id === createdOrgUnit.id);
+  expect(staffDepartment?.name).toBe(orgName);
 
   const staffFirstName = 'Admin';
   const staffLastName = `Staff${suffix}`;
   const staffDisplayName = `${staffFirstName} ${staffLastName}`;
   const staffEmail = `playwright.staff.${suffix.toLowerCase()}@example.test`;
-  const employeeId = `PWSTAFF${suffix.slice(-8)}`;
   const initialPosition = 'Front Desk Officer';
   const updatedPosition = 'Senior Front Desk Officer';
-  const temporaryPassword = 'TempStaff123!';
 
   const departmentOptionsResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -1386,34 +1409,27 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
   expect(departmentOptionsResponse.status()).toBeLessThan(300);
 
   await expect(page.getByRole('heading', { name: 'Add Staff Member' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Date of Birth/i })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /Contact/i })).toHaveCount(0);
   await page.getByPlaceholder('First name').fill(staffFirstName);
   await page.getByPlaceholder('Last name').fill(staffLastName);
   await page.getByPlaceholder('Email address').fill(staffEmail);
-  await pickVisibleCalendarDay(page, 'Date of Birth', '10');
   await selectByVisibleText(
     page,
-    page.getByRole('combobox').filter({ hasText: /Select user type/i }).first(),
+    page.getByRole('combobox').filter({ hasText: /Select staff profile/i }).first(),
     'Receptionist',
   );
   await page.getByRole('button', { name: 'Next' }).click();
 
-  await page.getByPlaceholder('Employee ID').fill(employeeId);
   await selectByVisibleText(
     page,
     page.getByRole('combobox').filter({ hasText: /Select department|No departments configured|Loading departments/i }).first(),
     staffDepartment.name,
   );
   await page.getByPlaceholder('Position').fill(initialPosition);
-  await pickVisibleCalendarDay(page, 'Hire Date', '11');
+  const hireDay = await page.evaluate(() => String(new Date().getDate()));
+  await pickVisibleCalendarDay(page, 'Hire Date', hireDay);
   await page.getByRole('button', { name: 'Next' }).click();
-
-  await page.getByPlaceholder('Temporary password').fill(temporaryPassword);
-  await page.getByRole('button', { name: 'Next' }).click();
-  const contactNextButton = page.getByRole('button', { name: 'Next' });
-  await expect(contactNextButton).toBeVisible();
-  await contactNextButton.dispatchEvent('click');
-  await expect(page.getByText('Temporary Password:')).toBeVisible();
-  await expect(page.getByText('Set').first()).toBeVisible();
 
   const createStaffResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/admin/staff')
@@ -1426,7 +1442,7 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
 
   const createStaffButton = page.getByRole('button', { name: 'Create Staff Member' });
   await expect(createStaffButton).toBeVisible();
-  await createStaffButton.dispatchEvent('click');
+  await createStaffButton.click();
 
   const createStaffResponse = await createStaffResponsePromise;
   expect(createStaffResponse.status()).toBeLessThan(300);
@@ -1434,17 +1450,19 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
   expect(createStaffBody).toMatchObject({
     email: staffEmail,
     display_name: staffDisplayName,
-    temporary_password: temporaryPassword,
-    employee_id: employeeId,
     department: staffDepartment.name,
     position: initialPosition,
   });
+  expect(createStaffBody).not.toHaveProperty('employee_id');
+  expect(createStaffBody).not.toHaveProperty('temporary_password');
   expect(createStaffBody).not.toHaveProperty('date_of_birth');
-  expect(createStaffBody.hire_date).toMatch(/^\d{4}-\d{2}-11$/);
+  expect(createStaffBody.hire_date).toMatch(new RegExp(`^\\d{4}-\\d{2}-${hireDay.padStart(2, '0')}$`));
 
   const createdStaffPayload = await createStaffResponse.json();
   const staffId = createdStaffPayload?.data?.id;
+  const employeeId = createdStaffPayload?.data?.employee_id;
   expect(staffId).toBeTruthy();
+  expect(employeeId).toBeTruthy();
   const staffDetailResponse = await staffDetailResponsePromise;
   expect(staffDetailResponse.status()).toBeLessThan(300);
   expect(staffDetailResponse.url()).toContain(staffId);
@@ -1482,11 +1500,11 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
 
   const auditSearchResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/admin/audit-events')
-      && url.searchParams.get('search') === 'staff'
-      && response.request().method() === 'GET';
+    return url.pathname.endsWith('/api/v2/admin/audit-events/search')
+      && response.request().method() === 'POST'
+      && response.request().postDataJSON()?.search === 'staff';
   });
-  await page.getByLabel('Search logs by description, user, or resource').fill('staff');
+  await page.getByRole('textbox', { name: 'Search audit logs' }).fill('staff');
   const auditSearchResponse = await auditSearchResponsePromise;
   expect(auditSearchResponse.status()).toBeLessThan(300);
   const auditSearchPayload = await auditSearchResponse.json();
@@ -1540,7 +1558,7 @@ test('Rust V2 appointment detail checks in through the existing appointment UI',
   await expect(page.getByRole('button', { name: 'Check In' })).toBeVisible();
 
   const checkInResponse = page.waitForResponse((response) => (
-    response.url().includes('/api/v2/visits/check-in') &&
+    new URL(response.url()).pathname === `/api/v2/scheduling/appointments/${appointmentId}/arrive` &&
     response.request().method() === 'POST'
   ));
 
@@ -1548,7 +1566,7 @@ test('Rust V2 appointment detail checks in through the existing appointment UI',
 
   const response = await checkInResponse;
   expect(response.status()).toBeLessThan(300);
-  await expect(page.getByText(/^Arrived$/i)).toBeVisible();
+  await expect(page.getByText('Arrived', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /^Edit$/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Cancel Appointment' })).toHaveCount(0);
 
@@ -1619,7 +1637,9 @@ test('Rust V2 appointment edit reschedules through the existing appointment UI',
   await expect(page).toHaveURL(new RegExp(`/appointments/${appointmentId}/edit$`));
   await expect(page.getByRole('heading', { name: 'Edit Appointment' })).toBeVisible();
 
-  await page.getByRole('button', { name: /\d{1,2}:\d{2} [AP]M - \d{1,2}:\d{2} [AP]M/ }).last().click();
+  const rescheduleSlot = page.getByRole('button', { name: /[A-Za-z]{3}, [A-Za-z]{3} \d+, \d{1,2}:\d{2} [AP]M - / }).last();
+  await rescheduleSlot.click();
+  await expect(rescheduleSlot).toHaveAttribute('aria-pressed', 'true');
 
   const updateResponse = page.waitForResponse((response) => (
     response.url().includes(`/api/v2/appointments/${appointmentId}`) &&
@@ -1686,7 +1706,7 @@ test('Rust V2 clinic waiting room calls a checked-in visit through the existing 
   expect(appointmentId).toBeTruthy();
 
   const checkInResponse = page.waitForResponse((response) => (
-    response.url().includes('/api/v2/visits/check-in') &&
+    new URL(response.url()).pathname === `/api/v2/scheduling/appointments/${appointmentId}/arrive` &&
     response.request().method() === 'POST'
   ));
 
@@ -1703,11 +1723,7 @@ test('Rust V2 clinic waiting room calls a checked-in visit through the existing 
   await page.goto(`/clinics/${clinicId}/waiting-room`);
   await expect(page.getByRole('heading', { name: /Waiting Room/i })).toBeVisible();
 
-  const waitingCard = page
-    .locator('article')
-    .filter({ hasText: patientName })
-    .filter({ hasText: 'Call Patient' })
-    .first();
+  const waitingCard = page.getByRole('article', { name: patientName, exact: true });
   await expect(waitingCard).toBeVisible();
 
   const callResponse = page.waitForResponse((response) => (
@@ -1715,18 +1731,14 @@ test('Rust V2 clinic waiting room calls a checked-in visit through the existing 
     response.request().method() === 'POST'
   ));
 
-  await waitingCard.getByRole('button', { name: 'Call Patient' }).click();
+  await waitingCard.getByRole('button', { name: 'Room Patient' }).click();
 
   const response = await callResponse;
   expect(response.status()).toBeLessThan(300);
 
-  const calledCard = page
-    .locator('article')
-    .filter({ hasText: patientName })
-    .filter({ hasText: 'Start Consultation' })
-    .first();
-  await expect(page.getByText(/Called/i).first()).toBeVisible();
-  await expect(calledCard).toBeVisible();
+  const { data: called } = await response.json();
+  expect(called).toMatchObject({ id: visitId, status: 'called' });
+  await expect(waitingCard.getByRole('button', { name: 'Start Consultation' })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
@@ -1754,7 +1766,7 @@ test('Rust V2 triage assesses a checked-in visit through the existing triage UI'
   expect(appointmentId).toBeTruthy();
 
   const checkInResponse = page.waitForResponse((response) => (
-    response.url().includes('/api/v2/visits/check-in') &&
+    new URL(response.url()).pathname === `/api/v2/scheduling/appointments/${appointmentId}/arrive` &&
     response.request().method() === 'POST'
   ));
 
@@ -1775,36 +1787,27 @@ test('Rust V2 triage assesses a checked-in visit through the existing triage UI'
 
   await page.goto('/triage');
   await expect(page.getByRole('heading', { name: 'Triage Queue' })).toBeVisible();
-  const waitingCard = page
-    .locator('article')
-    .filter({ hasText: patientName })
-    .filter({ hasText: 'Triage' })
-    .first();
-  await expect(waitingCard).toBeVisible();
-
-  await waitingCard.getByRole('button', { name: 'Triage' }).click();
-  await expect(page.getByRole('heading', { name: 'Triage Assessment' })).toBeVisible();
+  const triageRow = page.getByRole('grid', { name: 'Triage queue' }).getByRole('row', { name: patientName, exact: true });
+  await triageRow.getByRole('button', { name: 'Assess' }).click();
   const assessmentDialog = page.getByRole('dialog', { name: 'Triage Assessment' });
   await assessmentDialog.getByText('Emergency').click();
-  await page.getByLabel('Triage Notes').fill('Browser smoke assessment notes.');
+  await assessmentDialog.getByLabel('Triage Notes').fill('Browser smoke assessment notes.');
 
   const assessmentResponse = page.waitForResponse((response) => (
     response.url().includes(`/api/v2/triage/${triageId}/assessment`) &&
     response.request().method() === 'POST'
   ));
 
-  await page.getByRole('button', { name: 'Save Assessment' }).click();
+  await assessmentDialog.getByRole('button', { name: 'Save Assessment' }).click();
 
   const response = await assessmentResponse;
   expect(response.status()).toBeLessThan(300);
-  const triagedCard = page
-    .locator('article')
-    .filter({ hasText: patientName })
-    .filter({ hasText: 'Browser smoke assessment notes.' })
-    .first();
-  await expect(page.getByText(/Triaged - Pending Assignment/i)).toBeVisible();
-  await expect(triagedCard).toBeVisible();
-  await expect(triagedCard.getByRole('button', { name: 'Assign to Clinic' })).toBeVisible();
+  expect(response.request().postDataJSON()).toMatchObject({ acuity: 'emergency', notes: 'Browser smoke assessment notes.' });
+  await expect(triageRow).toHaveCount(0);
+  await page.getByRole('radiogroup', { name: 'Triage status' }).getByRole('radio', { name: 'Completed' }).click();
+  await expect(triageRow.getByRole('gridcell', { name: 'completed', exact: true })).toBeVisible();
+  await expect(triageRow.getByRole('gridcell', { name: 'emergency', exact: true })).toBeVisible();
+  await expect(triageRow.getByRole('button', { name: 'Clinic handoff' })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
@@ -1976,8 +1979,9 @@ test('Rust V2 wards list, detail, section setup, and reports use the existing UI
 
   await page.goto('/wards/reports');
   await expect(page.getByRole('heading', { name: /Ward Occupancy Reports/i })).toBeVisible();
-  await expect(page.getByText('Report Filters')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Export Report' })).toBeVisible();
+  const reports = page.getByRole('region', { name: 'Report controls' });
+  await expect(reports.getByRole('combobox', { name: 'Ward' })).toBeVisible();
+  await expect(reports.getByRole('button', { name: 'Export Report' })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
@@ -2022,17 +2026,20 @@ test('Rust V2 Ward board patient scope loads through the existing UI', async ({ 
 
   const boardResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/wards/board')
-      && url.searchParams.get('patient_id') === patientId
-      && response.request().method() === 'GET';
+    return url.pathname === '/api/v2/wards/board/search'
+      && response.request().method() === 'POST'
+      && response.request().postDataJSON()?.patient_id === patientId;
   });
 
-  await page.goto(`/ward-board?patient=${patientId}`);
+  await page.goto(`/wards/${wardId}/board?patient=${patientId}`);
 
   const boardResponse = await boardResponsePromise;
   expect(boardResponse.status()).toBeLessThan(300);
-  await expect(page.getByRole('heading', { name: 'Ward Board' })).toBeVisible();
-  await expect(page.getByText(patientName).first()).toBeVisible();
+  expect(boardResponse.request().postDataJSON()).toMatchObject({ ward_id: wardId });
+  expect(new URL(boardResponse.url()).search).toBe('');
+  expect(v2DataList(await boardResponse.json()).map((patient) => patient.patient_id)).toEqual([patientId]);
+  await expect(page.getByRole('heading', { name: wardPayload.data.name, exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: `Open ward-board details for ${patientName}`, exact: true })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
@@ -2280,7 +2287,7 @@ test('Rust V2 nursing dashboard tasks and handoff use generated nursing contract
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 clinical note templates and encounter notes use generated clinical contracts', async ({ page }) => {
+test('Rust V2 reviewed note template and encounter note retain the selected revision', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
@@ -2288,9 +2295,8 @@ test('Rust V2 clinical note templates and encounter notes use generated clinical
   });
 
   page.on('response', (response) => {
-    const url = response.url();
-    if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+    if (response.url().includes('/api/v2/') && response.status() >= 500) {
+      failures.push(`API response ${response.status()}`);
     }
   });
 
@@ -2298,95 +2304,125 @@ test('Rust V2 clinical note templates and encounter notes use generated clinical
 
   const suffix = Date.now().toString(36).toUpperCase();
   const templateTitle = `AAA Playwright SOAP ${suffix}`;
-
-  await page.goto('/clinical-notes/templates');
-  await expect(page.getByRole('heading', { name: 'Note Templates' })).toBeVisible();
-
-  await page.getByRole('button', { name: 'Create Template' }).click();
-  await expect(page.getByRole('heading', { name: 'New Note Template' })).toBeVisible();
-  await page.getByLabel(/Template Title/i).fill(templateTitle);
-
-  await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: 'SOAP', exact: true }).click();
-  await page.getByRole('button', { name: 'Next' }).click();
-
-  const createTemplateResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith('/api/v2/clinical/note-templates') &&
-    response.request().method() === 'POST'
-  ));
-
-  await page.getByRole('button', { name: 'Create Template' }).click();
-
-  const createTemplateResponse = await createTemplateResponsePromise;
-  expect(createTemplateResponse.status()).toBeLessThan(300);
-  const createTemplatePayload = await createTemplateResponse.json();
-  expect(createTemplatePayload?.data?.title).toBe(templateTitle);
-  expect(createTemplatePayload?.data?.note_type).toBe('soap');
-
-  await page.goto('/clinical-notes/templates');
-  await expect(page.getByRole('heading', { name: 'Note Templates' })).toBeVisible();
-  await page.getByPlaceholder('Search templates...').fill(templateTitle);
-  await expect(page.getByText(templateTitle).first()).toBeVisible();
-
   const patientName = uniquePatientName('Notes');
-  const patientId = await createSmokePatient(page, {
-    firstName: 'Playwright',
-    lastName: patientName.replace('Playwright ', ''),
+  const patient = await postV2FromBrowser(page, '/api/v2/patients', {
+    first_name: 'Playwright',
+    last_name: patientName.replace('Playwright ', ''),
+    date_of_birth: '1993-07-21',
+    sex: 'female',
   });
-  expect(patientId).toBeTruthy();
-
-  const encounterPayload = await postV2FromBrowser(page, '/api/v2/encounters', {
+  const patientId = patient.data.id;
+  const { data: encounter } = await postV2FromBrowser(page, '/api/v2/encounters', {
     patient_id: patientId,
     visit_id: null,
     encounter_type: 'outpatient',
   });
-  const encounterId = encounterPayload?.data?.id;
-  expect(encounterId).toBeTruthy();
 
-  await page.goto(`/encounters/${encounterId}/clinical-notes`);
-  await expect(page.getByRole('heading', { name: 'Clinical Notes' })).toBeVisible();
-  await expect(page.getByText(patientName).first()).toBeVisible();
+  await page.goto('/clinical-notes/templates');
+  await expect(page.getByRole('heading', { name: 'Clinical note templates' })).toBeVisible();
+  await page.getByRole('button', { name: 'Create note template' }).click();
+  const editor = page.getByRole('dialog', { name: 'Create note template' });
+  await editor.getByLabel('Template title').fill(templateTitle);
+  await editor.getByRole('combobox', { name: 'Note type' }).click();
+  await page.getByRole('option', { name: 'Doctor note' }).click();
+  await editor.getByRole('button', { name: 'Add note section' }).click();
+  await editor.getByRole('button', { name: 'Add note section' }).click();
+  const sections = ['Subjective', 'Assessment', 'Plan'];
+  const starters = ['Record symptoms.', 'Record the working assessment.', 'Record follow-up.'];
+  for (const [index, section] of sections.entries()) {
+    await editor.getByLabel(`Section ${index + 1} name`).fill(section);
+    await editor.getByLabel('Starter text', { exact: true }).nth(index).fill(starters[index]);
+  }
+  await editor.getByRole('button', { name: 'Review template before saving' }).click();
+  await editor.getByRole('checkbox', { name: 'I reviewed the complete template content and availability.' }).check();
 
-  await page.getByRole('combobox').filter({ hasText: /Select a template/i }).click();
-  await page.getByRole('option', { name: templateTitle }).click();
-  await page.getByRole('button', { name: 'Use Template' }).click();
-
-  await expect(page.getByText(templateTitle).first()).toBeVisible();
-  await page.getByPlaceholder('Enter subjective').fill('Cough for two days.');
-  await page.getByPlaceholder('Enter diagnosis or condition').fill('Upper respiratory tract infection.');
-  await page.getByPlaceholder('Enter plan').fill('Hydration and review if symptoms worsen.');
-
-  const createNoteResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith(`/api/v2/patients/${patientId}/clinical/notes`) &&
+  const createTemplateResponsePromise = page.waitForResponse((response) => (
+    response.url().endsWith('/api/v2/clinical/note-templates/record') &&
     response.request().method() === 'POST'
   ));
+  await editor.getByRole('button', { name: 'Save reviewed template' }).click();
 
-  await page.getByRole('button', { name: 'Submit Note' }).click();
+  const createTemplateResponse = await createTemplateResponsePromise;
+  expect(createTemplateResponse.ok()).toBe(true);
+  const { data: templateReceipt } = await createTemplateResponse.json();
+  expect(templateReceipt).toMatchObject({
+    client_request_id: createTemplateResponse.request().postDataJSON().client_request_id,
+    action: 'created',
+    template: { title: templateTitle, note_type: 'doctor_note', is_active: true, version: 1 },
+  });
+  const revisionId = templateReceipt.template.current_revision_id;
+  await expect(editor.getByText(/Template revision saved/)).toBeVisible();
+  await editor.getByRole('button', { name: 'Close', exact: true }).last().click();
+
+  await page.getByLabel('Search template titles').fill(templateTitle);
+  await page.getByRole('button', { name: 'Search templates' }).click();
+  await page.getByRole('button', { name: new RegExp(`${templateTitle}.*Revision 1`) }).click();
+  await page.getByRole('tab', { name: 'Revision history' }).click();
+  const versionResponsePromise = page.waitForResponse((response) => response.url().endsWith(
+    `/api/v2/clinical/note-templates/${templateReceipt.template.id}/versions/${revisionId}`,
+  ));
+  await page.getByRole('button', { name: new RegExp(`Revision 1 · ${templateTitle}`) }).click();
+  const versionResponse = await versionResponsePromise;
+  expect(versionResponse.ok()).toBe(true);
+  expect((await versionResponse.json()).data.body_template).toBe(templateReceipt.template.body_template);
+
+  await page.goto(`/encounters/${encounter.id}/clinical-notes`);
+  await expect(page).toHaveURL((url) => url.pathname === `/patients/${patientId}/chronicle`);
+  const noteEditor = page.getByRole('dialog', { name: 'New clinical note' });
+  await noteEditor.getByRole('button', { name: 'Choose a template' }).click();
+  await noteEditor.getByLabel('Find a template').fill(templateTitle);
+  await noteEditor.getByRole('button', { name: 'Search templates' }).click();
+  await noteEditor.getByRole('button', { name: new RegExp(`${templateTitle}.*Revision 1`) }).click();
+  await noteEditor.getByRole('button', { name: 'Use this template revision' }).click();
+  await expect(noteEditor.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue('');
+  await noteEditor.getByRole('button', { name: 'Generate patient-aware preview' }).click();
+  await noteEditor.getByRole('checkbox', { name: /I reviewed this patient and the generated text/ }).check();
+  await noteEditor.getByRole('button', { name: 'Apply reviewed preview to local draft' }).click();
+
+  const originalBody = {
+    subjective: 'Synthetic symptom observation.',
+    assessment: 'Synthetic working assessment.',
+    plan: 'Synthetic follow-up plan.',
+  };
+  for (const [index, section] of sections.entries()) {
+    const field = noteEditor.getByRole('textbox', { name: section, exact: true });
+    await expect(field).toHaveValue(starters[index]);
+    await field.fill(originalBody[section.toLowerCase()]);
+  }
+  await noteEditor.getByRole('button', { name: 'Review note before saving' }).click();
+  await noteEditor.getByRole('checkbox', { name: 'I confirmed this patient and reviewed the complete note.' }).check();
+
+  const createNoteResponsePromise = page.waitForResponse((response) => (
+    response.url().endsWith(`/api/v2/patients/${patientId}/clinical/notes/record`) &&
+    response.request().method() === 'POST'
+  ));
+  await noteEditor.getByRole('button', { name: 'Save reviewed note' }).click();
 
   const createNoteResponse = await createNoteResponsePromise;
-  expect(createNoteResponse.status()).toBeLessThan(300);
+  expect(createNoteResponse.ok()).toBe(true);
   const noteRequestBody = createNoteResponse.request().postDataJSON();
-  expect(noteRequestBody.note_type).toBe('soap');
-  expect(noteRequestBody.title).toBe(templateTitle);
-  expect(JSON.parse(noteRequestBody.body)).toEqual(expect.objectContaining({
-    Subjective: 'Cough for two days.',
-    Assessment: 'Upper respiratory tract infection.',
-    Plan: 'Hydration and review if symptoms worsen.',
-  }));
-
-  const notePayload = await createNoteResponse.json();
-  const noteId = notePayload?.data?.id;
-  expect(noteId).toBeTruthy();
-
-  const versionPayload = await postV2FromBrowser(page, `/api/v2/clinical/notes/${noteId}/versions`, {
-    body: JSON.stringify({
-      Subjective: 'Cough improving.',
-      Assessment: 'Improving upper respiratory tract infection.',
-      Plan: 'Continue supportive care.',
-    }),
+  expect(noteRequestBody).toMatchObject({
+    encounter_id: encounter.id,
+    template_revision_id: revisionId,
+    note_type: 'doctor_note',
+    title: templateTitle,
   });
-  expect(versionPayload?.data?.version).toBe(2);
+  expect(JSON.parse(noteRequestBody.body)).toEqual(originalBody);
+
+  const { data: receipt } = await createNoteResponse.json();
+  const note = receipt.note;
+  expect(receipt).toMatchObject({ client_request_id: noteRequestBody.client_request_id, action: 'recorded' });
+  expect(note).toMatchObject({ version: 1, template_revision: { id: revisionId } });
+  await expect(noteEditor.getByText(/Note saved/)).toBeVisible();
+  await noteEditor.getByRole('button', { name: 'Return to Chronicle' }).click();
+
+  const { data: amendment } = await postV2FromBrowser(page, `/api/v2/clinical/notes/${note.id}/amendments`, {
+    client_request_id: randomUUID(),
+    expected_version: 1,
+    reason: 'Synthetic follow-up amendment.',
+    body: JSON.stringify({ ...originalBody, plan: 'Synthetic amended follow-up.' }),
+  });
+  expect(amendment).toMatchObject({ action: 'amended', note: { id: note.id, version: 2, template_revision: { id: revisionId } } });
 
   expect(failures).toEqual([]);
 });
@@ -2417,9 +2453,25 @@ test('Rust V2 patient Chronicle fails closed without patient-specific access', a
   const patientId = patientPayload?.data?.id;
   expect(patientId).toBeTruthy();
 
-  await page.goto(`/patients/${patientId}`);
-  await expect(page.getByRole('heading', { name: 'Unable to load patient record' })).toBeVisible();
-  await expect(page.getByText('You do not have access to this patient Chronicle.')).toBeVisible();
+  const chroniclePath = `/patients/${patientId}/chronicle`;
+  const openChronicle = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse((result) => (
+        new URL(result.url()).pathname === `/api/v2${chroniclePath}` && result.request().method() === 'GET'
+      )),
+      page.goto(chroniclePath),
+    ]);
+    return response;
+  };
+  expect((await openChronicle()).status()).toBe(403);
+  await expect(page.getByRole('heading', { name: 'Team-based access required' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: patientName, exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Request Break-Glass Access' }).click();
+  const emergencyReview = page.getByRole('dialog', { name: 'Emergency clinical access' });
+  await expect(emergencyReview).toBeVisible();
+  await expect(emergencyReview.getByText(patientName, { exact: true })).toHaveCount(0);
+  await expect(emergencyReview.getByLabel('Current password')).toBeVisible();
+  await emergencyReview.getByRole('button', { name: 'Cancel' }).click();
 
   const breakGlassAttempt = await postV2FromBrowserRaw(page, `/api/v2/patients/${patientId}/break-glass`, {
     category: 'urgent_clinical_continuity',
@@ -2427,11 +2479,13 @@ test('Rust V2 patient Chronicle fails closed without patient-specific access', a
   expect(breakGlassAttempt.status, JSON.stringify(breakGlassAttempt.payload)).toBeLessThan(300);
   expect(breakGlassAttempt.payload?.data?.patient_id).toBe(patientId);
 
-  await page.goto(`/patients/${patientId}`);
+  expect((await openChronicle()).ok()).toBe(true);
   await expect(page.getByRole('heading', { name: patientName })).toBeVisible();
 
   const endGrantPayload = await postV2FromBrowser(page, `/api/v2/patients/${patientId}/break-glass/end`, {});
   expect(endGrantPayload?.data?.ended_count).toBeGreaterThanOrEqual(1);
+  expect((await openChronicle()).status()).toBe(403);
+  await expect(page.getByRole('heading', { name: 'Team-based access required' })).toBeVisible();
 
   expect(failures).toEqual([]);
 });
@@ -2651,6 +2705,7 @@ test('Rust V2 inventory stock procurement and controlled workflows use generated
   const stockBatchPayload = await postV2FromBrowser(page, '/api/v2/inventory/stock-batches', {
     item_id: stockItem.id,
     location_id: receivingLocation.id,
+    expected_unit: stockItem.unit,
     batch_number: batchNumber,
     expires_on: '2027-01-31',
     quantity_received: 17,
@@ -2782,31 +2837,42 @@ test('Rust V2 inventory stock procurement and controlled workflows use generated
   expect(inspectGrnResponse.status()).toBeLessThan(300);
   await expect(page.getByText(/^Inspecting$/i).first()).toBeVisible();
 
-  await page.getByRole('button', { name: 'Accept & Update Stock' }).click();
-  const acceptDialog = page.getByRole('dialog', { name: 'Accept GRN & Update Stock' });
+  await page.getByRole('button', { name: 'Accept GRN', exact: true }).click();
+  const acceptDialog = page.getByRole('dialog', { name: 'Accept GRN?' });
   await expect(acceptDialog).toBeVisible();
   const acceptGrnResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith(`/api/v2/inventory/goods-received-notes/${grnId}/accept`) &&
     response.request().method() === 'POST'
   ));
-  await acceptDialog.getByRole('button', { name: 'Accept & Update Stock' }).click();
+  await acceptDialog.getByRole('button', { name: 'Accept GRN', exact: true }).click();
   const acceptGrnResponse = await acceptGrnResponsePromise;
   expect(acceptGrnResponse.status()).toBeLessThan(300);
   await expect(page.getByText(/^Accepted$/i).first()).toBeVisible();
 
-  const controlledReceiptAttempt = await postV2FromBrowserRaw(page, '/api/v2/pharmacy/controlled-substances/register', {
+  const { data: controlledReceipt } = await postV2FromBrowser(page, '/api/v2/pharmacy/controlled-substances/register', {
     item_id: controlledItem.id,
     location_id: receivingLocation.id,
     movement_type: 'receipt',
     quantity_delta: 20,
     witness_user_id: null,
   });
-  expect(controlledReceiptAttempt.status).toBe(403);
-  expect(controlledReceiptAttempt.payload?.error?.code).toBe('passkey_required');
+  expect(controlledReceipt).toMatchObject({
+    item_id: controlledItem.id, location_id: receivingLocation.id, movement_type: 'receipt', quantity_delta: 20,
+  });
+  const unwitnessedAdjustment = await postV2FromBrowserRaw(page, '/api/v2/pharmacy/controlled-substances/register', {
+    item_id: controlledItem.id,
+    location_id: receivingLocation.id,
+    movement_type: 'adjustment',
+    quantity_delta: -1,
+    witness_user_id: null,
+  });
+  expect(unwitnessedAdjustment.status).toBe(400);
+  const register = await getV2FromBrowser(page, `/api/v2/pharmacy/controlled-substances/register/${controlledReceipt.id}`);
+  expect(register.data.current_balance).toBe(controlledReceipt.balance_after);
 
   await page.goto('/inventory/controlled');
   await expect(page.getByRole('heading', { name: 'Controlled Substances' })).toBeVisible();
-  await expect(page.getByText(/Passkey|Controlled substances/i).first()).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: controlledItem.name }).first()).toBeVisible();
 
   expect(failures).toEqual([]);
 });

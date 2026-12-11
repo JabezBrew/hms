@@ -22,8 +22,9 @@ inventory, billing, and administration.
 - Active frontend: `frontend/`.
 - Legacy backend reference: `backend/`.
 - Current API family: `/api/v2`.
-- Current deployment direction: GCP staging, with Hetzner retained as rollback
-  until the GCP path is proven stable.
+- Current deployment direction: Oracle Cloud Always Free ARM64 VM +
+  Cloudflare Tunnel (`ops/free-testing/` and `ops/free-testing/PREBUILT_RELEASES.md`),
+  operated over Tailscale SSH. GCP (`ops/gcp-staging/`) and Hetzner are inactive.
 
 Rust V2 is the backend source of truth. The old Django backend is reference
 material only unless a task explicitly asks for legacy maintenance or parity

@@ -1,3 +1,8 @@
+import { useObservationScope } from '@/features/laboratory/ordered-definition/readScope';
+import { OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
+import { orderReadyForResultEntry, resultEntrySpecimens } from '@/features/laboratory/specimens/resultEntrySpecimens';
+import { SpecimenReceiptAction } from '@/features/laboratory/specimens/SpecimenReceiptAction';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
@@ -30,6 +35,8 @@ import {
 
 import format from "date-fns/format";
 import { useAuth } from "@/lib/auth";
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { OrderVerificationAction, VerificationFlowProvider } from '@/features/laboratory/verification/VerificationFlow';
 import {
   useLabOrders,
   useCollectLabOrder,
@@ -99,6 +106,7 @@ const LAB_TABS = [
   },
 ];
 const LAB_TAB_VALUES = LAB_TABS.map((tab) => tab.id);
+const processingLabel = () => isRustV2ApiMode() ? "Result Entry" : "Processing";
 
 function buildLabOrderFilters({ status, expand, page, searchQuery }) {
   const search = searchQuery.trim();
@@ -140,15 +148,15 @@ function buildVerificationGroups(unverifiedResults, currentStaffId) {
     }
     const group = map.get(key);
     group.results.push(result);
-    if (currentStaffId && result.performed_by && result.performed_by === currentStaffId) {
+    if (!isRustV2ApiMode() && currentStaffId && result.performed_by && result.performed_by === currentStaffId) {
       group.canVerify = false;
     }
   }
   return Array.from(map.values());
 }
 
-function getSpecimenForOrder(order) {
-  return order?.specimens?.find((specimen) => specimen.status !== "rejected") || order?.specimens?.[0];
+function getLegacySpecimenForOrder(order) {
+  return order?.specimens?.find((specimen) => specimen.status !== "rejected");
 }
 
 function LabWorklistHeader({ orderCounts }) {
@@ -174,7 +182,7 @@ function LabWorklistHeader({ orderCounts }) {
           <LabWorklistDivider />
           <LabWorklistStat count={orderCounts.collected} label="Collected" />
           <LabWorklistDivider />
-          <LabWorklistStat count={orderCounts.processing} label="Processing" />
+          <LabWorklistStat count={orderCounts.processing} label={processingLabel()} />
           <LabWorklistDivider />
           <LabWorklistStat count={orderCounts.verify} label="Pending Verification" />
         </div>
@@ -230,7 +238,7 @@ function LabWorklistTabs({ activeTab, orderCounts, onTabChange }) {
           )}
         >
           <span className="flex items-center gap-2">
-            {tab.label}
+            {tab.id === 'processing' ? processingLabel() : tab.label}
             {orderCounts[tab.id] > 0 && (
               <span className={cn(tab.badgeClassName, "px-1.5 py-0.5 text-[10px]")}>
                 {orderCounts[tab.id]}
@@ -338,7 +346,7 @@ function VerificationGroupCard({ group, index, bulkVerify, verifyingOrderId, onV
       </div>
 
       <footer className="flex items-center justify-between pt-4 border-t border-border">
-        {group.canVerify ? (
+        {isRustV2ApiMode() ? <OrderVerificationAction orderId={group.id} results={group.results} /> : group.canVerify ? (
           <>
             <span className="font-mono text-[10px] text-muted-foreground">
               Must be verified by a different technician than the one who entered the results
@@ -366,9 +374,10 @@ function VerificationGroupCard({ group, index, bulkVerify, verifyingOrderId, onV
 function VerificationResultRow({ result }) {
   return (
     <div className="flex items-center justify-between gap-3 bg-background/50 border border-border rounded-lg px-3 py-2">
-      <span className="text-sm text-foreground truncate">
-        {result.test_name || result.test_code || "Test"}
-      </span>
+      <div className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">
+        {result.test_name === '' ? 'Blank text' : result.test_name || result.test_code || "Test"}
+        <OrderedDefinitionStatus definition={result.ordered_definition} currentLabel={result.test_name} />
+      </div>
       <span className="flex items-center gap-2 shrink-0">
         <span className="font-mono text-sm text-foreground">
           {result.value}{result.unit ? ` ${result.unit}` : ""}
@@ -383,10 +392,10 @@ function VerificationResultFlag({ result }) {
   return (
     <span className={cn(
       "px-1.5 py-0.5 rounded text-[10px] font-mono uppercase",
-      (result.flag === "critical_low" || result.flag === "critical_high") && "bg-[oklch(0.65_0.22_15)]/10 text-[oklch(0.65_0.22_15)]",
+      (result.flag === "critical" || result.flag === "critical_low" || result.flag === "critical_high") && "bg-[oklch(0.65_0.22_15)]/10 text-[oklch(0.65_0.22_15)]",
       (result.flag === "low" || result.flag === "high" || result.flag === "abnormal") && "bg-primary/10 text-primary"
     )}>
-      {result.flag_display || result.flag}
+      {result.ordered_definition ? (result.is_critical ? 'Critical' : 'Not assessed') : result.flag_display || result.flag}
     </span>
   );
 }
@@ -481,9 +490,9 @@ function LabOrderTests({ orderTests }) {
       </p>
       <div className="flex flex-wrap gap-2">
         {orderTests?.map((orderTest) => (
-          <span
+          <div
             key={orderTest.id}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-background/50 border border-border text-xs text-foreground"
+            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-background/50 border border-border text-xs text-foreground [overflow-wrap:anywhere]"
           >
             {orderTest.panel ? (
               <>
@@ -493,13 +502,14 @@ function LabOrderTests({ orderTests }) {
             ) : (
               <>
                 <TestTube2 className="size-3 text-muted-foreground" />
-                {orderTest.test?.name}
+                {orderTest.test?.name === '' ? 'Blank text' : orderTest.test?.name}
               </>
             )}
+            <OrderedDefinitionStatus definition={orderTest.test?.ordered_definition} currentLabel={orderTest.test?.name} />
             {orderTest.result && (
               <CheckCircle2 className="size-3 text-[oklch(0.70_0.17_155)] ml-1" />
             )}
-          </span>
+          </div>
         ))}
       </div>
     </div>
@@ -507,6 +517,7 @@ function LabOrderTests({ orderTests }) {
 }
 
 function LabOrderSpecimens({ specimens }) {
+  const rust = isRustV2ApiMode();
   return (
     <div className="bg-background/50 border border-border rounded-lg p-3 mb-4">
       <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground mb-2">
@@ -518,7 +529,7 @@ function LabOrderSpecimens({ specimens }) {
             key={specimen.id}
             className="font-mono text-xs text-foreground bg-muted/50 px-2 py-1 rounded"
           >
-            {specimen.barcode_number}
+            {rust ? `${specimen.specimen_type} · ${specimen.status}` : specimen.barcode_number}
           </span>
         ))}
       </div>
@@ -527,15 +538,22 @@ function LabOrderSpecimens({ specimens }) {
 }
 
 function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEnterResults }) {
+  const rust = isRustV2ApiMode();
+  const resultEntryTab = activeTab === "processing" || (rust && activeTab === "collected");
+  const canEnterResults = rust
+    ? orderReadyForResultEntry(order) && resultEntrySpecimens(order).length > 0
+    : Boolean(getLegacySpecimenForOrder(order));
+  const stageCopy = activeTab === 'ordered'
+    ? 'Awaiting specimen collection'
+    : !rust && (activeTab === 'collected' ? 'Ready for processing' : 'In progress');
+
   return (
-    <footer className="flex items-center justify-between pt-4 border-t border-border">
-      <span className="font-mono text-[10px] text-muted-foreground flex items-center gap-1">
+    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+      {stageCopy && <span className="font-mono text-[10px] text-muted-foreground flex items-center gap-1">
         <Clock className="size-3" />
-        {activeTab === "ordered" && "Awaiting specimen collection"}
-        {activeTab === "collected" && "Ready for processing"}
-        {activeTab === "processing" && "In progress"}
-      </span>
-      <div className="flex gap-2">
+        {stageCopy}
+      </span>}
+      <div className="ml-auto flex flex-wrap gap-2">
         {activeTab === "ordered" && (
           <Button
             onClick={() => onCollectClick(order)}
@@ -546,7 +564,7 @@ function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEn
             Collect Specimen
           </Button>
         )}
-        {activeTab === "collected" && (
+        {!rust && activeTab === "collected" && (
           <Button
             onClick={() => onActionClick(order, "start")}
             size="sm"
@@ -556,9 +574,11 @@ function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEn
             Start Processing
           </Button>
         )}
-        {activeTab === "processing" && (
+        {rust && resultEntryTab && <SpecimenReceiptAction order={order} />}
+        {resultEntryTab && (
           <Button
             onClick={() => onEnterResults(order)}
+            disabled={!canEnterResults}
             size="sm"
             className="font-mono text-xs bg-primary hover:bg-primary/90"
           >
@@ -776,15 +796,15 @@ function LabActionDialogBody({
  * LabTechnicianDashboard - Lab technician worklist and workflow management
  *
  * Features:
- * - Orders grouped by status (collected, processing)
- * - Quick actions for status transitions (Start Processing skips RECEIVED status)
+ * - Orders grouped by workflow status
+ * - Native specimen receipt and direct result entry
  * - Result entry form for completed tests
  * - Patient and order search
  * - Priority highlighting
  * - Specimen barcode tracking
  * - Chronicle design system styling
  */
-const LabTechnicianDashboard = () => {
+const LabTechnicianDashboardContent = () => {
   const { user } = useAuth();
   const currentStaffId = user?.staffId || null;
   const [activeTab, setActiveTab] = useUrlEnumParam({
@@ -842,16 +862,16 @@ const LabTechnicianDashboard = () => {
     page: processingPage,
     searchQuery: debouncedSearchQuery,
   });
-  const { data: orderedOrders, isLoading: isOrderedLoading } = useLabOrders(orderedFilters);
-  const { data: collectedOrders, isLoading: isCollectedLoading } = useLabOrders(collectedFilters);
-  const { data: processingOrders, isLoading: isProcessingLoading } = useLabOrders(processingFilters);
+  const { data: orderedOrders, error: orderedError, refetch: orderedRefetch, isLoading: isOrderedLoading } = useLabOrders(orderedFilters);
+  const { data: collectedOrders, error: collectedError, refetch: collectedRefetch, isLoading: isCollectedLoading } = useLabOrders(collectedFilters);
+  const { data: processingOrders, error: processingError, refetch: processingRefetch, isLoading: isProcessingLoading } = useLabOrders(processingFilters);
 
   // Pending Verification: unverified results, grouped by order on the client.
   const verifyFilters = buildVerificationFilters({
     page: verifyPage,
     searchQuery: debouncedSearchQuery,
   });
-  const { data: unverifiedResults, isLoading: isVerifyLoading } = usePaginatedLabResults(verifyFilters);
+  const { data: unverifiedResults, error: verifyError, refetch: verifyRefetch, isLoading: isVerifyLoading } = usePaginatedLabResults(verifyFilters);
 
   const verificationGroups = useMemo(() => {
     return buildVerificationGroups(unverifiedResults, currentStaffId);
@@ -987,6 +1007,8 @@ const LabTechnicianDashboard = () => {
     verify: unverifiedResults?.count || 0,
   };
 
+  if (orderedError || collectedError || processingError || verifyError) return <ObservationUnavailable onRetry={() => Promise.all([orderedRefetch(), collectedRefetch(), processingRefetch(), verifyRefetch()])} />;
+
   return (
     <div className="space-y-6">
       <LabWorklistHeader orderCounts={orderCounts} />
@@ -1029,13 +1051,14 @@ const LabTechnicianDashboard = () => {
 
       {/* Bulk Result Entry Slide-Over */}
       <LabResultEntrySlideOver
-        open={resultEntryOpen}
+        open={resultEntryOpen && Boolean(selectedOrder)}
         onClose={() => {
           setResultEntryOpen(false);
           setSelectedOrder(null);
         }}
         order={selectedOrder}
-        specimen={getSpecimenForOrder(selectedOrder)}
+        specimen={isRustV2ApiMode() ? undefined : getLegacySpecimenForOrder(selectedOrder)}
+        onReviewChanged={options => Promise.all([collectedRefetch(options), processingRefetch(options)])}
         onSuccess={handleResultEntrySuccess}
       />
 
@@ -1049,5 +1072,10 @@ const LabTechnicianDashboard = () => {
     </div>
   );
 };
+
+function LabTechnicianDashboard(props) {
+  const scope = useObservationScope();
+  return <VerificationFlowProvider><LabTechnicianDashboardContent key={scope.rust ? scope.lifetimeScope : 'legacy'} {...props} /></VerificationFlowProvider>;
+}
 
 export default LabTechnicianDashboard;

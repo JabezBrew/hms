@@ -2,12 +2,14 @@
 mod access;
 mod commands;
 mod schedule;
+mod schedule_commands;
 use crate::clinical::prescription_courses::PrescriptionAuthorization;
 use crate::{codec, PgPool};
 use chrono::{DateTime, Utc};
 pub use commands::command;
 use hms_domain::referrals::*;
 pub use schedule::{route_transition, schedule, RoutingTransition};
+pub use schedule_commands::{schedule_command, schedule_receipt, ScheduleCommandBusy};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, Transaction};

@@ -1,4 +1,5 @@
 use super::*;
+use hms_domain::care::AppointmentListItem;
 pub enum RoutingTransition {
     Accept(Option<String>),
     Decline(String),
@@ -14,6 +15,7 @@ pub async fn route_transition(
     let r = root(&mut tx, &actor, None, id, true).await?;
     access::authority(&mut tx, &mut actor, false, false).await?;
     access::patient(&mut tx, &actor, &r, false).await?;
+    access::receiving_actor(&mut tx, &mut actor, id).await?;
     match transition {
         RoutingTransition::Accept(notes) => {
             if r.status != "sent" || notes.as_ref().is_some_and(|n| n.chars().count() > 2000) {
@@ -58,6 +60,33 @@ pub async fn schedule(
     let r = root(&mut tx, &actor, None, id, true).await?;
     access::authority(&mut tx, &mut actor, false, true).await?;
     access::patient(&mut tx, &actor, &r, false).await?;
+    access::receiving_actor(&mut tx, &mut actor, id).await?;
+    book(pool, &mut tx, &actor, &r, input).await?;
+    let result = hms_observability::observe_db_query(
+        "referrals.response.schedule.projection",
+        super::super::referral_query()
+            .push(" WHERE referrals.facility_id = ")
+            .push_bind(actor.facility_id)
+            .push(" AND referrals.id = ")
+            .push_bind(id)
+            .build_query_as::<super::super::ReferralRow>()
+            .fetch_one(&mut *tx),
+    )
+    .await?;
+    let result = super::super::referral_from_row(result)?;
+    access::deadline(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(super) async fn book(
+    pool: &PgPool,
+    tx: &mut Tx<'_>,
+    actor: &ReferralResponseActor,
+    r: &Root,
+    input: ScheduleReferralAppointmentRequest,
+) -> anyhow::Result<(AppointmentListItem, DateTime<Utc>, bool)> {
+    let id = r.id;
     if !matches!(r.status.as_str(), "sent" | "accepted") || input.ends_at <= input.starts_at {
         return Err(ResponseError::SourceChanged.into());
     }
@@ -85,7 +114,7 @@ pub async fn schedule(
             )
             .bind(actor.facility_id)
             .bind(session)
-            .fetch_optional(&mut *tx),
+            .fetch_optional(&mut **tx),
         )
         .await?;
         Some(row.ok_or(ResponseError::SourceChanged)?)
@@ -106,7 +135,7 @@ pub async fn schedule(
             )
             .bind(actor.facility_id)
             .bind(clinic)
-            .fetch_optional(&mut *tx),
+            .fetch_optional(&mut **tx),
         )
         .await?;
         if found.is_none() {
@@ -114,20 +143,20 @@ pub async fn schedule(
         }
     }
     if let Some(service) = input.service_id {
-        let found:Option<Uuid>=hms_observability::observe_db_query("referrals.response.schedule.service", sqlx::query_scalar("SELECT id FROM appointment_types WHERE facility_id=$1 AND id=$2 AND is_active FOR SHARE").bind(actor.facility_id).bind(service).fetch_optional(&mut *tx)).await?;
+        let found:Option<Uuid>=hms_observability::observe_db_query("referrals.response.schedule.service", sqlx::query_scalar("SELECT id FROM appointment_types WHERE facility_id=$1 AND id=$2 AND is_active FOR SHARE").bind(actor.facility_id).bind(service).fetch_optional(&mut **tx)).await?;
         if found.is_none() {
             return Err(ResponseError::SourceChanged.into());
         }
     }
     if let Some(user) = input.practitioner_user_id {
-        let found:Option<Uuid>=hms_observability::observe_db_query("referrals.response.schedule.practitioner", sqlx::query_scalar("SELECT u.id FROM users u JOIN staff_profiles s ON s.user_id=u.id AND s.facility_id=u.facility_id JOIN practitioner_profiles p ON p.staff_id=s.id AND p.facility_id=s.facility_id WHERE u.facility_id=$1 AND u.id=$2 AND u.is_active FOR SHARE OF u,s,p").bind(actor.facility_id).bind(user).fetch_optional(&mut *tx)).await?;
+        let found:Option<Uuid>=hms_observability::observe_db_query("referrals.response.schedule.practitioner", sqlx::query_scalar("SELECT u.id FROM users u JOIN staff_profiles s ON s.user_id=u.id AND s.facility_id=u.facility_id JOIN practitioner_profiles p ON p.staff_id=s.id AND p.facility_id=s.facility_id WHERE u.facility_id=$1 AND u.id=$2 AND u.is_active FOR SHARE OF u,s,p").bind(actor.facility_id).bind(user).fetch_optional(&mut **tx)).await?;
         if found.is_none() {
             return Err(ResponseError::SourceChanged.into());
         }
     }
     let appointment = crate::care::create_booked_appointment_in_transaction(
         pool,
-        &mut tx,
+        tx,
         crate::care::NewBookedAppointment {
             id: Uuid::new_v4(),
             facility_id: actor.facility_id,
@@ -146,7 +175,7 @@ pub async fn schedule(
     .await?;
     if let Some(reason) = manual {
         crate::care::insert_appointment_history(
-            &mut tx,
+            tx,
             actor.facility_id,
             appointment.id,
             "manual_booked",
@@ -159,21 +188,7 @@ pub async fn schedule(
         )
         .await?;
     }
-    hms_observability::observe_db_query("referrals.response.schedule.root", sqlx::query("UPDATE referrals SET status='scheduled',scheduled_appointment_id=$3,scheduled_by_user_id=$4,scheduled_at=clock_timestamp(),updated_at=clock_timestamp() WHERE facility_id=$1 AND id=$2").bind(actor.facility_id).bind(id).bind(appointment.id).bind(actor.user_id).execute(&mut *tx)).await?;
-    hms_observability::observe_db_query("referrals.response.schedule.audit", sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES(gen_random_uuid(),$1,$2,$3,'referral.scheduled','referral',$4,jsonb_build_object('appointment_id',$5::uuid))").bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(id).bind(appointment.id).execute(&mut *tx)).await?;
-    let result = hms_observability::observe_db_query(
-        "referrals.response.schedule.projection",
-        super::super::referral_query()
-            .push(" WHERE referrals.facility_id = ")
-            .push_bind(actor.facility_id)
-            .push(" AND referrals.id = ")
-            .push_bind(id)
-            .build_query_as::<super::super::ReferralRow>()
-            .fetch_one(&mut *tx),
-    )
-    .await?;
-    let result = super::super::referral_from_row(result)?;
-    access::deadline(&mut tx, &actor).await?;
-    tx.commit().await?;
-    Ok(result)
+    let scheduled_at = hms_observability::observe_db_query("referrals.response.schedule.root", sqlx::query_scalar("UPDATE referrals SET status='scheduled',scheduled_appointment_id=$3,scheduled_by_user_id=$4,scheduled_at=clock_timestamp(),updated_at=clock_timestamp() WHERE facility_id=$1 AND id=$2 RETURNING scheduled_at").bind(actor.facility_id).bind(id).bind(appointment.id).bind(actor.user_id).fetch_one(&mut **tx)).await?;
+    hms_observability::observe_db_query("referrals.response.schedule.audit", sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES(gen_random_uuid(),$1,$2,$3,'referral.scheduled','referral',$4,jsonb_build_object('appointment_id',$5::uuid))").bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(id).bind(appointment.id).execute(&mut **tx)).await?;
+    Ok((appointment, scheduled_at, manual.is_some()))
 }

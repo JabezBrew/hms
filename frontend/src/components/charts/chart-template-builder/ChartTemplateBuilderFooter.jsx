@@ -38,7 +38,7 @@ export function ChartTemplateBuilderFooter({
             <Button
               size="sm"
               onClick={onNext}
-              className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+              className="font-medium"
             >
               Next
               <ChevronRight className="size-3.5 ml-1" />
@@ -48,7 +48,7 @@ export function ChartTemplateBuilderFooter({
               size="sm"
               onClick={onSave}
               disabled={isSaving}
-              className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+              className="font-medium"
             >
               {isSaving ? (
                 <>

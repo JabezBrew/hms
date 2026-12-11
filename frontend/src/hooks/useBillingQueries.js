@@ -1,5 +1,8 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { billingApi } from '@/features/billing/api';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { hasMeaningfulQueryParams, immutableMetadataQueryOptions } from '@/lib/react-query';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
@@ -71,7 +74,9 @@ export const billingKeys = {
   cash: () => [...billingKeys.all, 'cash'],
   cashSessions: () => [...billingKeys.cash(), 'sessions'],
   cashSessionList: (filters) => [...billingKeys.cashSessions(), 'list', fingerprintQueryParams(filters)],
-  currentCashSession: () => [...billingKeys.cashSessions(), 'current'],
+  currentCashSession: (scope) => [...billingKeys.cashSessions(), 'current', scope],
+  ownedOpenCashSessions: (scope) => [...billingKeys.cashSessions(), 'owned-open', scope],
+  cashDrawers: (scope) => [...billingKeys.cash(), 'drawers', scope],
   cashSessionTotals: (sessionId) => [...billingKeys.cashSessions(), 'totals', sessionId],
   cashMovements: () => [...billingKeys.cash(), 'movements'],
   cashMovementList: (filters) => [...billingKeys.cashMovements(), 'list', fingerprintQueryParams(filters)],
@@ -263,7 +268,9 @@ export function useRecordPayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ invoiceId, data }) => billingApi.recordPayment(invoiceId, data),
+    mutationFn: ({ invoiceId, data, actorId }) => billingApi.recordPayment(invoiceId, data, { actorId }),
+    retry: false,
+    gcTime: 0,
     onSuccess: (data, variables) => {
       // Invalidate the specific invoice
       queryClient.invalidateQueries({ queryKey: billingKeys.invoiceDetail(variables.invoiceId) });
@@ -273,6 +280,11 @@ export function useRecordPayment() {
       queryClient.invalidateQueries({ queryKey: billingKeys.payments() });
       // Invalidate dashboard for updated metrics
       queryClient.invalidateQueries({ queryKey: billingKeys.dashboard() });
+    },
+    onSettled: (_data, _error, { data }) => {
+      if (data.cash_session_id) {
+        queryClient.invalidateQueries({ queryKey: billingKeys.cashSessions() });
+      }
     },
   });
 }
@@ -457,10 +469,56 @@ export function useCashSessions(filters = {}) {
 
 export function useCurrentCashSession(options = {}) {
   const { enabled = true } = options;
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const rustV2 = isRustV2ApiMode();
   return useQuery({
-    queryKey: billingKeys.currentCashSession(),
-    queryFn: ({ signal }) => billingApi.getCurrentCashSession({ signal }),
-    enabled,
+    queryKey: billingKeys.currentCashSession(scope),
+    queryFn: async ({ signal }) => {
+      const current = await billingApi.getCurrentCashSession({ signal });
+      if (rustV2 && !isOpenCashSessionOwnedBy(current?.session, user?.id)) {
+        return { session: null };
+      }
+      return current;
+    },
+    enabled: enabled && (!rustV2 || Boolean(user?.id)),
+    staleTime: 5 * 1000,
+  });
+}
+
+function isOpenCashSessionOwnedBy(session, userId) {
+  return Boolean(userId) && session?.status === 'open' && session.opened_by_user_id === userId;
+}
+
+export function useOwnedOpenCashSessions({ enabled }) {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const query = useInfiniteQuery({
+    queryKey: billingKeys.ownedOpenCashSessions(scope),
+    queryFn: ({ signal, pageParam }) => billingApi.getCashSessions({
+      status: 'open', mine: true, page_size: 25, cursor: pageParam, signal,
+    }),
+    initialPageParam: undefined,
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: enabled && Boolean(user?.id),
+    staleTime: 5 * 1000,
+  });
+
+  return {
+    ...query,
+    scope,
+    sessions: query.data?.pages.flatMap(({ results }) =>
+      results.filter((session) => isOpenCashSessionOwnedBy(session, user?.id))) ?? [],
+  };
+}
+
+export function useCashDrawers() {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  return useQuery({
+    queryKey: billingKeys.cashDrawers(scope),
+    queryFn: ({ signal }) => billingApi.getCashDrawers({ signal }),
+    enabled: Boolean(user?.id),
     staleTime: 5 * 1000,
   });
 }
@@ -482,7 +540,6 @@ export function useOpenCashSession() {
     mutationFn: (data) => billingApi.openCashSession(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: billingKeys.cashSessions() });
-      queryClient.invalidateQueries({ queryKey: billingKeys.currentCashSession() });
       queryClient.invalidateQueries({ queryKey: billingKeys.dashboard() });
     },
   });
@@ -495,7 +552,6 @@ export function useCloseCashSession() {
     mutationFn: ({ sessionId, data }) => billingApi.closeCashSession(sessionId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: billingKeys.cashSessions() });
-      queryClient.invalidateQueries({ queryKey: billingKeys.currentCashSession() });
       queryClient.invalidateQueries({ queryKey: billingKeys.dashboard() });
     },
   });
@@ -545,11 +601,12 @@ export function useServices(params = {}, options = {}) {
   });
 }
 
-export function useServiceCategories(params = {}) {
+export function useServiceCategories(params = {}, options = {}) {
   const shouldUseImmutableCache = !hasMeaningfulQueryParams(params);
   return useQuery({
     queryKey: billingKeys.serviceCategoryList(params),
     queryFn: ({ signal }) => billingApi.getServiceCategories(params, { signal }),
+    enabled: options.enabled !== false,
     ...(shouldUseImmutableCache ? immutableMetadataQueryOptions() : {}),
   });
 }
@@ -791,10 +848,11 @@ export function useFacilityBillingSettings(facilityId) {
  * Get active facility billing settings (facility inferred from X-Facility-Code).
  * @returns {Object} Query result (array of settings rows; typically length 1)
  */
-export function useActiveFacilityBillingSettings() {
+export function useActiveFacilityBillingSettings({ enabled = true } = {}) {
   return useQuery({
     queryKey: billingKeys.activeFacilityBillingSettings(),
     queryFn: ({ signal }) => billingApi.getFacilityBillingSettings(null, { signal }),
+    enabled,
     staleTime: 5 * 60 * 1000,
   });
 }
@@ -1051,11 +1109,13 @@ export function useImportRemittance() {
 }
 
 export function useRemittanceLines(jobId, filters = {}, options = {}) {
-  const { enabled = true } = options;
+  const { enabled = true, requestScope } = options;
+  const key = billingKeys.nhisRemittanceLines(jobId, filters);
   return useQuery({
-    queryKey: billingKeys.nhisRemittanceLines(jobId, filters),
+    queryKey: requestScope ? [...key, { requestScope }] : key,
     queryFn: ({ signal }) => billingApi.getRemittanceLines(jobId, filters, { signal }),
     enabled: !!jobId && enabled,
+    ...(requestScope && { gcTime: 0, refetchOnMount: 'always', retry: false }),
   });
 }
 

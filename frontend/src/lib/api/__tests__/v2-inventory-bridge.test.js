@@ -922,24 +922,15 @@ describe('Rust V2 inventory bridge', () => {
       .mockResolvedValueOnce(jsonResponse({
         data: [
           {
-            id: 'entry-1',
-            entry_number: 1,
-            entry_type: 'receipt',
-            quantity: 10,
-            balance_before: 0,
-            balance_after: 10,
-            witness_user_id: null,
-            created_at: '2026-05-12T08:00:00Z',
-          },
-          {
-            id: 'count-entry-1',
-            entry_number: 3,
-            entry_type: 'count',
-            quantity: -1,
-            balance_before: 9,
-            balance_after: 8,
-            notes: 'count mismatch',
-            witness_user_id: '00000000-0000-4000-8000-000000000002',
+            id: 'discrepancy-1',
+            register_entry_id: 'count-entry-1',
+            category: 'missing',
+            expected_balance: 9,
+            actual_count: 8,
+            quantity_delta: -1,
+            reason: 'count mismatch',
+            status: 'logged',
+            severity: 'high',
             created_at: '2026-05-12T08:35:00Z',
           },
         ],
@@ -995,12 +986,16 @@ describe('Rust V2 inventory bridge', () => {
     })).resolves.toMatchObject({
       results: [
         expect.objectContaining({
-          id: 'count-entry-1',
-          status: 'pending',
+          id: 'discrepancy-1',
+          register_entry_id: 'count-entry-1',
+          status: 'logged',
+          category: 'missing',
+          severity: 'high',
           controlled_register: 'entry-2',
           expected_balance: 9,
           actual_count: 8,
           discrepancy_amount: -1,
+          notes: 'count mismatch',
         }),
       ],
     });
@@ -1031,12 +1026,19 @@ describe('Rust V2 inventory bridge', () => {
         }),
       ],
       [
-        'http://localhost:8080/api/v2/pharmacy/controlled-substances/register/entry-2/entries?limit=20',
+        'http://localhost:8080/api/v2/pharmacy/controlled-substances/discrepancies?limit=20&register_id=entry-2',
         'GET',
         controller.signal,
         undefined,
       ],
     ]);
+  });
+
+  it('preserves cancellation from scoped controlled discrepancy reads', async () => {
+    globalThis.fetch.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
+
+    await expect(inventoryApi.getControlledDiscrepancies({ register: 'entry-2' }))
+      .rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('returns safe local fallbacks for inventory screens without a Rust V2 contract', async () => {
@@ -1295,6 +1297,50 @@ describe('Rust V2 inventory bridge', () => {
         signal,
       ],
     ]);
+  });
+
+  it.each([
+    ['patient-linked dispense', 'dispenseControlledSubstance', { patient_mrn: 'SYNTHETIC-MRN' }],
+    ['prescription-linked dispense', 'dispenseControlledSubstance', { prescription_number: 'SYNTHETIC-RX' }],
+    ['batch-linked dispense', 'dispenseControlledSubstance', { batch_number: 'SYNTHETIC-LOT' }],
+    ['wastage reason', 'recordControlledWastage', { reason: 'expired' }],
+    ['wastage note', 'recordControlledWastage', { notes: 'Synthetic note' }],
+  ])('rejects unsupported %s before dispatch', async (_label, method, unsupported) => {
+    await expect(inventoryApi[method]({
+      item_id: 'item-2',
+      location_id: 'location-1',
+      quantity: 2,
+      witness_user_id: '00000000-0000-4000-8000-000000000002',
+      ...unsupported,
+    })).rejects.toThrow('This register movement accepts only an item, location, quantity, and witness.');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('posts a stock reduction as a witnessed register adjustment', async () => {
+    globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: { id: 'adjustment-1' }, meta: {} }));
+    const signal = new AbortController().signal;
+    await expect(inventoryApi.recordControlledWastage({
+      register: 'register-1',
+      item_id: 'item-2',
+      location_id: 'location-1',
+      quantity: 2,
+      witness_user_id: '00000000-0000-4000-8000-000000000002',
+    }, { signal })).resolves.toMatchObject({ id: 'adjustment-1' });
+
+    expect(globalThis.fetch).toHaveBeenCalledExactlyOnceWith(
+      'http://localhost:8080/api/v2/pharmacy/controlled-substances/register',
+      expect.objectContaining({
+        method: 'POST',
+        signal,
+        body: JSON.stringify({
+          item_id: 'item-2',
+          location_id: 'location-1',
+          movement_type: 'adjustment',
+          quantity_delta: -2,
+          witness_user_id: '00000000-0000-4000-8000-000000000002',
+        }),
+      }),
+    );
   });
 
   it('routes internal requisition actions through generated Rust V2 endpoints', async () => {

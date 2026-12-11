@@ -1701,8 +1701,8 @@ pub async fn revoke_refresh_session_family_with_audit(
     Ok(revoked as u64)
 }
 
-pub async fn insert_password_reset_token(
-    pool: &PgPool,
+pub async fn insert_password_reset_token<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     token: &NewPasswordResetToken,
 ) -> anyhow::Result<()> {
     sqlx::query(
@@ -1715,9 +1715,31 @@ pub async fn insert_password_reset_token(
     .bind(token.user_id)
     .bind(token.facility_id)
     .bind(token.expires_at)
-    .execute(pool)
+    .execute(executor)
     .await?;
 
+    Ok(())
+}
+
+pub async fn record_password_reset_request(
+    pool: &PgPool,
+    token: &NewPasswordResetToken,
+) -> anyhow::Result<()> {
+    let mut transaction = pool.begin().await?;
+    insert_password_reset_token(&mut *transaction, token).await?;
+    crate::events::insert_domain_event(
+        &mut *transaction,
+        &crate::events::NewDomainEvent {
+            id: Uuid::new_v4(),
+            kind: hms_events::DomainEventKind::PasswordResetRequested,
+            aggregate_type: "user".to_owned(),
+            aggregate_id: Some(token.user_id),
+            facility_id: Some(token.facility_id),
+            payload: serde_json::json!({}),
+        },
+    )
+    .await?;
+    transaction.commit().await?;
     Ok(())
 }
 
@@ -2309,7 +2331,6 @@ pub async fn current_break_glass_status_for_patient(
     facility_id: Uuid,
     user_id: Uuid,
     patient_id: Uuid,
-    now: DateTime<Utc>,
 ) -> anyhow::Result<Option<CurrentBreakGlassStatus>> {
     let row = sqlx::query_as::<_, (Option<Uuid>, Option<DateTime<Utc>>)>(
         r#"
@@ -2322,8 +2343,8 @@ pub async fn current_break_glass_status_for_patient(
               AND grants.patient_id = patient.id
               AND grants.user_id = $2
               AND grants.ended_at IS NULL
-              AND grants.started_at <= $4
-              AND grants.expires_at > $4
+              AND grants.started_at <= statement_timestamp()
+              AND grants.expires_at > statement_timestamp()
             ORDER BY grants.started_at DESC, grants.id DESC
             LIMIT 1
         ) active_grant ON TRUE
@@ -2333,7 +2354,6 @@ pub async fn current_break_glass_status_for_patient(
     .bind(facility_id)
     .bind(user_id)
     .bind(patient_id)
-    .bind(now)
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|(id, expires_at)| CurrentBreakGlassStatus {

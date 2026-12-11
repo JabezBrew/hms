@@ -48,7 +48,7 @@ export function PageState({
       <div
         role="status"
         aria-live="polite"
-        className={cn('min-w-0 bg-background p-4 sm:p-6', fullHeight && 'min-h-[calc(100svh-12rem)]', className)}
+        className={cn('min-w-0 bg-transparent p-5 sm:p-7', fullHeight && 'min-h-[calc(100svh-12rem)]', className)}
       >
         <p className="sr-only">{title || DEFAULT_TITLES.loading}</p>
         {children || <LoadingSkeleton />}
@@ -63,13 +63,13 @@ export function PageState({
     <div
       role={variant === 'error' ? 'alert' : undefined}
       className={cn(
-        'min-w-0 bg-background px-4 py-8 sm:p-8 flex items-center justify-center',
+        'min-w-0 bg-transparent px-5 py-10 sm:p-10 flex items-center justify-center',
         fullHeight && 'min-h-[calc(100svh-12rem)]',
         className,
       )}
     >
       <div className="flex w-full max-w-md flex-col items-center gap-4 text-center">
-        <div className="flex size-12 items-center justify-center rounded-xl border border-border bg-card">
+        <div className="flex size-12 items-center justify-center rounded-[14px] border border-border bg-muted/60">
           {ResolvedIcon ? <ResolvedIcon aria-hidden="true" className="size-5 text-muted-foreground" /> : null}
         </div>
         <div>

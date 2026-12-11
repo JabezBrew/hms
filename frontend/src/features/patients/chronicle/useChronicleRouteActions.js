@@ -4,6 +4,7 @@ import { toast } from "sonner";
 function handleChronicleRouteAction({
   actionParam,
   admissionParam,
+  advisoryParam,
   canUseStandaloneClinicalWorkflows,
   clearQueryParams,
   consultationParam,
@@ -13,13 +14,25 @@ function handleChronicleRouteAction({
   openWardRoundMode,
   noteTitleParam,
   noteTypeParam,
+  medicalSummaryCase,
+  visitParam,
   patient,
   setRequestedDischargeAdmissionId,
   setRequestedTreatmentSheetAdmissionId,
   wardRoundParam,
 }) {
   const action = actionParam || defaultAction;
-  if (action === 'add_note' || action === 'note') {
+  if (action === 'medical_discharge_summary') {
+    if (medicalSummaryCase && visitParam) {
+      openChronicleWorkspace('note', { noteDraft: {
+        title: 'Discharge summary',
+        noteType: 'doctor_note',
+        medicalSummaryCase,
+        encounterId: visitParam,
+      } });
+    }
+    clearQueryParams();
+  } else if (action === 'add_note' || action === 'note') {
     const noteDraft = noteTitleParam || noteTypeParam
       ? {
           title: noteTitleParam || undefined,
@@ -35,8 +48,8 @@ function handleChronicleRouteAction({
     openChronicleWorkspace('admissionMove', { moveAdmissionId: admissionParam || null });
     if (actionParam || admissionParam) clearQueryParams();
   } else if (action === 'admission_follow_up') {
-    openChronicleWorkspace('admissionAdvisory', { advisoryCaseId: admissionParam || null });
-    if (actionParam || admissionParam) clearQueryParams();
+    openChronicleWorkspace('admissionAdvisory', { advisoryCaseId: admissionParam || null, ...(advisoryParam ? { advisoryId: advisoryParam } : {}) });
+    if (actionParam || admissionParam || advisoryParam) clearQueryParams();
   } else if (action === 'vitals' || action === 'record_vitals' || action === 'add_vitals') {
     openChronicleWorkspace('vitals');
     if (actionParam) clearQueryParams();

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { observationAdmitted, observationAdmissionIdentity } from "@/features/laboratory/ordered-definition/readScope";
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -60,14 +61,17 @@ export function useChronicleTimelineData({
     encounterId: selectedEncounterId || undefined,
   }), [activeFilter, debouncedSearch, selectedEncounterId]);
 
-  const canSeedRustTimeline = rustV2Mode
+  const canDisplayRustTimeline = Boolean(!isWardRoundMode && rustV2Mode && canFetchClinical && resolvedVisitScope && chronicleContext && patientId);
+  const canSeedRustTimeline = canDisplayRustTimeline
     && chronicleTimelineParams.type === 'all'
     && !chronicleTimelineParams.search
     && !chronicleTimelineParams.encounterId
-    && hasSeedableTimelinePage(chronicleContext?.timeline);
+    && hasSeedableTimelinePage(chronicleContext?.timeline)
+    && observationAdmitted(chronicleContext.timeline);
 
   const rustTimelineQuery = usePatientChronicleTimeline(patientId, chronicleTimelineParams, {
-    enabled: !isWardRoundMode && rustV2Mode && canFetchClinical && !!resolvedVisitScope && !!chronicleContext && !canSeedRustTimeline,
+    enabled: canDisplayRustTimeline,
+    suppressInitialFetch: canSeedRustTimeline,
     initialPage: canSeedRustTimeline ? chronicleContext.timeline : undefined,
   });
   const legacyTimelineQuery = usePatientTimeline(patientId, {
@@ -92,29 +96,35 @@ export function useChronicleTimelineData({
     [canSeedRustTimeline, chronicleContext?.timeline],
   );
   const timelineDisplayData = useMemo(() => {
+    if (activeTimelineQuery.error || (rustV2Mode && !canDisplayRustTimeline)) return undefined;
     if (seededRustTimelineData && !hasTimelinePageResults(timelineData)) {
       return seededRustTimelineData;
     }
 
     return timelineData;
-  }, [seededRustTimelineData, timelineData]);
+  }, [activeTimelineQuery.error, canDisplayRustTimeline, rustV2Mode, seededRustTimelineData, timelineData]);
   const timelineSeedGeneration = chronicleContext?.generated_at ?? chronicleContext?.timeline;
+  const timelineSeedAdmission = canSeedRustTimeline ? observationAdmissionIdentity(chronicleContext.timeline) : null;
 
   useEffect(() => {
-    if (!patientId || !seededRustTimelineData) {
+    // Startup can arrive before this consumer's local generation commits. Do
+    // not stamp, copy or refetch until its exact patient/filter seed is live.
+    if (!patientId || !seededRustTimelineData || !timelineSeedAdmission || !rustTimelineQuery.initialPageAdmitted) {
       return;
     }
     if (appliedTimelineSeedRef.current?.patientId === patientId
-      && appliedTimelineSeedRef.current.generation === timelineSeedGeneration) {
+      && appliedTimelineSeedRef.current.generation === timelineSeedGeneration
+      && appliedTimelineSeedRef.current.admission === timelineSeedAdmission) {
       return;
     }
-    appliedTimelineSeedRef.current = { patientId, generation: timelineSeedGeneration };
+    appliedTimelineSeedRef.current = { patientId, generation: timelineSeedGeneration, admission: timelineSeedAdmission };
 
-    const queryKey = patientKeys.chronicleTimeline(patientId, chronicleTimelineParams);
+    const queryKey = rustTimelineQuery.observationQueryKey || patientKeys.chronicleTimeline(patientId, chronicleTimelineParams);
     const current = queryClient.getQueryData(queryKey);
     const queryState = queryClient.getQueryState(queryKey);
     const hasLoadedHistory = Array.isArray(current?.pages) && current.pages.length > 1;
-    // Each fresh startup response refreshes loaded history once. Pagination can
+    // A fresh admitted startup lease refreshes retained history even when the
+    // server startup cache returns the same generated_at. Pagination can
     // clear isInvalidated before startup returns, so that flag is not durable.
     if (hasLoadedHistory || queryState?.fetchStatus === 'fetching') {
       void refetchTimeline({ cancelRefetch: true });
@@ -124,7 +134,7 @@ export function useChronicleTimelineData({
       queryKey,
       seededRustTimelineData,
     );
-  }, [chronicleTimelineParams, patientId, queryClient, refetchTimeline, seededRustTimelineData, timelineSeedGeneration]);
+  }, [chronicleTimelineParams, patientId, queryClient, refetchTimeline, seededRustTimelineData, timelineSeedGeneration, timelineSeedAdmission, rustTimelineQuery.observationQueryKey, rustTimelineQuery.initialPageAdmitted]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -153,5 +163,6 @@ export function useChronicleTimelineData({
     loadMoreRef,
     refetchTimeline,
     timelineDisplayData,
+    timelineError: activeTimelineQuery.error,
   };
 }

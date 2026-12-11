@@ -4,7 +4,7 @@ import { useAuth } from '@/lib/auth';
 import { useDoctorDashboardLiveUpdates } from '@/features/dashboards/hooks/useDoctorDashboardLiveUpdates';
 import { keyWith } from '@/shared/lib/queryKeys';
 
-const doctorDashboardKeys = {
+export const doctorDashboardKeys = {
   dashboard: () => keyWith('doctor-dashboard'),
   clinicSchedule: (date, practitionerId) => keyWith('clinic-schedule', date, practitionerId),
 };

@@ -5,9 +5,11 @@ const TRANSIENT_CHRONICLE_PARAMS = Object.freeze([
   'action',
   'referral_id',
   'admission',
+  'advisory',
   'wardRound',
   'consultation',
   'note_type',
+  'summary_case',
   'title',
 ]);
 

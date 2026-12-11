@@ -777,7 +777,7 @@ run_gcp_remote() {
   {
     printf '#!/usr/bin/env sh\n'
     printf 'cd "%s"\n' "$remote_tmp"
-    printf 'EXTERNAL_DB_BACKUP_CONFIRMED=true GCP_EDGE_VERIFY=skip sh ./install-archive.sh "./%s" "%s" "%s"\n' "$archive_name" "$sha" "$GCP_REMOTE_ROOT"
+    printf 'EXTERNAL_DB_BACKUP_CONFIRMED=true GCP_EDGE_VERIFY=skip sh ./install-archive.sh "./%s" "%s" "%s"\n' "$archive_name" "$commit" "$GCP_REMOTE_ROOT"
     printf 'status=$?\n'
     printf 'printf "\\nREMOTE_INSTALL_EXIT_STATUS=%%s\\n" "$status"\n'
     printf 'exit "$status"\n'

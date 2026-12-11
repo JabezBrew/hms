@@ -1,6 +1,11 @@
+import { lazy, Suspense } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { PharmacyQueue } from '@/components/pharmacy';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+
+const TakeHomeDischargeSupply = lazy(() => import('@/features/discharge/components/TakeHomeDischargeSupply').then(({ TakeHomeDischargeSupply }) => ({ default: TakeHomeDischargeSupply })));
 
 /**
  * PharmacyDispensingPage - Chronicle-styled pharmacy dispensing workflow
@@ -11,6 +16,8 @@ import { PageShell } from '@/shared/components/page/PageShell';
  * - Track overdue medications
  */
 export default function PharmacyDispensingPage() {
+  const [params] = useSearchParams();
+  const discharge = params.get('discharge');
   return (
     <PageShell>
       <PageHeader
@@ -21,8 +28,11 @@ export default function PharmacyDispensingPage() {
 
       {/* Main Content */}
       <div className="px-4 sm:px-6 py-6">
-        <div className="max-w-7xl mx-auto">
-          <PharmacyQueue />
+        <div className="mx-auto max-w-7xl space-y-6">
+          {isRustV2ApiMode() && <Suspense fallback={null}>
+            <TakeHomeDischargeSupply pharmacy discharge={discharge} />
+          </Suspense>}
+          {(!discharge || !isRustV2ApiMode()) && <PharmacyQueue />}
         </div>
       </div>
     </PageShell>

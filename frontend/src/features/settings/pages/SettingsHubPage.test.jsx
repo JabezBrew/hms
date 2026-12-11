@@ -36,6 +36,27 @@ describe('Settings workflow links', () => {
     expect(screen.queryByRole('button', { name: /^Clinical Templates:/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Preferences:/ })).toBeVisible();
   });
+
+  it('opens the Rust catalog with current clinical grants and no deployment metadata', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    state.features = undefined;
+    state.user = {
+      id: 'staff-1',
+      role: 'staff',
+      adminAccess: { capabilities: ['clinical_documentation.view', 'patient.demographics.view'] },
+      accessContext: { facility_id: 'facility-1', active_profile: 'hospital', features: ['encounters'], patient_visibility: ['demographics'] },
+    };
+    render(<SettingsHubPage />);
+    fireEvent.click(screen.getByRole('button', { name: /^Clinical Templates:/ }));
+    expect(state.navigate).toHaveBeenCalledWith('/clinical-notes/templates');
+  });
+
+  it('hides the Rust catalog when the user lacks its clinical read grant', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    state.user = { role: 'doctor' };
+    render(<SettingsHubPage />);
+    expect(screen.queryByRole('button', { name: /^Clinical Templates:/ })).not.toBeInTheDocument();
+  });
   it('opens network access only for the real Rust capability', () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; state.user = { role: 'admin', adminAccess: { capabilities: ['admin.authority.manage'] } }; render(<SettingsHubPage />); fireEvent.click(screen.getByRole('button', { name: /^Network Access:/ })); expect(state.navigate).toHaveBeenCalledWith('/settings/network-access'); });
   it('does not advertise network configuration from an admin role alone', () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; state.user = { role: 'admin' }; render(<SettingsHubPage />); expect(screen.queryByRole('button', { name: /^Network Access:/ })).not.toBeInTheDocument(); });
 });

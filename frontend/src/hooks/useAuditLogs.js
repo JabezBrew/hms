@@ -1,13 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 import { apiClient } from '@/lib/api-client';
-import { handleV2ApiError } from '@/lib/api/v2/errors';
+import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { v2Api, v2Request } from '@/lib/api/v2/client';
+import { getV2ClientScopeKey, subscribeV2ClientScope, v2Api } from '@/lib/api/v2/client';
+import { authorizationScope } from '@/shared/lib/authorizationScope';
 import { keyWith } from '@/shared/lib/queryKeys';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
-const AUDIT_EXPORT_LIMIT = 100;
-const auditCursorCache = new Map();
 
 const ACTION_FILTERS = [
   { value: 'CREATE', label: 'Create' },
@@ -36,27 +36,20 @@ const CATEGORY_FILTERS = [
 ];
 
 function fingerprintFilters(filters = {}) {
-  const safeFilters = {
-    ...filters,
-    ...(filters.search ? { search: hashQueryValue(filters.search) } : {}),
-  };
-  const stable = Object.keys(safeFilters)
-    .sort()
-    .map((key) => `${key}:${String(safeFilters[key])}`)
-    .join('|');
-  let hash = 2166136261;
-  for (let index = 0; index < stable.length; index += 1) {
-    hash ^= stable.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash.toString(36);
+  return hashQueryValue(JSON.stringify(Object.keys(filters).sort().map((key) => [key, filters[key]])));
 }
 
 const auditKeys = {
-  logs: (filters, page, pageSize) => keyWith('audit-logs', fingerprintFilters(filters), page, pageSize),
-  stats: () => keyWith('audit-stats'),
-  filters: () => keyWith('audit-filters'),
+  logs: (scope, filters, page, pageSize) => keyWith('audit-logs', scope, fingerprintFilters(filters), page, pageSize),
+  stats: (scope) => keyWith('audit-stats', scope),
+  filters: (scope) => keyWith('audit-filters', scope),
 };
+
+function useAuditQueryScope() {
+  const { user } = useAuth();
+  const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
+  return authorizationScope(user, isRustV2ApiMode() ? transport : 'legacy');
+}
 
 function titleCase(value) {
   return String(value || '')
@@ -151,18 +144,7 @@ function adaptV2AuditList(response, resolved) {
   };
 }
 
-function cacheNextAuditCursor(filters, page, cursor) {
-  if (!cursor) return;
-  const fingerprint = fingerprintFilters(filters);
-  auditCursorCache.set(`${fingerprint}:${page + 1}`, cursor);
-}
-
-function getAuditCursor(filters, page) {
-  if (page <= 1) return undefined;
-  return auditCursorCache.get(`${fingerprintFilters(filters)}:${page}`);
-}
-
-function resolveAuditPage(filters, requestedPage) {
+function resolveAuditPage(requestedPage, cursor) {
   const page = Math.max(1, Number(requestedPage || 1));
   if (page <= 1) {
     return {
@@ -172,7 +154,6 @@ function resolveAuditPage(filters, requestedPage) {
       cursorMissing: false,
     };
   }
-  const cursor = getAuditCursor(filters, page);
   return {
     page: cursor ? page : 1,
     cursor,
@@ -181,52 +162,12 @@ function resolveAuditPage(filters, requestedPage) {
   };
 }
 
-function isSameDay(a, b) {
-  return a.getFullYear() === b.getFullYear()
-    && a.getMonth() === b.getMonth()
-    && a.getDate() === b.getDate();
-}
-
-function deriveV2AuditStats(response) {
-  const events = Array.isArray(response?.data) ? response.data : [];
-  const now = new Date();
-  const weekStart = new Date(now);
-  weekStart.setDate(now.getDate() - 7);
-  return {
-    total_logs: events.length,
-    logs_today: events.filter((event) => isSameDay(new Date(event.occurred_at), now)).length,
-    logs_this_week: events.filter((event) => new Date(event.occurred_at) >= weekStart).length,
-    active_sessions: 0,
-  };
-}
-
-function auditCsvValue(value) {
-  const text = value == null ? '' : String(value);
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-function downloadAuditCsv(rows) {
-  const headers = ['timestamp', 'actor', 'action', 'category', 'resource_type', 'resource_id', 'request_id'];
-  const lines = [
-    headers.join(','),
-    ...rows.map((row) => headers.map((header) => auditCsvValue(row[header])).join(',')),
-  ];
-  const url = window.URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', `audit_logs_${new Date().toISOString().split('T')[0]}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.URL.revokeObjectURL(url);
-}
-
 /**
  * Fetch audit logs with pagination and filters
  */
 const fetchAuditLogs = async (filters = {}, page = 1, pageSize = 35, options = {}) => {
   if (isRustV2ApiMode()) {
-    const resolved = resolveAuditPage(filters, page);
+    const resolved = resolveAuditPage(page, options.cursor);
     const limit = Math.min(Number(pageSize) || 35, 100);
     const query = {
       cursor: resolved.cursor,
@@ -235,21 +176,17 @@ const fetchAuditLogs = async (filters = {}, page = 1, pageSize = 35, options = {
     if (filters.search) query.search = filters.search;
     if (filters.category && filters.category !== 'all') query.category = filters.category;
     if (filters.action && filters.action !== 'all') query.action = filters.action;
+    if (filters.user_id) query.user_id = filters.user_id;
+    if (filters.resource_type) query.resource_type = filters.resource_type;
     if (filters.start_date) query.start_date = filters.start_date;
     if (filters.end_date) query.end_date = filters.end_date;
     if (filters.ordering) query.ordering = filters.ordering;
-    const response = query.search
-      ? await v2Request({
-          method: 'POST',
-          path: '/api/v2/admin/audit-events/search',
-          body: query,
-          signal: options.signal,
-        })
+    const response = query.search || query.user_id || query.resource_type
+      ? await v2Api.postAdminAuditEventsSearch(query, { signal: options.signal })
       : await v2Api.getAdminAuditEvents({
           query,
           signal: options.signal,
         });
-    cacheNextAuditCursor(filters, resolved.page, response?.page?.next_cursor);
     return adaptV2AuditList(response, resolved);
   }
 
@@ -274,39 +211,41 @@ const fetchAuditLogs = async (filters = {}, page = 1, pageSize = 35, options = {
 /**
  * Fetch audit log statistics
  */
-const fetchAuditStats = async (options = {}) => {
+const fetchAuditStats = async ({ signal }) => {
   if (isRustV2ApiMode()) {
-    const response = await v2Api.getAdminAuditEvents({
-      query: {
-        limit: AUDIT_EXPORT_LIMIT,
-      },
-      signal: options.signal,
-    });
-    return deriveV2AuditStats(response);
+    const response = await v2Api.getAdminAuditEventStatistics({ signal });
+    return response.data;
   }
-  return apiClient.get('/admin/audit-logs/stats/');
+  return apiClient.get('/admin/audit-logs/stats/', { signal });
 };
 
 /**
  * Fetch available filter options
  */
-const fetchFilterOptions = async () => {
+const fetchFilterOptions = async ({ signal }) => {
   if (isRustV2ApiMode()) {
     return {
       categories: CATEGORY_FILTERS,
       actions: ACTION_FILTERS,
     };
   }
-  return apiClient.get('/admin/audit-logs/filters/');
+  return apiClient.get('/admin/audit-logs/filters/', { signal });
 };
 
 /**
  * Hook for fetching audit logs with pagination
  */
 export function useAuditLogs(filters = {}, page = 1, pageSize = 35) {
+  const scope = useAuditQueryScope();
+  const queryClient = useQueryClient();
   return useQuery({
-    queryKey: auditKeys.logs(filters, page, pageSize),
-    queryFn: ({ signal }) => fetchAuditLogs(filters, page, pageSize, { signal }),
+    queryKey: auditKeys.logs(scope, filters, page, pageSize),
+    queryFn: ({ signal }) => fetchAuditLogs(filters, page, pageSize, {
+      signal,
+      cursor: page > 1
+        ? queryClient.getQueryData(auditKeys.logs(scope, filters, page - 1, pageSize))?.next_cursor
+        : undefined,
+    }),
     staleTime: 30000, // 30 seconds
   });
 }
@@ -315,9 +254,11 @@ export function useAuditLogs(filters = {}, page = 1, pageSize = 35) {
  * Hook for fetching audit log statistics
  */
 export function useAuditStats() {
+  const scope = useAuditQueryScope();
   return useQuery({
-    queryKey: auditKeys.stats(),
-    queryFn: ({ signal }) => fetchAuditStats({ signal }),
+    queryKey: auditKeys.stats(scope),
+    queryFn: fetchAuditStats,
+    ...(isRustV2ApiMode() && { retry: false }),
     staleTime: 60000, // 1 minute
   });
 }
@@ -326,8 +267,9 @@ export function useAuditStats() {
  * Hook for fetching filter options
  */
 export function useAuditFilters() {
+  const scope = useAuditQueryScope();
   return useQuery({
-    queryKey: auditKeys.filters(),
+    queryKey: auditKeys.filters(scope),
     queryFn: fetchFilterOptions,
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
@@ -338,29 +280,7 @@ export function useAuditFilters() {
  */
 export async function exportAuditLogs(filters = {}) {
   if (isRustV2ApiMode()) {
-    try {
-      const response = await v2Api.getAdminAuditEvents({
-        query: {
-          limit: AUDIT_EXPORT_LIMIT,
-        },
-      });
-      const rows = (Array.isArray(response?.data) ? response.data : []).map((event) => {
-        const adapted = adaptV2AuditEvent(event);
-        return {
-          timestamp: adapted.timestamp,
-          actor: adapted.user_display || '',
-          action: adapted.action_display,
-          category: adapted.category,
-          resource_type: adapted.resource_type,
-          resource_id: adapted.resource_id || '',
-          request_id: adapted.request_id || '',
-        };
-      });
-      downloadAuditCsv(rows);
-      return;
-    } catch (error) {
-      throw new Error(handleV2ApiError(error, 'Failed to export audit logs'));
-    }
+    throw new Error('Audit export is unavailable.');
   }
 
   const params = new URLSearchParams();

@@ -73,6 +73,14 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v2/triage/:id/assign", post(care::assign_triage))
         .route("/api/v2/triage/:id/cancel", post(care::cancel_triage))
         .route(
+            "/api/v2/triage/:id/clinic-handoff",
+            get(care::get_triage_clinic_handoff).post(care::book_triage_clinic_handoff),
+        )
+        .route(
+            "/api/v2/triage/:id/clinic-handoff/receipts/:client_request_id",
+            get(care::get_triage_clinic_handoff_receipt),
+        )
+        .route(
             "/api/v2/encounters",
             get(care::list_encounters).post(care::create_encounter),
         )

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -158,7 +158,7 @@ describe('FindOrRegisterPatientPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith('/clinics/clinic-1/waiting-room');
   });
 
-  it('blocks new patient creation from duplicate candidates until review reason is supplied', async () => {
+  it('uses the same default Unknown sex for lookup and reviewed registration', async () => {
     const user = userEvent.setup();
     mocks.lookupMutateAsync.mockResolvedValueOnce({
       lookup_id: 'lookup-1',
@@ -168,7 +168,7 @@ describe('FindOrRegisterPatientPage', () => {
           patient_code: 'MRN-001',
           display_name: 'Ama Mensah',
           date_of_birth: '1989-04-15',
-          sex: 'female',
+          sex: 'unknown',
           record_status: 'registered',
           vital_status: 'presumed_alive',
         },
@@ -180,10 +180,28 @@ describe('FindOrRegisterPatientPage', () => {
     await fillIdentityForm(user);
     await user.click(screen.getByRole('button', { name: /Check for Existing Patient/i }));
     await screen.findByText('Duplicate review required.');
+    expect(mocks.lookupMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ sex: 'unknown' }));
     await user.click(screen.getByRole('button', { name: /Register New Distinct Patient/i }));
 
     expect(mocks.toastError).toHaveBeenCalledWith('Select a duplicate review reason');
     expect(mocks.registerMutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Reason' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'Different person confirmed' }));
+    await user.click(screen.getByRole('button', { name: /Register New Distinct Patient/i }));
+
+    expect(mocks.registerMutateAsync).toHaveBeenCalledWith({
+      first_name: 'Ama',
+      last_name: 'Mensah',
+      date_of_birth: '1989-04-15',
+      sex: 'unknown',
+      duplicate_review: {
+        lookup_id: 'lookup-1',
+        decision: 'new_distinct_patient',
+        reason_code: 'different_person_confirmed',
+        reason_note: null,
+      },
+    });
   });
 
   it('registers a no-match emergency walk-in without putting identity data in the URL', async () => {

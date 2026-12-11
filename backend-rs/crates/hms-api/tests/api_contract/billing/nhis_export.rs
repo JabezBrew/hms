@@ -95,6 +95,40 @@ async fn nhis_export_http_returns_idempotent_records_without_submission_or_fabri
         request(&app, &limited, Method::POST, &path).await.status(),
         StatusCode::FORBIDDEN
     );
+
+    let other_patient_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM patients WHERE facility_id = $1 AND id <> $2 ORDER BY id LIMIT 1",
+    )
+    .bind(facility_id)
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .expect("a second local patient is available");
+    sqlx::query("UPDATE nhis_claims SET patient_id = $1 WHERE id = $2")
+        .bind(other_patient_id)
+        .bind(claim.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rejected = request(&app, &owner, Method::POST, &path).await;
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(rejected).await["error"]["code"],
+        "nhis_export_snapshot_invalid"
+    );
+    let lock: String = sqlx::query_scalar("SELECT locked_reason FROM invoices WHERE id = $1")
+        .bind(invoice.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(lock, "claim_created");
+    sqlx::query("UPDATE nhis_claims SET patient_id = $1 WHERE id = $2")
+        .bind(patient_id)
+        .bind(claim.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let first = request(&app, &owner, Method::POST, &path).await;
     assert_eq!(first.status(), StatusCode::OK);
     let first = json_body(first).await;

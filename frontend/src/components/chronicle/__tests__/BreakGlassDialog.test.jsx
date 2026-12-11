@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import BreakGlassDialog from '../BreakGlassDialog';
 
 function setup(overrides = {}) {
@@ -17,6 +17,14 @@ function chooseCategory() {
 }
 
 describe('Emergency access dialog', () => {
+  afterEach(async () => {
+    cleanup();
+    // Radix defers unmount focus restoration. Let it run in this test's DOM.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  });
+
   it('requires a category and fresh password, submits typed values and clears the password after denial', async () => {
     const { props } = setup({ reason: 'Urgent handover' });
     const submit = screen.getByRole('button', { name: 'Request emergency access' });

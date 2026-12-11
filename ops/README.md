@@ -7,14 +7,14 @@ Scope: deployment, rollback, and operations tooling under `ops/`.
 
 ## Current Role
 
-The Oracle/Cloudflare synthetic testing deployment is verified at
-`staging.thehms.systems`; see `free-testing/README.md` for dated release evidence.
-`free-testing/` is the $0 hosting path for one tester using synthetic data.
-GCP documents the earlier
-staging and performance-validation path. `compose-v2/` is the reusable Rust V2
-single-VM Compose kit used by both the free-testing profile and client VPS
-shapes. Hetzner remains an environment rollback option; the older Hetzner
-client VPS kit is legacy Django deployment material.
+The active deployment is the Oracle Cloud Always Free Ubuntu ARM64 VM +
+Cloudflare Tunnel at `staging.thehms.systems`, operated over Tailscale SSH.
+Use [`free-testing/PREBUILT_RELEASES.md`](free-testing/PREBUILT_RELEASES.md)
+for routine offline Mac-built ARM64 releases and
+[`free-testing/README.md`](free-testing/README.md) for host and tunnel setup.
+`compose-v2/` is the reusable Rust V2 single-VM Compose kit used by the Oracle
+profile and generic client VPS shapes. `gcp-staging/` and Hetzner are inactive
+historical/reference kits; `hetzner-client-vps/` is legacy Django material.
 
 ## Map
 

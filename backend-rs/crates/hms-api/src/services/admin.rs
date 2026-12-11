@@ -1,21 +1,24 @@
+mod audit_exports;
 pub mod organization_units;
-use chrono::{DateTime, Duration, Utc};
+use axum::http::StatusCode;
+use chrono::{DateTime, Datelike, Duration, Utc};
 use hms_db::admin::{
     AdminCursor, AuditEventFilters, NewAuthorityAppointment, NewCommittee, NewDelegation,
     NewPermissionAssignment, NewPosition, NewPositionTemplate, NewPractitionerProfile,
-    NewStaffAccount,
+    NewStaffAccount, OrganizationUnitFilters,
 };
 use hms_db::provision::{generate_secret_token, hash_refresh_token};
 use hms_domain::admin::{
-    AdminLimitQuery, AdminListQuery, AuditEventListItem, AuditEventListQuery,
-    AuthorityAppointmentListItem, CommitteeListItem, CreateAuthorityAppointmentRequest,
-    CreateCommitteeRequest, CreateDelegationRequest, CreateOrganizationUnitRequest,
-    CreatePermissionAssignmentRequest, CreatePositionRequest, CreatePositionTemplateRequest,
-    CreateStaffRequest, DelegationListItem, FeatureEntitlementListItem, OrganizationUnitListItem,
-    OrganizationUnitListQuery, PermissionAssignmentListItem, PositionListItem,
-    PositionTemplateListItem, PractitionerListItem, PractitionerListQuery, StaffDirectoryItem,
-    StaffFilterFacetQuery, StaffFilterFacets, StaffListItem, StaffListQuery,
-    UpdateFeatureEntitlementRequest, UpdateStaffRequest, UpsertPractitionerProfileRequest,
+    AdminLimitQuery, AdminListQuery, AuditEventListItem, AuditEventListQuery, AuditEventStatistics,
+    AuthorityAppointmentListItem, AuthorityAppointmentStaff, AuthorityAppointmentStaffQuery,
+    CommitteeListItem, CreateAuthorityAppointmentRequest, CreateCommitteeRequest,
+    CreateDelegationRequest, CreateOrganizationUnitRequest, CreatePermissionAssignmentRequest,
+    CreatePositionRequest, CreatePositionTemplateRequest, CreateStaffRequest, DelegationListItem,
+    FeatureEntitlementListItem, OrganizationUnitListItem, OrganizationUnitListQuery,
+    PermissionAssignmentListItem, PositionListItem, PositionTemplateListItem, PractitionerListItem,
+    PractitionerListQuery, StaffDirectoryItem, StaffFilterFacetQuery, StaffFilterFacets, StaffKind,
+    StaffListItem, StaffListQuery, UpdateFeatureEntitlementRequest, UpdateStaffRequest,
+    UpsertPractitionerProfileRequest,
 };
 use hms_domain::deployment::{FeatureKey, PermissionCode};
 use uuid::Uuid;
@@ -31,6 +34,8 @@ const MAX_CODE_LEN: usize = 48;
 const MAX_NAME_LEN: usize = 160;
 const MAX_TEXT_LEN: usize = 240;
 const MAX_EMAIL_LEN: usize = 254;
+
+static AUDIT_STATISTICS_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 fn privileged_write_error(
     error: anyhow::Error,
@@ -115,8 +120,6 @@ impl AdminService {
         query: OrganizationUnitListQuery,
     ) -> Result<ListResponse<OrganizationUnitListItem>, ApiError> {
         require_admin_access(ctx, self.facility_id())?;
-        let unit_type = query.unit_type;
-        let is_active = query.is_active;
         let page = page_request(AdminListQuery {
             cursor: query.cursor,
             limit: query.limit,
@@ -127,8 +130,12 @@ impl AdminService {
             self.facility_id(),
             page.cursor,
             fetch_limit,
-            unit_type,
-            is_active,
+            OrganizationUnitFilters {
+                unit_type: query.unit_type,
+                is_active: query.is_active,
+                parent_unit_id: query.parent_unit_id,
+                roots_only: query.roots_only.unwrap_or_default(),
+            },
         )
         .await
         .map_err(|_| {
@@ -427,6 +434,55 @@ impl AdminService {
         }))
     }
 
+    pub async fn list_authority_appointment_staff(
+        &self,
+        ctx: &hms_access::RequestContext,
+        query: AuthorityAppointmentStaffQuery,
+    ) -> Result<ListResponse<AuthorityAppointmentStaff>, ApiError> {
+        require_high_risk_admin_access(
+            ctx,
+            self.facility_id(),
+            PermissionCode::AdminAuthorityManage,
+        )?;
+        super::auth_factor::privileged_actor(ctx)?;
+        let search = query
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(search) = search {
+            validate_text(search, MAX_NAME_LEN, "search")?;
+        }
+        if query.user_id.is_some() && (query.cursor.is_some() || search.is_some()) {
+            return Err(ApiError::bad_request(
+                "invalid_authority_appointment_staff_query",
+                "Use a staff reference or a name search.",
+            ));
+        }
+        let page = cursor_list::CursorPage {
+            cursor: query.cursor,
+            limit: query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, DEFAULT_LIMIT),
+        };
+        let rows = hms_db::admin::list_authority_appointment_staff(
+            self.pool(),
+            self.facility_id(),
+            page.cursor,
+            page.fetch_limit(),
+            search,
+            query.user_id,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "authority_appointment_staff_unavailable",
+                "Staff for this appointment could not be loaded.",
+            )
+        })?;
+        Ok(cursor_list::page_response(rows, page.limit, |row| {
+            row.user_id.to_string()
+        }))
+    }
+
     pub async fn create_authority_appointment(
         &self,
         ctx: &hms_access::RequestContext,
@@ -646,7 +702,11 @@ impl AdminService {
         require_staff_access(ctx, self.facility_id())?;
         let search = query.search;
         let is_active = query.is_active;
-        let practitioners_only = query.practitioners_only;
+        let staff_kind = if query.practitioners_only == Some(true) {
+            Some(StaffKind::Clinical)
+        } else {
+            query.staff_kind
+        };
         let department = query.department;
         let position = query.position;
         let page = page_request(AdminListQuery {
@@ -661,7 +721,7 @@ impl AdminService {
             fetch_limit,
             search,
             is_active,
-            practitioners_only,
+            staff_kind,
             department,
             position,
         )
@@ -1173,21 +1233,75 @@ impl AdminService {
         Ok(object(delegation))
     }
 
+    pub async fn audit_event_statistics(
+        &self,
+        ctx: &hms_access::RequestContext,
+    ) -> Result<ObjectResponse<AuditEventStatistics>, ApiError> {
+        require_admin_access(ctx, self.facility_id())?;
+        let unavailable = || ApiError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: "audit_statistics_unavailable",
+            message: "Audit statistics are temporarily unavailable.",
+            details: serde_json::json!({}),
+        };
+        let _permit = AUDIT_STATISTICS_SLOTS
+            .try_acquire()
+            .map_err(|_| unavailable())?;
+        match tokio::time::timeout(
+            std::time::Duration::from_millis(175),
+            hms_db::admin::audit_event_statistics(self.pool(), self.facility_id()),
+        )
+        .await
+        {
+            Ok(Ok(statistics)) => Ok(object(statistics)),
+            _ => Err(unavailable()),
+        }
+    }
+
     pub async fn list_audit_events(
         &self,
         ctx: &hms_access::RequestContext,
         query: AuditEventListQuery,
     ) -> Result<ListResponse<AuditEventListItem>, ApiError> {
         require_admin_access(ctx, self.facility_id())?;
+        if !hms_db::admin::audit_labels_supported(
+            query.category.as_deref(),
+            query.action.as_deref(),
+        ) || query.resource_type.as_deref().is_some_and(|resource| {
+            resource.trim().is_empty()
+                || resource.len() > 128
+                || resource.chars().any(char::is_control)
+        }) {
+            return Err(ApiError::bad_request(
+                "invalid_audit_filter",
+                "Use a supported audit category, action, and resource type.",
+            ));
+        }
+        if [query.start_date, query.end_date]
+            .into_iter()
+            .flatten()
+            .any(|date| !(1..=9999).contains(&date.year()))
+            || query
+                .start_date
+                .zip(query.end_date)
+                .is_some_and(|(start, end)| start > end)
+        {
+            return Err(ApiError::bad_request(
+                "invalid_audit_date_range",
+                "Choose dates within years 0001 through 9999, with the end on or after the start.",
+            ));
+        }
         let timestamp_desc = audit_timestamp_desc(query.ordering.as_deref())?;
-        let filters = AuditEventFilters::new(
-            query.search,
-            query.category,
-            query.action,
-            query.start_date,
-            query.end_date,
+        let filters = AuditEventFilters {
+            search: query.search,
+            category: query.category,
+            action: query.action,
+            actor_user_id: query.user_id,
+            resource_type: query.resource_type,
+            start_date: query.start_date,
+            end_date: query.end_date,
             timestamp_desc,
-        );
+        };
         let page = page_request(AdminListQuery {
             cursor: query.cursor,
             limit: query.limit,

@@ -1,6 +1,8 @@
-use hms_db::laboratory::NewSpecimen;
+use hms_db::laboratory::{NewSpecimen, SpecimenRejectionError};
 use hms_domain::deployment::PermissionCode;
-use hms_domain::laboratory::{CreateSpecimenRequest, LaboratoryListQuery, SpecimenListItem};
+use hms_domain::laboratory::{
+    CreateSpecimenRequest, LaboratoryListQuery, RejectLaboratorySpecimenRequest, SpecimenListItem,
+};
 use uuid::Uuid;
 
 use super::common;
@@ -102,19 +104,77 @@ impl LabSpecimensService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<ObjectResponse<SpecimenListItem>, ApiError> {
-        common::require_laboratory_access(
-            ctx,
-            self.facility_id(),
-            PermissionCode::LaboratoryOrderManage,
-        )?;
-        let _context = common::load_specimen_for_access(&self.state, ctx, id).await?;
-        let specimen = hms_db::laboratory::receive_specimen(self.pool(), self.facility_id(), id)
+        let actor = common::laboratory_order_actor(ctx, self.facility_id())?;
+        let target = common::load_specimen_for_access(&self.state, ctx, id).await?;
+        let specimen = hms_db::laboratory::receive_specimen_authorized(self.pool(), actor, target)
             .await
-            .map_err(|_| {
-                ApiError::conflict("specimen_receive_failed", "Specimen could not be received.")
+            .map_err(|error| {
+                if error
+                    .downcast_ref::<sqlx::Error>()
+                    .and_then(sqlx::Error::as_database_error)
+                    .is_some_and(|error| error.code().as_deref() == Some("55P03"))
+                {
+                    return ApiError::conflict(
+                        "specimen_receive_failed",
+                        "The specimen or order is being updated. Refresh before trying again.",
+                    );
+                }
+                common::repository_error(
+                    error,
+                    "specimen_receive_failed",
+                    "Specimen could not be received.",
+                )
             })?
             .ok_or_else(|| ApiError::not_found("specimen_not_found", "Specimen was not found."))?;
 
+        Ok(object(specimen))
+    }
+
+    pub async fn reject_specimen(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+        payload: RejectLaboratorySpecimenRequest,
+    ) -> Result<ObjectResponse<SpecimenListItem>, ApiError> {
+        let actor = common::laboratory_order_actor(ctx, self.facility_id())?;
+        let target = common::load_specimen_for_access(&self.state, ctx, id).await?;
+        let specimen = hms_db::laboratory::reject_specimen_authorized(
+            self.pool(),
+            actor,
+            target,
+            payload.reason,
+        )
+        .await
+        .map_err(|error| {
+            if let Some(error) = error.downcast_ref::<SpecimenRejectionError>() {
+                return match error {
+                    SpecimenRejectionError::InvalidReason => ApiError::bad_request(
+                        "specimen_rejection_reason_invalid",
+                        "Enter a reason for rejecting the specimen.",
+                    ),
+                    SpecimenRejectionError::Conflict => ApiError::conflict(
+                        "specimen_rejection_conflict",
+                        "This specimen cannot be rejected from its current state.",
+                    ),
+                };
+            }
+            if error
+                .downcast_ref::<sqlx::Error>()
+                .and_then(sqlx::Error::as_database_error)
+                .is_some_and(|e| e.code().as_deref() == Some("55P03"))
+            {
+                return ApiError::conflict(
+                    "specimen_rejection_busy",
+                    "The specimen is being updated. Refresh it before trying again.",
+                );
+            }
+            common::repository_error(
+                error,
+                "specimen_rejection_write_unconfirmed",
+                "Specimen rejection could not be confirmed.",
+            )
+        })?
+        .ok_or_else(|| ApiError::not_found("specimen_not_found", "Specimen was not found."))?;
         Ok(object(specimen))
     }
 }

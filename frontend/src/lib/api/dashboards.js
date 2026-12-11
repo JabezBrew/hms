@@ -25,11 +25,6 @@ function extractV2Snapshot(response) {
   return response?.data || {};
 }
 
-function metricValue(snapshot, key) {
-  const metric = (snapshot.metrics || []).find((candidate) => candidate.key === key);
-  return Number(metric?.value || 0);
-}
-
 function projectionMeta(response, snapshot = {}) {
   const meta = response?.meta || {};
   const hasGeneratedAt = Object.prototype.hasOwnProperty.call(meta, 'generated_at');
@@ -41,66 +36,11 @@ function projectionMeta(response, snapshot = {}) {
   };
 }
 
-function makeSectionSummary(status = 'normal') {
-  return {
-    status,
-    updated_at: null,
-  };
-}
-
 function adaptV2SnapshotToAdminSummary(response) {
   const snapshot = extractV2Snapshot(response);
-  const activePatients = metricValue(snapshot, 'active_patients');
-  const waitingVisits = metricValue(snapshot, 'waiting_visits');
-  const openInvoices = metricValue(snapshot, 'open_invoices');
-
   return {
-    kpis: {
-      active_patients: {
-        count: activePatients,
-      },
-      occupancy: {
-        total_beds: 0,
-        occupied_beds: 0,
-        percent: 0,
-      },
-      admissions_today: {
-        count: 0,
-        trend_pct: 0,
-      },
-      discharges_today: {
-        planned: 0,
-        completed: 0,
-        completion_rate: 0,
-      },
-      appointment_throughput: {
-        scheduled: waitingVisits,
-        completed: 0,
-        completion_rate: 0,
-      },
-      staffing_coverage: {
-        required_shifts: 0,
-        filled_shifts: 0,
-        critical_uncovered: 0,
-      },
-      compliance_risk: {
-        total: 0,
-        break_glass_pending_review: 0,
-        audit_anomalies_24h: 0,
-      },
-      billing: {
-        open_invoices: openInvoices,
-      },
-    },
-    section_summaries: {
-      capacity: makeSectionSummary('normal'),
-      workforce: makeSectionSummary('normal'),
-      compliance: makeSectionSummary('normal'),
-    },
-    alerts_top: [],
-    action_queue_top: [],
-    metrics: snapshot.metrics || [],
-    navigation: snapshot.navigation || { groups: [] },
+    metrics: Array.isArray(snapshot.metrics) ? snapshot.metrics : [],
+    navigation: snapshot.navigation,
     meta: projectionMeta(response, snapshot),
   };
 }
@@ -161,77 +101,8 @@ function adaptV2AppointmentsToClinicSchedule(response, params = {}) {
   };
 }
 
-function emptyV2WorkforceDetails() {
-  return {
-    summary: {
-      required_shifts: 0,
-      filled_shifts: 0,
-      next_2h_risks: 0,
-    },
-    uncovered_shifts: [],
-  };
-}
-
-function emptyV2ComplianceDetails() {
-  return {
-    summary: {
-      documentation_completeness_pct: 0,
-      break_glass_pending_review: 0,
-    },
-    break_glass_recent: [],
-    audit_anomalies_breakdown: [],
-  };
-}
-
 function unwrapV2List(response) {
   return Array.isArray(response?.data) ? response.data : [];
-}
-
-function lengthOfStayDays(dateValue) {
-  const date = dateValue ? new Date(dateValue) : null;
-  if (!date || Number.isNaN(date.getTime())) {
-    return 0;
-  }
-  return Math.max(1, Math.ceil((Date.now() - date.getTime()) / 86_400_000));
-}
-
-function adaptV2WardBoardPatient(item = {}) {
-  return {
-    id: item.admission_id,
-    admission_id: item.admission_id,
-    patient_id: item.patient_id,
-    patient_name: item.patient_display_name || 'Unknown Patient',
-    mrn: item.patient_code || '',
-    diagnosis: '',
-    ward_id: item.ward_id,
-    ward_name: item.ward_name || '',
-    bed_id: item.bed_id || null,
-    bed_number: item.bed_code || 'Unassigned',
-    admission_date: item.admitted_at,
-    length_of_stay: lengthOfStayDays(item.admitted_at),
-    alerts_count: 0,
-    tasks_count: Number(item.open_nursing_task_count || 0),
-    has_critical_alerts: false,
-    latest_vitals: null,
-    last_round_date: null,
-    estimated_discharge: null,
-  };
-}
-
-function adaptV2Discharge(item = {}, wardBoardByAdmission = new Map()) {
-  const wardPatient = wardBoardByAdmission.get(item.admission_case_id) || {};
-  return {
-    id: item.id,
-    admission_id: item.admission_case_id,
-    patient_id: item.patient_id,
-    patient_name: item.patient_display_name || wardPatient.patient_name || 'Unknown Patient',
-    mrn: item.patient_code || wardPatient.mrn || '',
-    ward_name: wardPatient.ward_name || '',
-    bed_number: wardPatient.bed_number || 'Unassigned',
-    estimated_discharge: item.discharged_at || item.requested_at,
-    length_of_stay: wardPatient.length_of_stay || 0,
-    status: item.status,
-  };
 }
 
 function adaptV2RecentPatient(item = {}) {
@@ -254,34 +125,13 @@ export const dashboardsApi = {
    * @returns {Promise<Object>} Inpatient doctor dashboard data
    */
   getInpatientDashboard: async (params = {}) => {
+    if (isRustV2ApiMode()) {
+      throw new Error('The inpatient dashboard is unavailable in Rust V2');
+    }
     try {
-      if (isRustV2ApiMode()) {
-        const signal = params.signal;
-        const [wardBoardResponse, dischargesResponse, tasksResponse] = await Promise.all([
-          v2Api.getWardBoard({ query: { limit: 20 }, signal }),
-          v2Api.getDischarges({ query: { limit: 20 }, signal }),
-          v2Api.getNursingTasks({ query: { limit: 20 }, signal }),
-        ]);
-        const wardPatients = unwrapV2List(wardBoardResponse).map(adaptV2WardBoardPatient);
-        const wardBoardByAdmission = new Map(wardPatients.map((patient) => [patient.admission_id, patient]));
-        return {
-          new_admissions: wardPatients,
-          my_patients: wardPatients,
-          planned_discharges: unwrapV2List(dischargesResponse).map((discharge) => (
-            adaptV2Discharge(discharge, wardBoardByAdmission)
-          )),
-          pending: {
-            results_to_review: 0,
-            orders_to_sign: unwrapV2List(tasksResponse).length,
-          },
-        };
-      }
-      return await apiClient.get('/dashboards/inpatient/');
+      return await apiClient.get('/dashboards/inpatient/', { signal: params.signal });
     } catch (error) {
       rethrowAbortError(error);
-      if (isRustV2ApiMode()) {
-        throw new Error(handleV2ApiError(error, 'Failed to fetch inpatient dashboard'));
-      }
       throw new Error(handleApiError(error, 'Failed to fetch inpatient dashboard'));
     }
   },
@@ -432,17 +282,7 @@ export const dashboardsApi = {
           query: { limit: 8 },
           signal: options.signal,
         });
-        return response?.data || {
-          summary: {
-            ward_count: 0,
-            high_occupancy_wards: 0,
-          },
-          wait_time: {
-            median_minutes: 0,
-            p95_minutes: 0,
-          },
-          wards: [],
-        };
+        return response?.data ?? null;
       }
       const endpoint = `/dashboards/admin-v2/capacity/${buildQueryString(params)}`;
       return await apiClient.get(endpoint, options);
@@ -463,7 +303,7 @@ export const dashboardsApi = {
   getAdminDashboardV2Workforce: async (params = {}, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        return emptyV2WorkforceDetails();
+        return null;
       }
       const endpoint = `/dashboards/admin-v2/workforce/${buildQueryString(params)}`;
       return await apiClient.get(endpoint, options);
@@ -484,7 +324,7 @@ export const dashboardsApi = {
   getAdminDashboardV2Compliance: async (params = {}, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        return emptyV2ComplianceDetails();
+        return null;
       }
       const endpoint = `/dashboards/admin-v2/compliance/${buildQueryString(params)}`;
       return await apiClient.get(endpoint, options);

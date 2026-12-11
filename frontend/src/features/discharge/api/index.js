@@ -29,13 +29,14 @@ function dischargeWardBoardWorkflowPath(discharge) {
 }
 
 function dischargeSummaryWorkflowPath(discharge) {
-  if (!discharge?.patient_id) {
+  if (!discharge?.patient_id || !discharge?.id || !discharge?.encounter_id) {
     return dischargeWardBoardWorkflowPath(discharge)
   }
 
   const params = new URLSearchParams({
-    action: 'add_note',
-    note_type: 'discharge_summary',
+    action: 'medical_discharge_summary',
+    summary_case: discharge.id,
+    visit: discharge.encounter_id,
   })
   return `/patients/${encodeURIComponent(discharge.patient_id)}?${params.toString()}`
 }
@@ -164,10 +165,12 @@ function deriveV2DischargeTasks(cases, params = {}) {
 }
 
 async function getV2DischargeCases(params = {}, options = {}) {
+  const admissionCaseId = params.admission || params.admission_id || params.admissionCaseId
   const response = await v2Api.getDischarges({
     query: {
       cursor: params.cursor || params.next_cursor,
       limit: normalizeLimit(params),
+      admission_case_id: admissionCaseId,
     },
     signal: options.signal,
   })

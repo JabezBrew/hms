@@ -16,6 +16,7 @@ export const inboxRoutes = [
       ROLES.PRACTITIONER,
       ROLES.PHYSICIAN,
     ],
+    capabilities: ['admission.manage'],
     layout: ROUTE_LAYOUTS.APP,
     title: 'Inbox | Hospital Management System',
     breadcrumbs: [{ label: 'Inbox', path: '/inbox' }],

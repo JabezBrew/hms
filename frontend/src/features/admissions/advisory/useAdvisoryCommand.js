@@ -24,6 +24,7 @@ export function useAdvisoryCommand(scope, patientId, caseId, onDenied) {
       if (controller.signal.aborted || !origin.isCurrent()) return;
       if (recover && command.uncertainty) acknowledgeWriteResponse(command.uncertainty);
       setState({ pending: false, unknown: false, saved, error: null, refreshFailed: false });
+      void client.invalidateQueries({ queryKey: advisoryKeys.inboxes() });
       try { await client.invalidateQueries({ queryKey: advisoryKeys.context(scope, patientId, caseId) }, { throwOnError: true }); }
       catch { if (!controller.signal.aborted && origin.isCurrent()) setState((old) => ({ ...old, refreshFailed: true })); }
     } catch (error) {

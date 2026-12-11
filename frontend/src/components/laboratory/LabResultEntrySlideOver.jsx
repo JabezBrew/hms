@@ -1,3 +1,12 @@
+import { useObservationScope, observationAdmitted, readObservation } from '@/features/laboratory/ordered-definition/readScope';
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
+import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { orderedDefinition, isObservationUnconfirmed } from '@/features/laboratory/ordered-definition/model';
+import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
+import { ResultEntrySpecimenSelect } from '@/features/laboratory/specimens/ResultEntrySpecimenSelect';
+import { resultEntrySpecimens, specimenSelectionCurrent } from '@/features/laboratory/specimens/resultEntrySpecimens';
+import { laboratoryApi } from '@/lib/api/laboratory';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import Save from 'lucide-react/dist/esm/icons/save.js';
@@ -6,7 +15,7 @@ import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js';
 import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js';
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,19 +50,23 @@ const calculateFlag = (value, refLow, refHigh) => {
   return "normal";
 };
 
-const createInitialResults = (order) => {
+const createInitialResults = (order, rust) => {
   if (!order?.order_tests) return [];
 
   return order.order_tests.reduce((pendingResults, orderTest) => {
-    const refRanges = orderTest.test?.reference_ranges || {};
+    const definition = rust ? orderedDefinition(orderTest.test?.ordered_definition) : null;
+    const refRanges = rust ? {} : orderTest.test?.reference_ranges || {};
     const defaultPopulation = refRanges.adult_male || refRanges.adult || Object.values(refRanges)[0] || {};
 
     const result = {
       order_test_id: orderTest.id,
-      test_name: orderTest.test?.name || orderTest.test?.short_name || "Unknown",
+      test_name: rust && definition.state === 'captured' ? definition.name : orderTest.test?.name || orderTest.test?.short_name || "Unknown",
       test_code: orderTest.test?.code || "",
       value: "",
-      unit: defaultPopulation.unit || orderTest.test?.unit || "",
+      unit: rust ? (definition.state === 'captured' ? definition.result_unit : null) : defaultPopulation.unit || orderTest.test?.unit || "",
+      ordered_definition: definition,
+      rust,
+      unitConfirmed: !rust,
       reference_low: defaultPopulation.low || defaultPopulation.min || null,
       reference_high: defaultPopulation.high || defaultPopulation.max || null,
       flag: null,
@@ -141,6 +154,8 @@ function ResultEntryBody({
   onFocusIndex,
   onKeyDown,
   onValueChange,
+  onUnitChange,
+  onUnitConfirmation,
 }) {
   return (
     <div className="flex-1 overflow-y-auto chronicle-scrollbar">
@@ -154,6 +169,8 @@ function ResultEntryBody({
           onFocusIndex={onFocusIndex}
           onKeyDown={onKeyDown}
           onValueChange={onValueChange}
+          onUnitChange={onUnitChange}
+          onUnitConfirmation={onUnitConfirmation}
         />
       )}
     </div>
@@ -177,10 +194,12 @@ function ResultEntryTable({
   onFocusIndex,
   onKeyDown,
   onValueChange,
+  onUnitChange,
+  onUnitConfirmation,
 }) {
   return (
     <div className="min-w-0">
-      <ResultEntryTableHeader />
+      <ResultEntryTableHeader rust={results[0]?.rust} />
       <div className="divide-y divide-border">
         {results.map((result, index) => (
           <ResultEntryRow
@@ -192,6 +211,8 @@ function ResultEntryTable({
             onFocusIndex={onFocusIndex}
             onKeyDown={onKeyDown}
             onValueChange={onValueChange}
+            onUnitChange={onUnitChange}
+            onUnitConfirmation={onUnitConfirmation}
           />
         ))}
       </div>
@@ -199,15 +220,14 @@ function ResultEntryTable({
   );
 }
 
-function ResultEntryTableHeader() {
+function ResultEntryTableHeader({ rust }) {
   return (
     <div className="sticky top-0 z-10 bg-card border-b border-border">
       <div className="grid grid-cols-12 gap-2 px-6 py-3 text-xs font-mono uppercase text-muted-foreground">
         <div className="col-span-4">Test</div>
         <div className="col-span-2">Value</div>
-        <div className="col-span-2">Unit</div>
-        <div className="col-span-2">Ref Range</div>
-        <div className="col-span-2">Flag</div>
+        <div className={rust ? "col-span-6" : "col-span-2"}>{rust ? "Entered unit" : "Unit"}</div>
+        {!rust && <><div className="col-span-2">Ref Range</div><div className="col-span-2">Flag</div></>}
       </div>
     </div>
   );
@@ -221,6 +241,8 @@ function ResultEntryRow({
   onFocusIndex,
   onKeyDown,
   onValueChange,
+  onUnitChange,
+  onUnitConfirmation,
 }) {
   const flagConfig = FLAG_CONFIGS[result.flag] || null;
   return (
@@ -234,7 +256,8 @@ function ResultEntryRow({
       style={{ animationDelay: `${index * 30}ms` }}
     >
       <div className="col-span-4 min-w-0">
-        <p className="font-medium text-sm truncate">{result.test_name}</p>
+        <p className="font-medium text-sm break-words [overflow-wrap:anywhere]">{result.test_name === '' ? 'Blank text' : result.test_name}</p>
+        <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
         {result.test_code && (
           <p className="font-mono text-xs text-muted-foreground">
             {result.test_code}
@@ -261,23 +284,17 @@ function ResultEntryRow({
         />
       </div>
 
-      <div className="col-span-2">
-        <span className="font-mono text-xs text-muted-foreground">
-          {result.unit || "-"}
-        </span>
-      </div>
-
-      <div className="col-span-2">
-        <ReferenceRangeText result={result} />
-      </div>
-
-      <div className="col-span-2">
-        {flagConfig ? (
-          <ResultFlagBadge flagConfig={flagConfig} />
-        ) : (
-          <span className="text-xs text-muted-foreground">-</span>
-        )}
-      </div>
+      {result.rust ? <div className="col-span-6 min-w-0 space-y-2 text-xs">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={result.unit !== null} onChange={event => onUnitChange(index, event.target.checked ? '' : null)} />Record a unit</label>
+        {result.unit !== null && <Input aria-label={`Entered unit for ${result.test_name}`} value={result.unit} onChange={event => onUnitChange(index, event.target.value)} />}
+        {result.ordered_definition.state === 'captured' && <p className="text-muted-foreground">Catalog suggestion is editable.</p>}
+        <label className="flex items-center gap-2"><input type="checkbox" checked={result.unitConfirmed} onChange={event => onUnitConfirmation(index, event.target.checked)} />Entered unit reviewed</label>
+        <p className="text-muted-foreground">Assessment: Not assessed</p>
+      </div> : <>
+        <div className="col-span-2"><span className="font-mono text-xs text-muted-foreground">{result.unit || '-'}</span></div>
+        <div className="col-span-2"><ReferenceRangeText result={result} /></div>
+        <div className="col-span-2">{flagConfig ? <ResultFlagBadge flagConfig={flagConfig} /> : <span className="text-xs text-muted-foreground">-</span>}</div>
+      </>}
     </div>
   );
 }
@@ -305,7 +322,7 @@ function ResultFlagBadge({ flagConfig }) {
   );
 }
 
-function ResultEntryFooter({ enteredCount, isSubmitting, onClose, onSave }) {
+function ResultEntryFooter({ enteredCount, isSubmitting, canSave = true, onClose, onSave }) {
   return (
     <footer className="px-6 py-4 border-t border-border bg-card">
       <div className="flex items-center justify-between">
@@ -326,7 +343,7 @@ function ResultEntryFooter({ enteredCount, isSubmitting, onClose, onSave }) {
           </Button>
           <Button
             onClick={onSave}
-            disabled={isSubmitting || enteredCount === 0}
+            disabled={isSubmitting || !canSave || enteredCount === 0}
             className="bg-sky-600 hover:bg-sky-700 text-white font-mono text-xs"
           >
             {isSubmitting ? (
@@ -364,18 +381,24 @@ const LabResultEntrySlideOver = ({
   order,
   specimen,
   onSuccess,
+  onReviewChanged,
 }) => {
   const bulkCreateMutation = useBulkCreateLabResults();
+  const scope = useObservationScope(open);
+  if (!open && scope.rust) return null;
+  if (open && scope.rust && !observationAdmitted(order)) return <ObservationUnavailable />;
 
   return (
     <LabResultEntrySlideOverContent
-      key={getResultEntryKey(order)}
+      key={`${scope.rust ? scope.lifetimeScope : 'legacy'}:${getResultEntryKey(order)}`}
       open={open}
       onClose={onClose}
       order={order}
       specimen={specimen}
       onSuccess={onSuccess}
+      onReviewChanged={onReviewChanged}
       bulkCreateMutation={bulkCreateMutation}
+      scope={scope}
     />
   );
 };
@@ -384,14 +407,30 @@ const LabResultEntrySlideOverContent = ({
   open,
   onClose,
   order,
-  specimen,
+  specimen: legacySpecimen,
   onSuccess,
+  onReviewChanged,
   bulkCreateMutation,
+  scope,
 }) => {
   // State for test results
-  const [results, setResults] = useState(() => createInitialResults(order));
+  const rust = isRustV2ApiMode();
+  const capture = useScopedNotifications('laboratory-result-entry');
+  const [unknown, setUnknown] = useState(false);
+  const [results, setResults] = useState(() => createInitialResults(order, rust));
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const specimens = useMemo(() => rust ? resultEntrySpecimens(order) : [], [order, rust]);
+  const [initialSpecimenId] = useState(() => specimens.length === 1 ? specimens[0].id : null);
+  const [selectedSpecimenId, setSelectedSpecimenId] = useState(null);
+  const automaticSpecimenId = specimens.length === 1 ? initialSpecimenId : null;
+  const specimen = rust
+    ? specimens.find(candidate => candidate.id === (selectedSpecimenId ?? automaticSpecimenId))
+    : legacySpecimen;
+  const [checkingSpecimen, setCheckingSpecimen] = useState(false);
+  const [specimenReviewChanged, setSpecimenReviewChanged] = useState(false);
+  const specimenCheck = useRef(null);
   const inputRefs = useRef([]);
+  useEffect(() => () => specimenCheck.current?.abort(), []);
 
   // Update a result value
   const handleValueChange = (index, value) => {
@@ -401,12 +440,15 @@ const LabResultEntrySlideOverContent = ({
           ? {
               ...result,
               value,
-              flag: calculateFlag(value, result.reference_low, result.reference_high),
+              flag: rust ? null : calculateFlag(value, result.reference_low, result.reference_high),
             }
           : result
       )
     );
   };
+
+  const handleUnitChange = (index, unit) => setResults(previous => previous.map((row, rowIndex) => rowIndex === index ? { ...row, unit, unitConfirmed: false } : row));
+  const handleUnitConfirmation = (index, unitConfirmed) => setResults(previous => previous.map((row, rowIndex) => rowIndex === index ? { ...row, unitConfirmed } : row));
 
   // Handle Enter key - move to next row
   const handleKeyDown = (e, index) => {
@@ -448,6 +490,8 @@ const LabResultEntrySlideOverContent = ({
 
   // Handle save
   const handleSave = async () => {
+    if (!specimen || unknown || specimenReviewChanged || specimenCheck.current || bulkCreateMutation.isPending
+      || (rust && validResults.some(result => !result.unitConfirmed))) return;
     if (validResults.length === 0) {
       toast.error("No results to save", {
         description: "Enter at least one result value before saving",
@@ -463,21 +507,43 @@ const LabResultEntrySlideOverContent = ({
       if (!proceed) return;
     }
 
+    const publisher = capture();
+    if (rust) {
+      const check = new AbortController();
+      specimenCheck.current = check;
+      setCheckingSpecimen(true);
+      try {
+        const currentOrder = await readObservation(scope, signal => laboratoryApi.getLabOrder(order.id, { signal }), check.signal);
+        if (!publisher.isCurrent() || check.signal.aborted) return;
+        if (!specimenSelectionCurrent(order, currentOrder, specimen.id, selectedSpecimenId !== null)
+          || getResultEntryKey(currentOrder) !== getResultEntryKey(order)) {
+          setSpecimenReviewChanged(true);
+          void onReviewChanged?.({ cancelRefetch: false });
+          return;
+        }
+      } catch (error) {
+        if (error?.name !== 'AbortError' && publisher.isCurrent()) toast.error('The current specimen could not be confirmed. Try again.');
+        return;
+      } finally {
+        specimenCheck.current = null;
+        if (!check.signal.aborted) setCheckingSpecimen(false);
+      }
+    }
+
     try {
       await bulkCreateMutation.mutateAsync({
         order_id: order.id,
         specimen_id: specimen.id,
-        performed_at: new Date().toISOString(),
+        ...(!rust ? { performed_at: new Date().toISOString() } : {}),
         results: validResults.map((r) => ({
           order_test_id: r.order_test_id,
           value: r.value,
           unit: r.unit,
-          reference_low: r.reference_low,
-          reference_high: r.reference_high,
-          flag: r.flag || "normal",
+          ...(!rust ? { reference_low: r.reference_low, reference_high: r.reference_high, flag: r.flag || "normal" } : {}),
         })),
       });
 
+      if (!publisher.isCurrent()) return;
       toast.success("Results saved successfully", {
         description: `Recorded ${validResults.length} result(s) for order ${order.order_number}`,
       });
@@ -485,13 +551,17 @@ const LabResultEntrySlideOverContent = ({
       onSuccess?.();
       onClose();
     } catch (error) {
-      toast.error("Failed to save results", {
-        description: error.message || "Please try again",
+      if (!publisher.isCurrent()) return;
+      if (isObservationUnconfirmed(error)) setUnknown(true);
+      toast.error(isObservationUnconfirmed(error) ? "Results may already be saved" : "Failed to save results", {
+        description: isObservationUnconfirmed(error) ? "Keep this entry unchanged. Review the saved records before making another change." : error.message || "Please try again",
       });
     }
   };
 
-  const isSubmitting = bulkCreateMutation.isPending;
+  const isSubmitting = checkingSpecimen || bulkCreateMutation.isPending;
+  const canEnterResults = !rust || Boolean(specimen);
+  const hasDraft = results.some(row => row.value !== '');
 
   return (
     <dialog
@@ -508,23 +578,40 @@ const LabResultEntrySlideOverContent = ({
       )}
     >
       <ResultEntryHeader order={order} onClose={onClose} />
+      {rust && <div className="border-b border-border px-6 py-4">
+        <ResultEntrySpecimenSelect
+          specimens={specimens}
+          specimen={specimen}
+          showSelect={specimens.length > 1 || !specimen}
+          onSelect={setSelectedSpecimenId}
+          disabled={isSubmitting || unknown || specimenReviewChanged || hasDraft}
+        />
+        {!specimen && hasDraft && <p role="alert" className="mt-2 text-sm">The selected specimen is unavailable. Reopen result entry to review the current record.</p>}
+      </div>}
       <ResultEntryProgress
         enteredCount={enteredCount}
         totalCount={totalCount}
         criticalCount={criticalResults.length}
         progressPercent={progressPercent}
       />
-      <ResultEntryBody
+      {unknown && <p role="alert" className="border-b border-border p-4 text-sm">Results may already be saved. Review the saved records before making another change.</p>}
+      {specimenReviewChanged && <p role="alert" className="border-b border-border p-4 text-sm">The order or its specimens changed. Reopen result entry to review the current record.</p>}
+      <fieldset disabled={unknown || specimenReviewChanged || isSubmitting} className="min-h-0 flex-1 overflow-y-auto">
+      {canEnterResults && <ResultEntryBody
         focusedIndex={focusedIndex}
         inputRefs={inputRefs}
         results={results}
         onFocusIndex={setFocusedIndex}
         onKeyDown={handleKeyDown}
         onValueChange={handleValueChange}
-      />
+        onUnitChange={handleUnitChange}
+        onUnitConfirmation={handleUnitConfirmation}
+      />}
+      </fieldset>
       <ResultEntryFooter
         enteredCount={enteredCount}
         isSubmitting={isSubmitting}
+        canSave={Boolean(specimen) && !unknown && !specimenReviewChanged && (!rust || validResults.every(result => result.unitConfirmed))}
         onClose={onClose}
         onSave={handleSave}
       />

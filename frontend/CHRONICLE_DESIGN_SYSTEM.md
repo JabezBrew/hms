@@ -14,9 +14,9 @@ Chronicle transforms clinical data from database rows into meaningful narratives
 
 | Role | Font | Usage |
 |------|------|-------|
-| Display | `Cormorant Garamond` | Patient names, page titles |
-| Interface | `DM Sans` | Navigation, controls, body copy, section headers, labels |
-| Data | `IBM Plex Mono` | MRNs, vitals, timestamps, clinical data |
+| Display | `Timeless Serif` | Patient names, editorial page titles |
+| Interface | `Timeless` | Navigation, controls, body copy, section headers, labels |
+| Data | `IBM Plex Mono` | MRNs, vitals, timestamps, clinical codes |
 
 ```css
 .font-display { font-family: var(--font-fraunces); }
@@ -25,8 +25,8 @@ Chronicle transforms clinical data from database rows into meaningful narratives
 ```
 
 Fonts are served locally from `public/assets/`. The legacy `--font-fraunces`
-token remains the display alias for Cormorant Garamond; `--font-dm-sans` and
-Tailwind `font-sans` use the actual DM Sans interface font. Keep display serif
+token remains the display alias for `Timeless Serif`; `--font-dm-sans` and
+Tailwind `font-sans` use `Timeless` (`TimelessSans-Grotesk` Regular/Medium/Semibold/Bold). Keep display serif
 type out of operational controls and dense clinical text.
 
 ---
@@ -35,17 +35,21 @@ type out of operational controls and dense clinical text.
 
 ### Base
 
-#### Light (Warm Cream)
-- Background: `oklch(0.975 0.004 70)` - warm stone
-- Foreground: `oklch(0.22 0.012 55)` - warm charcoal text
-- Card: `oklch(1 0 0)` - elevated surface
-- Border: `oklch(0.90 0.005 60)` - subtle dividers
+#### Light (River Teal & Warm Stone)
+- Page Canvas (`--background`): `#f5f6f2` - warm stone canvas around the floating sidebar & workspace sheet
+- Floating Sidebar (`--sidebar`): `#fafaf7` - elevated warm rail (`rounded-[24px]`)
+- Workspace Sheet & Cards (`--card`): `#ffffff` - crisp white paper surface
+- Foreground (`--foreground`): `#20332d` - deep forest-slate ink
+- Primary Action (`--primary`): `#196b5b` (hover `#15594d`) - River Teal
+- Secondary / Selected Tint (`--secondary`): `#e5f1e9` - soft sage
+- Border (`--border`): `#dfe5df` - subtle sage-stone hairline dividers
 
-#### Dark (Warm Stone)
-- Background: `oklch(0.14 0.01 50)` - warm charcoal
-- Foreground: `oklch(0.97 0.005 60)` - warm white
-- Card: `oklch(0.18 0.01 50)` - elevated surface
-- Border: `oklch(0.25 0.01 50)` - subtle dividers
+#### Dark (Deep River Slate)
+- Background: `#0f1715` - deep river slate
+- Foreground: `#edf3f0` - warm off-white
+- Card: `#172421` - elevated slate surface
+- Primary Action: `#44b59e` - luminous river teal
+- Border: `#263833` - subtle dividers
 
 ### Accents
 | Color | OKLCH | Usage |

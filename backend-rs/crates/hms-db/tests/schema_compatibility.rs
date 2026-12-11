@@ -18,6 +18,134 @@ async fn historical(pool: &hms_db::PgPool, before: i64) {
         .await
         .expect("historical migrations apply");
 }
+
+#[tokio::test]
+async fn workflow_rollout_recognizes_each_committed_fence_and_refuses_drift() {
+    const PREDECESSOR: i64 = 202612100060;
+    const CURRENT: i64 = hms_db::schema_compatibility::REQUIRED_RUNTIME_SCHEMA_EPOCH;
+    let database = hms_db::test_support::TestDatabase::create().unwrap();
+    let pool = hms_db::connect(database.database_url()).await.unwrap();
+
+    historical(&pool, PREDECESSOR + 1).await;
+    assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), PREDECESSOR);
+    for version in PREDECESSOR + 1..CURRENT {
+        historical(&pool, version + 1).await;
+        assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), version);
+        assert!(require_runtime_schema(&pool).await.is_err());
+    }
+    hms_db::migrate::run(&pool).await.unwrap();
+    assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), CURRENT);
+    require_runtime_schema(&pool).await.unwrap();
+
+    for (table, trigger) in [
+        (
+            "lab_orders",
+            "laboratory_order_selected_panels_require_bindings",
+        ),
+        (
+            "department_roster_practitioner_windows",
+            "department_roster_guard_practitioner_window",
+        ),
+        (
+            "inventory_procurement_delivery_progress",
+            "inventory_procurement_balance_rows",
+        ),
+        (
+            "billing_catalog_changes",
+            "billing_catalog_changes_immutable",
+        ),
+        (
+            "patient_consent_commands",
+            "patient_consent_command_immutable",
+        ),
+        (
+            "patient_consent_commands",
+            "patient_consent_command_no_truncate",
+        ),
+        (
+            "configured_chart_assignment_changes",
+            "configured_chart_assignment_change_no_truncate",
+        ),
+        ("payments", "payment_command_identity_guard"),
+        (
+            "discharge_cancellation_events",
+            "discharge_cancellation_event_scope",
+        ),
+        (
+            "discharge_cancellation_events",
+            "discharge_cancellation_event_immutable",
+        ),
+    ] {
+        sqlx::query(&format!("ALTER TABLE {table} DISABLE TRIGGER {trigger}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(committed_breaking_epoch(&pool).await.is_err());
+        sqlx::query(&format!("ALTER TABLE {table} ENABLE TRIGGER {trigger}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    sqlx::query("ALTER TABLE patient_contact_details DROP CONSTRAINT patient_contact_details_same_facility_fk")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    sqlx::query(
+        "ALTER TABLE patient_contact_details ADD CONSTRAINT patient_contact_details_same_facility_fk
+         FOREIGN KEY (facility_id, patient_id) REFERENCES patients (facility_id, id) ON DELETE RESTRICT",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("DROP INDEX audit_export_results_expiry_idx")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    sqlx::query(
+        "CREATE INDEX audit_export_results_expiry_idx ON audit_export_results
+         (facility_id, expires_at, actor_user_id, request_id)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    sqlx::query("DROP INDEX audit_export_results_expiry_idx")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE INDEX audit_export_results_expiry_idx ON audit_export_results
+         (expires_at, facility_id, actor_user_id, request_id)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), CURRENT);
+
+    sqlx::query("UPDATE _sqlx_migrations SET version=209901010066 WHERE version=$1")
+        .bind(CURRENT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    sqlx::query("UPDATE _sqlx_migrations SET version=$1 WHERE version=209901010066")
+        .bind(CURRENT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version,description,success,checksum,execution_time) VALUES (209901010067,'unexpected',true,decode('00','hex'),0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+}
+
 #[tokio::test]
 async fn new_runtime_requires_laboratory_epoch_while_probe_preserves_historical_epochs() {
     let database = hms_db::test_support::TestDatabase::create().unwrap();
@@ -61,8 +189,17 @@ async fn new_runtime_requires_laboratory_epoch_while_probe_preserves_historical_
     historical(&pool, 202611030033).await;
     assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), 202611020032);
     assert!(require_runtime_schema(&pool).await.is_err());
-    hms_db::migrate::run(&pool).await.unwrap();
+    historical(&pool, 202611040034).await;
     assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), 202611030033);
+    assert!(require_runtime_schema(&pool).await.is_err());
+    historical(&pool, 202611050035).await;
+    assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), 202611040034);
+    assert!(require_runtime_schema(&pool).await.is_err());
+    hms_db::migrate::run(&pool).await.unwrap();
+    assert_eq!(
+        committed_breaking_epoch(&pool).await.unwrap(),
+        hms_db::schema_compatibility::REQUIRED_RUNTIME_SCHEMA_EPOCH
+    );
     require_runtime_schema(&pool).await.unwrap();
     let identities:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM facilities),(SELECT count(*) FROM users),(SELECT count(*) FROM audit_events)").fetch_one(&pool).await.unwrap();
     assert_eq!(identities, (0, 0, 0));
@@ -1028,3 +1165,12 @@ async fn category25_exact_version_one_default_is_required_before_runtime_startup
 
 #[path = "schema_compatibility/laboratory_catalog.rs"]
 mod laboratory_catalog;
+
+#[path = "schema_compatibility/laboratory_ordered_definition.rs"]
+mod laboratory_ordered_definition;
+
+#[path = "schema_compatibility/migration_admission.rs"]
+mod migration_admission;
+
+#[path = "schema_compatibility/laboratory_test_definitions.rs"]
+mod laboratory_test_definitions;

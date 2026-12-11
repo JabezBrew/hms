@@ -71,7 +71,8 @@ impl ClinicalService {
             request_id: Some(ctx.request_id.clone()),
             authorization: super::prescription_courses::authorization(ctx, deadline),
             can_manage: false,
-            override_ownership: false,
+            override_ownership: hms_access::require_admin_authority_access(ctx, self.facility_id())
+                .is_ok(),
         };
         Ok(object(
             note_previews::preview(self.pool(), actor, patient, input)

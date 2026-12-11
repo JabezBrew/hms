@@ -160,8 +160,11 @@ async fn organization_unit_lists_can_filter_by_type_and_active_state() {
         facility_id,
         None,
         100,
-        Some(OrgUnitType::Facility),
-        Some(true),
+        hms_db::admin::OrganizationUnitFilters {
+            unit_type: Some(OrgUnitType::Facility),
+            is_active: Some(true),
+            ..Default::default()
+        },
     )
     .await
     .expect("facility units list");
@@ -228,6 +231,8 @@ async fn audit_events_are_filtered_server_side() {
         search: Some("invoice".to_owned()),
         action: Some("UPDATE".to_owned()),
         category: Some("BILLING".to_owned()),
+        actor_user_id: Some(owner_id),
+        resource_type: Some("invoice".to_owned()),
         start_date: Some(chrono::Utc::now().date_naive()),
         end_date: Some(chrono::Utc::now().date_naive()),
         timestamp_desc: true,
@@ -240,6 +245,109 @@ async fn audit_events_are_filtered_server_side() {
     assert_eq!(events[0].event_type, "billing.invoice.updated");
     assert_eq!(events[0].resource_type, "invoice");
     assert_eq!(events[0].resource_id, Some(invoice_id));
+}
+
+#[tokio::test]
+async fn audit_event_filters_and_actor_projection_respect_facility_scope() {
+    use hms_db::admin::{list_audit_events, AuditEventFilters};
+
+    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
+        .await
+        .expect("hospital fixture is available");
+    let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
+        .await
+        .expect("facility query succeeds")
+        .expect("facility exists");
+    let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let other_facility = Uuid::new_v4();
+    let other_actor = Uuid::new_v4();
+
+    sqlx::query(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         VALUES ($1, 'AUDIT-OTHER', 'Synthetic audit facility', 'hospital')",
+    )
+    .bind(other_facility)
+    .execute(&pool)
+    .await
+    .expect("second facility inserts");
+    sqlx::query(
+        "INSERT INTO users (id, facility_id, email, display_name, password_hash)
+         VALUES ($1, $2, 'synthetic-audit@hms.local', 'Synthetic Foreign Actor', 'placeholder')",
+    )
+    .bind(other_actor)
+    .bind(other_facility)
+    .execute(&pool)
+    .await
+    .expect("foreign actor inserts");
+
+    for (facility, actor, resource_type, request_id) in [
+        (facility_id, owner_id, "audit_fixture", "audit-local"),
+        (
+            facility_id,
+            owner_id,
+            "audit_fixture_extra",
+            "audit-partial",
+        ),
+        (facility_id, other_actor, "audit_fixture", "audit-malformed"),
+        (other_facility, owner_id, "audit_fixture", "audit-foreign"),
+    ] {
+        hms_db::admin::insert_audit_event(
+            &pool,
+            NewAuditEvent {
+                facility_id: facility,
+                actor_user_id: Some(actor),
+                request_id: Some(request_id.to_owned()),
+                event_type: "audit.fixture.created".to_owned(),
+                resource_type: resource_type.to_owned(),
+                resource_id: None,
+                metadata: json!({}),
+            },
+        )
+        .await
+        .expect("audit event inserts");
+    }
+
+    let exact_resource = AuditEventFilters {
+        resource_type: Some("audit_fixture".to_owned()),
+        ..Default::default()
+    };
+    let events = list_audit_events(&pool, facility_id, None, 10, exact_resource.clone())
+        .await
+        .expect("scoped audit list");
+    assert_eq!(events.len(), 2);
+    let redacted = events
+        .iter()
+        .find(|event| event.request_id.as_deref() == Some("audit-malformed"))
+        .expect("malformed audit row is retained");
+    assert_eq!(redacted.actor_user_id, None);
+    assert_eq!(redacted.actor_display_name, None);
+
+    let local_actor = AuditEventFilters {
+        actor_user_id: Some(owner_id),
+        ..exact_resource.clone()
+    };
+    let matching = list_audit_events(&pool, facility_id, None, 10, local_actor)
+        .await
+        .expect("local actor audit list");
+    assert_eq!(matching.len(), 1);
+    assert_eq!(matching[0].request_id.as_deref(), Some("audit-local"));
+    assert_eq!(matching[0].actor_user_id, Some(owner_id));
+
+    for filters in [
+        AuditEventFilters {
+            actor_user_id: Some(other_actor),
+            ..exact_resource.clone()
+        },
+        AuditEventFilters {
+            search: Some("Synthetic Foreign Actor".to_owned()),
+            ..exact_resource
+        },
+    ] {
+        let unmatched = list_audit_events(&pool, facility_id, None, 10, filters)
+            .await
+            .expect("filters do not discover foreign identity");
+        assert!(unmatched.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -504,7 +612,7 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
         25,
         Some("akosua".to_owned()),
         Some(true),
-        Some(true),
+        Some(hms_domain::admin::StaffKind::Clinical),
         None,
         None,
     )

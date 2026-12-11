@@ -97,7 +97,6 @@ class BaseWebSocket {
    */
   setupEventHandlers() {
     this.ws.onopen = () => {
-      console.log('[WebSocket] Connected to', this.path);
       this.reconnectAttempts = 0;
       this.reconnectDelay = INITIAL_RECONNECT_DELAY;
       this.startPingInterval();
@@ -105,7 +104,6 @@ class BaseWebSocket {
     };
 
     this.ws.onclose = (event) => {
-      console.log('[WebSocket] Disconnected:', event.code, event.reason);
       this.clearTimers();
       this.emit('connection.close', { code: event.code, reason: event.reason });
 
@@ -218,9 +216,6 @@ class BaseWebSocket {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectAttempts++;
-      console.log(
-        `[WebSocket] Reconnecting (attempt ${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`
-      );
       this.connect();
     }, this.reconnectDelay);
 

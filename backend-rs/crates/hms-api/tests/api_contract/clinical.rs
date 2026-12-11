@@ -1,5 +1,780 @@
 use super::*;
 
+async fn assert_chart_receipt_expires_while_waiting(
+    app: &TestApp,
+    reader: &Actor,
+    (recipient, owner): (Uuid, Uuid),
+    patient: Uuid,
+    receipt_path: &str,
+    permission: PermissionCode,
+    delegated: bool,
+) {
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let permission = hms_db::codec::encode(permission).unwrap();
+    let versions: (i64, i64) =
+        sqlx::query_as("SELECT session_version,permission_version FROM users WHERE id=$1")
+            .bind(recipient)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let mut gate = pool.begin().await.unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM patients WHERE facility_id=$1 AND id=$2 FOR UPDATE")
+        .bind(facility)
+        .bind(patient)
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+
+    // Set up the sole temporary grant without altering the session. The grant
+    // itself remains unchanged throughout the measured receipt request.
+    sqlx::query("DELETE FROM user_permissions WHERE user_id=$1 AND permission_code=$2")
+        .bind(recipient)
+        .bind(&permission)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let statement = if delegated {
+        "WITH point AS MATERIALIZED(SELECT clock_timestamp() at)
+         INSERT INTO delegations(id,facility_id,delegator_user_id,delegate_user_id,permission_code,
+                                 starts_at,ends_at,status,reason)
+         SELECT gen_random_uuid(),$1,$2,$3,$4,point.at-interval '1 minute',point.at+interval '4 seconds',
+                'active','Synthetic chart receipt proof' FROM point RETURNING ends_at"
+    } else {
+        "WITH point AS MATERIALIZED(SELECT clock_timestamp() at)
+         INSERT INTO permission_assignments(id,facility_id,granted_by_user_id,grantee_user_id,
+                                             permission_code,scope_type,starts_at,ends_at,status)
+         SELECT gen_random_uuid(),$1,$2,$3,$4,'facility',point.at-interval '1 minute',point.at+interval '4 seconds',
+                'active' FROM point RETURNING ends_at"
+    };
+    let expires_at: chrono::DateTime<Utc> = sqlx::query_scalar(statement)
+        .bind(facility)
+        .bind(owner)
+        .bind(recipient)
+        .bind(&permission)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let reader = reader.clone();
+    let receipt_path = receipt_path.to_owned();
+    let pending_app = app.clone();
+    let pending = tokio::spawn(async move { api_get(pending_app, &reader, receipt_path).await });
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+                   AND $1=ANY(pg_blocking_pids(pid)) AND query ILIKE '%FROM patients%FOR SHARE%')",
+            )
+            .bind(blocker)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            assert!(
+                !pending.is_finished(),
+                "authorized receipt reaches the held patient"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("receipt began before expiry and reached the real patient lock");
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT CEIL(EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp()))*1000)::bigint",
+    )
+    .bind(expires_at)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        remaining > 0,
+        "the only grant is live while the receipt waits"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(remaining as u64 + 25)).await;
+    gate.rollback().await.unwrap();
+    let denied = pending.await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let body = json_body(denied).await;
+    assert_eq!(body["error"]["code"], "configured_chart_access_denied");
+    assert!(body.get("data").is_none());
+    let after: (i64, i64) =
+        sqlx::query_as("SELECT session_version,permission_version FROM users WHERE id=$1")
+            .bind(recipient)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        after, versions,
+        "natural expiry did not revoke or version the session"
+    );
+
+    // Restore the permanent fixture before the next authority branch.
+    sqlx::query("INSERT INTO user_permissions(user_id,permission_code) VALUES ($1,$2)")
+        .bind(recipient)
+        .bind(&permission)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn configured_admission_chart_requires_the_current_ward_for_critical_publication() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let clinician = Uuid::new_v4();
+    let email = format!("chart-clinician-{}@hms.local", clinician.simple());
+    sqlx::query("INSERT INTO users(id,facility_id,email,display_name,password_hash) SELECT $1,facility_id,$2,'Synthetic chart clinician',password_hash FROM users WHERE id=$3")
+        .bind(clinician).bind(&email).bind(owner).execute(&pool).await.unwrap();
+    for permission in [
+        PermissionCode::ClinicalDocumentationView,
+        PermissionCode::ClinicalDocumentationManage,
+        PermissionCode::PatientDemographicsView,
+    ] {
+        grant_test_permission(&app, clinician, permission).await;
+    }
+    for feature in [FeatureKey::Patients, FeatureKey::Encounters] {
+        grant_test_feature(&app, clinician, feature).await;
+    }
+    for visibility in [
+        PatientDataVisibility::Demographics,
+        PatientDataVisibility::FullClinical,
+    ] {
+        grant_test_patient_visibility(&app, clinician, visibility).await;
+        grant_test_patient_visibility(&app, owner, visibility).await;
+    }
+    let patient = hms_db::patients::create_patient(
+        &pool,
+        hms_db::patients::NewPatient {
+            id: Uuid::new_v4(),
+            facility_id: facility,
+            created_by_user_id: owner,
+            request_id: None,
+            patient_code: "SYN-CONFIGURED-CHART".into(),
+            first_name: "Synthetic".into(),
+            last_name: "Chart Fixture".into(),
+            date_of_birth: chrono::NaiveDate::from_ymd_opt(1990, 1, 1).unwrap(),
+            sex: hms_domain::patients::Sex::Female,
+            duplicate_override: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    for user in [owner, clinician] {
+        sqlx::query("INSERT INTO patient_contexts(id,facility_id,user_id,patient_id,context_kind) VALUES(gen_random_uuid(),$1,$2,$3,'inpatient') ON CONFLICT DO NOTHING")
+            .bind(facility).bind(user).bind(patient).execute(&pool).await.unwrap();
+    }
+    let ward: Uuid =
+        sqlx::query_scalar("SELECT id FROM wards WHERE facility_id=$1 AND status='active' LIMIT 1")
+            .bind(facility)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let admission = Uuid::new_v4();
+    sqlx::query("INSERT INTO admission_cases(id,facility_id,patient_id,ward_id,status,admitted_at) VALUES($1,$2,$3,$4,'admitted',clock_timestamp()-interval '15 minutes')")
+        .bind(admission).bind(facility).bind(patient).bind(ward).execute(&pool).await.unwrap();
+    let owner_auth = Actor::login(&app, "owner@hms.local").await.bearer();
+    let clinician_auth = Actor::login(&app, &email).await.bearer();
+    let call = |auth: &str, method: Method, uri: String, input: Value| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(AUTHORIZATION, auth)
+                .header("content-type", "application/json")
+                .body(Body::from(input.to_string()))
+                .unwrap(),
+        )
+    };
+    let template = Uuid::new_v4();
+    let publish_request = Uuid::new_v4();
+    let response = call(&owner_auth, Method::PUT, format!("/api/v2/clinical/configured-chart-templates/{template}"), json!({
+        "client_request_id":publish_request,"expected_version":0,"active":true,
+        "schema":{"title":"Synthetic admission chart","scope":"admission","fields":[
+            {"key":"reading","label":"Reading","required":true,"rule":{"kind":"numeric","bounds":{"critical_high":20}}}
+        ]}
+    })).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let original = format!(
+        "/api/v2/clinical/configured-chart-templates/publication-requests/{publish_request}"
+    );
+    let response = call(&clinician_auth, Method::GET, original.clone(), json!(null))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = call(&owner_auth, Method::GET, original, json!(null))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let original = json_body(response).await;
+    assert_eq!(
+        original["data"]["client_request_id"],
+        json!(publish_request)
+    );
+    assert_eq!(original["data"]["published_by_user_id"], json!(owner));
+    assert_eq!(original["data"]["template"]["id"], json!(template));
+    let directory = format!("/api/v2/patients/{patient}/clinical/configured-charts");
+    let assignment = Uuid::new_v4();
+    let assign = json!({"client_request_id":assignment,"template_id":template,"template_version":1,"admission_id":admission});
+    let forbidden = call(
+        &clinician_auth,
+        Method::POST,
+        directory.clone(),
+        assign.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        call(&owner_auth, Method::POST, directory.clone(), assign)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let detail = format!("{directory}/{assignment}");
+    assert_eq!(
+        call(&clinician_auth, Method::GET, detail.clone(), json!(null))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let observations = format!("{detail}/observations");
+    let observation = Uuid::new_v4();
+    let command = json!({"client_request_id":observation,"assignment_version":1,"measured_at":Utc::now()-Duration::minutes(1),"values":{"reading":{"kind":"number","value":50}}});
+    assert_eq!(
+        call(
+            &clinician_auth,
+            Method::POST,
+            observations.clone(),
+            command.clone()
+        )
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            call(
+                &owner_auth,
+                Method::POST,
+                observations.clone(),
+                command.clone()
+            )
+            .await
+            .unwrap()
+            .status(),
+            StatusCode::OK
+        );
+    }
+    let alerts: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM nursing_alerts WHERE facility_id=$1 AND admission_case_id=$2 AND patient_id=$3 AND severity='critical'")
+        .bind(facility).bind(admission).bind(patient).fetch_all(&pool).await.unwrap();
+    assert_eq!(alerts.len(), 1);
+    assert_ne!(alerts[0], observation);
+    let pause = json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"status":"paused"});
+    assert_eq!(
+        call(&owner_auth, Method::PATCH, detail.clone(), pause)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let resume = json!({"client_request_id":Uuid::new_v4(),"expected_version":2,"status":"active"});
+    assert_eq!(
+        call(&clinician_auth, Method::PATCH, detail, resume)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    grant_test_permission(&app, clinician, PermissionCode::WardBoardViewAll).await;
+    let reader = Actor::login(&app, &email).await;
+    let owned = Uuid::new_v4();
+    let assigned = api_post_json(
+        app.clone(),
+        &reader,
+        &directory,
+        json!({
+            "client_request_id": owned, "template_id": template, "template_version": 1,
+            "admission_id": admission,
+        }),
+    )
+    .await;
+    assert_eq!(assigned.status(), StatusCode::OK);
+    let receipt = format!("{directory}/command-requests/assignment/{owned}");
+    assert_eq!(
+        api_get(app.clone(), &reader, &receipt).await.status(),
+        StatusCode::OK
+    );
+    assert_chart_receipt_expires_while_waiting(
+        &app,
+        &reader,
+        (clinician, owner),
+        patient,
+        &receipt,
+        PermissionCode::ClinicalDocumentationManage,
+        true,
+    )
+    .await;
+    assert_chart_receipt_expires_while_waiting(
+        &app,
+        &reader,
+        (clinician, owner),
+        patient,
+        &receipt,
+        PermissionCode::WardBoardViewAll,
+        false,
+    )
+    .await;
+    assert_eq!(
+        api_get(app.clone(), &reader, &receipt).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn configured_chart_keeps_published_schema_observations_and_trends_patient_scoped() {
+    let app = app().await;
+    let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    grant_test_patient_visibility(&app, owner, PatientDataVisibility::FullClinical).await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let patient = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO patients (id, facility_id, patient_code, first_name, last_name, date_of_birth,
+                               sex, status, record_status, vital_status)
+         VALUES ($1,$2,$3,'Synthetic','Chart Recovery','2000-01-01','other','active','registered','presumed_alive')",
+    )
+    .bind(patient)
+    .bind(facility)
+    .bind(format!("SYN-CHART-{}", patient.simple()))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let other_patient: Uuid = sqlx::query_scalar(
+        "SELECT id FROM patients WHERE facility_id=$1 AND id<>$2 AND record_status='registered'
+           AND vital_status<>'deceased' ORDER BY id LIMIT 1",
+    )
+    .bind(facility)
+    .bind(patient)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for scoped_patient in [patient, other_patient] {
+        sqlx::query("INSERT INTO patient_contexts(id,facility_id,user_id,patient_id,context_kind) VALUES(gen_random_uuid(),$1,$2,$3,'recent') ON CONFLICT DO NOTHING")
+            .bind(facility).bind(owner).bind(scoped_patient).execute(&pool).await.unwrap();
+    }
+    let auth = Actor::login(&app, "owner@hms.local").await.bearer();
+    let call = |method: Method, uri: String, body: serde_json::Value| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(AUTHORIZATION, auth.clone())
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    let chart = Uuid::new_v4();
+    let template = format!("/api/v2/clinical/configured-chart-templates/{chart}");
+    let mut schema = json!({"title":"Synthetic monitoring", "scope":"patient", "fields":[
+        {"key":"intake", "label":"Intake", "required":true, "rule":{"kind":"numeric", "bounds":{"min":0,"unit":"mL"}}},
+        {"key":"output", "label":"Output", "required":true, "rule":{"kind":"numeric", "bounds":{"min":0,"unit":"mL"}}},
+        {"key":"balance", "label":"Balance", "required":true, "rule":{"kind":"calculated", "bounds":{"unit":"mL","critical_high":50}, "terms":[{"field":"intake","subtract":false},{"field":"output","subtract":true}]}},
+        {"key":"precise", "label":"Precise measurement", "required":false, "rule":{"kind":"numeric","bounds":{}}},
+        {"key":"pair", "label":"Paired precision", "required":false, "rule":{"kind":"paired","components":[
+            {"key":"first","label":"First","bounds":{}},
+            {"key":"second","label":"Second","bounds":{}}
+        ]}},
+    ]});
+    let publish_request = Uuid::new_v4();
+    let response = call(Method::PUT, template.clone(), json!({"client_request_id":publish_request,"expected_version":0,"active":true,"schema":schema})).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let assignment = Uuid::new_v4();
+    let directory = format!("/api/v2/patients/{patient}/clinical/configured-charts");
+    let response = call(
+        Method::POST,
+        directory.clone(),
+        json!({"client_request_id":assignment,"template_id":chart,"template_version":1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    schema["fields"][2]["rule"]["bounds"]["unit"] = json!("L");
+    let response = call(Method::PUT, template, json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"active":true,"schema":schema})).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let original = call(
+        Method::GET,
+        format!(
+            "/api/v2/clinical/configured-chart-templates/publication-requests/{publish_request}"
+        ),
+        json!(null),
+    )
+    .await
+    .unwrap();
+    assert_eq!(original.status(), StatusCode::OK);
+    let original = json_body(original).await;
+    assert_eq!(original["data"]["template"]["version"], 1);
+    assert_eq!(
+        original["data"]["template"]["schema"]["fields"][2]["rule"]["bounds"]["unit"],
+        "mL"
+    );
+    let observation_id = Uuid::new_v4();
+    let measurement = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let detail = format!("{directory}/{assignment}");
+    let observations = format!("{detail}/observations");
+    let precise = 1801.4991239876542_f64;
+    let observation = json!({
+        "client_request_id":observation_id,"assignment_version":1,"measured_at":measurement,
+        "values":{
+            "intake":{"kind":"number","value":90},
+            "output":{"kind":"number","value":20},
+            "precise":{"kind":"number","value":precise},
+            "pair":{"kind":"paired","value":{"first":precise,"second":3}},
+        }
+    });
+    assert!(observation.to_string().contains("1801.4991239876542"));
+    for _ in 0..2 {
+        let response = call(Method::POST, observations.clone(), observation.clone())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = json_body(response).await;
+        assert_eq!(
+            saved["data"]["values"]["balance"]["value"].as_f64(),
+            Some(70.0)
+        );
+        assert_eq!(saved["data"]["critical_fields"], json!(["balance"]));
+    }
+    let persisted: (String, String) = sqlx::query_as(
+        "SELECT observation_values #>> '{precise,value}', observation_values #>> '{pair,value,first}'
+         FROM configured_chart_observations WHERE facility_id=$1 AND id=$2",
+    )
+    .bind(facility)
+    .bind(observation_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        persisted,
+        ("1801.4991239876542".into(), "1801.4991239876542".into())
+    );
+    let response = call(Method::GET, observations.clone(), json!(null))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(response).await["data"].as_array().unwrap().len(),
+        1
+    );
+
+    let response = call(
+        Method::GET,
+        format!(
+            "{detail}/trend?field=balance&start=2026-01-01T00:00:00Z&before=2026-01-02T00:00:00Z"
+        ),
+        json!(null),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let start = (measurement - chrono::Duration::hours(1))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let before = (measurement + chrono::Duration::hours(1))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let response = call(
+        Method::GET,
+        format!("{detail}/trend?field=balance&start={start}&before={before}"),
+        json!(null),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let point = &json_body(response).await["data"][0];
+    assert_eq!(point["value"].as_f64(), Some(70.0));
+    assert_eq!(point["unit"], "mL");
+
+    let response = call(
+        Method::GET,
+        format!("/api/v2/patients/{other_patient}/clinical/configured-charts/{assignment}"),
+        json!(null),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let transition = Uuid::new_v4();
+    let response = call(
+        Method::PATCH,
+        detail.clone(),
+        json!({"client_request_id":transition,"expected_version":1,"status":"paused"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut new_observation = observation.clone();
+    new_observation["client_request_id"] = json!(Uuid::new_v4());
+    new_observation["assignment_version"] = json!(2);
+    let response = call(Method::POST, observations, new_observation)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let invalid_reasons = [
+        ("completed", "Synthetic unrelated reason".to_owned()),
+        ("discontinued", "\t\n\u{2003}".to_owned()),
+        ("discontinued", "a".repeat(1001)),
+    ];
+    for (status, reason) in invalid_reasons {
+        let failed = call(
+            Method::PATCH,
+            detail.clone(),
+            json!({"client_request_id":Uuid::new_v4(),"expected_version":2,"status":status,"discontinuation_reason":reason}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(failed.status(), StatusCode::BAD_REQUEST);
+    }
+    let discontinue_request = Uuid::new_v4();
+    let reason = "  Synthetic monitoring finished.\nReviewed with the team.  ";
+    let discontinue_input = json!({"client_request_id":discontinue_request,"expected_version":2,
+        "status":"discontinued","discontinuation_reason":reason});
+    let discontinued = call(Method::PATCH, detail.clone(), discontinue_input.clone())
+        .await
+        .unwrap();
+    assert_eq!(discontinued.status(), StatusCode::OK);
+    assert_eq!(
+        discontinued.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
+    let discontinued = json_body(discontinued).await;
+    let evidence = &discontinued["data"]["discontinuation"];
+    assert_eq!(evidence["reason"], reason);
+    assert_eq!(evidence["changed_by"], json!(owner));
+    let current = call(Method::GET, detail.clone(), json!(null))
+        .await
+        .unwrap();
+    assert_eq!(current.status(), StatusCode::OK);
+    assert_eq!(current.headers().get("cache-control").unwrap(), "no-store");
+    assert_eq!(json_body(current).await, discontinued);
+    let replay = call(Method::PATCH, detail.clone(), discontinue_input.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json_body(replay).await, discontinued);
+    let mut altered = discontinue_input;
+    altered["discontinuation_reason"] = json!(reason.trim());
+    let conflict = call(Method::PATCH, detail.clone(), altered).await.unwrap();
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+    let disposition_receipt =
+        format!("{directory}/command-requests/transition/{discontinue_request}");
+    let receipt = call(Method::GET, disposition_receipt.clone(), json!(null))
+        .await
+        .unwrap();
+    assert_eq!(receipt.status(), StatusCode::OK);
+    let receipt = json_body(receipt).await;
+    let command = &receipt["data"]["command"];
+    assert_eq!(command["reviewed_input"]["discontinuation_reason"], reason);
+    assert_eq!(command["result"], discontinued["data"]);
+    assert_eq!(receipt["data"]["recorded_at"], evidence["changed_at"]);
+    let history = call(Method::GET, directory.clone(), json!(null))
+        .await
+        .unwrap();
+    assert_eq!(history.status(), StatusCode::OK);
+    let history = json_body(history).await;
+    let choice = &history["data"][0];
+    assert_eq!(choice["id"], json!(assignment));
+    assert!(
+        choice.get("discontinuation").is_none() && choice.get("discontinuation_reason").is_none()
+    );
+
+    let immutable = sqlx::query(
+        "UPDATE configured_chart_assignment_changes SET discontinuation_reason=NULL
+        WHERE facility_id=$1 AND client_request_id=$2",
+    )
+    .bind(facility)
+    .bind(discontinue_request)
+    .execute(&pool)
+    .await;
+    assert!(immutable.is_err());
+
+    let reasonless_assignment = Uuid::new_v4();
+    let reasonless = call(
+        Method::POST,
+        directory.clone(),
+        json!({"client_request_id":reasonless_assignment,"template_id":chart,"template_version":2}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reasonless.status(), StatusCode::OK);
+    let reasonless_detail = format!("{directory}/{reasonless_assignment}");
+    let reasonless = call(
+        Method::PATCH,
+        reasonless_detail.clone(),
+        json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"status":"discontinued"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reasonless.status(), StatusCode::OK);
+    let reasonless = call(Method::GET, reasonless_detail, json!(null))
+        .await
+        .unwrap();
+    assert_eq!(reasonless.status(), StatusCode::OK);
+    let reasonless = json_body(reasonless).await;
+    assert_eq!(
+        reasonless["data"]["discontinuation"]["changed_by"],
+        json!(owner)
+    );
+    assert!(reasonless["data"]["discontinuation"]
+        .get("reason")
+        .is_none());
+
+    for (kind, request_id) in [
+        ("assignment", assignment),
+        ("transition", transition),
+        ("observation", observation_id),
+    ] {
+        let response = call(
+            Method::GET,
+            format!("{directory}/command-requests/{kind}/{request_id}"),
+            json!(null),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+        let bytes = to_bytes(response.into_body(), 128_000).await.unwrap();
+        if kind == "observation" {
+            // Inspect the precise JSON numeric tokens before a generic Value parser
+            // can introduce a second rounding when reading the HTTP response.
+            let wire = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(wire.matches("1801.4991239876542").count(), 4);
+            assert!(!wire.contains("1801.4991239876545"));
+        }
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let receipt = &body["data"];
+        assert!(
+            receipt["actor_user_id"] == json!(owner)
+                && receipt["patient_id"] == json!(patient)
+                && receipt["assignment_id"] == json!(assignment)
+                && receipt["client_request_id"] == json!(request_id)
+        );
+        let command = &receipt["command"];
+        assert_eq!(command["kind"], kind);
+        match kind {
+            "assignment" => {
+                assert_eq!(command["result"]["version"], 1);
+                assert_eq!(command["result"]["status"], "active");
+                assert_eq!(command["reviewed_input"]["template_version"], 1);
+            }
+            "transition" => {
+                assert_eq!(command["reviewed_input"]["expected_version"], 1);
+                assert_eq!(command["result"]["status"], "paused");
+                assert_eq!(command["result"]["version"], 2);
+                assert!(command["reviewed_input"]
+                    .get("discontinuation_reason")
+                    .is_none());
+                assert!(command["result"].get("discontinuation").is_none());
+            }
+            "observation" => {
+                assert_eq!(command["reviewed_input"]["assignment_version"], 1);
+                assert_eq!(
+                    command["reviewed_input"]["values"]["intake"]["value"].as_f64(),
+                    Some(90.0)
+                );
+                assert!(command["reviewed_input"]["values"].get("balance").is_none());
+                assert_eq!(
+                    command["result"]["values"]["balance"]["value"].as_f64(),
+                    Some(70.0)
+                );
+                assert_eq!(command["template"]["version"], 1);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let wrong_patient = call(
+        Method::GET,
+        format!("/api/v2/patients/{other_patient}/clinical/configured-charts/command-requests/assignment/{assignment}"),
+        json!(null),
+    ).await.unwrap();
+    assert_eq!(wrong_patient.status(), StatusCode::NOT_FOUND);
+    let wrong_family = call(
+        Method::GET,
+        format!("{directory}/command-requests/transition/{observation_id}"),
+        json!(null),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wrong_family.status(), StatusCode::NOT_FOUND);
+
+    let other_actor = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    for feature in [FeatureKey::Patients, FeatureKey::Encounters] {
+        grant_test_feature(&app, other_actor, feature).await;
+    }
+    for permission in [
+        PermissionCode::PatientDemographicsView,
+        PermissionCode::ClinicalDocumentationView,
+        PermissionCode::ClinicalDocumentationManage,
+    ] {
+        grant_test_permission(&app, other_actor, permission).await;
+    }
+    for visibility in [
+        PatientDataVisibility::Demographics,
+        PatientDataVisibility::FullClinical,
+    ] {
+        grant_test_patient_visibility(&app, other_actor, visibility).await;
+    }
+    let viewer = Actor::login(&app, "limited@hms.local").await;
+    sqlx::query(
+        "DELETE FROM patient_contexts WHERE facility_id=$1 AND user_id=$2 AND patient_id=$3",
+    )
+    .bind(facility)
+    .bind(other_actor)
+    .bind(patient)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let original_path = format!("{directory}/command-requests/assignment/{assignment}");
+    let denied = api_get(app.clone(), &viewer, &original_path).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let denied_detail = api_get(app.clone(), &viewer, &detail).await;
+    assert_eq!(denied_detail.status(), StatusCode::FORBIDDEN);
+    sqlx::query(
+        "INSERT INTO patient_contexts(id,facility_id,user_id,patient_id,context_kind)
+         VALUES(gen_random_uuid(),$1,$2,$3,'recent')",
+    )
+    .bind(facility)
+    .bind(other_actor)
+    .bind(patient)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let foreign = api_get(app.clone(), &viewer, &original_path).await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    let foreign = api_get(app.clone(), &viewer, &disposition_receipt).await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    let allowed_detail = api_get(app.clone(), &viewer, &detail).await;
+    assert_eq!(allowed_detail.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(allowed_detail).await["data"]["discontinuation"],
+        *evidence
+    );
+}
+
 #[tokio::test]
 async fn prescription_mar_generation_creates_interval_doses_and_pharmacy_queue() {
     let app = app().await;
@@ -1442,6 +2217,76 @@ async fn clinical_documentation_stays_patient_scoped_and_chronicle_ready() {
             "Amlodipine"
         );
         assert_eq!(body["data"]["chart_entries"][0]["value"], "130/82");
+    }
+
+    let mut vitals = vec![(
+        chart_entry_body["data"]["id"].clone(),
+        "blood_pressure",
+        "blood_pressure",
+        "130/82",
+        json!("mmHg"),
+    )];
+    for (entry_type, field, value, unit) in [
+        ("weight", "weight", "114.5", json!("lb")),
+        ("pulse", "heart_rate", "73", json!(null)),
+        ("temperature", "temperature", "100.4", json!("°F")),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/v2/patients/{patient_id}/clinical/chart-entries"
+                    ))
+                    .header(AUTHORIZATION, auth_header.clone())
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "entry_type": entry_type,
+                            "measured_at": "2026-05-10T14:05:00Z",
+                            "value": value,
+                            "unit": unit,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        vitals.push((body["data"]["id"].clone(), entry_type, field, value, unit));
+    }
+
+    for (path, timeline_pointer) in [
+        ("chronicle", "/data/timeline/data"),
+        ("chronicle/timeline", "/data"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/api/v2/patients/{patient_id}/{path}?entry_type=vitals&limit=20"
+                    ))
+                    .header(AUTHORIZATION, auth_header.clone())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let entries = body.pointer(timeline_pointer).unwrap().as_array().unwrap();
+        for (id, entry_type, field, value, unit) in &vitals {
+            let data = &entries.iter().find(|entry| &entry["id"] == id).unwrap()["data"];
+            assert_eq!(data["entry_type"], *entry_type);
+            assert_eq!(data["value"], *value);
+            assert_eq!(data.get("unit"), Some(unit));
+            assert_eq!(data[*field], *value);
+        }
     }
 
     let allergy_update = app

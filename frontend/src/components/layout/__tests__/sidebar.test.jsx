@@ -238,6 +238,23 @@ describe('dynamic sidebar', () => {
     expect(screen.queryByRole('link', { name: /Allergies/i })).not.toBeInTheDocument()
   })
 
+  it('links directly to the canonical profile in Rust mode', () => {
+    const previous = window.__HMS_RUNTIME_CONFIG__
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    try {
+      renderSidebar({
+        sidebar: SIDEBARS.PATIENT_WORKSPACE,
+        user: { role: ROLES.DOCTOR },
+        route: '/patients/pat-123/profile',
+        params: { id: 'pat-123' },
+        enabledFeatures: { patient_chronicle: true, patient_registration: true },
+      })
+      expect(screen.getByRole('link', { name: 'Patient Profile' })).toHaveAttribute('href', '/patients/pat-123/profile')
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = previous
+    }
+  })
+
   it('hides patient workspace actions when patient modules are disabled', () => {
     renderSidebar({
       sidebar: SIDEBARS.PATIENT_WORKSPACE,

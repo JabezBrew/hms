@@ -1,8 +1,11 @@
 import { canReadCatalogAdministration as canReadLaboratoryCatalogAdministration, catalogRouteAccess as laboratoryCatalogRouteAccess } from '@/features/laboratory/administration/access'
+import { canOpenNoteTemplateCatalog, NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess'
+import { hasRosterFeature, rosterPaths, rosterRouteAccess } from '@/features/admin/roster/access'
 import { transferNavigationFeatures, transferNavigationHref, transferRouteAccess, TRANSFER_READ_CAPABILITIES } from '@/features/inventory/transfers/access'
 import { supplierRouteAccess } from '@/features/inventory/suppliers/access'
 import { categoryRouteAccess } from '@/features/inventory/categories/access'
 import { catalogRouteAccess } from '@/features/inventory/catalog/access'
+import { canReadAppointments } from '@/features/appointments/access'
 import { bookableServiceRouteAccess } from '@/features/appointments/services/access'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { organizationRouteAccess } from '@/features/admin/organization/access'
@@ -118,7 +121,6 @@ const LAB_RESULTS_ROLES = [
   ROLES.PHYSICIAN,
   ROLES.PRACTITIONER,
 ]
-const NOTE_TEMPLATE_ROLES = [ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE]
 const CHART_TEMPLATE_ROLES = [
   ROLES.ADMIN,
   ROLES.DOCTOR,
@@ -128,7 +130,6 @@ const CHART_TEMPLATE_ROLES = [
   ROLES.PHYSICIAN,
   ROLES.PRACTITIONER,
 ]
-const DUTY_ROSTER_ROLES = [ROLES.ADMIN, ROLES.HEAD_NURSE]
 
 function getDashboardUrl(role) {
   if (ROLE_GROUPS.CLINICAL.includes(role)) {
@@ -231,6 +232,7 @@ const inboxItem = item({
   href: '/inbox',
   icon: Inbox,
   roles: INBOX_ROLES,
+  capabilities: ['admission.manage'],
   exact: true,
   badge: 'inbox',
 })
@@ -294,7 +296,7 @@ const globalSections = [
       key: 'appointments',
       label: 'Appointments',
       icon: Calendar,
-      features: ['appointments'],
+      features: ({ enabledFeatures }) => isRustV2ApiMode() && enabledFeatures?.appointments === undefined ? [] : ['appointments'],
       children: [
         item({
           key: 'schedule',
@@ -311,6 +313,7 @@ const globalSections = [
           href: '/practitioner-availability',
           icon: Clock,
           roles: ROLE_GROUPS.PRACTITIONER_AVAILABILITY,
+          features: ['appointments'],
           exact: true,
         }),
       ],
@@ -427,15 +430,13 @@ const globalSections = [
       key: 'clinical-content',
       label: 'Clinical Content',
       icon: FileText,
-      features: ['clinical_notes'],
       props: { 'data-onboarding': 'nav-clinical-content-toggle' },
       children: [
         item({
           key: 'note-templates',
           label: 'Note Templates',
-          href: '/clinical-notes/templates',
+          href: NOTE_TEMPLATE_CATALOG_PATH,
           icon: ClipboardList,
-          roles: NOTE_TEMPLATE_ROLES,
           exact: true,
           props: { 'data-onboarding': 'nav-note-templates' },
         }),
@@ -466,11 +467,10 @@ const globalSections = [
         item({
           key: 'duty-roster',
           label: 'Duty Roster',
-          href: '/admin/organization/duty-roster',
+          href: rosterPaths.duty,
           icon: CalendarClock,
-          roles: DUTY_ROSTER_ROLES,
-          capabilities: [ADMIN_CAPABILITIES.ROSTER_VIEW],
-          features: ['department_rosters'],
+          ...rosterRouteAccess('duty'),
+          features: () => rosterRouteAccess('duty').features,
           exact: true,
         }),
         item({ key: 'access-grants', label: 'Access grants', href: '/admin/access-grants', icon: Shield, roles: [], capabilities: ['admin.authority.manage'], features: ['admin'], exact: true }),
@@ -537,8 +537,8 @@ const patientWorkspaceSections = [
     }),
     item({
       key: 'edit-demographics',
-      label: 'Edit Demographics',
-      href: ({ params }) => params.id ? `/patients/${params.id}/edit` : null,
+      label: () => isRustV2ApiMode() ? 'Patient Profile' : 'Edit Demographics',
+      href: ({ params }) => params.id ? `/patients/${params.id}/${isRustV2ApiMode() ? 'profile' : 'edit'}` : null,
       icon: IdCard,
       roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE],
       features: ['patient_chronicle', 'patient_registration'],
@@ -608,7 +608,7 @@ const adminSections = [
   section('administration', 'Administration', [
     item({ key: 'staff', label: 'Staff', href: '/staff', icon: Shield, roles: ROLE_GROUPS.ADMIN_ONLY, capabilities: [ADMIN_CAPABILITIES.STAFF_VIEW], exact: false }),
     item({ key: 'organization', label: 'Organization', href: '/admin/organization', icon: FolderTree, ...organizationRouteAccess(), exact: false }),
-    item({ key: 'duty-roster', label: 'Duty Roster', href: '/admin/organization/duty-roster', icon: CalendarClock, roles: DUTY_ROSTER_ROLES, capabilities: [ADMIN_CAPABILITIES.ROSTER_VIEW], features: ['department_rosters'], exact: true }),
+    item({ key: 'duty-roster', label: 'Duty Roster', href: rosterPaths.duty, icon: CalendarClock, ...rosterRouteAccess('duty'), features: () => rosterRouteAccess('duty').features, exact: true }),
     item({ key: 'access-grants', label: 'Access grants', href: '/admin/access-grants', icon: Shield, roles: [], capabilities: ['admin.authority.manage'], features: ['admin'], exact: true }),
     item({ key: 'audit-logs', label: 'Audit Logs', href: '/admin/audit-logs', icon: FileSearch, roles: ROLE_GROUPS.ADMIN_ONLY, capabilities: [ADMIN_CAPABILITIES.AUDIT_VIEW], features: ['audit'], exact: true }),
     item({ key: 'ops-dashboard', label: 'Ops Dashboard', href: '/system/ops', icon: Gauge, roles: [], capabilities: [ADMIN_CAPABILITIES.SYSTEM_OPS_VIEW], host: 'ops', exact: true }),
@@ -660,8 +660,11 @@ function hasFeatureAccess(features, enabledFeatures, context) {
   return areFeaturesEnabled(resolveEntryFeatures(features, context), enabledFeatures)
 }
 
-function hasAccess(user, entry) {
+function hasAccess(user, entry, enabledFeatures) {
   if (entry.key === 'lab-catalog-administration' && !canReadLaboratoryCatalogAdministration(user)) return false
+  if (entry.key === 'note-templates') return canOpenNoteTemplateCatalog(user, enabledFeatures)
+  if (entry.key === 'duty-roster' && isRustV2ApiMode()) return hasRosterFeature(user)
+  if (entry.key === 'schedule' && isRustV2ApiMode()) return canReadAppointments(user)
   return userCanAccess(user, { roles: entry.roles, capabilities: entry.capabilities })
 }
 
@@ -697,7 +700,7 @@ function resolveItem(entry, context) {
     return null
   }
 
-  if (!hasFeatureAccess(entry.features, context.enabledFeatures, context) || !hasAccess(context.user, entry)) {
+  if (!hasFeatureAccess(entry.features, context.enabledFeatures, context) || !hasAccess(context.user, entry, context.enabledFeatures)) {
     return null
   }
 
@@ -721,6 +724,7 @@ function resolveItem(entry, context) {
 
   return {
     ...entry,
+    label: typeof entry.label === 'function' ? entry.label(context) : entry.label,
     href,
     children,
     active,

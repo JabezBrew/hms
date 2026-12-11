@@ -223,17 +223,12 @@ function adaptV2ControlledRegister(register) {
 }
 
 function adaptV2ControlledDiscrepancy(entry, registerId) {
-  const discrepancyAmount = toNumber(entry?.quantity ?? entry?.quantity_delta);
   return {
-    id: entry?.id,
+    ...entry,
     controlled_register: registerId,
     register: registerId,
-    status: 'pending',
-    expected_balance: toNumber(entry?.balance_before),
-    actual_count: toNumber(entry?.balance_after),
-    discrepancy_amount: discrepancyAmount,
-    notes: entry?.notes || null,
-    created_at: entry?.created_at || null,
+    discrepancy_amount: entry.quantity_delta,
+    notes: entry.reason,
   };
 }
 
@@ -435,7 +430,18 @@ function buildV2StockTransferPayload(data = {}) {
   return transferPayload({ ...data, quantity: wholeQuantity(data.quantity) });
 }
 
+const CONTROLLED_MOVEMENT_FIELDS = new Set([
+  'register', 'item_id', 'item', 'location_id', 'location',
+  'quantity', 'quantity_delta', 'actual_count',
+  'witness_user_id', 'witness', 'witness_id', 'signal',
+]);
+
 function buildV2ControlledMovementPayload(data = {}, movementType, direction) {
+  if (Object.entries(data).some(([field, value]) => (
+    !CONTROLLED_MOVEMENT_FIELDS.has(field) && value != null && value !== ''
+  ))) {
+    throw new Error('This register movement accepts only an item, location, quantity, and witness.');
+  }
   const quantity = positiveInteger(data.quantity ?? data.quantity_delta ?? data.actual_count, 'quantity');
   return {
     item_id: pickEntityId(data.item_id ?? data.item),
@@ -2693,26 +2699,21 @@ export const inventoryApi = {
         if (!registerId) {
           return emptyPaginatedList(params);
         }
-        const response = await v2Api.getControlledSubstanceRegisterEntries({ id: registerId }, {
-          query: buildV2CursorQuery(params, 25, `${INVENTORY_LIST_SCOPES.controlledDiscrepancies}:${registerId}`),
+        const scope = `${INVENTORY_LIST_SCOPES.controlledDiscrepancies}:${options.scope || ''}:${registerId}`;
+        const response = await v2Api.getControlledSubstanceDiscrepancies({
+          query: { ...buildV2CursorQuery(params, 25, scope), register_id: registerId },
           signal: options.signal || params.signal,
         });
-        const discrepancies = [];
-        for (const entry of unwrapV2List(response)) {
-          if (entry?.entry_type === 'count' && toNumber(entry?.quantity) !== 0) {
-            discrepancies.push(adaptV2ControlledDiscrepancy(entry, registerId));
-          }
-        }
-        return adaptV2PaginatedList({
-          ...response,
-          data: discrepancies,
-        }, params, (discrepancy) => discrepancy, `${INVENTORY_LIST_SCOPES.controlledDiscrepancies}:${registerId}`);
+        return adaptV2PaginatedList(response, params, (entry) => adaptV2ControlledDiscrepancy(entry, registerId), scope);
       }
 
       const queryString = new URLSearchParams(params).toString();
       const endpoint = `/inventory/controlled-discrepancies/${queryString ? `?${queryString}` : ''}`;
-      return await apiClient.getWithPagination(endpoint, { signal: params.signal });
+      return await apiClient.getWithPagination(endpoint, { signal: options.signal || params.signal });
     } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
       throw new Error(handleApiError(error, 'Failed to fetch discrepancies'));
     }
   },

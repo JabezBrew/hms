@@ -7,9 +7,10 @@ import LayoutGrid from 'lucide-react/dist/esm/icons/layout-grid.js';
 import Settings from 'lucide-react/dist/esm/icons/settings.js';
 import Users from 'lucide-react/dist/esm/icons/users.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getAuthJSON } from '@/lib/auth-storage';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -37,6 +38,7 @@ import {
 
 const WARD_DETAIL_BASE_TABS = ['overview'];
 const WARD_DETAIL_ADMIN_TABS = ['overview', 'staff', 'sections'];
+const WardPrimaryTeamAllocations = lazy(() => import('../components/WardPrimaryTeamAllocations'));
 
 /**
  * WardDetailPage - Chronicle-style ward detail page
@@ -179,8 +181,9 @@ export default function WardDetailPage() {
               <ChevronLeft className="size-4 mr-1" />
               All Wards
             </Button>
-            {(canOpenWardBoard || isAdmin) && (
+            {(canOpenWardBoard || isAdmin || isRustV2ApiMode()) && (
               <div className="flex flex-wrap gap-2">
+                {isRustV2ApiMode() && <Suspense fallback={null}><WardPrimaryTeamAllocations wardId={wardId} wardName={ward.name} /></Suspense>}
                 {canOpenWardBoard ? (
                   <Button
                     variant="outline"

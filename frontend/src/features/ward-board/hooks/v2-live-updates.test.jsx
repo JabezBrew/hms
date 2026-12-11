@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   patchWardBoardQueueStatus,
   patchWardBoardTaskDelta,
+  useWardBoard,
   useWardBoardLiveUpdates,
   wardBoardKeys,
 } from './index';
+import { wardBoardApi } from '@/features/ward-board/api';
+import { useRustRealtime } from '@/hooks/websocket/useRustRealtime';
 import { WardBoardWebSocket } from '@/lib/websocket';
 
 const websocketMocks = vi.hoisted(() => ({
@@ -36,6 +39,8 @@ vi.mock('@/lib/websocket', () => ({
   }),
 }));
 
+vi.mock('@/hooks/websocket/useRustRealtime', () => ({ useRustRealtime: vi.fn(() => false) }));
+
 function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -45,9 +50,7 @@ function createQueryClient() {
   });
 }
 
-function createWrapper() {
-  const queryClient = createQueryClient();
-
+function createWrapper(queryClient = createQueryClient()) {
   return function Wrapper({ children }) {
     return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   };
@@ -66,10 +69,11 @@ describe('useWardBoardLiveUpdates in Rust V2 mode', () => {
 
   afterEach(() => {
     globalThis.window.__HMS_RUNTIME_CONFIG__ = originalRuntimeConfig;
+    vi.restoreAllMocks();
   });
 
   it('does not open the legacy ward-board websocket', () => {
-    const { result } = renderHook(() => useWardBoardLiveUpdates(), {
+    const { result } = renderHook(() => useWardBoardLiveUpdates({ filters: { scope: 'all' } }), {
       wrapper: createWrapper(),
     });
 
@@ -77,8 +81,45 @@ describe('useWardBoardLiveUpdates in Rust V2 mode', () => {
       isConnected: false,
       connectionError: null,
     });
+    expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', false, expect.any(Function), undefined);
     expect(WardBoardWebSocket).not.toHaveBeenCalled();
     expect(websocketMocks.connect).not.toHaveBeenCalled();
+  });
+
+  it('refetches only the active, authorized board query when its exact ward sends a hint', async () => {
+    const queryClient = createQueryClient();
+    const wardId = '10101010-0000-4000-8000-000000000101';
+    const filters = { ward: wardId, patient: 'synthetic-patient-selection', page: 1 };
+    const read = vi.spyOn(wardBoardApi, 'getBoard').mockResolvedValue({ count: 1, results: [] });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => {
+      const board = useWardBoard(filters);
+      const live = useWardBoardLiveUpdates({ filters, enabled: board.isSuccess });
+      return { board, live };
+    }, { wrapper: createWrapper(queryClient) });
+
+    await waitFor(() => expect(result.current.board.isSuccess).toBe(true));
+    expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', true, expect.any(Function), wardId);
+    const [query] = queryClient.getQueryCache().getAll();
+    expect(query.options.refetchInterval).toBe(30_000);
+    expect(JSON.stringify(query.queryKey)).not.toContain(filters.patient);
+    act(() => useRustRealtime.mock.lastCall[2]());
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: query.queryKey, exact: true, type: 'active' });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(read.mock.lastCall[0]).toEqual(filters);
+  });
+
+  it('does not keep the previous patient selection visible while a new selection loads', async () => {
+    const wardId = '10101010-0000-4000-8000-000000000101';
+    const read = vi.spyOn(wardBoardApi, 'getBoard');
+    read.mockResolvedValueOnce({ count: 1, results: [{ id: 'synthetic-first-record' }] });
+    read.mockImplementation(() => new Promise(() => {}));
+    const { result, rerender } = renderHook(({ patient }) => useWardBoard({ ward: wardId, patient }), {
+      initialProps: { patient: 'synthetic-first-selection' }, wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.data?.results).toEqual([{ id: 'synthetic-first-record' }]));
+    rerender({ patient: 'synthetic-second-selection' });
+    expect(result.current.data).toBeUndefined();
   });
 });
 

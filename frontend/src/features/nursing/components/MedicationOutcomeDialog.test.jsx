@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 import { TreatmentSheetContent } from './TreatmentSheetContent';
 import MedicationHistorySlideOver from '@/components/chronicle/MedicationHistorySlideOver';
+import TreatmentSheetSlideOver from '@/components/chronicle/TreatmentSheetSlideOver';
+import { nursingKeys } from '@/hooks/nursing/nursingQueryKeys';
 
 const originalFetch=globalThis.fetch;const originalConfig=window.__HMS_RUNTIME_CONFIG__;
 // jsdom lacks pointer capture used by the real shadcn/Radix select.
@@ -85,6 +87,67 @@ describe('reachable Chronicle grid dose decisions',()=>{
     let saved=initialDose();if(kind==='prior-configured-prn'){saved={...saved,frequency:'prn',prn_request_id:'request-one',scheduled_stock_policy:null,dispensed_stock_quantity:null,dispensed_stock_unit:null};}let writes=0;
     globalThis.fetch.mockImplementation(async(_url,options)=>{if(options.method==='POST'){writes+=1;saved={...saved,...JSON.parse(options.body),outcome_recorded_at:new Date().toISOString(),administered_at:new Date().toISOString()};return response(saved);}return response([saved],{has_next:false,next_cursor:null});});
     const user=userEvent.setup();const {client}=renderGrid();await user.click(await screen.findByRole('button',{name:/Record outcome: Synthetic medication/}));await choose(user,'Administered');await user.click(screen.getByRole('button',{name:'Record outcome'}));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());expect(writes).toBe(1);expect(saved.status).toBe('administered');client.clear();
+  });
+
+  it('labels the UTC week, scopes the request to the selected Chronicle patient and distinguishes prescription holds', async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    globalThis.fetch.mockImplementation(async (url) => {
+      const request = new URL(url);
+      if (request.pathname.endsWith('/prn-orders')) return response([], { has_next: false });
+      expect(request.searchParams.get('patient_id')).toBe('selected-patient');
+      expect(request.searchParams.get('admission_case_id')).toBe('selected-admission');
+      expect(request.searchParams.get('scheduled_from')).toBe(`${day}T00:00:00.000Z`);
+      return response([{ ...initialDose(), status: 'held', prescription_held: true }], { has_next: false });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(<QueryClientProvider client={client}><MemoryRouter><TreatmentSheetSlideOver
+      open patient={{ id: 'selected-patient' }} admission={{ id: 'selected-admission' }} onClose={vi.fn()}
+    /></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByRole('button', { name: /Prescription on hold: Synthetic medication.*00:00 UTC/ })).toBeDisabled();
+    const dates = [...container.querySelectorAll('time[datetime]')];
+    expect(dates).toHaveLength(7);
+    expect(dates[0]).toHaveAttribute('datetime', day);
+    expect(dates[0]).toHaveTextContent(/[A-Za-z]{3}\d{1,2}[A-Za-z]{3}/);
+    expect(screen.queryByText('All shown doses recorded')).not.toBeInTheDocument();
+    client.clear();
+  });
+
+  it('uses the selected dose evidence when same-name manual entries have different doses and routes', async () => {
+    const first = { ...initialDose(), prescription_id: null };
+    const second = { ...first, id: 'dose-two', dose: '3 mL', route: 'intramuscular', scheduled_at: first.scheduled_at.replace('T00:', 'T02:') };
+    globalThis.fetch.mockImplementation(async (url) => response(
+      new URL(url).pathname.endsWith('/prn-orders') ? [] : [first, second],
+      { has_next: false },
+    ));
+    const { client } = renderGrid();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Record outcome: Synthetic medication.*02:00 UTC/ }));
+    expect(within(screen.getByRole('dialog')).getByText('Synthetic medication · 3 mL · intramuscular')).toBeInTheDocument();
+    client.clear();
+  });
+
+  it('discards an open clinical draft and hides the previously loaded schedule after a denied refresh', async () => {
+    let denied = false;
+    globalThis.fetch.mockImplementation(async (url) => {
+      if (new URL(url).pathname.endsWith('/prn-orders')) return response([], { has_next: false });
+      if (denied) return new Response(JSON.stringify({ error: { message: 'Unavailable' } }), { status: 403 });
+      return response([initialDose()], { has_next: false });
+    });
+    const { client } = renderGrid();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Record outcome: Synthetic medication/ }));
+    await choose(user, 'Patient refused');
+    await user.type(screen.getByLabelText('Reason the dose was not given'), 'Synthetic draft');
+    denied = true;
+    await act(async () => client.invalidateQueries({ queryKey: nursingKeys.marGridAll() }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The medication schedule could not be loaded');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('Synthetic medication')).not.toBeInTheDocument();
+    denied = false;
+    await user.click(screen.getByRole('button', { name: 'Reload schedule' }));
+    await screen.findByRole('button', { name: /Record outcome: Synthetic medication/ });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    client.clear();
   });
 
 });

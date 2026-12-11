@@ -9,8 +9,8 @@ export const HANDOVER_FIELDS = Object.freeze([
 ]);
 export const emptyHandover = () => ({ shift_date: new Date().toISOString().slice(0, 10), shift_type: '', intended_recipient_user_id: null, recipient_name: '', narrative: Object.fromEntries(HANDOVER_FIELDS.map(([key]) => [key, ''])), reason: '' });
 export const draftFromSource = (source) => ({ shift_date: source.current.shift_date, shift_type: source.current.shift_type, intended_recipient_user_id: source.current.intended_recipient_user_id, recipient_name: source.current.intended_recipient_display_name || '', narrative: { ...source.current.narrative }, reason: '' });
-export function handoverPayload(kind, form, { patientId, admissionId, source, requestId }) {
-  if (!requestId || !patientId || (kind === 'record' && !admissionId)) throw new Error('A current patient and admission are required.');
+export function handoverPayload(kind, form, { patientId, admissionId, outpatient, source, requestId }) {
+  if (!requestId || !patientId || (kind === 'record' && !admissionId && !outpatient)) throw new Error('A current patient and care context are required.');
   const payload = { client_request_id: requestId };
   if (kind !== 'record') { if (!source || source.status === 'voided') throw new Error('Reload a current handover before changing it.'); payload.expected_revision = source.revision; const reason = form.reason.trim(); if (!reason || [...reason].length > 2000) throw new Error('Record a reason using 2000 characters or fewer.'); payload.reason = reason; }
   if (kind === 'void') return payload;
@@ -19,6 +19,6 @@ export function handoverPayload(kind, form, { patientId, admissionId, source, re
   if (!['day', 'evening', 'night'].includes(form.shift_type)) throw new Error('Choose the shift explicitly.');
   const narrative = Object.fromEntries(HANDOVER_FIELDS.map(([key, label, max]) => { const value = String(form.narrative[key] || '').trim(); if ((key === 'patient_condition' && !value) || [...value].length > max) throw new Error(`${label} ${key === 'patient_condition' ? 'is required and must use' : 'must use'} ${max} characters or fewer.`); return [key, value]; }));
   Object.assign(payload, { shift_date: day, shift_type: form.shift_type, intended_recipient_user_id: form.intended_recipient_user_id || null, narrative });
-  if (kind === 'record') Object.assign(payload, { patient_id: patientId, admission_case_id: admissionId });
+  if (kind === 'record' && !outpatient) Object.assign(payload, { patient_id: patientId, admission_case_id: admissionId });
   return payload;
 }

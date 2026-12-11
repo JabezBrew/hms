@@ -1,6 +1,126 @@
 use super::*;
 
 #[tokio::test]
+async fn appointment_directory_projects_only_facility_practitioner_names() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let patient = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/patients",
+            json!({
+                "first_name": "Synthetic",
+                "last_name": "Appointmentdirectory",
+                "date_of_birth": "1992-04-12",
+                "sex": "female"
+            }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let assigned = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/appointments",
+            json!({
+                "patient_id": patient["data"]["id"],
+                "practitioner_user_id": owner_id,
+                "starts_at": "2036-05-10T09:00:00Z",
+                "ends_at": "2036-05-10T09:30:00Z"
+            }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let appointment_id = Uuid::parse_str(assigned["data"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(assigned["data"]["practitioner_display_name"], "HMS Owner");
+
+    let list_path = "/api/v2/appointments?date=2036-05-10&limit=1";
+    let list = assert_json_status(
+        api_get(app.clone(), &owner, list_path).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(list["data"][0]["id"], assigned["data"]["id"]);
+    assert_eq!(list["data"][0]["practitioner_display_name"], "HMS Owner");
+
+    let search_path = "/api/v2/appointments/search";
+    let search = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            search_path,
+            json!({ "search": "HMS Owner", "date": "2036-05-10" }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(search["data"][0]["id"], assigned["data"]["id"]);
+    assert_eq!(search["data"][0]["practitioner_display_name"], "HMS Owner");
+
+    let pool = app.db_pool().await;
+    let foreign_facility = Uuid::new_v4();
+    let foreign_user = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         SELECT $1, 'SYN-APPOINTMENT-FOREIGN', 'Synthetic foreign facility', deployment_profile
+         FROM facilities WHERE id = $2",
+    )
+    .bind(foreign_facility)
+    .bind(app.state().facility_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, facility_id, email, display_name, password_hash)
+         VALUES ($1, $2, 'foreign-appointment@hms.local', 'Synthetic foreign practitioner', 'not-a-login-fixture')",
+    )
+    .bind(foreign_user)
+    .bind(foreign_facility)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for practitioner_user_id in [None, Some(foreign_user)] {
+        sqlx::query("UPDATE appointments SET practitioner_user_id = $1 WHERE id = $2")
+            .bind(practitioner_user_id)
+            .bind(appointment_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let list = assert_json_status(
+            api_get(app.clone(), &owner, list_path).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(list["data"][0]["id"], assigned["data"]["id"]);
+        assert_eq!(
+            list["data"][0].get("practitioner_display_name"),
+            Some(&Value::Null)
+        );
+    }
+
+    let search = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            search_path,
+            json!({ "search": "Synthetic foreign practitioner", "date": "2036-05-10" }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(search["data"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn care_area_intake_resolves_identity_without_changing_patient_record_status() {
     let app = app().await;
     let owner = Actor::login(&app, "owner@hms.local").await;
@@ -1045,6 +1165,19 @@ async fn care_workflows_use_cursor_lists_and_patient_scoped_access() {
     assert_eq!(triage_detail_body["data"]["patient_id"], patient_id);
     assert!(triage_detail_body["data"]["encounter_id"].is_null());
 
+    let pool = app.db_pool().await;
+    sqlx::query(
+        "INSERT INTO staff_profiles (id, facility_id, user_id, employee_id, department, position, hire_date)
+         VALUES ($1, $2, $3, 'TRIAGE-TEST-STAFF', 'Emergency', 'Triage clinician', CURRENT_DATE)
+         ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(Uuid::new_v4())
+    .bind(app.state().facility_id())
+    .bind(owner_id)
+    .execute(&pool)
+    .await
+    .expect("triage assignee is enrolled in the staff directory");
+
     let triage_assign = app
         .clone()
         .oneshot(
@@ -1068,6 +1201,41 @@ async fn care_workflows_use_cursor_lists_and_patient_scoped_access() {
         owner_id.to_string()
     );
     assert!(triage_assign_body["data"]["assigned_to_name"].is_string());
+
+    let retired_user_id = Uuid::new_v4();
+    sqlx::query(
+        "WITH staff_account AS (
+             INSERT INTO users (id, facility_id, email, display_name, password_hash, is_active)
+             VALUES ($1, $2, 'retired-triage@example.test', 'Synthetic retired clinician', 'unused', false)
+             RETURNING id, facility_id
+         )
+         INSERT INTO staff_profiles (id, facility_id, user_id, employee_id, department, position, hire_date)
+         SELECT $3, facility_id, id, 'TRIAGE-TEST-RETIRED', 'Emergency', 'Triage clinician', CURRENT_DATE
+         FROM staff_account",
+    )
+    .bind(retired_user_id)
+    .bind(app.state().facility_id())
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .expect("inactive staff fixture inserts");
+    let unavailable_assignee = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v2/triage/{triage_id}/assign"))
+                .header(AUTHORIZATION, auth_header.clone())
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "assigned_to_user_id": retired_user_id }).to_string(),
+                ))
+                .expect("request builds"),
+        )
+        .await
+        .expect("triage reassignment responds");
+    let unavailable = assert_json_status(unavailable_assignee, StatusCode::CONFLICT).await;
+    assert_eq!(unavailable["error"]["code"], "triage_assignee_unavailable");
 
     let assigned_triage = app
         .clone()

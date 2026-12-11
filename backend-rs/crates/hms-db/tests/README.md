@@ -54,3 +54,64 @@ ownership repairs also remain uncompiled/unrun checkpoint 28 work.
 These documentation changes supplement the tested source maps separately. See
 [scope](../../../../docs/v2/2026-11-04-laboratory-catalog-governance-scope.md) and
 [verification](../../../../docs/v2/2026-11-04-checkpoint-27-verification.md).
+
+## Phase 28 source proposal (uncompiled and unaccepted)
+
+### Ordered-definition controls
+
+`laboratory_ordered_definition` exercises actual repository and intrinsic SQL
+interfaces: source-before-publication locks, exact current capture time/fields,
+forged input, partial batch rollback, invisible duplicate busy refusal, both BEFORE
+trigger orders, inactive hostile no-ops, all-link retention, cancellation and real
+033-to034 unknown-history upgrade. Historical fixtures use a filtered real
+migrator and valid raw033 SQL; new-column readers never run against033. Current
+034 strengthens the former033 link-delete allowance. The original033 source/log
+and old binary upgrade control remain separate historical evidence.
+
+`schema_compatibility::laboratory_ordered_definition` intentionally faults and
+restores isolated layout/history/function/trigger seams to prove admission refusal;
+these tests are not a claim of owner-DDL tamper resistance. Original raw drift/wire
+regressions remain unchanged acceptance inputs. Public producer/native lifecycle
+proofs and 1-vs-100 reads/typical-vs-500 binding measurements are separate release
+gates; focused repository tests do not replace them.
+
+### Pre-write migration admission controls (awaiting execution)
+
+The existing `schema_compatibility` target includes
+`schema_compatibility/migration_admission.rs`. It calls the actual shared
+`migrate::run` interface against isolated Docker databases. Controls cover a
+disabled 033 predecessor guard, a partial 034 function before history exists,
+coherent fresh/023–034 upgrades, SQLx's unchanged early-checksum rejection, an
+observed real advisory-lock waiter rechecking the changed predecessor, and
+cancellation followed by server-session disappearance and independent lock
+acquisition. Only counts and digests cross the database conservation boundary.
+A lock timeout is distinguished from a live-layout refusal and cannot pass the
+revalidation witness. Existing schema faults and history controls are retained.
+
+Additional waiter controls establish actual connection defaults of repeatable
+read and serializable before entering both the common migrator and the public
+read-only probe. They observe an advisory waiter, commit a predecessor fault
+under the prior owner's lock and require a layout-phase refusal after ownership
+passes. The original default-isolation migration waiter remains unchanged.
+Another control blocks the first real 034 `ALTER` with an owned `ACCESS SHARE`
+lock, observes its exact `AccessExclusiveLock` waiter, and checks a competing
+advisory try-lock against SQLx's actual held key. It then releases the blocker
+and requires a successful upgrade. A paired cancellation control keeps the
+external blocker held through backend disappearance and independent advisory
+acquisition, then compares exact pre-034 state. These are required acceptance
+witnesses, not a claim that sending Terminate proves backend cancellation.
+
+The coordinator's actual catalog-db V3 run reproduced the post-ownership failure:
+54 tests passed and this cancellation control failed because the owned backend
+remained blocked. Its evidence is retained. The next source candidate enables
+and verifies one-second PostgreSQL disconnect checks only on the dedicated
+migration session before ownership, with no fixture-only setting. The exact
+failing assertion, external blocker ordering and deadlines remain unchanged for
+the actual rerun; source changes do not relabel the failed run as passing.
+
+API startup controls are registered in the existing `auth_contract` target;
+normal CLI predecessor/current-layout controls are in
+`hms-migrator/tests/ordered_definition_startup.rs`. They request real baseline,
+search or seed work with complete synthetic configuration, prove no publication
+on refusal, and pair the refusal with a valid-layout positive control. They are
+source-authored and unrun until the coordinator's guarded verification stages.

@@ -10,7 +10,7 @@ const V2_FEATURE_ALIASES = Object.freeze({
   admissions: ['inpatient_admissions', 'discharge_workflows'],
   nursing: ['nursing_workflows'],
   nhis: ['insurance_claims'],
-  admin: ['audit', 'department_rosters'],
+  admin: ['audit'],
 })
 
 const DEFAULT_V2_OPERATIONAL_CAPABILITIES = Object.freeze({
@@ -36,7 +36,10 @@ function adaptV2DeploymentCapabilities(response) {
   }
   return {
     ...data,
-    features: expandV2FeatureMap(data.features),
+    features: {
+      ...expandV2FeatureMap(data.features),
+      department_rosters: data.features?.department_rosters === true,
+    },
     capabilities: {
       ...DEFAULT_V2_OPERATIONAL_CAPABILITIES,
       ...(data.capabilities || {}),

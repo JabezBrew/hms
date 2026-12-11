@@ -28,7 +28,7 @@ export function ChronicleAccessDeniedState({
   return (
     <>
       {pageMeta}
-      <div className="min-h-screen bg-background">
+      <div className="min-h-[calc(100svh-10rem)] bg-transparent">
         <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-16">
           <div className="rounded-2xl border border-border/70 bg-card/70 p-8 shadow-sm chronicle-card-glow">
             <div className="flex flex-col gap-6">

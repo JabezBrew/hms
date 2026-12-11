@@ -201,8 +201,15 @@ impl StockControlService {
         )
         .await
         .map_err(|error| {
-            if let Some(error) = super::common::generic_stock_write_error(&error) {
+            if let Some(error) = ApiError::network_publication(&error)
+                .or_else(|| super::common::generic_stock_write_error(&error))
+            {
                 return error;
+            }
+            if error.is::<hms_db::care::lifecycle::CareLifecycleError>() {
+                return crate::services::clinical::prescription_courses::write_error(
+                    hms_db::clinical::prescription_courses::PrescriptionCourseError::AuthorizationExpired.into(),
+                );
             }
             if error.is::<hms_db::clinical::stock_basis::StockBasisError>()
                 || error.is::<hms_db::clinical::prescription_courses::PrescriptionCourseError>()
@@ -305,7 +312,7 @@ impl StockControlService {
             if let Some(v)=e.downcast_ref::<hms_db::inventory::StockTransferError>(){return match v{
                 hms_db::inventory::StockTransferError::LocationBusy=>ApiError::conflict("storage_location_busy","The selected location is in use. Refresh the current work before continuing."),
                 hms_db::inventory::StockTransferError::LocationUnavailable=>ApiError::conflict("storage_location_reference_unavailable","Select an active storage location in the current facility."),
-                hms_db::inventory::StockTransferError::Invalid=>ApiError::bad_request("invalid_stock_transfer","Review the supported transfer fields and positive quantity."),
+                hms_db::inventory::StockTransferError::Invalid=>ApiError::bad_request("invalid_stock_transfer","Select different source and destination locations and enter a valid positive quantity."),
                 hms_db::inventory::StockTransferError::SourceUnavailable=>ApiError::conflict("stock_transfer_source_unavailable","Select a currently active local item and locations."),
                 hms_db::inventory::StockTransferError::UnitChanged=>ApiError::conflict("stock_transfer_unit_changed","The item unit changed. Review the current item before submitting another request."),
                 hms_db::inventory::StockTransferError::Busy=>ApiError::conflict("stock_transfer_source_busy","The source is in use. Refresh and review it before continuing."),};}

@@ -32,6 +32,7 @@ function getStaffListQuery(params = {}) {
     search: params.search ? String(params.search).trim() : undefined,
     is_active: params.is_active,
     practitioners_only: params.practitioners_only,
+    staff_kind: params.staff_kind,
     department: params.department && params.department !== 'all' ? params.department : undefined,
     position: params.position && params.position !== 'all' ? params.position : undefined,
   });
@@ -219,13 +220,6 @@ function adaptV2PractitionerListItem(item = {}) {
 function staffMatchesFilters(staff, filters = {}) {
   if (!filters.includeInactive && staff.is_active === false) {
     return false;
-  }
-
-  if (filters.staffKind) {
-    const staffKind = staff.staff_kind || staff.staffKind || staff.kind || '';
-    if (String(staffKind).toLowerCase() !== String(filters.staffKind).toLowerCase()) {
-      return false;
-    }
   }
 
   if (filters.practitionersOnly && !staff.practitioner_profile) {
@@ -620,6 +614,7 @@ export const staffApi = {
             search: query.trim(),
             is_active: filters.includeInactive ? undefined : true,
             practitioners_only: filters.practitionersOnly ? true : undefined,
+            staff_kind: filters.staffKind ? String(filters.staffKind).toLowerCase() : undefined,
           },
           { signal: filters.signal },
         );

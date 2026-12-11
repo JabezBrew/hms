@@ -67,6 +67,38 @@ Service interfaces are the main API-layer seam. New complex workflows belong
 under `src/services/<domain>/` when they coordinate access, domain policy,
 repository calls, events, and response shape.
 
+## Optional startup migrations
+
+`HMS_AUTO_MIGRATE` defaults to `false`. When explicitly enabled,
+`HMS_MIGRATION_DATABASE_URL` is mandatory and is checked before any database pool
+opens. Startup creates a separate one-connection migration pool for that route;
+there is no fallback to `HMS_DATABASE_URL` or the authentication pool. A missing
+or unusable endpoint fails closed before migration/provisioning work. The new
+endpoint's `Debug` representation is redacted.
+
+Operators must supply an explicitly reviewed direct or session-affine route to
+the intended database. Configuration, a `PgPool` type and hostname/port checks
+cannot prove backend session affinity through a transaction-pooling proxy.
+When that routing guarantee is unavailable, keep API auto-migration disabled and
+use the supported direct migrator deployment. Existing Compose API defaults are
+unchanged. `Config::for_tests_with_database_url` explicitly supplies the isolated
+Docker database route to both test configuration fields; it is not a production
+fallback.
+
+The shared migrator performs read-only committed-layout admission under its
+own retained SQLx session lock before history creation or pending DDL. It closes
+that session on failure/cancellation; startup closes the dedicated pool before
+continuing. The existing runtime-schema gate still runs before baseline/search
+work and listening, including when auto-migration is disabled. Fresh and coherent
+older supported schemas can migrate; hostile predecessor and partial additive
+layouts cannot publish migration or baseline work.
+
+These checkpoint 28 source changes are uncompiled and unrun. The existing
+`auth_contract` target now includes real `AppState::new` controls for missing
+configuration before connection, unusable explicit endpoint without fallback,
+hostile 033 refusal and restored upgrade, plus disabled-auto-migration behavior.
+Existing API wire contracts are unchanged.
+
 ## Authentication Safety
 
 Access tokens carry the original credential authentication time separately
@@ -155,3 +187,16 @@ protected exact detail/version reads and bounded history/catalogs. Existing note
 and template GET entrypoints delegate to the same current-proof workflows; retired
 mutation shapes return typed migration guidance. See the
 [note evidence scope](../../../docs/v2/2026-10-16-clinical-note-evidence-scope.md).
+
+### Laboratory historical definition projection
+
+Order test summaries, result DTOs, Chronicle startup labs and laboratory timeline
+data always include the eight-field `ordered_definition`. Captured names/code,
+required specimen and catalog unit are retained observations. Unknown history is
+explicit and may display a qualified current same-facility label; it must never
+be reconstructed from aliases/cache data. Actual entered result unit remains
+separate. Current response additions do not mutate original Ward/seed receipts.
+Request decoder compatibility is preserved: ignored extra snapshot fields cannot
+choose the server-derived observation. Filtered `entry_type=lab_result` startup
+reads bypass the existing unfiltered startup cache; no instant cross-process
+invalidation guarantee is introduced. No new route or metadata editor is enabled.

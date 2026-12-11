@@ -8,12 +8,15 @@ import User from 'lucide-react/dist/esm/icons/user.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
+import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { useAuth } from '@/lib/auth';
 import { dispensingScope } from '@/features/pharmacy/api/dispensingLocations';
 import { DispensingConfirmationDialog } from '@/features/pharmacy/components/DispensingConfirmationDialog';
+import { DispensingIssueRecovery } from '@/features/pharmacy/components/DispensingIssueRecovery';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -243,20 +246,24 @@ function PharmacyQueueControls({
 
 export function PharmacyQueue() {
   const { user } = useAuth();
-  return <PharmacyQueueWorkspace key={dispensingScope(user)} />;
+  const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
+  const scope = dispensingScope(user, transport);
+  return <PharmacyQueueWorkspace key={scope} scope={scope} />;
 }
-function PharmacyQueueWorkspace() {
+function PharmacyQueueWorkspace({ scope }) {
   const issueInFlight = useRef(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedMeds, setSelectedMeds] = useState([]);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [confirmMedication, setConfirmMedication] = useState(null);
   const [unconfirmedIssues, setUnconfirmedIssues] = useState(() => new Set());
+  const [unresolvedIssue, setUnresolvedIssue] = useState(null);
   const [viewMode, setViewMode] = useState('by-patient');
   const [contextOpen, setContextOpen] = useState(false);
   const [contextPatient, setContextPatient] = useState(null);
   const rustV2Mode = isRustV2ApiMode();
-  const dispensingActionsAvailable = true;
+  const uncertainty = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot);
+  const dispensingActionsAvailable = !rustV2Mode || Boolean(unresolvedIssue) || (!uncertainty.unavailable && !uncertainty.entries.length);
   const bulkActionsAvailable = !rustV2Mode;
 
   // Fetch pending dispensing (grouped per prescription so a "5 mg TDS x 7 days"
@@ -346,7 +353,8 @@ function PharmacyQueueWorkspace() {
   // Open confirm dialog
   const openConfirmDialog = (medication) => {
     if (!dispensingActionsAvailable || issueInFlight.current) return;
-    setConfirmMedication(medication);
+    if (rustV2Mode && unresolvedIssue && unresolvedIssue.medication.id !== medication.id) return;
+    setConfirmMedication(unresolvedIssue?.medication || medication);
     setShowConfirmDialog(true);
   };
 
@@ -362,13 +370,11 @@ function PharmacyQueueWorkspace() {
     setContextOpen(true);
   };
 
-  if (isLoading && !confirmMedication) {
-    return <PharmacyQueueLoadingState />;
-  }
-
-  if (error && !confirmMedication) {
-    return <PharmacyQueueErrorState error={error} onRetry={() => refetch()} />;
-  }
+  const recovery = rustV2Mode && !unresolvedIssue && <DispensingIssueRecovery scope={scope} onAcknowledged={() => refetch()} />;
+  if (!confirmMedication && (isLoading || error)) return <div className="space-y-6">
+    {recovery}
+    {error ? <PharmacyQueueErrorState error={error} onRetry={() => refetch()} /> : <PharmacyQueueLoadingState />}
+  </div>;
 
   const totalPending = filteredMeds.length;
   const totalPatients = Object.keys(groupedByPatient).length;
@@ -376,6 +382,12 @@ function PharmacyQueueWorkspace() {
 
   return (
     <div className="space-y-6">
+      {recovery}
+      {rustV2Mode && unresolvedIssue && !error && <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-4">
+        <p className="text-sm">An earlier supply issue needs review.</p>
+        <Button type="button" variant="outline" onClick={() => openConfirmDialog(unresolvedIssue.medication)}>Review pending supply</Button>
+      </div>}
+      {!error && <>
       <PharmacyQueueControls
         bulkActionsAvailable={bulkActionsAvailable}
         bulkDispensePending={bulkDispenseMutation.isPending}
@@ -424,9 +436,20 @@ function PharmacyQueueWorkspace() {
           selectionAvailable={bulkActionsAvailable}
         />
       )}
+      </>}
 
       {/* Confirm Dispense Dialog */}
-      {rustV2Mode && showConfirmDialog && confirmMedication && <DispensingConfirmationDialog key={confirmMedication.id} medication={confirmMedication} unconfirmed={unconfirmedIssues.has(confirmMedication.id)} onBusy={(busy) => { issueInFlight.current = busy; }} onUnconfirmed={(id) => setUnconfirmedIssues((current) => new Set([...current, id]))} onClose={() => { setShowConfirmDialog(false); setConfirmMedication(null); }} />}
+      {rustV2Mode && showConfirmDialog && confirmMedication && <DispensingConfirmationDialog
+        key={confirmMedication.id}
+        medication={confirmMedication}
+        unresolvedReview={unresolvedIssue?.review}
+        queueAvailable={!error}
+        onRefreshQueue={() => refetch()}
+        onBusy={(busy) => { issueInFlight.current = busy; }}
+        onUnconfirmed={(review) => setUnresolvedIssue({ medication: confirmMedication, review })}
+        onConfirmed={() => setUnresolvedIssue(null)}
+        onClose={() => { setShowConfirmDialog(false); setConfirmMedication(null); }}
+      />}
       {!rustV2Mode && <Dialog open={showConfirmDialog} onOpenChange={(open) => { setShowConfirmDialog(open); if (!open) setConfirmMedication(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -490,7 +513,7 @@ function PharmacyQueueWorkspace() {
       </Dialog>}
 
       <PatientContextPanel
-        open={contextOpen}
+        open={contextOpen && !error}
         onClose={() => setContextOpen(false)}
         mode="pharmacy"
         patientContext={contextPatient}

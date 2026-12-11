@@ -63,12 +63,12 @@ export function ForcedPasswordChangeForm() {
   }
 
   return (
-    <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-sm">
+    <div className="hms-workspace-sheet w-full max-w-md p-6 sm:p-8">
       <div className="mb-5 space-y-2 text-center">
-        <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-amber-500/10 text-amber-600">
+        <div className="mx-auto flex size-12 items-center justify-center rounded-2xl border border-border bg-secondary text-primary">
           <ShieldAlert className="size-6" aria-hidden="true" />
         </div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight">Update Your Password</h1>
+        <h1 className="font-display text-3xl text-foreground">Update Your Password</h1>
         <p className="text-sm text-muted-foreground">
           For security, you must change your password before continuing.
         </p>

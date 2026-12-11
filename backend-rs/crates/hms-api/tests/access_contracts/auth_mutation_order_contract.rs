@@ -339,8 +339,22 @@ async fn password_reset_final_token_expiry_rolls_back_password_token_history_and
         .await
     });
     waiting(&pool, pid, &pending).await;
-    let remaining:i64=sqlx::query_scalar("SELECT GREATEST(0,CEIL(EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp()))*1000))::bigint").bind(end).fetch_one(&pool).await.unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(remaining as u64 + 30)).await;
+    // The reset writer uses the database clock. Retain its history lock until
+    // that clock has crossed the token deadline, independently of host sleep.
+    sqlx::query("SELECT pg_sleep_until($1::timestamptz + interval '30 milliseconds')")
+        .bind(end)
+        .execute(&mut *publisher)
+        .await
+        .unwrap();
+    let expired: bool = sqlx::query_scalar("SELECT clock_timestamp() >= $1::timestamptz")
+        .bind(end)
+        .fetch_one(&mut *publisher)
+        .await
+        .unwrap();
+    assert!(
+        expired,
+        "token expires on the database clock before writer release"
+    );
     publisher.commit().await.unwrap();
     let response = pending.await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);

@@ -173,6 +173,9 @@ function adaptV2Appointment(appointment) {
           practitioner_user_id: appointment.practitioner_user_id,
         }
       : {}),
+    ...(appointment.practitioner_display_name
+      ? { practitioner_name: appointment.practitioner_display_name }
+      : {}),
     patient_name: appointment.patient_display_name,
     patient_identifier: appointment.patient_code,
     patient_mrn: appointment.patient_code,

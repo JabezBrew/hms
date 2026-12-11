@@ -85,7 +85,7 @@ export default function MyWorkPage() {
         description="Start from the care context you are working in"
         size="md"
       />
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="p-5 sm:p-7 space-y-6">
         {moduleGate.isResolving ? (
           <PageState variant="loading" fullHeight={false} className="rounded-lg border border-border" />
         ) : null}
@@ -134,19 +134,19 @@ function WorkAreaCard({ area, myWork, isLoading, error }) {
   const preview = getAreaPreview(area.key, myWork);
 
   return (
-    <Card className="rounded-lg">
+    <Card className="rounded-[14px] transition-colors hover:border-input">
       <CardHeader className="gap-3 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="shrink-0 rounded-md border border-border bg-muted p-2 text-muted-foreground">
+          <div className="shrink-0 rounded-[10px] border border-border/70 bg-secondary p-2 text-primary">
             <Icon className="size-4" aria-hidden="true" />
           </div>
-          <CardTitle className="truncate font-heading text-base">{area.title}</CardTitle>
+          <CardTitle className="truncate font-heading text-[15px] font-semibold">{area.title}</CardTitle>
         </div>
         <CardAction className="row-span-1">
-          <Button asChild size="sm" variant="outline" className="font-mono text-xs">
+          <Button asChild size="sm" variant="outline">
             <Link to={area.href} aria-label={`Open ${area.title}`}>
               Open
-              <ArrowRight className="ml-2 size-4" aria-hidden="true" />
+              <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />
             </Link>
           </Button>
         </CardAction>

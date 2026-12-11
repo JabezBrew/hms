@@ -140,3 +140,18 @@ gates; focused source results alone are not a live deployment claim.
 Delivery, recipient acknowledgment, inbox routing, shift task execution, medication
 ordering from narrative text, imports of unassociated ward headers and external
 integrations remain outside this slice. No unsupported completion claim is shown.
+
+## Outpatient consultations
+
+Migration039 adds a distinct outpatient scope to the immutable handover store.
+Each outpatient root binds one facility, patient, visit and outpatient encounter.
+The Rust route family is `/api/v2/nursing/outpatient-handovers`. Chronicle opens
+it from the selected outpatient encounter and its recorded visit. Admission
+handovers retain their original captured-ward scope.
+
+Recording requires an in-progress consultation on an active clinic visit. Staff
+need ordinary Full clinical access, Nursing authority and an active nursing
+assignment to the exact encounter. The recipient picker uses the same encounter's
+active nursing team. Authorized staff can review historical evidence after the
+consultation ends, and the original author can correct or void their report. The
+original command receipt remains actor-bound. The recipient records intent only.

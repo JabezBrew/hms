@@ -266,4 +266,22 @@ describe('featureRoutes', () => {
       },
     ])).not.toThrow()
   })
+
+  it.each([
+    '/nursing/fluid-balance/:patientId',
+    '/vitals/:patientId',
+    '/mar/:id',
+    '/clinical-notes/:patientId',
+    '/medications/:patient_id/history',
+  ])('rejects standalone clinical patient-data route %s outside Patient Chronicle', (path) => {
+    expect(() => validateRoutes([
+      {
+        path,
+        component: () => null,
+        roles: ['nurse'],
+        features: ['nursing_workflows', 'clinical_notes'],
+        layout: ROUTE_LAYOUTS.APP,
+      },
+    ])).toThrow(/violates Patient Chronicle placement/)
+  })
 })

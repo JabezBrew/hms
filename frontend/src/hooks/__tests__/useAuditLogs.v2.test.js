@@ -57,6 +57,8 @@ describe('Rust V2 audit log bridge', () => {
       {
         category: 'BILLING',
         action: 'UPDATE',
+        user_id: '00000000-0000-4000-8000-000000000001',
+        resource_type: 'invoice',
         search: 'invoice',
         start_date: '2026-05-12',
         end_date: '2026-05-12',
@@ -77,6 +79,8 @@ describe('Rust V2 audit log bridge', () => {
           search: 'invoice',
           category: 'BILLING',
           action: 'UPDATE',
+          user_id: '00000000-0000-4000-8000-000000000001',
+          resource_type: 'invoice',
           start_date: '2026-05-12',
           end_date: '2026-05-12',
         }),
@@ -90,5 +94,26 @@ describe('Rust V2 audit log bridge', () => {
         resource_type: 'invoice',
       }),
     ]);
+  });
+
+  it('keeps exact investigation filters in a POST body without requiring free text', async () => {
+    globalThis.fetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ data: [], page: { limit: 35, has_next: false } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+
+    const exactFilters = {
+      user_id: '00000000-0000-4000-8000-000000000001',
+      resource_type: 'invoice',
+    };
+    await __auditLogTestInternals.fetchAuditLogs(exactFilters);
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'http://localhost:8080/api/v2/admin/audit-events/search',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ limit: 35, ...exactFilters }),
+      }),
+    );
   });
 });

@@ -110,6 +110,10 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       proxy: {
+        "/api/v2/realtime/ws": {
+          target: process.env.VITE_V2_API_PROXY_TARGET || "http://localhost:8080",
+          ws: true,
+        },
         "/api/v2": {
           target: process.env.VITE_V2_API_PROXY_TARGET || "http://localhost:8080",
           changeOrigin: true,
@@ -122,6 +126,10 @@ export default defineConfig(({ mode }) => {
     },
     preview: {
       proxy: {
+        "/api/v2/realtime/ws": {
+          target: process.env.VITE_V2_API_PROXY_TARGET || "http://localhost:8080",
+          ws: true,
+        },
         "/api/v2": {
           target: process.env.VITE_V2_API_PROXY_TARGET || "http://localhost:8080",
           changeOrigin: true,

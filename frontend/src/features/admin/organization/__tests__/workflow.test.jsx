@@ -1,5 +1,5 @@
 import { webcrypto } from 'node:crypto';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -30,6 +30,24 @@ function mount() { const tree = () => <QueryClientProvider client={client}><Auth
 async function openRename(ev) { await ev.click(await screen.findByRole('button', { name: 'Rename ' + unit.name })); fireEvent.change(screen.getByLabelText('Unit name'), { target: { value: 'Synthetic reviewed new name' } }); }
 async function review(ev) { await ev.click(screen.getByRole('button', { name: 'Refresh and review change' })); await ev.click(await screen.findByLabelText('I reviewed this exact organization change')); }
 it('browses with real authority despite a false privileged-write hint, no admin role and no mount mutation', async () => { mount(); await screen.findByText(unit.name); expect(screen.getByText(unit.parent_unit_name)).toBeInTheDocument(); expect(screen.queryByText('No parent unit')).not.toBeInTheDocument(); expect(writes).toHaveLength(0); expect(queries[0]).toEqual({ limit: 25, is_active: true }); });
+it('reaches both actions from the directory grid by keyboard and opens retirement review without writing', async () => {
+  mount();
+  const keyboard = userEvent.setup();
+  const grid = await screen.findByRole('grid', { name: 'Organization units' });
+  expect(within(grid).getByRole('rowheader', { name: new RegExp(unit.name) })).toBeInTheDocument();
+
+  screen.getByRole('combobox', { name: 'Status' }).focus();
+  await keyboard.tab();
+  expect(grid).toContainElement(document.activeElement);
+  await keyboard.keyboard('{ArrowRight>4/}');
+  expect(within(grid).getByRole('button', { name: 'Rename ' + unit.name })).toHaveFocus();
+  await keyboard.keyboard('{ArrowRight}');
+  expect(within(grid).getByRole('button', { name: 'Retire ' + unit.name })).toHaveFocus();
+  await keyboard.keyboard('{Enter}');
+
+  expect(await screen.findByRole('dialog', { name: 'Retire organization unit' })).toBeInTheDocument();
+  expect(writes).toHaveLength(0);
+});
 it.each(['capability', 'feature'])('guards actual %s before any directory request', missing => { if (missing === 'capability') user.adminAccess.capabilities = []; else user.accessContext.features = []; user.role = 'admin'; mount(); expect(screen.getByText('Organization administration unavailable')).toBeInTheDocument(); expect(queries).toHaveLength(0); });
 it('keeps cursor pages instead of building a truncated organization tree and resets cursor on filters', async () => { mount(); const ev = userEvent.setup(); await screen.findByText(unit.name); await ev.click(screen.getByRole('button', { name: 'Next' })); await screen.findByText('Synthetic unit beyond first hundred'); expect(queries.at(-1).cursor).toBe('synthetic-cursor-page-2'); fireEvent.keyDown(screen.getByRole('combobox', { name: 'Status' }), { key: 'ArrowDown' }); await ev.click(screen.getByRole('option', { name: 'Inactive' })); await screen.findByText(unit.name); expect(queries.at(-1)).toEqual({ limit: 25, is_active: false }); });
 it('requires a fresh exact version and a separate confirmation, with only rename fields', async () => { current.version = 4; mount(); const ev = userEvent.setup(); await openRename(ev); expect(screen.queryByLabelText('Permanent code')).not.toBeInTheDocument(); expect(writes).toHaveLength(0); await review(ev); expect(writes).toHaveLength(0); await ev.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText('Original change confirmed'); expect(writes[0].input).toEqual({ action: 'rename', client_request_id: expect.any(String), unit_id: unit.id, expected_version: 4, name: 'Synthetic reviewed new name' }); });
@@ -40,7 +58,25 @@ it.each(['permission', 'feature'])('suppresses a pending save after a %s scope A
 it('suppresses a review after a source403 without exposing its former draft', async () => { mount(); const ev = userEvent.setup(); await openRename(ev); detailMode = 'denied'; await ev.click(screen.getByRole('button', { name: 'Refresh and review change' })); await screen.findByText('Organization administration unavailable'); expect(screen.queryByDisplayValue('Synthetic reviewed new name')).not.toBeInTheDocument(); expect(writes).toHaveLength(0); });
 it('requires fresh review after a definite version conflict', async () => { mount(); const ev = userEvent.setup(); await openRename(ev); await review(ev); mode = 'conflict'; await ev.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText(/This unit changed after your review/); expect(screen.queryByLabelText('I reviewed this exact organization change')).not.toBeInTheDocument(); });
 it('shows truthful unavailable staffing relationships and explicit reactivation blockers', async () => { current.is_active = false; mount(); const ev = userEvent.setup(); await ev.click(await screen.findByRole('button', { name: 'Reactivate ' + unit.name })); await review(ev); expect(screen.getByText(/Recorded child units, positions or scoped permissions/)).toBeInTheDocument(); expect(screen.getByText(/Staff membership, leadership assignments/)).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /Add member/ })).not.toBeInTheDocument(); });
-it('blocks writes in current read-only network mode while preserving directory browsing', async () => { readOnly = true; bind(); mount(); await screen.findByText(unit.name); expect(screen.getByRole('button', { name: 'Create unit' })).toBeDisabled(); expect(screen.getByText('Directory is read-only')).toBeInTheDocument(); expect(writes).toHaveLength(0); });
+it('blocks writes on a read-only network transition while preserving directory browsing', async () => {
+  const view = mount();
+  const writableGrid = await screen.findByRole('grid', { name: 'Organization units' });
+  expect(within(writableGrid).getByRole('button', { name: 'Rename ' + unit.name })).toBeEnabled();
+  expect(within(writableGrid).getByRole('button', { name: 'Retire ' + unit.name })).toBeEnabled();
+
+  act(() => {
+    readOnly = true;
+    bind();
+    view.update();
+  });
+
+  await screen.findByText('Directory is read-only');
+  const readOnlyGrid = await screen.findByRole('grid', { name: 'Organization units' });
+  expect(screen.getByRole('button', { name: 'Create unit' })).toBeDisabled();
+  expect(within(readOnlyGrid).getByRole('button', { name: 'Rename ' + unit.name })).toBeDisabled();
+  expect(within(readOnlyGrid).getByRole('button', { name: 'Retire ' + unit.name })).toBeDisabled();
+  expect(writes).toHaveLength(0);
+});
 it('does not fabricate a successful empty membership list', async () => { mount(); await screen.findByText(unit.name); expect(screen.getByText(/are not available in this directory/)).toBeInTheDocument(); expect(screen.queryByText('No members')).not.toBeInTheDocument(); });
 it('requires explicit create type and parent choice, supports no-parent creation without unsupported fields', async () => {
   mount(); const ev = userEvent.setup(); await ev.click(await screen.findByRole('button', { name: 'Create unit' }));

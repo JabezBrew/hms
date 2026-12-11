@@ -54,7 +54,7 @@ impl Fixture {
         }
     }
     fn template(&self) -> RecordNoteTemplateRequest {
-        RecordNoteTemplateRequest{client_request_id:Uuid::new_v4(),title:"Synthetic structured template".into(),note_type:ClinicalNoteType::DoctorNote,body_template:r#"{"description":"Synthetic preserved metadata","sections":[{"name":"","section":"Care Plan","required":true}]}"#.into(),is_active:true}
+        RecordNoteTemplateRequest{client_request_id:Uuid::new_v4(),title:"Synthetic structured template".into(),note_type:ClinicalNoteType::DoctorNote,body_template:r#"{"description":"Synthetic preserved metadata","sections":[{"name":"","section":"Care Plan","required":true}]}"#.into(),is_active:true,visibility:None}
     }
 }
 async fn actor(db: &TestDb, user: Uuid) -> notes::NoteActor {

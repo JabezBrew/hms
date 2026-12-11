@@ -79,7 +79,7 @@ export function StandingTemplateFormDialog({ template, onClose }) {
     finally { saving.current = false; }
   };
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-    <DialogHeader><DialogTitle>{action.data ? 'Standing template saved' : template ? 'Edit standing template' : 'New standing template'}</DialogTitle><DialogDescription>Configure a recurring stock request. Generate each due request when ready; requests are not created automatically.</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>{action.data ? 'Standing template saved' : template ? 'Edit standing template' : 'New standing template'}</DialogTitle><DialogDescription>Generated requests require approval before stock can be issued.</DialogDescription></DialogHeader>
     {action.data ? <><StandingTemplateSaved template={action.data} /><DialogFooter><Button type="button" onClick={close}>Done</Button></DialogFooter></> : <form onSubmit={submit} className="grid gap-5">
       <fieldset disabled={locked} className="grid gap-4"><legend className="sr-only">Template configuration</legend>
         <div className="grid gap-2"><Label htmlFor={`${id}-name`}>Template name</Label><Input id={`${id}-name`} value={draft.name} maxLength={100} required onChange={(event) => update({ name: event.target.value })} /></div>

@@ -6,7 +6,7 @@ import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js';
 import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js';
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,12 +24,21 @@ import {
 import {
   useActiveFacilityBillingSettings,
   useCurrentCashSession,
+  useOwnedOpenCashSessions,
   useOpenCashSession,
   useRecordPayment,
   useCreatePaymentIntent,
 } from '@/features/billing/hooks';
+import { CashDrawerSelect } from '@/features/billing/components/CashDrawerSelect';
+import { OpenCashDrawerForm } from '@/features/billing/components/OpenCashDrawerForm';
+import { PaymentCommandRecovery } from '@/features/billing/components/PaymentCommandRecovery';
+import { usePaymentCommandRecovery } from '@/features/billing/hooks/usePaymentCommandRecovery';
+import { paymentOutcomeUnconfirmed } from '@/features/billing/paymentCommand';
 import { toast } from 'sonner';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { currentNetworkPrincipal } from '@/lib/api/v2/networkAccessGuard';
+import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
 const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
   style: 'currency',
@@ -45,6 +54,10 @@ const PAYMENT_METHODS = [
   { value: 'debit_card', label: 'Debit Card' },
   { value: 'cheque', label: 'Cheque' },
   { value: 'other', label: 'Other' },
+];
+const V2_PAYMENT_METHODS = [
+  ...PAYMENT_METHODS.slice(0, 3),
+  { value: 'card', label: 'Card' },
 ];
 
 function getInitialPaymentForm(invoice) {
@@ -102,7 +115,7 @@ export default function RecordPaymentSlideOver({
   );
 }
 
-function RecordPaymentHeader({ invoice, onClose }) {
+function RecordPaymentHeader({ invoice, isRecording, onClose }) {
   return (
     <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
       <div className="flex items-center gap-3">
@@ -119,6 +132,8 @@ function RecordPaymentHeader({ invoice, onClose }) {
       <Button
         variant="ghost"
         size="sm"
+        aria-label="Close payment"
+        disabled={isRecording}
         onClick={onClose}
         className="font-mono text-xs"
       >
@@ -136,11 +151,8 @@ function CashSessionRequiredPanel({
 }) {
   return (
     <div className="mb-6 rounded-xl border border-border bg-muted/20 p-4">
-      <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-2">
-        Cash Controls Enabled
-      </p>
       <p className="text-sm text-foreground mb-4">
-        You need an open cash session to record patient payments.
+        Open a cash session to record payments.
       </p>
       <div className="flex items-end gap-2">
         <div className="flex-1 space-y-2">
@@ -166,6 +178,50 @@ function CashSessionRequiredPanel({
           Open Session
         </Button>
       </div>
+    </div>
+  );
+}
+
+function PaymentCashDrawer({ cashSessions, sessions, selectedId, onSelect, isRecording }) {
+  if (cashSessions.isPending) {
+    return <p role="status" className="text-sm text-muted-foreground">Loading your cash sessions…</p>;
+  }
+  if (cashSessions.isError) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="text-sm text-destructive">Your cash sessions could not be loaded.</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => cashSessions.refetch()}>Retry</Button>
+      </div>
+    );
+  }
+  if (!sessions.length && !cashSessions.hasNextPage) {
+    return (
+      <div className="space-y-3 rounded-xl border border-border p-4">
+        <p className="text-sm text-foreground">Open a cash session to record cash payments.</p>
+        <OpenCashDrawerForm key={cashSessions.scope} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <CashDrawerSelect
+        items={sessions.map((session) => ({ id: session.id, label: session.drawer_code }))}
+        selectedId={selectedId}
+        onSelect={onSelect}
+        disabled={isRecording || !sessions.length}
+      />
+      {cashSessions.hasNextPage && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isRecording || cashSessions.isFetchingNextPage}
+          onClick={() => cashSessions.fetchNextPage()}
+        >
+          {cashSessions.isFetchingNextPage ? 'Loading…' : 'Load more cash sessions'}
+        </Button>
+      )}
     </div>
   );
 }
@@ -386,7 +442,7 @@ function PaymentAmountField({ error, invoice, value, onChange }) {
   );
 }
 
-function PaymentMethodField({ error, value, onChange }) {
+function PaymentMethodField({ error, methods, value, onChange }) {
   return (
     <div className="space-y-2">
       <Label className="font-mono text-xs uppercase tracking-wider">
@@ -400,7 +456,7 @@ function PaymentMethodField({ error, value, onChange }) {
           <SelectValue placeholder="Select method" />
         </SelectTrigger>
         <SelectContent className="z-[200]">
-          {PAYMENT_METHODS.map((method) => (
+          {methods.map((method) => (
             <SelectItem key={method.value} value={method.value} className="font-mono text-sm">
               {method.label}
             </SelectItem>
@@ -473,10 +529,13 @@ function GenerateReceiptField({ checked, onCheckedChange }) {
 }
 
 function PaymentFormFields({
+  cashDrawer,
   errors,
   formData,
   generateReceipt,
   invoice,
+  legacyExtras,
+  methods,
   onFieldChange,
   onGenerateReceiptChange,
 }) {
@@ -491,29 +550,35 @@ function PaymentFormFields({
 
       <PaymentMethodField
         error={errors.payment_method}
+        methods={methods}
         value={formData.payment_method}
         onChange={(value) => onFieldChange('payment_method', value)}
       />
 
-      <ReferenceNumberField
-        value={formData.reference_number}
-        onChange={(value) => onFieldChange('reference_number', value)}
-      />
+      {cashDrawer}
 
-      <PaymentNotesField
-        value={formData.notes}
-        onChange={(value) => onFieldChange('notes', value)}
-      />
-
-      <GenerateReceiptField
-        checked={generateReceipt}
-        onCheckedChange={onGenerateReceiptChange}
-      />
+      {legacyExtras ? (
+        <>
+          <ReferenceNumberField
+            value={formData.reference_number}
+            onChange={(value) => onFieldChange('reference_number', value)}
+          />
+          <PaymentNotesField
+            value={formData.notes}
+            onChange={(value) => onFieldChange('notes', value)}
+          />
+          <GenerateReceiptField
+            checked={generateReceipt}
+            onCheckedChange={onGenerateReceiptChange}
+          />
+        </>
+      ) : null}
     </>
   );
 }
 
 function RecordPaymentFooter({
+  cannotRecord,
   hasPendingIntent,
   isPaymentIntentPending,
   isRecording,
@@ -532,7 +597,7 @@ function RecordPaymentFooter({
       </Button>
       <Button
         onClick={onSubmit}
-        disabled={isRecording || isPaymentIntentPending || hasPendingIntent}
+        disabled={cannotRecord || isRecording || isPaymentIntentPending || hasPendingIntent}
         className="font-mono text-xs bg-[oklch(0.70_0.17_155)] hover:bg-[oklch(0.65_0.17_155)]"
       >
         {isRecording ? (
@@ -564,8 +629,12 @@ function RecordPaymentSlideOverContent({
   const recordPaymentMutation = useRecordPayment();
   const openCashSessionMutation = useOpenCashSession();
   const createPaymentIntentMutation = useCreatePaymentIntent();
-  const { data: settingsRows } = useActiveFacilityBillingSettings();
-  const { data: currentSessionData } = useCurrentCashSession({ enabled: true });
+  const rustV2 = isRustV2ApiMode();
+  const captureScope = useScopedNotifications(hashQueryValue(invoice.id));
+  const recovery = usePaymentCommandRecovery(invoice.id, rustV2);
+  const submitting = useRef(false);
+  const { data: settingsRows } = useActiveFacilityBillingSettings({ enabled: !rustV2 });
+  const { data: currentSessionData } = useCurrentCashSession({ enabled: !rustV2 });
   const billingSettings = Array.isArray(settingsRows) ? settingsRows[0] : null;
   const cashControlEnabled = !!billingSettings?.cash_control_enabled;
   const currentSession = currentSessionData?.session || null;
@@ -577,7 +646,19 @@ function RecordPaymentSlideOverContent({
   const [generateReceipt, setGenerateReceipt] = useState(true);
   const [openingFloat, setOpeningFloat] = useState('0.00');
   const [errors, setErrors] = useState({});
-  const paymentIntentsAvailable = !isRustV2ApiMode();
+  const [unconfirmed, setUnconfirmed] = useState(null);
+  const [drawerSelection, setDrawerSelection] = useState(null);
+  const isV2Cash = rustV2 && formData.payment_method === 'cash';
+  const cashSessions = useOwnedOpenCashSessions({ enabled: isV2Cash });
+  const currency = invoice.currency || 'GHS';
+  const eligibleSessions = cashSessions.sessions.filter((session) => session.currency === currency);
+  const selectedSession = cashSessions.isSuccess && drawerSelection && drawerSelection.scope === cashSessions.scope
+    ? eligibleSessions.find((session) => session.id === drawerSelection.id)
+    : null;
+  const missingLegacyCashSession = !rustV2 && cashControlEnabled && !currentSession;
+  const needsPaymentReview = Boolean(unconfirmed || recovery.candidate || recovery.checking || recovery.unavailable);
+  const cannotRecord = needsPaymentReview || missingLegacyCashSession || (isV2Cash && !selectedSession);
+  const paymentIntentsAvailable = !rustV2;
   const paymentIntentPending = paymentIntentsAvailable && createPaymentIntentMutation.isPending;
   const hasPendingIntent = paymentIntentsAvailable && !!intent && intent.status === 'pending';
 
@@ -591,7 +672,8 @@ function RecordPaymentSlideOverContent({
   const validate = () => {
     const newErrors = {};
 
-    if (!formData.amount || parseFloat(formData.amount) <= 0) {
+    if (!formData.amount || parseFloat(formData.amount) <= 0
+      || (rustV2 && !/^\d+(?:\.\d{1,2})?$/.test(formData.amount))) {
       newErrors.amount = 'Please enter a valid amount';
     } else if (parseFloat(formData.amount) > (invoice?.balance_due || 0)) {
       newErrors.amount = 'Amount cannot exceed balance due';
@@ -608,30 +690,66 @@ function RecordPaymentSlideOverContent({
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    if (cannotRecord || recordPaymentMutation.isPending || paymentIntentPending || hasPendingIntent) return;
     if (!validate()) return;
-    if (cashControlEnabled && !currentSession) {
-      toast.error('Open a cash session to record payments');
-      return;
-    }
 
+    const actorId = rustV2 ? currentNetworkPrincipal()?.id : null;
+    if (rustV2 && !actorId) return;
+    const common = { amount: parseFloat(formData.amount), payment_method: formData.payment_method };
+    const request = rustV2 ? {
+      invoiceId: invoice.id,
+      actorId,
+      data: {
+        ...common,
+        client_request_id: crypto.randomUUID(),
+        ...(isV2Cash ? { cash_session_id: selectedSession.id } : {}),
+      },
+    } : {
+      invoiceId: invoice.id,
+      data: {
+        ...common,
+        reference_number: formData.reference_number || null,
+        notes: formData.notes || null,
+        generate_receipt: generateReceipt,
+      },
+    };
+    await postPayment(request);
+  };
+
+  async function postPayment(request, isRetry = false) {
+    if (submitting.current) return;
+    const lease = captureScope();
+    if (rustV2 && (!lease.isCurrent() || currentNetworkPrincipal()?.id !== request.actorId)) return;
+    submitting.current = true;
     try {
-      await recordPaymentMutation.mutateAsync({
-        invoiceId: invoice.id,
-        data: {
-          amount: parseFloat(formData.amount),
-          payment_method: formData.payment_method,
-          reference_number: formData.reference_number || null,
-          notes: formData.notes || null,
-          generate_receipt: generateReceipt,
-        },
-      });
-
-      toast.success('Payment recorded successfully');
+      const payment = await recordPaymentMutation.mutateAsync(request);
+      if (rustV2 && !lease.isCurrent()) return;
+      if (rustV2 && payment?.status === 'void') {
+        toast.info('The original payment was recorded and has since been voided.');
+      } else {
+        toast.success('Payment recorded successfully');
+      }
       onClose();
     } catch (err) {
-      toast.error(err.message || 'Failed to record payment');
+      if (rustV2 && !lease.isCurrent()) return;
+      if (rustV2 && (isRetry || paymentOutcomeUnconfirmed(err))) {
+        setUnconfirmed(request);
+      } else {
+        toast.error(err.message || 'Failed to record payment');
+      }
+    } finally {
+      submitting.current = false;
     }
-  };
+  }
+
+  function closePayment() {
+    if (!submitting.current) onClose();
+  }
+
+  function finishPaymentReview() {
+    closePayment();
+    onRefreshInvoice();
+  }
 
   const handleCreateIntent = async () => {
     if (!validate()) return;
@@ -672,11 +790,11 @@ function RecordPaymentSlideOverContent({
 
   return (
     <>
-      <RecordPaymentHeader invoice={invoice} onClose={onClose} />
+      <RecordPaymentHeader invoice={invoice} isRecording={recordPaymentMutation.isPending} onClose={closePayment} />
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6">
-        {cashControlEnabled && !currentSession && (
+        {missingLegacyCashSession && (
           <CashSessionRequiredPanel
             isOpening={openCashSessionMutation.isPending}
             openingFloat={openingFloat}
@@ -704,23 +822,46 @@ function RecordPaymentSlideOverContent({
         <InvoiceSummary invoice={invoice} />
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <PaymentFormFields
-            errors={errors}
-            formData={formData}
-            generateReceipt={generateReceipt}
-            invoice={invoice}
-            onFieldChange={handleChange}
-            onGenerateReceiptChange={setGenerateReceipt}
+        {needsPaymentReview ? (
+          <PaymentCommandRecovery
+            invoiceId={invoice.id}
+            recovery={recovery}
+            attempt={unconfirmed}
+            isRecording={recordPaymentMutation.isPending}
+            onRetry={() => { if (unconfirmed) void postPayment(unconfirmed, true); }}
+            onRecovered={finishPaymentReview}
           />
-        </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <PaymentFormFields
+              cashDrawer={isV2Cash ? (
+                <PaymentCashDrawer
+                  cashSessions={cashSessions}
+                  sessions={eligibleSessions}
+                  selectedId={selectedSession?.id ?? null}
+                  onSelect={(id) => setDrawerSelection({ id, scope: cashSessions.scope })}
+                  isRecording={recordPaymentMutation.isPending}
+                />
+              ) : null}
+              errors={errors}
+              formData={formData}
+              generateReceipt={generateReceipt}
+              invoice={invoice}
+              legacyExtras={!rustV2}
+              methods={rustV2 ? V2_PAYMENT_METHODS : PAYMENT_METHODS}
+              onFieldChange={handleChange}
+              onGenerateReceiptChange={setGenerateReceipt}
+            />
+          </form>
+        )}
       </div>
 
       <RecordPaymentFooter
+        cannotRecord={cannotRecord}
         hasPendingIntent={hasPendingIntent}
         isPaymentIntentPending={paymentIntentPending}
         isRecording={recordPaymentMutation.isPending}
-        onClose={onClose}
+        onClose={closePayment}
         onSubmit={handleSubmit}
       />
     </>

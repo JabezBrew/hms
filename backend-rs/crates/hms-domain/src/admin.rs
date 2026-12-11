@@ -19,6 +19,10 @@ pub struct AuditEventListQuery {
     pub search: Option<String>,
     pub category: Option<String>,
     pub action: Option<String>,
+    /// Actor's staff ID within the current facility.
+    pub user_id: Option<Uuid>,
+    /// Exact audit event resource type.
+    pub resource_type: Option<String>,
     pub start_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
     pub ordering: Option<String>,
@@ -31,6 +35,10 @@ pub struct AuditEventListGetQuery {
     pub search: Option<String>,
     pub category: Option<String>,
     pub action: Option<String>,
+    /// Actor's staff ID within the current facility.
+    pub user_id: Option<Uuid>,
+    /// Exact audit event resource type.
+    pub resource_type: Option<String>,
     pub start_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
     pub ordering: Option<String>,
@@ -44,6 +52,8 @@ impl From<AuditEventListGetQuery> for AuditEventListQuery {
             search: value.search,
             category: value.category,
             action: value.action,
+            user_id: value.user_id,
+            resource_type: value.resource_type,
             start_date: value.start_date,
             end_date: value.end_date,
             ordering: value.ordering,
@@ -58,6 +68,10 @@ pub struct OrganizationUnitListQuery {
     pub limit: Option<u8>,
     pub unit_type: Option<OrgUnitType>,
     pub is_active: Option<bool>,
+    /// Return direct children of this same-facility unit.
+    pub parent_unit_id: Option<Uuid>,
+    /// When true, return only units without a parent.
+    pub roots_only: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
@@ -67,8 +81,19 @@ pub struct StaffListQuery {
     pub search: Option<String>,
     pub is_active: Option<bool>,
     pub practitioners_only: Option<bool>,
+    /// Filter by the presence of a same-facility practitioner profile.
+    /// `practitioners_only=true` selects clinical staff regardless of this filter.
+    #[param(inline)]
+    pub staff_kind: Option<StaffKind>,
     pub department: Option<String>,
     pub position: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StaffKind {
+    Clinical,
+    Ops,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, IntoParams, Serialize, ToSchema)]
@@ -213,6 +238,24 @@ pub struct AuthorityAppointmentListItem {
     pub ends_at: Option<DateTime<Utc>>,
     pub status: AuthorityAppointmentStatus,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct AuthorityAppointmentStaffQuery {
+    pub cursor: Option<Uuid>,
+    pub limit: Option<u8>,
+    /// Case-insensitive display name prefix.
+    pub search: Option<String>,
+    /// Exact active local staff user ID. Cannot be combined with cursor or search.
+    pub user_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct AuthorityAppointmentStaff {
+    pub user_id: Uuid,
+    pub display_name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -421,18 +464,106 @@ pub struct AuditEventListItem {
     pub occurred_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct AuditEventStatistics {
+    /// The facility counts share this observation timestamp.
+    pub as_of: DateTime<Utc>,
+    pub total_logs: i64,
+    /// Events from UTC midnight to as_of.
+    pub logs_today_utc: i64,
+    /// Events in the 168 hours preceding as_of.
+    pub logs_last_7_days: i64,
+    /// Distinct active facility users with a current, unexpired session.
+    pub active_users: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareAuditExport {
+    pub request_id: Uuid,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuditExportReceipt {
+    pub request_id: Uuid,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+    pub prepared_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub event_count: i32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+pub enum AuditExportEventKind {
+    #[serde(rename = "admin.authority_appointment.created")]
+    AuthorityAppointmentCreated,
+    #[serde(rename = "admin.delegation.created")]
+    DelegationCreated,
+    #[serde(rename = "admin.feature_entitlement.deleted")]
+    FeatureEntitlementDeleted,
+    #[serde(rename = "admin.feature_entitlement.updated")]
+    FeatureEntitlementUpdated,
+    #[serde(rename = "admin.permission_assignment.created")]
+    PermissionAssignmentCreated,
+    #[serde(rename = "admin.position.created")]
+    PositionCreated,
+    #[serde(rename = "admin.position_template.created")]
+    PositionTemplateCreated,
+    #[serde(rename = "admin.staff.created")]
+    StaffCreated,
+    #[serde(rename = "admin.staff.password_reset_forced")]
+    StaffPasswordResetForced,
+    #[serde(rename = "admin.staff.updated")]
+    StaffUpdated,
+}
+
+impl AuditExportEventKind {
+    pub const ALL: [Self; 10] = [
+        Self::AuthorityAppointmentCreated,
+        Self::DelegationCreated,
+        Self::FeatureEntitlementDeleted,
+        Self::FeatureEntitlementUpdated,
+        Self::PermissionAssignmentCreated,
+        Self::PositionCreated,
+        Self::PositionTemplateCreated,
+        Self::StaffCreated,
+        Self::StaffPasswordResetForced,
+        Self::StaffUpdated,
+    ];
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuditExportEvent {
+    pub occurred_at: DateTime<Utc>,
+    pub event_type: AuditExportEventKind,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuditExportDownload {
+    pub receipt: AuditExportReceipt,
+    pub events: Vec<AuditExportEvent>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn audit_event_get_query_preserves_search_filter() {
+    fn audit_event_get_query_preserves_investigation_filters() {
+        let user_id = Uuid::from_u128(1);
         let query = AuditEventListQuery::from(AuditEventListGetQuery {
             cursor: None,
             limit: Some(10),
             search: Some("delegation".to_owned()),
             category: Some("ADMIN".to_owned()),
             action: Some("CREATE".to_owned()),
+            user_id: Some(user_id),
+            resource_type: Some("delegation".to_owned()),
             start_date: None,
             end_date: None,
             ordering: None,
@@ -441,5 +572,7 @@ mod tests {
         assert_eq!(query.search.as_deref(), Some("delegation"));
         assert_eq!(query.category.as_deref(), Some("ADMIN"));
         assert_eq!(query.action.as_deref(), Some("CREATE"));
+        assert_eq!(query.user_id, Some(user_id));
+        assert_eq!(query.resource_type.as_deref(), Some("delegation"));
     }
 }

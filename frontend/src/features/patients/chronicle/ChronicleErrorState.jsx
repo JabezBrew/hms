@@ -6,7 +6,7 @@ export function ChronicleErrorState({ gateError, pageMeta, onRetry }) {
   return (
     <>
       {pageMeta}
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-[calc(100svh-10rem)] bg-transparent flex items-center justify-center">
         <div className="text-center space-y-4">
           <h2 className="text-2xl font-display text-foreground">
             Unable to load patient record

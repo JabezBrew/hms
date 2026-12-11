@@ -168,10 +168,14 @@ async fn referrals_sla_and_waitlist_are_facility_scoped() {
             .expect("cross-facility referrals list succeeds")
             .is_empty()
     );
-    assert!(
-        hms_db::referrals::list_clinic_waitlist_entries(&pool, other_facility, None, 25)
-            .await
-            .expect("cross-facility waitlist list succeeds")
-            .is_empty()
-    );
+    assert!(hms_db::referrals::list_clinic_waitlist_entries(
+        &pool,
+        other_facility,
+        None,
+        25,
+        false
+    )
+    .await
+    .expect("cross-facility waitlist list succeeds")
+    .is_empty());
 }

@@ -4,11 +4,13 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/lib/auth/AuthContext';
+import { ModeledReadOnlyModeProvider } from '@/tests/networkClockModel';
 import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 import AppointmentCreatePage from '../../pages/AppointmentCreatePage';
 import AppointmentSeriesPage from '../AppointmentSeriesPage';
 const sourceProof = vi.hoisted(() => ({ serviceAvailable: true }));
+const onsite = { confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: false, policy_version: 1 } };
 vi.mock('../../pages/appointment-create/useAppointmentCreateController', async () => {
   const { useForm } = await import('react-hook-form');
   return { useAppointmentCreateController: () => ({ form: useForm({ defaultValues: { patientId: 'patient-1', clinicId: 'clinic-1', appointmentTypeId: 'service-1' } }), loading: false, serviceAvailable: sourceProof.serviceAvailable, serviceMessage: null, progress: { completed: 3, total: 4 }, appointmentTypes: [], clinics: [], patientOptions: [], practitionerOptions: [], watchPatientId: 'patient-1', watchClinicId: 'clinic-1', watchAppointmentTypeId: 'service-1', selectedPatientName: 'Synthetic Patient', selectedClinic: { name: 'Clinic A' }, selectedTypeName: 'Review', formReady: false, isPoolClinic: true, navigateToAppointments: vi.fn(), onSubmit: vi.fn(), handleSlotSelect: vi.fn() }) };
@@ -29,6 +31,7 @@ beforeEach(() => {
   globalThis.fetch = vi.fn(async (url, options) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/scheduling/availability')) return json({ data: { slots } });
+    if (path.endsWith('/appointment-series/automation')) return json({ data: { version: 0, enabled: false, service_identity_id: null } });
     if (path.endsWith('/appointment-series') && options.method === 'POST') { if (lostCreate) throw new TypeError('Response lost after commit'); return json({ data: saved }); }
     if (path.includes('/appointment-series/requests/')) return json({ data: saved });
     if (path.endsWith('/series-1/cancel-future')) {
@@ -42,7 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => { client.clear(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = originalRuntime; __resetV2ApiClientForTests(); });
 function renderPage(route = '/appointments/create') {
-  const tree = () => (<HelmetProvider><AuthContext.Provider value={{ user: { id: 'actor-1', facilityCode: 'HMS', accessContext: { facility_id: 'facility-1', active_profile: 'profile-1' }, adminAccess: { capabilities: ['appointment.manage'] } } }}><QueryClientProvider client={client}><MemoryRouter initialEntries={[route]}><BreadcrumbProvider><Routes><Route path="/appointments/create" element={<AppointmentCreatePage />} /><Route path="/appointments/series/:id" element={<AppointmentSeriesPage />} /></Routes></BreadcrumbProvider></MemoryRouter></QueryClientProvider></AuthContext.Provider></HelmetProvider>);
+  const tree = () => (<HelmetProvider><AuthContext.Provider value={{ user: { id: 'actor-1', facilityCode: 'HMS', accessContext: { facility_id: 'facility-1', active_profile: 'profile-1' }, adminAccess: { capabilities: ['appointment.manage'] } } }}><ModeledReadOnlyModeProvider network={onsite}><QueryClientProvider client={client}><MemoryRouter initialEntries={[route]}><BreadcrumbProvider><Routes><Route path="/appointments/create" element={<AppointmentCreatePage />} /><Route path="/appointments/series/:id" element={<AppointmentSeriesPage />} /></Routes></BreadcrumbProvider></MemoryRouter></QueryClientProvider></ModeledReadOnlyModeProvider></AuthContext.Provider></HelmetProvider>);
   const view = render(tree()); return { ...view, update: () => view.rerender(tree()) };
 }
 function writes(suffix) { return globalThis.fetch.mock.calls.filter(([url, options]) => options.method === 'POST' && new URL(url).pathname.endsWith(suffix)); }

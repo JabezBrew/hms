@@ -20,7 +20,7 @@ pub const ALL_PROFILES: [DeploymentProfile; 8] = [
     DeploymentProfile::HospitalNetwork,
 ];
 
-pub const ALL_FEATURES: [FeatureKey; 14] = [
+pub const ALL_FEATURES: [FeatureKey; 15] = [
     FeatureKey::Patients,
     FeatureKey::Appointments,
     FeatureKey::Encounters,
@@ -35,6 +35,7 @@ pub const ALL_FEATURES: [FeatureKey; 14] = [
     FeatureKey::Referrals,
     FeatureKey::Dashboards,
     FeatureKey::Admin,
+    FeatureKey::DepartmentRosters,
 ];
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -181,6 +182,9 @@ fn permissions_for_features(features: &HashMap<FeatureKey, bool>) -> Vec<Permiss
         permissions.push(PermissionCode::AdminAuthorityManage);
         permissions.push(PermissionCode::AdminFeatureEntitlementsManage);
         permissions.push(PermissionCode::AdminStaffManage);
+    }
+    if enabled(features, FeatureKey::DepartmentRosters) {
+        permissions.extend([PermissionCode::RosterView, PermissionCode::RosterManage]);
     }
     if enabled(&features, FeatureKey::Dashboards) {
         permissions.push(PermissionCode::DashboardView);

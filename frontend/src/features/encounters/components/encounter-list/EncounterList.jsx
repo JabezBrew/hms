@@ -46,7 +46,7 @@ export function EncounterList() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-w-0 bg-transparent">
       <EncounterListHeader
         canFilter={controller.canFilter}
         countExact={controller.countExact}

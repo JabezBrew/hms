@@ -15,6 +15,52 @@ use axum::{
 use hms_domain::ward_moves::*;
 use uuid::Uuid;
 
+#[utoipa::path(get,path="/api/v2/wards/{ward_id}/primary-team-allocations",operation_id="getWardPrimaryTeamAllocations",tag="wards",security(("bearerAuth"=[])),params(("ward_id"=Uuid,Path),("cursor"=Option<String>,Query),("limit"=Option<u8>,Query),("search"=Option<String>,Query)),responses((status=200,body=ListResponse<WardPrimaryTeamAllocation>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn primary_team_allocations(
+    State(state): State<AppState>,
+    network: NetworkContext,
+    path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<WardPrimaryTeamAllocationQuery>, QueryRejection>,
+) -> Result<Json<ListResponse<WardPrimaryTeamAllocation>>, ApiError> {
+    let Path(ward) = path.map_err(|_| invalid())?;
+    let Query(query) = query.map_err(|_| invalid())?;
+    Ok(Json(
+        AdmissionMovesService::new(state)
+            .primary_team_allocations(&network.context, ward, query)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/api/v2/wards/{ward_id}/primary-team-allocations",operation_id="postWardPrimaryTeamAllocation",tag="wards",security(("bearerAuth"=[])),params(("ward_id"=Uuid,Path)),request_body=WardPrimaryTeamAllocationRequest,responses((status=200,body=ObjectResponse<WardPrimaryTeamAllocationReceipt>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn configure_primary_team_allocation(
+    State(state): State<AppState>,
+    network: NetworkContext,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<WardPrimaryTeamAllocationRequest>, JsonRejection>,
+) -> Result<Json<ObjectResponse<WardPrimaryTeamAllocationReceipt>>, ApiError> {
+    let Path(ward) = path.map_err(|_| invalid())?;
+    let Json(input) = input.map_err(|_| invalid())?;
+    Ok(Json(
+        AdmissionMovesService::new(state)
+            .configure_primary_team_allocation(&network.context, ward, input)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get,path="/api/v2/wards/{ward_id}/primary-team-allocations/requests/{request_id}",operation_id="getWardPrimaryTeamAllocationReceipt",tag="wards",security(("bearerAuth"=[])),params(("ward_id"=Uuid,Path),("request_id"=Uuid,Path)),responses((status=200,body=ObjectResponse<WardPrimaryTeamAllocationReceipt>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
+pub async fn primary_team_allocation_receipt(
+    State(state): State<AppState>,
+    network: NetworkContext,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+) -> Result<Json<ObjectResponse<WardPrimaryTeamAllocationReceipt>>, ApiError> {
+    let Path((ward, request)) = path.map_err(|_| invalid())?;
+    Ok(Json(
+        AdmissionMovesService::new(state)
+            .primary_team_allocation_receipt(&network.context, ward, request)
+            .await?,
+    ))
+}
+
 #[utoipa::path(get,path="/api/v2/patients/{patient_id}/chronicle/admissions/{admission_case_id}/placement",operation_id="getAdmissionPlacementContext",tag="wards",security(("bearerAuth"=[])),params(("patient_id"=Uuid,Path),("admission_case_id"=Uuid,Path)),responses((status=200,body=ObjectResponse<AdmissionPlacementContext>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse),(status=404,body=ApiErrorResponse),(status=409,body=ApiErrorResponse)))]
 pub async fn context(
     State(s): State<AppState>,

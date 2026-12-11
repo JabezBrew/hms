@@ -5,23 +5,17 @@ import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageState } from '@/shared/components/page/PageState';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { serviceApi } from './api';
 import { serviceKeys } from './keys';
-import { validDuration } from './model';
-import { serviceCode, serviceName } from './presentation';
 import { useBookableServiceAccess } from './useBookableServiceAccess';
 import { useBookableServiceCommand } from './useBookableServiceCommand';
 import { DirectoryFilters, DirectoryPagination } from './components/DirectoryControls';
+import { ServiceDirectoryTable } from './components/ServiceDirectoryTable';
 import { ServiceChangeDialog } from './components/ServiceChangeDialog';
 import { ServiceReloadRecovery } from './components/ServiceReloadRecovery';
 
-function DirectoryTable({ rows, onSelect, disabled, canManage }) {
-  return <div className="overflow-x-auto rounded-xl border bg-card"><Table><TableHeader><TableRow><TableHead>Service</TableHead><TableHead>Default duration</TableHead><TableHead>Status</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{rows.map(service => <TableRow key={service.id}><TableCell className="min-w-48 max-w-80 whitespace-normal break-words"><p className="font-medium">{serviceName(service)}</p><p className="mt-1 text-xs text-muted-foreground">{serviceCode(service)} · Version {service.version}</p></TableCell><TableCell className="whitespace-normal"><p>{service.default_duration_minutes} minutes</p>{!validDuration(service.default_duration_minutes) && <p className="mt-1 text-xs text-muted-foreground">Historical duration; choose a supported value when editing.</p>}</TableCell><TableCell><Badge variant="secondary">{service.is_active ? 'Active' : 'Retired'}</Badge></TableCell><TableCell>{canManage ? <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onSelect({ action: 'metadata', service })} aria-label={`Edit details for ${serviceName(service)}`}>Edit details</Button><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onSelect({ action: service.is_active ? 'retire' : 'reactivate', service })} aria-label={`${service.is_active ? 'Retire' : 'Reactivate'} ${serviceName(service)}`}>{service.is_active ? 'Retire' : 'Reactivate'}</Button></div> : <span className="text-xs text-muted-foreground">View only</span>}</TableCell></TableRow>)}</TableBody></Table></div>;
-}
 function Unavailable({ onRetry }) { return <PageShell><PageState variant="error" title="Bookable service administration unavailable" description="Current appointment view authority, demographics access and the Appointments feature are required. Protected service content and local review copies are hidden." action={onRetry} /></PageShell>; }
 function Directory({ access, onDenied }) {
   const client = useQueryClient();
@@ -50,7 +44,7 @@ function Directory({ access, onDenied }) {
       {blocked && !controller.unknown && <Alert><AlertTitle>A previous change needs review</AlertTitle><AlertDescription>Resolve the existing recovery notice before submitting a new service change. A directory refresh cannot confirm that earlier change.</AlertDescription></Alert>}
       {blocked && !controller.locked && access.canManage && <ServiceReloadRecovery {...{ access, onDenied }} />}
       {error && <p role="alert">{error}</p>}
-      {query.isLoading ? <PageState variant="loading" title="Loading bookable services" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Bookable services could not be loaded" description="Cached services are hidden until a current request succeeds." action={() => query.refetch()} fullHeight={false} /> : query.data?.data.length ? <DirectoryTable rows={query.data.data} onSelect={select} disabled={rowDisabled} canManage={access.canManage} /> : <PageState variant="empty" title="No services on this page" description="Change the search or status filter to browse other services." fullHeight={false} />}
+      {query.isLoading ? <PageState variant="loading" title="Loading bookable services" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Bookable services could not be loaded" description="Cached services are hidden until a current request succeeds." action={() => query.refetch()} fullHeight={false} /> : query.data?.data.length ? <ServiceDirectoryTable rows={query.data.data} onSelect={select} disabled={rowDisabled} canManage={access.canManage} /> : <PageState variant="empty" title="No services on this page" description="Change the search or status filter to browse other services." fullHeight={false} />}
       <DirectoryPagination page={paging.page} hasNext={!query.isError && query.data?.page.has_next} busy={query.isFetching || controller.busy} onPrevious={() => setPaging(old => ({ ...old, page: old.page - 1 }))} onNext={next} />
       <aside className="grid gap-2 rounded-xl border bg-muted/20 p-4"><h2 className="font-medium">Keep booked care intact</h2><p className="text-sm text-muted-foreground">Names and default durations can be corrected. Retirement stops new bookings and may be blocked by active future-generating templates. Existing appointments keep their booked times and are not cancelled. Codes remain permanent; deletion is unavailable here.</p></aside>
     </div>

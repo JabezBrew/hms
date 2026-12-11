@@ -1,3 +1,4 @@
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
@@ -513,6 +514,7 @@ export default function LabOrdersPage() {
   // Fetch orders
   const {
     data: ordersData,
+    error: ordersError,
     isLoading,
     isFetching,
     refetch,
@@ -607,6 +609,8 @@ export default function LabOrdersPage() {
     priorityFilter !== "all" ||
     selectedDoctorFilter !== "all";
 
+  if (ordersError) return <ObservationUnavailable onRetry={refetch} />;
+
   return (
     <PageShell>
       <div data-perf-ready="lab-orders">
@@ -658,6 +662,7 @@ export default function LabOrdersPage() {
             onClose={handleSlideOverClose}
             orderId={selectedOrderId}
             onOrderCancelled={handleOrderCancelled}
+            onWorklistRefresh={refetch}
           />
         </>
       ) : (

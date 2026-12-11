@@ -15,7 +15,7 @@ const getAddressSummary = (form) => (
   ].filter(Boolean).join(', ') || 'Not set'
 );
 
-export function StaffReviewStep({ form, departmentNameById, isPractitioner }) {
+export function StaffReviewStep({ form, departmentNameById, includePersonalDetails, isPractitioner }) {
   const dateOfBirth = form.getValues('date_of_birth');
   const hireDate = form.getValues('hire_date');
 
@@ -30,16 +30,20 @@ export function StaffReviewStep({ form, departmentNameById, isPractitioner }) {
           <p className="text-sm">
             <span className="font-medium">Email:</span> {form.getValues('email') || 'Not set'}
           </p>
+          {includePersonalDetails && <>
+            <p className="text-sm">
+              <span className="font-medium">Phone:</span> {form.getValues('phone_number') || 'Not set'}
+            </p>
+            <p className="text-sm">
+              <span className="font-medium">DOB:</span>{' '}
+              {dateOfBirth ? format(dateOfBirth, 'yyyy-MM-dd') : 'Not set'}
+            </p>
+          </>}
           <p className="text-sm">
-            <span className="font-medium">Phone:</span> {form.getValues('phone_number') || 'Not set'}
+            <span className="font-medium">{includePersonalDetails ? 'Role:' : 'Profile:'}</span>{' '}
+            {staffRoleLabels[form.getValues('user_type')] || 'Not set'}
           </p>
-          <p className="text-sm">
-            <span className="font-medium">DOB:</span>{' '}
-            {dateOfBirth ? format(dateOfBirth, 'yyyy-MM-dd') : 'Not set'}
-          </p>
-          <p className="text-sm">
-            <span className="font-medium">Role:</span> {staffRoleLabels[form.getValues('user_type')] || 'Not set'}
-          </p>
+          {!includePersonalDetails && <p className="text-sm text-muted-foreground">Assign permissions in Authority after creating the account.</p>}
         </div>
 
         <div className="p-4 rounded-lg border border-border bg-card/40">
@@ -72,12 +76,12 @@ export function StaffReviewStep({ form, departmentNameById, isPractitioner }) {
           </div>
         ) : null}
 
-        <div className="p-4 rounded-lg border border-border bg-card/40">
+        {includePersonalDetails && <div className="p-4 rounded-lg border border-border bg-card/40">
           <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground mb-2">Contact</p>
           <p className="text-sm">
             <span className="font-medium">Address:</span> {getAddressSummary(form)}
           </p>
-        </div>
+        </div>}
       </div>
     </TabsContent>
   );

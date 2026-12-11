@@ -32,8 +32,11 @@ import {
   useMarkNotificationRead,
 } from '@/features/referrals/hooks';
 import { useNotificationWebSocket } from '@/hooks/useWebSocket';
+import { useShellRealtimeRefresh } from '@/hooks/websocket/useShellRealtimeRefresh';
 import { referralsApi } from '@/features/referrals/api';
 import { referralKeys } from '@/hooks/useReferralQueries';
+
+const REFERRAL_POLL_INTERVAL = 30_000;
 
 /**
  * Notification type configurations - Chronicle color palette
@@ -79,7 +82,7 @@ const notificationConfig = {
 const NotificationCenter = () => {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const { user } = useAuth();
+  const { user, facilityCode } = useAuth();
   const rust = isRustV2ApiMode();
   const scope = useAuthScope(user);
   const reads = optionalReadAccess(user);
@@ -89,6 +92,10 @@ const NotificationCenter = () => {
   const appointmentRole = user && ['admin', 'doctor', 'nurse', 'receptionist', 'inpatient_doctor'].includes(user.role);
   const hasAppointmentAccess = appointmentRole && (!rust || reads.appointmentPreview);
   const hasReferralAccess = isDoctor && (!rust || reads.notifications);
+  useShellRealtimeRefresh({ user, facilityCode, scope, visible: isPageActive, referralPreview: hasReferralAccess });
+  const referralPollInterval = rust && hasReferralAccess && open && isPageActive
+    ? REFERRAL_POLL_INTERVAL
+    : false;
 
   // Appointment notifications
   const appointmentQuery = useQuery({
@@ -103,7 +110,7 @@ const NotificationCenter = () => {
   // Referral notifications (only for doctors)
   const referralQuery = useReferralNotifications(
     { page_size: 20, ...(rust ? { authorizationScope: scope } : {}) },
-    { enabled: hasReferralAccess && isPageActive }
+    { enabled: hasReferralAccess && isPageActive, refetchInterval: referralPollInterval }
   );
   const legacyReferralCount = useReferralNotificationCount({ enabled: !rust && hasReferralAccess && isPageActive });
   // The legacy count adapter converts errors to zero. Keep Rust failures visible.
@@ -111,6 +118,8 @@ const NotificationCenter = () => {
     queryKey: [...referralKeys.notificationCount(), scope],
     queryFn: async ({ signal }) => (await referralsApi.getNotifications({ status: 'unread', page_size: 100 }, { signal })).length,
     staleTime: 5 * 60 * 1000,
+    refetchInterval: referralPollInterval,
+    refetchIntervalInBackground: false,
     enabled: rust && hasReferralAccess && isPageActive,
   });
   const referralCountQuery = rust ? rustReferralCount : legacyReferralCount;

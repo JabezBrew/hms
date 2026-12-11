@@ -29,6 +29,8 @@
     "test:ui": "vitest --ui",
     "test:run": "vitest run",
     "test:proxy-privacy": "node --test scripts/__tests__/private-proxy-logger.test.mjs",
+    "test:eslint-rules": "node --test scripts/__tests__/eslint-plugin-hms.test.mjs",
+    "check:arch": "python3 ../scripts/check_architecture.py",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest --watch",
     "doctor": "react-doctor",

@@ -1,9 +1,9 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { patientsApi } from '@/features/patients/api';
 import { useChroniclePatientRecord } from '../useChroniclePatientRecord';
 import { patientKeys } from '@/features/patients/hooks/usePatientQueries';
+import { createClockHarness } from '@/features/laboratory/ordered-definition/__tests__/clockHarness';
 
 vi.mock('@/features/patients/api', () => ({ patientsApi: { getPatientChronicleStartup: vi.fn() } }));
 vi.mock('@/features/billing/hooks', () => ({ usePatientInsurance: () => ({ data: [] }) }));
@@ -14,6 +14,7 @@ vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 const cached = { patient: { id: 'patient-1', name: 'Synthetic patient' }, clinical_marker: 'Previously authorized clinical text', access_source: 'break_glass' };
 let queryClient;
 let observations;
+let harness;
 function Gate() {
   const record = useChroniclePatientRecord({ id: 'patient-1', rustV2Mode: true });
   observations.push(record.chronicleStartup?.clinical_marker);
@@ -22,21 +23,22 @@ function Gate() {
   return <p>{record.chronicleStartup?.clinical_marker}</p>;
 }
 function mount() {
-  return render(<QueryClientProvider client={queryClient}><Gate /></QueryClientProvider>);
+  return render(<Gate />, { wrapper: harness.Wrapper });
 }
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
   observations = [];
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  harness = await createClockHarness();
+  queryClient = harness.model.client;
 });
-afterEach(() => queryClient.clear());
+afterEach(() => { cleanup(); harness?.dispose(); });
 
 describe('Chronicle authorization on remount', () => {
   it('uses authoritative current placement revision over stale patient location fields, including a null bed', async () => {
     const source = { ...cached, patient: { ...cached.patient, current_admission_id: 'old-case', current_ward: 'Old ward', current_bed: 'Old bed', local_data: { current_ward: 'Old local ward', current_bed: 'Old local bed' } }, active_admission: { admission_id: 'actual-case', placement_revision: 5, ward_id: 'actual-ward', ward_name: 'Actual ward', bed_code: 'Actual bed' } };
     patientsApi.getPatientChronicleStartup.mockResolvedValueOnce(source);
     function Placement() { const { patientForChronicle } = useChroniclePatientRecord({ id: 'patient-1', rustV2Mode: true }); return <output aria-label="Actual current placement">{JSON.stringify(patientForChronicle)}</output>; }
-    render(<QueryClientProvider client={queryClient}><Placement /></QueryClientProvider>);
+    render(<Placement />, { wrapper: harness.Wrapper });
     await waitFor(() => expect(screen.getByLabelText('Actual current placement')).toHaveTextContent('Actual bed'));
     expect(screen.getByLabelText('Actual current placement')).not.toHaveTextContent('Old bed'); expect(screen.getByLabelText('Actual current placement')).toHaveTextContent('actual-case');
     patientsApi.getPatientChronicleStartup.mockResolvedValueOnce({ ...source, active_admission: { ...source.active_admission, placement_revision: 6, bed_code: null, bed_number: null } });

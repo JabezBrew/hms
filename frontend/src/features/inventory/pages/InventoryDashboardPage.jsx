@@ -1,10 +1,12 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
+import { PageState } from '@/shared/components/page/PageState';
 import {
   InventoryStatsRow,
   LowStockAlert,
@@ -16,6 +18,10 @@ import {
   useExpiringItems,
 } from '@/features/inventory/hooks';
 import { cn } from '@/lib/utils';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canReadProcurement } from '../procurement/access';
+import { NativeExpiryPreview } from '../analytics/NativeInventorySignals';
+import { nativeInventoryKey, useInventorySignalAccess, useNativeInventorySummary } from '../analytics/nativeReads';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
@@ -247,7 +253,7 @@ function QuickActionsWidget({ className }) {
 /**
  * InventoryDashboardPage - Main inventory dashboard
  */
-export default function InventoryDashboardPage() {
+function LegacyInventoryDashboard() {
   const navigate = useNavigate();
 
   // Fetch dashboard data
@@ -285,7 +291,7 @@ export default function InventoryDashboardPage() {
         title="Inventory Dashboard"
         description="Monitor stock levels, manage procurement, and track inventory health"
         actions={(
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={handleRefresh}>
               {isLoading ? (
                 <LoadingSpinner className="mr-2 h-4 w-8" />
@@ -338,4 +344,62 @@ export default function InventoryDashboardPage() {
       </div>
     </PageShell>
   );
+}
+
+const NATIVE_COUNT_FORMATTER = new Intl.NumberFormat('en-GB');
+
+function NativeStockMetrics({ stats }) {
+  const metrics = [
+    { key: 'total_items', label: 'Active inventory items' },
+    { key: 'low_stock_count', label: 'Depleted stock batches' },
+    { key: 'expiring_soon_count', label: 'Stock batches expiring within 30 days' },
+  ];
+  return <dl className="grid min-w-0 gap-4 sm:grid-cols-3">
+    {metrics.map(({ key, label }) => (
+      <div key={key} className="grid min-w-0 gap-1 rounded-xl border bg-card p-4">
+        <dt className="text-sm text-muted-foreground">{label}</dt>
+        <dd className="text-2xl font-semibold tabular-nums">{NATIVE_COUNT_FORMATTER.format(stats[key])}</dd>
+      </div>
+    ))}
+  </dl>;
+}
+
+function NativeInventoryDashboardContent({ scope, user }) {
+  const client = useQueryClient();
+  const summary = useNativeInventorySummary(scope);
+  const metrics = summary.isError ? null : summary.data?.data;
+  const refresh = () => client.invalidateQueries({ queryKey: nativeInventoryKey(scope) });
+  return <PageShell>
+    <PageHeader title="Inventory Dashboard" actions={(
+      <div className="flex flex-wrap gap-2">
+        {canReadProcurement(user) && (
+          <Button asChild variant="outline"><Link to="/inventory/procurement">Procurement</Link></Button>
+        )}
+        <Button type="button" variant="outline" disabled={summary.isFetching} onClick={refresh}>Refresh</Button>
+        <Button asChild><Link to="/inventory/items?action=create">Add Item</Link></Button>
+      </div>
+    )} />
+    <div className="grid min-w-0 gap-6 p-4 sm:p-6">
+      {summary.isError ? <PageState variant="error" fullHeight={false} title="Could not load the inventory summary" action={refresh} />
+        : summary.isPending ? <PageState variant="loading" fullHeight={false} title="Loading the inventory summary" />
+          : metrics && <NativeStockMetrics stats={metrics} />}
+      <div className="grid min-w-0 gap-6 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-6 lg:col-span-2">
+          <NativeExpiryPreview scope={scope} />
+          {metrics && <PendingActionsWidget metrics={metrics} />}
+        </div>
+        <QuickActionsWidget />
+      </div>
+    </div>
+  </PageShell>;
+}
+
+function NativeInventoryDashboard() {
+  const { user, scope } = useInventorySignalAccess();
+  if (!scope) return <PageShell><PageState variant="error" title="Inventory dashboard unavailable" /></PageShell>;
+  return <NativeInventoryDashboardContent key={scope} scope={scope} user={user} />;
+}
+
+export default function InventoryDashboardPage() {
+  return isRustV2ApiMode() ? <NativeInventoryDashboard /> : <LegacyInventoryDashboard />;
 }

@@ -1,5 +1,6 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { NativeInventoryAnalytics } from '../analytics/NativeInventorySignals';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -533,7 +534,7 @@ function ValuationTab() {
 /**
  * AnalyticsPage - Inventory analytics dashboard
  */
-export default function AnalyticsPage() {
+function LegacyAnalyticsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'consumption';
   const period = searchParams.get('period') || '30d';
@@ -617,4 +618,8 @@ export default function AnalyticsPage() {
       </div>
     </PageShell>
   );
+}
+
+export default function AnalyticsPage() {
+  return isRustV2ApiMode() ? <NativeInventoryAnalytics /> : <LegacyAnalyticsPage />;
 }

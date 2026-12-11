@@ -92,6 +92,7 @@ def test_actual_generated_remote_runner_acquires_new_lease_without_creating_lega
     helper = copy_lease_helper(tmp_path / 'release', tmp_path / '.hms-deploy-state/deploy.lock')
     shutil.copy2(helper, tmp_path / 'deploy-lease.py')
     executable(tmp_path / 'install-archive.sh', '''#!/bin/sh
+printf '%s\n' "$2" > installed-revision
 exec python3 ./deploy-lease.py -- /bin/sh -c 'python3 ./deploy-lease.py --check && touch started'
 ''')
     source = (REPO / 'ops/deploy.sh').read_text()
@@ -99,13 +100,14 @@ exec python3 ./deploy-lease.py -- /bin/sh -c 'python3 ./deploy-lease.py --check 
     end = source.index('  } >"$runner"', start) + len('  } >"$runner"')
     env = os.environ.copy()
     env.update(runner=str(tmp_path / 'runner.sh'), remote_tmp=str(tmp_path),
-               archive_name='fixture.tgz', sha='synthetic-build', GCP_REMOTE_ROOT='/opt/hms')
+               archive_name='fixture.tgz', commit='a' * 40, GCP_REMOTE_ROOT='/opt/hms')
     generated = subprocess.run(['/bin/sh', '-c', source[start:end]], env=env, capture_output=True, text=True)
     assert generated.returncode == 0
     executed = subprocess.run(['/bin/sh', str(tmp_path / 'runner.sh')], capture_output=True, text=True, timeout=10)
     assert executed.returncode == 0, executed.stderr
     assert 'REMOTE_INSTALL_EXIT_STATUS=0' in executed.stdout
     assert (tmp_path / 'started').exists()
+    assert (tmp_path / 'installed-revision').read_text().strip() == 'a' * 40
     assert not (tmp_path / 'legacy-deploy.lock').exists()
 
 

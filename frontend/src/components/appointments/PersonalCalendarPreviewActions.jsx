@@ -75,7 +75,7 @@ export function PersonalCalendarPreviewActions({
       <Button
         type="submit"
         disabled={submitting}
-        className="bg-amber-600 hover:bg-amber-700 font-mono text-xs"
+        className="font-medium"
       >
         {submitting ? 'Saving...' : isEditing ? 'Update Rule' : 'Create Rule'}
       </Button>

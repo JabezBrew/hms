@@ -1,3 +1,4 @@
+import { OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
@@ -7,7 +8,9 @@ import Pill from 'lucide-react/dist/esm/icons/pill.js';
 import TestTube from 'lucide-react/dist/esm/icons/test-tube.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
-import { useEffect, useId, useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { useEffect, useRef, useState } from 'react';
+import { focusWorkspaceTarget, canFocusWorkspaceTarget } from './workspaceDialogFocus';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -155,7 +158,7 @@ function LabsContext({ labs = EMPTY_ARRAY }) {
         <div key={lab.id} className="rounded-md bg-muted/50 px-3 py-2">
           <div className="flex items-start justify-between gap-3">
             <p className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground">
-              {lab.name}
+              {lab.name === '' ? 'Blank text' : lab.name}
             </p>
             {lab.flag && (
               <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
@@ -163,6 +166,7 @@ function LabsContext({ labs = EMPTY_ARRAY }) {
               </span>
             )}
           </div>
+          <OrderedDefinitionStatus definition={lab.ordered_definition} currentLabel={lab.name} />
           {lab.detail && (
             <p className="mt-1 min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
               {lab.detail}
@@ -174,21 +178,23 @@ function LabsContext({ labs = EMPTY_ARRAY }) {
   );
 }
 
-const MobileWorkspaceContextDock = ({ activeWorkspace, context }) => {
+const MobileWorkspaceContextDock = ({ activeWorkspace, context, triggerPlacement = 'floating', returnFocusRef }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const titleId = useId();
+  const triggerRef = useRef(null), parentAtOpen = useRef(null);
+  const embedded = triggerPlacement === 'embedded';
 
   useEffect(() => {
     if (!isOpen) return undefined;
 
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
-      }
+    const desktop = window.matchMedia('(min-width: 64rem)');
+    const closeOnDesktop = () => {
+      if (desktop.matches) setIsOpen(false);
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    // A CSS-hidden desktop sheet must not retain modal focus or page isolation.
+    closeOnDesktop();
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
   }, [isOpen]);
 
   if (!activeWorkspace || !context) {
@@ -199,120 +205,136 @@ const MobileWorkspaceContextDock = ({ activeWorkspace, context }) => {
   const entryLabel = context.entryCount === 1 ? '1 entry' : `${context.entryCount || 0} entries`;
 
   return (
-    <>
-      <div className="fixed right-3 top-[5.25rem] z-[120] lg:hidden">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setIsOpen(true)}
-          className="h-10 gap-2 rounded-full border-border/80 bg-background/95 px-3 font-mono text-xs shadow-lg backdrop-blur"
-        >
-          <PanelBottomOpen className="size-4" aria-hidden="true" />
-          Context
-        </Button>
+    <DialogPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
+      <div className={embedded ? 'flex justify-end lg:hidden' : 'fixed right-3 top-[5.25rem] z-[120] lg:hidden'}>
+        <DialogPrimitive.Trigger asChild>
+          <Button
+            ref={triggerRef}
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-10 gap-2 rounded-full border-border/80 bg-background/95 px-3 font-mono text-xs shadow-lg backdrop-blur"
+          >
+            <PanelBottomOpen className="size-4" aria-hidden="true" />
+            Context
+          </Button>
+        </DialogPrimitive.Trigger>
       </div>
 
-      {isOpen && (
+      <DialogPrimitive.Portal>
         <div className="fixed inset-0 z-[130] lg:hidden">
-          <button
-            type="button"
-            aria-label="Close clinical context"
+          <DialogPrimitive.Overlay
+            data-slot="mobile-context-overlay"
             className="absolute inset-0 bg-background/50 backdrop-blur-[1px]"
-            onClick={() => setIsOpen(false)}
           />
 
-          <section
-            role="dialog"
+          <DialogPrimitive.Content
+            asChild
             aria-modal="true"
-            aria-labelledby={titleId}
-            className="absolute inset-x-0 bottom-0 flex max-h-[78dvh] flex-col rounded-t-2xl border border-border bg-background shadow-2xl"
+            aria-describedby={undefined}
+            onOpenAutoFocus={() => { parentAtOpen.current = returnFocusRef?.current; }}
+            onCloseAutoFocus={event => {
+              if (!embedded) return;
+              event.preventDefault();
+              const parent = parentAtOpen.current;
+              if (parent !== returnFocusRef?.current || !canFocusWorkspaceTarget(parent, { programmatic: true })) return;
+              if (!window.matchMedia('(min-width: 64rem)').matches && focusWorkspaceTarget(triggerRef.current)) return;
+              focusWorkspaceTarget(parent, { programmatic: true });
+            }}
+            onEscapeKeyDown={(event) => event.stopPropagation()}
           >
-            <header className="shrink-0 border-b border-border px-4 py-3">
-              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted-foreground/30" />
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
-                    Clinical context
-                  </p>
-                  <h2 id={titleId} className="mt-1 font-display text-xl text-foreground">
-                    {workspaceTitle}
-                  </h2>
+            <section
+              className="absolute inset-x-0 bottom-0 flex max-h-[78dvh] flex-col rounded-t-2xl border border-border bg-background shadow-2xl"
+            >
+              <header className="shrink-0 border-b border-border px-4 py-3">
+                <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted-foreground/30" />
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                      Clinical context
+                    </p>
+                    <DialogPrimitive.Title asChild>
+                      <h2 className="mt-1 font-display text-xl text-foreground">
+                        {workspaceTitle}
+                      </h2>
+                    </DialogPrimitive.Title>
+                  </div>
+                  <DialogPrimitive.Close asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Close clinical context"
+                      className="size-10 shrink-0"
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </Button>
+                  </DialogPrimitive.Close>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setIsOpen(false)}
-                  aria-label="Close clinical context"
-                  className="size-10 shrink-0"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
-            </header>
+              </header>
 
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] chronicle-scrollbar">
-              <ContextSection icon={User} title="Patient">
-                <div className="rounded-lg border border-border bg-card/60 p-3">
-                  <p className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground">
-                    {context.patientName || 'Patient'}
-                  </p>
-                  <p className="mt-1 font-mono text-xs text-muted-foreground">
-                    {context.visitLabel || 'Visit context'} · {entryLabel}
-                  </p>
-                </div>
-              </ContextSection>
-
-              <ContextSection icon={Calendar} title="Current visit">
-                {context.encounter ? (
+              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] chronicle-scrollbar">
+                <ContextSection icon={User} title="Patient">
                   <div className="rounded-lg border border-border bg-card/60 p-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground">
-                        {context.encounter.title}
-                      </p>
-                      {context.encounter.status && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                          {context.encounter.status}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
-                      {context.encounter.dateRange}
+                    <p className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground">
+                      {context.patientName || 'Patient'}
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-muted-foreground">
+                      {context.visitLabel || 'Visit context'} · {entryLabel}
                     </p>
                   </div>
-                ) : (
-                  <EmptyContextRow>Viewing all history.</EmptyContextRow>
+                </ContextSection>
+
+                <ContextSection icon={Calendar} title="Current visit">
+                  {context.encounter ? (
+                    <div className="rounded-lg border border-border bg-card/60 p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground">
+                          {context.encounter.title}
+                        </p>
+                        {context.encounter.status && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {context.encounter.status}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
+                        {context.encounter.dateRange}
+                      </p>
+                    </div>
+                  ) : (
+                    <EmptyContextRow>Viewing all history.</EmptyContextRow>
+                  )}
+                </ContextSection>
+
+                <ContextSection icon={FileText} title="Recent notes">
+                  <TimelineContext notes={context.recentNotes || EMPTY_ARRAY} />
+                </ContextSection>
+
+                <ContextSection icon={Activity} title="Latest vitals">
+                  <VitalsContext vitals={context.latestVitals || EMPTY_ARRAY} />
+                </ContextSection>
+
+                <ContextSection icon={Pill} title="Active meds">
+                  <MedicationContext medications={context.medications || EMPTY_ARRAY} />
+                </ContextSection>
+
+                <ContextSection icon={TestTube} title="Recent labs">
+                  <LabsContext labs={context.labs || EMPTY_ARRAY} />
+                </ContextSection>
+
+                {context.lastUpdated && (
+                  <div className="flex items-center gap-2 border-t border-border pt-4 font-mono text-xs text-muted-foreground">
+                    <Clock className="size-3.5" aria-hidden="true" />
+                    Context updated {formatTimestamp(context.lastUpdated)}
+                  </div>
                 )}
-              </ContextSection>
-
-              <ContextSection icon={FileText} title="Recent notes">
-                <TimelineContext notes={context.recentNotes || EMPTY_ARRAY} />
-              </ContextSection>
-
-              <ContextSection icon={Activity} title="Latest vitals">
-                <VitalsContext vitals={context.latestVitals || EMPTY_ARRAY} />
-              </ContextSection>
-
-              <ContextSection icon={Pill} title="Active meds">
-                <MedicationContext medications={context.medications || EMPTY_ARRAY} />
-              </ContextSection>
-
-              <ContextSection icon={TestTube} title="Recent labs">
-                <LabsContext labs={context.labs || EMPTY_ARRAY} />
-              </ContextSection>
-
-              {context.lastUpdated && (
-                <div className="flex items-center gap-2 border-t border-border pt-4 font-mono text-xs text-muted-foreground">
-                  <Clock className="size-3.5" aria-hidden="true" />
-                  Context updated {formatTimestamp(context.lastUpdated)}
-                </div>
-              )}
-            </div>
-          </section>
+              </div>
+            </section>
+          </DialogPrimitive.Content>
         </div>
-      )}
-    </>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 };
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRegistrationPayload, staffFormSchema } from '../staffForm.utils';
+import { buildRegistrationPayload, rustStaffFormSchema, staffFormSchema, staffStepDefsForRole } from '../staffForm.utils';
 
 const baseFormValues = {
   email: 'staff@example.com',
@@ -23,6 +23,19 @@ const baseFormValues = {
 };
 
 describe('staffFormSchema', () => {
+  it('allows Rust registration without personal details the API cannot save', () => {
+    const values = { ...baseFormValues, date_of_birth: undefined };
+
+    expect(rustStaffFormSchema.safeParse(values).success).toBe(true);
+    expect(staffFormSchema.safeParse(values).success).toBe(false);
+    expect(staffStepDefsForRole('billing', false).map((step) => step.key)).toEqual(['identity', 'employment', 'review']);
+    const payload = buildRegistrationPayload(values, { includePersonalDetails: false });
+    expect(payload).not.toHaveProperty('date_of_birth');
+    expect(payload).not.toHaveProperty('phone_number');
+    expect(payload).not.toHaveProperty('address_line1');
+    expect(payload).toMatchObject({ email: baseFormValues.email, hire_date: '2020-06-15' });
+  });
+
   it('requires practitioner credentials for doctor role', () => {
     const result = staffFormSchema.safeParse({
       ...baseFormValues,

@@ -1,5 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { HelmetProvider } from 'react-helmet-async';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -9,19 +12,27 @@ import {
   useAuditStats,
 } from '../useAuditLogs';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { apiClient } from '@/lib/api-client';
+import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
+import AuditLogsPage from '@/features/admin/pages/AuditLogsPage';
 
-function createWrapper() {
+function createWrapper(gcTime = 0) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
         retry: false,
-        gcTime: 0,
+        gcTime,
       },
     },
   });
 
   return function Wrapper({ children }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    return (
+      <AuthContext.Provider value={{ user: { id: 'synthetic-owner' } }}>
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      </AuthContext.Provider>
+    );
   };
 }
 
@@ -38,6 +49,14 @@ function v2AuditEvent(overrides = {}) {
     ...overrides,
   };
 }
+
+const v2Statistics = {
+  as_of: '2026-05-12T08:30:00Z',
+  total_logs: 215,
+  logs_today_utc: 15,
+  logs_last_7_days: 50,
+  active_users: 4,
+};
 
 describe('Rust V2 audit log bridge', () => {
   const originalFetch = globalThis.fetch;
@@ -140,47 +159,24 @@ describe('Rust V2 audit log bridge', () => {
     });
   });
 
-  it('derives stats and filter options without falling back to legacy audit endpoints in Rust mode', async () => {
-    const now = new Date();
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-    globalThis.fetch.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          data: [
-            v2AuditEvent({ id: 'audit-1', occurred_at: now.toISOString() }),
-            v2AuditEvent({ id: 'audit-2', occurred_at: yesterday.toISOString() }),
-          ],
-          page: {
-            limit: 100,
-            has_next: false,
-            next_cursor: null,
-          },
-          meta: {},
-        }),
-        {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
-    );
-
+  it('loads facility counts from the dedicated Rust statistics operation', async () => {
+    globalThis.fetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ data: v2Statistics }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
     const stats = renderHook(() => useAuditStats(), { wrapper: createWrapper() });
     const filters = renderHook(() => useAuditFilters(), { wrapper: createWrapper() });
 
-    await waitFor(() => expect(stats.result.current.data?.total_logs).toBe(2));
+    await waitFor(() => expect(stats.result.current.data).toEqual(v2Statistics));
     await waitFor(() => expect(filters.result.current.data?.categories.length).toBeGreaterThan(0));
 
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/admin/audit-events?limit=100',
-      expect.objectContaining({ method: 'GET', signal: expect.any(AbortSignal) }),
+    expect(globalThis.fetch).toHaveBeenCalledExactlyOnceWith(
+      'http://localhost:8080/api/v2/admin/audit-events/stats',
+      expect.objectContaining({
+        method: 'GET',
+        signal: expect.any(AbortSignal),
+      }),
     );
-    expect(stats.result.current.data).toEqual({
-      total_logs: 2,
-      logs_today: 1,
-      logs_this_week: 2,
-      active_sessions: 0,
-    });
     expect(filters.result.current.data.actions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ value: 'CREATE', label: 'Create' }),
@@ -189,43 +185,137 @@ describe('Rust V2 audit log bridge', () => {
     );
   });
 
-  it('exports a bounded Rust audit-event page instead of using the legacy export endpoint', async () => {
-    const realCreateElement = document.createElement.bind(document);
-    const anchor = realCreateElement('a');
-    const click = vi.spyOn(anchor, 'click').mockImplementation(() => {});
-    const appendChild = vi.spyOn(document.body, 'appendChild');
-    const removeChild = vi.spyOn(document.body, 'removeChild');
-    vi.spyOn(document, 'createElement').mockReturnValue(anchor);
-    globalThis.fetch.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          data: [v2AuditEvent()],
-          page: {
-            limit: 100,
-            has_next: false,
-            next_cursor: null,
-          },
-          meta: {},
+  it('loads server-sourced statistics in Django mode', async () => {
+    globalThis.window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'legacy' };
+    const data = { total_logs: 150, logs_today: 3, logs_this_week: 12, active_sessions: 4 };
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue(data);
+    try {
+      const { result } = renderHook(() => useAuditStats(), { wrapper: createWrapper() });
+
+      await waitFor(() => expect(result.current.data).toEqual(data));
+      expect(get).toHaveBeenCalledWith('/admin/audit-logs/stats/', {
+        signal: expect.any(AbortSignal),
+      });
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it('uses cursors from the current scoped query only', async () => {
+    const auditResponse = (id, nextCursor = null) => new Response(
+      JSON.stringify({
+        data: [v2AuditEvent({ id })],
+        page: { limit: 35, has_next: Boolean(nextCursor), next_cursor: nextCursor },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+    globalThis.fetch
+      .mockResolvedValueOnce(auditResponse('scope-a-1', 'scope-a-cursor'))
+      .mockResolvedValueOnce(auditResponse('scope-a-2'))
+      .mockResolvedValueOnce(auditResponse('scope-b-1'));
+    const { result, rerender } = renderHook(({ page }) => useAuditLogs({}, page, 35), {
+      initialProps: { page: 1 },
+      wrapper: createWrapper(30_000),
+    });
+    await waitFor(() => expect(result.current.data?.results[0]?.id).toBe('scope-a-1'));
+
+    rerender({ page: 2 });
+    await waitFor(() => expect(result.current.data?.results[0]?.id).toBe('scope-a-2'));
+    expect(new URL(globalThis.fetch.mock.calls[1][0]).searchParams.get('cursor')).toBe('scope-a-cursor');
+
+    act(() => configureV2ApiClient({ getFacilityCode: () => 'SYNTHETIC-B' }));
+    await waitFor(() => expect(result.current.data?.results[0]?.id).toBe('scope-b-1'));
+    expect(new URL(globalThis.fetch.mock.calls[2][0]).searchParams.has('cursor')).toBe(false);
+    expect(result.current.data).toMatchObject({ requested_page: 2, resolved_page: 1, cursor_missing: true });
+  });
+
+  it('applies exact filters independently of facility statistics and hides failed counts', async () => {
+    let statsUnavailable = false;
+    globalThis.fetch.mockImplementation(async (url) => {
+      const headers = { 'content-type': 'application/json' };
+      if (new URL(url).pathname.endsWith('/stats')) {
+        return statsUnavailable
+          ? new Response(JSON.stringify({ error: { code: 'audit_statistics_unavailable' } }), { status: 503, headers })
+          : new Response(JSON.stringify({ data: v2Statistics }), { status: 200, headers });
+      }
+      return new Response(
+        JSON.stringify({ data: [], page: { limit: 35, has_next: false } }),
+        { status: 200, headers },
+      );
+    });
+    const Wrapper = createWrapper(30_000);
+    render(
+      <Wrapper>
+        <MemoryRouter initialEntries={['/admin/audit-logs']}>
+          <HelmetProvider>
+            <BreadcrumbProvider>
+              <AuditLogsPage />
+            </BreadcrumbProvider>
+          </HelmetProvider>
+        </MemoryRouter>
+      </Wrapper>,
+    );
+    await screen.findByText('No audit logs yet');
+    expect(await screen.findByText('215')).toBeInTheDocument();
+    expect(screen.getByText('Today (UTC)')).toBeInTheDocument();
+    expect(screen.getByText('Past 7 days')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
+
+    const actorId = '00000000-0000-4000-8000-000000000001';
+    const actor = screen.getByLabelText('Actor ID');
+    const resource = screen.getByLabelText('Resource type');
+    const user = userEvent.setup();
+    await user.type(actor, actorId);
+    await user.type(resource, 'delegation');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+
+    await screen.findByText('No matching logs');
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      'http://localhost:8080/api/v2/admin/audit-events/search',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          limit: 35,
+          user_id: actorId,
+          resource_type: 'delegation',
+          ordering: '-timestamp',
         }),
-        {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
+      }),
     );
 
-    await exportAuditLogs({ search: 'permission' });
+    await user.click(screen.getByRole('button', { name: 'Clear', exact: true }));
+    expect(actor).toHaveValue('');
+    expect(resource).toHaveValue('');
+    expect(await screen.findByText('No audit logs yet')).toBeInTheDocument();
 
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/admin/audit-events?limit=100',
-      expect.objectContaining({ method: 'GET' }),
-    );
-    expect(globalThis.URL.createObjectURL).toHaveBeenCalled();
-    expect(click).toHaveBeenCalled();
+    statsUnavailable = true;
+    await user.click(screen.getByRole('button', { name: 'Refresh audit logs' }));
+    expect(await screen.findByText('Audit statistics unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('215')).not.toBeInTheDocument();
+    expect(screen.getByText('No audit logs yet')).toBeInTheDocument();
+  });
 
-    appendChild.mockRestore();
-    removeChild.mockRestore();
-    click.mockRestore();
-    document.createElement.mockRestore();
+  it('refuses Rust CSV export without a fetch or download', async () => {
+    await expect(exportAuditLogs({ search: 'permission' })).rejects.toThrow('Audit export is unavailable.');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(globalThis.URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('preserves the filtered Django export', async () => {
+    globalThis.window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'legacy' };
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue(new Blob(['synthetic CSV']));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await exportAuditLogs({ category: 'BILLING', resource_type: 'invoice' });
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        '/admin/audit-logs/export/?category=BILLING&resource_type=invoice',
+        { responseType: 'blob' },
+      );
+      expect(click).toHaveBeenCalledTimes(1);
+    } finally {
+      get.mockRestore();
+      click.mockRestore();
+    }
   });
 });

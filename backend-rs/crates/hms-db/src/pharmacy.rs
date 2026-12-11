@@ -1,11 +1,12 @@
 use anyhow::Context;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hms_domain::clinical::{
-    GenerateMedicationAdministrationResponse, PrescriptionStatus, PrnPolicy,
+    GenerateMedicationAdministrationResponse, PrescriptionStatus, PrnPolicy, ScheduledStockPolicy,
 };
 use hms_domain::inventory::DispenseStatus;
 use hms_domain::pharmacy::{
-    PharmacyFulfillmentDispenseResult, PharmacyFulfillmentStatus, PharmacyQueueItem,
+    PharmacyFulfillmentDispenseResult, PharmacyFulfillmentStatus, PharmacyIssueRecovery,
+    PharmacyIssueReviewedInput, PharmacyQueueItem,
 };
 use hms_observability::observe_db_query;
 use sqlx::{FromRow, Postgres, QueryBuilder};
@@ -16,6 +17,8 @@ use crate::clinical::stock_basis as basis;
 use crate::codec;
 use crate::PgPool;
 use hms_domain::deployment::FeatureKey;
+
+pub(crate) mod issue;
 
 #[derive(Clone, Debug)]
 pub struct PharmacyCursor {
@@ -97,6 +100,12 @@ pub struct DispenseFulfillmentCommand {
     pub actor_user_id: Uuid,
 }
 
+#[derive(Clone, Debug)]
+pub struct ReviewedFulfillmentIssue {
+    pub client_request_id: Uuid,
+    pub policy: ScheduledStockPolicy,
+}
+
 #[derive(Clone, Debug, FromRow)]
 struct PrescriptionGenerationRow {
     scheduled_stock_policy: Option<sqlx::types::Json<hms_domain::clinical::ScheduledStockPolicy>>,
@@ -160,6 +169,19 @@ struct FulfillmentForUpdate {
     dispensed_dose_count: i32,
     requested_dose_count: i32,
 }
+
+// The fulfillment foreign key alone does not guarantee that a dose belongs to
+// the same patient and course. Use this scope for queue reads and stock issue.
+const PENDING_DOSE_SCOPE: &str = r#"
+    pending_dose.facility_id = pharmacy_fulfillments.facility_id
+      AND pending_dose.pharmacy_fulfillment_id = pharmacy_fulfillments.id
+      AND pending_dose.patient_id = pharmacy_fulfillments.patient_id
+      AND pending_dose.admission_case_id = pharmacy_fulfillments.admission_case_id
+      AND pending_dose.prescription_id = pharmacy_fulfillments.prescription_id
+      AND pending_dose.medication_course_id = pharmacy_fulfillments.medication_course_id
+      AND NOT pending_dose.is_dispensed
+      AND pending_dose.status = 'scheduled'
+"#;
 
 #[derive(Clone, Debug, FromRow)]
 struct MedicationCourseForUpdate {
@@ -689,7 +711,10 @@ fn fulfillment_list_query(
                   AND p.frequency = pharmacy_fulfillments.frequency
                   AND p.inventory_item_id IS NOT DISTINCT FROM pharmacy_fulfillments.inventory_item_id
             )
+            AND episode.status IN ('admitted', 'discharge_pending')
+            AND EXISTS (SELECT 1 FROM medication_administrations pending_dose WHERE
         "#);
+        query.push(PENDING_DOSE_SCOPE).push(")");
     }
     if let Some(cursor) = cursor {
         query.push(" AND (pharmacy_fulfillments.coverage_start, pharmacy_fulfillments.id) > (");
@@ -760,11 +785,82 @@ pub async fn get_fulfillment_authorized(
     Ok(result)
 }
 
+pub async fn recover_reviewed_issue_authorized(
+    pool: &PgPool,
+    mut actor: MedicationActor,
+    request: Uuid,
+) -> anyhow::Result<Option<(Uuid, PharmacyIssueRecovery)>> {
+    let mut tx = pool.begin().await?;
+    let facility = actor.identity.facility_id;
+    // Bind lookup to the original actor before taking any prescription lock.
+    // The source lock precedes the current session and patient proof.
+    let patient = observe_db_query(
+        "pharmacy.fulfillments.issue_receipt.get",
+        sqlx::query_scalar::<_, Uuid>(
+            r#"
+            SELECT p.patient_id
+            FROM pharmacy_fulfillment_issues i
+            JOIN pharmacy_fulfillments f ON f.id = i.fulfillment_id AND f.facility_id = i.facility_id
+            JOIN pharmacy_dispenses d ON d.id = i.id AND d.facility_id = i.facility_id AND d.patient_id = f.patient_id
+            JOIN prescriptions p ON p.id = f.prescription_id AND p.facility_id = f.facility_id AND p.patient_id = f.patient_id
+            JOIN medication_courses c ON c.id = f.medication_course_id AND c.facility_id = f.facility_id
+                AND c.prescription_id = f.prescription_id AND c.patient_id = f.patient_id AND c.admission_case_id = f.admission_case_id
+            JOIN admission_cases a ON a.id = f.admission_case_id AND a.facility_id = f.facility_id AND a.patient_id = f.patient_id
+            WHERE i.facility_id = $1 AND i.actor_user_id = $2 AND i.client_request_id = $3
+            FOR SHARE OF p
+            "#,
+        )
+        .bind(facility)
+        .bind(actor.identity.user_id)
+        .bind(request)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    let Some(patient) = patient else {
+        return Ok(None);
+    };
+    access::verify(
+        &mut tx,
+        &mut actor,
+        &[FeatureKey::Patients, FeatureKey::Pharmacy],
+    )
+    .await?;
+    access::local_patient(&mut tx, &actor, patient).await?;
+    let Some(saved) = issue::saved_issue(&mut tx, facility, request).await? else {
+        return Ok(None);
+    };
+    let lots = issue::saved_lots(&mut tx, saved.id).await?;
+    let recovery = PharmacyIssueRecovery {
+        receipt: saved.acknowledge(lots, false),
+        reviewed_input: PharmacyIssueReviewedInput {
+            fulfillment_id: saved.fulfillment_id,
+            item_id: saved.item_id,
+            location_id: saved.location_id,
+            quantity: i64::from(saved.dose_count),
+            client_request_id: saved.client_request_id,
+            reviewed_stock_policy: ScheduledStockPolicy {
+                stock_unit: saved.stock_unit.clone(),
+                stock_units_per_dose: saved.stock_units_per_dose,
+            },
+        },
+        recorded_by_user_id: saved.actor_user_id,
+        issued_stock_quantity: saved.stock_quantity,
+        issued_stock_unit: saved.stock_unit,
+        dispensed_dose_count: i64::from(saved.dose_count),
+        remaining_dose_count: i64::from(
+            saved.requested_dose_count - saved.dispensed_dose_count_after,
+        ),
+    };
+    access::deadline(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(Some((patient, recovery)))
+}
+
 pub async fn dispense_fulfillment(
     pool: &PgPool,
     command: DispenseFulfillmentCommand,
 ) -> anyhow::Result<PharmacyFulfillmentDispenseResult> {
-    dispense_inner(pool, command, None).await
+    dispense_inner(pool, command, None, None).await
 }
 
 pub async fn dispense_fulfillment_authorized(
@@ -772,15 +868,36 @@ pub async fn dispense_fulfillment_authorized(
     command: DispenseFulfillmentCommand,
     actor: MedicationActor,
 ) -> anyhow::Result<PharmacyFulfillmentDispenseResult> {
-    dispense_inner(pool, command, Some(actor)).await
+    dispense_inner(pool, command, Some(actor), None).await
+}
+
+pub async fn dispense_reviewed_fulfillment_authorized(
+    pool: &PgPool,
+    command: DispenseFulfillmentCommand,
+    actor: MedicationActor,
+    review: ReviewedFulfillmentIssue,
+) -> anyhow::Result<PharmacyFulfillmentDispenseResult> {
+    dispense_inner(pool, command, Some(actor), Some(review)).await
 }
 
 async fn dispense_inner(
     pool: &PgPool,
     command: DispenseFulfillmentCommand,
     mut authority: Option<MedicationActor>,
+    review: Option<ReviewedFulfillmentIssue>,
 ) -> anyhow::Result<PharmacyFulfillmentDispenseResult> {
     let mut transaction = pool.begin().await?;
+    if let Some(review) = review.as_ref() {
+        if review.client_request_id.is_nil() {
+            anyhow::bail!("pharmacy_issue_review_required");
+        }
+        issue::lock_command(
+            &mut transaction,
+            command.facility_id,
+            review.client_request_id,
+        )
+        .await?;
+    }
     // Read only the parent id first, then use the same source-before-child lock
     // order as prescription updates and MAR generation/administration.
     let (prescription_id,admission_id,patient_id) = sqlx::query_as::<_, (Uuid,Uuid,Uuid)>(
@@ -818,6 +935,43 @@ async fn dispense_inner(
         )
         .await?
     };
+    if let Some(review) = review.as_ref() {
+        if let Some(saved) = issue::saved_issue(
+            &mut transaction,
+            command.facility_id,
+            review.client_request_id,
+        )
+        .await?
+        {
+            if !saved.matches(&command, review) {
+                anyhow::bail!("pharmacy_issue_request_conflict");
+            }
+            let lots = issue::saved_lots(&mut transaction, saved.id).await?;
+            let mut fulfillment = issue_projection(
+                &mut transaction,
+                command.facility_id,
+                command.fulfillment_id,
+            )
+            .await?;
+            fulfillment.requested_dose_count = i64::from(saved.requested_dose_count);
+            fulfillment.dispensed_dose_count = i64::from(saved.dispensed_dose_count_after);
+            fulfillment.status =
+                dispensed_status(saved.dispensed_dose_count_after, saved.requested_dose_count);
+            fulfillment.dispensing_location_id = Some(saved.location_id);
+            let result = PharmacyFulfillmentDispenseResult {
+                issued_stock_quantity: saved.stock_quantity,
+                issued_stock_unit: saved.stock_unit.clone(),
+                remaining_dose_count: fulfillment.requested_dose_count
+                    - fulfillment.dispensed_dose_count,
+                fulfillment,
+                dispensed_dose_count: i64::from(saved.dose_count),
+                issue_receipt: Some(saved.acknowledge(lots, true)),
+            };
+            basis::check_authorization(&mut transaction, &actor).await?;
+            transaction.commit().await?;
+            return Ok(result);
+        }
+    }
     let _group = crate::clinical::prescription_courses::lock_prn_safety_group(
         &mut transaction,
         command.facility_id,
@@ -929,67 +1083,70 @@ async fn dispense_inner(
                 Some(policy),
             )
         };
+    if let Some(review) = review.as_ref() {
+        if review.policy.stock_unit != stock_unit
+            || review.policy.stock_units_per_dose != stock_units_per_dose
+        {
+            anyhow::bail!("pharmacy_issue_review_required");
+        }
+    }
     let stock_quantity = basis::stock_quantity(command.quantity, stock_units_per_dose)?;
+    if command.quantity
+        > i64::from(fulfillment.requested_dose_count - fulfillment.dispensed_dose_count)
+    {
+        anyhow::bail!("quantity_exceeds_pending_doses");
+    }
     basis::check_authorization(&mut transaction, &actor).await?;
-    let (batch_id, quantity_on_hand) = sqlx::query_as::<_, (Uuid, i64)>(
-        r#"
-        SELECT id, quantity_on_hand
-        FROM stock_batches
-        WHERE facility_id = $1
-          AND item_id = $2
-          AND location_id = $3
-          AND quantity_on_hand >= $4
-          AND (expires_on IS NULL OR expires_on >= (clock_timestamp() AT TIME ZONE 'UTC')::date)
-          AND EXISTS (SELECT 1 FROM storage_locations l WHERE l.id=$3 AND l.facility_id=$1 AND l.is_active)
-        ORDER BY expires_on ASC NULLS LAST, received_at ASC, id ASC
-        LIMIT 1
-        FOR UPDATE
-        "#,
-    )
-    .bind(command.facility_id)
-    .bind(command.item_id)
-    .bind(command.location_id)
-    .bind(stock_quantity)
-    .fetch_optional(&mut *transaction)
-    .await?
-    .context("insufficient_stock")?;
-    let balance_after = quantity_on_hand - stock_quantity;
-    sqlx::query("UPDATE stock_batches SET quantity_on_hand = $1, updated_at = now() WHERE id = $2")
-        .bind(balance_after)
-        .bind(batch_id)
-        .execute(&mut *transaction)
+    let mut dose_query = QueryBuilder::<Postgres>::new(
+        "SELECT pending_dose.id FROM pharmacy_fulfillments
+         JOIN medication_administrations pending_dose ON ",
+    );
+    dose_query
+        .push(PENDING_DOSE_SCOPE)
+        .push(" WHERE pharmacy_fulfillments.facility_id = ")
+        .push_bind(command.facility_id)
+        .push(" AND pharmacy_fulfillments.id = ")
+        .push_bind(command.fulfillment_id);
+    if let Some(policy) = scheduled_policy.as_ref() {
+        dose_query
+            .push(" AND pending_dose.scheduled_stock_policy = ")
+            .push_bind(sqlx::types::Json(policy));
+    }
+    dose_query
+        .push(" ORDER BY pending_dose.scheduled_at ASC, pending_dose.id ASC LIMIT ")
+        .push_bind(command.quantity)
+        .push(" FOR UPDATE OF pending_dose");
+    let medication_ids = dose_query
+        .build_query_scalar::<Uuid>()
+        .fetch_all(&mut *transaction)
         .await?;
+    if medication_ids.len() < usize::try_from(command.quantity).unwrap_or(usize::MAX) {
+        anyhow::bail!("quantity_exceeds_pending_doses");
+    }
 
-    sqlx::query(
-        r#"
-        INSERT INTO stock_movements (
-            id, facility_id, item_id, batch_id, location_id, movement_type,
-            quantity, balance_after, reason, created_by_user_id, stock_unit
-        )
-        VALUES ($1, $2, $3, $4, $5, 'dispense', $6, $7, 'pharmacy_fulfillment', $8, $9)
-        "#,
+    let lots = issue::allocate_lots(
+        &mut transaction,
+        command.facility_id,
+        command.item_id,
+        command.location_id,
+        stock_quantity,
+        review.is_some(),
     )
-    .bind(Uuid::new_v4())
-    .bind(command.facility_id)
-    .bind(command.item_id)
-    .bind(batch_id)
-    .bind(command.location_id)
-    .bind(-stock_quantity)
-    .bind(balance_after)
-    .bind(command.actor_user_id)
-    .bind(&stock_unit)
-    .execute(&mut *transaction)
     .await?;
+    basis::check_authorization(&mut transaction, &actor).await?;
+    issue::apply_lot_movements(&mut transaction, &command, &stock_unit, &lots).await?;
 
-    sqlx::query(
+    let issue_id = Uuid::new_v4();
+    let recorded_at = sqlx::query_scalar(
         r#"
         INSERT INTO pharmacy_dispenses (
             id, facility_id, patient_id, item_id, location_id, quantity, status, dispensed_by_user_id, stock_unit
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING dispensed_at
         "#,
     )
-    .bind(Uuid::new_v4())
+    .bind(issue_id)
     .bind(command.facility_id)
     .bind(fulfillment.patient_id)
     .bind(command.item_id)
@@ -998,34 +1155,10 @@ async fn dispense_inner(
     .bind(codec::encode(DispenseStatus::Dispensed)?)
     .bind(command.actor_user_id)
     .bind(&stock_unit)
-    .execute(&mut *transaction)
+    .fetch_one(&mut *transaction)
     .await?;
 
-    let medication_ids = sqlx::query_scalar::<_, Uuid>(
-        r#"
-        SELECT medication_administrations.id
-        FROM medication_administrations
-        WHERE medication_administrations.facility_id = $1
-          AND medication_administrations.pharmacy_fulfillment_id = $2
-          AND medication_administrations.is_dispensed = false
-          AND medication_administrations.status = 'scheduled'
-          AND ($4::jsonb IS NULL OR medication_administrations.scheduled_stock_policy=$4)
-        ORDER BY medication_administrations.scheduled_at ASC, medication_administrations.id ASC
-        LIMIT $3
-        FOR UPDATE
-        "#,
-    )
-    .bind(command.facility_id)
-    .bind(command.fulfillment_id)
-    .bind(command.quantity)
-    .bind(scheduled_policy.as_ref().map(sqlx::types::Json))
-    .fetch_all(&mut *transaction)
-    .await?;
-    if medication_ids.len() < usize::try_from(command.quantity).unwrap_or(usize::MAX) {
-        anyhow::bail!("quantity_exceeds_pending_doses");
-    }
-
-    let dispensed_now = i32::try_from(medication_ids.len()).unwrap_or(i32::MAX);
+    let dispensed_now = i32::try_from(medication_ids.len())?;
     sqlx::query(
         r#"
         UPDATE medication_administrations
@@ -1046,11 +1179,7 @@ async fn dispense_inner(
     .await?;
 
     let total_dispensed = fulfillment.dispensed_dose_count + dispensed_now;
-    let new_status = if total_dispensed >= fulfillment.requested_dose_count {
-        PharmacyFulfillmentStatus::Dispensed
-    } else {
-        PharmacyFulfillmentStatus::PartiallyDispensed
-    };
+    let new_status = dispensed_status(total_dispensed, fulfillment.requested_dose_count);
     sqlx::query(
         r#"
         UPDATE pharmacy_fulfillments
@@ -1074,32 +1203,70 @@ async fn dispense_inner(
     .execute(&mut *transaction)
     .await?;
 
-    let mut result_query = queue_query();
-    result_query
-        .push(" WHERE pharmacy_fulfillments.facility_id=")
-        .push_bind(command.facility_id)
-        .push(" AND pharmacy_fulfillments.id=")
-        .push_bind(fulfillment.id);
-    let fulfillment = queue_item_from_row(
-        result_query
-            .build_query_as::<QueueRow>()
-            .fetch_one(&mut *transaction)
-            .await?,
-    )?;
-    basis::check_authorization(&mut transaction, &actor).await?;
-    transaction.commit().await?;
-    Ok(PharmacyFulfillmentDispenseResult {
+    let issue_receipt = if let Some(review) = review {
+        let saved = issue::SavedIssue {
+            id: issue_id,
+            fulfillment_id: command.fulfillment_id,
+            actor_user_id: command.actor_user_id,
+            item_id: command.item_id,
+            location_id: command.location_id,
+            client_request_id: review.client_request_id,
+            dose_count: dispensed_now,
+            requested_dose_count: fulfillment.requested_dose_count,
+            dispensed_dose_count_after: total_dispensed,
+            stock_units_per_dose,
+            stock_quantity,
+            stock_unit: stock_unit.clone(),
+            recorded_at,
+        };
+        Some(issue::publish_receipt(&mut transaction, command.facility_id, &saved, lots).await?)
+    } else {
+        None
+    };
+    let fulfillment =
+        issue_projection(&mut transaction, command.facility_id, fulfillment.id).await?;
+    let result = PharmacyFulfillmentDispenseResult {
         issued_stock_quantity: stock_quantity,
         issued_stock_unit: stock_unit,
-        remaining_dose_count: i64::from(fulfillment.requested_dose_count)
-            - i64::from(fulfillment.dispensed_dose_count),
+        remaining_dose_count: fulfillment.requested_dose_count - fulfillment.dispensed_dose_count,
         fulfillment,
         dispensed_dose_count: i64::from(dispensed_now),
-    })
+        issue_receipt,
+    };
+    basis::check_authorization(&mut transaction, &actor).await?;
+    transaction.commit().await?;
+    Ok(result)
+}
+
+fn dispensed_status(dispensed: i32, requested: i32) -> PharmacyFulfillmentStatus {
+    if dispensed >= requested {
+        PharmacyFulfillmentStatus::Dispensed
+    } else {
+        PharmacyFulfillmentStatus::PartiallyDispensed
+    }
+}
+
+async fn issue_projection(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    facility: Uuid,
+    fulfillment: Uuid,
+) -> anyhow::Result<PharmacyQueueItem> {
+    let mut query = queue_query();
+    query
+        .push(" WHERE pharmacy_fulfillments.facility_id = ")
+        .push_bind(facility)
+        .push(" AND pharmacy_fulfillments.id = ")
+        .push_bind(fulfillment);
+    queue_item_from_row(
+        query
+            .build_query_as::<QueueRow>()
+            .fetch_one(&mut **tx)
+            .await?,
+    )
 }
 
 fn queue_query() -> QueryBuilder<'static, Postgres> {
-    QueryBuilder::new(
+    let mut query = QueryBuilder::new(
         r#"
         SELECT stock.name AS inventory_item_name,stock.code AS inventory_item_code,stock.unit AS inventory_item_unit,
                courses.prescription_scheduled_stock_policy AS scheduled_stock_policy,courses.prescription_prn_policy AS prn_policy, pharmacy_fulfillments.id,
@@ -1116,23 +1283,16 @@ fn queue_query() -> QueryBuilder<'static, Postgres> {
                pharmacy_fulfillments.status,
                pharmacy_fulfillments.coverage_start,
                pharmacy_fulfillments.coverage_end,
-               (
-                 SELECT min(medication_administrations.scheduled_at)
-                 FROM medication_administrations
-                 WHERE medication_administrations.pharmacy_fulfillment_id = pharmacy_fulfillments.id
-                   AND medication_administrations.facility_id = pharmacy_fulfillments.facility_id
-                   AND medication_administrations.is_dispensed = false
-                   AND medication_administrations.status = 'scheduled'
-               ) AS next_due_at,
-               (
-                 SELECT count(*)
-                 FROM medication_administrations
-                 WHERE medication_administrations.pharmacy_fulfillment_id = pharmacy_fulfillments.id
-                   AND medication_administrations.facility_id = pharmacy_fulfillments.facility_id
-                   AND medication_administrations.is_dispensed = false
-                   AND medication_administrations.status = 'scheduled'
-                   AND medication_administrations.scheduled_at <= now()
-               ) AS overdue_count,
+               (SELECT min(pending_dose.scheduled_at) FROM medication_administrations pending_dose WHERE
+        "#,
+    );
+    query
+        .push(PENDING_DOSE_SCOPE)
+        .push(") AS next_due_at, (SELECT count(*) FROM medication_administrations pending_dose WHERE ")
+        .push(PENDING_DOSE_SCOPE)
+        .push(
+            r#"
+                 AND pending_dose.scheduled_at <= now()) AS overdue_count,
                pharmacy_fulfillments.requested_dose_count,
                pharmacy_fulfillments.dispensed_dose_count,
                pharmacy_fulfillments.inventory_item_id,
@@ -1149,7 +1309,8 @@ fn queue_query() -> QueryBuilder<'static, Postgres> {
             AND episode.patient_id=pharmacy_fulfillments.patient_id
         LEFT JOIN inventory_items stock ON stock.id=pharmacy_fulfillments.inventory_item_id AND stock.facility_id=pharmacy_fulfillments.facility_id
         "#,
-    )
+        );
+    query
 }
 
 fn queue_item_from_row(row: QueueRow) -> anyhow::Result<PharmacyQueueItem> {

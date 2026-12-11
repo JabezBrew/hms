@@ -4,6 +4,8 @@ import { aiAssistantApi } from '@/shared/api/aiAssistant';
 import { hasMeaningfulQueryParams, immutableMetadataQueryOptions } from '@/lib/react-query';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useObservationQuery, copyObservationAdmission } from '@/features/laboratory/ordered-definition/readScope';
 
 // Query keys
 const labKeyFactory = createKeyFactory('laboratory');
@@ -101,10 +103,10 @@ function patchLabOrderRecord(order, patch) {
   if (!order || typeof order !== 'object' || Array.isArray(order)) {
     return order;
   }
-  return {
+  return copyObservationAdmission(order, {
     ...order,
     ...patch,
-  };
+  });
 }
 
 function patchLabOrderCollection(data, orderId, patch, filters = {}) {
@@ -154,12 +156,12 @@ export function patchLabOrderStatusSummary(queryClient, order) {
   const { orderId, patch } = statusPatch;
   let patched = false;
 
-  queryClient.setQueryData(labKeys.order(orderId), (current) => {
+  queryClient.getQueriesData({ queryKey: labKeys.order(orderId) }).forEach(([key, current]) => {
     const next = patchLabOrderRecord(current, patch);
     if (next !== current) {
       patched = true;
     }
-    return next;
+    queryClient.setQueryData(key, copyObservationAdmission(current, next));
   });
 
   queryClient.getQueriesData({ queryKey: labKeys.orders() }).forEach(([queryKey, current]) => {
@@ -168,7 +170,7 @@ export function patchLabOrderStatusSummary(queryClient, order) {
     }
     const next = patchLabOrderCollection(current, orderId, patch, filtersFromLabOrderKey(queryKey));
     if (next !== current) {
-      queryClient.setQueryData(queryKey, next);
+      queryClient.setQueryData(queryKey, copyObservationAdmission(current, next));
       patched = true;
     }
   });
@@ -348,24 +350,26 @@ export function useDeleteLabPanel() {
 
 export function useLabOrders(filters = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
-  return useQuery({
+  return useObservationQuery({
     queryKey: labKeys.ordersList(queryKeyFilters),
-    queryFn: ({ signal }) => laboratoryApi.getLabOrders(filters, { signal }),
+    readOwner: filters,
+    read: (signal) => laboratoryApi.getLabOrders(filters, { signal }),
   });
 }
 
 export function usePaginatedLabOrders(filters = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
-  return useQuery({
+  return useObservationQuery({
     queryKey: labKeys.ordersPaginatedList(queryKeyFilters),
-    queryFn: ({ signal }) => laboratoryApi.getLabOrdersPaginated(filters, { signal }),
+    readOwner: filters,
+    read: (signal) => laboratoryApi.getLabOrdersPaginated(filters, { signal }),
   });
 }
 
 export function useLabOrder(id) {
-  return useQuery({
+  return useObservationQuery({
     queryKey: labKeys.order(id),
-    queryFn: ({ signal }) => laboratoryApi.getLabOrder(id, { signal }),
+    read: (signal) => laboratoryApi.getLabOrder(id, { signal }),
     enabled: !!id,
   });
 }
@@ -441,6 +445,8 @@ export function useStartProcessingLabOrder() {
   return useMutation({
     mutationFn: (id) => laboratoryApi.startProcessingLabOrder(id),
     onSuccess: (data, id) => {
+      // A summary patch cannot put the order on a cached target page.
+      if (isRustV2ApiMode()) return queryClient.invalidateQueries({ queryKey: labKeys.orders() });
       if (!patchLabOrderStatusSummary(queryClient, { ...data, id })) {
         queryClient.invalidateQueries({ queryKey: labKeys.order(id) });
         queryClient.invalidateQueries({ queryKey: labKeys.orders() });
@@ -503,6 +509,9 @@ export function useCreateLabSpecimen() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: labKeys.specimens() });
 
+      // Native collection moves an order between worklist states atomically.
+      if (isRustV2ApiMode()) return queryClient.invalidateQueries({ queryKey: labKeys.orders() });
+
       // Also invalidate the related order
       if (data.order) {
         queryClient.invalidateQueries({ queryKey: labKeys.order(data.order) });
@@ -515,10 +524,12 @@ export function useReceiveLabSpecimen() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, data }) => laboratoryApi.receiveLabSpecimen(id, data),
+    mutationFn: ({ id, data, expectedSpecimen }) => laboratoryApi.receiveLabSpecimen(id, data, { expectedSpecimen }),
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: labKeys.specimen(variables.id) });
       queryClient.invalidateQueries({ queryKey: labKeys.specimens() });
+
+      if (isRustV2ApiMode()) return queryClient.invalidateQueries({ queryKey: labKeys.orders() });
 
       // Also invalidate the related order
       if (data.order) {
@@ -532,24 +543,26 @@ export function useReceiveLabSpecimen() {
 
 export function useLabResults(filters = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
-  return useQuery({
+  return useObservationQuery({
     queryKey: labKeys.resultsList(queryKeyFilters),
-    queryFn: ({ signal }) => laboratoryApi.getLabResults(filters, { signal }),
+    readOwner: filters,
+    read: (signal) => laboratoryApi.getLabResults(filters, { signal }),
   });
 }
 
 export function usePaginatedLabResults(filters = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
-  return useQuery({
+  return useObservationQuery({
     queryKey: labKeys.resultsPaginatedList(queryKeyFilters),
-    queryFn: ({ signal }) => laboratoryApi.getLabResultsPaginated(filters, { signal }),
+    readOwner: filters,
+    read: (signal) => laboratoryApi.getLabResultsPaginated(filters, { signal }),
   });
 }
 
 export function useLabResult(id) {
-  return useQuery({
+  return useObservationQuery({
     queryKey: labKeys.result(id),
-    queryFn: ({ signal }) => laboratoryApi.getLabResult(id, { signal }),
+    read: (signal) => laboratoryApi.getLabResult(id, { signal }),
     enabled: !!id,
   });
 }

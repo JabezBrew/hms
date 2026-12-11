@@ -37,6 +37,36 @@ if [ ! -f "$ARCHIVE" ]; then
   exit 1
 fi
 
+archive_build_commit=""
+# Only the candidate receives an archive stamp, including if recovery runs later.
+export HMS_ARCHIVE_BUILD_COMMIT=""
+# The managed front door passes the full Git object ID. A legacy caller may
+# still supply a short identifier, which cannot stamp an immutable artifact.
+if [ "${#SHA}" -eq 40 ]; then
+  case "$SHA" in *[!0-9a-f]*)
+    printf 'Invalid full release revision.\n' >&2
+    exit 1
+    ;;
+  esac
+  if ! python3 - "$ARCHIVE" "$SHA" <<'PY'
+import sys
+import tarfile
+
+try:
+    with tarfile.open(sys.argv[1], 'r|gz') as archive:
+        next(iter(archive))
+        if archive.pax_headers.get('comment') != sys.argv[2]:
+            sys.exit(1)
+except (OSError, StopIteration, tarfile.TarError):
+    sys.exit(1)
+PY
+  then
+    printf 'Archive Git revision does not match the requested release.\n' >&2
+    exit 1
+  fi
+  archive_build_commit="$SHA"
+fi
+
 require_command() {
   if ! command -v "$1" >/dev/null 2>&1; then
     printf 'Missing required command: %s\n' "$1" >&2
@@ -55,6 +85,16 @@ as_root() {
     printf 'Command failed and sudo is unavailable: %s\n' "$*" >&2
     exit 1
   fi
+}
+
+path_exists() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
+move_release_tree() {
+  [ -d "$1" ] && [ ! -L "$1" ] && ! path_exists "$2" &&
+    as_root mv "$1" "$2" && ! path_exists "$1" &&
+    [ -d "$2" ] && [ ! -L "$2" ]
 }
 
 preserve_private_file() {
@@ -200,17 +240,24 @@ candidate_compose() {
   )
 }
 
-retain_stopped_recovery_anchors() {
-  printf 'Automatic runtime rollback is unsafe or unconfirmed. Retaining both release trees; application writers remain stopped.\n' >&2
+stop_candidate_writers() {
   candidate_compose stop --timeout 60 hms-api hms-worker >/dev/null 2>&1 || {
     printf 'Application writer stop could not be confirmed; immediate operator recovery is required.\n' >&2
     return 1
   }
-  remaining="$(candidate_compose ps --status running -q hms-api hms-worker 2>/dev/null)" || return 1
+  remaining="$(candidate_compose ps --status running -q hms-api hms-worker 2>/dev/null)" || {
+    printf 'Application writer status could not be confirmed; immediate operator recovery is required.\n' >&2
+    return 1
+  }
   if [ -n "$remaining" ]; then
     printf 'Application writers are still running; immediate operator recovery is required.\n' >&2
     return 1
   fi
+}
+
+retain_stopped_recovery_anchors() {
+  printf 'Automatic runtime rollback is unsafe or unconfirmed. Retaining both release trees.\n' >&2
+  stop_candidate_writers || return 1
   candidate_project="$(candidate_compose config 2>/dev/null | awk '$1 == "name:" { print $2; exit }')"
   hms_stop_migration_oneoffs "$candidate_project" || {
     printf 'Candidate migration jobs could not be confirmed stopped; immediate operator recovery is required.\n' >&2
@@ -241,7 +288,8 @@ NEXT_ROOT="$parent_dir/hms-next"
 ROLLBACK_ROOT="$parent_dir/hms.pre-deploy-$stamp-$$"
 owner="$(id -un)"
 group="$(id -gn)"
-DEPLOY_SWAPPED="false"
+SWAP_STARTED="false"
+PREVIOUS_RELEASE="false"
 STATE_ROOT="$parent_dir/.hms-deploy-state"
 if [ -L "$STATE_ROOT" ]; then
   printf 'Refusing a symbolic deployment state directory.\n' >&2
@@ -259,15 +307,24 @@ restore_previous_tree() {
   if [ "$status" -eq 0 ]; then
     return 0
   fi
-  if [ "$DEPLOY_SWAPPED" != "true" ]; then
+  if [ "$SWAP_STARTED" != "true" ]; then
     return "$status"
   fi
-
   recovery_stage="$(cat "$HMS_DEPLOY_ATTEMPT_FILE" 2>/dev/null || true)"
   case "$recovery_stage" in
     pre_quiesce)
       # No application stop/replacement occurred. Restore source only, keeping
       # the known running containers untouched after build/preflight failure.
+      if [ "$PREVIOUS_RELEASE" = "true" ] && ! path_exists "$ROLLBACK_ROOT"; then
+        # The first rename can fail before moving the live tree.
+        if ! path_exists "$DEPLOY_ROOT" || ! path_exists "$NEXT_ROOT"; then
+          printf 'Rollback tree missing after source swap failure; manual recovery required.\n' >&2
+        fi
+        return "$status"
+      fi
+      if ! path_exists "$DEPLOY_ROOT" && ! path_exists "$ROLLBACK_ROOT"; then
+        return "$status"
+      fi
       recreate_runtime=false
       ;;
     quiescing)
@@ -281,10 +338,14 @@ restore_previous_tree() {
         retain_stopped_recovery_anchors || true
         return "$status"
       }
-      if ! hms_require_runtime_compatible "$ROLLBACK_ROOT" "$database_epoch"; then
+      if [ ! -d "$ROLLBACK_ROOT" ] || [ -L "$ROLLBACK_ROOT" ] ||
+        ! hms_require_runtime_compatible "$ROLLBACK_ROOT" "$database_epoch"; then
         retain_stopped_recovery_anchors || true
         return "$status"
       fi
+      # A late readiness failure can leave the candidate writers running.
+      # Drain them while their configuration is still at the live source path.
+      stop_candidate_writers || return "$status"
       ;;
     *)
       # Missing or corrupted intent must never be mistaken for pre-quiesce.
@@ -293,15 +354,21 @@ restore_previous_tree() {
       ;;
   esac
 
-  FAILED_ROOT="$parent_dir/hms.failed-deploy-$stamp-$$"
-  printf 'Deploy failed; restoring previous tree from %s.\n' "$ROLLBACK_ROOT" >&2
-  if [ -e "$DEPLOY_ROOT" ]; then
-    as_root mv "$DEPLOY_ROOT" "$FAILED_ROOT" || true
+  failed_release="$NEXT_ROOT"
+  if path_exists "$DEPLOY_ROOT"; then
+    failed_release="$parent_dir/hms.failed-deploy-$stamp-$$"
+    if ! move_release_tree "$DEPLOY_ROOT" "$failed_release"; then
+      printf 'Could not move the failed release aside; manual source recovery required.\n' >&2
+      return "$status"
+    fi
   fi
-  if [ -e "$ROLLBACK_ROOT" ]; then
-    as_root mv "$ROLLBACK_ROOT" "$DEPLOY_ROOT" || true
-    as_root chown -R "$owner:$group" "$DEPLOY_ROOT" || true
-    printf 'Previous tree restored to %s. Failed release retained at %s.\n' "$DEPLOY_ROOT" "$FAILED_ROOT" >&2
+  if path_exists "$ROLLBACK_ROOT"; then
+    printf 'Deploy failed; restoring previous tree from %s.\n' "$ROLLBACK_ROOT" >&2
+    if ! move_release_tree "$ROLLBACK_ROOT" "$DEPLOY_ROOT"; then
+      printf 'Could not restore the previous release tree; manual source recovery required.\n' >&2
+      return "$status"
+    fi
+    printf 'Previous tree restored to %s. Failed release retained at %s.\n' "$DEPLOY_ROOT" "$failed_release" >&2
     if [ "$recreate_runtime" = false ]; then
       printf 'Pre-quiesce failure: existing application containers were left untouched.\n' >&2
       return "$status"
@@ -391,20 +458,32 @@ fi
 chmod +x "$NEXT_ROOT/ops/deploy.sh" \
   "$NEXT_ROOT/ops/gcp-staging/deploy.sh" \
   "$NEXT_ROOT/ops/gcp-staging/verify-edge.sh"
+as_root chown -R "$owner:$group" "$NEXT_ROOT"
 
-printf 'Swapping %s into place; previous tree becomes %s...\n' "$DEPLOY_ROOT" "$ROLLBACK_ROOT"
-if [ -e "$DEPLOY_ROOT" ]; then
-  as_root mv "$DEPLOY_ROOT" "$ROLLBACK_ROOT"
+if path_exists "$ROLLBACK_ROOT"; then
+  printf 'Refusing to overwrite the existing rollback tree.\n' >&2
+  exit 1
 fi
-as_root mv "$NEXT_ROOT" "$DEPLOY_ROOT"
-as_root chown -R "$owner:$group" "$DEPLOY_ROOT"
-DEPLOY_SWAPPED="true"
+if path_exists "$DEPLOY_ROOT"; then
+  PREVIOUS_RELEASE="true"
+fi
+printf 'Swapping %s into place; previous tree becomes %s...\n' "$DEPLOY_ROOT" "$ROLLBACK_ROOT"
+SWAP_STARTED="true"
+if [ "$PREVIOUS_RELEASE" = "true" ] && ! move_release_tree "$DEPLOY_ROOT" "$ROLLBACK_ROOT"; then
+  printf 'Could not move the existing release to its rollback path.\n' >&2
+  exit 1
+fi
+if ! move_release_tree "$NEXT_ROOT" "$DEPLOY_ROOT"; then
+  printf 'Could not move the candidate release into place.\n' >&2
+  exit 1
+fi
 
 cd "$DEPLOY_ROOT"
 HMS_BUILD_SHA="$SHA" \
+  HMS_ARCHIVE_BUILD_COMMIT="$archive_build_commit" \
   EXTERNAL_DB_BACKUP_CONFIRMED="true" \
   GCP_EDGE_VERIFY="${GCP_EDGE_VERIFY:-skip}" \
   ./deploy --in-place --assume-managed-backup
 
-DEPLOY_SWAPPED="false"
+SWAP_STARTED="false"
 printf 'Deploy %s installed successfully. Previous tree remains at %s for rollback.\n' "$SHA" "$ROLLBACK_ROOT"

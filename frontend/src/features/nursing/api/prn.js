@@ -1,12 +1,20 @@
 import { v2Api } from '@/lib/api/v2/client';
 import { acknowledgeWriteResponse, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
 
-export async function getPrnOrdersPage(admissionId, cursor, { signal } = {}) {
+const PRN_PAGE_SIZE = 25;
+
+export async function getPrnOrdersPage(admissionId, cursor, { signal, patientId } = {}) {
   if (!admissionId) throw new Error('An active admission is required.');
-  const response = await v2Api.getPrnOrders({ query: { admission_case_id: admissionId, limit: 25, ...(cursor ? { cursor } : {}) }, signal });
-  if (!Array.isArray(response?.data)) throw new Error('As-needed orders could not be confirmed. Reload the panel.');
-  const next = response.page?.has_next ? response.page.next_cursor : null;
-  if (response.page?.has_next && !next) throw new Error('The next page could not be confirmed. Reload the as-needed orders.');
+  const response = await v2Api.getPrnOrders({ query: { admission_case_id: admissionId, limit: PRN_PAGE_SIZE, ...(cursor ? { cursor } : {}) }, signal });
+  if (!Array.isArray(response?.data) || response.data.length > PRN_PAGE_SIZE
+      || response.data.some((order) => !order?.prescription_id || !order.patient_id
+        || (patientId && order.patient_id !== patientId)
+        || (order.next_eligible_at && !Number.isFinite(Date.parse(order.next_eligible_at))))) {
+    throw new Error('As-needed orders could not be confirmed. Reload the panel.');
+  }
+  if (typeof response.page?.has_next !== 'boolean') throw new Error('As-needed order pagination could not be confirmed.');
+  const next = response.page.has_next ? response.page.next_cursor : null;
+  if (response.page.has_next && (typeof next !== 'string' || !next.trim())) throw new Error('The next page could not be confirmed. Reload the as-needed orders.');
   if (next && next === cursor) throw new Error('The next page could not be confirmed. Reload the as-needed orders.');
   return { items: response.data, nextCursor: next };
 }

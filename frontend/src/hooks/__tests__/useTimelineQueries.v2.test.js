@@ -106,7 +106,7 @@ describe('Rust V2 timeline bridge', () => {
       expect.objectContaining({
         id: 'chart-1',
         entry_type: 'vitals',
-        data: expect.objectContaining({ temperature: '37.2' }),
+        data: expect.objectContaining({ entry_type: 'temperature', value: '37.2', unit: 'C', temperature: '37.2' }),
       }),
     ]);
   });

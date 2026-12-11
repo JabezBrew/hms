@@ -27,14 +27,32 @@ function Harness() {
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); queryClient.clear(); queryClient.setDefaultOptions({ queries: { retry: false, gcTime: 0 }, mutations: { retry: false } }); __resetV2ApiClientForTests(); clearWorkflowContinuity(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2', defaultFacilityCode: 'HMS' };
   vi.stubGlobal('crypto', webcrypto); vi.stubGlobal('PublicKeyCredential', class {}); vi.stubGlobal('navigator', { ...navigator, credentials: { get: vi.fn().mockResolvedValue(credential()) } });
-  initial = token('passkey', { id: actorId, facility_id: facilityId, permissions: ['patient.demographics.view', 'referral.manage'], features: ['patients', 'referrals'], patient_visibility: ['full_clinical'] }); initial.access_token = jwtFor(initial, { auth_time: Math.floor(Date.now() / 1000) - 60 }); upgraded = structuredClone(initial); upgraded.user.auth_security.assurance_version += 1; upgraded.user.auth_security.session_assurance.verified_at = new Date().toISOString(); upgraded.access_token = jwtFor(upgraded, { auth_time: Math.floor(Date.now() / 1000) }); upgraded.user.auth_security.auth_clock = fixtureClock(Date.now(), upgraded.access_token); posts = []; lose = false; hold = false; oldSignal = null;
+  initial = token('passkey', { id: actorId, facility_id: facilityId, permissions: ['patient.demographics.view', 'referral.manage'], features: ['patients', 'referrals'], patient_visibility: ['full_clinical'] });
+  const signedInAt = Date.parse(initial.user.auth_security.auth_clock.issuer_observed_at);
+  initial.access_token = jwtFor(initial, { auth_time: Math.floor(signedInAt / 1000) - 60 }, signedInAt);
+  upgraded = structuredClone(initial);
+  upgraded.user.auth_security.assurance_version += 1;
+  posts = []; lose = false; hold = false; oldSignal = null;
   vi.stubGlobal('fetch', vi.fn(async (input, request = {}) => {
     const path = new URL(input).pathname;
     if (path.endsWith('/auth/login')) return json({ data: pending() });
     if (path.endsWith('/login/passkey/options') || path.endsWith('/assurance/options')) return json({ data: options() });
     if (path.endsWith('/login/passkey/verify')) return json({ data: initial });
-    if (path.endsWith('/assurance/verify')) return json({ data: upgraded });
-    if (path.endsWith('/auth/network-access')) return json({ data: networkDecision() });
+    if (path.endsWith('/assurance/verify')) {
+      // The authenticator proof and the server observation belong to this dispatch.
+      const proofAt = Date.now();
+      const security = upgraded.user.auth_security;
+      security.session_assurance.verified_at = new Date(proofAt).toISOString();
+      security.session_assurance.expires_at = new Date(proofAt + 900000).toISOString();
+      upgraded.access_token = jwtFor(upgraded, { auth_time: Math.floor(proofAt / 1000) }, proofAt);
+      security.auth_clock = fixtureClock(proofAt, upgraded.access_token);
+      return json({ data: upgraded });
+    }
+    if (path.endsWith('/auth/network-access')) {
+      const authorization = new Headers(request.headers).get('authorization');
+      if (!authorization?.startsWith('Bearer ')) throw new Error('Synthetic network check requires the dispatched bearer.');
+      return json({ data: networkDecision(authorization.slice('Bearer '.length)) });
+    }
     if (path.endsWith('/auth/me') || path.endsWith('/auth/logout')) return json({ data: {} });
     if (path.endsWith('/commands') && request.method === 'POST') {
       const payload = JSON.parse(request.body); posts.push(payload); oldSignal = request.signal;

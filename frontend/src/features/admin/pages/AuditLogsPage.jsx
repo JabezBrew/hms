@@ -25,6 +25,7 @@ import {
 import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { TablePagination } from '@/components/ui/table-pagination';
 import { AuditLogTable } from '@/components/admin/AuditLogTable';
+import { AuditExportAction } from './AuditExportAction';
 import {
   useAuditLogs,
   useAuditStats,
@@ -41,10 +42,14 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { toast } from 'sonner';
 import format from 'date-fns/format';
 
+const EMPTY_EXACT_FILTERS = { user_id: '', resource_type: '' };
+const ACTOR_ID_PATTERN = '[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}';
+
 /**
  * AuditLogsPage - Admin audit logs with Chronicle styling
  */
 const AuditLogsPage = () => {
+  const rustV2Mode = isRustV2ApiMode();
   // Filter state
   const {
     search: searchQuery,
@@ -52,7 +57,7 @@ const AuditLogsPage = () => {
     page: currentPage,
     setPage: setCurrentPage,
     hasActiveFilters: hasBaseFilters,
-  } = useListFilters({ pageSize: 35, persistKey: 'admin:auditLogsBase' });
+  } = useListFilters({ pageSize: 35, persistKey: rustV2Mode ? null : 'admin:auditLogsBase' });
   const [persistedAuditFilters, setPersistedAuditFilters] = useRouteTableState('admin:auditLogsFilters', {
     selectedCategory: 'all',
     selectedAction: 'all',
@@ -70,7 +75,8 @@ const AuditLogsPage = () => {
   ));
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sortBy, setSortBy] = useState(persistedAuditFilters.sortBy || '-timestamp');
-  const rustV2Mode = isRustV2ApiMode();
+  const [draftExactFilters, setDraftExactFilters] = useState(EMPTY_EXACT_FILTERS);
+  const [exactFilters, setExactFilters] = useState(EMPTY_EXACT_FILTERS);
   const sortingEnabled = true;
 
   // Debounce search
@@ -86,12 +92,14 @@ const AuditLogsPage = () => {
     const f = {};
     if (selectedCategory !== 'all') f.category = selectedCategory;
     if (selectedAction !== 'all') f.action = selectedAction;
+    if (rustV2Mode && exactFilters.user_id) f.user_id = exactFilters.user_id;
+    if (rustV2Mode && exactFilters.resource_type) f.resource_type = exactFilters.resource_type;
     if (debouncedSearch) f.search = debouncedSearch;
     if (dateFrom) f.start_date = format(dateFrom, 'yyyy-MM-dd');
     if (dateTo) f.end_date = format(dateTo, 'yyyy-MM-dd');
     if (sortingEnabled && sortBy) f.ordering = sortBy;
     return f;
-  }, [selectedCategory, selectedAction, debouncedSearch, dateFrom, dateTo, sortBy, sortingEnabled]);
+  }, [selectedCategory, selectedAction, exactFilters, rustV2Mode, debouncedSearch, dateFrom, dateTo, sortBy, sortingEnabled]);
 
   // Fetch data
   const {
@@ -101,7 +109,7 @@ const AuditLogsPage = () => {
     refetch,
   } = useAuditLogs(filters, currentPage);
 
-  const { data: stats } = useAuditStats();
+  const { data: stats, isError: statsError, refetch: refetchStats } = useAuditStats();
   const { data: filterOptions } = useAuditFilters();
 
   // Extract logs from response (handle both paginated and direct array)
@@ -155,12 +163,27 @@ const AuditLogsPage = () => {
     setCurrentPage(1);
   };
 
+  const handleExactFilterChange = ({ target: { name, value } }) => {
+    setDraftExactFilters((current) => ({ ...current, [name]: value }));
+  };
+
+  const handleApplyExactFilters = (event) => {
+    event.preventDefault();
+    setExactFilters({
+      user_id: draftExactFilters.user_id.trim(),
+      resource_type: draftExactFilters.resource_type.trim(),
+    });
+    setCurrentPage(1);
+  };
+
   const handleClearFilters = () => {
     updateSearch('');
     setSelectedCategory('all');
     setSelectedAction('all');
     setDateFrom(null);
     setDateTo(null);
+    setDraftExactFilters(EMPTY_EXACT_FILTERS);
+    setExactFilters(EMPTY_EXACT_FILTERS);
     setSortBy('-timestamp');
     setPersistedAuditFilters({
       selectedCategory: 'all',
@@ -188,7 +211,8 @@ const AuditLogsPage = () => {
     }
   };
 
-  const hasActiveFilters = hasBaseFilters || selectedCategory !== 'all' || selectedAction !== 'all' || dateFrom || dateTo;
+  const hasActiveFilters = hasBaseFilters || selectedCategory !== 'all' || selectedAction !== 'all'
+    || dateFrom || dateTo || Boolean(exactFilters.user_id || exactFilters.resource_type);
 
   const pageMeta = usePageMeta({
     title: 'Audit Logs | HMS Admin',
@@ -213,7 +237,7 @@ const AuditLogsPage = () => {
             </span>
           )}
           description="Track system activity and user actions"
-          actions={(
+          actions={rustV2Mode ? <AuditExportAction /> : (
             <Button
               onClick={handleExport}
               variant="outline"
@@ -228,50 +252,49 @@ const AuditLogsPage = () => {
 
         {/* Logs List */}
         <div className="p-4 sm:p-6 space-y-6">
-          {/* Stats Row */}
-          {stats && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <StatCard
-                icon={Activity}
-                label="Total Logs"
-                value={stats.total_logs?.toLocaleString() || '0'}
-                color="text-primary"
-              />
-              <StatCard
-                icon={Calendar}
-                label="Today"
-                value={stats.logs_today?.toLocaleString() || '0'}
-                color="text-emerald-600"
-              />
-              <StatCard
-                icon={TrendingUp}
-                label="This Week"
-                value={stats.logs_this_week?.toLocaleString() || '0'}
-                color="text-amber-600"
-              />
-              <StatCard
-                icon={Users}
-                label="Active Users"
-                value={stats.active_sessions?.toLocaleString() || '0'}
-                color="text-violet-600"
-              />
-            </div>
-          )}
+          <AuditStatistics stats={stats} unavailable={statsError} rustV2Mode={rustV2Mode} />
 
           {/* Search and Filters */}
           <div className="flex flex-col gap-3">
             {/* Search */}
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" aria-hidden="true" />
-              <Label htmlFor="audit-search" className="sr-only">Search logs by description, user, or resource</Label>
+              <Label htmlFor="audit-search" className="sr-only">Search audit logs</Label>
               <Input
                 id="audit-search"
-                placeholder="Search logs by description, user, or resource..."
+                placeholder={rustV2Mode ? 'Search audit events' : 'Search logs by description, user, or resource...'}
                 value={searchQuery}
                 onChange={handleSearchChange}
                 className="pl-10 font-mono text-sm bg-background"
               />
             </div>
+
+            {rustV2Mode && (
+              <form className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={handleApplyExactFilters}>
+                <div className="grid w-full gap-1 sm:max-w-80">
+                  <Label htmlFor="audit-actor-id">Actor ID</Label>
+                  <Input
+                    id="audit-actor-id"
+                    name="user_id"
+                    pattern={ACTOR_ID_PATTERN}
+                    title="Enter a staff UUID"
+                    value={draftExactFilters.user_id}
+                    onChange={handleExactFilterChange}
+                  />
+                </div>
+                <div className="grid w-full gap-1 sm:max-w-60">
+                  <Label htmlFor="audit-resource-type">Resource type</Label>
+                  <Input
+                    id="audit-resource-type"
+                    name="resource_type"
+                    maxLength={128}
+                    value={draftExactFilters.resource_type}
+                    onChange={handleExactFilterChange}
+                  />
+                </div>
+                <Button type="submit" variant="outline">Apply filters</Button>
+              </form>
+            )}
 
             {/* Filters Row */}
             <div className="flex flex-wrap items-center gap-2">
@@ -322,7 +345,10 @@ const AuditLogsPage = () => {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => refetch()}
+                onClick={() => {
+                  refetch();
+                  refetchStats();
+                }}
                 className="shrink-0 size-9"
                 aria-label="Refresh audit logs"
               >
@@ -380,9 +406,27 @@ const AuditLogsPage = () => {
   );
 };
 
-/**
- * StatCard - Quick stats display
- */
+function AuditStatistics({ stats, unavailable, rustV2Mode }) {
+  if (rustV2Mode && unavailable) {
+    return <p role="status" className="text-sm text-muted-foreground">Audit statistics unavailable</p>;
+  }
+  if (!stats) return null;
+  const metrics = rustV2Mode
+    ? [stats.total_logs, stats.logs_today_utc, stats.logs_last_7_days, stats.active_users]
+    : [stats.total_logs, stats.logs_today, stats.logs_this_week, stats.active_sessions];
+  const [total, today, recent, active] = metrics.map((value) => (
+    value?.toLocaleString() ?? (rustV2Mode ? '—' : '0')
+  ));
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <StatCard icon={Activity} label="Total Logs" value={total} color="text-primary" />
+      <StatCard icon={Calendar} label={rustV2Mode ? 'Today (UTC)' : 'Today'} value={today} color="text-emerald-600" />
+      <StatCard icon={TrendingUp} label={rustV2Mode ? 'Past 7 days' : 'This Week'} value={recent} color="text-amber-600" />
+      <StatCard icon={Users} label="Active Users" value={active} color="text-violet-600" />
+    </div>
+  );
+}
+
 const StatCard = ({ icon: Icon, label, value, color }) => (
   <div className="bg-card/50 border border-border rounded-lg p-3">
     <div className="flex items-center gap-2 mb-1">

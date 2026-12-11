@@ -50,7 +50,7 @@ function serve(url, options = {}) {
 }
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto); __resetV2ApiClientForTests(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' };
-  user = { id: actorId, facilityCode: 'HMS', adminAccess: { capabilities: ['clinical_documentation.view', 'clinical_documentation.manage'] }, accessContext: { facility_id: facilityId, active_profile: 'hospital', permission_version: 1, features: ['encounters'], patient_visibility: ['full_clinical'] } };
+  user = { id: actorId, facilityCode: 'HMS', adminAccess: { capabilities: ['patient.demographics.view', 'clinical_documentation.view', 'clinical_documentation.manage'] }, accessContext: { facility_id: facilityId, active_profile: 'hospital', permission_version: 1, features: ['encounters'], patient_visibility: ['demographics', 'full_clinical'] } };
   configureV2ApiClient({ getAccessToken: () => 'SYNTHETIC-NOTE-TOKEN', getFacilityCode: () => 'HMS', canRefreshSession: () => false });
   const principal = { id: actorId, facility_id: facilityId, active_profile: 'hospital' }; const guard = bindNetworkAccessGuard({ transportScope: getV2ClientScopeKey(), authorityScope: authorizationIdentity(user), principal }); guard.update({ confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: false, policy_version: 1 } }); activateWriteUncertainty(principal);
   server = structuredClone(detail); currentTemplate = structuredClone(template); mode = 'saved'; saved = null; writes = []; deny = false; denyHistory = false; denyVersion = false; pendingResolve = null; pendingReject = null; globalThis.fetch = vi.fn(serve); client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: 2 } } });

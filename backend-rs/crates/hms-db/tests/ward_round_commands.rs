@@ -1121,8 +1121,10 @@ async fn canonical_discharge_cancel_wins_before_round_request_without_reopening_
         .unwrap();
     let pool = f.db.pool().clone();
     let facility = f.actor.facility_id;
-    let cancelled =
-        tokio::spawn(async move { hms_db::ward::cancel_discharge(&pool, facility, case.id).await });
+    let user = f.actor.user_id;
+    let cancelled = tokio::spawn(async move {
+        hms_db::ward::cancel_discharge(&pool, facility, case.id, user).await
+    });
     wait_for_waiters(f.db.pool(), 1).await;
     let pool = f.db.pool().clone();
     let actor = f.actor.clone();

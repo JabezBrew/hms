@@ -4,7 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
 import { AuthContext } from '@/lib/auth/AuthContext';
-import { configureV2ApiClient, v2Request, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
+import { configureV2ApiClient, v2Api, v2Request, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
+import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NetworkAccessBoundary } from '../NetworkAccessBoundary';
 import { networkDecision } from './fixtures';
@@ -30,6 +31,39 @@ function decisionFor(bearer, changes = {}) { const now = Date.now(); return { ..
 beforeEach(() => { vi.stubGlobal('crypto', webcrypto); prepareSession(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' }; __resetV2ApiClientForTests(); configureV2ApiClient({ getAccessToken: () => token, setAccessToken: (value) => { token = value; }, getFacilityCode: () => 'HMS', canRefreshSession: () => true }); client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: 2 } } }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); client.clear(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = runtime; __resetV2ApiClientForTests(); });
 function mount() { return render(<AuthContext.Provider value={{ user: boundaryUser, login: vi.fn(), logout: vi.fn() }}><QueryClientProvider client={client}><MemoryRouter><HelmetProvider><BreadcrumbProvider><NetworkAccessBoundary><p>Synthetic clinical workspace</p></NetworkAccessBoundary></BreadcrumbProvider></HelmetProvider></MemoryRouter></QueryClientProvider></AuthContext.Provider>); }
+
+it.each(['patient_access_denied', 'network_access_denied', 'unrecognized', null])('distinguishes Chronicle denial %s at the mounted network boundary', async code => {
+  const id = '99999999-0000-4000-8000-000000000030';
+  const patientDenial = code === 'patient_access_denied';
+  let networkReads = 0;
+  globalThis.fetch = vi.fn(async url => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v2/auth/network-access') {
+      networkReads += 1;
+      const decision = networkReads === 1 ? {} : { classification: 'offsite', mode: 'deny', access_allowed: false, read_only: true, reason: 'offsite_denied' };
+      return json({ data: decisionFor(token, decision) });
+    }
+    expect(path).toBe(`/api/v2/patients/${id}/chronicle`);
+    return code ? json({ error: { code } }, 403) : new Response('{', { status: 403, headers: { 'content-type': 'application/json' } });
+  });
+  mount();
+  await screen.findByText('Synthetic clinical workspace');
+  let denial;
+  await act(async () => {
+    denial = await v2Api.getPatientChronicle({ id }).catch(error => error);
+  });
+  expect(denial).toMatchObject({ status: 403, data: { error: { code: code || 'request_denied' } } });
+  expect(isCurrentReadDenial(denial)).toBe(true);
+  if (patientDenial) {
+    expect(screen.getByText('Synthetic clinical workspace')).toBeVisible();
+    expect(networkReads).toBe(1);
+  } else {
+    await screen.findByRole('heading', { name: 'Network access' });
+    await waitFor(() => expect(networkReads).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.queryByText('Synthetic clinical workspace')).not.toBeInTheDocument());
+  }
+});
+
 it('waits for authoritative rotated-scope status before replaying a definitively unauthorized request, preserving body and signal', async () => {
   let finishStatus; let workflowCalls = 0; const bodies = []; const signals = [];
   globalThis.fetch = vi.fn(async (url, options) => {

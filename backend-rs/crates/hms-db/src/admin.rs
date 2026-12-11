@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use hms_domain::admin::{
-    AuditEventListItem, AuthorityAppointmentListItem, AuthorityAppointmentStatus,
-    CommitteeListItem, CommitteeStatus, DelegationListItem, DelegationStatus,
-    FeatureEntitlementListItem, OrgUnitType, OrganizationUnitListItem,
-    PermissionAssignmentListItem, PermissionAssignmentStatus, PositionListItem, PositionStatus,
-    PositionTemplateListItem, PractitionerListItem, PractitionerProfileSummary, StaffDirectoryItem,
-    StaffFilterFacetOption, StaffFilterFacets, StaffListItem, UpdateStaffRequest,
+    AuditEventListItem, AuditEventStatistics, AuthorityAppointmentListItem,
+    AuthorityAppointmentStaff, AuthorityAppointmentStatus, CommitteeListItem, CommitteeStatus,
+    DelegationListItem, DelegationStatus, FeatureEntitlementListItem, OrgUnitType,
+    OrganizationUnitListItem, PermissionAssignmentListItem, PermissionAssignmentStatus,
+    PositionListItem, PositionStatus, PositionTemplateListItem, PractitionerListItem,
+    PractitionerProfileSummary, StaffDirectoryItem, StaffFilterFacetOption, StaffFilterFacets,
+    StaffKind, StaffListItem, UpdateStaffRequest,
 };
 use hms_domain::auth::{ActiveAuthority, AuthorityScope, AuthoritySource};
 use hms_domain::capabilities::{feature_flags_for_profile, ALL_FEATURES};
@@ -21,6 +22,7 @@ use uuid::Uuid;
 use crate::auth::assurance::BusinessFactorActor;
 use crate::{codec, PgPool};
 
+pub mod audit_exports;
 pub mod organization_units;
 pub(crate) mod privileged;
 
@@ -50,6 +52,14 @@ impl std::error::Error for AdminCommandConflict {}
 pub struct AdminCursor {
     pub occurred_at: DateTime<Utc>,
     pub id: Uuid,
+}
+
+#[derive(Default)]
+pub struct OrganizationUnitFilters {
+    pub unit_type: Option<OrgUnitType>,
+    pub is_active: Option<bool>,
+    pub parent_unit_id: Option<Uuid>,
+    pub roots_only: bool,
 }
 
 pub struct NewPositionTemplate {
@@ -127,6 +137,8 @@ pub struct AuditEventFilters {
     pub search: Option<String>,
     pub category: Option<String>,
     pub action: Option<String>,
+    pub actor_user_id: Option<Uuid>,
+    pub resource_type: Option<String>,
     pub start_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
     pub timestamp_desc: bool,
@@ -138,29 +150,11 @@ impl Default for AuditEventFilters {
             search: None,
             category: None,
             action: None,
+            actor_user_id: None,
+            resource_type: None,
             start_date: None,
             end_date: None,
             timestamp_desc: true,
-        }
-    }
-}
-
-impl AuditEventFilters {
-    pub fn new(
-        search: Option<String>,
-        category: Option<String>,
-        action: Option<String>,
-        start_date: Option<NaiveDate>,
-        end_date: Option<NaiveDate>,
-        timestamp_desc: bool,
-    ) -> Self {
-        Self {
-            search,
-            category,
-            action,
-            start_date,
-            end_date,
-            timestamp_desc,
         }
     }
 }
@@ -390,8 +384,7 @@ pub async fn list_organization_units(
     facility_id: Uuid,
     cursor: Option<AdminCursor>,
     limit: i64,
-    unit_type: Option<OrgUnitType>,
-    is_active: Option<bool>,
+    filters: OrganizationUnitFilters,
 ) -> anyhow::Result<Vec<OrganizationUnitListItem>> {
     let mut query = QueryBuilder::new(
         "SELECT organization_units.id,
@@ -409,13 +402,21 @@ pub async fn list_organization_units(
          WHERE organization_units.facility_id = ",
     );
     query.push_bind(facility_id);
-    if let Some(unit_type) = unit_type {
+    if let Some(unit_type) = filters.unit_type {
         query.push(" AND organization_units.unit_type = ");
         query.push_bind(codec::encode(unit_type)?);
     }
-    if let Some(is_active) = is_active {
+    if let Some(is_active) = filters.is_active {
         query.push(" AND organization_units.is_active = ");
         query.push_bind(is_active);
+    }
+    if let Some(parent_unit_id) = filters.parent_unit_id {
+        query.push(" AND parent.id = ");
+        query.push_bind(parent_unit_id);
+    }
+    if filters.roots_only {
+        // A missing same-facility projection can also be a legacy cross-facility edge.
+        query.push(" AND organization_units.parent_unit_id IS NULL");
     }
     append_cursor(
         &mut query,
@@ -825,6 +826,52 @@ async fn validate_position_references_tx(
         }
     }
     Ok(())
+}
+
+/// The authority appointment picker reads only the public staff label and
+/// opaque user identifier. Staff profiles exclude active non-staff accounts.
+pub async fn list_authority_appointment_staff(
+    pool: &PgPool,
+    facility_id: Uuid,
+    cursor: Option<Uuid>,
+    limit: i64,
+    search: Option<&str>,
+    user_id: Option<Uuid>,
+) -> anyhow::Result<Vec<AuthorityAppointmentStaff>> {
+    let mut query = QueryBuilder::new(
+        "SELECT users.id, users.display_name FROM users WHERE users.is_active AND users.facility_id = ",
+    );
+    query.push_bind(facility_id);
+    query.push(
+        " AND btrim(users.display_name) <> ''
+          AND EXISTS (SELECT 1 FROM staff_profiles
+                      WHERE staff_profiles.user_id = users.id
+                        AND staff_profiles.facility_id = users.facility_id)",
+    );
+    if let Some(id) = user_id {
+        query.push(" AND users.id = ").push_bind(id);
+    }
+    if let Some(cursor) = cursor {
+        query.push(" AND users.id > ").push_bind(cursor);
+    }
+    if let Some(search) = search {
+        query
+            .push(" AND starts_with(lower(users.display_name), lower(")
+            .push_bind(search)
+            .push("))");
+    }
+    query.push(" ORDER BY users.id LIMIT ").push_bind(limit);
+    let rows = query
+        .build_query_as::<(Uuid, String)>()
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user_id, display_name)| AuthorityAppointmentStaff {
+            user_id,
+            display_name,
+        })
+        .collect())
 }
 
 pub async fn list_authority_appointments(
@@ -1563,7 +1610,7 @@ pub async fn list_staff_accounts(
     limit: i64,
     search: Option<String>,
     is_active: Option<bool>,
-    practitioners_only: Option<bool>,
+    staff_kind: Option<StaffKind>,
     department: Option<String>,
     position: Option<String>,
 ) -> anyhow::Result<Vec<StaffListItem>> {
@@ -1587,8 +1634,11 @@ pub async fn list_staff_accounts(
         query.push(" AND users.is_active = ");
         query.push_bind(is_active);
     }
-    if practitioners_only == Some(true) {
-        query.push(" AND practitioner_profiles.id IS NOT NULL");
+    if let Some(kind) = staff_kind {
+        query.push(match kind {
+            StaffKind::Clinical => " AND practitioner_profiles.id IS NOT NULL",
+            StaffKind::Ops => " AND practitioner_profiles.id IS NULL",
+        });
     }
     if let Some(department) = department
         .as_deref()
@@ -1693,10 +1743,10 @@ pub async fn list_staff_directory(
     append_cursor(
         &mut query,
         "staff_profiles.created_at",
-        "staff_profiles.id",
+        "staff_profiles.user_id",
         cursor,
     );
-    query.push(" ORDER BY staff_profiles.created_at ASC, staff_profiles.id ASC LIMIT ");
+    query.push(" ORDER BY staff_profiles.created_at ASC, staff_profiles.user_id ASC LIMIT ");
     query.push_bind(limit);
     let rows = query.build_query_as::<StaffRow>().fetch_all(pool).await?;
     Ok(rows.into_iter().map(staff_directory_from_row).collect())
@@ -2709,6 +2759,60 @@ async fn create_delegation_with_proof(
     Ok(response)
 }
 
+pub async fn audit_event_statistics(
+    pool: &PgPool,
+    facility_id: Uuid,
+) -> anyhow::Result<AuditEventStatistics> {
+    let mut tx = pool.begin().await?;
+    // Historical counts can scan a facility's full audit index. Give this
+    // report a server-side deadline so cancellation also bounds database work.
+    sqlx::query("SET LOCAL statement_timeout = '125ms'")
+        .execute(&mut *tx)
+        .await?;
+    let (as_of, total_logs, logs_today_utc, logs_last_7_days, active_users) =
+        sqlx::query_as::<_, (DateTime<Utc>, i64, i64, i64, i64)>(
+            "WITH bounds AS (
+                SELECT statement_timestamp() AS as_of,
+                       date_trunc('day', statement_timestamp(), 'UTC') AS today_start,
+                       statement_timestamp() - interval '168 hours' AS recent_start
+             )
+             SELECT bounds.as_of, counts.total_logs, counts.logs_today_utc, counts.logs_last_7_days,
+                    (SELECT COUNT(*)
+                     FROM users u
+                     WHERE u.facility_id = $1 AND u.is_active
+                       AND EXISTS (
+                         SELECT 1
+                         FROM refresh_sessions s
+                         WHERE s.user_id = u.id AND s.facility_id = u.facility_id
+                           AND s.session_version = u.session_version
+                           AND s.permission_version_at_issue = u.permission_version
+                           AND s.revoked_at IS NULL
+                           AND s.expires_at > bounds.as_of
+                           AND s.idle_expires_at > bounds.as_of
+                           AND s.absolute_expires_at > bounds.as_of
+                       ))
+             FROM bounds
+             CROSS JOIN LATERAL (
+                 SELECT COUNT(*) AS total_logs,
+                        COUNT(*) FILTER (WHERE occurred_at >= bounds.today_start) AS logs_today_utc,
+                        COUNT(*) FILTER (WHERE occurred_at >= bounds.recent_start) AS logs_last_7_days
+                 FROM audit_events
+                 WHERE facility_id = $1 AND occurred_at < bounds.as_of
+             ) counts",
+        )
+        .bind(facility_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(AuditEventStatistics {
+        as_of,
+        total_logs,
+        logs_today_utc,
+        logs_last_7_days,
+        active_users,
+    })
+}
+
 pub async fn list_audit_events(
     pool: &PgPool,
     facility_id: Uuid,
@@ -2716,9 +2820,13 @@ pub async fn list_audit_events(
     limit: i64,
     filters: AuditEventFilters,
 ) -> anyhow::Result<Vec<AuditEventListItem>> {
+    anyhow::ensure!(
+        audit_labels_supported(filters.category.as_deref(), filters.action.as_deref()),
+        "unsupported audit category or action"
+    );
     let mut query = QueryBuilder::new(
         "SELECT audit_events.id,
-                audit_events.actor_user_id,
+                users.id AS actor_user_id,
                 users.display_name AS actor_display_name,
                 audit_events.request_id,
                 audit_events.event_type,
@@ -2727,9 +2835,18 @@ pub async fn list_audit_events(
                 audit_events.occurred_at
          FROM audit_events
          LEFT JOIN users ON users.id = audit_events.actor_user_id
+                        AND users.facility_id = audit_events.facility_id
          WHERE audit_events.facility_id = ",
     );
     query.push_bind(facility_id);
+    if let Some(actor_user_id) = filters.actor_user_id {
+        query.push(" AND users.id = ");
+        query.push_bind(actor_user_id);
+    }
+    if let Some(resource_type) = filters.resource_type.as_deref() {
+        query.push(" AND audit_events.resource_type = ");
+        query.push_bind(resource_type);
+    }
     if let Some(pattern) = like_contains_pattern(filters.search.as_deref()) {
         query.push(" AND (audit_events.event_type ILIKE ");
         query.push_bind(pattern.clone());
@@ -2755,7 +2872,7 @@ pub async fn list_audit_events(
         let ends_before = end_date
             .succ_opt()
             .and_then(|next| next.and_hms_opt(0, 0, 0))
-            .expect("valid audit end date")
+            .ok_or_else(|| anyhow::anyhow!("invalid audit end date"))?
             .and_utc();
         query.push(" AND audit_events.occurred_at < ");
         query.push_bind(ends_before);
@@ -2820,6 +2937,15 @@ fn push_audit_action_filter(query: &mut QueryBuilder<'_, sqlx::Postgres>, action
         query.push_bind(format!("%{term}%"));
     }
     query.push(")");
+}
+
+pub fn audit_labels_supported(category: Option<&str>, action: Option<&str>) -> bool {
+    let unfiltered = |value: &str| {
+        let value = value.trim();
+        value.is_empty() || value.eq_ignore_ascii_case("all")
+    };
+    category.is_none_or(|value| unfiltered(value) || audit_category_terms(Some(value)).is_some())
+        && action.is_none_or(|value| unfiltered(value) || audit_action_terms(Some(value)).is_some())
 }
 
 fn audit_category_terms(category: Option<&str>) -> Option<&'static [&'static str]> {

@@ -148,7 +148,8 @@ struct NoteRow {
     author_display_name: Option<String>,
     template_revision: Option<serde_json::Value>,
 }
-const NOTE:&str="SELECT n.id,n.patient_id,n.encounter_id,n.note_type,n.title,n.body,n.status,n.version,n.created_at,n.updated_at,n.created_by_user_id AS author_user_id,u.display_name AS author_display_name,CASE WHEN r.id IS NULL THEN NULL ELSE jsonb_build_object('template_id',r.template_id,'id',r.id,'version',r.version,'title',r.title,'note_type',r.note_type,'body_template',r.body_template) END AS template_revision FROM clinical_notes n LEFT JOIN users u ON u.id=n.created_by_user_id AND u.facility_id=n.facility_id LEFT JOIN clinical_note_template_revisions r ON r.id=n.template_revision_id AND r.facility_id=n.facility_id";
+const NOTE_TEMPLATE_JOINS: &str = "LEFT JOIN clinical_note_template_revisions r ON r.id=n.template_revision_id AND r.facility_id=n.facility_id LEFT JOIN clinical_note_templates t ON t.id=r.template_id AND t.facility_id=r.facility_id AND (t.visibility='facility_shared' OR t.owner_user_id=$3 OR $4)";
+const NOTE: &str = "SELECT n.id,n.patient_id,n.encounter_id,n.note_type,n.title,n.body,n.status,n.version,n.created_at,n.updated_at,n.created_by_user_id AS author_user_id,u.display_name AS author_display_name,CASE WHEN t.id IS NOT NULL THEN jsonb_build_object('template_id',r.template_id,'id',r.id,'version',r.version,'title',r.title,'note_type',r.note_type,'body_template',r.body_template) END AS template_revision FROM clinical_notes n LEFT JOIN users u ON u.id=n.created_by_user_id AND u.facility_id=n.facility_id";
 fn detail(row: NoteRow, actor: &NoteActor) -> anyhow::Result<ClinicalNoteRecordDetail> {
     Ok(ClinicalNoteRecordDetail {
         id: row.id,
@@ -176,12 +177,16 @@ async fn detail_tx(
     actor: &NoteActor,
     id: Uuid,
 ) -> anyhow::Result<ClinicalNoteRecordDetail> {
-    let row = sqlx::query_as::<_, NoteRow>(&format!("{NOTE} WHERE n.facility_id=$1 AND n.id=$2"))
-        .bind(actor.facility_id)
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or(NoteError::NotFound)?;
+    let row = sqlx::query_as::<_, NoteRow>(&format!(
+        "{NOTE} {NOTE_TEMPLATE_JOINS} WHERE n.facility_id=$1 AND n.id=$2"
+    ))
+    .bind(actor.facility_id)
+    .bind(id)
+    .bind(actor.user_id)
+    .bind(actor.override_ownership)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(NoteError::NotFound)?;
     detail(row, actor)
 }
 pub async fn context(pool: &PgPool, facility: Uuid, id: Uuid) -> anyhow::Result<Option<Uuid>> {
@@ -281,8 +286,35 @@ struct CommandRow {
     command_kind: String,
     target_id: Option<Uuid>,
     payload_digest: Vec<u8>,
+    result_id: Option<Uuid>,
     receipt: Option<serde_json::Value>,
 }
+
+async fn replay_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &NoteActor,
+    patient: Uuid,
+    id: Uuid,
+    value: serde_json::Value,
+) -> anyhow::Result<ClinicalNoteCommandReceipt> {
+    let mut saved: ClinicalNoteCommandReceipt = serde_json::from_value(value)?;
+    if saved.note.id != id || saved.note.patient_id != patient {
+        return Err(NoteError::NotFound.into());
+    }
+    if let Some(revision) = &saved.note.template_revision {
+        // Stored evidence is immutable and may have been saved by a former
+        // administrator. Check today's source access before exposing it again.
+        let accessible: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM clinical_notes n {NOTE_TEMPLATE_JOINS} WHERE n.facility_id=$1 AND n.id=$2 AND n.patient_id=$5 AND r.id=$6 AND t.id=$7)"))
+            .bind(actor.facility_id).bind(id).bind(actor.user_id).bind(actor.override_ownership)
+            .bind(patient).bind(revision.id).bind(revision.template_id).fetch_one(&mut **tx).await?;
+        if !accessible {
+            saved.note.template_revision = None;
+        }
+    }
+    saved.replayed = true;
+    Ok(saved)
+}
+
 async fn reserve(
     tx: &mut Transaction<'_, Postgres>,
     actor: &NoteActor,
@@ -298,7 +330,7 @@ async fn reserve(
     let hash = digest(key.as_bytes());
     let fingerprint = digest(serde_json::to_vec(payload)?);
     sqlx::query("INSERT INTO clinical_note_commands(facility_id,request_key_hash,patient_id,actor_user_id,command_kind,target_id,payload_digest) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING").bind(actor.facility_id).bind(&hash).bind(patient).bind(actor.user_id).bind(kind).bind(target).bind(&fingerprint).execute(&mut **tx).await?;
-    let row=sqlx::query_as::<_,CommandRow>("SELECT patient_id,actor_user_id,command_kind,target_id,payload_digest,receipt FROM clinical_note_commands WHERE facility_id=$1 AND request_key_hash=$2 FOR UPDATE").bind(actor.facility_id).bind(hash).fetch_one(&mut **tx).await?;
+    let row=sqlx::query_as::<_,CommandRow>("SELECT patient_id,actor_user_id,command_kind,target_id,payload_digest,result_id,receipt FROM clinical_note_commands WHERE facility_id=$1 AND request_key_hash=$2 FOR UPDATE").bind(actor.facility_id).bind(hash).fetch_one(&mut **tx).await?;
     if row.patient_id != patient
         || row.actor_user_id != actor.user_id
         || row.command_kind != kind
@@ -307,13 +339,19 @@ async fn reserve(
     {
         return Err(NoteError::RequestConflict.into());
     }
-    row.receipt
-        .map(|v| {
-            let mut r: ClinicalNoteCommandReceipt = serde_json::from_value(v)?;
-            r.replayed = true;
-            Ok(r)
-        })
-        .transpose()
+    match row.receipt {
+        Some(value) => Ok(Some(
+            replay_receipt(
+                tx,
+                actor,
+                patient,
+                row.result_id.ok_or(NoteError::NotFound)?,
+                value,
+            )
+            .await?,
+        )),
+        None => Ok(None),
+    }
 }
 async fn finish(
     tx: &mut Transaction<'_, Postgres>,
@@ -419,17 +457,20 @@ fn validate_structure(content: &str, schema: &str) -> anyhow::Result<()> {
                 })
         })
         .collect();
-    // Normalize each incoming key once. Large allowed metadata objects must not
-    // trigger repeated Unicode regex work for every required clinical section.
     let known: std::collections::HashSet<_> =
         fields.iter().map(|(name, _)| name.as_str()).collect();
     let mut present = std::collections::HashMap::<String, bool>::new();
     for (name, value) in values {
+        // Reserved metadata cannot supply or override a clinical section.
+        if name.starts_with('_') {
+            continue;
+        }
         let normalized = key(name);
-        if !name.starts_with('_') && !known.contains(normalized.as_str()) {
+        if !known.contains(normalized.as_str())
+            || present.insert(normalized, has_value(value)).is_some()
+        {
             return Err(NoteError::InvalidInput.into());
         }
-        *present.entry(normalized).or_default() |= has_value(value);
     }
     if fields
         .iter()
@@ -494,7 +535,7 @@ pub async fn record(
         return Err(NoteError::NotFound.into());
     }
     if let Some(id) = input.template_revision_id {
-        let active:Option<bool>=sqlx::query_scalar("SELECT t.is_active FROM clinical_note_template_revisions r JOIN clinical_note_templates t ON t.id=r.template_id AND t.facility_id=r.facility_id WHERE r.facility_id=$1 AND r.id=$2 FOR SHARE OF t").bind(actor.facility_id).bind(id).fetch_optional(&mut *tx).await?;
+        let active:Option<bool>=sqlx::query_scalar("SELECT t.is_active FROM clinical_note_template_revisions r JOIN clinical_note_templates t ON t.id=r.template_id AND t.facility_id=r.facility_id WHERE r.facility_id=$1 AND r.id=$2 AND (t.visibility='facility_shared' OR t.owner_user_id=$3 OR $4) FOR SHARE OF t").bind(actor.facility_id).bind(id).bind(actor.user_id).bind(actor.override_ownership).fetch_optional(&mut *tx).await?;
         if active != Some(true) {
             return Err(NoteError::TemplateUnavailable.into());
         }
@@ -613,8 +654,7 @@ pub async fn receipt(
         .ok_or(NoteError::NotFound)?;
     let mut tx = protected(pool, &mut actor, id).await?;
     let value:serde_json::Value=sqlx::query_scalar("SELECT receipt FROM clinical_note_commands WHERE facility_id=$1 AND patient_id=$2 AND actor_user_id=$3 AND request_key_hash=$4 AND receipt IS NOT NULL").bind(actor.facility_id).bind(patient).bind(actor.user_id).bind(digest(key.as_bytes())).fetch_one(&mut *tx).await?;
-    let mut result: ClinicalNoteCommandReceipt = serde_json::from_value(value)?;
-    result.replayed = true;
+    let result = replay_receipt(&mut tx, &actor, patient, id, value).await?;
     check_deadline(&mut tx, &actor).await?;
     tx.commit().await?;
     Ok(result)

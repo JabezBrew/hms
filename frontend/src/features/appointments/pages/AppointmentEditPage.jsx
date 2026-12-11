@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
 import format from 'date-fns/format';
+import isSameDay from 'date-fns/isSameDay';
 import parseISO from 'date-fns/parseISO';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -42,7 +43,8 @@ const formatSlotLabel = (slot) => {
   const start = safeDate(slot?.start);
   const end = safeDate(slot?.end);
   if (!start || !end) return 'Unavailable slot';
-  return `${format(start, 'h:mm a')} - ${format(end, 'h:mm a')}`;
+  const endFormat = isSameDay(start, end) ? 'h:mm a' : 'EEE, MMM d, h:mm a';
+  return `${format(start, 'EEE, MMM d, h:mm a')} - ${format(end, endFormat)}`;
 };
 
 const formatAppointmentTime = (value) => {
@@ -56,31 +58,44 @@ const AppointmentEditPage = () => {
   const rustV2Mode = isRustV2ApiMode();
   const [appointment, setAppointment] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [selectedSlotId, setSelectedSlotId] = useState(null);
   const [updating, setUpdating] = useState(false);
   const canReschedule = !rustV2Mode
     || appointment?.v2_status === 'scheduled'
     || appointment?.status === 'booked';
   const currentStart = appointment?.start_time || appointment?.start;
   const currentStartMs = safeDate(currentStart)?.getTime();
+  const { clinic_id: clinicId, clinic_session_id: sessionId, appointment_type_id: serviceId,
+    practitioner_user_id: practitionerId } = appointment ?? {};
   const {
     data: slots = [],
     isFetching: slotsLoading,
     isError: slotsError,
   } = useQuery({
-    queryKey: ['appointments', 'reschedule-slots', id, currentStart],
+    queryKey: ['appointments', 'reschedule-slots', id, currentStart, clinicId, sessionId, serviceId, practitionerId],
     queryFn: async ({ signal }) => {
       const data = await appointmentsApi.getAvailableSlots({
         start_date: dateKey(currentStart),
         end_date: addDaysKey(currentStart, 2),
-      }, { signal });
+        clinic_id: clinicId,
+        service_id: serviceId,
+        practitioner_id: practitionerId,
+        signal,
+      });
+      const now = Date.now();
       return (Array.isArray(data) ? data : [])
-        .filter((slot) => safeDate(slot.start)?.getTime() !== currentStartMs)
+        .filter((slot) => {
+          const startsAt = safeDate(slot.start)?.getTime();
+          return (!sessionId || slot.session_id === sessionId)
+            && slot.status === 'free' && slot.capacity?.remaining > 0
+            && startsAt > now && startsAt !== currentStartMs;
+        })
         .slice(0, 12);
     },
     enabled: Boolean(rustV2Mode && appointment && canReschedule && currentStart),
     staleTime: 30 * 1000,
   });
+  const selectedSlot = slotsLoading || slotsError ? null : slots.find((slot) => slot.id === selectedSlotId);
   
   // Load appointment data
   useEffect(() => {
@@ -243,7 +258,8 @@ const AppointmentEditPage = () => {
                             type="button"
                             variant={active ? 'default' : 'outline'}
                             className="justify-start font-mono text-xs"
-                            onClick={() => setSelectedSlot(slot)}
+                            aria-pressed={active}
+                            onClick={() => setSelectedSlotId(slot.id)}
                             disabled={updating}
                           >
                             {formatSlotLabel(slot)}

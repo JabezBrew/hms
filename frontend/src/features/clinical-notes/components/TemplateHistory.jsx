@@ -23,7 +23,7 @@ function RevisionEvidence({ id, selected, scope, canWrite, locked, onCopy, onDen
     <TemplateEvidence template={revision} showContext={false} />
     <details className="min-w-0 rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Original recorded content</summary><pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{revision.body_template}</pre></details>
     {malformed && <Alert><AlertDescription>This historical structure is read-only. It cannot seed a new template; create a separately reviewed template from the catalog.</AlertDescription></Alert>}
-  </CardContent><CardFooter className="flex flex-wrap items-start gap-3 border-t pt-4">{canWrite ? <Button type="button" disabled={locked || malformed} onClick={() => onCopy(revision)}><Copy aria-hidden="true" />Create shared copy</Button> : null}<p className="min-w-0 flex-1 text-sm text-muted-foreground">A copy creates a new facility-shared template owned by you. This saved revision and its original owner stay unchanged.</p></CardFooter></Card>;
+  </CardContent><CardFooter className="flex flex-wrap items-start gap-3 border-t pt-4">{canWrite ? <Button type="button" disabled={locked || malformed} onClick={() => onCopy(revision)}><Copy aria-hidden="true" />{revision.current_template.visibility === 'private' ? 'Create private copy' : 'Create shared copy'}</Button> : null}</CardFooter></Card>;
 }
 export function TemplateHistory({ id, scope, canWrite, locked, onCopy, onDenied }) {
   const [cursor, setCursor] = useState(null); const [previous, setPrevious] = useState([]); const [selected, setSelected] = useState(null);

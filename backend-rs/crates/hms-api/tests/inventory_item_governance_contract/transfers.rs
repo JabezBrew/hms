@@ -95,9 +95,23 @@ async fn strict_transfer_unit_and_current_local_source_refusals_leave_zero_rows(
         .0,
         StatusCode::BAD_REQUEST
     );
+    let mut same_location = transfer_body(id, "tablet");
+    let source = same_location["from_location_id"].clone();
+    same_location["to_location_id"] = source;
+    let (status, body) = request(
+        &app,
+        &t,
+        Method::POST,
+        "/api/v2/inventory/transfers",
+        Some(same_location),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_stock_transfer");
     assert_eq!(effects(&app).await, before);
     let (s, b) = transfer(&app, &t, id, "tablet").await;
     assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["data"]["status"], "requested");
     assert_eq!(b["data"]["requested_unit"], "tablet");
     assert_eq!(b["data"]["quantity"], 1);
     assert_eq!(transfer_count(&app, id).await, 1);

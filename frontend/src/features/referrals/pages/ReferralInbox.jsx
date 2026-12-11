@@ -11,10 +11,11 @@ import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import PlayCircle from 'lucide-react/dist/esm/icons/circle-play.js';
 import MessageSquare from 'lucide-react/dist/esm/icons/message-square.js';
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -43,6 +44,10 @@ import { toast } from 'sonner';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { useListFilters } from '@/shared/hooks/useListFilters';
+import { useReferralSchedulingAccess } from '../scheduling/useReferralSchedulingAccess';
+import { validId } from '../consultations/model';
+
+const ReferralScheduleDialog = lazy(() => import('../scheduling/ReferralScheduleDialog'));
 
 const extractAcceptanceNotes = (specialistNotes = '') => {
   if (typeof specialistNotes !== 'string') {
@@ -156,7 +161,7 @@ function ReferralInboxLoadingState() {
     <PageShell>
       <PageHeader
         title="Referral Inbox"
-        description="Review and manage referrals sent to your department"
+        description="Review referrals addressed to you or a queue you receive for"
       />
       <div className="flex items-center justify-center py-12">
         <div className="text-muted-foreground">Loading referrals…</div>
@@ -169,7 +174,7 @@ function ReferralInboxHeader({ referralCount, breachedCount, waitlistWaitingCoun
   return (
     <PageHeader
       title="Referral Inbox"
-      description="Review and manage referrals sent to your department"
+      description="Review referrals addressed to you or a queue you receive for"
       actions={(
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <span className="badge-chronicle-amber text-base px-3 py-1">
@@ -178,9 +183,11 @@ function ReferralInboxHeader({ referralCount, breachedCount, waitlistWaitingCoun
           <span className="badge-chronicle-rose text-base px-3 py-1">
             {breachedCount} SLA Breached
           </span>
-          <span className="badge-chronicle-sky text-base px-3 py-1">
-            {waitlistWaitingCount} Waitlist
-          </span>
+          {waitlistWaitingCount !== null && (
+            <span className="badge-chronicle-sky text-base px-3 py-1">
+              {waitlistWaitingCount} Waitlist
+            </span>
+          )}
         </div>
       )}
     />
@@ -374,7 +381,7 @@ function ReferralOutcomePanels({ referral }) {
   );
 }
 
-function ReferralCardActions({ referral, onStartConsultation, onActionClick }) {
+function ReferralCardActions({ referral, onStartConsultation, onActionClick, onSchedule }) {
   return (
     <div className="flex items-center gap-2 pt-2 flex-wrap">
       {referral.status === 'pending' && (
@@ -415,7 +422,16 @@ function ReferralCardActions({ referral, onStartConsultation, onActionClick }) {
           </Button>
         </>
       )}
-      {isRustV2ApiMode() && referral.status === 'completed' && <Button variant="outline" onClick={() => onActionClick(referral, 'complete')}>Review response in Chronicle</Button>}
+      {isRustV2ApiMode() && referral.status === 'completed' && (
+        <>
+          <Button variant="outline" onClick={() => onStartConsultation(referral)}>
+            Review consultation in Chronicle
+          </Button>
+          <Button variant="outline" onClick={() => onActionClick(referral, 'complete')}>
+            Review response in Chronicle
+          </Button>
+        </>
+      )}
       {referral.status === 'scheduled' && (
         <>
           <Button
@@ -435,11 +451,17 @@ function ReferralCardActions({ referral, onStartConsultation, onActionClick }) {
           </Button>
         </>
       )}
+      {onSchedule?.canWrite && ['pending', 'accepted'].includes(referral.status) && !referral.scheduled_appointment_id && (
+        <Button variant="outline" onClick={event => onSchedule.open(referral, event.currentTarget)}>Schedule appointment</Button>
+      )}
+      {onSchedule?.canRecover && (!onSchedule.canWrite || !['pending', 'accepted'].includes(referral.status)) && (
+        <Button variant="outline" onClick={event => onSchedule.open(referral, event.currentTarget)}>Review original booking</Button>
+      )}
     </div>
   );
 }
 
-function ReferralCard({ isTarget, referral, onStartConsultation, onActionClick }) {
+function ReferralCard({ isTarget, referral, onStartConsultation, onActionClick, onSchedule }) {
   return (
     <Card
       data-omni-target={isTarget ? 'true' : undefined}
@@ -457,6 +479,7 @@ function ReferralCard({ isTarget, referral, onStartConsultation, onActionClick }
           referral={referral}
           onStartConsultation={onStartConsultation}
           onActionClick={onActionClick}
+          onSchedule={onSchedule}
         />
       </CardContent>
     </Card>
@@ -468,6 +491,7 @@ function ReferralList({
   hasActiveFilters,
   onStartConsultation,
   onActionClick,
+  onSchedule,
   targetReferralId,
 }) {
   if (referrals.length === 0) {
@@ -483,6 +507,7 @@ function ReferralList({
           referral={referral}
           onStartConsultation={onStartConsultation}
           onActionClick={onActionClick}
+          onSchedule={onSchedule}
         />
       ))}
     </div>
@@ -598,13 +623,23 @@ const ReferralInbox = () => {
   const [currentAction, setCurrentAction] = useState(null);
   const [actionNotes, setActionNotes] = useState('');
   const [recommendations, setRecommendations] = useState('');
+  const [scheduleTarget, setScheduleTarget] = useState(null);
+  const scheduleAccess = useReferralSchedulingAccess();
+  const scheduleScope = scheduleAccess?.scope;
+  const writeReview = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot);
+  const canRecoverBooking = writeReview.entries.some(entry => entry.operation === 'POST /api/v2/patients/:workflow');
+  useLayoutEffect(() => {
+    if (scheduleTarget && scheduleTarget.scope !== scheduleScope) setScheduleTarget(null);
+  }, [scheduleScope, scheduleTarget]);
 
-  const { data: inboxData, isLoading } = useReferralInbox();
+  const { data: inboxData, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useReferralInbox();
   const { data: targetReferralData } = useReferral(targetReferralId, {
     enabled: Boolean(targetReferralId),
+    mailbox: 'inbox',
   });
   const { data: slaDashboard } = useReferralSlaDashboard();
-  const { data: waitlistSummary } = useClinicWaitlistSummary();
+  const showWaitlistSummary = !isRustV2ApiMode();
+  const { data: waitlistSummary } = useClinicWaitlistSummary({ enabled: showWaitlistSummary });
   const acceptReferral = useAcceptReferral();
   const declineReferral = useDeclineReferral();
   const completeReferral = useCompleteReferral();
@@ -640,11 +675,18 @@ const ReferralInbox = () => {
   }, [normalizedReferrals, normalizedTargetReferral, searchQuery]);
 
   const waitlistWaitingCount = useMemo(() => {
+    if (!showWaitlistSummary) return null;
     const rows = waitlistSummary?.rows || [];
     return rows.reduce((total, row) => total + (row?.total || 0), 0);
-  }, [waitlistSummary?.rows]);
+  }, [showWaitlistSummary, waitlistSummary?.rows]);
 
   const breachedCount = slaDashboard?.risk_summary?.breached || 0;
+
+  const handleSchedule = (referral, trigger) => {
+    const patientId = typeof referral.patient === 'string' ? referral.patient : referral.patient?.id;
+    if (!scheduleScope || !validId(referral.id) || !validId(patientId)) return;
+    setScheduleTarget({ id: referral.id, patientId, scope: scheduleScope, trigger });
+  };
 
   const handleStartConsultation = (referral) => {
     const patientId = typeof referral.patient === 'string' ? referral.patient : referral.patient?.id;
@@ -755,8 +797,15 @@ const ReferralInbox = () => {
           hasActiveFilters={hasActiveFilters}
           onStartConsultation={handleStartConsultation}
           onActionClick={handleActionClick}
+          onSchedule={scheduleAccess ? { open: handleSchedule, canWrite: scheduleAccess.canWrite, canRecover: canRecoverBooking } : undefined}
           targetReferralId={targetReferralId}
         />
+        {hasNextPage && <Button variant="outline" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>Load more referrals</Button>}
+        {scheduleTarget && scheduleTarget.scope === scheduleScope && (
+          <Suspense fallback={<p role="status">Loading referral scheduling…</p>}>
+            <ReferralScheduleDialog target={scheduleTarget} access={scheduleAccess} onClose={() => setScheduleTarget(null)} />
+          </Suspense>
+        )}
 
         <ReferralActionDialog
           isOpen={actionDialogOpen}

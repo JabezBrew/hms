@@ -2,6 +2,8 @@ import { patientsApi as basePatientsApi } from '@/lib/api/patients'
 import { myPatientsApi } from '@/lib/api/my-patients'
 import { v2Request } from '@/lib/api/v2/client'
 import { handleV2ApiError } from '@/lib/api/v2/errors'
+import { isCurrentReadDenial } from '@/lib/api/v2/readDenials'
+import { observedLabResult, observationUnavailable, observationErrorCode } from '@/features/laboratory/ordered-definition/model'
 
 function rethrowAbortError(error) {
   if (error?.name === 'AbortError') {
@@ -11,6 +13,7 @@ function rethrowAbortError(error) {
 
 function throwV2Error(error, message) {
   rethrowAbortError(error)
+  if (isCurrentReadDenial(error) || observationErrorCode(error) === 'laboratory_observation_unavailable') throw error
   const wrapped = new Error(handleV2ApiError(error, message))
   if (error?.status) {
     wrapped.status = error.status
@@ -97,15 +100,13 @@ function adaptAdmission(admission) {
   }
 }
 
-function adaptLabResult(result) {
-  if (!result) {
-    return result
-  }
+function adaptLabResult(value) {
+  const result = observedLabResult(value)
   return {
     ...result,
     name: result.test_name,
     timestamp: result.entered_at,
-    is_abnormal: false,
+    is_abnormal: result.is_critical === true,
   }
 }
 
@@ -114,14 +115,16 @@ function adaptTimelineEntry(entry) {
     return entry
   }
   const type = entry.type || entry.entry_type || 'doctor_note'
+  const lab = type === 'lab_result' ? observedLabResult(entry.data) : null
   return {
     ...entry,
     id: entry.id || entry.entry_id,
     type,
     entry_type: entry.entry_type || type,
     timestamp: entry.timestamp || entry.occurred_at,
-    content: entry.summary || entry.title || '',
-    data: entry.data || {},
+    content: lab?.ordered_definition.state === 'captured' ? lab.ordered_definition.name : entry.summary || entry.title || '',
+    ...(lab ? { title: lab.test_name } : {}),
+    data: lab || entry.data || {},
   }
 }
 
@@ -177,8 +180,21 @@ function adaptChronicleStartup(response) {
     allergies: data.allergies || data.summaries?.allergies || [],
     problems: data.problems || data.summaries?.problems || [],
     lab_results: labs,
+    summaries: { ...(data.summaries || {}), labs },
     timeline: adaptChronicleListResponse(data.timeline),
   }
+}
+
+function validateTimelineResponse(response) {
+  if (!Array.isArray(response?.data)) throw observationUnavailable()
+  response.data.forEach(adaptTimelineEntry)
+}
+function validateStartupResponse(response) {
+  const data = response?.data
+  if (!data || !Array.isArray(data.lab_results) || !Array.isArray(data.summaries?.labs)) throw observationUnavailable()
+  data.lab_results.forEach(observedLabResult)
+  data.summaries.labs.forEach(observedLabResult)
+  validateTimelineResponse(data.timeline)
 }
 
 async function getPatientChronicleStartup(id, params = {}, options = {}) {
@@ -186,6 +202,7 @@ async function getPatientChronicleStartup(id, params = {}, options = {}) {
     const response = await v2Request({
       method: 'GET',
       path: '/api/v2/patients/{id}/chronicle',
+      validateResponse: validateStartupResponse,
       pathParams: { id },
       query: normalizeChronicleQuery(params),
       signal: options.signal,
@@ -201,6 +218,7 @@ async function getPatientChronicleTimeline(id, params = {}, options = {}) {
     const response = await v2Request({
       method: 'GET',
       path: '/api/v2/patients/{id}/chronicle/timeline',
+      validateResponse: validateTimelineResponse,
       pathParams: { id },
       query: normalizeChronicleQuery(params),
       signal: options.signal,

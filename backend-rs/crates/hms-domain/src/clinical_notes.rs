@@ -93,6 +93,13 @@ pub enum TemplateActivity {
     Inactive,
     All,
 }
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, Eq, PartialEq, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteTemplateVisibility {
+    #[default]
+    FacilityShared,
+    Private,
+}
 #[derive(Clone, Debug, Deserialize, IntoParams, ToSchema)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +122,9 @@ pub struct GovernedNoteTemplateItem {
     pub owner_display_name: Option<String>,
     pub can_manage: bool,
     pub updated_at: DateTime<Utc>,
+    /// Existing facility-shared receipt payloads predate this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<NoteTemplateVisibility>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct GovernedNoteTemplateDetail {
@@ -221,6 +231,9 @@ pub struct RecordNoteTemplateRequest {
     pub note_type: ClinicalNoteType,
     pub body_template: String,
     pub is_active: bool,
+    /// Omission preserves the ordinary facility-shared creation command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<NoteTemplateVisibility>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -244,5 +257,100 @@ pub struct NoteTemplateCommandReceipt {
     pub client_request_id: Uuid,
     pub action: NoteTemplateCommandAction,
     pub template: GovernedNoteTemplateDetail,
+    pub replayed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NoteTemplateReviewCommand {
+    Propose {
+        client_request_id: Uuid,
+        base_revision_id: Uuid,
+        title: String,
+        note_type: ClinicalNoteType,
+        body_template: String,
+        is_active: bool,
+        change_summary: String,
+    },
+    Submit {
+        client_request_id: Uuid,
+        proposal_id: Uuid,
+    },
+    Publish {
+        client_request_id: Uuid,
+        proposal_id: Uuid,
+    },
+    Withdraw {
+        client_request_id: Uuid,
+        proposal_id: Uuid,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteTemplateReviewStatus {
+    Draft,
+    Submitted,
+    Published,
+    Withdrawn,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NoteTemplateProposal {
+    pub id: Uuid,
+    pub template_id: Uuid,
+    pub base_revision_id: Uuid,
+    pub title: String,
+    pub note_type: ClinicalNoteType,
+    pub body_template: String,
+    pub is_active: bool,
+    pub change_summary: String,
+    pub status: NoteTemplateReviewStatus,
+    pub created_by_user_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub submitted_by_user_id: Option<Uuid>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub resolved_by_user_id: Option<Uuid>,
+    pub resolved_at: Option<DateTime<Utc>>,
+    pub published_revision_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NoteTemplateReview {
+    pub template_id: Uuid,
+    pub current_revision_id: Uuid,
+    pub open_proposal: Option<NoteTemplateProposal>,
+    pub can_propose: bool,
+    pub can_submit: bool,
+    pub can_publish: bool,
+    pub can_withdraw: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NoteTemplateReviewReceipt {
+    pub client_request_id: Uuid,
+    pub proposal: NoteTemplateProposal,
+    pub published_template: Option<GovernedNoteTemplateDetail>,
+    pub replayed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitMedicalDischargeSummaryRequest {
+    pub client_request_id: Uuid,
+    pub note_id: Uuid,
+    pub expected_version: i64,
+    pub expected_template_revision_id: Uuid,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct MedicalDischargeSummaryReceipt {
+    pub client_request_id: Uuid,
+    pub discharge_case_id: Uuid,
+    pub note_id: Uuid,
+    pub note_version: i64,
+    pub template_revision_id: Uuid,
+    pub submitted_by_user_id: Uuid,
+    pub submitted_at: DateTime<Utc>,
     pub replayed: bool,
 }

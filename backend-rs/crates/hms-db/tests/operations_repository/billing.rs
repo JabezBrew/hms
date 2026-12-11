@@ -552,8 +552,7 @@ async fn cash_session_repository_filters_open_sessions_and_loads_details() {
         10,
         CashSessionFilters {
             status: Some(CashSessionStatus::Open),
-            search: None,
-            is_flagged: None,
+            ..Default::default()
         },
     )
     .await
@@ -573,6 +572,150 @@ async fn cash_session_repository_filters_open_sessions_and_loads_details() {
             .expect("cross-facility cash session detail lookup succeeds")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn cash_closeout_includes_payment_committed_while_close_waits() {
+    let fixture = BillingFixture::create().await;
+    let invoice = fixture.create_invoice("INV-CASH-RACE", 1).await;
+    let session = fixture.open_cash_session(1_000).await;
+    let payment = fixture.cash_payment(invoice.id, session.id, invoice.gross_amount_minor);
+    let mut invoice_holder = fixture.pool.begin().await.expect("test transaction opens");
+    let holder_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *invoice_holder)
+        .await
+        .expect("test transaction PID loads");
+    sqlx::query("SELECT id FROM invoices WHERE facility_id = $1 AND id = $2 FOR UPDATE")
+        .bind(fixture.facility_id)
+        .bind(invoice.id)
+        .execute(&mut *invoice_holder)
+        .await
+        .expect("invoice is held");
+
+    let payment_pool = fixture.pool.clone();
+    let payment_task =
+        tokio::spawn(async move { hms_db::billing::create_payment(&payment_pool, payment).await });
+    let payment_pid = wait_for_cash_lock(&fixture.pool, holder_pid).await;
+    let close_pool = fixture.pool.clone();
+    let facility_id = fixture.facility_id;
+    let owner_id = fixture.owner_id;
+    let expected = 1_000 + invoice.gross_amount_minor;
+    let close_task = tokio::spawn(async move {
+        hms_db::billing::close_cash_session(
+            &close_pool,
+            facility_id,
+            session.id,
+            expected,
+            owner_id,
+        )
+        .await
+    });
+    wait_for_cash_lock(&fixture.pool, payment_pid).await;
+    invoice_holder.commit().await.expect("invoice is released");
+
+    payment_task.await.unwrap().expect("cash payment commits");
+    let closed = close_task.await.unwrap().unwrap().expect("session closes");
+    assert_eq!(closed.expected_cash_minor, expected);
+    assert_eq!(closed.variance_minor, Some(0));
+
+    let later_invoice = fixture.create_invoice("INV-CASH-CLOSED", 1).await;
+    let late_payment = fixture.cash_payment(later_invoice.id, session.id, 1);
+    let late_payment_id = late_payment.id;
+    assert!(hms_db::billing::create_payment(&fixture.pool, late_payment)
+        .await
+        .is_err());
+    assert!(hms_db::billing::payment_invoice_id(
+        &fixture.pool,
+        fixture.facility_id,
+        late_payment_id
+    )
+    .await
+    .unwrap()
+    .is_none());
+}
+
+#[tokio::test]
+async fn cash_closeout_retains_net_expected_cash_after_later_reversal() {
+    let fixture = BillingFixture::create().await;
+    let invoice = fixture.create_invoice("INV-CASH-REVERSAL", 1).await;
+    let session = fixture.open_cash_session(1_000).await;
+    let payment = hms_db::billing::create_payment(
+        &fixture.pool,
+        fixture.cash_payment(invoice.id, session.id, invoice.gross_amount_minor),
+    )
+    .await
+    .expect("cash payment commits");
+    let refund_minor = payment.amount_minor / 2;
+    let reverse_cash = |amount_minor| NewPaymentReversal {
+        id: uuid::Uuid::new_v4(),
+        facility_id: fixture.facility_id,
+        payment_id: payment.id,
+        reversal_kind: ReversalKind::Refund,
+        amount_minor,
+        reason: "Synthetic cash refund".to_owned(),
+        approved_by_user_id: fixture.supervisor_id,
+        recorded_by_user_id: fixture.owner_id,
+        reauthorized_at: chrono::Utc::now(),
+        request_id: None,
+    };
+    hms_db::billing::record_payment_reversal(&fixture.pool, reverse_cash(refund_minor))
+        .await
+        .expect("partial cash refund commits");
+
+    let expected = 1_000 + payment.amount_minor - refund_minor;
+    let open = hms_db::billing::get_cash_session(&fixture.pool, fixture.facility_id, session.id)
+        .await
+        .unwrap()
+        .expect("session exists");
+    assert_eq!(open.expected_cash_minor, expected);
+    let closed = hms_db::billing::close_cash_session(
+        &fixture.pool,
+        fixture.facility_id,
+        session.id,
+        expected - 40,
+        fixture.owner_id,
+    )
+    .await
+    .unwrap()
+    .expect("session closes");
+    assert_eq!(closed.expected_cash_minor, expected);
+    assert_eq!(closed.variance_minor, Some(-40));
+
+    hms_db::billing::record_payment_reversal(
+        &fixture.pool,
+        reverse_cash(payment.amount_minor - refund_minor),
+    )
+    .await
+    .expect("later approved refund commits");
+    let retained =
+        hms_db::billing::get_cash_session(&fixture.pool, fixture.facility_id, session.id)
+            .await
+            .unwrap()
+            .expect("closed session remains visible");
+    assert_eq!(retained.expected_cash_minor, closed.expected_cash_minor);
+    assert_eq!(retained.variance_minor, closed.variance_minor);
+    assert_eq!(retained.closed_at, closed.closed_at);
+}
+
+async fn wait_for_cash_lock(pool: &hms_db::PgPool, blocker_pid: i32) -> i32 {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(pid) = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity \
+                 WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(blocker_pid)
+            .fetch_optional(pool)
+            .await
+            .expect("Postgres lock wait can be inspected")
+            {
+                break pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("billing command reaches its expected lock")
 }
 
 #[tokio::test]
@@ -991,6 +1134,57 @@ struct BillingFixture {
     service_price_id: uuid::Uuid,
 }
 
+#[tokio::test]
+async fn invoice_rejects_a_price_whose_service_belongs_to_another_facility() {
+    let fixture = BillingFixture::create().await;
+    let foreign_facility: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO facilities(id, code, name, deployment_profile) \
+         SELECT gen_random_uuid(), 'INVOICE-SYNTHETIC', 'Synthetic invoice facility', deployment_profile \
+         FROM facilities WHERE id = $1 RETURNING id",
+    )
+    .bind(fixture.facility_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("foreign facility exists");
+    sqlx::query(
+        "UPDATE service_catalog SET facility_id = $1 WHERE id = \
+         (SELECT service_id FROM service_prices WHERE id = $2)",
+    )
+    .bind(foreign_facility)
+    .bind(fixture.service_price_id)
+    .execute(&fixture.pool)
+    .await
+    .expect("single-column legacy foreign key permits the malformed price");
+
+    let invoice_id = uuid::Uuid::new_v4();
+    assert!(hms_db::billing::create_invoice(
+        &fixture.pool,
+        NewInvoice {
+            id: invoice_id,
+            facility_id: fixture.facility_id,
+            patient_id: fixture.patient_id,
+            service_price_id: fixture.service_price_id,
+            encounter_id: None,
+            visit_id: None,
+            admission_case_id: None,
+            invoice_number: "INV-FOREIGN-SERVICE".to_owned(),
+            quantity: 1,
+            is_auto_generated: false,
+            source_type: None,
+            source_id: None,
+            actor_user_id: fixture.owner_id,
+        },
+    )
+    .await
+    .is_err());
+    let persisted: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM invoices WHERE id = $1)")
+        .bind(invoice_id)
+        .fetch_one(&fixture.pool)
+        .await
+        .expect("invoice persistence can be checked");
+    assert!(!persisted);
+}
+
 impl BillingFixture {
     async fn create() -> Self {
         let (database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
@@ -1075,5 +1269,50 @@ impl BillingFixture {
         )
         .await
         .expect("invoice creates")
+    }
+
+    async fn open_cash_session(
+        &self,
+        opening_float_minor: i64,
+    ) -> hms_domain::billing::CashSessionListItem {
+        let drawer_id = sqlx::query_scalar(
+            "SELECT id FROM cash_drawers WHERE facility_id = $1 AND active ORDER BY code LIMIT 1",
+        )
+        .bind(self.facility_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("active cash drawer exists");
+        hms_db::billing::open_cash_session(
+            &self.pool,
+            NewCashSession {
+                id: uuid::Uuid::new_v4(),
+                facility_id: self.facility_id,
+                drawer_id,
+                opening_float_minor,
+                actor_user_id: self.owner_id,
+            },
+        )
+        .await
+        .expect("cash session opens")
+    }
+
+    fn cash_payment(
+        &self,
+        invoice_id: uuid::Uuid,
+        session_id: uuid::Uuid,
+        amount_minor: i64,
+    ) -> NewPayment {
+        let id = uuid::Uuid::new_v4();
+        NewPayment {
+            id,
+            facility_id: self.facility_id,
+            invoice_id,
+            receipt_id: uuid::Uuid::new_v4(),
+            receipt_number: format!("RCT-{id}"),
+            amount_minor,
+            method: PaymentMethod::Cash,
+            cash_session_id: Some(session_id),
+            actor_user_id: self.owner_id,
+        }
     }
 }

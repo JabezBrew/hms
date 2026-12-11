@@ -26,6 +26,85 @@ describe('Rust V2 laboratory bridge', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('accepts specimen receipt only for the exact confirmed specimen and order', async () => {
+    const collected = { id: 'specimen-1', order_id: 'order-1', patient_id: 'patient-1', status: 'collected' };
+    const received = { ...collected, status: 'received' };
+    globalThis.fetch
+      .mockResolvedValueOnce(jsonResponse({ data: received }))
+      .mockResolvedValueOnce(jsonResponse({ data: { ...received, patient_id: 'other-patient' } }));
+    const options = { expectedSpecimen: collected };
+    await expect(laboratoryApi.receiveLabSpecimen(collected.id, {}, options)).resolves.toMatchObject(received);
+    await expect(laboratoryApi.receiveLabSpecimen(collected.id, {}, options)).rejects.toMatchObject({
+      data: { error: { code: 'laboratory_observation_unavailable' } },
+    });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('round-trips multiline clinical notes only through lab order creation and exact detail', async () => {
+    const clinicalNotes = 'Synthetic indication\n\nSynthetic notes with newline.';
+    const order = {
+      id: 'order-1',
+      patient_id: 'patient-1',
+      patient_code: 'SYN-001',
+      priority: 'urgent',
+      status: 'ordered',
+      ordered_at: '2026-05-12T08:00:00Z',
+      test_count: 1,
+      order_tests: [orderedTestFixture('test-1')],
+      specimens: [],
+      clinical_notes: clinicalNotes,
+    };
+    globalThis.fetch
+      .mockResolvedValueOnce(jsonResponse({ data: order, meta: {} }))
+      .mockResolvedValueOnce(jsonResponse({ data: order, meta: {} }))
+      .mockResolvedValueOnce(jsonResponse({ data: [order], page: { limit: 25, has_next: false, next_cursor: null }, meta: {} }));
+
+    const created = await laboratoryApi.createLabOrder({ patient: 'patient-1', tests: ['test-1'], clinical_notes: clinicalNotes });
+    expect(JSON.parse(globalThis.fetch.mock.calls[0][1].body).clinical_notes).toBe(clinicalNotes);
+    expect(created).not.toHaveProperty('clinical_notes');
+    await expect(laboratoryApi.getLabOrder('order-1')).resolves.toMatchObject({ clinical_notes: clinicalNotes });
+    const list = await laboratoryApi.getLabOrders();
+    expect(list.results[0]).not.toHaveProperty('clinical_notes');
+  });
+
+  it('admits panel provenance only on exact order detail and preserves explicit unknown', async () => {
+    const testId = '00000000-0000-4000-a000-000000000001';
+    const selection = {
+      state: 'captured',
+      test_ids: [testId],
+      panels: [{
+        id: '00000000-0000-4000-a000-000000000002',
+        code: 'SYN-PANEL',
+        name: 'Synthetic retained panel',
+        catalog_version: '3',
+        membership_generation: '2',
+        member_bits: '1',
+      }],
+    };
+    const order = {
+      id: 'order-1',
+      patient_id: 'patient-1',
+      priority: 'routine',
+      status: 'ordered',
+      test_count: 1,
+      order_tests: [{ ...orderedTestFixture(testId), test_id: testId }],
+      selected_panels: selection,
+    };
+    globalThis.fetch
+      .mockResolvedValueOnce(jsonResponse({ data: order }))
+      .mockResolvedValueOnce(jsonResponse({ data: [order], page: { limit: 25 } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { ...order, selected_panels: { state: 'legacy_unknown' } } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { ...order, selected_panels: { ...selection, test_ids: [] } } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { ...order, selected_panels: undefined } }));
+
+    await expect(laboratoryApi.getLabOrder('order-1')).resolves.toMatchObject({ selected_panels: selection });
+    const listed = await laboratoryApi.getLabOrders();
+    expect(listed.results[0]).not.toHaveProperty('selected_panels');
+    await expect(laboratoryApi.getLabOrder('order-1')).resolves.toMatchObject({ selected_panels: { state: 'legacy_unknown' } });
+    await expect(laboratoryApi.getLabOrder('order-1')).resolves.not.toHaveProperty('selected_panels');
+    await expect(laboratoryApi.getLabOrder('order-1')).resolves.not.toHaveProperty('selected_panels');
+  });
+
   it('loads lab order worklists through generated Rust V2 endpoints', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
@@ -39,6 +118,11 @@ describe('Rust V2 laboratory bridge', () => {
               status: 'ordered',
               ordered_at: '2026-05-12T08:00:00Z',
               test_count: 2,
+              encounter_id: null,
+              visit_id: null,
+              order_verification_eligibility: 'no_pending_results',
+              specimens: [],
+              order_tests: [orderedTestFixture('test-1'), orderedTestFixture('test-2')],
             },
           ],
           page: { limit: 24, has_next: false, next_cursor: null },
@@ -134,6 +218,10 @@ describe('Rust V2 laboratory bridge', () => {
               status: 'entered',
               entered_at: '2026-05-12T09:00:00Z',
               verified_at: null,
+              ordered_definition: orderedDefinitionFixture(),
+              is_critical: false,
+              verification_eligibility: 'eligible',
+              order_verification_eligibility: 'eligible',
             },
           ],
           page: { limit: 24, has_next: false, next_cursor: null },
@@ -280,6 +368,11 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'ordered',
           ordered_at: '2026-05-12T08:00:00Z',
           test_count: 2,
+          encounter_id: null,
+          visit_id: null,
+          order_verification_eligibility: 'no_pending_results',
+          specimens: [],
+          order_tests: [orderedTestFixture('test-1'), orderedTestFixture('test-2')],
         },
         meta: {},
       }))
@@ -309,6 +402,10 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'entered',
           entered_at: '2026-05-12T09:00:00Z',
           verified_at: null,
+          ordered_definition: orderedDefinitionFixture(),
+          is_critical: false,
+          verification_eligibility: 'eligible',
+          order_verification_eligibility: 'eligible',
         },
         meta: {},
       }));
@@ -355,10 +452,15 @@ describe('Rust V2 laboratory bridge', () => {
         status: 'result_entered',
         ordered_at: '2026-05-12T08:00:00Z',
         test_count: 1,
+        encounter_id: null,
+        visit_id: null,
+        order_verification_eligibility: 'no_pending_results',
+        specimens: [],
         order_tests: [{
           id: 'test-1',
           test_id: 'test-1',
           test: {
+            ordered_definition: unknownOrderedDefinitionFixture(),
             id: 'test-1',
             code: 'MAL-RDT',
             name: 'Malaria RDT',
@@ -393,6 +495,11 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'ordered',
           ordered_at: '2026-05-12T08:00:00Z',
           test_count: 1,
+          encounter_id: null,
+          visit_id: null,
+          order_verification_eligibility: 'no_pending_results',
+          specimens: [],
+          order_tests: [orderedTestFixture('test-1')],
         },
         meta: {},
       }))
@@ -435,6 +542,10 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'entered',
           entered_at: '2026-05-12T08:30:00Z',
           verified_at: null,
+          ordered_definition: orderedDefinitionFixture(),
+          is_critical: false,
+          verification_eligibility: 'own_entry',
+          order_verification_eligibility: 'own_entry',
         },
         meta: {},
       }))
@@ -452,6 +563,10 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'verified',
           entered_at: '2026-05-12T08:30:00Z',
           verified_at: '2026-05-12T08:40:00Z',
+          ordered_definition: orderedDefinitionFixture(),
+          is_critical: false,
+          verification_eligibility: 'already_verified',
+          order_verification_eligibility: 'no_pending_results',
         },
         meta: {},
       }))
@@ -464,6 +579,11 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'ordered',
           ordered_at: '2026-05-12T08:00:00Z',
           test_count: 1,
+          encounter_id: null,
+          visit_id: null,
+          order_verification_eligibility: 'no_pending_results',
+          specimens: [],
+          order_tests: [orderedTestFixture('test-1')],
         },
         meta: {},
       }))
@@ -476,6 +596,11 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'specimen_collected',
           ordered_at: '2026-05-12T08:00:00Z',
           test_count: 1,
+          encounter_id: null,
+          visit_id: null,
+          order_verification_eligibility: 'no_pending_results',
+          specimens: [],
+          order_tests: [orderedTestFixture('test-1')],
         },
         meta: {},
       }))
@@ -488,6 +613,20 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'result_entered',
           ordered_at: '2026-05-12T08:00:00Z',
           test_count: 1,
+          encounter_id: null,
+          visit_id: null,
+          order_verification_eligibility: 'eligible',
+          specimens: [],
+          order_tests: [{
+            ...orderedTestFixture('test-1'),
+            result: {
+              id: 'result-1',
+              value: 'negative',
+              unit: null,
+              status: 'entered',
+              verified_at: null,
+            },
+          }],
         },
         meta: {},
       }))
@@ -500,6 +639,11 @@ describe('Rust V2 laboratory bridge', () => {
           status: 'cancelled',
           ordered_at: '2026-05-12T08:00:00Z',
           test_count: 1,
+          encounter_id: null,
+          visit_id: null,
+          order_verification_eligibility: 'unavailable',
+          specimens: [],
+          order_tests: [orderedTestFixture('test-1')],
         },
         meta: {},
       }))
@@ -532,6 +676,10 @@ describe('Rust V2 laboratory bridge', () => {
             status: 'entered',
             entered_at: '2026-05-12T08:45:00Z',
             verified_at: null,
+            ordered_definition: orderedDefinitionFixture(),
+            is_critical: false,
+            verification_eligibility: 'own_entry',
+            order_verification_eligibility: 'own_entry',
           }],
         },
         meta: {},
@@ -719,4 +867,49 @@ function jsonResponse(payload) {
     status: 200,
     headers: { 'content-type': 'application/json' },
   });
+}
+
+function orderedDefinitionFixture(testId = 'test-1') {
+  return {
+    state: 'captured',
+    catalog_version: '1',
+    captured_at: '2026-05-12T08:00:00Z',
+    code: testId === 'test-2' ? 'HB' : 'MAL-RDT',
+    name: testId === 'test-2' ? 'Haemoglobin' : 'Malaria RDT',
+    category: null,
+    specimen_type: 'blood',
+    result_unit: null,
+  };
+}
+
+function unknownOrderedDefinitionFixture() {
+  return {
+    state: 'legacy_unknown',
+    catalog_version: null,
+    captured_at: null,
+    code: null,
+    name: null,
+    category: null,
+    specimen_type: null,
+    result_unit: null,
+  };
+}
+
+function orderedTestFixture(testId) {
+  const definition = orderedDefinitionFixture(testId);
+  return {
+    id: testId,
+    test_id: testId,
+    test: {
+      id: testId,
+      code: definition.code,
+      name: definition.name,
+      short_name: definition.name,
+      specimen_type: definition.specimen_type,
+      unit: definition.result_unit,
+      result_unit: definition.result_unit,
+      ordered_definition: definition,
+    },
+    result: null,
+  };
 }

@@ -4,7 +4,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { visitsApi, triageApi } from '@/features/triage/api';
 import { appointmentKeys } from '@/features/appointments/hooks/useAppointmentQueries';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 import { invalidateEncounterMutationQueries } from '@/features/encounters/hooks/useEncounterQueries';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuth } from '@/lib/auth';
 import { toast } from 'sonner';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
@@ -32,8 +34,8 @@ export const visitKeys = {
 
 export const triageKeys = {
   all: triageKeyFactory.all,
-  list: (filters) => triageKeyFactory.list(filters),
-  detail: (id) => triageKeyFactory.detail(id),
+  list: (filters, scope) => [...triageKeyFactory.list(filters), scope],
+  detail: (id, scope) => [...triageKeyFactory.detail(id), scope],
 };
 
 function getVisitMutationEncounterId(variables) {
@@ -223,10 +225,11 @@ export function useVisitActions() {
  * @param {Object} options - Query options
  */
 export function useTriageQueue(filters = {}, options = {}) {
-  const { facilityCode } = useAuth();
+  const { facilityCode, user } = useAuth();
+  const scope = useAuthScope(user);
 
   return useQuery({
-    queryKey: triageKeys.list(filters),
+    queryKey: triageKeys.list(filters, scope),
     queryFn: ({ signal }) => triageApi.list({ ...filters, signal }),
     refetchInterval: 15000, // Poll every 15 seconds
     refetchIntervalInBackground: false,
@@ -240,10 +243,11 @@ export function useTriageQueue(filters = {}, options = {}) {
  * Get single triage entry
  */
 export function useTriageEntry(id, options = {}) {
-  const { facilityCode } = useAuth();
+  const { facilityCode, user } = useAuth();
+  const scope = useAuthScope(user);
 
   return useQuery({
-    queryKey: triageKeys.detail(id),
+    queryKey: triageKeys.detail(id, scope),
     queryFn: ({ signal }) => triageApi.get(id, { signal }),
     staleTime: 30000,
     ...options,
@@ -270,7 +274,6 @@ export function useTriageActions() {
     mutationFn: (data) => triageApi.create(data),
     onSuccess: () => {
       toast.success('Patient added to triage queue');
-      queryClient.invalidateQueries({ queryKey: triageKeys.all });
       invalidateTriageQueries();
     },
     onError: (error) => {
@@ -282,7 +285,6 @@ export function useTriageActions() {
     mutationFn: ({ id, priority, notes }) => triageApi.triage(id, { priority, notes }),
     onSuccess: () => {
       toast.success('Triage assessment saved');
-      queryClient.invalidateQueries({ queryKey: triageKeys.all });
       invalidateTriageQueries();
     },
     onError: (error) => {
@@ -293,10 +295,9 @@ export function useTriageActions() {
   const assignToClinic = useMutation({
     mutationFn: ({ id, ...data }) => triageApi.assign(id, data),
     onSuccess: () => {
-      toast.success('Patient assigned to clinic');
-      queryClient.invalidateQueries({ queryKey: triageKeys.all });
+      toast.success(isRustV2ApiMode() ? 'Triage assignment saved' : 'Patient assigned to clinic');
       invalidateTriageQueries();
-      queryClient.invalidateQueries({ queryKey: appointmentKeys.all });
+      if (!isRustV2ApiMode()) queryClient.invalidateQueries({ queryKey: appointmentKeys.all });
     },
     onError: (error) => {
       toast.error(error.message || 'Failed to assign patient');
@@ -307,7 +308,6 @@ export function useTriageActions() {
     mutationFn: (id) => triageApi.cancel(id),
     onSuccess: () => {
       toast.success('Triage entry cancelled');
-      queryClient.invalidateQueries({ queryKey: triageKeys.all });
       invalidateTriageQueries();
     },
     onError: (error) => {

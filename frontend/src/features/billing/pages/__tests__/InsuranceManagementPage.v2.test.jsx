@@ -64,7 +64,7 @@ describe('InsuranceManagementPage Rust V2 guards', () => {
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
-  it('renders patient insurance as read-only in Rust V2 mode', () => {
+  it('keeps policy mutations unavailable without current authority in Rust V2 mode', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
 
     renderPage();
@@ -73,8 +73,9 @@ describe('InsuranceManagementPage Rust V2 guards', () => {
     expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
     expect(
-      screen.getByText(/patient insurance editing is not available in rust v2/i),
+      screen.getByText('Eligibility is unverified.'),
     ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record reported policy' })).not.toBeInTheDocument();
     expect(screen.getByText('Ama Mensah')).toBeInTheDocument();
   });
 

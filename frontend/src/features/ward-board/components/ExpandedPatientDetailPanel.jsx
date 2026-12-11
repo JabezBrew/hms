@@ -12,6 +12,7 @@ import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useWardBoardPatient } from '@/features/ward-board/hooks';
+import { canReviewNursingRelease } from '@/features/discharge/nursingReleaseAccess';
 import { TaskActionControls } from './TaskActionControls';
 import {
   TASK_STATUS_STYLES,
@@ -240,6 +241,11 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
   const canReadTasks = !isRustV2ApiMode() || Boolean(permissions.can_view_full_clinical
     && userHasCapability(user, 'nursing.task.manage') && user?.accessContext?.features?.includes('nursing') === true);
   const canDecideTasks = !isRustV2ApiMode() || (canReadTasks && access?.canWrite() === true);
+  const nursingRelease = patient?.discharge_status === 'requested' && patient?.discharge_case_id
+    && patient?.ward_id && admissionId && patientId && access?.canRead === true
+    && isRustV2ApiMode() && canReviewNursingRelease(user)
+    ? { admissionId, wardId: patient.ward_id, caseId: patient.discharge_case_id }
+    : null;
   const { data, isLoading, isError, error } = useWardBoardPatient(patientId, { admissionId, enabled: canReadTasks });
   const detail = canReadTasks && !isError && data && typeof data === 'object' ? { ...patient, ...data } : patient;
   const tasks = canReadTasks && !isError ? getPatientTasks(detail) : [];
@@ -277,6 +283,11 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
                 </Link>
               </div>
               <div className="mb-3 flex flex-wrap gap-2">
+                {nursingRelease && <Button asChild size="sm" variant="outline">
+                  <Link to={`/patients/${encodeURIComponent(patientId)}/chronicle#nursing-release`} state={{ nursingRelease }}>
+                    Review nursing release
+                  </Link>
+                </Button>}
                 {PATIENT_CHRONICLE_QUICK_ACTIONS.map((item) => (
                   <Link
                     key={item.action}

@@ -6,17 +6,26 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
 import { billingApi } from '@/features/billing/api';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { useV2TransportScope } from '@/features/settings/network/hooks';
+import { captureWorkspaceReturnFocus } from '@/features/patients/components/workspaceDialogFocus';
 import { userHasCapability } from '@/shared/lib/access';
+import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { NhisBatchCreateDialog } from '../components/NhisBatchCreateDialog';
 import { NhisExportRecordDialog } from '../components/NhisExportRecordDialog';
+import { NhisSettlementDialog } from '../components/NhisSettlementDialog';
+import { NhisSettlementRecovery } from '../components/NhisSettlementRecovery';
+import { formatNhisAmount } from '../nhisMoney';
+import { settlementId } from '../nhisSettlementContract';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -123,6 +132,7 @@ function ExportStatusBadge({ status }) {
 
 function RemittanceStatusBadge({ status }) {
   const meta = {
+    imported: { cls: 'badge-chronicle-emerald', label: 'Recorded', icon: CheckCircle },
     pending: { cls: 'badge-chronicle-amber', label: 'Pending', icon: Clock },
     running: { cls: 'badge-chronicle-amber', label: 'Running', icon: Clock },
     ready: { cls: 'badge-chronicle-emerald', label: 'Ready', icon: CheckCircle },
@@ -141,6 +151,8 @@ function RemittanceStatusBadge({ status }) {
 function createBatchColumns({
   rustV2Mode,
   canManageExports,
+  canOpenSettlement,
+  openSettlement,
   setExportRecordBatch,
   exportRecordDisabled,
   lintBatchMutation,
@@ -201,9 +213,12 @@ function createBatchColumns({
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => rustV2Mode ? (
-        canManageExports && ['draft', 'exported'].includes(row.status)
-          ? <Button type="button" size="sm" variant="outline" disabled={exportRecordDisabled} onClick={() => setExportRecordBatch(row)}>{row.status === 'exported' ? 'View record' : 'Record export'}</Button>
-          : null
+        <div className="flex flex-wrap justify-end gap-2">
+          {canManageExports && ['draft', 'exported'].includes(row.status)
+            && <Button type="button" size="sm" variant="outline" disabled={exportRecordDisabled} onClick={() => setExportRecordBatch(row)}>{row.status === 'exported' ? 'View record' : 'Record export'}</Button>}
+          {canOpenSettlement && settlementId(row.id) && ['exported', 'submitted'].includes(row.status)
+            && <Button type="button" size="sm" variant="outline" onClick={() => openSettlement(row.id)}>{row.status === 'exported' ? 'Record external submission' : 'Post remittance'}</Button>}
+        </div>
       ) : (
         <BatchActions
           row={row}
@@ -353,7 +368,7 @@ function ExportDownloadButton({ row, exportsQuery }) {
   );
 }
 
-function createRemittanceColumns({ setLinesPage, setLinesDialog }) {
+function createRemittanceColumns({ rustV2Mode, setLinesPage, setLinesDialog }) {
   return [
     {
       key: 'created_at',
@@ -362,22 +377,28 @@ function createRemittanceColumns({ setLinesPage, setLinesDialog }) {
       render: (row) => (
         <div>
           <p className="font-mono text-sm text-foreground">{formatDate(row.created_at)}</p>
-          <p className="font-mono text-xs text-muted-foreground">
+          {!rustV2Mode && <p className="font-mono text-xs text-muted-foreground">
             {row.payer_name || '—'}
-          </p>
+          </p>}
         </div>
       ),
     },
     {
       key: 'file_name',
-      header: 'File',
+      header: rustV2Mode ? 'Payer reference' : 'File',
       width: '260px',
       render: (row) => (
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
           {row.file_name || '—'}
         </span>
       ),
     },
+    ...(rustV2Mode ? [{
+      key: 'total_paid_minor',
+      header: 'Recorded total',
+      width: '155px',
+      render: (row) => formatNhisAmount(row.total_paid_minor, row.currency),
+    }] : []),
     {
       key: 'status',
       header: 'Status',
@@ -407,7 +428,7 @@ function createRemittanceColumns({ setLinesPage, setLinesDialog }) {
   ];
 }
 
-function createRemittanceLineColumns() {
+function createRemittanceLineColumns({ rustV2Mode, currency }) {
   return [
     {
       key: 'claim_number',
@@ -437,7 +458,7 @@ function createRemittanceLineColumns() {
       cellClassName: 'text-right',
       render: (row) => (
         <span className="font-mono text-sm text-foreground">
-          {formatCurrency(row.paid_amount)}
+          {rustV2Mode ? formatNhisAmount(row.paid_amount_minor, currency) : formatCurrency(row.paid_amount)}
         </span>
       ),
     },
@@ -455,29 +476,32 @@ function createRemittanceLineColumns() {
       key: 'match_status',
       header: 'Match',
       width: '140px',
-      render: (row) => <RemittanceMatchStatusBadge status={row.match_status} />,
+      render: (row) => <RemittanceMatchStatusBadge status={row.match_status} settlement={rustV2Mode} />,
     },
   ];
 }
 
-function RemittanceMatchStatusBadge({ status }) {
+function RemittanceMatchStatusBadge({ status, settlement }) {
+  const partial = settlement && status === 'underpaid';
   return (
     <span className={cn(
       'inline-flex items-center gap-1 font-mono text-xs px-2 py-1 rounded',
-      status === 'matched' ? 'badge-chronicle-emerald' : 'badge-chronicle-rose'
+      status === 'matched' ? 'badge-chronicle-emerald' : partial ? 'badge-chronicle-amber' : 'badge-chronicle-rose'
     )}>
       {status === 'matched' ? (
         <CheckCircle className="size-3" />
       ) : (
         <AlertTriangle className="size-3" />
       )}
-      {status}
+      {partial ? 'Partial payment' : status}
     </span>
   );
 }
 
 export default function NhisClaimsArPage() {
   const { user } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const settlementScope = requestAuthorizationScope(user, useV2TransportScope());
   const [tab, setTab] = useUrlEnumParam({
     param: 'tab',
     values: NHIS_TABS,
@@ -488,8 +512,11 @@ export default function NhisClaimsArPage() {
   const exportDownloadsAvailable = !rustV2Mode;
   const remittanceFileImportAvailable = !rustV2Mode;
   const selectedBatchCreationAvailable = rustV2Mode && userHasCapability(user, 'nhis.claim.manage');
+  const canOpenSettlement = selectedBatchCreationAvailable && Boolean(user?.id && network?.canRead);
   const [isBatchDialogOpen, setBatchDialogOpen] = useState(false);
   const [exportRecordBatch, setExportRecordBatch] = useState(null);
+  const [settlement, setSettlement] = useState(null);
+  const tabsHeader = useRef(null);
 
   // Batches
   const [batchPage, setBatchPage] = useState(1);
@@ -512,6 +539,7 @@ export default function NhisClaimsArPage() {
   const [selectedPayer, setSelectedPayer] = useState('');
   const remittanceFileRef = useRef(null);
   const remittancesQuery = useRemittanceImportJobs({ page: remittancePage, page_size: 20 });
+  const refreshSettlementLists = () => { void Promise.allSettled([batchesQuery.refetch(), remittancesQuery.refetch()]); };
   const importRemittanceMutation = useImportRemittance();
   const providersQuery = useInsuranceProviders({ page_size: 200 });
 
@@ -523,23 +551,30 @@ export default function NhisClaimsArPage() {
   // Remittance lines dialog
   const [linesDialog, setLinesDialog] = useState({ open: false, job: null });
   const [linesPage, setLinesPage] = useState(1);
-  const linesQuery = useRemittanceLines(linesDialog.job?.id, { page: linesPage, page_size: 50 }, { enabled: linesDialog.open });
+  // A recovered network connection requires a newly opened private review.
+  useLayoutEffect(() => {
+    setSettlement(null);
+    setLinesDialog({ open: false, job: null });
+  }, [settlementScope, canOpenSettlement]);
+  const linesOpen = linesDialog.open && (!rustV2Mode || canOpenSettlement);
+  const linesQuery = useRemittanceLines(linesDialog.job?.id, { page: linesPage, page_size: 50 }, {
+    enabled: linesOpen,
+    requestScope: rustV2Mode ? settlementScope : undefined,
+  });
 
   // AR
   const [arBasis, setArBasis] = useState('invoice_date');
-  const agingQuery = useInsuranceAging({ basis: arBasis });
-  const dsoQuery = useInsuranceDSO({ basis: arBasis });
-  const queueQuery = useRemittanceQueue();
+  const agingQuery = useInsuranceAging({ basis: arBasis }, { enabled: !rustV2Mode });
+  const dsoQuery = useInsuranceDSO({ basis: arBasis }, { enabled: !rustV2Mode });
+  const queueQuery = useRemittanceQueue({ enabled: !rustV2Mode });
 
   const handleRefresh = async () => {
     await Promise.allSettled([
       batchesQuery.refetch(),
       exportsQuery.refetch(),
       remittancesQuery.refetch(),
-      agingQuery.refetch(),
-      dsoQuery.refetch(),
-      queueQuery.refetch(),
       providersQuery.refetch(),
+      ...(!rustV2Mode ? [agingQuery.refetch(), dsoQuery.refetch(), queueQuery.refetch()] : []),
     ]);
     toast.success('Refreshed');
   };
@@ -560,6 +595,8 @@ export default function NhisClaimsArPage() {
     () => createBatchColumns({
       rustV2Mode,
       canManageExports: selectedBatchCreationAvailable,
+      canOpenSettlement,
+      openSettlement: (batchId) => setSettlement({ batchId, scope: settlementScope, returnFocus: captureWorkspaceReturnFocus() }),
       setExportRecordBatch,
       exportRecordDisabled: Boolean(error),
       lintBatchMutation,
@@ -567,7 +604,7 @@ export default function NhisClaimsArPage() {
       setTab,
       setForceExportDialog,
     }),
-    [exportBatchMutation, lintBatchMutation, setTab, rustV2Mode, selectedBatchCreationAvailable, error]
+    [exportBatchMutation, lintBatchMutation, setTab, rustV2Mode, selectedBatchCreationAvailable, canOpenSettlement, settlementScope, error]
   );
 
   const exportColumns = useMemo(
@@ -576,10 +613,14 @@ export default function NhisClaimsArPage() {
   );
 
   const remittanceColumns = useMemo(
-    () => createRemittanceColumns({ setLinesPage, setLinesDialog }),
-    []
+    () => createRemittanceColumns({ rustV2Mode, setLinesPage, setLinesDialog }),
+    [rustV2Mode]
   );
-  const remittanceLineColumns = useMemo(() => createRemittanceLineColumns(), []);
+  const linesCurrency = linesDialog.job?.currency;
+  const remittanceLineColumns = useMemo(
+    () => createRemittanceLineColumns({ rustV2Mode, currency: linesCurrency }),
+    [rustV2Mode, linesCurrency],
+  );
 
   const aging = agingQuery.data || {};
   const dso = dsoQuery.data || {};
@@ -620,7 +661,7 @@ export default function NhisClaimsArPage() {
             NHIS Claims + AR
           </span>
         )}
-        description={rustV2Mode ? 'Claim batches and internal export records.' : 'Claim batching, export, remittance posting, and insurance receivables.'}
+        description={rustV2Mode ? 'Claim batches, internal export records, and receivables.' : 'Claim batching, export, remittance posting, and insurance receivables.'}
         actions={(
           <Button
             variant="outline"
@@ -639,12 +680,14 @@ export default function NhisClaimsArPage() {
           <AlertDescription className="flex flex-col items-start gap-2"><p>The last loaded records are shown. Refresh successfully before creating another batch or export record.</p><Button type="button" variant="outline" size="sm" onClick={handleRefresh}>Retry NHIS refresh</Button></AlertDescription>
         </Alert>}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full sm:w-auto">
-            <TabsTrigger value="batches" className="font-mono text-xs">Batches</TabsTrigger>
-            <TabsTrigger value="exports" className="font-mono text-xs">{rustV2Mode ? 'Export records' : 'Exports'}</TabsTrigger>
-            <TabsTrigger value="remittances" className="font-mono text-xs">Remittances</TabsTrigger>
-            <TabsTrigger value="ar" className="font-mono text-xs">AR</TabsTrigger>
-          </TabsList>
+          <div ref={tabsHeader}>
+            <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full sm:w-auto">
+              <TabsTrigger value="batches" className="font-mono text-xs">Batches</TabsTrigger>
+              <TabsTrigger value="exports" className="font-mono text-xs">{rustV2Mode ? 'Export records' : 'Exports'}</TabsTrigger>
+              <TabsTrigger value="remittances" className="font-mono text-xs">Remittances</TabsTrigger>
+              <TabsTrigger value="ar" className="font-mono text-xs">AR</TabsTrigger>
+            </TabsList>
+          </div>
 
           <BatchesTab
             selectedBatchCreationAvailable={selectedBatchCreationAvailable}
@@ -680,6 +723,12 @@ export default function NhisClaimsArPage() {
 
           <RemittancesTab
             remittanceFileImportAvailable={remittanceFileImportAvailable}
+            settlementReview={canOpenSettlement && (
+              <>
+                <Button type="button" variant="outline" onClick={() => setTab('batches')}>Review batches for settlement</Button>
+                <NhisSettlementRecovery key={settlementScope} onRecovered={refreshSettlementLists} />
+              </>
+            )}
             selectedPayer={selectedPayer}
             setSelectedPayer={setSelectedPayer}
             remittanceFileRef={remittanceFileRef}
@@ -694,18 +743,28 @@ export default function NhisClaimsArPage() {
             canJumpToPage={!rustV2Mode}
           />
 
-          <ArTab
-            arBasis={arBasis}
-            setArBasis={setArBasis}
-            aging={aging}
-            dso={dso}
-            queue={queue}
-          />
+          {rustV2Mode ? <ClaimReceivablesTab /> : (
+            <ArTab arBasis={arBasis} setArBasis={setArBasis} aging={aging} dso={dso} queue={queue} />
+          )}
         </Tabs>
       </div>
 
       {isBatchDialogOpen && selectedBatchCreationAvailable && <NhisBatchCreateDialog onClose={() => setBatchDialogOpen(false)} />}
       {exportRecordBatch && selectedBatchCreationAvailable && <NhisExportRecordDialog batch={exportRecordBatch} onClose={() => setExportRecordBatch(null)} />}
+      {canOpenSettlement && settlement?.scope === settlementScope && <NhisSettlementDialog
+        key={settlementScope}
+        batchId={settlement.batchId}
+        onRecorded={refreshSettlementLists}
+        onClose={(unknown) => {
+          setSettlement(null);
+          if (unknown) setTab('remittances');
+        }}
+        returnFocus={() => {
+          if (!settlement.returnFocus()) {
+            tabsHeader.current?.querySelector('[role="tab"][aria-selected="true"]')?.focus();
+          }
+        }}
+      />}
 
       <ForceExportDialog
         forceExportDialog={forceExportDialog}
@@ -714,13 +773,14 @@ export default function NhisClaimsArPage() {
         setTab={setTab}
       />
       <RemittanceLinesDialog
-        linesDialog={linesDialog}
+        linesOpen={linesOpen}
         setLinesDialog={setLinesDialog}
         linesQuery={linesQuery}
         linesPage={linesPage}
         setLinesPage={setLinesPage}
         remittanceLineColumns={remittanceLineColumns}
         canJumpToPage={!rustV2Mode}
+        rustV2Mode={rustV2Mode}
       />
     </PageShell>
   );
@@ -887,6 +947,7 @@ function ExportsTab({
 
 function RemittancesTab({
   remittanceFileImportAvailable,
+  settlementReview,
   selectedPayer,
   setSelectedPayer,
   remittanceFileRef,
@@ -916,6 +977,7 @@ function RemittancesTab({
           description="Remittance file import is not available in Rust V2 mode yet. Imported remittance history remains visible for reconciliation review."
         />
       )}
+      {settlementReview}
       <PaginatedTableSection
         title="Remittance Imports"
         total={remittancesTotal}
@@ -1054,6 +1116,20 @@ function UnavailableNotice({ label, description }) {
       </p>
       <p className="mt-1 text-sm text-muted-foreground">{description}</p>
     </section>
+  );
+}
+
+function ClaimReceivablesTab() {
+  return (
+    <TabsContent value="ar" className="mt-6">
+      <section className="flex flex-col items-start gap-3 rounded-lg border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-display text-lg">Claim receivables</h2>
+          <p className="text-sm text-muted-foreground">Open a claim to review its payer receivable, patient liability, and write-offs. Aggregate aging and DSO are unavailable.</p>
+        </div>
+        <Button asChild><Link to="/billing/claims">Open insurance claims</Link></Button>
+      </section>
+    </TabsContent>
   );
 }
 
@@ -1216,36 +1292,38 @@ function ForceExportDialog({
 }
 
 function RemittanceLinesDialog({
-  linesDialog,
+  linesOpen,
   setLinesDialog,
   linesQuery,
   linesPage,
   setLinesPage,
   remittanceLineColumns,
   canJumpToPage,
+  rustV2Mode,
 }) {
+  const loading = linesQuery.isLoading || (rustV2Mode && (linesQuery.isFetching || !linesQuery.isFetchedAfterMount));
   return (
     <Dialog
-      open={linesDialog.open}
+      open={linesOpen}
       onOpenChange={(next) => setLinesDialog((prev) => ({ ...prev, open: next }))}
     >
       <DialogContent className="max-w-4xl">
         <DialogHeader>
           <DialogTitle>Remittance Lines</DialogTitle>
           <DialogDescription>
-            Matched lines auto-post insurance payments; unmatched lines need review.
+            {rustV2Mode ? 'Recorded remittance allocations for the selected payment.' : 'Matched lines auto-post insurance payments; unmatched lines need review.'}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
-          {linesQuery.isLoading ? (
+          {linesQuery.error ? (
+            <p className="text-sm text-destructive">{rustV2Mode ? 'Remittance lines are unavailable.' : linesQuery.error.message}</p>
+          ) : loading ? (
             <div className="space-y-2">
               {[...Array(4)].map((_, i) => (
                 <Skeleton key={i} className="h-12 rounded-xl" />
               ))}
             </div>
-          ) : linesQuery.error ? (
-            <p className="text-sm text-destructive">{linesQuery.error.message}</p>
           ) : (
             <>
               <VirtualizedTable

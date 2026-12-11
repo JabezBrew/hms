@@ -8,6 +8,7 @@ pub mod admission_moves;
 mod analytics;
 mod bed_management;
 mod discharge_cases;
+pub mod discharge_supply;
 pub mod fluid;
 mod handoff;
 mod mar;
@@ -39,10 +40,17 @@ pub use bed_management::{
     release_cleaned_beds, update_bed, BedUpdate, NewBed,
 };
 pub use discharge_cases::{
-    cancel_discharge, complete_discharge, complete_discharge_authorized, get_discharge_case,
-    hold_discharge_blocker, list_discharge_cases, override_discharge_blocker,
-    override_discharge_blocker_authorized, record_nursing_release, request_discharge,
+    cancel_discharge, cancel_discharge_authorized, complete_discharge,
+    complete_discharge_authorized, complete_discharge_reviewed, get_discharge_cancellation,
+    get_discharge_cancellation_scope, get_discharge_case, get_discharge_case_detail,
+    hold_discharge_blocker, list_discharge_cases, nursing_release_target,
+    override_discharge_blocker, override_discharge_blocker_authorized,
+    read_admission_nursing_release, record_nursing_release, record_nursing_release_authorized,
+    request_discharge, DischargeAdmissionNotPending, DischargeCancellationCommand,
+    DischargeCancellationContextChanged, DischargeCancellationScope,
+    DischargePlacementContextChanged, NursingReleaseAlreadyRecorded, NursingReleaseTarget,
 };
+pub(crate) use discharge_cases::{fence_independent_invoice_issue, fence_invoice_balance_increase};
 pub use fluid::*;
 pub use handoff::{
     complete_handoff, create_handoff, get_handoff, list_handoffs, list_handoffs_scoped,

@@ -56,6 +56,24 @@ pub enum TriageAcuity {
     Emergency,
 }
 
+impl TriageAcuity {
+    pub fn queue_rank(self) -> i32 {
+        match self {
+            Self::Emergency => 0,
+            Self::Urgent => 1,
+            Self::Routine => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TriageQueueView {
+    #[default]
+    Arrival,
+    Active,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TriageStatus {
@@ -152,6 +170,12 @@ pub struct TriageListQuery {
     pub status: Option<TriageStatus>,
     pub acuity: Option<TriageAcuity>,
     pub assigned_to_user_id: Option<Uuid>,
+    /// `arrival` (default) preserves arrival order. `active` includes waiting
+    /// and assigned entries across dates, ordered by acuity and then arrival.
+    /// Fetch a new cursor when switching views.
+    #[param(inline)]
+    #[schema(inline)]
+    pub view: Option<TriageQueueView>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -296,6 +320,7 @@ pub struct AppointmentListItem {
     pub appointment_type_id: Option<Uuid>,
     pub appointment_type_name: Option<String>,
     pub practitioner_user_id: Option<Uuid>,
+    pub practitioner_display_name: Option<String>,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
     pub status: AppointmentStatus,
@@ -432,6 +457,39 @@ pub struct AssignTriageRequest {
 pub struct TriageAssessmentRequest {
     pub acuity: Option<TriageAcuity>,
     pub notes: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TriageClinicHandoffRequest {
+    pub client_request_id: Uuid,
+    pub clinic_id: Uuid,
+    pub service_id: Uuid,
+    pub session_id: Option<Uuid>,
+    pub practitioner_user_id: Option<Uuid>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: DateTime<Utc>,
+    pub overbook_reason: Option<String>,
+    pub manual_booking_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TriageClinicHandoffReceipt {
+    pub triage_id: Uuid,
+    pub visit_id: Uuid,
+    pub appointment_id: Uuid,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TriageClinicHandoffOriginalReceipt {
+    pub triage_id: Uuid,
+    pub visit_id: Uuid,
+    pub appointment_id: Uuid,
+    pub patient_id: Uuid,
+    pub facility_id: Uuid,
+    pub recorded_by_user_id: Uuid,
+    pub client_request_id: Uuid,
+    pub input_digest: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

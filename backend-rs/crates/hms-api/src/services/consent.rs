@@ -1,8 +1,12 @@
 use chrono::{DateTime, Utc};
 use hms_access::require_patient_demographics_access;
-use hms_db::consent::{ConsentCursor, NewConsentGrant};
+use hms_db::consent::patient::{self, ConsentCommandError, PatientConsentCommand};
+use hms_db::consent::{ConsentCursor, ConsentGrantExpired, NewConsentGrant};
 use hms_domain::care::CursorListQuery;
-use hms_domain::consent::{ConsentGrantListItem, CreateConsentGrantRequest};
+use hms_domain::consent::{
+    ConsentGrantListItem, CreateConsentGrantRequest, CreatePatientConsentGrantRequest,
+    PatientConsentCommandReceipt, PatientConsentGrant, RevokePatientConsentGrantRequest,
+};
 use hms_domain::deployment::PermissionCode;
 use hms_domain::patients::PatientRecord;
 use serde_json::json;
@@ -32,6 +36,115 @@ impl ConsentService {
 
     fn pool(&self) -> &hms_db::PgPool {
         self.state.db_pool()
+    }
+
+    pub async fn list_patient_consent_grants(
+        &self,
+        ctx: &hms_access::RequestContext,
+        patient_id: Uuid,
+        query: CursorListQuery,
+    ) -> Result<ListResponse<PatientConsentGrant>, ApiError> {
+        require_consent_list_access(ctx, self.facility_id())?;
+        let (cursor, page_size) = page_request(query)?;
+        let rows = patient::list(
+            self.pool(),
+            crate::services::auth_factor::privileged_actor(ctx)?,
+            patient_id,
+            cursor,
+            i64::from(page_size) + 1,
+        )
+        .await
+        .map_err(|error| scoped_consent_error(error, false))?;
+
+        Ok(page_response(rows, page_size, |item| {
+            encode_cursor(item.created_at, item.id)
+        }))
+    }
+
+    pub async fn create_patient_consent_grant(
+        &self,
+        ctx: &hms_access::RequestContext,
+        patient_id: Uuid,
+        payload: CreatePatientConsentGrantRequest,
+    ) -> Result<ObjectResponse<PatientConsentCommandReceipt>, ApiError> {
+        require_consent_permission(ctx, self.facility_id())?;
+        require_request_id(payload.request_id)?;
+        if payload.purpose.chars().count() > 500
+            || payload.purpose.trim().chars().any(char::is_control)
+        {
+            return Err(validation_error(
+                "purpose",
+                "Enter up to 500 characters without control characters.",
+            ));
+        }
+        let purpose = required_text(payload.purpose, "purpose")?;
+        self.dispatch_patient_consent_command(
+            ctx,
+            patient_id,
+            payload.request_id,
+            PatientConsentCommand::Grant {
+                scope: payload.scope,
+                purpose,
+                expires_at: payload.expires_at,
+            },
+        )
+        .await
+    }
+
+    pub async fn revoke_patient_consent_grant(
+        &self,
+        ctx: &hms_access::RequestContext,
+        patient_id: Uuid,
+        grant_id: Uuid,
+        payload: RevokePatientConsentGrantRequest,
+    ) -> Result<ObjectResponse<PatientConsentCommandReceipt>, ApiError> {
+        require_consent_permission(ctx, self.facility_id())?;
+        require_request_id(payload.request_id)?;
+        self.dispatch_patient_consent_command(
+            ctx,
+            patient_id,
+            payload.request_id,
+            PatientConsentCommand::Revoke { grant_id },
+        )
+        .await
+    }
+
+    async fn dispatch_patient_consent_command(
+        &self,
+        ctx: &hms_access::RequestContext,
+        patient_id: Uuid,
+        request_id: Uuid,
+        command: PatientConsentCommand,
+    ) -> Result<ObjectResponse<PatientConsentCommandReceipt>, ApiError> {
+        patient::dispatch(
+            self.pool(),
+            crate::services::auth_factor::privileged_actor(ctx)?,
+            patient_id,
+            request_id,
+            command,
+        )
+        .await
+        .map(object)
+        .map_err(|error| scoped_consent_error(error, true))
+    }
+
+    pub async fn get_patient_consent_command_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        patient_id: Uuid,
+        request_id: Uuid,
+    ) -> Result<ObjectResponse<PatientConsentCommandReceipt>, ApiError> {
+        require_consent_permission(ctx, self.facility_id())?;
+        require_request_id(request_id)?;
+        patient::receipt(
+            self.pool(),
+            crate::services::auth_factor::privileged_actor(ctx)?,
+            patient_id,
+            request_id,
+        )
+        .await
+        .map(object)
+        .map_err(|error| scoped_consent_error(error, false))
     }
 
     pub async fn list_consent_grants(
@@ -91,6 +204,9 @@ impl ConsentService {
         .map_err(|error| {
             if crate::services::auth_factor::is_authority_error(&error) {
                 return crate::services::auth_factor::error(error);
+            }
+            if error.is::<ConsentGrantExpired>() {
+                return validation_error("expires_at", "Expiration must be in the future.");
             }
             ApiError::conflict(
                 "consent_create_write_unconfirmed",
@@ -229,4 +345,47 @@ fn validation_error(field: &'static str, message: &'static str) -> ApiError {
     let mut error = ApiError::bad_request("invalid_request", "Request is invalid.");
     error.details = json!({ field: [message] });
     error
+}
+
+fn require_request_id(id: Uuid) -> Result<(), ApiError> {
+    if id.is_nil() {
+        return Err(validation_error(
+            "request_id",
+            "Enter a non-nil request UUID.",
+        ));
+    }
+    Ok(())
+}
+
+fn scoped_consent_error(error: anyhow::Error, write: bool) -> ApiError {
+    if crate::services::auth_factor::is_authority_error(&error) {
+        return crate::services::auth_factor::error(error);
+    }
+    if error.is::<ConsentGrantExpired>() {
+        return validation_error("expires_at", "Expiration must be in the future.");
+    }
+    match error.downcast_ref::<ConsentCommandError>() {
+        Some(ConsentCommandError::PatientNotFound) => {
+            ApiError::not_found("patient_not_found", "Patient was not found.")
+        }
+        Some(ConsentCommandError::GrantNotFound) => {
+            ApiError::not_found("consent_not_found", "Consent grant was not found.")
+        }
+        Some(ConsentCommandError::ReceiptNotFound) => ApiError::not_found(
+            "consent_receipt_not_found",
+            "Consent receipt was not found.",
+        ),
+        Some(ConsentCommandError::RequestReused) => ApiError::conflict(
+            "consent_request_reused",
+            "This request reference was previously used for a different consent command.",
+        ),
+        None if write => ApiError::conflict(
+            "consent_write_unconfirmed",
+            "The consent write could not be confirmed. Check its original receipt.",
+        ),
+        None => ApiError::conflict(
+            "consent_read_failed",
+            "Consent information could not be loaded.",
+        ),
+    }
 }

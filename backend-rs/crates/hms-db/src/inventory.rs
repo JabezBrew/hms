@@ -9,17 +9,22 @@ use uuid::Uuid;
 
 use crate::codec;
 
+pub mod analytics;
 mod catalog;
 pub mod category_governance;
 mod controlled_substances;
+pub use controlled_substances::reconciliation as controlled_stock_reconciliation;
 pub mod items;
 mod pharmacy;
 mod procurement;
+pub mod procurement_lifecycle;
 pub mod read_access;
 mod standing_fulfillment;
 mod standing_orders;
+mod standing_scheduler;
 pub mod storage_locations;
 pub mod suppliers;
+pub mod transfers;
 pub use standing_fulfillment::{
     approve_standing_request, cancel_standing_request, issue_standing_request, StandingRequestError,
 };
@@ -30,6 +35,7 @@ pub use standing_orders::{
     next_standing_occurrence, update_standing_template, validate_standing_template,
     StandingTemplateError, TemplateActor,
 };
+pub use standing_scheduler::{run_standing_stock_scheduler_tick, StandingStockPoll};
 
 pub use catalog::{
     get_item, get_location, inventory_dashboard_summary, list_categories, list_items,
@@ -38,13 +44,15 @@ pub use catalog::{
 pub use controlled_substances::{
     create_controlled_count, create_controlled_count_authorized, create_controlled_movement,
     create_controlled_movement_authorized, get_controlled_register_entry,
-    list_controlled_discrepancies, list_controlled_register, list_controlled_register_entries,
+    list_controlled_discrepancies, list_controlled_register,
+    list_controlled_register_discrepancies, list_controlled_register_entries,
     validate_controlled_register_balance, ControlledWriteError,
 };
 pub use pharmacy::{create_dispense, list_dispenses};
 pub use procurement::{
     accept_grn, approve_purchase_order, create_grn, create_purchase_order, get_grn,
     get_purchase_order, inspect_grn, list_grns, list_purchase_orders, send_purchase_order,
+    GrnUnexpectedStatus,
 };
 pub use stock_control::{
     approve_requisition, cancel_requisition, create_batch, create_requisition,

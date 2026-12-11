@@ -1,17 +1,21 @@
+use std::sync::Arc;
+
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
-use axum::Json;
+use axum::{Extension, Json};
 use hms_domain::dashboard::{
     AdminCapacityQuery, AdminCapacitySummary, DashboardSnapshot, MarkNotificationReadRequest,
-    NotificationCounts, NotificationListItem, NotificationListQuery, RealtimeSubscribeQuery,
-    RealtimeSubscription,
+    NotificationCounts, NotificationListItem, NotificationListQuery, RealtimeChannelKind,
+    RealtimeSubscribeQuery, RealtimeSubscription,
 };
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::RequestContext;
 use crate::response::{ListResponse, ObjectResponse};
+use crate::services::dashboard::realtime::{self, AuthorizationReplay, Hub, Target, PROTOCOL};
 use crate::state::AppState;
 
 #[utoipa::path(get, path = "/api/v2/dashboards/snapshot", operation_id = "getDashboardSnapshot", tag = "dashboards", security(("bearerAuth" = [])), responses((status = 200, body = ObjectResponse<DashboardSnapshot>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
@@ -87,14 +91,50 @@ pub async fn list_realtime_subscriptions(
     ))
 }
 
-pub async fn realtime_ws(
+#[derive(Deserialize)]
+pub(crate) struct RealtimeUpgradeQuery {
+    channel_kind: Option<RealtimeChannelKind>,
+    ward_id: Option<Uuid>,
+    order_id: Option<Uuid>,
+    #[serde(default)]
+    continuous: bool,
+}
+
+pub(crate) async fn realtime_ws(
     State(state): State<AppState>,
+    Extension(hub): Extension<Arc<Hub>>,
     RequestContext(user): RequestContext,
-    Query(query): Query<RealtimeSubscribeQuery>,
+    replay: AuthorizationReplay,
+    Query(query): Query<RealtimeUpgradeQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, ApiError> {
     let dashboard = state.dashboard_service();
-    let stream = dashboard.prepare_realtime_stream(&user, query)?;
+    let stream = dashboard.prepare_realtime_stream(
+        &user,
+        RealtimeSubscribeQuery {
+            channel_kind: query.channel_kind,
+        },
+    )?;
+    let ws = ws.protocols([PROTOCOL]);
+    if query.continuous {
+        let target = Target::authorize_selection(
+            &state,
+            &user,
+            stream.channel_kind,
+            query.ward_id,
+            query.order_id,
+        )
+        .await?;
+        let lease = hub.join(state, &user, target)?;
+        return Ok(ws
+            .max_message_size(256)
+            .max_frame_size(256)
+            .write_buffer_size(0)
+            .max_write_buffer_size(4096)
+            .on_upgrade(move |socket| {
+                realtime::run_stream(socket, dashboard, replay, lease, stream, target)
+            }));
+    }
     Ok(ws.on_upgrade(move |mut socket| async move {
         let subscription_id = dashboard
             .audit_realtime_open(stream.user_id, &stream.channel_name, stream.channel_kind)

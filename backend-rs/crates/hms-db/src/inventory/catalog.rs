@@ -119,12 +119,29 @@ pub async fn list_items(
     );
     query.push_bind(facility_id);
     query.push(" AND inventory_items.is_active = TRUE");
-    if let Some(pattern) = lower_like_contains_pattern(filters.search.as_deref()) {
+    if let Some(pattern) = like_contains_pattern(filters.search.as_deref()) {
+        let lower_pattern = pattern.to_lowercase();
         query.push(" AND (LOWER(inventory_items.name) LIKE ");
-        query.push_bind(pattern.clone());
+        query.push_bind(lower_pattern.clone());
         query.push(" ESCAPE '\\' OR LOWER(inventory_items.code) LIKE ");
+        query.push_bind(lower_pattern);
+        // Resolve related names once, using only local IDs. Keeping the outer
+        // predicates on inventory_items lets the planner use its reference indexes.
+        query.push(
+            " ESCAPE '\\' OR inventory_items.category_id = ANY(ARRAY(\
+             SELECT id FROM inventory_categories WHERE facility_id = ",
+        );
+        query.push_bind(facility_id);
+        query.push(" AND name ILIKE ");
+        query.push_bind(pattern.clone());
+        query.push(
+            " ESCAPE '\\')) OR inventory_items.primary_supplier_id = ANY(ARRAY(\
+             SELECT id FROM inventory_suppliers WHERE facility_id = ",
+        );
+        query.push_bind(facility_id);
+        query.push(" AND name ILIKE ");
         query.push_bind(pattern);
-        query.push(" ESCAPE '\\')");
+        query.push(" ESCAPE '\\')))");
     }
     if let Some(category_id) = filters.category_id {
         query.push(" AND inventory_items.category_id = ");
@@ -351,7 +368,8 @@ pub async fn inventory_dashboard_summary(
         batch_metrics AS (
             SELECT (COUNT(*) FILTER (WHERE quantity_on_hand <= 0))::BIGINT AS low_stock_count,
                    (COUNT(*) FILTER (
-                       WHERE expires_on IS NOT NULL
+                       WHERE quantity_on_hand > 0
+                         AND expires_on IS NOT NULL
                          AND expires_on >= CURRENT_DATE
                          AND expires_on <= CURRENT_DATE + ($2 * INTERVAL '1 day')
                    ))::BIGINT AS expiring_soon_count
@@ -456,10 +474,6 @@ fn like_contains_pattern(search: Option<&str>) -> Option<String> {
     Some(format!("%{escaped}%"))
 }
 
-fn lower_like_contains_pattern(search: Option<&str>) -> Option<String> {
-    like_contains_pattern(search).map(|pattern| pattern.to_lowercase())
-}
-
 fn push_item_stock_filter(
     query: &mut QueryBuilder<'static, Postgres>,
     location_id: Option<Uuid>,
@@ -516,6 +530,7 @@ fn push_stock_exists(
     }
     if expiring_only {
         query.push(" AND stock_batches.expires_on IS NOT NULL");
+        query.push(" AND stock_batches.expires_on >= CURRENT_DATE");
         query.push(" AND stock_batches.expires_on <= CURRENT_DATE + INTERVAL '30 days'");
     }
     query.push(")");

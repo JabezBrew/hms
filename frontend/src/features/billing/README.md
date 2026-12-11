@@ -21,6 +21,12 @@ Scope: billing dashboard, invoices, payments, catalog, cash sessions, insurance,
 - `/billing/insurance`
 - `/billing/discharges`
 
+Rust Billing Discharges lists pending and completed discharge cases. It reads
+only invoices linked to the selected admission and presents separate currencies,
+patient balances, insurer receivables, and draft claims. Incomplete coverage
+evidence stays in finance review. Clinical discharge can complete while finance
+continues following up the balance.
+
 ## Backend Contracts
 
 - `/api/v2/billing/*`
@@ -31,6 +37,14 @@ Scope: billing dashboard, invoices, payments, catalog, cash sessions, insurance,
 - Invoice finalization, voids, reversals, and refunds are backend-authoritative.
 - High-risk financial actions require proper permission and reauth behavior.
 - Do not duplicate ledger calculations in UI code.
+
+## Cash session review
+
+Rust V2 billing managers can open the exact closed balance in Cash Sessions and
+record a single review with their current privileged sign-in proof. The review
+retains its own actor, time, optional note and cash snapshot. It does not update
+the closeout or payment ledger. After an unconfirmed save, the same reviewer
+can check the exact original request or retry the unchanged command.
 
 ## NHIS mapping creation
 

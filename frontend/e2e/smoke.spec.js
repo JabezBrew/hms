@@ -21,16 +21,22 @@ async function signInAsAdmin(page) {
   await page.waitForURL((url) => !url.pathname.endsWith('/login'));
 }
 
-test('admin can sign in, open the patient registry, and load a patient chronicle', async ({ page }) => {
+test('admin can sign in, search registered patients, and load a patient chronicle', async ({ page }) => {
   await signInAsAdmin(page);
 
   await page.goto('/patients');
-  await expect(page.getByRole('heading', { name: 'Patient Registry' })).toBeVisible();
-  await page.getByRole('button', { name: 'All Registered' }).click();
+  await expect(page.getByRole('heading', { name: 'Patient Directory', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('combobox').filter({ hasText: 'Any record status' }).click();
+  await page.getByRole('option', { name: 'Registered record', exact: true }).click();
+  await page.getByRole('button', { name: 'Apply Filters', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Filtered patient records', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: 'Search by name, MRN, or NHIS ID' }).fill(smokePatientName);
+  await expect(page.getByRole('heading', { name: 'Search results', exact: true })).toBeVisible();
 
-  const patientRow = page.getByLabel(new RegExp(`Open\\s+${smokePatientName}\\s+chart`, 'i'));
+  const patientRow = page.getByRole('row', { name: `Open ${smokePatientName} chart`, exact: true });
   await expect(patientRow).toBeVisible();
+  await expect(patientRow.getByRole('cell', { name: 'Registered', exact: true })).toBeVisible();
   await patientRow.click();
 
   await page.waitForURL(/\/patients\/.+/);

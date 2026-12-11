@@ -1,8 +1,18 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import GRNDetailPage from '../GRNDetailPage';
+
+const { acceptGrn, notifySuccess } = vi.hoisted(() => ({
+  acceptGrn: vi.fn().mockResolvedValue({ status: 'accepted' }),
+  notifySuccess: vi.fn(),
+}));
+
+vi.mock('sonner', () => ({
+  toast: { success: notifySuccess, error: vi.fn() },
+}));
 
 vi.mock('@/features/inventory/hooks', () => ({
   useGRN: () => ({
@@ -31,7 +41,7 @@ vi.mock('@/features/inventory/hooks', () => ({
   }),
   useUpdateGRNItem: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useInspectGRN: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useAcceptGRN: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useAcceptGRN: () => ({ mutateAsync: acceptGrn, isPending: false }),
 }));
 
 function renderPage() {
@@ -53,25 +63,42 @@ describe('GRNDetailPage Rust V2 guards', () => {
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
-  it('keeps Rust V2 GRN acceptance visible but hides unsupported item editing', () => {
+  it('explains and confirms Rust V2 note acceptance without claiming a stock update', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const user = userEvent.setup();
 
     const { container } = renderPage();
 
     expect(screen.getByText('GRN-001')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /accept & update stock/i })).toBeInTheDocument();
+    const openAcceptance = screen.getByRole('button', { name: 'Accept GRN' });
     expect(container.querySelector('.lucide-pencil')).toBeNull();
     expect(
       screen.getByText(/grn item editing is not available in rust v2/i),
     ).toBeInTheDocument();
+
+    await user.click(openAcceptance);
+    const dialog = screen.getByRole('dialog', { name: 'Accept GRN?' });
+    expect(dialog).toHaveAccessibleDescription(/record the delivery in stock separately/i);
+    expect(within(dialog).queryByText('Total Received')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Accept GRN' }));
+
+    await waitFor(() => expect(notifySuccess.mock.calls).toEqual([['GRN accepted']]));
+    expect(acceptGrn).toHaveBeenCalledExactlyOnceWith('grn-1');
   });
 
-  it('keeps GRN item editing available outside Rust V2 mode', () => {
+  it('keeps item editing and stock posting available in Django mode', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
+    const user = userEvent.setup();
 
     const { container } = renderPage();
 
-    expect(screen.getByRole('button', { name: /accept & update stock/i })).toBeInTheDocument();
     expect(container.querySelector('.lucide-pencil')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Accept & Update Stock' }));
+    const dialog = screen.getByRole('dialog', { name: 'Accept GRN & Update Stock' });
+    expect(dialog).toHaveAccessibleDescription(/create stock entries for all accepted items/i);
+    expect(within(dialog).getByText('Total Received')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Accept & Update Stock' }));
+
+    await waitFor(() => expect(notifySuccess.mock.calls).toEqual([['GRN accepted - stock updated']]));
   });
 });

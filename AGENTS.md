@@ -18,7 +18,8 @@ Before changing the repo, read these in order:
 
 Use `frontend/CHRONICLE_DESIGN_SYSTEM.md` for clinical UI work.
 Use `docs/v2/rust-v2-backend-spec.md` for active backend architecture.
-Use `ops/gcp-staging/README.md` for current staging/deploy behavior.
+Use `ops/free-testing/README.md` and `ops/free-testing/PREBUILT_RELEASES.md` for
+current Oracle ARM64 staging/testing deployment behavior.
 
 ## Work Rules
 
@@ -120,14 +121,19 @@ Do not create standalone clinical patient-data pages such as
 
 ## Deployment And Ops
 
-- Current staging/performance validation is GCP. Use `./deploy staging` or
-  `ops/gcp-staging/README.md`.
-- `ops/compose-v2/` is the reusable Rust V2 single-VM Compose kit for rollback
-  and client VPS shapes.
+- Current active deployment is Oracle Cloud Always Free Ubuntu ARM64 +
+  Cloudflare Tunnel (`staging.thehms.systems`), accessed by the operator over
+  Tailscale SSH. Use `ops/free-testing/PREBUILT_RELEASES.md` for routine
+  offline Mac-built ARM64 prebuilt releases and `ops/free-testing/README.md`
+  for host/tunnel reference.
+- `ops/gcp-staging/` is inactive/historical GCP staging documentation.
+- `ops/compose-v2/` is the reusable Rust V2 single-VM Compose kit used by the
+  Oracle profile and generic client VPS shapes.
 - `ops/hetzner-v2/` is deprecated compatibility forwarding to `compose-v2/`.
 - `ops/hetzner-client-vps/` is legacy Django deployment material.
-- Verify real remote branch/commit, public `/api/v2/health/ready`, container
-  state, and rollback anchors after deploys.
+- Never commit private Tailscale hostnames/IPs, SSH config, or private env files.
+- Verify real remote commit, public `/api/v2/health/ready`, `/build-info.json`,
+  container state, and rollback anchors after deploys.
 - When checking live config, inspect only redacted host/port facts. Never print
   credentials, DB names, dumps, request bodies, MRNs, or patient identifiers.
 

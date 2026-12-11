@@ -417,6 +417,7 @@ export const triageApi = {
           query: {
             limit: normalizeLimit(params),
             cursor,
+            view: params.view,
             status: v2TriageStatusFromUi(params.status),
             acuity: v2TriageAcuityFromUi(params.priority || params.acuity),
             assigned_to_user_id: params.assigned_to_user_id,
@@ -507,16 +508,16 @@ export const triageApi = {
   },
 
   /**
-   * Assign triaged patient to a clinic
+   * Assign a Rust triage entry to staff, or hand off to a clinic in legacy mode.
    * @param {string} id - Triage entry UUID
-   * @param {Object} data - { clinic_id, appointment_type_id, start_time, practitioner_id? }
+   * @param {Object} data - { assigned_to_user_id } in Rust V2
    */
   assign: async (id, data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const assignedTo = data.assigned_to_user_id || data.practitioner_id;
+        const assignedTo = data.assigned_to_user_id;
         if (!assignedTo) {
-          throw unsupportedInRustV2('Rust V2 triage assignment requires a practitioner.');
+          throw unsupportedInRustV2('Select a staff member before assigning triage.');
         }
         const response = await v2Api.postTriageAssign(
           { id },

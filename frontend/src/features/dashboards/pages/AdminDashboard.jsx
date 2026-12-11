@@ -24,7 +24,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
+import { getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import {
+  dashboardKeys,
   useAdminDashboardLiveUpdates,
   useAdminDashboardV2Capacity,
   useAdminDashboardV2Compliance,
@@ -36,6 +39,7 @@ import {
   DASHBOARD_FEATURES,
   filterDashboardItemsByFeature,
 } from '@/features/dashboards/utils/moduleGates';
+import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
@@ -53,6 +57,13 @@ const STATUS_CLASSES = {
   warning: 'text-amber-500 bg-amber-500/10 border-amber-500/20',
   critical: 'text-rose-500 bg-rose-500/10 border-rose-500/20',
 };
+
+const NATIVE_METRIC_ICONS = new Map([
+  ['active_patients', UserPlus],
+  ['waiting_visits', Calendar],
+  ['open_invoices', ClipboardList],
+]);
+const metricCountFormat = new Intl.NumberFormat();
 
 function formatTime(value) {
   if (!value) {
@@ -107,6 +118,7 @@ function MetricCard({ icon: Icon, label, value, subvalue, status = 'normal' }) {
               status === 'critical' && 'border-rose-500/30 bg-rose-500/10 text-rose-500',
               status === 'warning' && 'border-amber-500/30 bg-amber-500/10 text-amber-500',
               status === 'normal' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500',
+              status === 'neutral' && 'border-border text-muted-foreground',
             )}
           >
             <Icon className="size-4" />
@@ -139,6 +151,7 @@ function SectionPanel({
   title,
   description,
   summary,
+  showStatus = true,
   open,
   onToggle,
   loading,
@@ -152,11 +165,11 @@ function SectionPanel({
           <div className="space-y-1">
             <CardTitle className="font-heading text-base">{title}</CardTitle>
             <CardDescription>{description}</CardDescription>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            {showStatus ? <div className="flex flex-wrap items-center gap-2 pt-1">
               {statusBadge(summary?.status)}
-            </div>
+            </div> : null}
           </div>
-          <Button variant="outline" size="sm" onClick={onToggle}>
+          <Button variant="outline" size="sm" onClick={onToggle} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${title.toLowerCase()}`}>
             {open ? (
               <ChevronDown className="mr-1 size-4" />
             ) : (
@@ -189,7 +202,10 @@ function SectionPanel({
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
-  const { facilityCode } = useAuth();
+  const { facilityCode, user } = useAuth();
+  const rustV2Mode = isRustV2ApiMode();
+  const scope = rustV2Mode ? requestAuthorizationScope(user, getV2ClientScopeKey()) : null;
+  const dashboardDescription = rustV2Mode ? undefined : 'Operational command center for capacity, workforce, and compliance';
   const [window, setWindow] = useState('today');
   const [expanded, setExpanded] = useState({
     capacity: false,
@@ -200,8 +216,8 @@ export default function AdminDashboard() {
   const summaryQueryEnabled = Boolean(facilityCode);
   const dashboardSectionQueriesEnabled = Boolean(facilityCode) && moduleGate.hasFeatureMap;
   const capacitySectionEnabled = moduleGate.wardsEnabled && moduleGate.inpatientAdmissionsEnabled;
-  const workforceSectionEnabled = moduleGate.rostersEnabled;
-  const complianceSectionEnabled = moduleGate.auditEnabled;
+  const workforceSectionEnabled = !rustV2Mode && moduleGate.rostersEnabled;
+  const complianceSectionEnabled = !rustV2Mode && moduleGate.auditEnabled;
 
   const pageMeta = usePageMeta({
     title: 'Admin Dashboard | Hospital Management System',
@@ -220,6 +236,7 @@ export default function AdminDashboard() {
     {
       refetchInterval: isLiveConnected ? false : 30000,
       enabled: summaryQueryEnabled,
+      ...(scope && { queryKey: [...dashboardKeys.adminV2Root({ window }), scope] }),
     },
   );
 
@@ -227,6 +244,7 @@ export default function AdminDashboard() {
     { window },
     {
       enabled: dashboardSectionQueriesEnabled && capacitySectionEnabled && expanded.capacity,
+      ...(scope && { queryKey: [...dashboardKeys.adminV2Capacity({ window }), scope] }),
     },
   );
 
@@ -285,6 +303,7 @@ export default function AdminDashboard() {
   };
 
   const metricCards = useMemo(() => {
+    if (rustV2Mode) return [];
     const occupancy = kpis.occupancy || {};
     const admissions = kpis.admissions_today || {};
     const discharges = kpis.discharges_today || {};
@@ -342,7 +361,7 @@ export default function AdminDashboard() {
         features: DASHBOARD_FEATURES.audit,
       },
     ].filter((metric) => moduleGate.canUse(metric.features));
-  }, [kpis, moduleGate]);
+  }, [kpis, moduleGate, rustV2Mode]);
 
   if (!facilityCode) {
     return (
@@ -351,7 +370,7 @@ export default function AdminDashboard() {
         <PageShell>
           <PageHeader
             title="Admin Dashboard"
-            description="Operational command center for capacity, workforce, and compliance"
+            description={dashboardDescription}
           />
           <div className="p-4 sm:p-6">
             <FacilityRequiredPanel />
@@ -368,7 +387,7 @@ export default function AdminDashboard() {
         <PageShell>
           <PageHeader
             title="Admin Dashboard"
-            description="Operational command center for capacity, workforce, and compliance"
+            description={dashboardDescription}
           />
           <PageState
             variant="error"
@@ -391,7 +410,7 @@ export default function AdminDashboard() {
           <div data-perf-ready="admin-dashboard">
             <PageHeader
               title="Admin Dashboard"
-              description="Operational command center for capacity, workforce, and compliance"
+              description={dashboardDescription}
             />
           </div>
           <PageState variant="loading" fullHeight={false} />
@@ -407,7 +426,7 @@ export default function AdminDashboard() {
         <PageShell>
           <PageHeader
             title="Admin Dashboard"
-            description="Operational command center for capacity, workforce, and compliance"
+            description={dashboardDescription}
           />
           <PageState
             variant="error"
@@ -429,11 +448,12 @@ export default function AdminDashboard() {
         <div data-perf-ready="admin-dashboard">
           <PageHeader
             title="Admin Dashboard"
-            description="Operational command center for capacity, workforce, and compliance"
+            description={dashboardDescription}
             actions={(
               <AdminDashboardActions
                 window={window}
                 onWindowChange={setWindow}
+                showWindow={!rustV2Mode}
                 onOpenSettings={() => navigate('/admin/settings')}
                 onRefresh={onRefresh}
                 anyFetching={anyFetching}
@@ -449,15 +469,10 @@ export default function AdminDashboard() {
               isLiveConnected={isLiveConnected}
               isStale={Boolean(dashboardData?.meta?.stale)}
             />
-            <MetricCardsGrid
-              loading={summaryQuery.isLoading}
-              metricCards={metricCards}
-            />
-            <AlertsAndQueue
-              alerts={alerts}
-              actionQueue={actionQueue}
-              onNavigate={navigate}
-            />
+            {rustV2Mode ? <NativeDashboardMetrics data={dashboardData} /> : <>
+              <MetricCardsGrid loading={summaryQuery.isLoading} metricCards={metricCards} />
+              <AlertsAndQueue alerts={alerts} actionQueue={actionQueue} onNavigate={navigate} />
+            </>}
             <AdminDetailSections
               capacitySectionEnabled={capacitySectionEnabled}
               workforceSectionEnabled={workforceSectionEnabled}
@@ -468,6 +483,7 @@ export default function AdminDashboard() {
               capacityQuery={capacityQuery}
               workforceQuery={workforceQuery}
               complianceQuery={complianceQuery}
+              rustV2Mode={rustV2Mode}
             />
           </div>
         ) : (
@@ -481,13 +497,14 @@ export default function AdminDashboard() {
 function AdminDashboardActions({
   window,
   onWindowChange,
+  showWindow,
   onOpenSettings,
   onRefresh,
   anyFetching,
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Select value={window} onValueChange={onWindowChange}>
+      {showWindow ? <Select value={window} onValueChange={onWindowChange}>
         <SelectTrigger className="w-[170px]">
           <SelectValue placeholder="Select window" />
         </SelectTrigger>
@@ -498,7 +515,7 @@ function AdminDashboardActions({
             </SelectItem>
           ))}
         </SelectContent>
-      </Select>
+      </Select> : null}
       <Button variant="outline" size="sm" onClick={onOpenSettings}>
         <Settings className="mr-2 size-4" />
         Settings
@@ -569,7 +586,7 @@ function MetricCardsGrid({ loading, metricCards }) {
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
       {metricCards.map((metric) => (
         <MetricCard
-          key={metric.label}
+          key={metric.key ?? metric.label}
           icon={metric.icon}
           label={metric.label}
           value={metric.value}
@@ -578,6 +595,27 @@ function MetricCardsGrid({ loading, metricCards }) {
         />
       ))}
     </div>
+  );
+}
+
+function NativeDashboardMetrics({ data }) {
+  if (!Number.isFinite(Date.parse(data.meta?.generated_at))) {
+    return <p role="status" className="text-sm text-muted-foreground">Waiting for the first metrics update.</p>;
+  }
+  if (data.meta.stale) {
+    return <p role="status" className="text-sm text-muted-foreground">Dashboard metrics are out of date.</p>;
+  }
+
+  const metricCards = (data.metrics || []).flatMap((metric) => {
+    const { key, label, value } = metric || {};
+    const icon = NATIVE_METRIC_ICONS.get(key);
+    return icon && typeof label === 'string' && label && Number.isSafeInteger(value) && value >= 0
+      ? [{ key, label, icon, value: metricCountFormat.format(value), status: 'neutral' }]
+      : [];
+  });
+
+  return metricCards.length ? <MetricCardsGrid metricCards={metricCards} /> : (
+    <p role="status" className="text-sm text-muted-foreground">No dashboard metrics available.</p>
   );
 }
 
@@ -675,20 +713,22 @@ function AdminDetailSections({
   capacityQuery,
   workforceQuery,
   complianceQuery,
+  rustV2Mode,
 }) {
   return (
     <div className="space-y-4">
       {capacitySectionEnabled ? (
         <SectionPanel
           title="Capacity"
-          description="Ward occupancy, throughput, and wait-time pressure"
+          description={rustV2Mode ? 'Ward occupancy' : 'Ward occupancy, throughput, and wait-time pressure'}
           summary={sectionSummaries.capacity}
+          showStatus={!rustV2Mode}
           open={expanded.capacity}
           onToggle={() => setExpanded((current) => ({ ...current, capacity: !current.capacity }))}
           loading={capacityQuery.isLoading}
           error={capacityQuery.error}
         >
-          <CapacitySectionDetails data={capacityQuery.data} />
+          <CapacitySectionDetails data={capacityQuery.data} showWaitTime={!rustV2Mode} />
         </SectionPanel>
       ) : null}
 
@@ -723,11 +763,15 @@ function AdminDetailSections({
   );
 }
 
-function CapacitySectionDetails({ data }) {
+function CapacitySectionDetails({ data, showWaitTime }) {
+  if (!data && !showWaitTime) {
+    return <p role="status" className="text-sm text-muted-foreground">Ward capacity unavailable.</p>;
+  }
+
   return (
     <>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="rounded-lg border border-border p-3">
+        {showWaitTime ? <div className="rounded-lg border border-border p-3">
           <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Wait time</p>
           <p className="mt-1 text-sm text-foreground">
             Median {data?.wait_time?.median_minutes || 0} min
@@ -735,7 +779,7 @@ function CapacitySectionDetails({ data }) {
           <p className="text-xs text-muted-foreground">
             P95 {data?.wait_time?.p95_minutes || 0} min
           </p>
-        </div>
+        </div> : null}
         <div className="rounded-lg border border-border p-3">
           <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground">High occupancy wards</p>
           <p className="mt-1 text-sm text-foreground">

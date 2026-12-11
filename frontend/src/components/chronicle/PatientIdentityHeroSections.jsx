@@ -296,9 +296,9 @@ function MoreActionsMenu({ actions, activeAdmission, prefetchAction }) {
             onClick={actions.onAskChronicle}
             onPointerEnter={() => prefetchAction('copilot')}
             onFocus={() => prefetchAction('copilot')}
-            className="text-amber-900 dark:text-amber-100 focus:bg-amber-50 dark:focus:bg-amber-950/40"
+            className="text-primary focus:bg-secondary/70"
           >
-            <Sparkles className="size-4 mr-2 text-amber-600 dark:text-amber-300" />
+            <Sparkles className="size-4 mr-2 text-primary" />
             Ask Chronicle
           </DropdownMenuItem>
         )}
@@ -354,6 +354,12 @@ function MoreActionsMenu({ actions, activeAdmission, prefetchAction }) {
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={actions.onPrintSummary || (() => window.print())}>Print Summary</DropdownMenuItem>
+        {actions.onPatientConsent && (
+          <DropdownMenuItem onClick={actions.onPatientConsent}>
+            <Shield className="size-4 mr-2" />
+            Patient consent
+          </DropdownMenuItem>
+        )}
         {actions.onShareRecord && (
           <DropdownMenuItem
             onClick={actions.onShareRecord}

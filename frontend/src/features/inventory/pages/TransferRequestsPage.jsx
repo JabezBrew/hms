@@ -27,6 +27,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { RustTransferList, RustTransferPagination } from '../transfers/RustTransferList';
+import { RustTransferWorkspace } from '../transfers/RustTransferWorkspace';
 import { TransferRequestForm } from '@/components/inventory';
 import { InventoryPagination } from '@/features/inventory/components/InventoryPagination';
 import { useTransferRequests, useStorageLocations } from '@/features/inventory/hooks';
@@ -48,11 +49,22 @@ const LEGACY_STATUS_TABS = [
   { value: 'received', label: 'Received' },
 ];
 
-const RUST_V2_STATUS_TABS = [
+const REQUEST_STATUS_TABS = [
   { value: 'all', label: 'All' },
   { value: 'requested', label: 'Requested' },
   { value: 'completed', label: 'Completed' },
 ];
+
+const LIFECYCLE_STATUS_TABS = [
+  { value: 'all', label: 'All' },
+  { value: 'requested', label: 'Requested' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'in_transit', label: 'In transit' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+const EXCEPTION_STATUS_TABS = [...LIFECYCLE_STATUS_TABS, { value: 'exception_closed', label: 'Exception closed' }];
 
 const STATUS_CONFIG = {
   requested: {
@@ -373,19 +385,6 @@ function TransferRequestsHeader({ totalCount, pageCount, rustV2Mode, isLoading, 
   );
 }
 
-function TransferActionsNotice({ transferActionsAvailable }) {
-  if (transferActionsAvailable) {
-    return null;
-  }
-
-  return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      Transfer approval, dispatch, and receiving are not available in Rust V2 mode yet.
-      New transfer request creation and transfer review remain available.
-    </div>
-  );
-}
-
 function TransferStatusTabs({ status, statusTabs, onStatusChange }) {
   return (
     <Tabs value={status} onValueChange={onStatusChange}>
@@ -402,6 +401,7 @@ function TransferStatusTabs({ status, statusTabs, onStatusChange }) {
 
 function TransferFilters({
   search,
+  rustV2Mode,
   fromLocation,
   toLocation,
   locations,
@@ -416,7 +416,7 @@ function TransferFilters({
       <div className="relative flex-1 max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by transfer number..."
+          placeholder={rustV2Mode ? 'Search by reference or item' : 'Search by transfer number...'}
           value={search}
           onChange={onSearchChange}
           className="pl-9 font-mono text-sm"
@@ -493,10 +493,13 @@ function TransfersEmptyState({ hasActiveFilters, onCreate }) {
   );
 }
 
-function TransfersDisplay({ transfers, columns, hasActiveFilters, onOpenTransfer, onCreate, rustV2Mode, locations }) {
-  if (transfers.length === 0) {
-    return <TransfersEmptyState hasActiveFilters={hasActiveFilters} onCreate={onCreate} />;
+function TransfersDisplay({ transfers, columns, hasActiveFilters, onOpenTransfer, onCreate, rustV2Mode, locations, lifecycle }) {
+  const emptyState = <TransfersEmptyState hasActiveFilters={hasActiveFilters} onCreate={onCreate} />;
+  if (rustV2Mode && lifecycle.enabled) {
+    return <RustTransferWorkspace transfers={transfers} locations={locations} scope={lifecycle.scope}
+      disabled={lifecycle.disabled} exceptionSupported={lifecycle.exceptions} onReadState={lifecycle.onReadState} emptyState={emptyState} />;
   }
+  if (transfers.length === 0) return emptyState;
 
   if (rustV2Mode) return <RustTransferList transfers={transfers} locations={locations} />;
 
@@ -542,11 +545,12 @@ function CreateTransferSheet({ isOpen, initialToLocation, onClose, onCreateSucce
 /**
  * TransferRequestsPage - Stock transfer requests page
  */
-export default function TransferRequestsPage({ readScope, onReadState, locationLabelsAvailable = true }) {
+export default function TransferRequestsPage({ readScope, onReadState, lifecycleSupported = false, exceptionSupported = false, canManageLifecycle = false, locationLabelsAvailable = true }) {
   const navigate = useNavigate();
   const rustV2Mode = isRustV2ApiMode();
   const transferActionsAvailable = !rustV2Mode;
-  const statusTabs = rustV2Mode ? RUST_V2_STATUS_TABS : LEGACY_STATUS_TABS;
+  const rustStatusTabs = exceptionSupported ? EXCEPTION_STATUS_TABS : lifecycleSupported ? LIFECYCLE_STATUS_TABS : REQUEST_STATUS_TABS;
+  const statusTabs = rustV2Mode ? rustStatusTabs : LEGACY_STATUS_TABS;
   const {
     search,
     status,
@@ -643,8 +647,6 @@ export default function TransferRequestsPage({ readScope, onReadState, locationL
       />
 
       <div className="p-4 sm:p-6 space-y-6">
-        <TransferActionsNotice transferActionsAvailable={transferActionsAvailable} />
-
         <>
           <TransferStatusTabs
             status={status}
@@ -654,6 +656,7 @@ export default function TransferRequestsPage({ readScope, onReadState, locationL
 
           <TransferFilters
             search={search}
+            rustV2Mode={rustV2Mode}
             fromLocation={fromLocation}
             toLocation={toLocation}
             locations={locations}
@@ -673,6 +676,7 @@ export default function TransferRequestsPage({ readScope, onReadState, locationL
           hasActiveFilters={hasActiveFilters}
           onOpenTransfer={handleClick}
           onCreate={handleCreate}
+          lifecycle={{ enabled: lifecycleSupported && canManageLifecycle && Boolean(readScope), scope: readScope, disabled: isFetching, exceptions: exceptionSupported, onReadState }}
         />
 
         {rustV2Mode ? <RustTransferPagination data={transfersData} page={page} onPageChange={handlePageChange} busy={isFetching} /> : (

@@ -13,6 +13,7 @@ import format from 'date-fns/format';
 import { admissionsApi } from '@/features/admissions/api';
 import { dischargeApi } from '@/features/discharge/api';
 import { DischargeCasePanel } from '@/features/discharge/components/DischargeCasePanel';
+import { canReviewDischargeCancellation } from '@/features/discharge/cancellationAccess';
 import { useAuth } from '@/lib/auth';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -387,8 +388,9 @@ export default function AdmissionDetailPage() {
   const lengthOfStayLabel = admission?.length_of_stay != null ? `${admission.length_of_stay} days` : 'N/A';
 
   const userRole = user?.user_type || user?.role;
-  const canViewDischargeCase = DISCHARGE_CASE_ROLES.has(userRole);
   const rustV2Mode = isRustV2ApiMode();
+  const canViewDischargeCase = DISCHARGE_CASE_ROLES.has(userRole)
+    || (rustV2Mode && canReviewDischargeCancellation(user));
   const medicalDischargeAvailable = !rustV2Mode;
   const backToWardPath = wardId ? `/wards/${wardId}` : '/wards';
   const backLabel = wardId ? 'Back to Ward' : 'Back to Wards';
@@ -500,7 +502,15 @@ export default function AdmissionDetailPage() {
         {canViewDischargeCase && (
           <DischargeCasePanel
             admissionId={admission.id}
+            patientId={patientId}
             title="Discharge Clearance"
+            onCancelled={loadAdmission}
+            onFinalized={(dischargedAt) => setAdmission((current) => current?.id === admission.id ? {
+              ...current,
+              status: 'discharged',
+              admission_status: 'discharged',
+              actual_discharge_date: dischargedAt,
+            } : current)}
           />
         )}
 

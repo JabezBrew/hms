@@ -7,8 +7,40 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
+            "/api/v2/billing/catalog-administration/categories",
+            get(billing::catalog_metadata::list_categories),
+        )
+        .route(
+            "/api/v2/billing/catalog-administration/categories/:id",
+            get(billing::catalog_metadata::category_detail),
+        )
+        .route(
+            "/api/v2/billing/catalog-administration/services/:id",
+            get(billing::catalog_metadata::service_detail),
+        )
+        .route(
+            "/api/v2/billing/catalog-administration/changes",
+            post(billing::catalog_metadata::publish),
+        )
+        .route(
+            "/api/v2/billing/catalog-administration/changes/:request_id",
+            get(billing::catalog_metadata::receipt),
+        )
+        .route(
             "/api/v2/billing/service-catalog",
             get(billing::list_service_catalog),
+        )
+        .route(
+            "/api/v2/billing/service-catalog/:id/price-baseline",
+            get(billing::get_service_price_baseline),
+        )
+        .route(
+            "/api/v2/billing/service-catalog/:id/price-versions",
+            get(billing::get_service_price_versions).post(billing::publish_service_price_version),
+        )
+        .route(
+            "/api/v2/billing/service-catalog/:id/price-versions/receipts/:request_id",
+            get(billing::get_service_price_receipt),
         )
         .route(
             "/api/v2/billing/service-prices",
@@ -37,6 +69,18 @@ pub fn routes() -> Router<AppState> {
             post(billing::search_patient_insurances),
         )
         .route(
+            "/api/v2/billing/insurance-administration/:kind/:id",
+            get(billing::get_insurance_record),
+        )
+        .route(
+            "/api/v2/billing/insurance-administration/changes",
+            post(billing::record_insurance_change),
+        )
+        .route(
+            "/api/v2/billing/insurance-administration/changes/:request_id",
+            get(billing::get_insurance_change_receipt),
+        )
+        .route(
             "/api/v2/billing/invoices",
             get(billing::list_invoices).post(billing::create_invoice),
         )
@@ -46,8 +90,16 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v2/billing/invoices/:id", get(billing::get_invoice))
         .route(
+            "/api/v2/billing/invoices/:id/print-detail",
+            get(billing::get_invoice_print_detail),
+        )
+        .route(
             "/api/v2/billing/invoices/:id/finalize",
             axum::routing::post(billing::finalize_invoice),
+        )
+        .route(
+            "/api/v2/billing/invoices/:id/payment-requests/:client_request_id",
+            get(billing::get_invoice_payment_request),
         )
         .route(
             "/api/v2/billing/payments",
@@ -90,6 +142,14 @@ pub fn routes() -> Router<AppState> {
             get(billing::get_receipt_by_payment),
         )
         .route(
+            "/api/v2/billing/discharge-balances",
+            get(billing::get_admission_billing_queue),
+        )
+        .route(
+            "/api/v2/billing/discharge-balances/:id",
+            get(billing::get_admission_billing_balance),
+        )
+        .route(
             "/api/v2/billing/discharge-clearances/:patient_id",
             axum::routing::post(billing::record_discharge_clearance),
         )
@@ -114,6 +174,18 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v2/billing/cash-sessions/:id/close",
             axum::routing::post(billing::close_cash_session),
+        )
+        .route(
+            "/api/v2/billing/cash-sessions/:id/review",
+            get(billing::get_cash_session_review).post(billing::record_cash_session_review),
+        )
+        .route(
+            "/api/v2/billing/cash-sessions/:id/movements",
+            get(billing::list_cash_movements).post(billing::record_cash_movement),
+        )
+        .route(
+            "/api/v2/billing/cash-sessions/:id/movements/receipts/:request_id",
+            get(billing::get_cash_movement_receipt),
         )
         .route(
             "/api/v2/nhis/claims",
@@ -141,6 +213,22 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v2/nhis/batches/:id/export",
             axum::routing::post(billing::export_batch),
+        )
+        .route(
+            "/api/v2/nhis/batches/:id/settlement-review",
+            get(billing::nhis_batch_settlement_review),
+        )
+        .route(
+            "/api/v2/nhis/batches/:id/record-submission",
+            post(billing::record_nhis_batch_submission),
+        )
+        .route(
+            "/api/v2/nhis/submission-receipts/:request_id",
+            get(billing::get_nhis_batch_submission_receipt),
+        )
+        .route(
+            "/api/v2/nhis/remittance-imports/:id/receipt",
+            get(billing::get_nhis_remittance_import_receipt),
         )
         .route(
             "/api/v2/nhis/remittance-imports",

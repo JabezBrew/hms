@@ -1,4 +1,5 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{rejection::JsonRejection, Path, Query, State};
+use axum::http::header::{HeaderName, CACHE_CONTROL};
 use axum::Json;
 use hms_domain::auth::{
     BreakGlassGrant, CurrentBreakGlassStatus, EndBreakGlassGrantsResponse,
@@ -6,10 +7,11 @@ use hms_domain::auth::{
 };
 use hms_domain::clinical::PatientChronicleSummary;
 use hms_domain::patients::{
-    CreatePatientRequest, PatientContextListGetQuery, PatientContextListItem,
-    PatientContextListQuery, PatientCurrentContexts, PatientDetail, PatientIdentityLookupRequest,
-    PatientIdentityLookupResponse, PatientListGetQuery, PatientListItem, PatientListQuery,
-    PatientRegistrationValidationRule, UpdatePatientRequest,
+    CreatePatientRequest, PatientContactDetails, PatientContextListGetQuery,
+    PatientContextListItem, PatientContextListQuery, PatientCurrentContexts, PatientDetail,
+    PatientIdentityLookupRequest, PatientIdentityLookupResponse, PatientListGetQuery,
+    PatientListItem, PatientListQuery, PatientRegistrationValidationRule,
+    UpdatePatientContactDetailsRequest, UpdatePatientRequest,
 };
 use uuid::Uuid;
 
@@ -20,6 +22,70 @@ use crate::services::patients::{
     ChronicleTimelineQuery, PatientChronicleStartup, PatientChronicleTimelineEntry,
 };
 use crate::state::AppState;
+
+type ContactDetailsResponse = (
+    [(HeaderName, &'static str); 1],
+    Json<ObjectResponse<PatientContactDetails>>,
+);
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/patients/{id}/contact-details",
+    operation_id = "getPatientContactDetails",
+    tag = "patients",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Patient id")),
+    responses(
+        (status = 200, description = "Current patient contact details", body = ObjectResponse<PatientContactDetails>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Patient access denied", body = ApiErrorResponse),
+        (status = 404, description = "Patient not found", body = ApiErrorResponse),
+        (status = 409, description = "Contact details unavailable", body = ApiErrorResponse)
+    )
+)]
+pub async fn get_patient_contact_details(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<ContactDetailsResponse, ApiError> {
+    let result = state
+        .patients_service()
+        .get_contact_details(&user, id)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v2/patients/{id}/contact-details",
+    operation_id = "patchPatientContactDetails",
+    tag = "patients",
+    security(("bearerAuth" = [])),
+    params(("id" = Uuid, Path, description = "Patient id")),
+    request_body = UpdatePatientContactDetailsRequest,
+    responses(
+        (status = 200, description = "Saved patient contact details", body = ObjectResponse<PatientContactDetails>),
+        (status = 400, description = "Invalid contact details", body = ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Patient access denied", body = ApiErrorResponse),
+        (status = 404, description = "Patient not found", body = ApiErrorResponse),
+        (status = 409, description = "Contact details changed or the update was unconfirmed", body = ApiErrorResponse)
+    )
+)]
+pub async fn update_patient_contact_details(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    payload: Result<Json<UpdatePatientContactDetailsRequest>, JsonRejection>,
+) -> Result<ContactDetailsResponse, ApiError> {
+    let Json(input) = payload
+        .map_err(|_| ApiError::bad_request("invalid_request", "Review the contact details."))?;
+    let result = state
+        .patients_service()
+        .update_contact_details(&user, id, input)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(result)))
+}
 
 #[utoipa::path(
     get,

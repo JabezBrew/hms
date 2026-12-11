@@ -5,10 +5,6 @@ import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
 import { ActionCard } from '@/components/dashboard';
-import { useTriageQueue } from '@/hooks/useVisitQueries';
-import { Skeleton } from '@/components/ui/skeleton';
-
-const DEFAULT_EMPTY_OBJECT = {};
 
 /**
  * Priority to color mapping
@@ -38,32 +34,24 @@ const PRIORITY_CONFIG = {
  * TriageQueueList - Displays triage queue entries grouped by status
  *
  * @param {Object} props
- * @param {Object} props.filters - Query filters (status, priority)
+ * @param {Array} props.entries - Triage queue entries
  * @param {Function} props.onTriage - Callback when triage action clicked
  * @param {Function} props.onAssign - Callback when assign action clicked
  * @param {Function} props.onCancel - Callback when cancel action clicked
  * @param {Function} props.onPatientClick - Callback when patient name clicked
  */
 export function TriageQueueList({
-  filters = DEFAULT_EMPTY_OBJECT,
+  entries,
   onTriage,
   onAssign,
   onCancel,
   onPatientClick,
 }) {
   const navigate = useNavigate();
-  const { data, isLoading, error } = useTriageQueue(filters);
-
-  // Group entries by status
-  const { waiting, triaged } = useMemo(() => {
-    if (!data?.results) return { waiting: [], triaged: [] };
-
-    const entries = data.results || data;
-    return {
-      waiting: entries.filter((e) => e.status === 'waiting'),
-      triaged: entries.filter((e) => e.status === 'triaged'),
-    };
-  }, [data]);
+  const { waiting, triaged } = useMemo(() => ({
+    waiting: entries.filter((entry) => entry.status === 'waiting'),
+    triaged: entries.filter((entry) => entry.status === 'triaged'),
+  }), [entries]);
 
   const handlePatientClick = (entry) => {
     if (onPatientClick) {
@@ -155,24 +143,6 @@ export function TriageQueueList({
       />
     );
   };
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-28" />
-        ))}
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4">
-        <p className="text-sm text-rose-400">Failed to load triage queue: {error.message}</p>
-      </div>
-    );
-  }
 
   const total = waiting.length + triaged.length;
 

@@ -33,6 +33,7 @@ pub enum FeatureKey {
     Referrals,
     Dashboards,
     Admin,
+    DepartmentRosters,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ToSchema)]
@@ -103,6 +104,10 @@ pub enum PermissionCode {
     AdminFeatureEntitlementsManage,
     #[serde(rename = "admin.staff.manage")]
     AdminStaffManage,
+    #[serde(rename = "roster.view")]
+    RosterView,
+    #[serde(rename = "roster.manage")]
+    RosterManage,
     #[serde(rename = "dashboard.view")]
     DashboardView,
     #[serde(rename = "notification.view")]

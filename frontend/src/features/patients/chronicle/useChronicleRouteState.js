@@ -17,9 +17,11 @@ export function useChronicleRouteState({
   const actionParam = searchParams.get('action');
   const referralIdParam = searchParams.get('referral_id');
   const admissionParam = searchParams.get('admission');
+  const advisoryParam = searchParams.get('advisory');
   const noteTypeParam = searchParams.get('note_type');
   const noteTitleParam = searchParams.get('title');
   const visitParam = searchParams.get(CHRONICLE_VISIT_PARAM);
+  const medicalSummaryCase = searchParams.get('summary_case');
   const chronicleModeParam = searchParams.get('mode');
   const wardRoundParam = searchParams.get('wardRound');
   const consultationParam = searchParams.get('consultation');
@@ -38,6 +40,7 @@ export function useChronicleRouteState({
   const routeAction = useMemo(() => ({
     actionParam,
     admissionParam,
+    advisoryParam,
     canUseStandaloneClinicalWorkflows,
     clearQueryParams,
     consultationParam,
@@ -47,6 +50,8 @@ export function useChronicleRouteState({
     openWardRoundMode,
     noteTitleParam,
     noteTypeParam,
+    medicalSummaryCase,
+    visitParam,
     patient,
     setRequestedDischargeAdmissionId,
     setRequestedTreatmentSheetAdmissionId,
@@ -54,6 +59,7 @@ export function useChronicleRouteState({
   }), [
     actionParam,
     admissionParam,
+    advisoryParam,
     canUseStandaloneClinicalWorkflows,
     clearQueryParams,
     consultationParam,
@@ -63,6 +69,8 @@ export function useChronicleRouteState({
     openWardRoundMode,
     noteTitleParam,
     noteTypeParam,
+    medicalSummaryCase,
+    visitParam,
     patient,
     setRequestedDischargeAdmissionId,
     setRequestedTreatmentSheetAdmissionId,

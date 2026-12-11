@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import CreditCard from 'lucide-react/dist/esm/icons/credit-card.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
@@ -11,6 +12,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useNavigate } from 'react-router-dom';
 import { usePatientInvoices } from '@/features/billing/hooks';
 import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
+import { currentNetworkReadOwnerValue, subscribeNetworkOwner } from '@/lib/api/v2/networkAccessGuard';
+import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
 const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
   style: 'currency',
@@ -26,12 +33,61 @@ const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
  * - Number of pending invoices
  * - Quick actions to view invoices or record payment
  */
-export default function InvoiceChronicleCard({ patientId, className }) {
-  const navigate = useNavigate();
-  const { user } = useAuth();
-  const { data: invoicesData, isLoading, error } = usePatientInvoices(patientId);
+function sameInvoiceFacts(left, right) {
+  return left === right || (Array.isArray(left) && Array.isArray(right) && left.length === right.length
+    && left.every((value, index) => Array.isArray(value) ? sameInvoiceFacts(value, right[index]) : Object.is(value, right[index])));
+}
+const copiedFacts = value => Array.isArray(value) ? [...value].sort() : [];
 
-  const invoices = invoicesData?.results || invoicesData || [];
+export default function InvoiceChronicleCard({ patientId, className }) {
+  const { user, sessionReady, getSessionBudget, getAccessToken } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
+  const networkOwner = useSyncExternalStore(subscribeNetworkOwner, currentNetworkReadOwnerValue, currentNetworkReadOwnerValue);
+  const rustV2Mode = isRustV2ApiMode();
+  const budget = typeof getSessionBudget === 'function' ? getSessionBudget() : null;
+  // Raw authority facts stay in RAM only. Hashes partition queries; they do
+  // not establish whether this observer still belongs to the same owner.
+  const token = rustV2Mode && typeof getAccessToken === 'function' ? getAccessToken() : null;
+  const access = user?.accessContext;
+  const capabilities = copiedFacts(user?.adminAccess?.capabilities || user?.admin_access?.capabilities);
+  const features = copiedFacts(access?.features), visibility = copiedFacts(access?.patient_visibility);
+  const canRead = !rustV2Mode || Boolean(typeof token === 'string' && token.length > 0 && user?.id && user.accessContext?.facility_id && user.accessContext.active_profile
+    && sessionReady === true && Number.isFinite(budget?.remaining) && budget.remaining > 0
+    && Number.isFinite(budget.localRemaining) && budget.localRemaining > 0 && !budget.checking
+    && features.includes('billing') && visibility.includes('demographics')
+    && capabilities.includes('billing.view') && capabilities.includes('patient.demographics.view')
+    && network?.networkConfirmed === true && network.canRead === true);
+  const scope = hashQueryValue(JSON.stringify([requestAuthorizationScope(user, transport), networkOwner]));
+  const decision = network?.networkDecision;
+  const facts = rustV2Mode ? [user?.id, user?.facilityCode, access?.facility_id, access?.active_profile,
+    access?.session_version, access?.permission_version, capabilities, features, visibility, token, transport,
+    networkOwner, decision?.classification, decision?.mode, decision?.policy_version, decision?.read_only,
+    decision?.access_allowed, patientId, canRead] : null;
+  const [lifetime, setLifetime] = useState(() => ({ facts, generation: 0 }));
+  const current = sameInvoiceFacts(lifetime.facts, facts);
+  useLayoutEffect(() => {
+    if (!current) setLifetime(previous => sameInvoiceFacts(previous.facts, facts) ? previous
+      : { facts, generation: previous.generation + 1 });
+  }, [current, facts]);
+  // Conceal and disable before the next observer mounts, including when opaque
+  // key hashes collide. The generation is a local lifetime, never permission.
+  return <ScopedInvoiceChronicleCard key={rustV2Mode ? lifetime.generation : 'legacy'}
+    patientId={patientId} className={className} user={user} rustV2Mode={rustV2Mode} scope={scope} canRead={canRead && (!rustV2Mode || current)} />;
+}
+
+function ScopedInvoiceChronicleCard({ patientId, className, user, rustV2Mode, scope, canRead }) {
+  const navigate = useNavigate();
+  // Partition this optional observer without changing the shared billing hook.
+  // The Rust adapter constructs its existing body; these opaque values stay in
+  // the query key. A new mount must not reuse an earlier observer's invoices.
+  const [observer] = useState(() => crypto.randomUUID());
+  const params = rustV2Mode ? { authorization_scope: scope, observer_scope: observer } : {};
+  const query = usePatientInvoices(patientId, params, { enabled: canRead });
+  if (!canRead) return null; // Disabled queries can still expose retained data.
+  const { data: invoicesData, isLoading, error, isFetching, isFetchedAfterMount } = query;
+  const confirming = rustV2Mode && (!isFetchedAfterMount || isFetching);
+  const invoices = confirming || error ? [] : invoicesData?.results || invoicesData || [];
   const userRole = user?.role || user?.user_type;
   const canManageBilling = ['admin', 'billing'].includes(userRole);
 
@@ -51,7 +107,7 @@ export default function InvoiceChronicleCard({ patientId, className }) {
     { outstanding: 0, pendingCount: 0, overdueCount: 0, total: 0 }
   );
 
-  if (isLoading) {
+  if (isLoading || confirming) {
     return (
       <div className={cn("bg-card border border-border rounded-xl p-4", className)}>
         <Skeleton className="h-6 w-32 mb-3" />

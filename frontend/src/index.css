@@ -4,9 +4,9 @@
 @custom-variant dark (&:is(.dark *));
 
 /* ============================================
-   CLINICAL CHRONICLE DESIGN SYSTEM
-   Typography: Cormorant Garamond (display), DM Sans (interface), IBM Plex Mono (data)
-   Palette: Warm stone with bronze actions and amber/rose/emerald clinical accents
+   HMS RIVERSTONE DESIGN SYSTEM
+   Typography: Timeless Serif (editorial display), Timeless (interface), IBM Plex Mono (clinical codes)
+   Palette: River Teal (#196b5b), Warm Stone (#f5f6f2), Crisp Paper (#ffffff), Sage (#e5f1e9)
    ============================================ */
 
 @theme inline {
@@ -16,6 +16,7 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
+  --radius-panel: var(--radius-panel-token);
 
   /* Core colors */
   --color-background: var(--background);
@@ -54,7 +55,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  /* Chronicle accent colors */
+  /* Chronicle & clinical semantic accents */
   --color-chronicle-amber: var(--chronicle-amber);
   --color-chronicle-emerald: var(--chronicle-emerald);
   --color-chronicle-rose: var(--chronicle-rose);
@@ -68,108 +69,152 @@
 }
 
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
+  --radius-panel-token: 24px;
+  --radius-card: 14px;
 
-  /* Light mode - Warm cream base */
-  --background: oklch(0.975 0.004 70);
-  --foreground: oklch(0.22 0.012 55);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.15 0.01 50);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.15 0.01 50);
-  --primary: oklch(0.49 0.10 57);
-  --primary-foreground: oklch(0.99 0.003 70);
-  --secondary: oklch(0.95 0.005 60);
-  --secondary-foreground: oklch(0.25 0.01 50);
-  --muted: oklch(0.95 0.005 60);
-  --muted-foreground: oklch(0.46 0.012 55);
-  --accent: oklch(0.95 0.005 60);
-  --accent-foreground: oklch(0.25 0.01 50);
-  --destructive: oklch(0.60 0.22 25);
-  --border: oklch(0.90 0.005 60);
-  --input: oklch(0.64 0.01 60);
-  --ring: oklch(0.49 0.10 57);
+  /* Riverstone Warm Stone & River Teal tokens */
+  --surface-page: #f5f6f2;
+  --surface-sidebar: #fafaf7;
+  --surface-paper: #ffffff;
+  --surface-hover: #f0f4ee;
+  --surface-selected: #e5f1e9;
+  --surface-tint: #f2f7f4;
+  --line-soft: #eaefea;
+  --shadow-card: 0 2px 8px rgb(32 51 45 / 0.04), 0 12px 32px rgb(32 51 45 / 0.05);
+  --shadow-control: 0 1px 2px rgb(32 51 45 / 0.05);
 
-  /* Chronicle accents */
-  --chronicle-amber: oklch(0.75 0.18 55);
-  --chronicle-emerald: oklch(0.70 0.17 155);
-  --chronicle-rose: oklch(0.65 0.22 15);
-  --chronicle-sky: oklch(0.70 0.15 230);
-  --chronicle-amber-foreground: oklch(0.43 0.09 57);
-  --chronicle-emerald-foreground: oklch(0.42 0.09 155);
-  --chronicle-rose-foreground: oklch(0.45 0.16 15);
-  --chronicle-sky-foreground: oklch(0.43 0.09 230);
+  /* Light mode semantic tokens */
+  --background: #f5f6f2;
+  --foreground: #20332d;
+  --card: #ffffff;
+  --card-foreground: #20332d;
+  --popover: #ffffff;
+  --popover-foreground: #20332d;
+  --primary: #196b5b;
+  --primary-hover: #15594d;
+  --primary-foreground: #ffffff;
+  --secondary: #e5f1e9;
+  --secondary-foreground: #20332d;
+  --muted: #f0f4ee;
+  --muted-foreground: #5e6d65;
+  --accent: #f0f4ee;
+  --accent-foreground: #20332d;
+  --destructive: #9c315e;
+  --border: #dfe5df;
+  --input: #becac2;
+  --ring: #196b5b;
+
+  /* Clinical & Chronicle semantic accents (Riverstone soft-pill tones) */
+  --chronicle-amber: #c97f17;
+  --chronicle-emerald: #226d4d;
+  --chronicle-rose: #9c315e;
+  --chronicle-sky: #2856a1;
+  --chronicle-amber-bg: #fff0d8;
+  --chronicle-emerald-bg: #dff3e8;
+  --chronicle-rose-bg: #fbe8f0;
+  --chronicle-sky-bg: #e1ebff;
+  --chronicle-amber-border: #edd5b0;
+  --chronicle-emerald-border: #bfe3cf;
+  --chronicle-rose-border: #ecc8d8;
+  --chronicle-sky-border: #c4d7fb;
+  --chronicle-amber-foreground: #875615;
+  --chronicle-emerald-foreground: #1e5737;
+  --chronicle-rose-foreground: #9c315e;
+  --chronicle-sky-foreground: #2856a1;
 
   /* Charts */
-  --chart-1: oklch(0.75 0.18 55);
-  --chart-2: oklch(0.70 0.17 155);
-  --chart-3: oklch(0.65 0.22 15);
-  --chart-4: oklch(0.70 0.15 230);
-  --chart-5: oklch(0.70 0.15 290);
+  --chart-1: #196b5b;
+  --chart-2: #2b9f65;
+  --chart-3: #9c315e;
+  --chart-4: #3d79ea;
+  --chart-5: #8b63de;
 
-  /* Sidebar */
-  --sidebar: oklch(0.99 0.003 70);
-  --sidebar-foreground: oklch(0.15 0.01 50);
-  --sidebar-primary: oklch(0.49 0.10 57);
-  --sidebar-primary-foreground: oklch(0.99 0.003 70);
-  --sidebar-accent: oklch(0.94 0.016 70);
-  --sidebar-accent-foreground: oklch(0.36 0.06 57);
-  --sidebar-border: oklch(0.90 0.005 60);
-  --sidebar-ring: oklch(0.49 0.10 57);
+  /* Floating Sidebar */
+  --sidebar: #fafaf7;
+  --sidebar-foreground: #20332d;
+  --sidebar-primary: #196b5b;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f0f4ee;
+  --sidebar-accent-foreground: #15594d;
+  --sidebar-border: #dfe5df;
+  --sidebar-ring: #196b5b;
 
-  /* Fonts */
-  --font-fraunces: 'Cormorant Garamond', Georgia, serif;
-  --font-dm-sans: 'DM Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Fonts (legacy CSS var names preserved for full compatibility) */
+  --font-fraunces: 'Timeless Serif', Georgia, serif;
+  --font-dm-sans: 'Timeless', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-ibm-plex-mono: 'IBM Plex Mono', ui-monospace, monospace;
 }
 
 .dark {
-  /* Dark mode - Warm charcoal base (Chronicle theme) */
-  --background: oklch(0.14 0.01 50);
-  --foreground: oklch(0.97 0.005 60);
-  --card: oklch(0.18 0.01 50);
-  --card-foreground: oklch(0.97 0.005 60);
-  --popover: oklch(0.18 0.01 50);
-  --popover-foreground: oklch(0.97 0.005 60);
-  --primary: oklch(0.75 0.18 55);
-  --primary-foreground: oklch(0.14 0.01 50);
-  --secondary: oklch(0.22 0.01 50);
-  --secondary-foreground: oklch(0.90 0.005 60);
-  --muted: oklch(0.22 0.01 50);
-  --muted-foreground: oklch(0.72 0.01 50);
-  --accent: oklch(0.22 0.01 50);
-  --accent-foreground: oklch(0.90 0.005 60);
-  --destructive: oklch(0.65 0.22 15);
-  --border: oklch(0.25 0.01 50);
-  --input: oklch(0.50 0.01 50);
-  --ring: oklch(0.75 0.18 55);
+  color-scheme: dark;
 
-  /* Chronicle accents - slightly brighter for dark mode */
-  --chronicle-amber: oklch(0.78 0.18 55);
-  --chronicle-emerald: oklch(0.72 0.17 155);
-  --chronicle-rose: oklch(0.68 0.22 15);
-  --chronicle-sky: oklch(0.72 0.15 230);
-  --chronicle-amber-foreground: oklch(0.82 0.12 65);
-  --chronicle-emerald-foreground: oklch(0.80 0.12 155);
-  --chronicle-rose-foreground: oklch(0.80 0.13 15);
-  --chronicle-sky-foreground: oklch(0.80 0.10 230);
+  /* Dark mode - Deep River Slate */
+  --surface-page: #0f1715;
+  --surface-sidebar: #141f1c;
+  --surface-paper: #172421;
+  --surface-hover: #1e2f2b;
+  --surface-selected: #1c3b34;
+  --surface-tint: #182925;
+  --line-soft: #22342f;
+  --shadow-card: 0 2px 10px rgb(0 0 0 / 0.28), 0 12px 32px rgb(0 0 0 / 0.32);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.24);
+
+  --background: #0f1715;
+  --foreground: #edf3f0;
+  --card: #172421;
+  --card-foreground: #edf3f0;
+  --popover: #1a2925;
+  --popover-foreground: #edf3f0;
+  --primary: #44b59e;
+  --primary-hover: #58c7b0;
+  --primary-foreground: #0c1916;
+  --secondary: #1e2f2b;
+  --secondary-foreground: #dce7e2;
+  --muted: #1e2f2b;
+  --muted-foreground: #96aba1;
+  --accent: #1e2f2b;
+  --accent-foreground: #edf3f0;
+  --destructive: #e06b97;
+  --border: #263833;
+  --input: #3a514a;
+  --ring: #44b59e;
+
+  /* Clinical & Chronicle accents - luminous for dark surfaces */
+  --chronicle-amber: #f0b14b;
+  --chronicle-emerald: #54c490;
+  --chronicle-rose: #e67aa2;
+  --chronicle-sky: #74a9f5;
+  --chronicle-amber-bg: rgb(240 177 75 / 0.14);
+  --chronicle-emerald-bg: rgb(84 196 144 / 0.14);
+  --chronicle-rose-bg: rgb(230 122 162 / 0.16);
+  --chronicle-sky-bg: rgb(116 169 245 / 0.15);
+  --chronicle-amber-border: rgb(240 177 75 / 0.28);
+  --chronicle-emerald-border: rgb(84 196 144 / 0.28);
+  --chronicle-rose-border: rgb(230 122 162 / 0.30);
+  --chronicle-sky-border: rgb(116 169 245 / 0.28);
+  --chronicle-amber-foreground: #f6c978;
+  --chronicle-emerald-foreground: #7ed9ae;
+  --chronicle-rose-foreground: #f2a2bf;
+  --chronicle-sky-foreground: #9ec4fb;
 
   /* Charts */
-  --chart-1: oklch(0.78 0.18 55);
-  --chart-2: oklch(0.72 0.17 155);
-  --chart-3: oklch(0.68 0.22 15);
-  --chart-4: oklch(0.72 0.15 230);
-  --chart-5: oklch(0.72 0.15 290);
+  --chart-1: #44b59e;
+  --chart-2: #54c490;
+  --chart-3: #e67aa2;
+  --chart-4: #74a9f5;
+  --chart-5: #b294f8;
 
-  /* Sidebar */
-  --sidebar: oklch(0.12 0.01 50);
-  --sidebar-foreground: oklch(0.97 0.005 60);
-  --sidebar-primary: oklch(0.78 0.18 55);
-  --sidebar-primary-foreground: oklch(0.12 0.01 50);
-  --sidebar-accent: oklch(0.20 0.01 50);
-  --sidebar-accent-foreground: oklch(0.90 0.005 60);
-  --sidebar-border: oklch(0.22 0.01 50);
-  --sidebar-ring: oklch(0.78 0.18 55);
+  /* Floating Sidebar */
+  --sidebar: #141f1c;
+  --sidebar-foreground: #edf3f0;
+  --sidebar-primary: #44b59e;
+  --sidebar-primary-foreground: #0c1916;
+  --sidebar-accent: #1e2f2b;
+  --sidebar-accent-foreground: #7ed9ae;
+  --sidebar-border: #263833;
+  --sidebar-ring: #44b59e;
 }
 
 @layer base {
@@ -188,12 +233,29 @@
   body {
     @apply bg-background text-foreground;
     font-family: var(--font-dm-sans);
+    font-synthesis: none;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     line-height: 1.5;
   }
 
   html {
     scroll-padding-top: 5rem;
+  }
+
+  ::selection {
+    background: var(--surface-selected);
+    color: var(--foreground);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
   }
 
   button,
@@ -203,6 +265,14 @@
     font: inherit;
   }
 
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
+
   #main-content:focus {
     outline: none;
   }
@@ -210,25 +280,69 @@
   /* Typography classes */
   .font-display {
     font-family: var(--font-fraunces);
+    font-weight: 400;
+    letter-spacing: -0.025em;
   }
 
   .font-heading {
     font-family: var(--font-dm-sans);
+    letter-spacing: -0.02em;
   }
 
   .font-mono {
     font-family: var(--font-ibm-plex-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }
 
 /* ============================================
-   CHRONICLE ANIMATIONS
+   RIVERSTONE FLOATING WORKSPACE SHELL
+   ============================================ */
+
+.hms-workspace-shell {
+  background: var(--surface-page);
+}
+
+.hms-workspace-sheet {
+  background: var(--surface-paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel-token);
+  box-shadow: var(--shadow-card);
+  overflow: clip;
+}
+
+.hms-floating-sidebar-inner {
+  background: var(--sidebar);
+  border: 1px solid var(--surface-paper);
+  border-radius: var(--radius-panel-token);
+  box-shadow: var(--shadow-card);
+}
+
+.dark .hms-floating-sidebar-inner {
+  border-color: var(--sidebar-border);
+}
+
+@media (max-width: 767px) {
+  .hms-workspace-sheet {
+    border-radius: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    box-shadow: none;
+  }
+}
+
+/* ============================================
+   CHRONICLE & MOTION ANIMATIONS
    ============================================ */
 
 @keyframes chronicle-enter {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -248,7 +362,7 @@
 @keyframes chronicle-scale-in {
   from {
     opacity: 0;
-    transform: scale(0.95);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
@@ -258,16 +372,16 @@
 
 @keyframes node-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 oklch(0.75 0.18 55 / 0.4);
+    box-shadow: 0 0 0 0 rgb(25 107 91 / 0.32);
   }
   50% {
-    box-shadow: 0 0 0 8px oklch(0.75 0.18 55 / 0);
+    box-shadow: 0 0 0 8px rgb(25 107 91 / 0);
   }
 }
 
 @keyframes vital-update {
   0% {
-    background-color: oklch(0.75 0.18 55 / 0.2);
+    background-color: var(--surface-selected);
   }
   100% {
     background-color: transparent;
@@ -285,7 +399,7 @@
 
 @keyframes glow-pulse {
   0%, 100% {
-    opacity: 0.5;
+    opacity: 0.55;
   }
   50% {
     opacity: 1;
@@ -305,15 +419,15 @@
 
 /* Animation utility classes */
 .animate-chronicle-enter {
-  animation: chronicle-enter 0.5s ease-out both;
+  animation: chronicle-enter 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .animate-chronicle-fade {
-  animation: chronicle-fade-in 0.3s ease-out both;
+  animation: chronicle-fade-in 0.24s ease-out both;
 }
 
 .animate-chronicle-scale {
-  animation: chronicle-scale-in 0.3s ease-out both;
+  animation: chronicle-scale-in 0.24s ease-out both;
 }
 
 .animate-node-pulse {
@@ -328,7 +442,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    oklch(1 0 0 / 0.1) 50%,
+    rgb(255 255 255 / 0.14) 50%,
     transparent 100%
   );
   background-size: 200% 100%;
@@ -340,7 +454,7 @@
 }
 
 .loading-spinner {
-  color: var(--chronicle-amber, #d97706);
+  color: var(--primary);
   overflow: visible;
 }
 
@@ -353,7 +467,7 @@
 
 .loading-spinner__back {
   stroke: currentColor;
-  opacity: 0.1;
+  opacity: 0.14;
 }
 
 .loading-spinner__front {
@@ -391,32 +505,32 @@
 
 /* Staggered animation delays */
 .stagger-1 { animation-delay: 0ms; }
-.stagger-2 { animation-delay: 50ms; }
-.stagger-3 { animation-delay: 100ms; }
-.stagger-4 { animation-delay: 150ms; }
-.stagger-5 { animation-delay: 200ms; }
-.stagger-6 { animation-delay: 250ms; }
-.stagger-7 { animation-delay: 300ms; }
-.stagger-8 { animation-delay: 350ms; }
-.stagger-9 { animation-delay: 400ms; }
-.stagger-10 { animation-delay: 450ms; }
+.stagger-2 { animation-delay: 40ms; }
+.stagger-3 { animation-delay: 80ms; }
+.stagger-4 { animation-delay: 120ms; }
+.stagger-5 { animation-delay: 160ms; }
+.stagger-6 { animation-delay: 200ms; }
+.stagger-7 { animation-delay: 240ms; }
+.stagger-8 { animation-delay: 280ms; }
+.stagger-9 { animation-delay: 320ms; }
+.stagger-10 { animation-delay: 360ms; }
 
 /* ============================================
    CHRONICLE COMPONENT STYLES
    ============================================ */
 
-/* Chronicle card hover glow effect */
+/* Subtle hover tint matching Riverstone worklist cards */
 .chronicle-card-glow {
-  @apply relative;
+  @apply relative transition-colors duration-150;
 }
 
 .chronicle-card-glow::before {
   content: '';
-  @apply absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-500 pointer-events-none;
+  @apply absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 pointer-events-none;
   background: radial-gradient(
-    600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    oklch(0.75 0.18 55 / 0.1),
-    transparent 40%
+    520px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgb(25 107 91 / 0.06),
+    transparent 45%
   );
 }
 
@@ -429,47 +543,47 @@
   @apply absolute left-0 top-0 bottom-0 w-px;
   background: linear-gradient(
     to bottom,
-    oklch(0.75 0.18 55),
-    oklch(0.25 0.01 50),
-    oklch(0.20 0.01 50)
+    var(--primary),
+    var(--border),
+    var(--line-soft)
   );
 }
 
 .timeline-node {
   @apply absolute left-0 top-1 -translate-x-1/2 w-3 h-3 rounded-full;
-  @apply ring-4 ring-background;
+  @apply ring-4 ring-card;
 }
 
 .timeline-node-amber {
-  @apply bg-[oklch(0.75_0.18_55)];
-  box-shadow: 0 0 12px oklch(0.75 0.18 55 / 0.5);
+  background-color: var(--chronicle-amber);
+  box-shadow: 0 0 0 3px var(--chronicle-amber-bg);
 }
 
 .timeline-node-emerald {
-  @apply bg-[oklch(0.70_0.17_155)];
-  box-shadow: 0 0 12px oklch(0.70 0.17 155 / 0.5);
+  background-color: var(--chronicle-emerald);
+  box-shadow: 0 0 0 3px var(--chronicle-emerald-bg);
 }
 
 .timeline-node-rose {
-  @apply bg-[oklch(0.65_0.22_15)];
-  box-shadow: 0 0 12px oklch(0.65 0.22 15 / 0.5);
+  background-color: var(--chronicle-rose);
+  box-shadow: 0 0 0 3px var(--chronicle-rose-bg);
 }
 
 .timeline-node-sky {
-  @apply bg-[oklch(0.70_0.15_230)];
-  box-shadow: 0 0 12px oklch(0.70 0.15 230 / 0.5);
+  background-color: var(--chronicle-sky);
+  box-shadow: 0 0 0 3px var(--chronicle-sky-bg);
 }
 
 /* Status ribbon for priority indication */
 .status-ribbon {
-  @apply absolute -left-px top-8 bottom-8 w-1 rounded-full;
+  @apply absolute -left-px top-6 bottom-6 w-[3px] rounded-full;
 }
 
 .status-ribbon-critical {
   background: linear-gradient(
     to bottom,
-    oklch(0.65 0.22 15),
-    oklch(0.65 0.22 15 / 0.5),
+    var(--chronicle-rose),
+    rgb(156 49 94 / 0.45),
     transparent
   );
 }
@@ -477,8 +591,8 @@
 .status-ribbon-warning {
   background: linear-gradient(
     to bottom,
-    oklch(0.75 0.18 55),
-    oklch(0.75 0.18 55 / 0.5),
+    var(--chronicle-amber),
+    rgb(201 127 23 / 0.45),
     transparent
   );
 }
@@ -486,51 +600,61 @@
 .status-ribbon-stable {
   background: linear-gradient(
     to bottom,
-    oklch(0.70 0.17 155),
-    oklch(0.70 0.17 155 / 0.5),
+    var(--chronicle-emerald),
+    rgb(34 109 77 / 0.45),
     transparent
   );
 }
 
-/* Gradient dividers */
+/* Hairline dividers */
 .divider-gradient {
   @apply h-px;
   background: linear-gradient(
     to right,
     transparent,
-    oklch(0.25 0.01 50),
+    var(--border),
     transparent
   );
 }
 
-/* Chronicle badge variants */
+/* Chronicle & Riverstone soft-pill badge variants */
 .badge-chronicle-amber {
-  @apply px-2 py-1 rounded-full font-mono text-xs border;
-  @apply bg-[oklch(0.75_0.18_55_/_0.1)] border-[oklch(0.75_0.18_55_/_0.2)];
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-amber-bg);
+  border-color: var(--chronicle-amber-border);
   color: var(--chronicle-amber-foreground);
 }
 
 .badge-chronicle-emerald {
-  @apply px-2 py-1 rounded-full font-mono text-xs border;
-  @apply bg-[oklch(0.70_0.17_155_/_0.1)] border-[oklch(0.70_0.17_155_/_0.2)];
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-emerald-bg);
+  border-color: var(--chronicle-emerald-border);
   color: var(--chronicle-emerald-foreground);
 }
 
 .badge-chronicle-rose {
-  @apply px-2 py-1 rounded-full font-mono text-xs border;
-  @apply bg-[oklch(0.65_0.22_15_/_0.1)] border-[oklch(0.65_0.22_15_/_0.2)];
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-rose-bg);
+  border-color: var(--chronicle-rose-border);
   color: var(--chronicle-rose-foreground);
 }
 
 .badge-chronicle-sky {
-  @apply px-2 py-1 rounded-full font-mono text-xs border;
-  @apply bg-[oklch(0.70_0.15_230_/_0.1)] border-[oklch(0.70_0.15_230_/_0.2)];
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-sky-bg);
+  border-color: var(--chronicle-sky-border);
   color: var(--chronicle-sky-foreground);
 }
 
-/* Scrollbar styling for chronicle theme */
+/* Scrollbar styling */
+.chronicle-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--input) transparent;
+}
+
 .chronicle-scrollbar::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 
 .chronicle-scrollbar::-webkit-scrollbar-track {
@@ -542,5 +666,5 @@
 }
 
 .chronicle-scrollbar::-webkit-scrollbar-thumb:hover {
-  @apply bg-muted-foreground/50;
+  @apply bg-muted-foreground/40;
 }

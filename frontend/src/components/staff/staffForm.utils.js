@@ -56,16 +56,18 @@ export const stepFieldsByKey = {
 
 export const isPractitionerUserType = (userType) => userType === 'doctor' || userType === 'nurse';
 
-export const staffStepDefsForRole = (userType) => (
-  staffStepDefs.filter((step) => step.key !== 'credentials' || isPractitionerUserType(userType))
-);
+export const staffStepDefsForRole = (userType, includePersonalDetails = true) => staffStepDefs.filter((step) => (
+  (step.key !== 'credentials' || isPractitionerUserType(userType))
+  && (step.key !== 'contact' || includePersonalDetails)
+));
 
-export const staffFormSchema = z.object({
+const dateOfBirth = z.date({ error: issue => issue.input === undefined ? 'Date of birth is required' : undefined });
+const staffFields = z.object({
   email: z.string().trim().email({ message: "Please enter a valid email address" }),
   first_name: z.string().trim().min(1, { message: "First name is required" }),
   last_name: z.string().trim().min(1, { message: "Last name is required" }),
   phone_number: z.string().trim().optional(),
-  date_of_birth: z.date({ error: issue => issue.input === undefined ? "Date of birth is required" : undefined }),
+  date_of_birth: dateOfBirth.optional(),
   user_type: z.enum(staffRoleValues, { error: issue => issue.input === undefined ? "Please select a user type" : undefined }),
   department: z.string().trim().min(1, { message: "Department is required" }),
   position: z.string().trim().min(1, { message: "Position is required" }),
@@ -79,7 +81,9 @@ export const staffFormSchema = z.object({
   state: z.string().trim().optional(),
   postal_code: z.string().trim().optional(),
   country: z.string().trim().optional(),
-}).superRefine((data, ctx) => {
+});
+
+function validateStaffFields(data, ctx) {
   const today = new Date();
   const minDate = new Date("1900-01-01");
 
@@ -148,7 +152,10 @@ export const staffFormSchema = z.object({
       });
     }
   }
-});
+}
+
+export const staffFormSchema = staffFields.extend({ date_of_birth: dateOfBirth }).superRefine(validateStaffFields);
+export const rustStaffFormSchema = staffFields.superRefine(validateStaffFields);
 
 export const defaultValues = {
   email: "",
@@ -184,19 +191,24 @@ export const buildRegistrationPayload = (values, options = {}) => {
     email: normalizeText(values.email)?.toLowerCase(),
     first_name: normalizeText(values.first_name),
     last_name: normalizeText(values.last_name),
-    phone_number: normalizeText(values.phone_number) || '',
-    date_of_birth: format(values.date_of_birth, 'yyyy-MM-dd'),
     user_type: values.user_type,
     department: normalizeText(resolvedDepartment),
     position: normalizeText(values.position),
     hire_date: format(values.hire_date, 'yyyy-MM-dd'),
-    address_line1: normalizeText(values.address_line1) || '',
-    address_line2: normalizeText(values.address_line2) || '',
-    city: normalizeText(values.city) || '',
-    state: normalizeText(values.state) || '',
-    postal_code: normalizeText(values.postal_code) || '',
-    country: normalizeText(values.country) || '',
   };
+
+  if (options.includePersonalDetails !== false) {
+    Object.assign(payload, {
+      phone_number: normalizeText(values.phone_number) || '',
+      date_of_birth: format(values.date_of_birth, 'yyyy-MM-dd'),
+      address_line1: normalizeText(values.address_line1) || '',
+      address_line2: normalizeText(values.address_line2) || '',
+      city: normalizeText(values.city) || '',
+      state: normalizeText(values.state) || '',
+      postal_code: normalizeText(values.postal_code) || '',
+      country: normalizeText(values.country) || '',
+    });
+  }
 
   if (isUuid(selectedDepartmentValue)) {
     payload.department_unit_id = selectedDepartmentValue;

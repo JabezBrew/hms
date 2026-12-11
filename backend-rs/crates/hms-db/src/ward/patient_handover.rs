@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
+pub mod outpatient;
+
 #[derive(Clone)]
 pub struct HandoverActor {
     pub facility_id: Uuid,
@@ -133,7 +135,7 @@ pub async fn context(
     id: Uuid,
 ) -> anyhow::Result<Option<(Uuid, Uuid, Uuid)>> {
     Ok(sqlx::query_as(
-        "SELECT patient_id,admission_case_id,ward_id FROM patient_handovers WHERE facility_id=$1 AND id=$2",
+        "SELECT patient_id,admission_case_id,ward_id FROM patient_handovers WHERE facility_id=$1 AND id=$2 AND ward_id IS NOT NULL",
     )
     .bind(facility)
     .bind(id)
@@ -294,7 +296,7 @@ pub async fn detail(
     id: Uuid,
 ) -> anyhow::Result<PatientHandoverDetail> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT id FROM patient_handovers WHERE facility_id=$1 AND id=$2 FOR SHARE")
+    sqlx::query("SELECT id FROM patient_handovers WHERE facility_id=$1 AND id=$2 AND ward_id IS NOT NULL FOR SHARE")
         .bind(facility)
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -343,13 +345,18 @@ async fn read_transaction<'a>(
     pool: &'a PgPool,
     actor: &mut HandoverActor,
     id: Uuid,
+    care_context: Option<(Uuid, Uuid)>,
 ) -> anyhow::Result<Transaction<'a, Postgres>> {
     let mut tx = pool.begin().await?;
+    let (patient, admission) = care_context.unzip();
     let ward: Uuid = sqlx::query_scalar(
-        "SELECT ward_id FROM patient_handovers WHERE facility_id=$1 AND id=$2 FOR SHARE",
+        "SELECT ward_id FROM patient_handovers WHERE facility_id=$1 AND id=$2 AND ward_id IS NOT NULL
+         AND ($3::uuid IS NULL OR (patient_id=$3 AND admission_case_id=$4)) FOR SHARE",
     )
     .bind(actor.facility_id)
     .bind(id)
+    .bind(patient)
+    .bind(admission)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(HandoverError::NotFound)?;
@@ -364,7 +371,7 @@ pub async fn detail_for_user(
     id: Uuid,
 ) -> anyhow::Result<PatientHandoverDetail> {
     let facility = actor.facility_id;
-    let mut tx = read_transaction(pool, &mut actor, id).await?;
+    let mut tx = read_transaction(pool, &mut actor, id, None).await?;
     let value = detail_tx(&mut tx, facility, id).await?;
     check_deadline(&mut tx, &actor).await?;
     tx.commit().await?;
@@ -378,7 +385,19 @@ pub async fn history_for_user(
     limit: i64,
 ) -> anyhow::Result<Vec<PatientHandoverHistoryItem>> {
     let facility = actor.facility_id;
-    let mut tx = read_transaction(pool, &mut actor, id).await?;
+    let mut tx = read_transaction(pool, &mut actor, id, None).await?;
+    let values = history_tx(&mut tx, facility, id, cursor, limit).await?;
+    check_deadline(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(values)
+}
+async fn history_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    facility: Uuid,
+    id: Uuid,
+    cursor: Option<WardCursor>,
+    limit: i64,
+) -> anyhow::Result<Vec<PatientHandoverHistoryItem>> {
     let mut q=QueryBuilder::<Postgres>::new("SELECT r.id,r.handover_id,r.revision,r.kind,r.recorded_by_user_id,u.display_name AS recorded_by_display_name,r.recorded_at FROM patient_handover_revisions r JOIN users u ON u.id=r.recorded_by_user_id AND u.facility_id=r.facility_id");
     q.push(" WHERE r.facility_id=")
         .push_bind(facility)
@@ -393,9 +412,11 @@ pub async fn history_for_user(
     }
     q.push(" ORDER BY r.recorded_at DESC,r.id DESC LIMIT ")
         .push_bind(limit.clamp(1, 101));
-    let rows = q.build_query_as::<HistoryRow>().fetch_all(&mut *tx).await?;
-    let values = rows
-        .into_iter()
+    let rows = q
+        .build_query_as::<HistoryRow>()
+        .fetch_all(&mut **tx)
+        .await?;
+    rows.into_iter()
         .map(|r| {
             Ok(PatientHandoverHistoryItem {
                 id: r.id,
@@ -407,10 +428,7 @@ pub async fn history_for_user(
                 recorded_at: r.recorded_at,
             })
         })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    check_deadline(&mut tx, &actor).await?;
-    tx.commit().await?;
-    Ok(values)
+        .collect()
 }
 pub async fn revision_for_user(
     pool: &PgPool,
@@ -419,7 +437,7 @@ pub async fn revision_for_user(
     version: Uuid,
 ) -> anyhow::Result<PatientHandoverRevision> {
     let facility = actor.facility_id;
-    let mut tx = read_transaction(pool, &mut actor, id).await?;
+    let mut tx = read_transaction(pool, &mut actor, id, None).await?;
     let value = revision(
         sqlx::query_as::<_, RevisionRow>(&format!(
             "{REVISION} WHERE r.facility_id=$1 AND r.handover_id=$2 AND r.id=$3"
@@ -445,7 +463,7 @@ pub async fn receipt_for_user(
     let user = actor.user_id;
     let id:Option<Uuid>=sqlx::query_scalar("SELECT result_id FROM patient_handover_commands WHERE facility_id=$1 AND patient_id=$2 AND actor_user_id=$3 AND request_key_hash=$4 AND receipt IS NOT NULL").bind(facility).bind(patient).bind(user).bind(digest(key.as_bytes())).fetch_optional(pool).await?;
     let Some(id) = id else { return Ok(None) };
-    let mut tx = read_transaction(pool, &mut actor, id).await?;
+    let mut tx = read_transaction(pool, &mut actor, id, None).await?;
     let saved:serde_json::Value=sqlx::query_scalar("SELECT receipt FROM patient_handover_commands WHERE facility_id=$1 AND patient_id=$2 AND actor_user_id=$3 AND request_key_hash=$4 AND receipt IS NOT NULL").bind(facility).bind(patient).bind(user).bind(digest(key.as_bytes())).fetch_one(&mut *tx).await?;
     let mut value: PatientHandoverReceipt = serde_json::from_value(saved)?;
     value.replayed = true;
@@ -470,7 +488,7 @@ pub async fn receipt_context(
     user: Uuid,
     key: Uuid,
 ) -> anyhow::Result<Option<(Uuid, Uuid, Uuid)>> {
-    Ok(sqlx::query_as("SELECT h.patient_id,h.admission_case_id,h.ward_id FROM patient_handover_commands c JOIN patient_handovers h ON h.facility_id=c.facility_id AND h.id=c.result_id WHERE c.facility_id=$1 AND c.patient_id=$2 AND c.actor_user_id=$3 AND c.request_key_hash=$4 AND c.receipt IS NOT NULL")
+    Ok(sqlx::query_as("SELECT h.patient_id,h.admission_case_id,h.ward_id FROM patient_handover_commands c JOIN patient_handovers h ON h.facility_id=c.facility_id AND h.id=c.result_id WHERE c.facility_id=$1 AND c.patient_id=$2 AND c.actor_user_id=$3 AND c.request_key_hash=$4 AND c.receipt IS NOT NULL AND h.ward_id IS NOT NULL")
         .bind(facility).bind(patient).bind(user).bind(digest(key.as_bytes())).fetch_optional(pool).await?)
 }
 async fn verify_actor(
@@ -525,6 +543,24 @@ async fn reserve(
     target: Option<Uuid>,
     payload: &impl Serialize,
 ) -> anyhow::Result<Option<PatientHandoverReceipt>> {
+    reserve_value(tx, actor, patient, key, kind, target, payload)
+        .await?
+        .map(|v| {
+            let mut r: PatientHandoverReceipt = serde_json::from_value(v)?;
+            r.replayed = true;
+            Ok(r)
+        })
+        .transpose()
+}
+async fn reserve_value(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &HandoverActor,
+    patient: Uuid,
+    key: Uuid,
+    kind: &str,
+    target: Option<Uuid>,
+    payload: &impl Serialize,
+) -> anyhow::Result<Option<serde_json::Value>> {
     if key.is_nil() {
         return Err(HandoverError::InvalidRequest.into());
     }
@@ -540,13 +576,7 @@ async fn reserve(
     {
         return Err(HandoverError::RequestConflict.into());
     }
-    row.receipt
-        .map(|v| {
-            let mut r: PatientHandoverReceipt = serde_json::from_value(v)?;
-            r.replayed = true;
-            Ok(r)
-        })
-        .transpose()
+    Ok(row.receipt)
 }
 async fn finish(
     tx: &mut Transaction<'_, Postgres>,
@@ -560,10 +590,31 @@ async fn finish(
         handover: detail_tx(tx, actor.facility_id, id).await?,
         replayed: false,
     };
-    sqlx::query("UPDATE patient_handover_commands SET receipt=$3,result_id=$4 WHERE facility_id=$1 AND request_key_hash=$2 AND receipt IS NULL").bind(actor.facility_id).bind(digest(key.as_bytes())).bind(serde_json::to_value(&result)?).bind(id).execute(&mut **tx).await?;
-    sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,'patient_handover',$6,$7)").bind(Uuid::new_v4()).bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(format!("nursing.patient_handover.{kind}")).bind(id).bind(serde_json::json!({"revision":result.handover.header.revision})).execute(&mut **tx).await?;
-    check_deadline(tx, actor).await?;
+    finish_command(
+        tx,
+        actor,
+        key,
+        id,
+        kind,
+        result.handover.header.revision,
+        &result,
+    )
+    .await?;
     Ok(result)
+}
+async fn finish_command(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &HandoverActor,
+    key: Uuid,
+    id: Uuid,
+    kind: &str,
+    revision: i64,
+    receipt: &impl Serialize,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE patient_handover_commands SET receipt=$3,result_id=$4 WHERE facility_id=$1 AND request_key_hash=$2 AND receipt IS NULL").bind(actor.facility_id).bind(digest(key.as_bytes())).bind(serde_json::to_value(receipt)?).bind(id).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,'patient_handover',$6,$7)").bind(Uuid::new_v4()).bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(format!("nursing.patient_handover.{kind}")).bind(id).bind(serde_json::json!({"revision":revision})).execute(&mut **tx).await?;
+    check_deadline(tx, actor).await?;
+    Ok(())
 }
 async fn admission(
     tx: &mut Transaction<'_, Postgres>,
@@ -655,6 +706,7 @@ pub async fn create(
         input.admission_case_id,
     )
     .await?;
+    require_ward(&mut tx, &actor, ward).await?;
     recipient(
         &mut tx,
         actor.facility_id,
@@ -662,7 +714,6 @@ pub async fn create(
         input.intended_recipient_user_id,
     )
     .await?;
-    require_ward(&mut tx, &actor, ward).await?;
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO patient_handovers(id,facility_id,patient_id,admission_case_id,ward_id,author_user_id,current_revision,status) VALUES($1,$2,$3,$4,$5,$6,1,'recorded')").bind(id).bind(actor.facility_id).bind(input.patient_id).bind(input.admission_case_id).bind(ward).bind(actor.user_id).execute(&mut *tx).await?;
     append(
@@ -687,7 +738,7 @@ async fn lock_root(
     actor: &HandoverActor,
     id: Uuid,
 ) -> anyhow::Result<(Uuid, Uuid, i64, String, Uuid)> {
-    sqlx::query_as("SELECT patient_id,ward_id,current_revision,status,author_user_id FROM patient_handovers WHERE facility_id=$1 AND id=$2 FOR UPDATE").bind(actor.facility_id).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(||HandoverError::NotFound.into())
+    sqlx::query_as("SELECT patient_id,ward_id,current_revision,status,author_user_id FROM patient_handovers WHERE facility_id=$1 AND id=$2 AND ward_id IS NOT NULL FOR UPDATE").bind(actor.facility_id).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(||HandoverError::NotFound.into())
 }
 pub async fn amend(
     pool: &PgPool,
@@ -957,7 +1008,7 @@ pub async fn recipients_authorized(
     limit: i64,
 ) -> anyhow::Result<Vec<HandoverRecipient>> {
     let mut tx = if let Some(id) = handover {
-        read_transaction(pool, &mut actor, id).await?
+        read_transaction(pool, &mut actor, id, Some((patient, admission))).await?
     } else {
         let mut tx = pool.begin().await?;
         verify_actor(&mut tx, &mut actor).await?;

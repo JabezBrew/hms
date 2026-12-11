@@ -1,3 +1,4 @@
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
@@ -194,7 +195,7 @@ function CollectionTimeField({ value, error, onChange }) {
   );
 }
 
-function SpecimenCollectionFields({ formData, errors, onChange }) {
+function SpecimenCollectionFields({ formData, errors, onChange, rust }) {
   return (
     <div className="space-y-4">
       <SpecimenSelectField
@@ -206,6 +207,18 @@ function SpecimenCollectionFields({ formData, errors, onChange }) {
         placeholder="Select specimen type"
         onChange={(value) => onChange("specimen_type", value)}
       />
+      {rust ? (
+        <p className="text-sm text-muted-foreground">Collection time is recorded when you save.</p>
+      ) : (
+        <LegacyCollectionFields formData={formData} errors={errors} onChange={onChange} />
+      )}
+    </div>
+  );
+}
+
+function LegacyCollectionFields({ formData, errors, onChange }) {
+  return (
+    <>
       <SpecimenSelectField
         id="container_type"
         label="Container Type"
@@ -235,7 +248,7 @@ function SpecimenCollectionFields({ formData, errors, onChange }) {
         error={errors.collected_at}
         onChange={(value) => onChange("collected_at", value)}
       />
-    </div>
+    </>
   );
 }
 
@@ -252,7 +265,7 @@ function SpecimenCollectionFooter({ isSubmitting, onCancel, onSubmit }) {
       <Button
         onClick={onSubmit}
         disabled={isSubmitting}
-        className="bg-amber-600 hover:bg-amber-700 text-white"
+        className="font-medium"
       >
         {isSubmitting ? (
           <>
@@ -275,18 +288,17 @@ function SpecimenCollectionFooter({ isSubmitting, onCancel, onSubmit }) {
  *
  * Features:
  * - Specimen type selection based on ordered tests
- * - Container type selection
- * - Collection site input
- * - Volume collected
- * - Collection timestamp (defaults to now)
- * - Triggers order status change to "collected"
+ * - Rust records specimen type and the server time
+ * - Legacy also collects container, site, volume and the local collection time
  */
 const SpecimenCollectionDialog = ({
   open,
   onOpenChange,
   order,
   onSuccess,
+  fromOrderPanel = false,
 }) => {
+  const rust = isRustV2ApiMode();
   const [formData, setFormData] = useState({
     specimen_type: "",
     container_type: "",
@@ -307,11 +319,11 @@ const SpecimenCollectionDialog = ({
       newErrors.specimen_type = "Specimen type is required";
     }
 
-    if (!formData.container_type) {
+    if (!rust && !formData.container_type) {
       newErrors.container_type = "Container type is required";
     }
 
-    if (!formData.collected_at) {
+    if (!rust && !formData.collected_at) {
       newErrors.collected_at = "Collection time is required";
     }
 
@@ -321,25 +333,25 @@ const SpecimenCollectionDialog = ({
 
   // Handle form submission
   const handleSubmit = async () => {
-    if (!validateForm()) return;
+    if (!order?.id || !validateForm()) return;
 
     try {
       // Create specimen
       await createSpecimenMutation.mutateAsync({
         order: order.id,
         specimen_type: formData.specimen_type,
-        container_type: formData.container_type,
-        collection_site: formData.collection_site || "",
-        volume_collected: formData.volume_collected || "",
-        collected_at: new Date(formData.collected_at).toISOString(),
+        ...(!rust && {
+          container_type: formData.container_type,
+          collection_site: formData.collection_site || "",
+          volume_collected: formData.volume_collected || "",
+          collected_at: new Date(formData.collected_at).toISOString(),
+        }),
       });
 
-      // Update order status to collected
-      await collectOrderMutation.mutateAsync(order.id);
+      // Rust records collection and the applicable order transition together.
+      if (!rust) await collectOrderMutation.mutateAsync(order.id);
 
-      toast.success("Specimen collected successfully", {
-        description: `Order ${order.order_number} marked as collected`,
-      });
+      toast.success("Specimen collected");
 
       // Reset form
       setFormData({
@@ -373,13 +385,15 @@ const SpecimenCollectionDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className={fromOrderPanel ? 'z-[150] sm:max-w-lg' : 'sm:max-w-lg'}
+        overlayClassName={fromOrderPanel ? 'z-[140]' : undefined}>
         <SpecimenCollectionHeader orderNumber={order?.order_number} />
         <OrderSummary order={order} />
         <SpecimenCollectionFields
           formData={formData}
           errors={errors}
           onChange={updateSpecimenField}
+          rust={rust}
         />
         <SpecimenCollectionFooter
           isSubmitting={isSubmitting}

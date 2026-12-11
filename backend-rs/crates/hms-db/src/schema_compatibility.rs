@@ -1,16 +1,44 @@
 //! Read-only deployment compatibility metadata. Never returns database identity.
+mod appointment_series_schedules;
 mod appointment_types;
+mod audit_exports;
+mod billing_catalog_metadata;
+mod cash_session_movements;
+mod clinical_note_template_governance;
+mod configured_chart_discontinuation_reason;
+mod controlled_stock_reconciliation;
+mod department_roster_draft_supersession;
+mod department_roster_teams;
+mod discharge_cancellation_evidence;
+mod insurance_record_lifecycle;
 mod inventory_categories;
 mod inventory_items;
+mod inventory_partial_purchase_deliveries;
 mod inventory_suppliers;
 mod laboratory_catalog;
+mod laboratory_catalog_configuration;
+mod laboratory_catalog_values;
+mod laboratory_order_panel_provenance;
+mod laboratory_ordered_definition;
+mod laboratory_panel_membership;
+mod laboratory_specimen_rejections;
+mod laboratory_test_definitions;
+mod medical_discharge_summary_submissions;
+mod referral_destinations;
 use crate::PgPool;
-use sqlx::{migrate::Migrate, Acquire};
+use sqlx::{migrate::Migrate, Acquire, Postgres, Transaction};
 
 mod organization_units;
+mod patient_workflow_layouts;
+mod payment_command_identity;
+mod published_team_roster_amendments;
 mod referral_consultations;
+mod service_price_versions;
+mod stock_transfer_custody;
+mod stock_transfer_exceptions;
 mod storage_locations;
 mod ward_moves;
+mod ward_primary_teams;
 
 pub const TREATMENT_WINDOWS_BREAKING_EPOCH: i64 = 202610170023;
 /// Earlier runtimes expose protected response bodies and bypass governed writes.
@@ -32,13 +60,55 @@ pub const INVENTORY_CATEGORIES_BREAKING_EPOCH: i64 = 202610310031;
 pub const INVENTORY_SUPPLIERS_BREAKING_EPOCH: i64 = 202611020032;
 /// Earlier runtimes admit incomplete/unavailable lab selections and bypass catalog governance.
 pub const LABORATORY_CATALOG_BREAKING_EPOCH: i64 = 202611030033;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = LABORATORY_CATALOG_BREAKING_EPOCH;
+/// Earlier runtimes do not preserve ordered definition facts or append-only bindings.
+pub const LABORATORY_ORDERED_DEFINITION_BREAKING_EPOCH: i64 = 202611040034;
+/// Earlier runtimes bypass governed facility test definition commands.
+pub const LABORATORY_TEST_DEFINITIONS_BREAKING_EPOCH: i64 = 202611050035;
+/// Earlier runtimes cannot preserve the new transfer custody lifecycle.
+pub const STOCK_TRANSFER_CUSTODY_BREAKING_EPOCH: i64 = 202612100036;
+/// Earlier runtimes cannot apply private-template visibility to existing reads.
+pub const CLINICAL_NOTE_TEMPLATE_GOVERNANCE_BREAKING_EPOCH: i64 = 202612100042;
+/// Earlier runtimes cannot interpret controlled-stock reconciliation evidence.
+pub const CONTROLLED_STOCK_RECONCILIATION_BREAKING_EPOCH: i64 = 202612100043;
+/// Earlier runtimes cannot preserve whole-team publication and coverage.
+pub const DEPARTMENT_ROSTER_TEAMS_BREAKING_EPOCH: i64 = 202612100053;
+/// Earlier runtimes cannot select the effective service price at invoice issue.
+pub const EFFECTIVE_SERVICE_PRICE_BREAKING_EPOCH: i64 = 202612100054;
+/// Earlier runtimes cannot interpret isolated transfer custody or verified returns.
+pub const STOCK_TRANSFER_EXCEPTIONS_BREAKING_EPOCH: i64 = 202612100055;
+/// Earlier runtimes cannot distinguish superseded shift history from live claims.
+pub const DEPARTMENT_ROSTER_DRAFT_SUPERSESSION_BREAKING_EPOCH: i64 = 202612100057;
+/// Earlier runtimes would omit cash movements from the expected cash balance.
+pub const CASH_SESSION_MOVEMENTS_BREAKING_EPOCH: i64 = 202612100058;
+/// Earlier runtimes cannot enforce the rejected-specimen lifecycle.
+pub const LABORATORY_SPECIMEN_REJECTIONS_BREAKING_EPOCH: i64 = 202612100059;
+/// Previous runtimes cannot enforce exact retained medical discharge summary clearance.
+pub const MEDICAL_DISCHARGE_SUMMARY_SUBMISSIONS_BREAKING_EPOCH: i64 = 202612100060;
+/// Published practitioner coverage moves to amendment-aware windows.
+pub const PUBLISHED_TEAM_ROSTER_AMENDMENTS_BREAKING_EPOCH: i64 = 202612100061;
+/// Legacy admission receipts cannot decode the new team review pair.
+pub const ADMISSION_PRIMARY_TEAMS_BREAKING_EPOCH: i64 = 202612100062;
+pub const LABORATORY_CATALOG_VALUES_BREAKING_EPOCH: i64 = 202612100063;
+pub const INSURANCE_RECORD_LIFECYCLE_BREAKING_EPOCH: i64 = 202612100064;
+pub const AUDIT_EXPORTS_BREAKING_EPOCH: i64 = 202612100065;
+pub const APPOINTMENT_SERIES_SCHEDULES_BREAKING_EPOCH: i64 = 202612100066;
+pub const LABORATORY_ORDER_PANEL_PROVENANCE_BREAKING_EPOCH: i64 = 202612100067;
+pub const INVENTORY_PARTIAL_PURCHASE_DELIVERIES_BREAKING_EPOCH: i64 = 202612100068;
+pub const BILLING_CATALOG_METADATA_BREAKING_EPOCH: i64 = 202612100069;
+pub const PATIENT_CONTACT_DETAILS_BREAKING_EPOCH: i64 = 202612100070;
+pub const AUDIT_EXPORT_EXPIRY_CLEANUP_BREAKING_EPOCH: i64 = 202612100071;
+pub const PATIENT_CONSENT_COMMANDS_BREAKING_EPOCH: i64 = 202612100072;
+pub const CONFIGURED_CHART_DISCONTINUATION_REASON_BREAKING_EPOCH: i64 = 202612100073;
+pub const PAYMENT_COMMAND_IDENTITY_BREAKING_EPOCH: i64 = 202612100074;
+pub const DISCHARGE_CANCELLATION_EVIDENCE_BREAKING_EPOCH: i64 = 202612100075;
+pub const REFERRAL_DESTINATIONS_BREAKING_EPOCH: i64 = 202612100076;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = REFERRAL_DESTINATIONS_BREAKING_EPOCH;
 
 /// This once-per-process startup gate is separate from cheap health probes.
 pub async fn require_runtime_schema(pool: &PgPool) -> anyhow::Result<()> {
     match tokio::time::timeout(
         std::time::Duration::from_secs(8),
-        committed_breaking_epoch(pool),
+        read_committed_schema(pool, true),
     )
     .await
     {
@@ -50,12 +120,17 @@ pub async fn require_runtime_schema(pool: &PgPool) -> anyhow::Result<()> {
 /// Only explicitly reviewed breaking migrations advance this epoch. A missing,
 /// failed or incoherent migration record must not permit an unsafe rollback.
 pub async fn committed_breaking_epoch(pool: &PgPool) -> anyhow::Result<i64> {
+    read_committed_schema(pool, false).await
+}
+
+async fn read_committed_schema(pool: &PgPool, require_current: bool) -> anyhow::Result<i64> {
     // SQLx uses a session advisory lock. Close the dedicated connection on every
     // path, including cancellation, so no lock can escape back into the pool.
     let mut connection = pool.acquire().await?;
     connection.close_on_drop();
     let mut tx = connection.begin().await?;
-    sqlx::query("SET TRANSACTION READ ONLY")
+    // Never retain a snapshot from SQLx's pre-wait current_database() query.
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY")
         .execute(&mut *tx)
         .await?;
     sqlx::query("SET LOCAL statement_timeout='3000ms'")
@@ -68,12 +143,56 @@ pub async fn committed_breaking_epoch(pool: &PgPool) -> anyhow::Result<i64> {
         .execute(&mut *tx)
         .await?;
     Migrate::lock(&mut *tx).await?;
+    let epoch = committed_breaking_epoch_in_transaction(&mut tx).await?;
+    if require_current && epoch == REQUIRED_RUNTIME_SCHEMA_EPOCH {
+        require_current_workflow_migrations(&mut tx).await?;
+        laboratory_panel_membership::require_layout(&mut tx).await?;
+        laboratory_catalog_configuration::require_layout(&mut tx).await?;
+        require_laboratory_order_notes_layout(&mut tx).await?;
+    }
+    Migrate::unlock(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(epoch)
+}
+
+async fn require_laboratory_order_notes_layout(
+    tx: &mut Transaction<'_, Postgres>,
+) -> anyhow::Result<()> {
+    let ready: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM pg_attribute
+            WHERE attrelid=to_regclass('public.lab_orders') AND attname='clinical_notes'
+              AND atttypid='text'::regtype AND NOT attnotnull AND NOT atthasdef AND NOT attisdropped
+        ) AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid=to_regclass('public.lab_orders')
+              AND conname='laboratory_order_clinical_notes_size'
+              AND contype='c' AND convalidated
+        )
+        "#,
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    anyhow::ensure!(
+        ready,
+        "Database schema compatibility could not be confirmed."
+    );
+    Ok(())
+}
+
+/// Read the existing known history/layout policy on the caller's transaction.
+/// Caller owns SQLx migration lock and bounded READ ONLY transaction. Never
+/// acquire another connection, unlock ownership or require the newest epoch here.
+pub(crate) async fn committed_breaking_epoch_in_transaction(
+    tx: &mut Transaction<'_, Postgres>,
+) -> anyhow::Result<i64> {
     let (history, layout): (bool, bool) = sqlx::query_as("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL,to_regclass('public.medication_course_stops') IS NOT NULL")
-        .fetch_one(&mut *tx).await?;
+        .fetch_one(&mut **tx).await?;
     let applied: Option<(bool, Vec<u8>)> = if history {
         sqlx::query_as("SELECT success,checksum FROM public._sqlx_migrations WHERE version=$1")
             .bind(TREATMENT_WINDOWS_BREAKING_EPOCH)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
     } else {
         None
@@ -139,12 +258,12 @@ pub async fn committed_breaking_epoch(pool: &PgPool) -> anyhow::Result<i64> {
         FROM checks
         "#,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     let referral_migration: Option<(bool, Vec<u8>)> = if history {
         sqlx::query_as("SELECT success,checksum FROM public._sqlx_migrations WHERE version=$1")
             .bind(REFERRAL_RESPONSES_BREAKING_EPOCH)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
     } else {
         None
@@ -163,18 +282,149 @@ pub async fn committed_breaking_epoch(pool: &PgPool) -> anyhow::Result<i64> {
         }
         _ => anyhow::bail!("Database schema compatibility could not be confirmed."),
     };
-    let epoch = ward_moves::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = referral_consultations::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = organization_units::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = storage_locations::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = appointment_types::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = inventory_items::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = inventory_categories::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = inventory_suppliers::committed_epoch(&mut tx, history, epoch).await?;
-    let epoch = laboratory_catalog::committed_epoch(&mut tx, history, epoch).await?;
-    Migrate::unlock(&mut *tx).await?;
-    tx.commit().await?;
+    let epoch = ward_moves::committed_epoch(tx, history, epoch).await?;
+    let epoch = referral_consultations::committed_epoch(tx, history, epoch).await?;
+    let epoch = organization_units::committed_epoch(tx, history, epoch).await?;
+    let epoch = storage_locations::committed_epoch(tx, history, epoch).await?;
+    let epoch = appointment_types::committed_epoch(tx, history, epoch).await?;
+    let epoch = inventory_items::committed_epoch(tx, history, epoch).await?;
+    let epoch = inventory_categories::committed_epoch(tx, history, epoch).await?;
+    let epoch = inventory_suppliers::committed_epoch(tx, history, epoch).await?;
+    let epoch = laboratory_catalog::committed_epoch(tx, history, epoch).await?;
+    let epoch = laboratory_ordered_definition::committed_epoch(tx, history, epoch).await?;
+    let epoch = laboratory_test_definitions::committed_epoch(tx, history, epoch).await?;
+    let epoch = stock_transfer_custody::committed_epoch(tx, history, epoch).await?;
+    let epoch = clinical_note_template_governance::committed_epoch(tx, history, epoch).await?;
+    let epoch = controlled_stock_reconciliation::committed_epoch(tx, history, epoch).await?;
+    let epoch = department_roster_teams::committed_epoch(tx, history, epoch).await?;
+    let epoch = service_price_versions::committed_epoch(tx, history, epoch).await?;
+    let epoch = stock_transfer_exceptions::committed_epoch(tx, history, epoch).await?;
+    let epoch = department_roster_draft_supersession::committed_epoch(tx, history, epoch).await?;
+    let epoch = cash_session_movements::committed_epoch(tx, history, epoch).await?;
+    let epoch = laboratory_specimen_rejections::committed_epoch(tx, history, epoch).await?;
+    let epoch = medical_discharge_summary_submissions::committed_epoch(tx, history, epoch).await?;
+    committed_extended_epochs(tx, history, epoch).await
+}
+
+async fn committed_extended_epochs(
+    tx: &mut Transaction<'_, Postgres>,
+    history: bool,
+    mut epoch: i64,
+) -> anyhow::Result<i64> {
+    // Earlier runtimes require an exact workflow migration history. Even
+    // additive workflow layouts must advance the deployment rollback fence.
+    let applied: Vec<(i64, bool, Vec<u8>)> = if history {
+        sqlx::query_as(
+            "SELECT version,success,checksum FROM public._sqlx_migrations WHERE version >= $1 ORDER BY version",
+        )
+        .bind(PUBLISHED_TEAM_ROSTER_AMENDMENTS_BREAKING_EPOCH)
+        .fetch_all(&mut **tx)
+        .await?
+    } else {
+        Vec::new()
+    };
+    let (contact, expiry, consent) = patient_workflow_layouts::layouts(tx).await?;
+    let layouts = [
+        (
+            PUBLISHED_TEAM_ROSTER_AMENDMENTS_BREAKING_EPOCH,
+            published_team_roster_amendments::layout(tx).await?,
+        ),
+        (
+            ADMISSION_PRIMARY_TEAMS_BREAKING_EPOCH,
+            ward_primary_teams::layout(tx).await?,
+        ),
+        (
+            LABORATORY_CATALOG_VALUES_BREAKING_EPOCH,
+            laboratory_catalog_values::layout(tx).await?,
+        ),
+        (
+            INSURANCE_RECORD_LIFECYCLE_BREAKING_EPOCH,
+            insurance_record_lifecycle::layout(tx).await?,
+        ),
+        (
+            AUDIT_EXPORTS_BREAKING_EPOCH,
+            audit_exports::layout(tx).await?,
+        ),
+        (
+            APPOINTMENT_SERIES_SCHEDULES_BREAKING_EPOCH,
+            appointment_series_schedules::layout(tx).await?,
+        ),
+        (
+            LABORATORY_ORDER_PANEL_PROVENANCE_BREAKING_EPOCH,
+            laboratory_order_panel_provenance::layout(tx).await?,
+        ),
+        (
+            INVENTORY_PARTIAL_PURCHASE_DELIVERIES_BREAKING_EPOCH,
+            inventory_partial_purchase_deliveries::layout(tx).await?,
+        ),
+        (
+            BILLING_CATALOG_METADATA_BREAKING_EPOCH,
+            billing_catalog_metadata::layout(tx).await?,
+        ),
+        (PATIENT_CONTACT_DETAILS_BREAKING_EPOCH, contact),
+        (AUDIT_EXPORT_EXPIRY_CLEANUP_BREAKING_EPOCH, expiry),
+        (PATIENT_CONSENT_COMMANDS_BREAKING_EPOCH, consent),
+        (
+            CONFIGURED_CHART_DISCONTINUATION_REASON_BREAKING_EPOCH,
+            configured_chart_discontinuation_reason::layout(tx).await?,
+        ),
+        (
+            PAYMENT_COMMAND_IDENTITY_BREAKING_EPOCH,
+            payment_command_identity::layout(tx).await?,
+        ),
+        (
+            DISCHARGE_CANCELLATION_EVIDENCE_BREAKING_EPOCH,
+            discharge_cancellation_evidence::layout(tx).await?,
+        ),
+        (
+            REFERRAL_DESTINATIONS_BREAKING_EPOCH,
+            referral_destinations::layout(tx).await?,
+        ),
+    ];
+    let mut applied = applied.iter().peekable();
+    let mut predecessor = MEDICAL_DISCHARGE_SUMMARY_SUBMISSIONS_BREAKING_EPOCH;
+    for (version, (present, complete)) in layouts {
+        let row = applied.next_if(|(applied_version, _, _)| *applied_version == version);
+        match (row, present, complete) {
+            (None, false, false) => {}
+            (Some((_, true, checksum)), true, true)
+                if epoch == predecessor && committed_checksum(version, checksum) =>
+            {
+                epoch = version;
+            }
+            _ => anyhow::bail!("Database schema compatibility could not be confirmed."),
+        }
+        predecessor = version;
+    }
+    anyhow::ensure!(
+        applied.next().is_none(),
+        "Database schema compatibility could not be confirmed."
+    );
     Ok(epoch)
+}
+
+async fn require_current_workflow_migrations(
+    tx: &mut Transaction<'_, Postgres>,
+) -> anyhow::Result<()> {
+    let migrations: Vec<(i64, bool, Vec<u8>)> = sqlx::query_as(
+        "SELECT version, success, checksum FROM public._sqlx_migrations WHERE version >= $1 ORDER BY version",
+    )
+    .bind(STOCK_TRANSFER_CUSTODY_BREAKING_EPOCH)
+    .fetch_all(&mut **tx)
+    .await?;
+    let expected = crate::migrate::MIGRATOR
+        .iter()
+        .filter(|migration| migration.version >= STOCK_TRANSFER_CUSTODY_BREAKING_EPOCH)
+        .filter(|migration| !migration.migration_type.is_down_migration());
+    if !expected
+        .map(|migration| (migration.version, true, migration.checksum.as_ref()))
+        .eq(migrations
+            .iter()
+            .map(|(version, success, checksum)| (*version, *success, checksum.as_slice())))
+    {
+        anyhow::bail!("Database schema compatibility could not be confirmed.");
+    }
+    Ok(())
 }
 
 fn committed_checksum(version: i64, actual: &[u8]) -> bool {

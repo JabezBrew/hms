@@ -200,10 +200,23 @@ async fn full_assigned_nurse_still_needs_ordinary_patient_relationship() {
 #[tokio::test]
 async fn central_pharmacy_requires_prescription_purpose_but_not_bedside_relationship() {
     let app = app().await;
-    let (patient, admission, _, source, _) = fixture(&app).await;
+    let (patient, admission, _, source, dose) = fixture(&app).await;
     let pool = app.db_pool().await;
     let course:Uuid=sqlx::query_scalar("INSERT INTO medication_courses(id,facility_id,patient_id,admission_case_id,prescription_id,medication_name,dose,route,frequency,first_dose_at,generation_window_start,generation_window_end,status) SELECT gen_random_uuid(),facility_id,patient_id,$2,id,medication_name,dose,route,frequency,clock_timestamp(),clock_timestamp(),clock_timestamp()+interval '1 day','active' FROM prescriptions WHERE id=$1 RETURNING id").bind(source).bind(admission).fetch_one(&pool).await.unwrap();
     let fulfillment:Uuid=sqlx::query_scalar("INSERT INTO pharmacy_fulfillments(id,facility_id,patient_id,admission_case_id,prescription_id,medication_course_id,medication_name,dose,route,frequency,coverage_start,coverage_end,status,requested_dose_count) SELECT gen_random_uuid(),facility_id,patient_id,admission_case_id,prescription_id,id,medication_name,dose,route,frequency,generation_window_start,generation_window_end,'pending',1 FROM medication_courses WHERE id=$1 RETURNING id").bind(course).fetch_one(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE medication_administrations
+         SET prescription_id=$2, medication_course_id=$3, pharmacy_fulfillment_id=$4,
+             scheduled_at=clock_timestamp() - interval '1 hour'
+         WHERE id=$1",
+    )
+    .bind(dose)
+    .bind(source)
+    .bind(course)
+    .bind(fulfillment)
+    .execute(&pool)
+    .await
+    .unwrap();
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     for p in [
         PermissionCode::PharmacyDispense,
@@ -241,11 +254,45 @@ async fn central_pharmacy_requires_prescription_purpose_but_not_bedside_relation
     let body = json_body(response).await;
     assert_eq!(body["data"][0]["id"], fulfillment.to_string());
     assert_eq!(body["data"][0]["patient_id"], patient.to_string());
+    assert_eq!(body["data"][0]["overdue_count"], 1);
+    assert!(body["data"][0]["next_due_at"].is_string());
     let related:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM patient_contexts WHERE user_id=$1) OR EXISTS(SELECT 1 FROM clinical_notes WHERE created_by_user_id=$1) OR EXISTS(SELECT 1 FROM ward_staff_assignments a JOIN practitioner_profiles p ON p.id=a.practitioner_profile_id JOIN staff_profiles s ON s.id=p.staff_id WHERE s.user_id=$1)").bind(user).fetch_one(&pool).await.unwrap();
     assert!(
         !related,
         "central pharmacist has no bedside relationship or assignment"
     );
+
+    // Model retained historical data where the dose outcome and fulfillment
+    // header disagree. Direct fulfillment detail retains the recorded header.
+    sqlx::query("UPDATE medication_administrations SET status='missed' WHERE id=$1")
+        .bind(dose)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let queue_path = format!("/api/v2/pharmacy/dispensing-queue?patient_id={patient}&limit=100");
+    let fulfillment_id = fulfillment.to_string();
+    for path in [queue_path.clone(), format!("{queue_path}&status=pending")] {
+        let response = send(&app, &token, Method::GET, path, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(json_body(response).await["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != fulfillment_id));
+    }
+    let detail = send(
+        &app,
+        &token,
+        Method::GET,
+        format!("/api/v2/pharmacy/dispensing-queue/{fulfillment}"),
+        None,
+    )
+    .await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    let detail = json_body(detail).await;
+    assert_eq!(detail["data"]["id"], fulfillment_id);
+    assert_eq!(detail["data"]["status"], "pending");
+    assert!(detail["data"]["next_due_at"].is_null());
 }
 
 #[tokio::test]

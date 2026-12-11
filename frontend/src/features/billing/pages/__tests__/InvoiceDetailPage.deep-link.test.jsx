@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -49,6 +49,15 @@ vi.mock('@/components/billing/RecordPaymentSlideOver', () => ({
   default: () => null,
 }));
 
+vi.mock('@/features/billing/components/PaymentCommandRecovery', () => ({
+  InvoicePaymentRecovery: () => <p>Payment recovery surface</p>,
+}));
+
+vi.mock('@/lib/api/v2/runtime', async (original) => ({
+  ...await original(),
+  isRustV2ApiMode: () => true,
+}));
+
 function renderPage(route = '/billing/invoices/invoice-1?payment=payment-1') {
   return render(
     <MemoryRouter initialEntries={[route]}>
@@ -65,5 +74,12 @@ describe('InvoiceDetailPage Omni Search payment deep links', () => {
 
     const target = document.querySelector('[data-omni-target="true"]');
     expect(target).toHaveTextContent('RCT-001');
+  });
+
+  it('keeps recovery reachable after the invoice reaches paid status', () => {
+    renderPage();
+
+    expect(screen.getByText('Payment recovery surface')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record Payment' })).not.toBeInTheDocument();
   });
 });

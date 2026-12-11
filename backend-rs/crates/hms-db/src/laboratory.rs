@@ -1,21 +1,30 @@
 use chrono::{DateTime, Utc};
 use hms_domain::laboratory::{
-    LabOrderListItem, LabOrderStatus, LabOrderTestItem, LabPanelListItem, LabPriority,
-    LabResultListItem, LabResultStatus, LabTestCatalogItem, SpecimenListItem, SpecimenStatus,
+    LabOrderListItem, LabOrderStatus, LabOrderTestItem, LabOrderedDefinition, LabPanelListItem,
+    LabPriority, LabResultListItem, LabResultStatus, LabTestCatalogItem, SpecimenListItem,
+    SpecimenStatus,
 };
 use sqlx::types::Json;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use crate::care::lifecycle::{self, CareActor};
 use crate::codec;
 use crate::PgPool;
 
 pub(crate) mod catalog_source;
+mod eligibility;
 mod governed;
+pub(crate) mod ordered_definition;
+mod specimen_rejection;
+mod verification;
 pub use governed::{
-    create_order_authorized, get_panel_authorized, get_test_catalog_item_authorized,
-    list_panels_page_authorized, list_test_catalog_page_authorized,
+    create_order_authorized, create_order_with_notes_authorized, get_order_detail_authorized,
+    get_panel_authorized, get_test_catalog_item_authorized, list_panels_page_authorized,
+    list_test_catalog_page_authorized,
 };
+pub use specimen_rejection::{reject_specimen_authorized, SpecimenRejectionError};
+pub use verification::{SelfVerificationDenied, VerificationTargetUnavailable};
 
 #[derive(Clone, Debug)]
 pub struct LabCursor {
@@ -101,6 +110,12 @@ pub struct LabOrderListFilters {
     pub ordered_by_user_id: Option<Uuid>,
 }
 
+/// Decode a row from the captured order-list statement using the normal SQLx projection.
+#[cfg(feature = "lab-orders-trial")]
+pub fn trial_order_from_row(row: &sqlx::postgres::PgRow) -> anyhow::Result<LabOrderListItem> {
+    order_from_row(OrderRow::from_row(row)?)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LabResultListFilters {
     pub status: Option<LabResultStatus>,
@@ -137,6 +152,7 @@ struct PanelRow {
 
 #[derive(Clone, Debug, FromRow)]
 struct OrderRow {
+    order_verification_eligibility: String,
     id: Uuid,
     patient_id: Uuid,
     encounter_id: Option<Uuid>,
@@ -163,6 +179,9 @@ struct SpecimenRow {
 
 #[derive(Clone, Debug, FromRow)]
 struct ResultRow {
+    ordered_definition: Json<LabOrderedDefinition>,
+    verification_eligibility: String,
+    order_verification_eligibility: String,
     id: Uuid,
     order_id: Uuid,
     specimen_id: Uuid,
@@ -382,7 +401,29 @@ pub async fn list_orders(
     limit: i64,
     filters: LabOrderListFilters,
 ) -> anyhow::Result<Vec<LabOrderListItem>> {
-    let mut query = order_query();
+    list_orders_inner(pool, facility_id, cursor, limit, filters, None).await
+}
+
+pub async fn list_orders_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    cursor: Option<LabCursor>,
+    limit: i64,
+    filters: LabOrderListFilters,
+    viewer: Uuid,
+) -> anyhow::Result<Vec<LabOrderListItem>> {
+    list_orders_inner(pool, facility_id, cursor, limit, filters, Some(viewer)).await
+}
+
+async fn list_orders_inner(
+    pool: &PgPool,
+    facility_id: Uuid,
+    cursor: Option<LabCursor>,
+    limit: i64,
+    filters: LabOrderListFilters,
+    viewer: Option<Uuid>,
+) -> anyhow::Result<Vec<LabOrderListItem>> {
+    let mut query = order_query(viewer);
     query.push(" WHERE lab_orders.facility_id = ");
     query.push_bind(facility_id);
     if let Some(status) = filters.status {
@@ -409,14 +450,19 @@ pub async fn list_orders(
     apply_cursor(&mut query, "lab_orders.ordered_at", "lab_orders.id", cursor);
     query.push(" ORDER BY lab_orders.ordered_at DESC, lab_orders.id DESC LIMIT ");
     query.push_bind(limit);
-    let rows = query.build_query_as::<OrderRow>().fetch_all(pool).await?;
+    eligibility::finish_orders(&mut query);
+    let rows = hms_observability::observe_db_query(
+        "laboratory.orders.page",
+        query.build_query_as::<OrderRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(order_from_row).collect()
 }
 
 pub async fn create_order(pool: &PgPool, order: NewLabOrder) -> anyhow::Result<LabOrderListItem> {
     let mut transaction = pool.begin().await?;
     crate::laboratory_catalog::budget(&mut transaction).await?;
-    let result = insert_order_tx(&mut transaction, order).await?;
+    let result = insert_order_tx(&mut transaction, order, None).await?;
     transaction.commit().await?;
     Ok(result)
 }
@@ -424,6 +470,7 @@ pub async fn create_order(pool: &PgPool, order: NewLabOrder) -> anyhow::Result<L
 async fn insert_order_tx(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     order: NewLabOrder,
+    clinical_notes: Option<&str>,
 ) -> anyhow::Result<LabOrderListItem> {
     let sources = catalog_source::select(
         transaction,
@@ -433,10 +480,11 @@ async fn insert_order_tx(
     )
     .await?;
     let tests: Vec<Uuid> = sources.tests.iter().map(|source| source.id).collect();
+    let panels: Vec<Uuid> = sources.panels.iter().map(|source| source.id).collect();
     hms_observability::observe_db_query("laboratory.order.insert", sqlx::query(
-        "INSERT INTO lab_orders(id,facility_id,patient_id,encounter_id,visit_id,priority,status,ordered_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+        "INSERT INTO lab_orders(id,facility_id,patient_id,encounter_id,visit_id,priority,status,ordered_by_user_id,clinical_notes,selected_panels) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
         .bind(order.id).bind(order.facility_id).bind(order.patient_id).bind(order.encounter_id).bind(order.visit_id)
-        .bind(codec::encode(order.priority)?).bind(codec::encode(LabOrderStatus::Ordered)?).bind(order.actor_user_id)
+        .bind(codec::encode(order.priority)?).bind(codec::encode(LabOrderStatus::Ordered)?).bind(order.actor_user_id).bind(clinical_notes).bind(Json(&panels))
         .execute(&mut **transaction)).await?;
     hms_observability::observe_db_query(
         "laboratory.order.links",
@@ -446,9 +494,28 @@ async fn insert_order_tx(
             .execute(&mut **transaction),
     )
     .await?;
-    fetch_order_by_id(&mut **transaction, order.facility_id, order.id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Created laboratory order could not be loaded."))
+    if !panels.is_empty() {
+        validate_order_panel_bindings_tx(transaction).await?;
+    }
+    fetch_order_by_id(
+        &mut **transaction,
+        order.facility_id,
+        order.id,
+        Some(order.actor_user_id),
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("Created laboratory order could not be loaded."))
+}
+
+/// Run deferred integrity validation before the caller's final authority check.
+/// The governed lab and Ward Round commands publish at most one order per transaction.
+pub(crate) async fn validate_order_panel_bindings_tx(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+) -> anyhow::Result<()> {
+    sqlx::query("SET CONSTRAINTS laboratory_order_selected_panels_require_bindings IMMEDIATE")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 pub async fn get_order_by_id(
@@ -456,7 +523,16 @@ pub async fn get_order_by_id(
     facility_id: Uuid,
     order_id: Uuid,
 ) -> anyhow::Result<Option<LabOrderListItem>> {
-    fetch_order_by_id(pool, facility_id, order_id).await
+    fetch_order_by_id(pool, facility_id, order_id, None).await
+}
+
+pub async fn get_order_by_id_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    order_id: Uuid,
+    viewer: Uuid,
+) -> anyhow::Result<Option<LabOrderListItem>> {
+    fetch_order_by_id(pool, facility_id, order_id, Some(viewer)).await
 }
 
 pub async fn get_order_context(
@@ -490,6 +566,24 @@ pub async fn submit_order(
         order_id,
         LabOrderStatus::Ordered,
         &[LabOrderStatus::Ordered],
+        None,
+    )
+    .await
+}
+
+pub async fn submit_order_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    order_id: Uuid,
+    viewer: Uuid,
+) -> anyhow::Result<Option<LabOrderListItem>> {
+    transition_order_status(
+        pool,
+        facility_id,
+        order_id,
+        LabOrderStatus::Ordered,
+        &[LabOrderStatus::Ordered],
+        Some(viewer),
     )
     .await
 }
@@ -505,6 +599,24 @@ pub async fn collect_order(
         order_id,
         LabOrderStatus::SpecimenCollected,
         &[LabOrderStatus::Ordered, LabOrderStatus::SpecimenCollected],
+        None,
+    )
+    .await
+}
+
+pub async fn collect_order_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    order_id: Uuid,
+    viewer: Uuid,
+) -> anyhow::Result<Option<LabOrderListItem>> {
+    transition_order_status(
+        pool,
+        facility_id,
+        order_id,
+        LabOrderStatus::SpecimenCollected,
+        &[LabOrderStatus::Ordered, LabOrderStatus::SpecimenCollected],
+        Some(viewer),
     )
     .await
 }
@@ -523,6 +635,27 @@ pub async fn start_order_processing(
             LabOrderStatus::SpecimenCollected,
             LabOrderStatus::ResultEntered,
         ],
+        None,
+    )
+    .await
+}
+
+pub async fn start_order_processing_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    order_id: Uuid,
+    viewer: Uuid,
+) -> anyhow::Result<Option<LabOrderListItem>> {
+    transition_order_status(
+        pool,
+        facility_id,
+        order_id,
+        LabOrderStatus::ResultEntered,
+        &[
+            LabOrderStatus::SpecimenCollected,
+            LabOrderStatus::ResultEntered,
+        ],
+        Some(viewer),
     )
     .await
 }
@@ -534,7 +667,8 @@ pub async fn cancel_order(
     actor_user_id: Uuid,
     cancellation_reason: Option<String>,
 ) -> anyhow::Result<Option<LabOrderListItem>> {
-    let current_status = current_order_status(pool, facility_id, order_id).await?;
+    let mut transaction = pool.begin().await?;
+    let current_status = lock_order_status(&mut transaction, facility_id, order_id).await?;
     let Some(current_status) = current_status else {
         return Ok(None);
     };
@@ -564,10 +698,18 @@ pub async fn cancel_order(
     .bind(actor_user_id)
     .bind(facility_id)
     .bind(order_id)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
 
-    fetch_order_by_id(pool, facility_id, order_id).await
+    let order = fetch_order_by_id(
+        &mut *transaction,
+        facility_id,
+        order_id,
+        Some(actor_user_id),
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(order)
 }
 
 pub async fn list_specimens(
@@ -604,6 +746,12 @@ pub async fn create_specimen(
     specimen: NewSpecimen,
 ) -> anyhow::Result<SpecimenListItem> {
     let mut transaction = pool.begin().await?;
+    let (patient_id, _) =
+        lock_order_patient(&mut transaction, specimen.facility_id, specimen.order_id).await?;
+    anyhow::ensure!(
+        specimen.patient_id == patient_id,
+        "laboratory specimen does not belong to the order patient"
+    );
     sqlx::query(
         r#"
         INSERT INTO lab_specimens (
@@ -622,24 +770,31 @@ pub async fn create_specimen(
     .execute(&mut *transaction)
     .await?;
 
-    sqlx::query(
+    let updated = sqlx::query(
         r#"
         UPDATE lab_orders
-        SET status = $1,
+        SET status = CASE WHEN status = $4 THEN $1 ELSE status END,
             updated_at = now()
-        WHERE facility_id = $2 AND id = $3
+        WHERE facility_id = $2 AND id = $3 AND patient_id = $5
         "#,
     )
     .bind(codec::encode(LabOrderStatus::SpecimenCollected)?)
     .bind(specimen.facility_id)
     .bind(specimen.order_id)
+    .bind(codec::encode(LabOrderStatus::Ordered)?)
+    .bind(patient_id)
     .execute(&mut *transaction)
     .await?;
+    anyhow::ensure!(
+        updated.rows_affected() == 1,
+        "lab order is no longer available for specimens"
+    );
 
-    transaction.commit().await?;
-    fetch_specimen_by_id(pool, specimen.facility_id, specimen.id)
+    let stored = fetch_specimen_by_id(&mut *transaction, specimen.facility_id, specimen.id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("created specimen was not found"))
+        .ok_or_else(|| anyhow::anyhow!("created specimen was not found"))?;
+    transaction.commit().await?;
+    Ok(stored)
 }
 
 pub async fn get_specimen_by_id(
@@ -657,9 +812,12 @@ pub async fn get_specimen_context(
 ) -> anyhow::Result<Option<SpecimenContext>> {
     Ok(sqlx::query_as::<_, SpecimenContextRow>(
         r#"
-        SELECT id, order_id, patient_id
+        SELECT lab_specimens.id, lab_specimens.order_id, lab_specimens.patient_id
         FROM lab_specimens
-        WHERE facility_id = $1 AND id = $2
+        JOIN lab_orders ON lab_orders.id = lab_specimens.order_id
+            AND lab_orders.facility_id = lab_specimens.facility_id
+            AND lab_orders.patient_id = lab_specimens.patient_id
+        WHERE lab_specimens.facility_id = $1 AND lab_specimens.id = $2
         "#,
     )
     .bind(facility_id)
@@ -673,46 +831,67 @@ pub async fn get_specimen_context(
     }))
 }
 
-pub async fn receive_specimen(
+pub async fn receive_specimen_authorized(
     pool: &PgPool,
-    facility_id: Uuid,
-    specimen_id: Uuid,
+    mut actor: CareActor,
+    context: SpecimenContext,
 ) -> anyhow::Result<Option<SpecimenListItem>> {
-    let current_status = sqlx::query_scalar::<_, String>(
-        "SELECT status FROM lab_specimens WHERE facility_id = $1 AND id = $2",
-    )
-    .bind(facility_id)
-    .bind(specimen_id)
-    .fetch_optional(pool)
-    .await?
-    .map(|status| codec::decode::<SpecimenStatus>(&status))
-    .transpose()?;
-
-    let Some(current_status) = current_status else {
-        return Ok(None);
-    };
-    if !matches!(
-        current_status,
-        SpecimenStatus::Collected | SpecimenStatus::Received
-    ) {
-        anyhow::bail!("specimen cannot be received from its current status");
-    }
-
-    sqlx::query(
+    let facility = actor.identity.facility_id;
+    let mut tx = governed::begin(pool, &mut actor).await?;
+    lifecycle::local_patient_tx(&mut tx, facility, context.patient_id).await?;
+    // Keep the parent status stable until receipt commits. Other specimen and
+    // result paths can already hold either row; NOWAIT avoids a lock cycle.
+    let status: Option<(String, String)> = sqlx::query_as(
         r#"
-        UPDATE lab_specimens
-        SET status = $1,
-            updated_at = now()
-        WHERE facility_id = $2 AND id = $3
+        SELECT s.status, o.status
+        FROM lab_specimens s
+        JOIN lab_orders o ON (o.facility_id, o.id, o.patient_id) = (s.facility_id, s.order_id, s.patient_id)
+        WHERE s.facility_id = $1 AND s.id = $2 AND s.order_id = $3 AND s.patient_id = $4
+        FOR SHARE OF o NOWAIT FOR NO KEY UPDATE OF s NOWAIT
         "#,
     )
-    .bind(codec::encode(SpecimenStatus::Received)?)
-    .bind(facility_id)
-    .bind(specimen_id)
-    .execute(pool)
+    .bind(facility)
+    .bind(context.id)
+    .bind(context.order_id)
+    .bind(context.patient_id)
+    .fetch_optional(&mut *tx)
     .await?;
+    let Some((specimen_status, order_status)) = status else {
+        return Ok(None);
+    };
+    lifecycle::deadline_tx(&mut tx, &actor).await?;
+    match codec::decode::<SpecimenStatus>(&specimen_status)? {
+        SpecimenStatus::Collected => {
+            anyhow::ensure!(
+                matches!(
+                    codec::decode::<LabOrderStatus>(&order_status)?,
+                    LabOrderStatus::Ordered
+                        | LabOrderStatus::SpecimenCollected
+                        | LabOrderStatus::ResultEntered
+                ),
+                "specimen order cannot accept a new receipt"
+            );
+            sqlx::query(
+                "UPDATE lab_specimens SET status='received', updated_at=clock_timestamp()
+                 WHERE facility_id=$1 AND id=$2 AND order_id=$3 AND patient_id=$4",
+            )
+            .bind(facility)
+            .bind(context.id)
+            .bind(context.order_id)
+            .bind(context.patient_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        SpecimenStatus::Received => {} // A retry reads the existing state, even after the order closes.
+        SpecimenStatus::Rejected => anyhow::bail!("rejected specimen cannot be received"),
+    }
 
-    fetch_specimen_by_id(pool, facility_id, specimen_id).await
+    let specimen = fetch_specimen_by_id(&mut *tx, facility, context.id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("received specimen was not found"))?;
+    lifecycle::deadline_tx(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(Some(specimen))
 }
 
 pub async fn list_results(
@@ -722,7 +901,29 @@ pub async fn list_results(
     limit: i64,
     filters: LabResultListFilters,
 ) -> anyhow::Result<Vec<LabResultListItem>> {
-    let mut query = result_query();
+    list_results_inner(pool, facility_id, cursor, limit, filters, None).await
+}
+
+pub async fn list_results_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    cursor: Option<LabCursor>,
+    limit: i64,
+    filters: LabResultListFilters,
+    viewer: Uuid,
+) -> anyhow::Result<Vec<LabResultListItem>> {
+    list_results_inner(pool, facility_id, cursor, limit, filters, Some(viewer)).await
+}
+
+async fn list_results_inner(
+    pool: &PgPool,
+    facility_id: Uuid,
+    cursor: Option<LabCursor>,
+    limit: i64,
+    filters: LabResultListFilters,
+    viewer: Option<Uuid>,
+) -> anyhow::Result<Vec<LabResultListItem>> {
+    let mut query = result_query(viewer);
     query.push(" WHERE lab_results.facility_id = ");
     query.push_bind(facility_id);
     if let Some(status) = filters.status {
@@ -757,7 +958,12 @@ pub async fn list_results(
         "#,
     );
     query.push_bind(limit);
-    let rows = query.build_query_as::<ResultRow>().fetch_all(pool).await?;
+    eligibility::finish_results(&mut query);
+    let rows = hms_observability::observe_db_query(
+        "laboratory.results.page",
+        query.build_query_as::<ResultRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(result_from_row).collect()
 }
 
@@ -765,65 +971,16 @@ pub async fn create_result(
     pool: &PgPool,
     result: NewLabResult,
 ) -> anyhow::Result<LabResultListItem> {
-    let mut transaction = pool.begin().await?;
-    let inserted_id = sqlx::query_scalar::<_, Uuid>(
-        r#"
-        INSERT INTO lab_results (
-            id,
-            facility_id,
-            order_id,
-            specimen_id,
-            patient_id,
-            test_id,
-            value,
-            unit,
-            status,
-            entered_by_user_id
-        )
-        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
-        WHERE EXISTS (
-            SELECT 1
-            FROM lab_order_tests
-            WHERE lab_order_tests.order_id = $3
-              AND lab_order_tests.test_id = $6
-        )
-        RETURNING id
-        "#,
+    let mut created = create_results_inner(
+        pool,
+        result.facility_id,
+        result.order_id,
+        std::slice::from_ref(&result),
+        Some(result.actor_user_id),
     )
-    .bind(result.id)
-    .bind(result.facility_id)
-    .bind(result.order_id)
-    .bind(result.specimen_id)
-    .bind(result.patient_id)
-    .bind(result.test_id)
-    .bind(&result.value)
-    .bind(&result.unit)
-    .bind(codec::encode(LabResultStatus::Entered)?)
-    .bind(result.actor_user_id)
-    .fetch_optional(&mut *transaction)
     .await?;
-
-    if inserted_id.is_none() {
-        anyhow::bail!("lab result test is not part of the order");
-    }
-
-    sqlx::query(
-        r#"
-        UPDATE lab_orders
-        SET status = $1,
-            updated_at = now()
-        WHERE facility_id = $2 AND id = $3
-        "#,
-    )
-    .bind(codec::encode(LabOrderStatus::ResultEntered)?)
-    .bind(result.facility_id)
-    .bind(result.order_id)
-    .execute(&mut *transaction)
-    .await?;
-
-    transaction.commit().await?;
-    fetch_result_by_id(pool, result.facility_id, result.id)
-        .await?
+    created
+        .pop()
         .ok_or_else(|| anyhow::anyhow!("created lab result was not found"))
 }
 
@@ -833,79 +990,100 @@ pub async fn create_results(
     order_id: Uuid,
     results: Vec<NewLabResult>,
 ) -> anyhow::Result<Vec<LabResultListItem>> {
-    if results.is_empty() {
-        anyhow::bail!("bulk lab result creation requires at least one result");
-    }
+    create_results_inner(pool, facility_id, order_id, &results, None).await
+}
+
+pub async fn create_results_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    order_id: Uuid,
+    results: Vec<NewLabResult>,
+    viewer: Uuid,
+) -> anyhow::Result<Vec<LabResultListItem>> {
+    create_results_inner(pool, facility_id, order_id, &results, Some(viewer)).await
+}
+
+async fn create_results_inner(
+    pool: &PgPool,
+    facility_id: Uuid,
+    order_id: Uuid,
+    results: &[NewLabResult],
+    viewer: Option<Uuid>,
+) -> anyhow::Result<Vec<LabResultListItem>> {
+    anyhow::ensure!(
+        !results.is_empty(),
+        "bulk lab result creation requires at least one result"
+    );
 
     let mut transaction = pool.begin().await?;
+    let (patient_id, cancelled) =
+        lock_order_patient(&mut transaction, facility_id, order_id).await?;
+    anyhow::ensure!(!cancelled, "lab order is no longer available for results");
     let mut inserted_ids = Vec::with_capacity(results.len());
     for result in results {
+        anyhow::ensure!(
+            result.facility_id == facility_id
+                && result.order_id == order_id
+                && result.patient_id == patient_id,
+            "lab result does not belong to the order"
+        );
         let inserted_id = sqlx::query_scalar::<_, Uuid>(
             r#"
             INSERT INTO lab_results (
-                id,
-                facility_id,
-                order_id,
-                specimen_id,
-                patient_id,
-                test_id,
-                value,
-                unit,
-                status,
-                entered_by_user_id
+                id, facility_id, order_id, specimen_id, patient_id, test_id, value,
+                unit, status, entered_by_user_id
             )
-            SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
-            WHERE EXISTS (
-                SELECT 1
-                FROM lab_order_tests
-                WHERE lab_order_tests.order_id = $3
-                  AND lab_order_tests.test_id = $6
-            )
+            SELECT $1, s.facility_id, s.order_id, s.id, s.patient_id, t.test_id,
+                   $7, $8, $9, $10
+            FROM lab_specimens s
+            JOIN lab_order_tests t ON t.order_id = s.order_id AND t.test_id = $6
+            WHERE s.facility_id = $2 AND s.order_id = $3 AND s.id = $4 AND s.patient_id = $5
+              AND s.status <> 'rejected'
+            FOR SHARE OF s
             RETURNING id
             "#,
         )
         .bind(result.id)
-        .bind(result.facility_id)
-        .bind(result.order_id)
+        .bind(facility_id)
+        .bind(order_id)
         .bind(result.specimen_id)
-        .bind(result.patient_id)
+        .bind(patient_id)
         .bind(result.test_id)
         .bind(&result.value)
         .bind(&result.unit)
         .bind(codec::encode(LabResultStatus::Entered)?)
         .bind(result.actor_user_id)
         .fetch_optional(&mut *transaction)
-        .await?;
-
-        let Some(inserted_id) = inserted_id else {
-            anyhow::bail!("lab result test is not part of the order");
-        };
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!("lab result specimen or test does not belong to the order")
+        })?;
         inserted_ids.push(inserted_id);
     }
 
-    sqlx::query(
+    // This write serializes with cancellation and verification without blocking
+    // a verifier on our unpublished children while we retain FK KEY SHARE.
+    let updated = sqlx::query(
         r#"
         UPDATE lab_orders
-        SET status = $1,
-            updated_at = now()
-        WHERE facility_id = $2 AND id = $3
+        SET status = $1, updated_at = now()
+        WHERE facility_id = $2 AND id = $3 AND patient_id = $4 AND status <> 'cancelled'
         "#,
     )
     .bind(codec::encode(LabOrderStatus::ResultEntered)?)
     .bind(facility_id)
     .bind(order_id)
+    .bind(patient_id)
     .execute(&mut *transaction)
     .await?;
+    anyhow::ensure!(
+        updated.rows_affected() == 1,
+        "lab order is no longer available for results"
+    );
 
+    let created =
+        fetch_results_by_ids(&mut *transaction, facility_id, &inserted_ids, viewer).await?;
     transaction.commit().await?;
-
-    let mut created = Vec::with_capacity(inserted_ids.len());
-    for result_id in inserted_ids {
-        let Some(result) = fetch_result_by_id(pool, facility_id, result_id).await? else {
-            anyhow::bail!("created lab result was not found");
-        };
-        created.push(result);
-    }
     Ok(created)
 }
 
@@ -914,7 +1092,16 @@ pub async fn get_result_by_id(
     facility_id: Uuid,
     result_id: Uuid,
 ) -> anyhow::Result<Option<LabResultListItem>> {
-    fetch_result_by_id(pool, facility_id, result_id).await
+    fetch_result_by_id(pool, facility_id, result_id, None).await
+}
+
+pub async fn get_result_by_id_for_viewer(
+    pool: &PgPool,
+    facility_id: Uuid,
+    result_id: Uuid,
+    viewer: Uuid,
+) -> anyhow::Result<Option<LabResultListItem>> {
+    fetch_result_by_id(pool, facility_id, result_id, Some(viewer)).await
 }
 
 pub async fn get_result_context(
@@ -933,6 +1120,7 @@ pub async fn get_result_context(
         JOIN lab_orders
           ON lab_orders.facility_id = lab_results.facility_id
          AND lab_orders.id = lab_results.order_id
+         AND lab_orders.patient_id = lab_results.patient_id
         WHERE lab_results.facility_id = $1
           AND lab_results.id = $2
         "#,
@@ -999,45 +1187,26 @@ async fn verify_result_inner(
     } else {
         None
     };
-    let order_id = sqlx::query_scalar::<_, Uuid>(
-        r#"
-        UPDATE lab_results
-        SET status = $1,
-            verified_by_user_id = $2,
-            verified_at = now(),
-            updated_at = now()
-        WHERE facility_id = $3 AND id = $4 AND verified_at IS NULL
-        RETURNING order_id
-        "#,
+    let order_ids = verification::verify_selected_tx(
+        &mut transaction,
+        facility_id,
+        None,
+        &[result_id],
+        actor_user_id,
     )
-    .bind(codec::encode(LabResultStatus::Verified)?)
-    .bind(actor_user_id)
-    .bind(facility_id)
-    .bind(result_id)
-    .fetch_optional(&mut *transaction)
     .await?;
 
-    if let Some(order_id) = order_id {
-        sqlx::query(
-            r#"
-            UPDATE lab_orders
-            SET status = $1,
-                updated_at = now()
-            WHERE facility_id = $2 AND id = $3
-            "#,
-        )
-        .bind(codec::encode(LabOrderStatus::Verified)?)
-        .bind(facility_id)
-        .bind(order_id)
-        .execute(&mut *transaction)
-        .await?;
-    }
-
-    if order_id.is_some() {
+    if !order_ids.is_empty() {
         sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,event_type,resource_type,resource_id,metadata) VALUES(gen_random_uuid(),$1,$2,'laboratory.result.verified','lab_result',$3,'{}'::jsonb)")
         .bind(facility_id).bind(actor_user_id).bind(result_id).execute(&mut *transaction).await?;
     }
-    let result = fetch_result_by_id(&mut *transaction, facility_id, result_id).await?;
+    let result = fetch_result_by_id(
+        &mut *transaction,
+        facility_id,
+        result_id,
+        Some(actor_user_id),
+    )
+    .await?;
     if let Some(end) = privileged_deadline {
         crate::auth::assurance::check_privileged_deadline_tx(&mut transaction, end).await?;
     }
@@ -1102,66 +1271,14 @@ async fn verify_results_inner(
     } else {
         None
     };
-    let order_ids = if let Some(order_id) = order_id {
-        sqlx::query_scalar::<_, Uuid>(
-            r#"
-            UPDATE lab_results
-            SET status = $1,
-                verified_by_user_id = $2,
-                verified_at = COALESCE(verified_at, now()),
-                updated_at = now()
-            WHERE facility_id = $3
-              AND order_id = $4
-              AND verified_at IS NULL
-            RETURNING order_id
-            "#,
-        )
-        .bind(codec::encode(LabResultStatus::Verified)?)
-        .bind(actor_user_id)
-        .bind(facility_id)
-        .bind(order_id)
-        .fetch_all(&mut *transaction)
-        .await?
-    } else {
-        sqlx::query_scalar::<_, Uuid>(
-            r#"
-            UPDATE lab_results
-            SET status = $1,
-                verified_by_user_id = $2,
-                verified_at = COALESCE(verified_at, now()),
-                updated_at = now()
-            WHERE facility_id = $3
-              AND id = ANY($4)
-              AND verified_at IS NULL
-            RETURNING order_id
-            "#,
-        )
-        .bind(codec::encode(LabResultStatus::Verified)?)
-        .bind(actor_user_id)
-        .bind(facility_id)
-        .bind(result_ids)
-        .fetch_all(&mut *transaction)
-        .await?
-    };
-
-    let mut distinct_order_ids = order_ids.clone();
-    distinct_order_ids.sort_unstable();
-    distinct_order_ids.dedup();
-    if !distinct_order_ids.is_empty() {
-        sqlx::query(
-            r#"
-            UPDATE lab_orders
-            SET status = $1,
-                updated_at = now()
-            WHERE facility_id = $2 AND id = ANY($3)
-            "#,
-        )
-        .bind(codec::encode(LabOrderStatus::Verified)?)
-        .bind(facility_id)
-        .bind(&distinct_order_ids)
-        .execute(&mut *transaction)
-        .await?;
-    }
+    let order_ids = verification::verify_selected_tx(
+        &mut transaction,
+        facility_id,
+        order_id,
+        result_ids,
+        actor_user_id,
+    )
+    .await?;
 
     if !order_ids.is_empty() {
         sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,event_type,resource_type,metadata) VALUES(gen_random_uuid(),$1,$2,'laboratory.results.verified','lab_result',jsonb_build_object('count',$3::bigint))")
@@ -1174,20 +1291,38 @@ async fn verify_results_inner(
     Ok(order_ids.len() as i64)
 }
 
-async fn current_order_status(
-    pool: &PgPool,
+async fn lock_order_status(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
     facility_id: Uuid,
     order_id: Uuid,
 ) -> anyhow::Result<Option<LabOrderStatus>> {
     sqlx::query_scalar::<_, String>(
-        "SELECT status FROM lab_orders WHERE facility_id = $1 AND id = $2",
+        "SELECT status FROM lab_orders WHERE facility_id = $1 AND id = $2 FOR NO KEY UPDATE",
     )
     .bind(facility_id)
     .bind(order_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut **transaction)
     .await?
     .map(|status| codec::decode::<LabOrderStatus>(&status))
     .transpose()
+}
+
+async fn lock_order_patient(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    facility_id: Uuid,
+    order_id: Uuid,
+) -> anyhow::Result<(Uuid, bool)> {
+    // Keep the parent identity before child publication. The final guarded
+    // parent update rechecks mutable ownership and cancellation under its lock.
+    sqlx::query_as(
+        "SELECT o.patient_id,o.status='cancelled' FROM lab_orders o JOIN patients p ON p.id = o.patient_id AND p.facility_id = o.facility_id \
+         WHERE o.facility_id = $1 AND o.id = $2 FOR KEY SHARE OF o",
+    )
+    .bind(facility_id)
+    .bind(order_id)
+    .fetch_optional(&mut **transaction)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("lab order is not available"))
 }
 
 async fn transition_order_status(
@@ -1196,8 +1331,10 @@ async fn transition_order_status(
     order_id: Uuid,
     target_status: LabOrderStatus,
     allowed_statuses: &[LabOrderStatus],
+    viewer: Option<Uuid>,
 ) -> anyhow::Result<Option<LabOrderListItem>> {
-    let current_status = current_order_status(pool, facility_id, order_id).await?;
+    let mut transaction = pool.begin().await?;
+    let current_status = lock_order_status(&mut transaction, facility_id, order_id).await?;
     let Some(current_status) = current_status else {
         return Ok(None);
     };
@@ -1216,38 +1353,45 @@ async fn transition_order_status(
     .bind(codec::encode(target_status)?)
     .bind(facility_id)
     .bind(order_id)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
 
-    fetch_order_by_id(pool, facility_id, order_id).await
+    let order = fetch_order_by_id(&mut *transaction, facility_id, order_id, viewer).await?;
+    transaction.commit().await?;
+    Ok(order)
 }
 
 async fn fetch_order_by_id<'e, E>(
     executor: E,
     facility_id: Uuid,
     order_id: Uuid,
+    viewer: Option<Uuid>,
 ) -> anyhow::Result<Option<LabOrderListItem>>
 where
     E: sqlx::Executor<'e, Database = Postgres>,
 {
-    let mut query = order_query();
+    let mut query = order_query(viewer);
     query.push(" WHERE lab_orders.facility_id = ");
     query.push_bind(facility_id);
     query.push(" AND lab_orders.id = ");
     query.push_bind(order_id);
-    query
-        .build_query_as::<OrderRow>()
-        .fetch_optional(executor)
-        .await?
-        .map(order_from_row)
-        .transpose()
+    eligibility::finish_orders(&mut query);
+    let row = hms_observability::observe_db_query(
+        "laboratory.order.detail",
+        query.build_query_as::<OrderRow>().fetch_optional(executor),
+    )
+    .await?;
+    row.map(order_from_row).transpose()
 }
 
-async fn fetch_specimen_by_id(
-    pool: &PgPool,
+async fn fetch_specimen_by_id<'e, E>(
+    executor: E,
     facility_id: Uuid,
     specimen_id: Uuid,
-) -> anyhow::Result<Option<SpecimenListItem>> {
+) -> anyhow::Result<Option<SpecimenListItem>>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
     let mut query = specimen_query();
     query.push(" WHERE lab_specimens.facility_id = ");
     query.push_bind(facility_id);
@@ -1255,7 +1399,7 @@ async fn fetch_specimen_by_id(
     query.push_bind(specimen_id);
     query
         .build_query_as::<SpecimenRow>()
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?
         .map(specimen_from_row)
         .transpose()
@@ -1265,27 +1409,67 @@ async fn fetch_result_by_id<'e, E>(
     executor: E,
     facility_id: Uuid,
     result_id: Uuid,
+    viewer: Option<Uuid>,
 ) -> anyhow::Result<Option<LabResultListItem>>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let mut query = result_query();
+    let mut query = result_query(viewer);
     query.push(" WHERE lab_results.facility_id = ");
     query.push_bind(facility_id);
     query.push(" AND lab_results.id = ");
     query.push_bind(result_id);
-    query
-        .build_query_as::<ResultRow>()
-        .fetch_optional(executor)
-        .await?
-        .map(result_from_row)
-        .transpose()
+    eligibility::finish_results(&mut query);
+    let row = hms_observability::observe_db_query(
+        "laboratory.result.detail",
+        query.build_query_as::<ResultRow>().fetch_optional(executor),
+    )
+    .await?;
+    row.map(result_from_row).transpose()
 }
 
-fn order_query() -> QueryBuilder<'static, Postgres> {
-    QueryBuilder::<Postgres>::new(
-        r#"
-        SELECT lab_orders.id,
+async fn fetch_results_by_ids<'e, E>(
+    executor: E,
+    facility: Uuid,
+    ids: &[Uuid],
+    viewer: Option<Uuid>,
+) -> anyhow::Result<Vec<LabResultListItem>>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let mut query = result_query(viewer);
+    query
+        .push(" WHERE lab_results.facility_id = ")
+        .push_bind(facility);
+    query
+        .push(" AND lab_results.id=ANY(")
+        .push_bind(ids.to_vec())
+        .push(")");
+    eligibility::finish_results(&mut query);
+    let rows = hms_observability::observe_db_query(
+        "laboratory.results.batch",
+        query.build_query_as::<ResultRow>().fetch_all(executor),
+    )
+    .await?;
+    let mut by_id = std::collections::HashMap::with_capacity(rows.len());
+    for row in rows {
+        let result = result_from_row(row)?;
+        by_id.insert(result.id, result);
+    }
+    ids.iter()
+        .map(|id| {
+            by_id
+                .remove(id)
+                .ok_or_else(|| anyhow::anyhow!("created lab result was not found"))
+        })
+        .collect()
+}
+
+fn order_query(viewer: Option<Uuid>) -> QueryBuilder<'static, Postgres> {
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        ordered_definition::render(
+            r#"
+        SELECT lab_orders.facility_id AS verification_facility_id,lab_orders.id,
                lab_orders.patient_id,
                lab_orders.encounter_id,
                lab_orders.visit_id,
@@ -1302,24 +1486,26 @@ fn order_query() -> QueryBuilder<'static, Postgres> {
                    (
                        SELECT jsonb_agg(
                            jsonb_build_object(
-                               'id', lab_tests.id,
-                               'test_id', lab_tests.id,
+                               'id', ordered_binding.test_id,
+                               'test_id', ordered_binding.test_id,
                                'test', jsonb_build_object(
-                                   'id', lab_tests.id,
-                                   'code', lab_tests.code,
-                                   'name', lab_tests.name,
-                                   'short_name', lab_tests.name,
-                                   'specimen_type', lab_tests.specimen_type,
-                                   'unit', lab_tests.result_unit,
-                                   'result_unit', lab_tests.result_unit
+                                   'id', ordered_binding.test_id,
+                                   'code', @definition_code@,
+                                   'name', @definition_name@,
+                                   'short_name', @definition_name@,
+                                   'specimen_type', @definition_specimen_type@,
+                                   'unit', @definition_result_unit@,
+                                   'result_unit', @definition_result_unit@,
+                                   'ordered_definition', @ordered_definition@
                                ),
                                'result', NULL
                            )
-                           ORDER BY lab_tests.code ASC, lab_tests.id ASC
+                           ORDER BY @definition_code@ ASC, ordered_binding.test_id ASC
                        )
-                       FROM lab_order_tests
-                       INNER JOIN lab_tests ON lab_tests.id = lab_order_tests.test_id
-                       WHERE lab_order_tests.order_id = lab_orders.id
+                       FROM lab_order_tests ordered_binding
+                       LEFT JOIN lab_tests ON lab_tests.id = ordered_binding.test_id
+                           AND lab_tests.facility_id = lab_orders.facility_id
+                       WHERE ordered_binding.order_id = lab_orders.id
                    ),
                    '[]'::jsonb
                ) AS order_tests,
@@ -1340,13 +1526,18 @@ fn order_query() -> QueryBuilder<'static, Postgres> {
                        FROM lab_specimens
                        WHERE lab_specimens.facility_id = lab_orders.facility_id
                          AND lab_specimens.order_id = lab_orders.id
+                         AND lab_specimens.patient_id = lab_orders.patient_id
                    ),
                    '[]'::jsonb
                ) AS specimens
         FROM lab_orders
-        INNER JOIN patients ON patients.id = lab_orders.patient_id
+        INNER JOIN patients ON patients.id = lab_orders.patient_id AND patients.facility_id = lab_orders.facility_id
         "#,
-    )
+        )
+    });
+    let mut query = eligibility::start(viewer);
+    query.push(SQL.as_str());
+    query
 }
 
 fn specimen_query() -> QueryBuilder<'static, Postgres> {
@@ -1360,21 +1551,28 @@ fn specimen_query() -> QueryBuilder<'static, Postgres> {
                lab_specimens.status,
                lab_specimens.collected_at
         FROM lab_specimens
+        INNER JOIN lab_orders ON lab_orders.id = lab_specimens.order_id
+            AND lab_orders.facility_id = lab_specimens.facility_id
+            AND lab_orders.patient_id = lab_specimens.patient_id
         INNER JOIN patients ON patients.id = lab_specimens.patient_id
+            AND patients.facility_id = lab_specimens.facility_id
         "#,
     )
 }
 
-fn result_query() -> QueryBuilder<'static, Postgres> {
-    QueryBuilder::<Postgres>::new(
-        r#"
-        SELECT lab_results.id,
+fn result_query(viewer: Option<Uuid>) -> QueryBuilder<'static, Postgres> {
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        ordered_definition::render(
+            r#"
+        SELECT lab_results.facility_id AS verification_facility_id,
+               lab_results.entered_by_user_id AS verification_entrant,lab_results.id,
                lab_results.order_id,
                lab_results.specimen_id,
                lab_results.patient_id,
                patients.patient_code,
                lab_results.test_id,
-               lab_tests.name AS test_name,
+               @definition_name@ AS test_name,
+               @ordered_definition@ AS ordered_definition,
                lab_results.value,
                lab_results.unit,
                lab_results.status,
@@ -1382,10 +1580,21 @@ fn result_query() -> QueryBuilder<'static, Postgres> {
                lab_results.entered_at,
                lab_results.verified_at
         FROM lab_results
-        INNER JOIN patients ON patients.id = lab_results.patient_id
-        INNER JOIN lab_tests ON lab_tests.id = lab_results.test_id
+        INNER JOIN patients ON patients.id = lab_results.patient_id AND patients.facility_id = lab_results.facility_id
+        LEFT JOIN lab_orders snapshot_order ON snapshot_order.id = lab_results.order_id
+            AND snapshot_order.facility_id = lab_results.facility_id AND snapshot_order.patient_id = lab_results.patient_id
+        LEFT JOIN lab_order_tests ordered_binding ON ordered_binding.order_id = snapshot_order.id
+            AND ordered_binding.test_id = lab_results.test_id
+        LEFT JOIN lab_tests ON lab_tests.id = lab_results.test_id AND lab_tests.facility_id = lab_results.facility_id
         "#,
-    )
+        )
+    });
+    let mut query = eligibility::start(viewer);
+    query.push(SQL.as_str());
+    if viewer.is_some() {
+        query.push(" INNER JOIN lab_orders visible_order ON visible_order.id=lab_results.order_id AND visible_order.facility_id=lab_results.facility_id AND visible_order.patient_id=lab_results.patient_id ");
+    }
+    query
 }
 
 fn apply_cursor(
@@ -1479,18 +1688,19 @@ fn push_order_search_filter(
         query.push(" OR lab_orders.id = ");
         query.push_bind(order_id);
     }
-    query.push(
+    query.push(ordered_definition::render(
         r#"
         OR EXISTS (
             SELECT 1
-            FROM lab_order_tests search_order_tests
-            INNER JOIN lab_tests search_tests ON search_tests.id = search_order_tests.test_id
-            WHERE search_order_tests.order_id = lab_orders.id
-              AND (search_tests.name ILIKE
-        "#,
-    );
+            FROM lab_order_tests ordered_binding
+            LEFT JOIN lab_tests ON lab_tests.id = ordered_binding.test_id AND lab_tests.facility_id = lab_orders.facility_id
+            WHERE ordered_binding.order_id = lab_orders.id
+              AND (@definition_name@ ILIKE
+        "#));
     query.push_bind(pattern.clone());
-    query.push(" ESCAPE '\\' OR search_tests.code ILIKE ");
+    query.push(ordered_definition::render(
+        " ESCAPE '\\' OR @definition_code@ ILIKE ",
+    ));
     query.push_bind(pattern);
     query.push(" ESCAPE '\\')))");
 }
@@ -1512,9 +1722,11 @@ fn push_result_search_filter(
     );
     query.push_bind(pattern.to_lowercase());
     query.push(" ESCAPE '\\')");
-    query.push(" OR lab_tests.name ILIKE ");
+    query.push(ordered_definition::render(" OR @definition_name@ ILIKE "));
     query.push_bind(pattern.clone());
-    query.push(" ESCAPE '\\' OR lab_tests.code ILIKE ");
+    query.push(ordered_definition::render(
+        " ESCAPE '\\' OR @definition_code@ ILIKE ",
+    ));
     query.push_bind(pattern.clone());
     query.push(" ESCAPE '\\'");
     if let Ok(order_id) = Uuid::parse_str(search) {
@@ -1572,6 +1784,7 @@ fn panel_from_row(row: PanelRow) -> LabPanelListItem {
 
 fn order_from_row(row: OrderRow) -> anyhow::Result<LabOrderListItem> {
     Ok(LabOrderListItem {
+        order_verification_eligibility: codec::decode(&row.order_verification_eligibility)?,
         id: row.id,
         patient_id: row.patient_id,
         encounter_id: row.encounter_id,
@@ -1600,6 +1813,9 @@ fn specimen_from_row(row: SpecimenRow) -> anyhow::Result<SpecimenListItem> {
 
 fn result_from_row(row: ResultRow) -> anyhow::Result<LabResultListItem> {
     Ok(LabResultListItem {
+        ordered_definition: row.ordered_definition.0,
+        verification_eligibility: codec::decode(&row.verification_eligibility)?,
+        order_verification_eligibility: codec::decode(&row.order_verification_eligibility)?,
         id: row.id,
         order_id: row.order_id,
         specimen_id: row.specimen_id,

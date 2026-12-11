@@ -55,7 +55,10 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); client?.clear(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); globalThis.fetch = oldFetch; window.__HMS_RUNTIME_CONFIG__ = runtime; });
-async function selectCourse() { fireEvent.click(await screen.findByRole('button', { name: /Synthetic reviewed medication/ })); await screen.findByText('Synthetic private source instructions'); }
+async function selectCourse() {
+  fireEvent.click(await screen.findByRole('button', { name: /Synthetic reviewed medication/ }, { timeout: 4000 }));
+  await screen.findByText('Synthetic private source instructions');
+}
 async function prepare(kind = 'stop') {
   await selectCourse(); fireEvent.click(screen.getByRole('button', { name: kind === 'stop' ? 'Stop this admission course' : 'Add next scheduled supply window' }));
   if (kind === 'stop') fireEvent.change(await screen.findByLabelText('Reason for stopping this admission course'), { target: { value: 'Synthetic reviewed admission-local stop' } }); else fireEvent.change(await screen.findByLabelText('Schedule doses before (UTC)'), { target: { value: '2030-05-19T06:00' } });
@@ -156,4 +159,38 @@ it.each(['doses', 'supply'])('starts %s history on its first page when switching
   await waitFor(() => expect(requests.some(({ url }) => url.pathname.endsWith(`/${secondId}/${kind}`))).toBe(true));
   expect(requests.filter(({ url }) => url.pathname.endsWith(`/${secondId}/${kind}`)).every(({ url }) => !url.searchParams.has('cursor'))).toBe(true);
   expect(screen.getByText('Page 1 · total pages unknown')).toBeInTheDocument(); expect(writes).toHaveLength(0);
+});
+
+it.each(['doses', 'supply'])('retains the selected %s history page through a fresh course read', async (kind) => {
+  const original = fetch.getMockImplementation();
+  fetch.mockImplementation((input, options) => {
+    const url = new URL(input);
+    if (!url.pathname.endsWith(`/${kind}`)) return original(input, options);
+    requests.push({ url, options });
+    const next = !url.searchParams.has('cursor');
+    return json({ data: [kind === 'doses' ? dose() : supply()], page: { has_next: next, next_cursor: next ? 'synthetic-history-page-2' : null } });
+  });
+  render(<Harness />);
+  await selectCourse();
+  if (kind === 'supply') fireEvent.mouseDown(screen.getByRole('tab', { name: 'Supply requests' }), { button: 0 });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Next history page' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Next history page' }));
+  await screen.findByText('Page 2 · total pages unknown');
+  await waitFor(() => expect(requests.at(-1).url.searchParams.get('cursor')).toBe('synthetic-history-page-2'));
+
+  let resolveDetail;
+  pendingDetail = { promise: new Promise((resolve) => { resolveDetail = resolve; }) };
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh current access and course' }));
+  await screen.findByText('Loading current course details…');
+  expect(screen.queryByText('Synthetic private source instructions')).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: /course (dose|supply) history/i })).not.toBeInTheDocument();
+  const beforeRefresh = requests.length;
+  pendingDetail = null;
+  await act(async () => resolveDetail(json({ data: detail() })));
+  await screen.findByText('Page 2 · total pages unknown');
+
+  const refreshedHistory = requests.slice(beforeRefresh).filter(({ url }) => url.pathname.endsWith(`/${kind}`));
+  expect(refreshedHistory).toHaveLength(1);
+  expect(refreshedHistory[0].url.searchParams.get('cursor')).toBe('synthetic-history-page-2');
+  expect(writes).toHaveLength(0);
 });

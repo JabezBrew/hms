@@ -269,6 +269,7 @@ function usePatientChroniclePageModel(defaultAction) {
     loadMoreRef,
     refetchTimeline,
     timelineDisplayData,
+    timelineError,
   } = useChronicleTimelineData({
     activeFilter,
     canFetchClinical,
@@ -494,6 +495,7 @@ function usePatientChroniclePageModel(defaultAction) {
       problemSummaries,
       recentVitals,
       refetchTimeline,
+      timelineError,
       searchInput,
       selectedEncounter,
       setActiveFilter,

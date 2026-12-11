@@ -23,9 +23,11 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useInvoice, useGenerateClaim } from '@/features/billing/hooks';
+import { InvoicePaymentRecovery } from '@/features/billing/components/PaymentCommandRecovery';
 import { useReceiptPrint } from '@/hooks/useReceiptPrint';
 import { navigateToReturnTo } from '@/shared/lib/returnTo';
 import { toast } from 'sonner';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 import RecordPaymentSlideOver from '@/components/billing/RecordPaymentSlideOver';
 
@@ -593,6 +595,10 @@ export default function InvoiceDetailPage() {
         onGenerateClaim={handleGenerateClaim}
         onPrint={handlePrint}
       />
+
+      {isRustV2ApiMode() && !showPaymentSlideOver ? (
+        <InvoicePaymentRecovery invoiceId={invoice.id} onRecovered={refetch} />
+      ) : null}
 
       <InvoiceDetailContent
         invoice={invoice}

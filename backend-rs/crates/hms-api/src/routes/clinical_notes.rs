@@ -43,4 +43,12 @@ pub fn routes() -> Router<AppState> {
             "/api/v2/clinical/note-templates/requests/:request_id",
             get(h::template_receipt),
         )
+        .route(
+            "/api/v2/clinical/note-templates/:id/review",
+            get(h::template_review).post(h::change_template_review),
+        )
+        .route(
+            "/api/v2/clinical/note-templates/review-requests/:request_id",
+            get(h::template_review_receipt),
+        )
 }

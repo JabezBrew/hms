@@ -3,10 +3,11 @@ use chrono::{DateTime, Utc};
 use hms_access::require_patient_demographics_access;
 use hms_access::AccessSubject;
 use hms_db::care::{
-    AppointmentFilters, AppointmentUpdate, CareAreaIntakeIdempotencyRecord, CareAreaIntakeKind,
-    CareCursor, ClinicUpdate, CompleteCareAreaIntakeIdempotencyKey, EncounterFilters,
-    EncounterUpdate, NewBookedAppointment, NewCareAreaIntakeIdempotencyKey, NewCareTeamAssignment,
-    NewClinic, NewEncounter, NewTriage, NewVisit, TriageFilters, VisitFilters,
+    ActiveTriageCursor, AppointmentFilters, AppointmentUpdate, CareAreaIntakeIdempotencyRecord,
+    CareAreaIntakeKind, CareCursor, ClinicUpdate, CompleteCareAreaIntakeIdempotencyKey,
+    EncounterFilters, EncounterUpdate, NewBookedAppointment, NewCareAreaIntakeIdempotencyKey,
+    NewCareTeamAssignment, NewClinic, NewEncounter, NewTriage, NewVisit, TriageFilters,
+    TriageQueuePage, VisitFilters,
 };
 use hms_db::patients::{PatientContextFilters, PatientRecordOverrideAudit};
 use hms_db::ward::NewAdmissionCase;
@@ -19,9 +20,9 @@ use hms_domain::care::{
     CreateTriageRequest, CursorListQuery, EmergencyIntakeRequest, EmergencyIntakeResponse,
     EncounterListItem, EncounterListQuery, EncounterStatus, InpatientIntakeRequest,
     InpatientIntakeResponse, OutpatientIntakeRequest, OutpatientIntakeResponse,
-    SpecialRecordOverride, TriageAssessmentRequest, TriageListItem, TriageListQuery, TriageStatus,
-    UpdateAppointmentRequest, UpdateClinicRequest, UpdateEncounterRequest, VisitListItem,
-    VisitListQuery, VisitStatus,
+    SpecialRecordOverride, TriageAssessmentRequest, TriageListItem, TriageListQuery,
+    TriageQueueView, TriageStatus, UpdateAppointmentRequest, UpdateClinicRequest,
+    UpdateEncounterRequest, VisitListItem, VisitListQuery, VisitStatus,
 };
 use hms_domain::deployment::PermissionCode;
 use hms_domain::patients::{PatientRecord, PatientRecordStatus, PatientVitalStatus};
@@ -32,6 +33,8 @@ use crate::cursor_list;
 use crate::error::ApiError;
 use crate::response::{list, object, ListResponse, ObjectResponse, PageInfo};
 use crate::state::AppState;
+
+mod triage_handoff;
 
 const DEFAULT_LIMIT: u8 = 25;
 const MAX_LIMIT: u8 = 100;
@@ -175,7 +178,7 @@ impl CareService {
                 let assigned = hms_db::care::list_triage(
                     self.pool(),
                     facility_id,
-                    None,
+                    TriageQueuePage::Arrival(None),
                     preview_fetch_limit,
                     TriageFilters {
                         acuity: None,
@@ -193,7 +196,7 @@ impl CareService {
                 let waiting = hms_db::care::list_triage(
                     self.pool(),
                     facility_id,
-                    None,
+                    TriageQueuePage::Arrival(None),
                     preview_fetch_limit,
                     TriageFilters {
                         acuity: None,
@@ -1183,15 +1186,44 @@ impl CareService {
         query: TriageListQuery,
     ) -> Result<ListResponse<TriageListItem>, ApiError> {
         require_workflow_list_access(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
-        let (cursor, page_size) = page_request(CursorListQuery {
-            cursor: query.cursor,
-            limit: query.limit,
-        })?;
+        let view = query.view.unwrap_or_default();
+        let cursor = query
+            .cursor
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let (cursor, rank) = match (view, cursor) {
+            (TriageQueueView::Active, Some(value)) => {
+                let (rank, cursor) = active_triage_cursor_parts(value)?;
+                (Some(cursor), Some(rank))
+            }
+            _ => (cursor, None),
+        };
+        let page = cursor_list::page_request(
+            cursor,
+            query.limit,
+            DEFAULT_LIMIT,
+            MAX_LIMIT,
+            |occurred_at, id| CareCursor { occurred_at, id },
+        )?;
+        let page_size = page.limit;
+        let fetch_limit = page.fetch_limit();
+        let triage_page = match view {
+            TriageQueueView::Arrival => TriageQueuePage::Arrival(page.cursor),
+            TriageQueueView::Active => {
+                TriageQueuePage::Active(rank.zip(page.cursor).map(|(acuity_rank, arrival)| {
+                    ActiveTriageCursor {
+                        acuity_rank,
+                        arrival,
+                    }
+                }))
+            }
+        };
         let rows = hms_db::care::list_triage(
             self.pool(),
             self.facility_id(),
-            cursor,
-            page_size as i64 + 1,
+            triage_page,
+            fetch_limit,
             TriageFilters {
                 acuity: query.acuity,
                 status: query.status,
@@ -1204,7 +1236,11 @@ impl CareService {
         })?;
 
         Ok(page_response(rows, page_size, |item| {
-            encode_cursor(item.created_at, item.id)
+            let arrival = encode_cursor(item.created_at, item.id);
+            match view {
+                TriageQueueView::Arrival => arrival,
+                TriageQueueView::Active => format!("active:{}:{arrival}", item.acuity.queue_rank()),
+            }
         }))
     }
 
@@ -1297,11 +1333,19 @@ impl CareService {
             self.pool(),
             self.facility_id(),
             id,
+            existing.patient_id,
             payload.assigned_to_user_id,
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict("triage_assign_failed", "Triage item could not be assigned.")
+        .map_err(|error| {
+            if error.is::<hms_db::care::TriageAssigneeUnavailable>() {
+                ApiError::conflict(
+                    "triage_assignee_unavailable",
+                    "The selected staff member is unavailable for assignment.",
+                )
+            } else {
+                ApiError::conflict("triage_assign_failed", "Triage item could not be assigned.")
+            }
         })?
         .ok_or_else(|| {
             ApiError::conflict(
@@ -1502,11 +1546,12 @@ impl CareService {
             PermissionCode::EncounterView,
         )
         .await?;
-        let assignments = hms_db::care::list_care_team_assignments(self.pool(), encounter.id)
-            .await
-            .map_err(|_| {
-                ApiError::conflict("care_team_list_failed", "Care team could not be loaded.")
-            })?;
+        let assignments =
+            hms_db::care::list_care_team_assignments(self.pool(), self.facility_id(), encounter.id)
+                .await
+                .map_err(|_| {
+                    ApiError::conflict("care_team_list_failed", "Care team could not be loaded.")
+                })?;
 
         Ok(list(
             assignments,
@@ -1533,19 +1578,21 @@ impl CareService {
         .await?;
         let assignment = hms_db::care::create_care_team_assignment(
             self.pool(),
+            care_actor(ctx, PermissionCode::EncounterManage)?,
             NewCareTeamAssignment {
                 id: Uuid::new_v4(),
                 encounter_id: encounter.id,
+                patient_id: encounter.patient_id,
                 user_id: payload.user_id,
                 role: payload.role,
-                created_by_user_id: ctx.user_id,
             },
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "care_team_assign_failed",
-                "Care team assignment could not be saved.",
+        .map_err(care_lifecycle_write_error)?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "care_team_participant_not_found",
+                "The care-team participant is unavailable.",
             )
         })?;
 
@@ -2017,6 +2064,20 @@ fn page_request(query: CursorListQuery) -> Result<(Option<CareCursor>, u8), ApiE
         |occurred_at, id| CareCursor { occurred_at, id },
     )?;
     Ok((page.cursor, page.limit))
+}
+
+fn active_triage_cursor_parts(value: &str) -> Result<(i32, &str), cursor_list::CursorListError> {
+    let (rank, arrival) = value
+        .strip_prefix("active:")
+        .and_then(|parts| parts.split_once(':'))
+        .filter(|(_, arrival)| !arrival.trim().is_empty())
+        .ok_or(cursor_list::CursorListError::InvalidCursor)?;
+    let rank = rank
+        .parse::<i32>()
+        .ok()
+        .filter(|rank| (0..=2).contains(rank))
+        .ok_or(cursor_list::CursorListError::InvalidCursor)?;
+    Ok((rank, arrival))
 }
 
 fn page_response<T, F>(rows: Vec<T>, page_size: u8, cursor_for: F) -> ListResponse<T>

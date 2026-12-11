@@ -1,7 +1,10 @@
 import { lazy } from 'react'
 import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { bookableServiceRouteAccess } from './services/access'
 import { ROLE_GROUPS } from '@/shared/constants/roles'
+import { schedulingPaths } from './access'
+import AppointmentRoute from './AppointmentRoute'
 
 const AppointmentsPage = lazy(() => import('./pages/AppointmentsPage'))
 const AppointmentCreatePage = lazy(() => import('./pages/AppointmentCreatePage'))
@@ -13,6 +16,17 @@ const AppointmentSeriesPage = lazy(() => import('./series/AppointmentSeriesPage'
 
 const BookableServiceRoute = lazy(() => import('./services/BookableServiceRoute'))
 
+function appointmentPage(page, requiresManage = false) {
+  return {
+    component: AppointmentRoute,
+    props: { page, requiresManage },
+    // The legacy role list is also used by the static page index. AppointmentRoute
+    // checks the full current authority before it mounts a Rust page.
+    roles: ROLE_GROUPS.APPOINTMENTS,
+    capabilities: isRustV2ApiMode() ? ['appointment.view'] : [],
+  }
+}
+
 export const appointmentRoutes = [
   {
     path: '/appointments/services',
@@ -23,17 +37,15 @@ export const appointmentRoutes = [
     breadcrumbs: [{ label: 'Schedule', path: '/appointments' }, { label: 'Services', path: '/appointments/services' }],
   },
   {
-    path: '/appointments',
-    component: AppointmentsPage,
-    roles: ROLE_GROUPS.APPOINTMENTS,
+    path: schedulingPaths.list,
+    ...appointmentPage(AppointmentsPage),
     layout: ROUTE_LAYOUTS.APP,
     title: 'Schedule | Hospital Management System',
     breadcrumbs: [{ label: 'Schedule', path: '/appointments' }],
   },
   {
-    path: '/appointments/create',
-    component: AppointmentCreatePage,
-    roles: ROLE_GROUPS.APPOINTMENTS,
+    path: schedulingPaths.create,
+    ...appointmentPage(AppointmentCreatePage, true),
     layout: ROUTE_LAYOUTS.APP,
     title: 'New Appointment | Hospital Management System',
     breadcrumbs: [
@@ -42,9 +54,8 @@ export const appointmentRoutes = [
     ],
   },
   {
-    path: '/appointments/new',
-    component: AppointmentCreatePage,
-    roles: ROLE_GROUPS.APPOINTMENTS,
+    path: schedulingPaths.createAlias,
+    ...appointmentPage(AppointmentCreatePage, true),
     layout: ROUTE_LAYOUTS.APP,
     title: 'New Appointment | Hospital Management System',
     breadcrumbs: [
@@ -53,17 +64,15 @@ export const appointmentRoutes = [
     ],
   },
   {
-    path: '/appointments/series/:id',
-    component: AppointmentSeriesPage,
-    roles: ROLE_GROUPS.APPOINTMENTS,
+    path: schedulingPaths.series,
+    ...appointmentPage(AppointmentSeriesPage),
     layout: ROUTE_LAYOUTS.APP,
     title: 'Appointment Group | Hospital Management System',
     breadcrumbs: [{ label: 'Schedule', path: '/appointments' }, { label: 'Appointment group' }],
   },
   {
-    path: '/appointments/:id',
-    component: AppointmentDetailPage,
-    roles: ROLE_GROUPS.APPOINTMENTS,
+    path: schedulingPaths.detail,
+    ...appointmentPage(AppointmentDetailPage),
     layout: ROUTE_LAYOUTS.APP,
     title: 'Appointment Details | Hospital Management System',
     breadcrumbs: [
@@ -72,9 +81,8 @@ export const appointmentRoutes = [
     ],
   },
   {
-    path: '/appointments/:id/edit',
-    component: AppointmentEditPage,
-    roles: ROLE_GROUPS.APPOINTMENTS,
+    path: schedulingPaths.edit,
+    ...appointmentPage(AppointmentEditPage, true),
     layout: ROUTE_LAYOUTS.APP,
     title: 'Edit Appointment | Hospital Management System',
     breadcrumbs: [

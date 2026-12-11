@@ -4,7 +4,7 @@ import { acknowledgeWriteResponse } from '@/lib/api/v2/writeUncertainty';
 import { handoverApi } from './api';
 import { handoverKeys } from './keys';
 
-export function useHandoverCommand(scope, patientId, onSaved) {
+export function useHandoverCommand(scope, patientId, onSaved, api = handoverApi) {
   const client = useQueryClient(); const operation = useRef(null); const frozen = useRef(null);
   const [state, setState] = useState({ pending: false, unknown: false, saved: null, error: null, refreshFailed: false });
   useEffect(() => () => operation.current?.abort(), []);
@@ -14,7 +14,7 @@ export function useHandoverCommand(scope, patientId, onSaved) {
     frozen.current = original; const controller = new AbortController(); operation.current = controller;
     setState((old) => ({ ...old, pending: true, error: null }));
     try {
-      const saved = recover ? await handoverApi.recover(original, { signal: controller.signal }) : await handoverApi.write(original, { signal: controller.signal });
+      const saved = recover ? await api.recover(original, { signal: controller.signal }) : await api.write(original, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (recover && original.uncertainty) acknowledgeWriteResponse(original.uncertainty);
       setState({ pending: false, unknown: false, saved, error: null, refreshFailed: false });

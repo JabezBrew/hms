@@ -167,6 +167,30 @@ WebSocket and realtime subscriptions must:
 Polling is only a fallback. It must follow the same access and cache-scope rules
 as realtime.
 
+The Rust upgrade route is `GET /api/v2/realtime/ws`. Its existing one-shot
+response remains available. `continuous=true` opts into dashboard projection
+freshness, recipient notification preview invalidations, a specified Ward Board
+placement window (`channel_kind=ward_board&ward_id=<ward UUID>`), or a specified
+laboratory order status (`channel_kind=laboratory&order_id=<order UUID>`). Native
+clients authenticate with the ordinary Bearer header. Browser clients offer
+`hms.realtime.v2`, `hms.jwt`, and the access
+token as handshake subprotocol values from the configured WebAuthn origin.
+The server selects only `hms.realtime.v2`. Proxy telemetry must exclude request
+headers containing credentials.
+
+The server checks current session, facility, profile, channel permission, and
+network policy before upgrade, delivery, and heartbeat. It caps concurrent
+connections and samples each socket's committed projection in a bounded,
+shared batch. The one retained signal per projection coalesces changes, so
+clients refetch with their current authorization and keep HTTP polling when
+the socket is unavailable. A server frame contains metadata only. Ward Board
+rechecks current assignment or the exact existing all-ward capability for the
+requested ward. Laboratory rechecks current order and patient visibility and
+keeps the order's original patient bound to the connection. Facility-wide Ward
+Board and laboratory worklists keep their ordinary HTTP refresh paths. Socket
+acceptance through the production proxy and capacity measurement are separate
+deployment checks.
+
 ## Persistence Contract Rules
 
 Repository Interfaces should describe product intent. SQL details should remain

@@ -767,6 +767,185 @@ async fn staff_management_is_admin_scoped_and_practitioner_ready() {
 }
 
 #[tokio::test]
+async fn staff_kind_filters_search_before_cursor_pagination() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let foreign_facility = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         SELECT $1, 'staff-kind-foreign', 'Synthetic staff test facility', deployment_profile
+         FROM facilities WHERE id = $2",
+    )
+    .bind(foreign_facility)
+    .bind(facility)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut staff_ids = Vec::new();
+    for (order, staff_facility, clinical, active) in [
+        (1_i32, foreign_facility, false, true),
+        (2, facility, true, true),
+        (3, facility, false, true),
+        (4, facility, false, false),
+        (5, facility, true, true),
+        (6, facility, false, true),
+    ] {
+        let user = Uuid::new_v4();
+        let staff = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO users (id, facility_id, email, display_name, password_hash, is_active)
+             VALUES ($1, $2, $3, $4, 'unused', $5)",
+        )
+        .bind(user)
+        .bind(staff_facility)
+        .bind(format!("staff-kind-{order}@example.test"))
+        .bind(format!("Synthetic staffkind fixture {order}"))
+        .bind(active)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO staff_profiles
+                (id, facility_id, user_id, employee_id, department, position, hire_date, created_at)
+             VALUES ($1, $2, $3, $4, 'Synthetic', 'Synthetic', CURRENT_DATE,
+                     TIMESTAMPTZ '2000-01-01 00:00:00+00' + $5::int * INTERVAL '1 second')",
+        )
+        .bind(staff)
+        .bind(staff_facility)
+        .bind(user)
+        .bind(format!("STAFF-KIND-{order}"))
+        .bind(order)
+        .execute(&pool)
+        .await
+        .unwrap();
+        if clinical {
+            sqlx::query(
+                "INSERT INTO practitioner_profiles
+                    (id, facility_id, staff_id, license_number, specialization, qualification)
+                 VALUES ($1, $2, $3, $4, 'Synthetic', 'Synthetic')",
+            )
+            .bind(Uuid::new_v4())
+            .bind(staff_facility)
+            .bind(staff)
+            .bind(format!("STAFF-KIND-LICENSE-{order}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        staff_ids.push(staff);
+    }
+
+    let list = |query: &str, token: &str| {
+        app.clone().oneshot(
+            Request::builder()
+                .uri(format!("/api/v2/admin/staff?search=staffkind&{query}"))
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    for (kind, expected_first, expected_second) in [
+        ("clinical", staff_ids[1], staff_ids[4]),
+        ("ops", staff_ids[2], staff_ids[5]),
+    ] {
+        let query = format!("is_active=true&staff_kind={kind}&limit=1");
+        let first = list(&query, &token).await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        let first = json_body(first).await;
+        assert_eq!(first["data"].as_array().unwrap().len(), 1);
+        assert_eq!(first["data"][0]["id"], expected_first.to_string());
+        assert_eq!(first["page"]["has_next"], true);
+        let cursor = first["page"]["next_cursor"].as_str().unwrap();
+
+        let second = list(&format!("{query}&cursor={cursor}"), &token)
+            .await
+            .unwrap();
+        assert_eq!(second.status(), StatusCode::OK);
+        let second = json_body(second).await;
+        assert_eq!(second["data"].as_array().unwrap().len(), 1);
+        assert_eq!(second["data"][0]["id"], expected_second.to_string());
+        assert_eq!(second["page"]["has_next"], false);
+    }
+
+    let legacy = list("is_active=true&practitioners_only=true&limit=1", &token)
+        .await
+        .unwrap();
+    assert_eq!(legacy.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(legacy).await["data"][0]["id"],
+        staff_ids[1].to_string()
+    );
+    let invalid = list("staff_kind=other", &token).await.unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+    let (limited, _, _) = login(app.clone(), "limited@hms.local").await;
+    let denied = list("staff_kind=ops", &limited).await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn staff_directory_cursor_continues_with_user_id_for_tied_creation_times() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let first_user = Uuid::from_u128(0x3310);
+    let second_user = Uuid::from_u128(0x3330);
+    for (user_id, staff_id, active) in [
+        (first_user, Uuid::from_u128(0x4430), true),
+        (Uuid::from_u128(0x3320), Uuid::from_u128(0x4420), false),
+        (second_user, Uuid::from_u128(0x4410), true),
+    ] {
+        sqlx::query(
+            "INSERT INTO users (id, facility_id, email, display_name, password_hash, is_active)
+             VALUES ($1, $2, $3, 'Synthetic roster member', 'unused', $4)",
+        )
+        .bind(user_id)
+        .bind(facility_id)
+        .bind(format!("{user_id}@example.test"))
+        .bind(active)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO staff_profiles
+                (id, facility_id, user_id, employee_id, department, position, hire_date, created_at)
+             VALUES ($1, $2, $3, $4, 'Emergency', 'Triage clinician', CURRENT_DATE,
+                     TIMESTAMPTZ '2000-01-01 00:00:00+00')",
+        )
+        .bind(staff_id)
+        .bind(facility_id)
+        .bind(user_id)
+        .bind(format!("TEST-{user_id}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let first = assert_json_status(
+        api_get(app.clone(), &owner, "/api/v2/staff/directory?limit=1").await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(first["data"][0]["user_id"], first_user.to_string());
+    let cursor = first["page"]["next_cursor"].as_str().unwrap();
+    let second = assert_json_status(
+        api_get(
+            app,
+            &owner,
+            &format!("/api/v2/staff/directory?limit=1&cursor={cursor}"),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(second["data"][0]["user_id"], second_user.to_string());
+}
+
+#[tokio::test]
 async fn staff_create_cleans_up_when_setup_delivery_fails() {
     let webhook_url = scripted_account_setup_webhook_url(vec![500, 204]).await;
     let (mut config, database) = crate::support::hospital_app_database();

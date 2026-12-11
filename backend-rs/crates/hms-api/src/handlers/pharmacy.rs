@@ -2,8 +2,8 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use hms_domain::pharmacy::{
     DispensePharmacyFulfillmentRequest, PharmacyDispensingLocation,
-    PharmacyDispensingLocationsQuery, PharmacyFulfillmentDispenseResult, PharmacyQueueItem,
-    PharmacyQueueQuery,
+    PharmacyDispensingLocationsQuery, PharmacyFulfillmentDispenseResult, PharmacyIssueRecovery,
+    PharmacyQueueItem, PharmacyQueueQuery,
 };
 use uuid::Uuid;
 
@@ -72,6 +72,37 @@ pub async fn get_queue_item(
         state
             .pharmacy_service()
             .get_queue_item(&network.context, id, network.authorization_deadline)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/pharmacy/dispensing-issue-requests/{client_request_id}",
+    operation_id = "getPharmacyDispensingIssueReceipt",
+    tag = "pharmacy",
+    security(("bearerAuth" = [])),
+    params(("client_request_id" = Uuid, Path, description = "Original dispensing request ID")),
+    responses(
+        (status = 200, body = ObjectResponse<PharmacyIssueRecovery>),
+        (status = 401, body = ApiErrorResponse),
+        (status = 403, body = ApiErrorResponse),
+        (status = 404, body = ApiErrorResponse)
+    )
+)]
+pub async fn recover_reviewed_issue(
+    State(state): State<AppState>,
+    network: crate::extractors::NetworkContext,
+    Path(client_request_id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<PharmacyIssueRecovery>>, ApiError> {
+    Ok(Json(
+        state
+            .pharmacy_service()
+            .recover_reviewed_issue(
+                &network.context,
+                client_request_id,
+                network.authorization_deadline,
+            )
             .await?,
     ))
 }

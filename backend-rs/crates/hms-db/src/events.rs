@@ -2,8 +2,6 @@ use hms_events::{DomainEventKind, RealtimeDeltaEnvelope};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::PgPool;
-
 #[derive(Clone, Debug)]
 pub struct NewDomainEvent {
     pub id: Uuid,
@@ -33,7 +31,10 @@ impl NewDomainEvent {
     }
 }
 
-pub async fn insert_domain_event(pool: &PgPool, event: &NewDomainEvent) -> anyhow::Result<()> {
+pub async fn insert_domain_event<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    event: &NewDomainEvent,
+) -> anyhow::Result<()> {
     sqlx::query(
         r#"
         INSERT INTO domain_events (
@@ -53,7 +54,7 @@ pub async fn insert_domain_event(pool: &PgPool, event: &NewDomainEvent) -> anyho
     .bind(event.aggregate_id)
     .bind(event.facility_id)
     .bind(&event.payload)
-    .execute(pool)
+    .execute(executor)
     .await?;
 
     Ok(())

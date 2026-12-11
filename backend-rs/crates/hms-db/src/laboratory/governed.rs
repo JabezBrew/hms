@@ -3,6 +3,8 @@ use super::*;
 use crate::care::lifecycle::{self, CareActor};
 use hms_domain::care::VisitStatus;
 use hms_domain::deployment::{FeatureKey, PermissionCode};
+use hms_domain::laboratory::{LabOrderDetail, LabOrderPanelSelection, LabOrderSelectedPanel};
+use serde::Deserialize;
 use sqlx::Transaction;
 
 fn purpose(actor: &CareActor) -> anyhow::Result<()> {
@@ -12,7 +14,7 @@ fn purpose(actor: &CareActor) -> anyhow::Result<()> {
         FeatureKey::Laboratory,
     )
 }
-async fn begin<'a>(
+pub(super) async fn begin<'a>(
     pool: &'a PgPool,
     actor: &mut CareActor,
 ) -> anyhow::Result<Transaction<'a, Postgres>> {
@@ -104,8 +106,17 @@ pub async fn get_panel_authorized(
 
 pub async fn create_order_authorized(
     pool: &PgPool,
+    actor: CareActor,
+    order: NewLabOrder,
+) -> anyhow::Result<LabOrderListItem> {
+    create_order_with_notes_authorized(pool, actor, order, None).await
+}
+
+pub async fn create_order_with_notes_authorized(
+    pool: &PgPool,
     mut actor: CareActor,
     mut order: NewLabOrder,
+    clinical_notes: Option<&str>,
 ) -> anyhow::Result<LabOrderListItem> {
     if actor.identity.facility_id != order.facility_id
         || actor.identity.user_id != order.actor_user_id
@@ -145,7 +156,85 @@ pub async fn create_order_authorized(
             return Err(lifecycle::CareLifecycleError::VisitUnavailable.into());
         }
     }
-    let result = insert_order_tx(&mut tx, order).await?;
+    let result = insert_order_tx(&mut tx, order, clinical_notes).await?;
+    lifecycle::deadline_tx(&mut tx, &actor).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+struct OrderedPanelSnapshot {
+    test_ids: Vec<Uuid>,
+    panels: Vec<LabOrderSelectedPanel>,
+}
+
+pub async fn get_order_detail_authorized(
+    pool: &PgPool,
+    mut actor: CareActor,
+    order_id: Uuid,
+    patient_id: Uuid,
+) -> anyhow::Result<Option<LabOrderDetail>> {
+    if actor.feature != FeatureKey::Laboratory
+        || !matches!(
+            actor.permission,
+            PermissionCode::LaboratoryOrderManage | PermissionCode::LaboratoryResultVerify
+        )
+    {
+        return Err(lifecycle::CareLifecycleError::Unavailable.into());
+    }
+    let mut tx = pool.begin().await?;
+    crate::laboratory_catalog::budget(&mut tx).await?;
+    lifecycle::authority_tx(&mut tx, &mut actor).await?;
+    let facility = actor.identity.facility_id;
+    let viewer = actor.identity.user_id;
+    let visibility: Option<String> = hms_observability::observe_db_query(
+        "laboratory.order.clinical_visibility",
+        sqlx::query_scalar(
+            "SELECT visibility FROM user_patient_visibility WHERE user_id=$1 AND visibility IN ('laboratory', 'full_clinical') ORDER BY visibility LIMIT 1 FOR SHARE NOWAIT",
+        )
+        .bind(viewer)
+        .fetch_optional(&mut *tx),
+    )
+    .await?;
+    if visibility.is_none() {
+        return Err(lifecycle::CareLifecycleError::Unavailable.into());
+    }
+    let row: Option<(Option<String>, Option<Json<OrderedPanelSnapshot>>)> =
+        hms_observability::observe_db_query(
+            "laboratory.order.clinical_detail",
+            sqlx::query_as(
+                r#"
+            SELECT o.clinical_notes, o.selected_panels
+            FROM lab_orders o
+            JOIN patients p ON p.id=o.patient_id AND p.facility_id=o.facility_id
+            WHERE o.facility_id=$1 AND o.id=$2 AND o.patient_id=$3
+            FOR SHARE OF o, p
+            "#,
+            )
+            .bind(facility)
+            .bind(order_id)
+            .bind(patient_id)
+            .fetch_optional(&mut *tx),
+        )
+        .await?;
+    let result = match row {
+        None => None,
+        Some((clinical_notes, panels)) => {
+            fetch_order_by_id(&mut *tx, facility, order_id, Some(viewer))
+                .await?
+                .map(|order| LabOrderDetail {
+                    order,
+                    clinical_notes,
+                    selected_panels: Some(match panels {
+                        None => LabOrderPanelSelection::LegacyUnknown,
+                        Some(Json(snapshot)) => LabOrderPanelSelection::Captured {
+                            test_ids: snapshot.test_ids,
+                            panels: snapshot.panels,
+                        },
+                    }),
+                })
+        }
+    };
     lifecycle::deadline_tx(&mut tx, &actor).await?;
     tx.commit().await?;
     Ok(result)

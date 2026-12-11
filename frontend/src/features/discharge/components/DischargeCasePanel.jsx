@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { lazy, Suspense, useMemo } from 'react'
 import Clock3 from 'lucide-react/dist/esm/icons/clock-3.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt-text.js'
 import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
@@ -11,6 +11,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useDischargeCases } from '@/features/discharge/hooks/useDischargeCaseQueries'
 import { useAuth } from '@/lib/auth'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import { DischargeCancellation } from './DischargeCancellation'
+import { DischargeFinalization } from './DischargeFinalization'
+
+const TakeHomeDischargeSupply = lazy(() => import('./TakeHomeDischargeSupply').then(({ TakeHomeDischargeSupply }) => ({ default: TakeHomeDischargeSupply })))
 
 const BILLING_QUEUE_ROLES = new Set(['admin', 'billing'])
 const NURSING_QUEUE_ROLES = new Set(['admin', 'nurse', 'head_nurse', 'nurse_practitioner'])
@@ -54,7 +59,7 @@ function dischargeWorkflowPath(caseItem) {
   return `${basePath}?${params.toString()}`
 }
 
-export function DischargeCasePanel({ admissionId, title = 'Discharge Status', className = '', enabled = true }) {
+export function DischargeCasePanel({ admissionId, patientId, title = 'Discharge Status', className = '', enabled = true, onFinalized, onCancelled }) {
   const navigate = useNavigate()
   const { user } = useAuth()
   const { data, isLoading } = useDischargeCases(
@@ -130,7 +135,7 @@ export function DischargeCasePanel({ admissionId, title = 'Discharge Status', cl
                 Advisory tasks open: {caseItem.advisory_tasks_open ?? 0}
               </div>
               <div className="rounded-full border px-3 py-1">
-                Patient balance due: {caseItem.invoice_summary?.patient_balance_due ?? '0.00'}
+                Review patient and insurer balances in Billing Discharges.
               </div>
             </div>
 
@@ -155,6 +160,31 @@ export function DischargeCasePanel({ admissionId, title = 'Discharge Status', cl
                 </div>
               </div>
             )}
+
+            {isRustV2ApiMode() && <div className="flex flex-wrap gap-2 empty:hidden">
+              <DischargeFinalization
+                caseId={caseItem.id}
+                admissionId={admissionId}
+                patientId={caseItem.patient}
+                requested={caseItem.v2_status === 'requested'}
+                onFinalized={onFinalized}
+              />
+              {caseItem.admission_case_id === admissionId && (!patientId || patientId === caseItem.patient) && <DischargeCancellation
+                caseId={caseItem.id}
+                admissionId={admissionId}
+                patientId={caseItem.patient}
+                status={caseItem.v2_status}
+                onCancelled={onCancelled}
+              />}
+            </div>}
+
+            {isRustV2ApiMode() && <Suspense fallback={null}>
+              <TakeHomeDischargeSupply
+                discharge={caseItem.id}
+                patient={{ id: caseItem.patient, display_name: caseItem.patient_name }}
+                allowPrescribing={caseItem.v2_status === 'requested'}
+              />
+            </Suspense>}
 
             {(BILLING_QUEUE_ROLES.has(userType) || NURSING_QUEUE_ROLES.has(userType)) && (
               <div className="flex flex-wrap gap-2">

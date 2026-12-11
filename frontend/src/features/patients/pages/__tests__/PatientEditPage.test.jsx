@@ -1,0 +1,57 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, expect, it, vi } from 'vitest';
+import PatientDemographicsPage from '../PatientDemographicsPage';
+import PatientEditPage from '../PatientEditPage';
+
+const patient = { id: '2ae66423-af86-467b-aab9-b0d6b9270973', first_name: 'Sample', last_name: 'Patient',
+  date_of_birth: '2000-01-01', gender: 'male' };
+const mock = vi.hoisted(() => ({ rust: true, update: vi.fn(), getPatient: vi.fn() }));
+vi.mock('@/lib/api/v2/runtime', () => ({ isRustV2ApiMode: () => mock.rust }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { adminAccess: { capabilities: ['patient.update'] } } }) }));
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ canWrite: () => true }) }));
+vi.mock('@/features/patients/hooks/usePatientQueries', () => ({
+  usePatientDemographics: () => ({ data: patient }), useUpdatePatient: () => ({ mutateAsync: mock.update }),
+}));
+vi.mock('@/features/patients/api', () => ({ patientsApi: { getPatient: mock.getPatient } }));
+vi.mock('@/features/billing/hooks', () => ({ usePatientInsurance: () => ({ data: [] }) }));
+vi.mock('@/components/patients/PatientForm', () => ({ default: () => <p>Legacy edit form</p> }));
+vi.mock('@/features/patients/components/PatientContactDetails', () => ({ default: () => <p>Rust contact editor</p> }));
+vi.mock('@/features/clinics/components/WalkInCheckInDialog', () => ({ default: () => null }));
+vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
+
+function openEditRoute() {
+  return render(<MemoryRouter initialEntries={[`/patients/${patient.id}/edit`]}><Routes>
+    <Route path="/patients/:id/edit" element={<PatientEditPage />} />
+    <Route path="/patients/:id/profile" element={<PatientDemographicsPage />} />
+  </Routes></MemoryRouter>);
+}
+
+beforeEach(() => {
+  mock.rust = true;
+  mock.update.mockReset().mockResolvedValue(patient);
+  mock.getPatient.mockReset().mockResolvedValue(patient);
+});
+
+it('opens the Rust profile from the alternate edit route and preserves the sex edit', async () => {
+  const keyboard = userEvent.setup();
+  openEditRoute();
+  expect(await screen.findByText('Rust contact editor')).toBeVisible();
+  expect(mock.getPatient).not.toHaveBeenCalled();
+  await keyboard.click(screen.getByRole('button', { name: 'Edit personal information' }));
+  await keyboard.click(screen.getByRole('button', { name: /Male Sex|Sex Male/ }));
+  await keyboard.click(within(screen.getByRole('listbox', { name: 'Sex' })).getByRole('option', { name: 'Other' }));
+  await keyboard.click(screen.getByRole('button', { name: 'Save personal information' }));
+  expect(mock.update).toHaveBeenCalledExactlyOnceWith({ id: patient.id, data: {
+    first_name: 'Sample', last_name: 'Patient', date_of_birth: '2000-01-01', sex: 'other',
+  } });
+});
+
+it('keeps the legacy edit form on its existing route', async () => {
+  mock.rust = false;
+  openEditRoute();
+  expect(await screen.findByText('Legacy edit form')).toBeVisible();
+  expect(mock.getPatient).toHaveBeenCalledExactlyOnceWith(patient.id);
+  expect(screen.queryByText('Rust contact editor')).not.toBeInTheDocument();
+});

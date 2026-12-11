@@ -61,6 +61,21 @@ handlers.
   The existing export-list contract represents saved records (`recorded`, no
   expiry); it does not represent a worker job, artifact, or NHIS submission.
 
+## NHIS submission and remittance
+
+- An authorized actor can record a completed external submission against the
+  stored export checksum and an external reference. The command records the
+  attestation and atomically moves the ready batch members to submitted.
+- A remittance allocates a checked total to 1–100 distinct submitted claims in
+  one batch and currency. The current receivable must match the reviewed amount
+  for each claim. Each posting links its retained import line and receivable
+  ledger entry. A partial posting keeps the claim submitted. The batch becomes
+  remitted once all claims are remitted and carry no payer receivable.
+- Both commands retain the original actor and reviewed request. Fresh scoped
+  proof is required for writes and original-receipt recovery. Historical
+  summary-only records remain readable as historical metadata. New allocations
+  post exclusively to the NHIS payer receivable ledger.
+
 ## Verification
 
 Run from `backend-rs/`:

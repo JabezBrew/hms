@@ -856,24 +856,22 @@ async fn commit_lab_order_action(
     actor_user_id: Uuid,
 ) -> anyhow::Result<CreatedArtifact> {
     let payload: WardRoundLabOrderPayload = serde_json::from_value(action.payload.clone())?;
-    let test_ids = resolve_lab_order_test_ids(
+    let selected = crate::laboratory::catalog_source::select(
         transaction,
         facility_id,
         &payload.test_ids,
         &payload.panel_ids,
     )
     .await?;
-    if test_ids.is_empty() {
-        anyhow::bail!("ward_round_lab_order_tests_required");
-    }
+    let panels: Vec<Uuid> = selected.panels.iter().map(|panel| panel.id).collect();
 
     let order_id = Uuid::new_v4();
     sqlx::query(
         r#"
         INSERT INTO lab_orders (
-            id, facility_id, patient_id, priority, status, ordered_by_user_id
+            id, facility_id, patient_id, priority, status, ordered_by_user_id, selected_panels
         )
-        VALUES ($1, $2, $3, $4, $5, $6)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(order_id)
@@ -884,10 +882,11 @@ async fn commit_lab_order_action(
     )?)
     .bind(codec::encode(LabOrderStatus::Ordered)?)
     .bind(actor_user_id)
+    .bind(sqlx::types::Json(panels))
     .execute(&mut **transaction)
     .await?;
 
-    for test_id in test_ids {
+    for test in selected.tests {
         sqlx::query(
             r#"
             INSERT INTO lab_order_tests (order_id, test_id)
@@ -896,7 +895,7 @@ async fn commit_lab_order_action(
             "#,
         )
         .bind(order_id)
-        .bind(test_id)
+        .bind(test.id)
         .execute(&mut **transaction)
         .await?;
     }
@@ -910,17 +909,6 @@ async fn commit_lab_order_action(
             .clone()
             .unwrap_or_else(|| "Laboratory order".to_owned()),
     })
-}
-
-async fn resolve_lab_order_test_ids(
-    transaction: &mut Transaction<'_, Postgres>,
-    facility: Uuid,
-    tests: &[Uuid],
-    panels: &[Uuid],
-) -> anyhow::Result<Vec<Uuid>> {
-    let selected =
-        crate::laboratory::catalog_source::select(transaction, facility, tests, panels).await?;
-    Ok(selected.tests.into_iter().map(|row| row.id).collect())
 }
 
 async fn commit_nursing_task_action(

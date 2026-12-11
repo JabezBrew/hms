@@ -8,6 +8,7 @@ import { Form } from '@/components/ui/form';
 import { Tabs } from '@/components/ui/tabs';
 import { useClinicalUnits } from '@/features/admin/hooks';
 import { useRegisterStaff } from '@/features/staff/hooks';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 import { StaffContactStep } from './staff-form/StaffContactStep';
 import { StaffCredentialsStep } from './staff-form/StaffCredentialsStep';
@@ -22,6 +23,7 @@ import {
   buildRegistrationPayload,
   defaultValues,
   isPractitionerUserType,
+  rustStaffFormSchema,
   staffFieldToStep,
   staffFormSchema,
   staffStepDefsForRole,
@@ -33,6 +35,7 @@ const PRACTITIONER_FIELDS = ['license_number', 'specialization', 'qualification'
 const getFieldsForStep = (stepKey) => stepFieldsByKey[stepKey] || [];
 
 const StaffForm = ({ onSuccess }) => {
+  const includePersonalDetails = !isRustV2ApiMode();
   const registerStaffMutation = useRegisterStaff();
   const [isLoading, setIsLoading] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
@@ -41,7 +44,7 @@ const StaffForm = ({ onSuccess }) => {
   const [activeStep, setActiveStep] = useState('identity');
 
   const form = useForm({
-    resolver: zodResolver(staffFormSchema),
+    resolver: zodResolver(includePersonalDetails ? staffFormSchema : rustStaffFormSchema),
     defaultValues,
   });
 
@@ -71,7 +74,7 @@ const StaffForm = ({ onSuccess }) => {
   const userType = form.watch('user_type');
   const dateOfBirth = form.watch('date_of_birth');
   const isPractitioner = isPractitionerUserType(userType);
-  const stepDefs = useMemo(() => staffStepDefsForRole(userType), [userType]);
+  const stepDefs = useMemo(() => staffStepDefsForRole(userType, includePersonalDetails), [userType, includePersonalDetails]);
   const stepKeys = useMemo(() => stepDefs.map((step) => step.key), [stepDefs]);
   const currentStepIndex = Math.max(stepKeys.indexOf(activeStep), 0);
   const isFirstStep = currentStepIndex <= 0;
@@ -152,6 +155,7 @@ const StaffForm = ({ onSuccess }) => {
     setIsLoading(true);
     try {
       const payload = buildRegistrationPayload(values, {
+        includePersonalDetails,
         resolveDepartment: (departmentValue) => (
           departmentNameById.get(departmentValue) || departmentValue
         ),
@@ -171,7 +175,7 @@ const StaffForm = ({ onSuccess }) => {
     } finally {
       setIsLoading(false);
     }
-  }, [departmentNameById, form, onSuccess, registerStaffMutation, stepKeys]);
+  }, [departmentNameById, form, includePersonalDetails, onSuccess, registerStaffMutation, stepKeys]);
 
   const onFormSubmit = useCallback(async (values) => {
     if (activeStep !== 'review') {
@@ -226,6 +230,7 @@ const StaffForm = ({ onSuccess }) => {
               <StaffIdentityStep
                 form={form}
                 currentDate={currentDate}
+                includePersonalDetails={includePersonalDetails}
                 onUserTypeChange={clearPractitionerFields}
               />
               <StaffEmploymentStep
@@ -240,11 +245,12 @@ const StaffForm = ({ onSuccess }) => {
                 isPractitioner={isPractitioner}
                 userType={userType}
               />
-              <StaffContactStep form={form} />
+              {includePersonalDetails && <StaffContactStep form={form} />}
               <StaffReviewStep
                 form={form}
                 departmentNameById={departmentNameById}
                 isPractitioner={isPractitioner}
+                includePersonalDetails={includePersonalDetails}
               />
 
               <StaffFormActions

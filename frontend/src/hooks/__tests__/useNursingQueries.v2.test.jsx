@@ -1013,7 +1013,7 @@ describe('Rust V2 nursing dashboard hooks', () => {
     }));
   });
 
-  it('derives the MAR grid from Rust V2 medication administrations without the legacy grid endpoint', async () => {
+  it('groups a confirmed course in the MAR grid without the legacy grid endpoint', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -1022,6 +1022,8 @@ describe('Rust V2 nursing dashboard hooks', () => {
               id: 'med-admin-1',
               admission_case_id: 'admission-1',
               patient_id: 'patient-1',
+              prescription_id: 'rx-1',
+              medication_course_id: 'course-1',
               patient_code: 'MRN-001',
               patient_display_name: 'Ama Mensah',
               medication_name: 'Paracetamol',
@@ -1033,6 +1035,8 @@ describe('Rust V2 nursing dashboard hooks', () => {
               id: 'med-admin-2',
               admission_case_id: 'admission-1',
               patient_id: 'patient-1',
+              prescription_id: 'rx-1',
+              medication_course_id: 'course-1',
               patient_code: 'MRN-001',
               patient_display_name: 'Ama Mensah',
               medication_name: 'Paracetamol',

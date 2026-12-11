@@ -21,6 +21,7 @@ import { useChronicleTimelineData } from '@/features/patients/chronicle/useChron
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 import { apiClient } from '@/lib/api-client';
 import { nursingKeys } from '../nursing/nursingQueryKeys';
+import { createClockHarness } from '@/features/laboratory/ordered-definition/__tests__/clockHarness';
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
@@ -414,8 +415,6 @@ describe('Rust V2 prescription mutations bridge', () => {
     { loadSecondPage: true, activeFilter: 'all', pendingRefetch: true, delayedStartup: true },
     { loadSecondPage: false, activeFilter: 'all', delayedStartup: true, paginateDuringRefresh: true },
   ])('refreshes visible Chronicle medication status and summary after stopping ($activeFilter, second page: $loadSecondPage, pending read: $pendingRefetch, delayed startup: $delayedStartup, new page during refresh: $paginateDuringRefresh)', async ({ loadSecondPage, activeFilter, pendingRefetch, delayedStartup, paginateDuringRefresh }) => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    const wrapper = ({ children }) => createElement(QueryClientProvider, { client: queryClient }, children);
     let status = 'active';
     let startupReads = 0;
     let deferNextSecondPage = false;
@@ -430,7 +429,7 @@ describe('Rust V2 prescription mutations bridge', () => {
     const jsonResponse = (data) => new Response(JSON.stringify(data), {
       status: 200, headers: { 'content-type': 'application/json' },
     });
-    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+    const respond = async (url, options = {}) => {
       const requestUrl = new URL(url);
       if (requestUrl.pathname.endsWith('/clinical/prescriptions/rx-1') && options.method === 'PATCH') {
         status = JSON.parse(options.body).status;
@@ -440,6 +439,7 @@ describe('Rust V2 prescription mutations bridge', () => {
         startupReads += 1;
         const response = jsonResponse({ data: {
           patient: { id: 'patient-1' },
+          lab_results: [], summaries: { labs: [] },
           generated_at: `2026-10-15T12:00:0${startupReads}Z`,
           active_medications: status === 'active' ? [prescription()] : [],
           timeline: firstPage(),
@@ -460,7 +460,9 @@ describe('Rust V2 prescription mutations bridge', () => {
         return response;
       }
       throw new Error('Unexpected request in Chronicle mutation regression');
-    });
+    };
+    const harness = await createClockHarness(respond);
+    const queryClient = harness.model.client, wrapper = harness.Wrapper;
     const otherStartupKey = patientKeys.chronicleStartup('patient-2');
     const otherTimelineKey = patientKeys.chronicleTimeline('patient-2', { type: 'all' });
     const demographicsKey = patientKeys.detail('patient-1');
@@ -522,7 +524,11 @@ describe('Rust V2 prescription mutations bridge', () => {
       const visibleTimelineKey = patientKeys.chronicleTimeline('patient-1', {
         type: activeFilter === 'all' ? 'all' : 'prescriptions', search: '', limit: 20, encounterId: undefined,
       });
-      expect(queryClient.getQueryState(visibleTimelineKey).isInvalidated).toBe(false);
+      const visibleQueries = queryClient.getQueryCache().findAll({ queryKey: visibleTimelineKey })
+        .filter(query => query.getObserversCount() > 0);
+      expect(visibleQueries).toHaveLength(1);
+      expect(visibleQueries[0].state.data).toBe(result.current.timeline.timelineDisplayData);
+      expect(visibleQueries[0].state.isInvalidated).toBe(false);
       expect(queryClient.getQueryState(filteredTimelineKey).isInvalidated).toBe(true);
       expect(startupReads).toBe(2);
       expect(globalThis.fetch.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/chronicle/timeline')))
@@ -534,7 +540,7 @@ describe('Rust V2 prescription mutations bridge', () => {
       releaseStalePage?.();
       releaseFreshStartup?.();
       unmount();
-      queryClient.clear();
+      harness.dispose();
     }
   });
 

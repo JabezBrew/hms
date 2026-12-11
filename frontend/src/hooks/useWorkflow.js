@@ -102,7 +102,6 @@ export function useWorkflow(workflowType) {
         queryClient.setQueryData(workflowKeys.detail(workflowId), data);
       }
       queryClient.invalidateQueries({ queryKey: workflowKeys.draftsAll() });
-      console.log('Draft saved');
     },
     onError: (error) => {
       console.error('Failed to save draft:', error);

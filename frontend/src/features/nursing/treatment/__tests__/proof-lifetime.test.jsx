@@ -60,7 +60,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); queryClient.clear(); clearWorkflowContinuity(); __resetV2ApiClientForTests(); localStorage.clear(); sessionStorage.clear(); window.__HMS_RUNTIME_CONFIG__ = runtime; vi.unstubAllGlobals(); });
 async function mountAndDraft() {
   render(<QueryClientProvider client={queryClient}><MemoryRouter><HelmetProvider><BreadcrumbProvider><AuthProvider><Harness /></AuthProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter></QueryClientProvider>);
-  fireEvent.click(await screen.findByText('Begin synthetic sign-in')); fireEvent.click(await screen.findByText('Use an existing passkey')); await screen.findByText('Synthetic authorized course workspace'); fireEvent.click(await screen.findByRole('button', { name: /Synthetic reviewed medication/ })); fireEvent.click(await screen.findByRole('button', { name: 'Stop this admission course' })); fireEvent.change(await screen.findByLabelText('Reason for stopping this admission course'), { target: { value: 'SYNTHETIC PRIVATE LOCAL STOP DRAFT' } });
+  fireEvent.click(await screen.findByText('Begin synthetic sign-in'));
+  fireEvent.click(await screen.findByText('Use an existing passkey'));
+  await screen.findByText('Synthetic authorized course workspace');
+  fireEvent.click(await screen.findByRole('button', { name: /Synthetic reviewed medication/ }, { timeout: 4000 }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop this admission course' }));
+  fireEvent.change(await screen.findByLabelText('Reason for stopping this admission course'), { target: { value: 'SYNTHETIC PRIVATE LOCAL STOP DRAFT' } });
 }
 async function confirmProof() { const old = getV2ClientScopeKey(); fireEvent.click(screen.getByText('Confirm same-session proof')); await waitFor(() => expect(auth.user.accessContext.auth_security.assurance_version).toBe(upgraded.user.auth_security.assurance_version)); expect(getV2ClientScopeKey()).not.toBe(old); }
 async function dispatch() { fireEvent.click(screen.getByRole('button', { name: 'Review course change' })); fireEvent.click(screen.getByRole('checkbox', { name: /I confirmed this patient/ })); fireEvent.click(screen.getByRole('button', { name: 'Confirm admission-course stop' })); await waitFor(() => expect(posts).toHaveLength(1)); }

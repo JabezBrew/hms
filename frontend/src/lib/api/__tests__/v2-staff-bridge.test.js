@@ -296,6 +296,24 @@ describe('Rust V2 staff bridge', () => {
     ]);
   });
 
+  it.each([
+    ['clinical', { id: 'practitioner-1' }],
+    ['ops', null],
+  ])('uses the server staff-kind filter for %s search results', async (staffKind, practitionerProfile) => {
+    const { signal } = new AbortController();
+    globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: [{ id: 'staff-1', is_active: true, practitioner_profile: practitionerProfile }],
+      page: { limit: 25, has_next: false, next_cursor: null },
+    }), { headers: { 'content-type': 'application/json' } }));
+
+    const results = await staffApi.searchStaff('ama', { staffKind, signal });
+
+    const [url, options] = globalThis.fetch.mock.calls[0];
+    expect(new URL(url).searchParams.get('staff_kind')).toBe(staffKind);
+    expect(options.signal).toBe(signal);
+    expect(results).toEqual([expect.objectContaining({ id: 'staff-1' })]);
+  });
+
   it('loads staff detail through the Rust V2 staff detail endpoint', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(

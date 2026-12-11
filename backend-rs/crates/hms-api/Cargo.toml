@@ -10,6 +10,13 @@ rust-version.workspace = true
 [lib]
 path = "src/lib.rs"
 
+[features]
+lab-orders-trial = ["hms-db/lab-orders-trial"]
+
+[[example]]
+name = "lab_orders_trial"
+required-features = ["lab-orders-trial"]
+
 [[bin]]
 name = "hms-api"
 path = "src/main.rs"
@@ -51,4 +58,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 aws-lc-rs = "1.18.2"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
 tower.workspace = true

@@ -807,6 +807,8 @@ pub struct ReadinessSnapshot {
 
 impl AppState {
     pub async fn new(config: Config) -> Result<Self> {
+        // Validate explicit migration configuration before opening any DB pool.
+        let migration_endpoint = config.migration_endpoint()?;
         let started_at = Utc::now();
         let auth_cache_max_entries = config.auth_cache_max_entries;
         let password_work_max_concurrency = config.password_work_max_concurrency;
@@ -823,10 +825,22 @@ impl AppState {
         .await
         .context("failed to connect to Postgres for auth")?;
 
-        if config.auto_migrate {
-            hms_db::migrate::run(&pool)
+        if let Some(endpoint) = migration_endpoint {
+            // Never run migration ownership on the application PgBouncer pool.
+            // The explicit route must retain a direct server session; its type
+            // and hostname alone are not evidence of that deployment property.
+            let migration_pool = hms_db::pool::connect_with_max_connections(endpoint, 1)
                 .await
-                .context("failed to run database migrations")?;
+                .map_err(|_| anyhow::anyhow!("Dedicated migration connection is unavailable."))?;
+            let migrated = hms_db::migrate::run(&migration_pool).await;
+            timeout(Duration::from_secs(8), migration_pool.close())
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "Dedicated migration connection cleanup could not be confirmed."
+                    )
+                })?;
+            migrated.context("failed to run database migrations")?;
         }
 
         hms_db::schema_compatibility::require_runtime_schema(&pool)
@@ -2062,7 +2076,7 @@ impl AppState {
 
         let raw_token = generate_secret_token();
         let expires_at = Utc::now() + chrono::Duration::minutes(30);
-        hms_db::auth::insert_password_reset_token(
+        hms_db::auth::record_password_reset_request(
             &self.inner.pool,
             &hms_db::auth::NewPasswordResetToken {
                 token_hash: hash_refresh_token(&raw_token),
@@ -2072,19 +2086,6 @@ impl AppState {
             },
         )
         .await?;
-        hms_db::events::insert_domain_event(
-            &self.inner.pool,
-            &hms_db::events::NewDomainEvent {
-                id: Uuid::new_v4(),
-                kind: DomainEventKind::PasswordResetRequested,
-                aggregate_type: "user".to_owned(),
-                aggregate_id: Some(user.id),
-                facility_id: Some(user.facility_id),
-                payload: serde_json::json!({}),
-            },
-        )
-        .await?;
-
         let debug_token = (self.inner.config.environment == "test").then(|| raw_token.clone());
         if self
             .dispatch_password_reset_link(user, raw_token, expires_at, delivery_permit)

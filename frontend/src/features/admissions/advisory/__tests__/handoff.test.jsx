@@ -6,7 +6,7 @@ import { buildChronicleWorkspaceProps } from '@/features/patients/chronicle/work
 import { useChronicleWorkspaceActions } from '@/features/patients/chronicle/useChronicleWorkspaceActions';
 import { useChronicleRouteActions } from '@/features/patients/chronicle/useChronicleRouteActions';
 import { canUseAdmissionAdvisories } from '../access';
-import { user, patientId, caseId, otherCaseId } from './fixtures';
+import { user, patientId, caseId, otherCaseId, advisoryId } from './fixtures';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 afterEach(() => { cleanup(); window.__HMS_RUNTIME_CONFIG__ = runtime; });
 it('passes explicit Ready-case handoff while all-history never substitutes a current admission', () => {
@@ -15,6 +15,14 @@ it('passes explicit Ready-case handoff while all-history never substitutes a cur
 });
 it('opens an exact case route command without granting its clinical access', () => {
   const open = vi.fn(); const clear = vi.fn(); renderHook(() => useChronicleRouteActions({ actionParam: 'admission_follow_up', admissionParam: caseId, openChronicleWorkspace: open, clearQueryParams: clear })); expect(open).toHaveBeenCalledWith('admissionAdvisory', { advisoryCaseId: caseId }); expect(clear).toHaveBeenCalledOnce();
+});
+it('passes the exact inbox task and case through the protected Chronicle route', () => {
+  const open = vi.fn();
+  const clear = vi.fn();
+  renderHook(() => useChronicleRouteActions({ actionParam: 'admission_follow_up', admissionParam: caseId, advisoryParam: advisoryId, openChronicleWorkspace: open, clearQueryParams: clear }));
+  expect(open).toHaveBeenCalledWith('admissionAdvisory', { advisoryCaseId: caseId, advisoryId });
+  const props = buildChronicleWorkspaceProps('admissionAdvisory', { requestedAdvisoryCaseId: caseId, requestedAdvisoryId: advisoryId });
+  expect(props).toMatchObject({ requestedCaseId: caseId, requestedTaskId: advisoryId });
 });
 it('launches patient case selection from the workspace action without an active-case fallback', () => {
   const open = vi.fn(); const { result } = renderHook(() => useChronicleWorkspaceActions({ openChronicleWorkspace: open, patient: { current_admission_id: otherCaseId } })); act(() => result.current.handleViewAdmissionFollowUp()); expect(open).toHaveBeenCalledWith('admissionAdvisory');

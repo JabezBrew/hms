@@ -998,32 +998,11 @@ fn ward_board_query() -> QueryBuilder<'static, Postgres> {
                    dc.updated_at AS discharge_last_activity_at,
                    (
                        CASE
-                           WHEN NOT EXISTS (
-                               SELECT 1
-                               FROM clinical_notes
-                               WHERE clinical_notes.facility_id = dc.facility_id
-                                 AND clinical_notes.patient_id = dc.patient_id
-                                 AND clinical_notes.note_type = 'doctor_note'
-                                 AND lower(clinical_notes.title) = 'discharge summary'
-                                 AND clinical_notes.status IN ('signed', 'amended')
-                                 AND (
-                                     (
-                                         COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NOT NULL
-                                         AND clinical_notes.encounter_id = COALESCE(dc.encounter_id, admission_cases.encounter_id)
-                                     )
-                                     OR (
-                                         COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NULL
-                                         AND COALESCE(dc.visit_id, admission_cases.visit_id) IS NOT NULL
-                                         AND EXISTS (
-                                             SELECT 1
-                                             FROM encounters
-                                             WHERE encounters.facility_id = dc.facility_id
-                                               AND encounters.id = clinical_notes.encounter_id
-                                               AND encounters.visit_id = COALESCE(dc.visit_id, admission_cases.visit_id)
-                                         )
-                                     )
-                                 )
-                           )
+                           WHEN medical_discharge_summary_clearance(
+                               dc.facility_id,dc.id,admission_cases.id,dc.patient_id,
+                               COALESCE(dc.encounter_id,admission_cases.encounter_id),
+                               COALESCE(dc.visit_id,admission_cases.visit_id)
+                           ) IS NULL
                            AND NOT EXISTS (
                                SELECT 1
                                FROM discharge_blocker_overrides
@@ -1048,47 +1027,7 @@ fn ward_board_query() -> QueryBuilder<'static, Postgres> {
                            THEN 1 ELSE 0
                        END
                        + CASE
-                           WHEN EXISTS (
-                               SELECT 1
-                               FROM invoices
-                               WHERE invoices.facility_id = dc.facility_id
-                                 AND invoices.patient_id = dc.patient_id
-                                 AND invoices.status <> 'void'
-                                 AND GREATEST(invoices.gross_amount_minor - invoices.paid_amount_minor, 0) > 0
-                                 AND (
-                                     invoices.admission_case_id = dc.admission_case_id
-                                     OR (
-                                         invoices.admission_case_id IS NULL
-                                         AND COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NOT NULL
-                                         AND invoices.encounter_id = COALESCE(dc.encounter_id, admission_cases.encounter_id)
-                                     )
-                                     OR (
-                                         invoices.admission_case_id IS NULL
-                                         AND COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NULL
-                                         AND COALESCE(dc.visit_id, admission_cases.visit_id) IS NOT NULL
-                                         AND invoices.visit_id = COALESCE(dc.visit_id, admission_cases.visit_id)
-                                     )
-                                 )
-                           )
-                           AND NOT EXISTS (
-                               SELECT 1
-                               FROM discharge_blocker_overrides
-                               WHERE discharge_blocker_overrides.facility_id = dc.facility_id
-                                 AND discharge_blocker_overrides.discharge_case_id = dc.id
-                                 AND discharge_blocker_overrides.blocker_type = 'billing_clearance'
-                           )
-                           THEN 1 ELSE 0
-                       END
-                       + CASE
-                           WHEN dc.pharmacy_required
-                           AND NOT EXISTS (
-                               SELECT 1
-                               FROM pharmacy_fulfillments
-                               WHERE pharmacy_fulfillments.facility_id = dc.facility_id
-                                 AND pharmacy_fulfillments.patient_id = dc.patient_id
-                                 AND pharmacy_fulfillments.admission_case_id = dc.admission_case_id
-                                 AND pharmacy_fulfillments.status = 'dispensed'
-                           )
+                           WHEN pharmacy_source.required AND pharmacy_source.completed_at IS NULL
                            AND NOT EXISTS (
                                SELECT 1
                                FROM discharge_blocker_overrides
@@ -1100,6 +1039,9 @@ fn ward_board_query() -> QueryBuilder<'static, Postgres> {
                        END
                    )::bigint AS open_discharge_blocker_count
             FROM discharge_cases dc
+            CROSS JOIN LATERAL discharge_prescription_supply_clearance(
+                dc.facility_id, dc.id, dc.admission_case_id, dc.patient_id, dc.pharmacy_required
+            ) pharmacy_source
             WHERE dc.facility_id = admission_cases.facility_id
               AND dc.admission_case_id = admission_cases.id
               AND dc.status = 'requested'
@@ -1469,32 +1411,11 @@ fn ward_board_list_select() -> &'static str {
                    dc.updated_at AS discharge_last_activity_at,
                    (
                        CASE
-                           WHEN NOT EXISTS (
-                               SELECT 1
-                               FROM clinical_notes
-                               WHERE clinical_notes.facility_id = dc.facility_id
-                                 AND clinical_notes.patient_id = dc.patient_id
-                                 AND clinical_notes.note_type = 'doctor_note'
-                                 AND lower(clinical_notes.title) = 'discharge summary'
-                                 AND clinical_notes.status IN ('signed', 'amended')
-                                 AND (
-                                     (
-                                         COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NOT NULL
-                                         AND clinical_notes.encounter_id = COALESCE(dc.encounter_id, admission_cases.encounter_id)
-                                     )
-                                     OR (
-                                         COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NULL
-                                         AND COALESCE(dc.visit_id, admission_cases.visit_id) IS NOT NULL
-                                         AND EXISTS (
-                                             SELECT 1
-                                             FROM encounters
-                                             WHERE encounters.facility_id = dc.facility_id
-                                               AND encounters.id = clinical_notes.encounter_id
-                                               AND encounters.visit_id = COALESCE(dc.visit_id, admission_cases.visit_id)
-                                         )
-                                     )
-                                 )
-                           )
+                           WHEN medical_discharge_summary_clearance(
+                               dc.facility_id,dc.id,admission_cases.id,dc.patient_id,
+                               COALESCE(dc.encounter_id,admission_cases.encounter_id),
+                               COALESCE(dc.visit_id,admission_cases.visit_id)
+                           ) IS NULL
                            AND NOT EXISTS (
                                SELECT 1
                                FROM discharge_blocker_overrides
@@ -1519,47 +1440,7 @@ fn ward_board_list_select() -> &'static str {
                            THEN 1 ELSE 0
                        END
                        + CASE
-                           WHEN EXISTS (
-                               SELECT 1
-                               FROM invoices
-                               WHERE invoices.facility_id = dc.facility_id
-                                 AND invoices.patient_id = dc.patient_id
-                                 AND invoices.status <> 'void'
-                                 AND GREATEST(invoices.gross_amount_minor - invoices.paid_amount_minor, 0) > 0
-                                 AND (
-                                     invoices.admission_case_id = dc.admission_case_id
-                                     OR (
-                                         invoices.admission_case_id IS NULL
-                                         AND COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NOT NULL
-                                         AND invoices.encounter_id = COALESCE(dc.encounter_id, admission_cases.encounter_id)
-                                     )
-                                     OR (
-                                         invoices.admission_case_id IS NULL
-                                         AND COALESCE(dc.encounter_id, admission_cases.encounter_id) IS NULL
-                                         AND COALESCE(dc.visit_id, admission_cases.visit_id) IS NOT NULL
-                                         AND invoices.visit_id = COALESCE(dc.visit_id, admission_cases.visit_id)
-                                     )
-                                 )
-                           )
-                           AND NOT EXISTS (
-                               SELECT 1
-                               FROM discharge_blocker_overrides
-                               WHERE discharge_blocker_overrides.facility_id = dc.facility_id
-                                 AND discharge_blocker_overrides.discharge_case_id = dc.id
-                                 AND discharge_blocker_overrides.blocker_type = 'billing_clearance'
-                           )
-                           THEN 1 ELSE 0
-                       END
-                       + CASE
-                           WHEN dc.pharmacy_required
-                           AND NOT EXISTS (
-                               SELECT 1
-                               FROM pharmacy_fulfillments
-                               WHERE pharmacy_fulfillments.facility_id = dc.facility_id
-                                 AND pharmacy_fulfillments.patient_id = dc.patient_id
-                                 AND pharmacy_fulfillments.admission_case_id = dc.admission_case_id
-                                 AND pharmacy_fulfillments.status = 'dispensed'
-                           )
+                           WHEN pharmacy_source.required AND pharmacy_source.completed_at IS NULL
                            AND NOT EXISTS (
                                SELECT 1
                                FROM discharge_blocker_overrides
@@ -1571,6 +1452,9 @@ fn ward_board_list_select() -> &'static str {
                        END
                    )::bigint AS open_discharge_blocker_count
             FROM discharge_cases dc
+            CROSS JOIN LATERAL discharge_prescription_supply_clearance(
+                dc.facility_id, dc.id, dc.admission_case_id, dc.patient_id, dc.pharmacy_required
+            ) pharmacy_source
             WHERE dc.facility_id = admission_cases.facility_id
               AND dc.admission_case_id = admission_cases.id
               AND dc.status = 'requested'

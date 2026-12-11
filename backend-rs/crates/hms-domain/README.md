@@ -59,3 +59,15 @@ login classification. Public commands change existing availability only; source
 identity, definition/price/range/TAT/composition editors are unsupported.
 Ward-round catalog targets carry a server-observed optional `catalog_version`;
 unknown old targets remain omitted and require explicit re-review for new commits.
+
+### Ordered-definition response observation
+
+`laboratory::LabOrderedDefinition` is a closed eight-field response object:
+state, catalog_version, captured_at, code, name, category, specimen_type and
+result_unit. Unknown history has seven explicit nulls. Captured versions use a
+canonical positive i64 decimal string through 9223372036854775807, never a JSON
+number. Deserialization rejects absent/extra keys, mixed states and invalid
+counters without reproducing body contents in an error. Raw legacy definition
+strings and nullable category/unit observations remain exact. This response
+contract does not change request DTOs, numeric reviewed Ward versions, stored
+receipts or their validators/digests.

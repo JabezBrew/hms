@@ -2,6 +2,7 @@ import { useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-quer
 import { apiClient } from '@/lib/api-client';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { chronicleKeys, fetchChronicleContext } from '@/hooks/useChronicleContext';
+import { SCALAR_VITAL_LABELS } from '@/features/patients/chronicle/scalarVitals';
 import { patientKeys } from '@/features/patients/hooks/usePatientQueries';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 import { invalidateQueryKeys } from '@/shared/lib/queryInvalidation';
@@ -104,7 +105,7 @@ function normalizeTimelineEntry(entry) {
       ...baseEntry,
       type: 'vitals',
       entry_type: 'vitals',
-      data: {
+      data: SCALAR_VITAL_LABELS.has(entry.data?.entry_type) ? entry.data : {
         temperature: entry.temperature,
         heart_rate: entry.heart_rate,
         blood_pressure: entry.blood_pressure,
@@ -254,7 +255,7 @@ function buildV2TimelineEntries(context = {}) {
         title: 'Vital sign',
         content: [entry.entry_type, entry.value, entry.unit].filter(Boolean).join(' '),
         timestamp: entry.measured_at,
-        data: vitalsData,
+        data: { ...vitalsData, entry_type: entry.entry_type, value: entry.value, unit: entry.unit ?? null },
       };
     }),
     ...problems.map((problem) => ({

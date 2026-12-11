@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { ReceptionDashboardWebSocket } from '@/lib/websocket';
 import { dashboardKeys } from '@/hooks/useDashboardQueries';
 import {
@@ -24,7 +25,11 @@ export function useReceptionDashboardLiveUpdates(options = {}) {
   const [connectionState, dispatchConnectionState] = useLiveUpdateConnectionState();
 
   const userRole = String(user?.role || '').toLowerCase();
-  const shouldConnect = enabled && isAuthenticated && RECEPTION_ROLES.has(userRole) && Boolean(facilityCode);
+  const shouldConnect = enabled
+    && !isRustV2ApiMode()
+    && isAuthenticated
+    && RECEPTION_ROLES.has(userRole)
+    && Boolean(facilityCode);
   const [wsToken, setWsToken] = useDashboardWebSocketToken({ shouldConnect, getAccessToken, refreshAccessToken });
 
   useEffect(() => {

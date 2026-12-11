@@ -17,6 +17,7 @@ import format from 'date-fns/format';
 import isToday from 'date-fns/isToday';
 import isYesterday from 'date-fns/isYesterday';
 import { useInboxCounts, useInboxItems, useMarkInboxRead } from '@/features/inbox/hooks';
+import AdmissionAdvisoryInbox from '@/features/admissions/advisory/AdmissionAdvisoryInbox';
 
 /**
  * Notification type configurations - Chronicle color palette
@@ -129,6 +130,7 @@ function InboxFilterHeader({
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Refresh inbox"
           onClick={onRefresh}
           className="shrink-0 size-8"
         >
@@ -229,7 +231,7 @@ function InboxTimelineItem({
   const Icon = config.icon;
 
   return (
-    <div
+    <article
       className={cn(
         'relative pl-12 group',
         'animate-chronicle-enter'
@@ -331,7 +333,7 @@ function InboxTimelineItem({
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -486,6 +488,7 @@ const InboxPage = () => {
 
   return (
     <PageShell>
+      <AdmissionAdvisoryInbox />
       <InboxFilterHeader
         activeFilter={activeFilter}
         filters={filters}

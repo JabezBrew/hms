@@ -481,6 +481,51 @@ pub fn require_any_facility_permission(
     }
 }
 
+/// A direct roster grant or facility authority covers the facility. An
+/// organization authority covers only its active, exact unit. Without a
+/// requested unit, this only admits a scoped directory query, whose repository
+/// still filters every returned unit against the caller's live grants.
+pub fn require_roster_access(
+    ctx: &RequestContext,
+    facility_id: Uuid,
+    department_id: Option<Uuid>,
+    manage_only: bool,
+) -> Result<(), AccessError> {
+    require_auth(ctx)?;
+    require_facility(ctx, facility_id)?;
+    require_feature(ctx, FeatureKey::DepartmentRosters)?;
+    let now = ctx
+        .authorization_now()
+        .ok_or(AccessError::MissingPermission)?;
+    if ctx
+        .authorization_deadline
+        .is_some_and(|deadline| now >= deadline)
+    {
+        return Err(AccessError::MissingPermission);
+    }
+    let matches_permission = |permission| {
+        permission == PermissionCode::RosterManage
+            || (!manage_only && permission == PermissionCode::RosterView)
+    };
+    if ctx.permissions.iter().copied().any(matches_permission)
+        || ctx.active_authorities.iter().any(|authority| {
+            authority.facility_id == facility_id
+                && authority.permission_code.is_some_and(matches_permission)
+                && authority.starts_at <= now
+                && authority.ends_at.is_none_or(|ends_at| now < ends_at)
+                && (authority.scope.covers_facility()
+                    || (authority.scope.scope_type == "organization_unit"
+                        && authority.scope.scope_id.is_some_and(|unit| {
+                            !unit.is_nil()
+                                && department_id.is_none_or(|department| department == unit)
+                        })))
+        })
+    {
+        return Ok(());
+    }
+    Err(AccessError::MissingPermission)
+}
+
 pub fn evaluate_facility_permission(
     ctx: &RequestContext,
     requirement: AccessRequirement,

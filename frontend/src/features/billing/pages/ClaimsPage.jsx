@@ -28,6 +28,8 @@ import {
 } from '@/components/ui/select';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useClaim, useClaims } from '@/features/billing/hooks';
+import { NhisClaimReceivables } from '@/features/billing/components/NhisClaimReceivables';
+import { useNhisClaimReview } from '@/features/billing/hooks/useNhisClaimReview';
 import { BillingPagination } from '@/features/billing/components/BillingPagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -130,12 +132,6 @@ export default function ClaimsPage() {
     error,
     refetch,
   } = useClaims(queryParams);
-  const {
-    data: targetClaim,
-    isLoading: targetClaimLoading,
-    error: targetClaimError,
-  } = useClaim(targetClaimId);
-
   const claims = claimsData?.results || [];
   const totalCount = claimsData?.count || 0;
 
@@ -301,12 +297,9 @@ export default function ClaimsPage() {
       />
 
       <div className="p-4 sm:px-6 bg-card/50 border-b border-border">
-        <TargetClaimPanel
-          claim={targetClaim}
-          error={targetClaimError}
-          isLoading={targetClaimLoading}
-          targetClaimId={targetClaimId}
-        />
+        {targetClaimId && (rustV2Mode
+          ? <NhisSelectedClaim claimId={targetClaimId} />
+          : <LegacySelectedClaim claimId={targetClaimId} />)}
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -378,41 +371,43 @@ export default function ClaimsPage() {
   );
 }
 
-function TargetClaimPanel({ claim, error, isLoading, targetClaimId }) {
-  if (!targetClaimId) return null;
+function LegacySelectedClaim({ claimId }) {
+  const query = useClaim(claimId);
+  return <TargetClaimPanel claim={query.error ? null : query.data} isLoading={query.isLoading} targetClaimId={claimId} />;
+}
 
-  if (isLoading) {
-    return (
-      <section className="mb-4 rounded-xl border border-border bg-card px-4 py-3" data-omni-target="true">
-        <Skeleton className="h-5 w-48" />
-      </section>
-    );
-  }
-
-  if (error || !claim) {
-    return (
-      <section className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200" data-omni-target="true">
-        Claim unavailable.
-      </section>
-    );
-  }
-
-  const badge = getClaimStatusBadge(claim.status);
+function NhisSelectedClaim({ claimId }) {
+  const { claim, canRead, isLoading, refetch } = useNhisClaimReview(claimId);
   return (
-    <section className="mb-4 rounded-xl border border-primary/40 bg-primary/5 px-4 py-3" data-omni-target="true">
+    <TargetClaimPanel claim={claim} isLoading={isLoading} targetClaimId={claimId} onRefresh={canRead ? () => refetch() : undefined}>
+      {claim && <NhisClaimReceivables claim={claim} />}
+    </TargetClaimPanel>
+  );
+}
+
+function TargetClaimPanel({ claim, isLoading, targetClaimId, onRefresh, children }) {
+  return (
+    <section className="mb-4 space-y-3 rounded-xl border bg-card px-4 py-3" data-omni-target="true" aria-label="Selected claim">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Target Claim</p>
-          <p className="truncate font-medium text-foreground">{claim.claim_number || targetClaimId}</p>
-          <p className="truncate text-sm text-muted-foreground">{claim.patient_name || claim.patient_mrn || 'Patient claim'}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className={cn('text-xs capitalize', badge.class)}>
-            {(claim.status || 'draft').replaceAll('_', ' ')}
-          </Badge>
-          <span className="font-mono text-sm text-foreground">{formatCurrency(claim.claimed_amount)}</span>
-        </div>
+        {claim ? (
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-medium text-foreground [overflow-wrap:anywhere]">{claim.claim_number || targetClaimId}</p>
+              <Badge variant="outline" className={cn('text-xs capitalize', getClaimStatusBadge(claim.status).class)}>
+                {(claim.status || 'draft').replaceAll('_', ' ')}
+              </Badge>
+              {!children && <span className="font-mono text-sm text-foreground">{formatCurrency(claim.claimed_amount)}</span>}
+            </div>
+            <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{claim.patient_name || claim.patient_mrn || 'Patient claim'}</p>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground" role="status">
+            {isLoading ? 'Loading selected claim…' : 'Claim unavailable.'}
+          </p>
+        )}
+        {onRefresh && <Button type="button" size="sm" variant="outline" aria-disabled={isLoading} onClick={isLoading ? undefined : onRefresh}>Refresh selected claim</Button>}
       </div>
+      {children}
     </section>
   );
 }

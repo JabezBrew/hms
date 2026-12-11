@@ -76,6 +76,8 @@ if 'config' in a:
     print('name: synthetic-test\\nservices: {{}}'); sys.exit(0)
 if 'build' in a:
     fail('build'); sys.exit(0)
+if 'up' in a and 'caddy' in a:
+    fail('edge'); sys.exit(0)
 if 'stop' in a:
     if os.environ.get('DELETE_INTENT'):
         pathlib.Path(os.environ['HMS_DEPLOY_ATTEMPT_FILE']).unlink(missing_ok=True)
@@ -271,6 +273,67 @@ def test_archive_prequiesce_failure_restores_source_only_without_touching_runnin
     assert 'stop --timeout' not in calls(tmp_path)
     assert 'old-runtime-started' not in calls(tmp_path)
     assert 'Pre-quiesce failure' in result.stderr
+
+
+def fail_archive_rename(tmp_path, env, operation):
+    executable(tmp_path / 'bin/sudo', '#!/bin/sh\nexit 1\n')
+    executable(tmp_path / 'bin/mv', f'''#!{sys.executable}
+import os, sys
+from pathlib import Path
+
+source, target = (Path(argument).name for argument in sys.argv[1:])
+failure = os.environ['FAIL_ARCHIVE_MOVE']
+if (
+    (failure == 'save-old' and target.startswith('hms.pre-deploy-'))
+    or (failure == 'install-candidate' and source == 'hms-next')
+    or (failure == 'retain-candidate' and target.startswith('hms.failed-deploy-'))
+    or (failure == 'restore-old' and source.startswith('hms.pre-deploy-'))
+):
+    sys.exit(17)
+os.execv('/bin/mv', ['mv', *sys.argv[1:]])
+''')
+    env['FAIL_ARCHIVE_MOVE'] = operation
+
+
+@pytest.mark.parametrize('operation,saved', [('save-old', False), ('install-candidate', True)])
+def test_archive_rename_failure_keeps_old_source_live_without_touching_containers(tmp_path, operation, saved):
+    live, archive, installer, env = install_fixture(tmp_path)
+    fail_archive_rename(tmp_path, env, operation)
+
+    result = install(live, archive, installer, env)
+
+    assert result.returncode != 0
+    assert (live / 'identity.txt').read_text() == 'old'
+    assert (tmp_path / 'hms-next/identity.txt').read_text() == 'candidate'
+    assert not list(tmp_path.glob('hms.pre-deploy-*'))
+    assert ('Previous tree restored' in result.stderr) is saved
+    assert calls(tmp_path) == ''
+
+
+@pytest.mark.parametrize('operation', ['retain-candidate', 'restore-old'])
+def test_archive_recovery_rename_failure_retains_both_trees_without_restarting_runtime(tmp_path, operation):
+    live, archive, installer, env = install_fixture(tmp_path, old_epoch=EPOCH)
+    fail_archive_rename(tmp_path, env, operation)
+    env.update(FAIL_STAGE='edge', ADVANCE_SCHEMA='1')
+
+    result = install(live, archive, installer, env)
+
+    assert result.returncode != 0
+    assert list(tmp_path.glob('hms.pre-deploy-*/identity.txt'))[0].read_text() == 'old'
+    if operation == 'retain-candidate':
+        assert (live / 'identity.txt').read_text() == 'candidate'
+        assert not list(tmp_path.glob('hms.failed-deploy-*'))
+    else:
+        assert not live.exists()
+        assert list(tmp_path.glob('hms.failed-deploy-*/identity.txt'))[0].read_text() == 'candidate'
+    assert 'manual source recovery required' in result.stderr
+    assert 'Previous tree restored' not in result.stderr
+    log = calls(tmp_path)
+    assert log.count('hms-migrator schema-compatibility') == 3
+    assert log.count('stop --timeout 60 hms-api hms-worker') == 2
+    assert log.rindex('stop --timeout 60 hms-api hms-worker') > log.index('up -d --no-deps --force-recreate caddy')
+    assert 'old-runtime-started' not in log
+    assert log.count('up -d --no-deps hms-api') == 1
 
 
 @pytest.mark.parametrize('failure', ['incompatible', 'older_runtime_023', 'older_runtime_024', 'older_runtime_025', 'older_runtime_026', 'older_runtime_027', 'probe_error', 'probe_malformed', 'missing_intent', 'malformed_intent', 'malformed_old_declaration'])

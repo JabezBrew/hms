@@ -52,6 +52,7 @@ export function useChronicleWorkspaceActions({
   const [editNoteData, setEditNoteData] = useState(null);
   const [trendReviewTab, setTrendReviewTab] = useState('vitals');
   const handleViewPatientHandover = useCallback(() => openChronicleWorkspace('handover'), [openChronicleWorkspace]);
+  const handleViewConfiguredCharts = useCallback(() => openChronicleWorkspace('configuredCharts'), [openChronicleWorkspace]);
   const handleViewAdmissionFollowUp = useCallback(() => openChronicleWorkspace('admissionAdvisory'), [openChronicleWorkspace]);
   const handleMoveAdmission = useCallback(() => openChronicleWorkspace('admissionMove'), [openChronicleWorkspace]);
   const handleViewMedicationCourses = useCallback(() => openChronicleWorkspace('medicationCourses'), [openChronicleWorkspace]);
@@ -117,6 +118,8 @@ export function useChronicleWorkspaceActions({
   const handleShareRecord = useCallback(() => {
     openChronicleWorkspace('crossFacility');
   }, [openChronicleWorkspace]);
+
+  const handlePatientConsent = useCallback(() => openChronicleWorkspace('patientConsent'), [openChronicleWorkspace]);
 
   const handleReceiveRecord = useCallback(() => {
     openChronicleWorkspace('receiveRecord');
@@ -298,9 +301,12 @@ export function useChronicleWorkspaceActions({
     editNoteData,
     noteDraft: workspaceOptions?.noteDraft || null,
     requestedAdvisoryCaseId: workspaceOptions?.advisoryCaseId || null,
+    requestedAdvisoryId: workspaceOptions?.advisoryId || null,
     requestedDischargeAdmissionId,
     requestedTreatmentSheetAdmissionId,
     mobileContext: mobileWorkspaceContext,
+    workspaceReturnFocus: workspaceOptions?.workspaceReturnFocus || null,
+    workspaceFocusCycle: workspaceOptions?.workspaceFocusCycle || null,
     onClose: handleSlideOverClose,
     onNoteCreated: handleNoteCreated,
     onVitalsRecorded: closeAfterRefresh,
@@ -342,6 +348,7 @@ export function useChronicleWorkspaceActions({
   ]);
 
   return {
+    handlePatientConsent,
     handleAddNote,
     handlePreviewNoteTemplate,
     handleAskChronicle,
@@ -363,6 +370,7 @@ export function useChronicleWorkspaceActions({
     handleViewMedicationCourses,
     handleViewSelectedAdmissionMar,
     handleViewPatientHandover,
+    handleViewConfiguredCharts,
     handleViewAdmissionFollowUp,
     handleMoveAdmission,
     handleViewTrends,

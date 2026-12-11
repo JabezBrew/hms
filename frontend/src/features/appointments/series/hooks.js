@@ -1,13 +1,30 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { networkClockCurrent } from '@/lib/api/v2/networkAccessGuard';
 import { appointmentKeys } from '../hooks/useAppointmentQueries';
 import { seriesApi } from './api';
+import { scheduledSeriesApi } from './scheduledSeriesApi';
 export const seriesKeys = {
   root: ['appointment-series'],
   detail: (id) => ['appointment-series', getV2ClientScopeKey(), 'detail', id],
   slots: (query) => ['appointment-series', getV2ClientScopeKey(), 'slots', query],
+  automation: (scope) => ['appointment-series', scope, 'automation'],
+  schedules: (scope, patientId, cursor) => ['appointment-series', scope, 'schedules', patientId, cursor],
 };
+export function useSeriesAutomation(scope, enabled) {
+  return useQuery({ queryKey: seriesKeys.automation(scope), queryFn: ({ signal }) => scheduledSeriesApi.automation({ signal }), enabled, retry: false, staleTime: 0, gcTime: 0, refetchOnMount: 'always' });
+}
+export function useScheduledSeries(scope, patientId, cursor) {
+  return useQuery({ queryKey: seriesKeys.schedules(scope, patientId, cursor), queryFn: ({ signal }) => scheduledSeriesApi.list(patientId, cursor, { signal }), retry: false, staleTime: 0, gcTime: 0, refetchOnMount: 'always' });
+}
+export const hasFreshSeriesRead = (query) => query.isFetchedAfterMount && !query.isError && !query.isFetching && Boolean(query.data);
+export function canWriteSeriesOnNetwork(network) {
+  const decision = network?.networkDecision;
+  return network?.networkConfirmed === true && network.canWrite()
+    && ['onsite', 'offsite'].includes(decision?.classification)
+    && Number.isSafeInteger(decision.policy_version) && networkClockCurrent(decision);
+}
 export function useAppointmentSeries(id) {
   return useQuery({ queryKey: seriesKeys.detail(id), queryFn: ({ signal }) => seriesApi.get(id, { signal }), enabled: Boolean(id), retry: false, staleTime: 0, refetchOnMount: 'always' });
 }
@@ -32,7 +49,8 @@ export function useSeriesWrite(operation) {
     const controller = new AbortController(); active.current = controller;
     set({ busy: true, error: null });
     try {
-      const saved = await seriesApi[operation](...frozen.current, { signal: controller.signal, currentMembership: state.unknown });
+      const repository = operation === 'schedule' ? scheduledSeriesApi : seriesApi;
+      const saved = await repository[operation](...frozen.current, { signal: controller.signal, currentMembership: state.unknown });
       if (mounted.current) { set({ saved, unknown: false, recovered: state.unknown }); refresh(); }
       return saved;
     } catch (error) {

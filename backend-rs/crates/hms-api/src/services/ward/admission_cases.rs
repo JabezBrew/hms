@@ -29,12 +29,7 @@ impl AdmissionCasesService {
         ctx: &hms_access::RequestContext,
         query: WardBoardQuery,
     ) -> Result<ListResponse<WardBoardItem>, ApiError> {
-        common::require_patient_workflow_access(
-            ctx,
-            self.state.facility_id(),
-            PermissionCode::WardView,
-        )?;
-        self.require_ward_board_scope(ctx, query.ward_id).await?;
+        self.authorize_board_scope(ctx, query.ward_id).await?;
         let sort = query.sort.unwrap_or(WardBoardSort::Admitted);
         let page = ward_board_page_request(
             CursorListQuery {
@@ -87,11 +82,16 @@ impl AdmissionCasesService {
         Ok(response)
     }
 
-    async fn require_ward_board_scope(
+    pub(crate) async fn authorize_board_scope(
         &self,
         ctx: &hms_access::RequestContext,
         ward_id: Option<Uuid>,
     ) -> Result<(), ApiError> {
+        common::require_patient_workflow_access(
+            ctx,
+            self.state.facility_id(),
+            PermissionCode::WardView,
+        )?;
         if staff_assignments::can_view_all_ward_board(ctx, self.state.facility_id()) {
             if let Some(ward_id) = ward_id {
                 let _ward = common::load_ward(&self.state, ward_id).await?;

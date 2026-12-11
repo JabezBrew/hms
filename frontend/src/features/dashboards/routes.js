@@ -4,7 +4,7 @@ import { ROLES, ROLE_GROUPS } from '@/shared/constants/roles'
 
 const DoctorDashboard = lazy(() => import('./pages/DoctorDashboard'))
 const ProviderDashboard = lazy(() => import('./pages/ProviderDashboard'))
-const InpatientDoctorDashboard = lazy(() => import('./pages/InpatientDoctorDashboard'))
+const InpatientDashboardRoute = lazy(() => import('./pages/InpatientDashboardRoute'))
 const ReceptionistDashboard = lazy(() => import('./pages/ReceptionistDashboard'))
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'))
 const RoleDashboard = lazy(() => import('./pages/RoleDashboard'))
@@ -32,7 +32,7 @@ export const dashboardRoutes = [
   },
   {
     path: '/dashboards/inpatient',
-    component: InpatientDoctorDashboard,
+    component: InpatientDashboardRoute,
     roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.PHYSICIAN, ROLES.PRACTITIONER],
     features: ['inpatient_admissions'],
     layout: ROUTE_LAYOUTS.BARE,

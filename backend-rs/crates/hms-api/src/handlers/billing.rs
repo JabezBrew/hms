@@ -1,5 +1,11 @@
-use axum::extract::{Path, Query, State};
+pub mod catalog_metadata;
+
+use axum::extract::{rejection::JsonRejection, Path, Query, State};
+use axum::http::header::{HeaderName, CACHE_CONTROL};
 use axum::Json;
+use hms_domain::billing::insurance_admin::{
+    InsuranceChangeReceipt, InsuranceRecord, InsuranceRecordKind, RecordInsuranceChangeRequest,
+};
 use hms_domain::billing::{
     BillingDashboardSummary, BillingDischargeClearance, BillingListGetQuery, BillingRuleListItem,
     BillingRuleListQuery, CashDrawerListItem, CashSessionListItem, CashSessionListQuery,
@@ -8,18 +14,29 @@ use hms_domain::billing::{
     CreatePaymentRequest, CreateRemittanceImportRequest, FinalizeInvoiceRequest,
     InsurancePlanListItem, InsurancePlanListQuery, InsuranceProviderListItem,
     InsuranceProviderListQuery, InvoiceListGetQuery, InvoiceListItem, InvoiceListQuery,
-    NhisArAdjustmentEntry, NhisBatchExport, NhisBatchListItem, NhisClaimArState,
-    NhisExportJobListItem, NhisExportJobListQuery, NhisServiceMappingListItem,
+    InvoicePrintDetail, NhisArAdjustmentEntry, NhisBatchExport, NhisBatchListItem,
+    NhisBatchSettlementReview, NhisBatchSubmissionReceipt, NhisClaimArState, NhisExportJobListItem,
+    NhisExportJobListQuery, NhisRemittanceReceipt, NhisServiceMappingListItem,
     NhisServiceMappingListQuery, OpenCashSessionRequest, PatientInsuranceListGetQuery,
     PatientInsuranceListItem, PatientInsuranceListQuery, PaymentListGetQuery, PaymentListItem,
     PaymentListQuery, PaymentReversalLedgerEntry, PspPaymentIntentListGetQuery,
     PspPaymentIntentListItem, PspPaymentIntentListQuery, PspSettlementBatchListGetQuery,
     PspSettlementBatchListItem, PspSettlementBatchListQuery, PspSettlementLineListGetQuery,
     PspSettlementLineListItem, PspSettlementLineListQuery, ReceiptListItem,
-    RecordNhisArAdjustmentRequest, RemittanceImportListItem, RemittanceLineListGetQuery,
-    RemittanceLineListItem, RemittanceLineListQuery, ReversePaymentRequest, ServiceCatalogItem,
-    ServiceCatalogQuery, ServicePriceListItem,
+    RecordNhisArAdjustmentRequest, RecordNhisBatchSubmissionRequest, RemittanceImportListItem,
+    RemittanceLineListGetQuery, RemittanceLineListItem, RemittanceLineListQuery,
+    ReversePaymentRequest, ServiceCatalogItem, ServiceCatalogQuery, ServicePriceListItem,
 };
+use hms_domain::billing::{
+    CashMovement, CashMovementListQuery, CashMovementReceipt, CashSessionReviewDetail,
+    CashSessionReviewQuery, RecordCashMovementRequest, RecordCashSessionReviewRequest,
+};
+use hms_domain::billing::{PaymentCommandReceipt, PaymentCreateResult};
+use hms_domain::billing::{
+    PublishServicePriceVersionRequest, ServicePriceBaseline, ServicePriceVersion,
+    ServicePriceVersionReceipt,
+};
+use hms_domain::care::CursorListQuery;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiErrorResponse};
@@ -38,6 +55,68 @@ pub async fn list_service_catalog(
             .billing_services()
             .catalog()
             .list_service_catalog(&user, query)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/service-catalog/{id}/price-baseline", operation_id = "getBillingServicePriceBaseline", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path)), responses((status = 200, body = ObjectResponse<ServicePriceBaseline>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn get_service_price_baseline(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<ServicePriceBaseline>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .catalog()
+            .service_price_baseline(&user, id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/service-catalog/{id}/price-versions", operation_id = "getBillingServicePriceVersions", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path), CursorListQuery), responses((status = 200, body = ListResponse<ServicePriceVersion>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+pub async fn get_service_price_versions(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    Query(query): Query<CursorListQuery>,
+) -> Result<Json<ListResponse<ServicePriceVersion>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .catalog()
+            .service_price_history(&user, id, query)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/billing/service-catalog/{id}/price-versions", operation_id = "postBillingServicePriceVersion", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path)), request_body = PublishServicePriceVersionRequest, responses((status = 200, body = ObjectResponse<ServicePriceVersionReceipt>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn publish_service_price_version(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    Json(request): Json<PublishServicePriceVersionRequest>,
+) -> Result<Json<ObjectResponse<ServicePriceVersionReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .catalog()
+            .publish_service_price(&user, id, request)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/service-catalog/{id}/price-versions/receipts/{request_id}", operation_id = "getBillingServicePriceReceipt", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path), ("request_id" = Uuid, Path)), responses((status = 200, body = ObjectResponse<ServicePriceVersionReceipt>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn get_service_price_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path((id, request_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<ObjectResponse<ServicePriceVersionReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .catalog()
+            .service_price_receipt(&user, id, request_id)
             .await?,
     ))
 }
@@ -146,6 +225,51 @@ pub async fn search_patient_insurances(
     ))
 }
 
+#[utoipa::path(get, path = "/api/v2/billing/insurance-administration/{kind}/{id}", operation_id = "getBillingInsuranceRecord", tag = "billing", security(("bearerAuth" = [])), params(("kind" = InsuranceRecordKind, Path, description = "Insurance record kind"), ("id" = Uuid, Path, description = "Insurance record id")), responses((status = 200, body = ObjectResponse<InsuranceRecord>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn get_insurance_record(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path((kind, id)): Path<(InsuranceRecordKind, Uuid)>,
+) -> Result<Json<ObjectResponse<InsuranceRecord>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .insurance()
+            .record_detail(&user, kind, id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/billing/insurance-administration/changes", operation_id = "postBillingInsuranceChange", tag = "billing", security(("bearerAuth" = [])), request_body = RecordInsuranceChangeRequest, responses((status = 200, body = ObjectResponse<InsuranceChangeReceipt>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn record_insurance_change(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Json(request): Json<RecordInsuranceChangeRequest>,
+) -> Result<Json<ObjectResponse<InsuranceChangeReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .insurance()
+            .record_change(&user, request)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/insurance-administration/changes/{request_id}", operation_id = "getBillingInsuranceChangeReceipt", tag = "billing", security(("bearerAuth" = [])), params(("request_id" = Uuid, Path, description = "Original request id")), responses((status = 200, body = ObjectResponse<InsuranceChangeReceipt>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn get_insurance_change_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<InsuranceChangeReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .insurance()
+            .own_change_receipt(&user, id)
+            .await?,
+    ))
+}
+
 #[utoipa::path(get, path = "/api/v2/billing/dashboard-summary", operation_id = "getBillingDashboardSummary", tag = "billing", security(("bearerAuth" = [])), responses((status = 200, body = ObjectResponse<BillingDashboardSummary>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
 pub async fn dashboard_summary(
     State(state): State<AppState>,
@@ -203,6 +327,26 @@ pub async fn get_invoice(
             .get_invoice(&user, id)
             .await?,
     ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/invoices/{id}/print-detail", operation_id = "getBillingInvoicePrintDetail", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Invoice id")), responses((status = 200, body = ObjectResponse<InvoicePrintDetail>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn get_invoice_print_detail(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<
+    (
+        [(HeaderName, &'static str); 1],
+        Json<ObjectResponse<InvoicePrintDetail>>,
+    ),
+    ApiError,
+> {
+    let detail = state
+        .billing_services()
+        .financial_workflow()
+        .invoice_print_detail(&user, id)
+        .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(detail)))
 }
 
 #[utoipa::path(post, path = "/api/v2/billing/invoices", operation_id = "postBillingInvoices", tag = "billing", security(("bearerAuth" = [])), request_body = CreateInvoiceRequest, responses((status = 200, body = ObjectResponse<InvoiceListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
@@ -266,12 +410,12 @@ pub async fn search_payments(
     ))
 }
 
-#[utoipa::path(post, path = "/api/v2/billing/payments", operation_id = "postBillingPayments", tag = "billing", security(("bearerAuth" = [])), request_body = CreatePaymentRequest, responses((status = 200, body = ObjectResponse<PaymentListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+#[utoipa::path(post, path = "/api/v2/billing/payments", operation_id = "postBillingPayments", tag = "billing", security(("bearerAuth" = [])), request_body = CreatePaymentRequest, responses((status = 200, body = ObjectResponse<PaymentCreateResult>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn create_payment(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Json(payload): Json<CreatePaymentRequest>,
-) -> Result<Json<ObjectResponse<PaymentListItem>>, ApiError> {
+) -> Result<Json<ObjectResponse<PaymentCreateResult>>, ApiError> {
     Ok(Json(
         state
             .billing_services()
@@ -279,6 +423,24 @@ pub async fn create_payment(
             .create_payment(&user, payload)
             .await?,
     ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/invoices/{id}/payment-requests/{client_request_id}", operation_id = "getInvoicePaymentRequest", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path), ("client_request_id" = Uuid, Path)), responses((status = 200, body = ObjectResponse<PaymentCommandReceipt>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn get_invoice_payment_request(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path((invoice_id, client_request_id)): Path<(Uuid, Uuid)>,
+) -> (
+    [(HeaderName, &'static str); 1],
+    Result<Json<ObjectResponse<PaymentCommandReceipt>>, ApiError>,
+) {
+    let result = state
+        .billing_services()
+        .financial_workflow()
+        .get_invoice_payment_request(&user, invoice_id, client_request_id)
+        .await
+        .map(Json);
+    ([(CACHE_CONTROL, "no-store")], result)
 }
 
 #[utoipa::path(get, path = "/api/v2/billing/payment-intents", operation_id = "getBillingPaymentIntents", tag = "billing", security(("bearerAuth" = [])), params(PspPaymentIntentListGetQuery), responses((status = 200, body = ListResponse<PspPaymentIntentListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
@@ -386,6 +548,40 @@ pub async fn reverse_payment(
             .financial_workflow()
             .reverse_payment(&user, id, payload)
             .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/discharge-balances", operation_id = "getAdmissionBillingQueue", tag = "billing", security(("bearerAuth" = [])), params(BillingListGetQuery), responses((status = 200, body = ListResponse<hms_domain::billing::AdmissionBillingQueueItem>), (status = 403, body = ApiErrorResponse)))]
+pub async fn get_admission_billing_queue(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Query(query): Query<BillingListGetQuery>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    let result = state
+        .billing_services()
+        .financial_workflow()
+        .admission_billing_queue(&user, query.into())
+        .await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(result),
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/discharge-balances/{id}", operation_id = "getAdmissionBillingBalance", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path)), responses((status = 200, body = ObjectResponse<hms_domain::billing::AdmissionBillingBalance>), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn get_admission_billing_balance(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    let result = state
+        .billing_services()
+        .financial_workflow()
+        .admission_billing_balance(&user, id)
+        .await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(result),
     ))
 }
 
@@ -535,6 +731,38 @@ pub async fn close_cash_session(
             .billing_services()
             .cash_control()
             .close_cash_session(&user, id, payload)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/cash-sessions/{id}/review", operation_id = "getCashSessionReview", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Cash session id"), CashSessionReviewQuery), responses((status = 200, body = ObjectResponse<CashSessionReviewDetail>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn get_cash_session_review(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    Query(query): Query<CashSessionReviewQuery>,
+) -> Result<Json<ObjectResponse<CashSessionReviewDetail>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .cash_control()
+            .get_cash_session_review(&user, id, query.request_id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/billing/cash-sessions/{id}/review", operation_id = "postCashSessionReview", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Cash session id")), request_body = RecordCashSessionReviewRequest, responses((status = 200, body = ObjectResponse<CashSessionReviewDetail>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn record_cash_session_review(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    Json(request): Json<RecordCashSessionReviewRequest>,
+) -> Result<Json<ObjectResponse<CashSessionReviewDetail>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .cash_control()
+            .record_cash_session_review(&user, id, request)
             .await?,
     ))
 }
@@ -763,17 +991,140 @@ pub async fn search_remittance_lines(
     ))
 }
 
-#[utoipa::path(post, path = "/api/v2/nhis/remittance-imports", operation_id = "postNhisRemittanceImports", tag = "nhis", security(("bearerAuth" = [])), request_body = CreateRemittanceImportRequest, responses((status = 200, body = ObjectResponse<RemittanceImportListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/nhis/batches/{id}/settlement-review", operation_id = "getNhisBatchSettlementReview", tag = "nhis", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "NHIS batch id")), responses((status = 200, body = ObjectResponse<NhisBatchSettlementReview>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn nhis_batch_settlement_review(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<NhisBatchSettlementReview>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .nhis()
+            .settlement_review(&user, id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/nhis/batches/{id}/record-submission", operation_id = "postNhisBatchRecordSubmission", tag = "nhis", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "NHIS batch id")), request_body = RecordNhisBatchSubmissionRequest, responses((status = 200, body = ObjectResponse<NhisBatchSubmissionReceipt>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn record_nhis_batch_submission(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    payload: Result<Json<RecordNhisBatchSubmissionRequest>, JsonRejection>,
+) -> Result<Json<ObjectResponse<NhisBatchSubmissionReceipt>>, ApiError> {
+    let Json(payload) = payload.map_err(|_| ApiError::bad_request(
+        "nhis_submission_invalid", "The original request identifier, export checksum and external submission reference are required."
+    ))?;
+    Ok(Json(
+        state
+            .billing_services()
+            .nhis()
+            .record_batch_submission(&user, id, payload)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/nhis/submission-receipts/{request_id}", operation_id = "getNhisBatchSubmissionReceipt", tag = "nhis", security(("bearerAuth" = [])), params(("request_id" = Uuid, Path, description = "Original client request id")), responses((status = 200, body = ObjectResponse<NhisBatchSubmissionReceipt>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn get_nhis_batch_submission_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(request_id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<NhisBatchSubmissionReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .nhis()
+            .own_batch_submission_receipt(&user, request_id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/nhis/remittance-imports", operation_id = "postNhisRemittanceImports", tag = "nhis", security(("bearerAuth" = [])), request_body = CreateRemittanceImportRequest, responses((status = 200, body = ObjectResponse<NhisRemittanceReceipt>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn create_remittance_import(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Json(payload): Json<CreateRemittanceImportRequest>,
-) -> Result<Json<ObjectResponse<RemittanceImportListItem>>, ApiError> {
+    payload: Result<Json<CreateRemittanceImportRequest>, JsonRejection>,
+) -> Result<Json<ObjectResponse<NhisRemittanceReceipt>>, ApiError> {
+    let Json(payload) = payload.map_err(|_| {
+        ApiError::bad_request(
+            "nhis_remittance_allocations_required",
+            "Record reviewed claim allocations rather than a batch summary.",
+        )
+    })?;
     Ok(Json(
         state
             .billing_services()
             .nhis()
             .create_remittance_import(&user, payload)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/nhis/remittance-imports/{id}/receipt", operation_id = "getNhisRemittanceImportReceipt", tag = "nhis", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Original client request id")), responses((status = 200, body = ObjectResponse<NhisRemittanceReceipt>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn get_nhis_remittance_import_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ObjectResponse<NhisRemittanceReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .nhis()
+            .own_remittance_receipt(&user, id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/cash-sessions/{id}/movements", operation_id = "getBillingCashSessionMovements", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Cash session id"), CashMovementListQuery), responses((status = 200, body = ListResponse<CashMovement>), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn list_cash_movements(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    Query(query): Query<CashMovementListQuery>,
+) -> Result<Json<ListResponse<CashMovement>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .cash_control()
+            .list_cash_movements(&user, id, query)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v2/billing/cash-sessions/{id}/movements", operation_id = "postBillingCashSessionMovement", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Cash session id")), request_body = RecordCashMovementRequest, responses((status = 200, body = ObjectResponse<CashMovementReceipt>), (status = 400, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn record_cash_movement(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(id): Path<Uuid>,
+    payload: Result<Json<RecordCashMovementRequest>, JsonRejection>,
+) -> Result<Json<ObjectResponse<CashMovementReceipt>>, ApiError> {
+    let Json(request) = payload.map_err(|_| {
+        ApiError::bad_request(
+            "cash_movement_invalid",
+            "Review the movement type, direction, amount and optional details.",
+        )
+    })?;
+    Ok(Json(
+        state
+            .billing_services()
+            .cash_control()
+            .record_cash_movement(&user, id, request)
+            .await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v2/billing/cash-sessions/{id}/movements/receipts/{request_id}", operation_id = "getBillingCashMovementReceipt", tag = "billing", security(("bearerAuth" = [])), params(("id" = Uuid, Path, description = "Cash session id"), ("request_id" = Uuid, Path, description = "Original request id")), responses((status = 200, body = ObjectResponse<CashMovementReceipt>), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+pub async fn get_cash_movement_receipt(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path((id, request_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<ObjectResponse<CashMovementReceipt>>, ApiError> {
+    Ok(Json(
+        state
+            .billing_services()
+            .cash_control()
+            .own_cash_movement_receipt(&user, id, request_id)
             .await?,
     ))
 }

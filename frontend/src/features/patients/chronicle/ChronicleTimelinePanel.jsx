@@ -1,3 +1,4 @@
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
@@ -302,6 +303,7 @@ export default function ChronicleTimelinePanel({
   searchInput,
   selectedEncounter,
   timelineState,
+  timelineError,
   totalCount,
   userId,
   visitState,
@@ -355,7 +357,7 @@ export default function ChronicleTimelinePanel({
         onViewCurrentVisit={onViewCurrentVisit}
         onVisitScopeChange={onVisitScopeChange}
       />
-      <ChronicleTimelineEntries
+      {timelineError ? <ObservationUnavailable onRetry={onRefresh} /> : (<ChronicleTimelineEntries
         expandedEncounters={expandedEncounters}
         expandedNoteIds={expandedNoteIds}
         filteredEntries={filteredEntries}
@@ -375,7 +377,7 @@ export default function ChronicleTimelinePanel({
         onToggleNoteExpanded={onToggleNoteExpanded}
         onViewAllHistory={onViewAllHistory}
         onViewMedicationHistory={onViewMedicationHistory}
-      />
+      />)}
     </div>
   );
 }

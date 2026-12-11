@@ -146,6 +146,7 @@ impl Fixture {
                 .task_membership_token
                 .expect("bounded membership token exists"),
             task_policy: AdmissionMoveTaskPolicy::RouteAllClearAssignees,
+            primary_team_review: None,
             reason: "Synthetic explicit reviewed movement".into(),
         }
     }
@@ -177,18 +178,10 @@ async fn canonical_activation_and_discharge_close_only_known_intervals_at_actual
         "real activation creates known start rather than observation"
     );
     let saved = f.save().await;
-    let dc=must(sqlx::query_scalar::<_,Uuid>("INSERT INTO discharge_cases(id,facility_id,admission_case_id,patient_id,status,created_by_user_id) VALUES(gen_random_uuid(),$1,$2,$3,'requested',$4) RETURNING id").bind(f.db.facility_id()).bind(f.case).bind(f.patient).bind(f.db.owner_user_id()).fetch_one(f.db.pool()).await,"actual pending discharge root inserts");
-    // Canonical explicit overrides resolve each independent blocker for this isolated lifecycle test.
-    for kind in [
-        "open_nursing_tasks",
-        "unverified_results",
-        "pending_lab_orders",
-        "discharge_summary",
-        "nursing_release",
-        "billing_clearance",
-    ] {
-        must(sqlx::query("INSERT INTO discharge_blocker_overrides(id,facility_id,discharge_case_id,blocker_type,reason,overridden_by_user_id,reauth_verified_at) VALUES(gen_random_uuid(),$1,$2,$3,'Synthetic lifecycle isolation',$4,clock_timestamp())").bind(f.db.facility_id()).bind(dc).bind(kind).bind(f.db.owner_user_id()).execute(f.db.pool()).await,"explicit isolated blocker control persists");
-    }
+    let dc = must(
+        hms_db::test_support::ward_lifecycle::prepare_discharge(&f.db, f.case).await,
+        "canonical discharge request and explicit fixture clearances persist",
+    );
     let result = must(
         ward::complete_discharge(f.db.pool(), f.db.facility_id(), dc).await,
         "canonical discharge completes",

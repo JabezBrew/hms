@@ -80,7 +80,10 @@ impl Fixture {
         request(&self.app, &self.token, Method::POST, path, Some(value)).await
     }
     async fn create(&self) -> Uuid {
-        let value=checked(self.post("/api/v2/referrals".into(),json!({"patient_id":self.patient,"to_service":"Synthetic specialist review","priority":"routine","reason":"Synthetic response contract"})).await,StatusCode::OK).await;
+        self.create_for(self.patient).await
+    }
+    async fn create_for(&self, patient: Uuid) -> Uuid {
+        let value=checked(self.post("/api/v2/referrals".into(),json!({"patient_id":patient,"to_service":"Synthetic specialist review","priority":"routine","reason":"Synthetic response contract"})).await,StatusCode::OK).await;
         must(
             Uuid::parse_str(
                 value["data"]["id"]
@@ -240,7 +243,10 @@ impl Fixture {
         checked(self.get(self.response_path(id)).await, StatusCode::OK).await["data"].clone()
     }
     async fn accepted(&self) -> Uuid {
-        let id = self.create().await;
+        self.accepted_for(self.patient).await
+    }
+    async fn accepted_for(&self, patient: Uuid) -> Uuid {
+        let id = self.create_for(patient).await;
         checked(
             self.post(
                 format!("/api/v2/referrals/{id}/accept"),
@@ -643,6 +649,137 @@ async fn waiting_on_source(pool: &hms_db::PgPool, blocker: i32) -> bool {
 }
 
 #[tokio::test]
+async fn keyed_referral_schedule_retains_exact_actor_receipt_after_current_booking_changes() {
+    let f = Fixture::new().await;
+    let id = f.accepted().await;
+    let reviewed = checked(
+        f.get(format!("/api/v2/referrals/{id}")).await,
+        StatusCode::OK,
+    )
+    .await;
+    let base = format!("/api/v2/patients/{}/referrals/{id}/scheduling", f.patient);
+    let request_id = Uuid::new_v4();
+    let starts = chrono::DateTime::from_timestamp((Utc::now() + Duration::hours(2)).timestamp(), 0)
+        .expect("bounded start fixture");
+    let ends = starts + Duration::minutes(30);
+    let input = json!({"client_request_id":request_id,"expected_referral_updated_at":reviewed["data"]["updated_at"],"starts_at":starts,"ends_at":ends,"manual_booking_reason":"Synthetic private reason for reviewed booking"});
+    let original = checked(
+        f.post(format!("{base}/commands"), input.clone()).await,
+        StatusCode::OK,
+    )
+    .await["data"]
+        .clone();
+    assert!(
+        original["client_request_id"] == request_id.to_string()
+            && original["patient_id"] == f.patient.to_string()
+            && original["referral_id"] == id.to_string()
+            && original["replayed"] == false
+    );
+    assert_eq!(original["appointment"]["starts_at"], json!(starts));
+    assert_eq!(original["appointment"]["ends_at"], json!(ends));
+    assert_eq!(
+        original["appointment"]["manual_booking_reason_present"],
+        true
+    );
+    assert!(!original.to_string().contains("Synthetic private reason"));
+    let appointment = Uuid::parse_str(
+        original["appointment"]["id"]
+            .as_str()
+            .expect("appointment identity"),
+    )
+    .expect("valid appointment identity");
+    let linked = checked(
+        f.get(format!("/api/v2/referrals/{id}")).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        linked["data"]["scheduled_appointment_id"],
+        appointment.to_string()
+    );
+    must(sqlx::query("UPDATE appointments SET starts_at=starts_at+interval '1 hour', ends_at=ends_at+interval '1 hour' WHERE id=$1").bind(appointment).execute(&f.pool).await,"current appointment time changes");
+    let completion = f
+        .input(
+            id,
+            "complete",
+            "Synthetic reviewed completion following the linked booking",
+        )
+        .await;
+    f.execute(id, completion).await;
+    let receipt_path = format!("{base}/requests/{request_id}");
+    let found = checked(f.get(receipt_path.clone()).await, StatusCode::OK).await;
+    assert_eq!(found["data"], original);
+    let mut expected_replay = original;
+    expected_replay["replayed"] = json!(true);
+    let replay = checked(
+        f.post(format!("{base}/commands"), input.clone()).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replay["data"], expected_replay);
+    let mut changed = input;
+    changed["manual_booking_reason"] = json!("Different explicit reviewed reason");
+    let conflict = checked(
+        f.post(format!("{base}/commands"), changed).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        conflict["error"]["code"],
+        "referral_schedule_request_conflict"
+    );
+    let other = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_permission(&f.app, other, PermissionCode::AppointmentManage).await;
+    grant_test_feature(&f.app, other, FeatureKey::Appointments).await;
+    let token = f.grant_manager(false).await;
+    checked(
+        request(&f.app, &token, Method::GET, receipt_path, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    checked(
+        f.get(format!(
+            "/api/v2/patients/{}/referrals/{id}/scheduling/requests/{request_id}",
+            Uuid::new_v4()
+        ))
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let counts: (i64, i64, i64) = must(sqlx::query_as("SELECT (SELECT count(*) FROM appointments WHERE patient_id=$1),(SELECT count(*) FROM referral_schedule_commands WHERE referral_id=$2),(SELECT count(*) FROM audit_events WHERE resource_id=$2 AND event_type='referral.scheduled')").bind(f.patient).bind(id).fetch_one(&f.pool).await,"exact booking, receipt and audit counts");
+    assert_eq!(counts, (1, 1, 1));
+    assert!(
+        sqlx::query("DELETE FROM referral_schedule_commands WHERE referral_id=$1")
+            .bind(id)
+            .execute(&f.pool)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn keyed_referral_schedule_receipt_failure_rolls_back_all_booking_effects() {
+    let f = Fixture::new().await;
+    let id = f.accepted().await;
+    let reviewed = checked(
+        f.get(format!("/api/v2/referrals/{id}")).await,
+        StatusCode::OK,
+    )
+    .await;
+    must(sqlx::query("CREATE FUNCTION synthetic_referral_schedule_receipt_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic receipt fault'; END $$").execute(&f.pool).await, "isolated receipt fault function installs");
+    must(sqlx::query("CREATE TRIGGER synthetic_referral_schedule_receipt_fault BEFORE INSERT ON referral_schedule_commands FOR EACH ROW EXECUTE FUNCTION synthetic_referral_schedule_receipt_fault()").execute(&f.pool).await, "isolated receipt fault trigger installs");
+    let starts = Utc::now() + Duration::hours(2);
+    let ends = starts + Duration::minutes(30);
+    let response = checked(f.post(format!("/api/v2/patients/{}/referrals/{id}/scheduling/commands", f.patient),json!({"client_request_id":Uuid::new_v4(),"expected_referral_updated_at":reviewed["data"]["updated_at"],"starts_at":starts,"ends_at":ends,"manual_booking_reason":"Synthetic receipt rollback check"})).await,StatusCode::CONFLICT).await;
+    assert_eq!(
+        response["error"]["code"],
+        "referral_schedule_write_unconfirmed"
+    );
+    let counts: (i64, i64, i64, i64, String, Option<Uuid>) = must(sqlx::query_as("SELECT (SELECT count(*) FROM appointments WHERE patient_id=$1),(SELECT count(*) FROM appointment_history h JOIN appointments a ON a.id=h.appointment_id WHERE a.patient_id=$1),(SELECT count(*) FROM referral_schedule_commands WHERE referral_id=$2),(SELECT count(*) FROM audit_events WHERE event_type='referral.scheduled' AND resource_id=$2),status,scheduled_appointment_id FROM referrals WHERE id=$2").bind(f.patient).bind(id).fetch_one(&f.pool).await,"all booking effects remain rolled back");
+    assert_eq!(counts, (0, 0, 0, 0, "accepted".to_owned(), None));
+}
+
+#[tokio::test]
 async fn concurrent_reviewed_commands_have_one_cas_winner_and_one_immutable_uuid_result() {
     let f = Fixture::new().await;
     for same_key in [false, true] {
@@ -852,6 +989,18 @@ async fn response_paths_do_not_cross_patient_or_facility_and_exact_versions_neve
 async fn booking_capacity_and_overbooking_refusals_are_definite_and_leave_no_partial_referral_link()
 {
     let f = Fixture::new().await;
+    // Capacity and overbooking apply across patients. Keep the positive
+    // bookings and the rejected referral clear of the patient-overlap guard.
+    let denied_patient = Uuid::new_v4();
+    let overbooked_patient = Uuid::new_v4();
+    must(
+        sqlx::query("INSERT INTO patients(id,facility_id,patient_code,first_name,last_name,date_of_birth,sex,status,record_status,vital_status) SELECT patient.id,$1,'SYN-CAPACITY-'||patient.id::text,'Synthetic','Booking','2000-01-01','other','active','registered','presumed_alive' FROM unnest($2::uuid[]) AS patient(id)")
+            .bind(f.app.state().facility_id())
+            .bind(vec![denied_patient, overbooked_patient])
+            .execute(&f.pool)
+            .await,
+        "distinct registered patients are available for the booking checks",
+    );
     let clinic: Uuid = must(
         sqlx::query_scalar(
             "SELECT id FROM clinics WHERE facility_id=$1 AND is_active ORDER BY id LIMIT 1",
@@ -871,7 +1020,7 @@ async fn booking_capacity_and_overbooking_refusals_are_definite_and_leave_no_par
         StatusCode::OK,
     )
     .await;
-    let denied_root = f.accepted().await;
+    let denied_root = f.accepted_for(denied_patient).await;
     let mut outcomes = vec![
         body(
             f.post(
@@ -905,7 +1054,7 @@ async fn booking_capacity_and_overbooking_refusals_are_definite_and_leave_no_par
         )
         .await,
     );
-    let overbooked = f.accepted().await;
+    let overbooked = f.accepted_for(overbooked_patient).await;
     let mut overbook = slot.clone();
     overbook["overbook_reason"] = json!("Synthetic reviewed capacity exception");
     checked(
@@ -931,8 +1080,20 @@ async fn booking_capacity_and_overbooking_refusals_are_definite_and_leave_no_par
         .iter()
         .all(|(status, value)| *status == StatusCode::CONFLICT
             && value["error"]["code"] == "referral_response_source_changed"));
-    let counts:(i64,i64,String,Option<Uuid>)=must(sqlx::query_as("SELECT (SELECT count(*) FROM appointments WHERE patient_id=$2),(SELECT count(*) FROM appointment_history h JOIN appointments a ON a.id=h.appointment_id WHERE a.patient_id=$2),status,scheduled_appointment_id FROM referrals WHERE id=$1").bind(denied_root).bind(f.patient).fetch_one(&f.pool).await,"known booking denials preserve atomic evidence counts");
-    assert!(counts.0 == 2 && counts.1 == 1 && counts.2 == "accepted" && counts.3.is_none());
+    let counts: (i64, i64, i64, String, Option<Uuid>) = must(
+        sqlx::query_as("SELECT
+            (SELECT count(*) FROM appointments WHERE facility_id=r.facility_id AND clinic_session_id=$2),
+            (SELECT count(*) FROM appointment_history h JOIN appointments a ON a.id=h.appointment_id AND a.facility_id=h.facility_id WHERE a.facility_id=r.facility_id AND a.clinic_session_id=$2 AND a.patient_id=$3 AND h.event_type='overbooked'),
+            (SELECT count(*) FROM appointments WHERE facility_id=r.facility_id AND patient_id=r.patient_id),
+            r.status,r.scheduled_appointment_id FROM referrals r WHERE r.id=$1")
+            .bind(denied_root)
+            .bind(session_id)
+            .bind(overbooked_patient)
+            .fetch_one(&f.pool)
+            .await,
+        "known booking denials preserve atomic evidence counts",
+    );
+    assert_eq!(counts, (2, 1, 0, "accepted".to_owned(), None));
 }
 
 #[tokio::test]

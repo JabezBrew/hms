@@ -61,6 +61,7 @@ pub(super) struct PreparedSources {
 }
 pub(super) struct PreparedLab {
     pub tests: Vec<Uuid>,
+    pub panels: Vec<Uuid>,
     pub targets: Vec<WardRoundReviewedTarget>,
 }
 pub(super) async fn prepare(
@@ -184,6 +185,7 @@ async fn lab_tests(
         }
     })?;
     let tests = selected.tests.iter().map(|row| row.id).collect();
+    let panels = selected.panels.iter().map(|row| row.id).collect();
     let mut targets: Vec<WardRoundReviewedTarget> = selected
         .panels
         .into_iter()
@@ -211,7 +213,11 @@ async fn lab_tests(
                 catalog_version: Some(row.version),
             }),
     );
-    Ok(PreparedLab { tests, targets })
+    Ok(PreparedLab {
+        tests,
+        panels,
+        targets,
+    })
 }
 
 pub(super) async fn commit(
@@ -291,21 +297,23 @@ pub(super) async fn commit(
             )
         }
         WardRoundDraftActionInput::LabOrder(p) => {
-            let tests = &prepared
+            let laboratory = prepared
                 .laboratory
                 .as_ref()
-                .ok_or(WardRoundError::CatalogChanged)?
-                .tests;
+                .ok_or(WardRoundError::CatalogChanged)?;
             let id = Uuid::new_v4();
-            sqlx::query("INSERT INTO lab_orders(id,facility_id,patient_id,encounter_id,visit_id,priority,status,ordered_by_user_id) VALUES($1,$2,$3,$4,$5,$6,'ordered',$7)")
-                .bind(id).bind(actor.facility_id).bind(patient).bind(admission.encounter_id).bind(admission.visit_id).bind(codec::encode(p.priority)?).bind(actor.user_id).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO lab_orders(id,facility_id,patient_id,encounter_id,visit_id,priority,status,ordered_by_user_id,selected_panels) VALUES($1,$2,$3,$4,$5,$6,'ordered',$7,$8)")
+                .bind(id).bind(actor.facility_id).bind(patient).bind(admission.encounter_id).bind(admission.visit_id).bind(codec::encode(p.priority)?).bind(actor.user_id).bind(sqlx::types::Json(&laboratory.panels)).execute(&mut **tx).await?;
             sqlx::query(
                 "INSERT INTO lab_order_tests(order_id,test_id) SELECT $1,unnest($2::uuid[])",
             )
             .bind(id)
-            .bind(tests)
+            .bind(&laboratory.tests)
             .execute(&mut **tx)
             .await?;
+            if !laboratory.panels.is_empty() {
+                crate::laboratory::validate_order_panel_bindings_tx(tx).await?;
+            }
             audit_resource(tx, actor, id, "laboratory.order.created", "lab_order").await?;
             ("lab_order", id, "Laboratory order".to_owned())
         }

@@ -26,17 +26,8 @@ class SimulatedDeploy:
             shutil.copy2(REPO_ROOT / relative, release / relative)
         migrations = release / 'backend-rs/migrations'
         migrations.mkdir(parents=True)
-        (migrations / '202610170023_treatment_course_windows.sql').write_text('-- fixture\n')
-        (migrations / '202610170024_referral_response_records.sql').write_text('-- fixture\n')
-        (migrations / '202610170025_admission_moves.sql').write_text('-- fixture\n')
-        (migrations / '202610170026_referral_consultation_starts.sql').write_text('-- fixture\n')
-        (migrations / '202610170027_organization_unit_lifecycle.sql').write_text('-- fixture\n')
-        (migrations / '202610170028_storage_location_lifecycle.sql').write_text('-- fixture\n')
-        (migrations / '202610180029_appointment_type_lifecycle.sql').write_text('-- fixture\n')
-        (migrations / '202610300030_inventory_item_governance.sql').write_text('-- fixture\n')
-        (migrations / '202610310031_inventory_category_governance.sql').write_text('-- fixture\n')
-        (migrations / '202611020032_inventory_supplier_governance.sql').write_text('-- fixture\n')
-        (migrations / '202611030033_laboratory_catalog_governance.sql').write_text('-- fixture\n')
+        for migration in (REPO_ROOT / 'backend-rs/migrations').glob('[0-9]*_*.sql'):
+            (migrations / migration.name).write_text('-- fixture\n')
         copy_lease_helper(release, directory / '.hms-deploy-state/deploy.lock')
         self.env_file = directory / 'deploy.env'
         self.compose_file = directory / 'compose.yml'
@@ -107,7 +98,7 @@ elif tool == 'docker':
         elif command[:2] == ['ps', '-q']:
             print(command[-1])
         elif command[-2:] == ['hms-migrator', 'schema-compatibility']:
-            print('202611030033')
+            print(os.environ['TEST_SCHEMA_EPOCH'])
         elif command[0] == 'build':
             rust_services = {'hms-api', 'hms-worker', 'hms-migrator'}
             if len(rust_services.intersection(command[1:])) > 1:
@@ -144,6 +135,7 @@ elif tool == 'docker':
                 'TEST_COMMAND_LOG': str(self.log_file),
                 'TEST_CLOCK_FILE': str(self.clock_file),
                 'TEST_COMPOSE_CONFIG': str(self.config_file),
+                'TEST_SCHEMA_EPOCH': (release / 'ops/compose-v2/runtime-schema-epoch').read_text().strip(),
                 'HMS_SCHEMA_FENCE_FILE': str(directory / 'schema-fence'),
                 'HMS_DEPLOY_ATTEMPT_FILE': str(directory / 'deploy-attempt'),
             }

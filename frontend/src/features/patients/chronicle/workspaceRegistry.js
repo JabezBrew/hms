@@ -10,10 +10,12 @@ export const chronicleWorkspaceIds = Object.freeze([
   'note',
   'noteTemplatePreview',
   'vitals',
+  'configuredCharts',
   'prescription',
   'labs',
   'referral',
   'referralResponse',
+  'patientConsent',
   'crossFacility',
   'receiveRecord',
   'medicationHistory',
@@ -35,10 +37,12 @@ export const chronicleWorkspaceLoaders = Object.freeze({
   noteTemplatePreview: () => import('@/features/clinical-notes/components/NoteTemplatePreviewWorkspace'),
   note: () => import('@/components/chronicle/AddNoteSlideOver'),
   vitals: () => import('@/components/chronicle/AddVitalsSlideOver'),
+  configuredCharts: () => import('@/features/charts/configured/ConfiguredChartPanel'),
   prescription: () => import('@/components/chronicle/AddPrescriptionSlideOver'),
   labs: () => import('@/components/laboratory/LabOrderForm'),
   referral: () => import('@/components/referrals/ReferralForm'),
   referralResponse: () => import('@/features/referrals/response/components/ReferralResponsePanel'),
+  patientConsent: () => import('@/features/patients/consent/PatientConsentPanel'),
   crossFacility: () => import('@/components/consent/CrossFacilitySharePanel'),
   receiveRecord: () => import('@/components/interop/ReceiveRecordPanel'),
   medicationHistory: () => import('@/components/chronicle/MedicationHistorySlideOver'),
@@ -143,6 +147,8 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
   } = context;
 
   switch (workspaceId) {
+    case 'configuredCharts':
+      return { open: true, onClose, patientId, encounterId: selectedEncounterId, admissionId: selectedAdmissionId, allHistory: chronicleAllHistory === true, canManage: context.clinicalPermissions?.can_add_note === true, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle };
     case 'admissionMove':
       return { open: true, onClose, patient, selectedAdmissionId: selectedAdmissionId || null, requestedAdmissionId: context.requestedMoveAdmissionId || null, allHistory: chronicleAllHistory === true, placementRevision: !context.requestedMoveAdmissionId || context.requestedMoveAdmissionId === selectedAdmissionId ? context.selectedPlacementRevision ?? null : null, onMoved: context.onAdmissionMoved };
     case 'copilot':
@@ -192,7 +198,7 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         open: true,
         onClose,
         patient,
-        encounter: activeEncounter,
+        encounter: isRustV2ApiMode() ? context.selectedEncounter || null : activeEncounter,
         onOrderCreated: onLabOrderCreated,
       };
     case 'referral':
@@ -202,6 +208,15 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         patient,
         encounter: activeEncounter,
         onReferralCreated,
+      };
+    case 'patientConsent':
+      return {
+        open: true,
+        onClose,
+        patientId,
+        patientName: patient?.name || patient?.display_name || patient?.local_data?.name,
+        workspaceReturnFocus: context.workspaceReturnFocus,
+        workspaceFocusCycle: context.workspaceFocusCycle,
       };
     case 'crossFacility':
       return {
@@ -243,9 +258,21 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         onFluidRecorded,
       };
     case 'admissionAdvisory':
-      return { open: true, onClose, patient, clinicalPermissions: context.clinicalPermissions, selectedAdmissionId: chronicleAllHistory ? null : selectedAdmissionId || null, allHistory: chronicleAllHistory === true, requestedCaseId: context.requestedAdvisoryCaseId || null };
-    case 'handover':
-      return { open: true, onClose, patient, admission: getChronicleAdmissionReference(patient, selectedAdmissionId), clinicalPermissions: context.clinicalPermissions };
+      return { open: true, onClose, patient, clinicalPermissions: context.clinicalPermissions, selectedAdmissionId: chronicleAllHistory ? null : selectedAdmissionId || null, allHistory: chronicleAllHistory === true, requestedCaseId: context.requestedAdvisoryCaseId || null, requestedTaskId: context.requestedAdvisoryId || null };
+    case 'handover': {
+      const selected = context.selectedEncounter;
+      const selectedOutpatient = !chronicleAllHistory && !selectedAdmissionId
+        && selected?.id && selected.id === selectedEncounterId
+        && (selected.encounter_type || selected.type) === 'outpatient';
+      const outpatient = selectedOutpatient && selected.visit_id
+        ? { visitId: selected.visit_id, encounterId: selected.id, active: selected.status === 'in-progress' || selected.status === 'in_progress', startedAt: selected.started_at || selected.start_time || null }
+        : null;
+      return {
+        open: true, onClose, patient, outpatient, outpatientUnavailable: Boolean(selectedOutpatient && !outpatient),
+        admission: selectedOutpatient ? null : getChronicleAdmissionReference(patient, selectedAdmissionId),
+        clinicalPermissions: context.clinicalPermissions,
+      };
+    }
     case 'trends':
       return {
         open: true,
@@ -299,9 +326,12 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
   }
 }
 
-const actionPermissions = { note: 'can_add_note', vitals: 'can_record_vitals', prescription: 'can_prescribe' };
+const actionPermissions = { note: 'can_add_note', vitals: 'can_record_vitals', prescription: 'can_prescribe', labs: 'can_order_labs' };
 export function canMountChronicleWorkspace(workspaceId, context) {
+  if (workspaceId === 'patientConsent') return isRustV2ApiMode() && context?.canUsePatientConsent === true;
+  if (workspaceId === 'configuredCharts' && !isRustV2ApiMode()) return false;
   if (!isRustV2ApiMode() || workspaceId === 'insurance') return true;
+  if (workspaceId === 'crossFacility' || workspaceId === 'receiveRecord') return false;
   if (workspaceId === 'trends' && (!context?.initialTrendTab || context.initialTrendTab === 'vitals')) return true;
   const proof = context?.clinicalPermissions;
   return proof?.can_view_full_clinical === true && (!actionPermissions[workspaceId] || proof[actionPermissions[workspaceId]] === true);

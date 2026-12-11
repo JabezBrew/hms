@@ -82,10 +82,18 @@ function formatPaymentMethod(method) {
   return methods[method] || method || 'N/A';
 }
 
+function formatPrintAmount(amount, currency) {
+  if (!Number.isFinite(amount)) return 'Unavailable';
+  if (!currency) return `GH₵${amount.toFixed(2)}`;
+  return printText(new Intl.NumberFormat('en-GH', { style: 'currency', currency }).format(amount));
+}
+
 /**
  * Generate receipt HTML content
  */
 export function generateReceiptHtml(receiptData, payment) {
+  const hasCurrentBalance = Object.hasOwn(receiptData, 'invoice_current_balance');
+  const printCurrency = hasCurrentBalance ? receiptData.currency : null;
   // Generate items HTML
   const itemsHtml = receiptData.invoice_items && receiptData.invoice_items.length > 0
     ? `
@@ -104,22 +112,24 @@ export function generateReceiptHtml(receiptData, payment) {
               <tr>
                 <td class="item-name">${printText(item.service_name, 'Service')}${item.description ? `<br><span class="item-desc">${printText(item.description)}</span>` : ''}</td>
                 <td class="item-qty">${printText(item.quantity)}</td>
-                <td class="item-price">GH₵${parseFloat(item.total_price).toFixed(2)}</td>
+                <td class="item-price">${formatPrintAmount(parseFloat(item.total_price), printCurrency ? item.currency || printCurrency : null)}</td>
               </tr>
             `).join('')}
           </tbody>
         </table>
       </div>
     `
-    : '';
+    : hasCurrentBalance ? '<p>Invoice lines unavailable</p>' : '';
 
   // Calculate totals
   const subtotal = parseFloat(receiptData.invoice_subtotal || 0);
   const tax = parseFloat(receiptData.invoice_tax || 0);
   const discount = parseFloat(receiptData.invoice_discount || 0);
   const total = parseFloat(receiptData.invoice_total || 0);
-  const amountPaid = parseFloat(receiptData.payment_details?.amount || payment?.amount || 0);
-  const balanceDue = parseFloat(receiptData.invoice_balance_due || 0);
+  const amountPaid = parseFloat(receiptData.payment_details?.amount ?? payment?.amount ?? 0);
+  const balanceDue = hasCurrentBalance ? receiptData.invoice_current_balance : parseFloat(receiptData.invoice_balance_due);
+  const balanceLabel = hasCurrentBalance ? 'Current Invoice Balance' : balanceDue > 0 ? 'Balance Due' : 'Balance';
+  const balanceText = !hasCurrentBalance && balanceDue <= 0 ? 'Paid in Full' : formatPrintAmount(balanceDue, printCurrency);
 
   return `
     <!DOCTYPE html>
@@ -190,7 +200,7 @@ export function generateReceiptHtml(receiptData, payment) {
       ${itemsHtml}
 
       <div class="totals-section">
-        ${receiptData.invoice_items && receiptData.invoice_items.length > 0 ? `
+        ${!hasCurrentBalance && receiptData.invoice_items?.length > 0 ? `
           <div class="totals-row">
             <span>Subtotal</span>
             <span>GH₵${subtotal.toFixed(2)}</span>
@@ -202,21 +212,20 @@ export function generateReceiptHtml(receiptData, payment) {
             <span>GH₵${total.toFixed(2)}</span>
           </div>
         ` : ''}
+        ${hasCurrentBalance && Number.isFinite(receiptData.invoice_total) ? `
+          <div class="totals-row total">
+            <span>Invoice Total</span>
+            <span>${formatPrintAmount(receiptData.invoice_total, printCurrency)}</span>
+          </div>
+        ` : ''}
         <div class="totals-row paid">
           <span>Amount Paid</span>
-          <span>GH₵${amountPaid.toFixed(2)}</span>
+          <span>${formatPrintAmount(amountPaid, printCurrency)}</span>
         </div>
-        ${balanceDue > 0 ? `
-          <div class="totals-row balance">
-            <span>Balance Due</span>
-            <span>GH₵${balanceDue.toFixed(2)}</span>
-          </div>
-        ` : `
-          <div class="totals-row balance">
-            <span>Balance</span>
-            <span>Paid in Full</span>
-          </div>
-        `}
+        <div class="totals-row balance">
+          <span>${balanceLabel}</span>
+          <span>${balanceText}</span>
+        </div>
       </div>
 
       <div class="footer">
@@ -232,6 +241,7 @@ export function generateReceiptHtml(receiptData, payment) {
  * Generate invoice HTML content for printing
  */
 export function generateInvoiceHtml(invoiceData) {
+  const printCurrency = invoiceData.print_currency;
   // Generate items HTML
   const itemsHtml = invoiceData.items && invoiceData.items.length > 0
     ? `
@@ -251,15 +261,15 @@ export function generateInvoiceHtml(invoiceData) {
               <tr>
                 <td class="item-name">${printText(item.service_name || item.service?.name, 'Service')}${item.description ? `<br><span class="item-desc">${printText(item.description)}</span>` : ''}</td>
                 <td class="item-qty">${printText(item.quantity)}</td>
-                <td class="item-unit">GH₵${parseFloat(item.unit_price).toFixed(2)}</td>
-                <td class="item-price">GH₵${parseFloat(item.total_price).toFixed(2)}</td>
+                <td class="item-unit">${formatPrintAmount(parseFloat(item.unit_price), printCurrency ? item.currency || printCurrency : null)}</td>
+                <td class="item-price">${formatPrintAmount(parseFloat(item.total_price), printCurrency ? item.currency || printCurrency : null)}</td>
               </tr>
             `).join('')}
           </tbody>
         </table>
       </div>
     `
-    : '';
+    : printCurrency ? '<p>Invoice lines unavailable</p>' : '';
 
   // Calculate totals
   const subtotal = parseFloat(invoiceData.subtotal || 0);
@@ -268,7 +278,7 @@ export function generateInvoiceHtml(invoiceData) {
   const insuranceAmount = parseFloat(invoiceData.insurance_amount || 0);
   const total = parseFloat(invoiceData.total_amount || 0);
   const amountPaid = parseFloat(invoiceData.amount_paid || 0);
-  const balanceDue = parseFloat(invoiceData.balance_due || 0);
+  const balanceDue = printCurrency ? invoiceData.balance_due : parseFloat(invoiceData.balance_due || 0);
 
   // Get status badge color
   const statusColors = {
@@ -352,7 +362,7 @@ export function generateInvoiceHtml(invoiceData) {
         <div class="info-box" style="text-align: right;">
           <h3>Invoice Details</h3>
           <div class="info-row"><span class="info-label">Invoice Date:</span> ${formatPrintDate(invoiceData.invoice_date)}</div>
-          <div class="info-row"><span class="info-label">Due Date:</span> ${invoiceData.due_date ? formatPrintDate(invoiceData.due_date) : 'N/A'}</div>
+          ${printCurrency ? '' : `<div class="info-row"><span class="info-label">Due Date:</span> ${invoiceData.due_date ? formatPrintDate(invoiceData.due_date) : 'N/A'}</div>`}
           ${invoiceData.encounter_number ? `<div class="info-row"><span class="info-label">Encounter:</span> ${printText(invoiceData.encounter_number)}</div>` : ''}
         </div>
       </div>
@@ -360,15 +370,15 @@ export function generateInvoiceHtml(invoiceData) {
       ${itemsHtml}
 
       <div class="totals-section">
-        <div class="totals-row subtotal">
+        ${printCurrency ? '' : `<div class="totals-row subtotal">
           <span>Subtotal</span>
           <span>GH₵${subtotal.toFixed(2)}</span>
-        </div>
+        </div>`}
         ${tax > 0 ? `<div class="totals-row"><span>Tax</span><span>GH₵${tax.toFixed(2)}</span></div>` : ''}
         ${discount > 0 ? `<div class="totals-row"><span>Discount</span><span>-GH₵${discount.toFixed(2)}</span></div>` : ''}
         <div class="totals-row total">
           <span>Total Amount</span>
-          <span>GH₵${total.toFixed(2)}</span>
+          <span>${formatPrintAmount(total, printCurrency)}</span>
         </div>
         ${insuranceAmount > 0 ? `
           <div class="totals-row">
@@ -380,12 +390,12 @@ export function generateInvoiceHtml(invoiceData) {
         ${amountPaid > 0 ? `
           <div class="totals-row paid">
             <span>Amount Paid</span>
-            <span>-GH₵${amountPaid.toFixed(2)}</span>
+          <span>-${formatPrintAmount(amountPaid, printCurrency)}</span>
           </div>
         ` : ''}
         <div class="totals-row balance">
           <span>Balance Due</span>
-          <span>GH₵${balanceDue.toFixed(2)}</span>
+          <span>${formatPrintAmount(balanceDue, printCurrency)}</span>
         </div>
       </div>
 
@@ -441,7 +451,6 @@ export function useReceiptPrint() {
     setPrintingId(payment.id);
 
     try {
-      // Fetch full receipt details including invoice items (also logs audit)
       const receiptData = await billingApi.getReceiptPrintDetail(payment.receipt_id);
 
       // Generate and open print window
@@ -453,9 +462,8 @@ export function useReceiptPrint() {
 
       const receiptContent = generateReceiptHtml(receiptData, payment);
       writePrintDocument(receiptWindow, receiptContent);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load receipt details');
-      console.error('Receipt print error:', err);
     } finally {
       setPrintingId(null);
     }
@@ -470,7 +478,6 @@ export function useReceiptPrint() {
     setPrintingId(invoiceId);
 
     try {
-      // Fetch invoice details for printing (also logs audit)
       const invoiceData = await billingApi.getInvoicePrintDetail(invoiceId);
 
       // Generate and open print window
@@ -482,9 +489,8 @@ export function useReceiptPrint() {
 
       const invoiceContent = generateInvoiceHtml(invoiceData);
       writePrintDocument(invoiceWindow, invoiceContent);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load invoice for printing');
-      console.error('Invoice print error:', err);
     } finally {
       setPrintingId(null);
     }

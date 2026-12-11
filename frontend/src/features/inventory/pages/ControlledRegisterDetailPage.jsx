@@ -1,6 +1,7 @@
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
@@ -47,6 +48,8 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Minus from 'lucide-react/dist/esm/icons/minus.js';
 
 const US_NUMBER_FORMATTER = new Intl.NumberFormat('en-US');
+const ReconciliationDialog = lazy(() => import('@/features/inventory/reconciliation/ReconciliationDialog')
+  .then(({ ReconciliationDialog: Component }) => ({ default: Component })));
 
 const ENTRY_TYPE_CONFIG = {
   receipt: { label: 'Receipt', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10', icon: Plus },
@@ -54,6 +57,7 @@ const ENTRY_TYPE_CONFIG = {
   wastage: { label: 'Wastage', color: 'text-amber-500', bgColor: 'bg-amber-500/10', icon: Trash2 },
   count: { label: 'Count', color: 'text-sky-500', bgColor: 'bg-sky-500/10', icon: ClipboardCheck },
   adjustment: { label: 'Adjustment', color: 'text-violet-500', bgColor: 'bg-violet-500/10', icon: FileText },
+  reconciliation: { label: 'Reconciliation', color: 'text-violet-500', bgColor: 'bg-violet-500/10', icon: ClipboardCheck },
   transfer_in: { label: 'Transfer In', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10', icon: Plus },
   transfer_out: { label: 'Transfer Out', color: 'text-rose-500', bgColor: 'bg-rose-500/10', icon: Minus },
 };
@@ -201,7 +205,21 @@ function EntriesTable({ registerId, page, onPageChange }) {
  * DiscrepanciesTab - List of discrepancies for this register
  */
 function DiscrepanciesTab({ registerId }) {
-  const { data: discrepanciesData, isLoading } = useControlledDiscrepancies({ register: registerId });
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+  const { data: discrepanciesData, isLoading, isError, refetch, ready } =
+    useControlledDiscrepancies({ register: registerId, page, page_size: pageSize });
+
+  if (!ready || isError) {
+    return (
+      <PageState
+        variant="error"
+        fullHeight={false}
+        title="Discrepancy history unavailable"
+        action={ready ? refetch : undefined}
+      />
+    );
+  }
 
   const discrepancies = discrepanciesData?.results || discrepanciesData || [];
 
@@ -228,9 +246,9 @@ function DiscrepanciesTab({ registerId }) {
 
   return (
     <div className="space-y-4">
-      {discrepancies.map((discrepancy, index) => (
+      {discrepancies.map((discrepancy) => (
         <Card
-          key={discrepancy.id || index}
+          key={discrepancy.id}
           className={cn(
             'bg-card/30',
             discrepancy.status === 'resolved'
@@ -254,8 +272,14 @@ function DiscrepanciesTab({ registerId }) {
                       : 'bg-amber-500/10 text-amber-500 border-amber-500/30'
                   )}
                 >
-                  {discrepancy.status || 'Pending'}
+                  {discrepancy.status}
                 </Badge>
+                {discrepancy.category && (
+                  <span className="text-sm">{discrepancy.category.replaceAll('_', ' ')}</span>
+                )}
+                {discrepancy.severity && (
+                  <Badge variant="outline" className="capitalize">{discrepancy.severity}</Badge>
+                )}
                 {discrepancy.created_at && (
                   <span className="text-xs font-mono text-muted-foreground">
                     {format(parseISO(discrepancy.created_at), 'MMM d, yyyy HH:mm')}
@@ -299,6 +323,13 @@ function DiscrepanciesTab({ registerId }) {
           </CardContent>
         </Card>
       ))}
+      <InventoryPagination
+        data={discrepanciesData}
+        itemLabel="discrepancies"
+        onPageChange={setPage}
+        page={page}
+        pageSize={pageSize}
+      />
     </div>
   );
 }
@@ -363,10 +394,12 @@ function ControlledRegisterNotFoundState({ onBack }) {
 
 function ControlledRegisterHeader({
   register,
+  rustV2Mode,
   onBack,
   onOpenCount,
   onOpenDispense,
   onOpenWastage,
+  onOpenReconciliation,
   onRefresh,
 }) {
   return (
@@ -401,10 +434,12 @@ function ControlledRegisterHeader({
             <ClipboardCheck className="size-4 mr-2" />
             Count
           </Button>
-          <Button onClick={onOpenDispense} className="bg-rose-600 hover:bg-rose-700">
-            <Pill className="size-4 mr-2" />
-            Dispense
-          </Button>
+          {!rustV2Mode && (
+            <Button onClick={onOpenDispense} className="bg-rose-600 hover:bg-rose-700">
+              <Pill className="size-4 mr-2" />
+              Dispense
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="icon" aria-label="Controlled register actions">
@@ -414,8 +449,12 @@ function ControlledRegisterHeader({
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={onOpenWastage}>
                 <Trash2 className="size-4 mr-2" />
-                Record Wastage
+                {rustV2Mode ? 'Reduce Stock' : 'Record Wastage'}
               </DropdownMenuItem>
+              {rustV2Mode && <DropdownMenuItem onClick={onOpenReconciliation}>
+                <ClipboardCheck className="size-4 mr-2" />
+                Reconcile Register
+              </DropdownMenuItem>}
               <DropdownMenuSeparator />
               <DropdownMenuItem>
                 <Printer className="size-4 mr-2" />
@@ -444,7 +483,7 @@ function ControlledRegisterHeader({
   );
 }
 
-function ControlledRegisterAlerts({ register, hasDiscrepancy, auditDue, lastAuditDays }) {
+function ControlledRegisterAlerts({ register, hasDiscrepancy, auditDue, lastAuditDays, rustV2Mode }) {
   if (!hasDiscrepancy && !auditDue) {
     return null;
   }
@@ -456,10 +495,14 @@ function ControlledRegisterAlerts({ register, hasDiscrepancy, auditDue, lastAudi
           <CardContent className="py-3 px-4 flex items-center gap-3">
             <AlertOctagon className="size-5 text-rose-500" />
             <div>
-              <p className="text-sm font-medium text-rose-500">Unresolved Discrepancy</p>
-              <p className="text-xs text-muted-foreground">
-                This register has {register.discrepancy_count || 'an'} unresolved discrepanc{(register.discrepancy_count || 1) > 1 ? 'ies' : 'y'}
+              <p className="text-sm font-medium text-rose-500">
+                {rustV2Mode ? 'Recorded count discrepancies' : 'Unresolved Discrepancy'}
               </p>
+              {!rustV2Mode && (
+                <p className="text-xs text-muted-foreground">
+                  This register has {register.discrepancy_count || 'an'} unresolved discrepanc{(register.discrepancy_count || 1) > 1 ? 'ies' : 'y'}
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -537,7 +580,7 @@ function ControlledRegisterTabs({
       </TabsContent>
 
       <TabsContent value="discrepancies" className="mt-6">
-        <DiscrepanciesTab registerId={registerId} />
+        <DiscrepanciesTab key={registerId} registerId={registerId} />
       </TabsContent>
     </Tabs>
   );
@@ -602,7 +645,7 @@ function ControlledRegisterDetailsCard({ register, auditDue }) {
   );
 }
 
-function ControlledRegisterActivitySummary({ register }) {
+function ControlledRegisterActivitySummary({ register, rustV2Mode }) {
   return (
     <Card className="bg-card/30 border-border/50">
       <CardHeader className="pb-3">
@@ -626,7 +669,7 @@ function ControlledRegisterActivitySummary({ register }) {
           </span>
         </div>
         <div className="flex justify-between text-sm">
-          <span className="text-muted-foreground">Total Wastage</span>
+          <span className="text-muted-foreground">{rustV2Mode ? 'Total Stock Reductions' : 'Total Wastage'}</span>
           <span className="font-mono text-amber-500">
             {formatNumber(register.total_wastage || 0)}
           </span>
@@ -638,6 +681,7 @@ function ControlledRegisterActivitySummary({ register }) {
 
 function ControlledRegisterForms({
   register,
+  rustV2Mode,
   dispenseOpen,
   countOpen,
   wastageOpen,
@@ -648,12 +692,14 @@ function ControlledRegisterForms({
 }) {
   return (
     <>
-      <ControlledDispenseForm
-        register={register}
-        open={dispenseOpen}
-        onOpenChange={onDispenseOpenChange}
-        onSuccess={onSuccess}
-      />
+      {!rustV2Mode && (
+        <ControlledDispenseForm
+          register={register}
+          open={dispenseOpen}
+          onOpenChange={onDispenseOpenChange}
+          onSuccess={onSuccess}
+        />
+      )}
 
       <ControlledCountForm
         register={register}
@@ -679,6 +725,7 @@ export default function ControlledRegisterDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const rustV2Mode = isRustV2ApiMode();
 
   const activeTab = searchParams.get('tab') || 'entries';
   const action = searchParams.get('action');
@@ -692,20 +739,21 @@ export default function ControlledRegisterDetailPage() {
 
   // Handle action from URL
   useEffect(() => {
-    if (action === 'dispense') {
+    if (action === 'dispense' && !rustV2Mode) {
       setDispenseOpen(true);
     } else if (action === 'count') {
       setCountOpen(true);
-    } else if (action === 'wastage') {
+    } else if (action === (rustV2Mode ? 'adjustment' : 'wastage')) {
       setWastageOpen(true);
     }
-  }, [action]);
+  }, [action, rustV2Mode]);
 
   const handleTabChange = (value) => {
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
       params.set('tab', value);
       params.delete('action');
+      params.delete('review');
       return params;
     });
   };
@@ -714,6 +762,7 @@ export default function ControlledRegisterDetailPage() {
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
       params.delete('action');
+      params.delete('review');
       return params;
     });
   };
@@ -749,10 +798,17 @@ export default function ControlledRegisterDetailPage() {
     <PageShell>
       <ControlledRegisterHeader
         register={register}
+        rustV2Mode={rustV2Mode}
         onBack={handleBack}
         onOpenCount={() => setCountOpen(true)}
         onOpenDispense={() => setDispenseOpen(true)}
         onOpenWastage={() => setWastageOpen(true)}
+        onOpenReconciliation={() => setSearchParams((previous) => {
+          const params = new URLSearchParams(previous);
+          params.set('action', 'reconciliation');
+          params.delete('review');
+          return params;
+        })}
         onRefresh={refetch}
       />
 
@@ -762,6 +818,7 @@ export default function ControlledRegisterDetailPage() {
           hasDiscrepancy={hasDiscrepancy}
           auditDue={auditDue}
           lastAuditDays={lastAuditDays}
+          rustV2Mode={rustV2Mode}
         />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -782,12 +839,13 @@ export default function ControlledRegisterDetailPage() {
         <div className="space-y-6">
           <ControlledRegisterDetailsCard register={register} auditDue={auditDue} />
 
-          <ControlledRegisterActivitySummary register={register} />
+          <ControlledRegisterActivitySummary register={register} rustV2Mode={rustV2Mode} />
         </div>
       </div>
 
       <ControlledRegisterForms
         register={register}
+        rustV2Mode={rustV2Mode}
         dispenseOpen={dispenseOpen}
         countOpen={countOpen}
         wastageOpen={wastageOpen}
@@ -805,6 +863,9 @@ export default function ControlledRegisterDetailPage() {
         }}
         onSuccess={handleFormSuccess}
       />
+      {rustV2Mode && action === 'reconciliation' && <Suspense fallback={null}>
+        <ReconciliationDialog register={register} reviewId={searchParams.get('review')} onClose={clearAction} />
+      </Suspense>}
       </div>
     </PageShell>
   );

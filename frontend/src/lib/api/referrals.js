@@ -109,7 +109,7 @@ function adaptV2ReferralList(response) {
 }
 
 function adaptV2ReferralCollection(response) {
-  return { referrals: adaptV2ReferralList(response) };
+  return { referrals: adaptV2ReferralList(response), ...(response?.page?.has_next && response.page.next_cursor ? { nextCursor: response.page.next_cursor } : {}) };
 }
 
 function adaptV2WaitlistEntry(entry) {
@@ -168,7 +168,9 @@ function adaptV2ReferralNotification(item) {
 function v2ReferralPayload(data = {}) {
   return {
     patient_id: data.patient_id || data.patient,
-    to_service: data.to_service || data.referred_to_department || data.department || data.referred_to_specialty,
+    ...(data.destination ? { destination: data.destination } : {
+      to_service: data.to_service || data.referred_to_department || data.department || data.referred_to_specialty,
+    }),
     priority: normalizePriority(data.priority || data.urgency),
     reason: data.reason || null,
   };
@@ -245,7 +247,7 @@ export const referralsApi = {
   getReferral: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.getReferralById({ id }, options);
+        const response = await v2Api.getReferralById({ id }, { ...options, query: { ...options.query, mailbox: options.mailbox } });
         return adaptV2Referral(response?.data);
       }
       return await apiClient.get(`/referrals/${id}/`, options);
@@ -390,7 +392,7 @@ export const referralsApi = {
       if (isRustV2ApiMode()) {
         const response = await v2Api.getReferrals({
           ...options,
-          query: { limit: DEFAULT_REFERRAL_PAGE_SIZE },
+          query: { limit: DEFAULT_REFERRAL_PAGE_SIZE, mailbox: 'inbox', cursor: options.cursor },
         });
         return adaptV2ReferralCollection(response);
       }
@@ -406,7 +408,7 @@ export const referralsApi = {
       if (isRustV2ApiMode()) {
         const response = await v2Api.getReferrals({
           ...options,
-          query: { limit: DEFAULT_REFERRAL_PAGE_SIZE, status: 'sent' },
+          query: { limit: DEFAULT_REFERRAL_PAGE_SIZE, status: 'sent', mailbox: 'inbox' },
         });
         return adaptV2ReferralList(response).filter((referral) => referral.status === 'pending').length;
       }
@@ -424,7 +426,7 @@ export const referralsApi = {
       if (isRustV2ApiMode()) {
         const response = await v2Api.getReferrals({
           ...options,
-          query: { limit: DEFAULT_REFERRAL_PAGE_SIZE },
+          query: { limit: DEFAULT_REFERRAL_PAGE_SIZE, mailbox: 'sent', cursor: options.cursor },
         });
         return adaptV2ReferralCollection(response);
       }
@@ -488,6 +490,18 @@ export const referralsApi = {
   },
 
   getClinicWaitlist: async (params = {}, options = {}) => {
+    if (isRustV2ApiMode()) {
+      return (await referralsApi.getClinicWaitlistPage(params, options)).data;
+    }
+    try {
+      return await apiClient.get('/referrals/clinic-waitlist/', { ...options, params });
+    } catch (error) {
+      rethrowAbortError(error);
+      throw new Error(handleApiError(error, 'Failed to fetch clinic waitlist'));
+    }
+  },
+
+  getClinicWaitlistPage: async (params = {}, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
         const response = await v2Api.getClinicWaitlist({
@@ -495,17 +509,54 @@ export const referralsApi = {
           query: {
             cursor: params.cursor || params.next_cursor,
             limit: normalizeLimit(params),
+            active_only: params.active_only,
           },
         });
-        return (response?.data || []).map(adaptV2WaitlistEntry);
+        return {
+          data: (response?.data || []).map(adaptV2WaitlistEntry),
+          page: response?.page,
+        };
       }
-      return await apiClient.get('/referrals/clinic-waitlist/', { ...options, params });
+
+      const { cursor, ...filters } = params;
+      const pageNumber = Number(cursor || 1);
+      const response = await apiClient.get('/referrals/clinic-waitlist/', {
+        ...options,
+        params: { ...filters, page: pageNumber },
+      });
+      return {
+        data: normalizeListResponse(response),
+        page: {
+          has_next: Boolean(response?.next),
+          next_cursor: response?.next ? String(pageNumber + 1) : null,
+        },
+      };
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to fetch clinic waitlist'));
       }
       throw new Error(handleApiError(error, 'Failed to fetch clinic waitlist'));
+    }
+  },
+
+  getClinicWaitlistEntry: async (id, options = {}) => {
+    try {
+      const entry = isRustV2ApiMode()
+        ? adaptV2WaitlistEntry((await v2Api.getClinicWaitlistEntry({ id }, options))?.data)
+        : await apiClient.get('/referrals/clinic-waitlist/' + encodeURIComponent(id) + '/', {
+          ...options,
+          params: { active_only: true },
+        });
+      if (!entry || String(entry.id).toLowerCase() !== id.toLowerCase()
+          || !['waiting', 'offered'].includes(entry.status)) {
+        return null;
+      }
+      return { ...entry, patient_id: entry.patient_id ?? entry.patient };
+    } catch (error) {
+      rethrowAbortError(error);
+      if (error?.status === 404) return null;
+      throw error;
     }
   },
 

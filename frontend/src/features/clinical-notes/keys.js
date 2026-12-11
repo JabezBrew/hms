@@ -12,4 +12,5 @@ export const noteKeys = {
   template: (scope, id) => [...noteKeys.templates(scope), 'detail', hashQueryValue(id)],
   templateHistory: (scope, id, cursor) => [...noteKeys.template(scope, id), 'history', hashQueryValue(cursor || '')],
   templateVersion: (scope, id, versionId) => [...noteKeys.template(scope, id), 'version', hashQueryValue(versionId)],
+  templateReview: (scope, id) => [...noteKeys.template(scope, id), 'review'],
 };

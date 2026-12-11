@@ -8,21 +8,16 @@ import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageState } from '@/shared/components/page/PageState';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { storageLocationApi } from './api';
 import { storageLocationKeys } from './keys';
-import { LOCATION_TYPES, TEMPERATURE_ZONES } from './model';
 import { useStorageLocationAccess } from './useStorageLocationAccess';
 import { useStorageLocationCommand } from './useStorageLocationCommand';
 import { DirectoryFilters, DirectoryPagination } from './components/DirectoryControls';
 import { StorageLocationChangeDialog } from './components/StorageLocationChangeDialog';
+import { StorageLocationDirectoryTable } from './components/StorageLocationDirectoryTable';
 import { StorageLocationReloadRecovery } from './components/StorageLocationReloadRecovery';
-function DirectoryTable({ rows, onSelect, disabled, canManage, onStock }) {
-  return <div className="overflow-x-auto rounded-xl border bg-card"><Table><TableHeader><TableRow><TableHead>Location</TableHead><TableHead>Storage classification</TableHead><TableHead>Status</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{rows.map(location => <TableRow key={location.id}><TableCell className="max-w-72 whitespace-normal break-words"><p className="font-medium">{location.name}</p><p className="mt-1 text-xs text-muted-foreground">{location.code} · Version {location.version}</p></TableCell><TableCell className="max-w-64 whitespace-normal break-words"><p>{LOCATION_TYPES[location.location_type] || location.location_type}</p><p className="mt-1 text-xs text-muted-foreground">{TEMPERATURE_ZONES[location.temperature_zone] || location.temperature_zone}</p></TableCell><TableCell><Badge variant="secondary">{location.is_active ? 'Active' : 'Inactive'}</Badge></TableCell><TableCell><div className="flex flex-wrap gap-2">{onStock && location.is_active && <Button type="button" size="sm" variant="outline" onClick={() => onStock(location.id)} aria-label={`View stock at ${location.name}`}>View stock</Button>}{canManage ? <><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onSelect({ action: 'rename', location })} aria-label={`Rename ${location.name}`}>Rename</Button><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onSelect({ action: location.is_active ? 'retire' : 'reactivate', location })} aria-label={`${location.is_active ? 'Retire' : 'Reactivate'} ${location.name}`}>{location.is_active ? 'Retire' : 'Reactivate'}</Button></> : <span className="text-xs text-muted-foreground">View only</span>}</div></TableCell></TableRow>)}</TableBody></Table></div>;
-}
 function Unavailable({ onRetry }) { return <PageShell><PageState variant="error" title="Storage location administration unavailable" description="Current inventory view authority, demographics access and the Inventory feature are required. Protected location content and local review copies are hidden." action={onRetry} /></PageShell>; }
 function Directory({ access, onDenied }) {
   const client = useQueryClient(), navigate = useNavigate();
@@ -48,7 +43,7 @@ function Directory({ access, onDenied }) {
       {blocked && !controller.unknown && <Alert><AlertTitle>A previous change needs review</AlertTitle><AlertDescription>Resolve the existing recovery notice before submitting a new storage location change. A directory refresh cannot confirm that earlier change.</AlertDescription></Alert>}
       {blocked && !controller.locked && access.canManage && <StorageLocationReloadRecovery {...{ access, onDenied }} />}
       {error && <p role="alert">{error}</p>}
-      {query.isLoading ? <PageState variant="loading" title="Loading storage locations" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Storage locations could not be loaded" description="Cached locations are hidden until a current request succeeds." action={() => query.refetch()} fullHeight={false} /> : query.data?.data.length ? <DirectoryTable rows={query.data.data} onSelect={select} disabled={rowDisabled} canManage={access.canManage} onStock={onStock} /> : <PageState variant="empty" title="No locations on this page" description="Change the search, type, temperature zone or status filters to browse other locations." fullHeight={false} />}
+      {query.isLoading ? <PageState variant="loading" title="Loading storage locations" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Storage locations could not be loaded" description="Cached locations are hidden until a current request succeeds." action={() => query.refetch()} fullHeight={false} /> : query.data?.data.length ? <StorageLocationDirectoryTable rows={query.data.data} onSelect={select} disabled={rowDisabled} canManage={access.canManage} onStock={onStock} /> : <PageState variant="empty" title="No locations on this page" description="Change the search, type, temperature zone or status filters to browse other locations." fullHeight={false} />}
       <DirectoryPagination page={paging.page} hasNext={!query.isError && query.data?.page.has_next} busy={query.isFetching || controller.busy} onPrevious={() => setPaging(old => ({ ...old, page: old.page - 1 }))} onNext={next} />
       <aside className="grid gap-2 rounded-xl border bg-muted/20 p-4"><h2 className="font-medium">Preserve stock and operational history</h2><p className="text-sm text-muted-foreground">Names can be corrected even when a location has been used. Retirement and reactivation here are limited to unused locations; recorded stock or operational history blocks an active-state change. Used-location closeout, stock adjustments and item administration are separate workflows.</p></aside>
     </div>

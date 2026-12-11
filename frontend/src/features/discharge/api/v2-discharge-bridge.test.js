@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dischargeApi } from './index';
-import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
+import { configureV2ApiClient, __resetV2ApiClientForTests, v2Api } from '@/lib/api/v2/client';
 
 describe('Rust V2 discharge bridge', () => {
   const originalFetch = globalThis.fetch;
@@ -26,6 +26,34 @@ describe('Rust V2 discharge bridge', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('uses generated take-home endpoints with an exact discharge and prescription', async () => {
+    const discharge_case_id = '10000000-0000-4000-8000-000000000001';
+    const prescription_id = '10000000-0000-4000-8000-000000000002';
+    const client_request_id = '10000000-0000-4000-8000-000000000003';
+    const signal = new AbortController().signal;
+    globalThis.fetch.mockImplementation(async () => new Response(JSON.stringify({
+      data: [], page: { has_next: false, next_cursor: null }, meta: {},
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    await v2Api.getDischargeTakeHomePrescriptions({ discharge_case_id }, { query: { limit: 25 }, signal });
+    await v2Api.getPharmacyDischargeSupplyQueue({ query: { discharge_case_id }, signal });
+    const reviewed = { client_request_id, expected_snapshot_token: 'a'.repeat(64), quantity: 5, expected_stock_unit: 'tablet' };
+    await v2Api.postReviewDischargeTakeHomePrescription({ discharge_case_id, prescription_id }, reviewed, { signal });
+    const issued = { client_request_id, order_id: '10000000-0000-4000-8000-000000000004', location_id: '10000000-0000-4000-8000-000000000005', quantity: 5, expected_stock_unit: 'tablet' };
+    await v2Api.postIssuePharmacyDischargeSupply({ discharge_case_id, prescription_id }, issued, { signal });
+
+    const requests = globalThis.fetch.mock.calls;
+    const base = 'http://localhost:8080/api/v2';
+    expect(requests.map(([url, init]) => [url, init.method, init.signal])).toEqual([
+      [`${base}/discharges/${discharge_case_id}/take-home?limit=25`, 'GET', signal],
+      [`${base}/pharmacy/discharge-supply?discharge_case_id=${discharge_case_id}`, 'GET', signal],
+      [`${base}/discharges/${discharge_case_id}/take-home/${prescription_id}/review`, 'POST', signal],
+      [`${base}/pharmacy/discharge-supply/${discharge_case_id}/${prescription_id}/issue`, 'POST', signal],
+    ]);
+    expect(JSON.parse(requests[2][1].body)).toEqual(reviewed);
+    expect(JSON.parse(requests[3][1].body)).toEqual(issued);
+  });
+
   it('loads discharge cases through Rust /api/v2 and adapts queue fields', async () => {
     const signal = new AbortController().signal;
     globalThis.fetch.mockResolvedValueOnce(
@@ -36,6 +64,7 @@ describe('Rust V2 discharge bridge', () => {
               id: 'discharge-1',
               admission_case_id: 'admission-1',
               patient_id: 'patient-1',
+              encounter_id: 'encounter-1',
               patient_code: 'MRN-001',
               patient_display_name: 'Ama Mensah',
               ward_id: 'ward-1',
@@ -112,7 +141,7 @@ describe('Rust V2 discharge bridge', () => {
           expect.objectContaining({
             task_type: 'discharge_summary',
             status: 'completed',
-            workflow_path: '/patients/patient-1?action=add_note&note_type=discharge_summary',
+            workflow_path: '/patients/patient-1?action=medical_discharge_summary&summary_case=discharge-1&visit=encounter-1',
           }),
           expect.objectContaining({
             task_type: 'nursing_release',
@@ -297,7 +326,7 @@ describe('Rust V2 discharge bridge', () => {
     const tasks = await dischargeApi.getTasks({ admission: 'admission-1' }, { signal });
 
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/discharges?limit=25',
+      'http://localhost:8080/api/v2/discharges?limit=25&admission_case_id=admission-1',
       expect.objectContaining({ method: 'GET', credentials: 'include', signal }),
     );
     expect(tasks).toEqual([

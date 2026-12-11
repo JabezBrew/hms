@@ -6,7 +6,7 @@ import { activeTokenClock, clockGeneration, clockNow, invalidateServerClockReads
 import { apiErrorFromEnvelope } from './errors';
 import { attachReadDenial } from './readDenials';
 import { appendV2QueryParams, buildV2ApiUrl } from './runtime';
-import { assertNetworkRequestAllowed, currentConfirmedNetworkDecision, currentNetworkAuthorityScope, currentNetworkPrincipal, currentNetworkReadOwnerValue, isNetworkWorkflowWrite, isOwnSessionRequest, networkClockCurrent, resetNetworkAccessGuardForTests, subscribeNetworkOwner, waitForNetworkRequestAccess } from './networkAccessGuard';
+import { assertNetworkRequestAllowed, currentConfirmedNetworkDecision, currentNetworkAuthorityScope, currentNetworkPrincipal, currentNetworkReadOwnerValue, isLaboratoryPanelMembershipPreview, isNetworkWorkflowWrite, isOwnSessionRequest, networkClockCurrent, resetNetworkAccessGuardForTests, subscribeNetworkOwner, waitForNetworkRequestAccess } from './networkAccessGuard';
 import { assertWriteAttemptDispatchAllowed, attachWriteResponseMetadata, beginWriteAttempt, captureWriteRecoveryRead, confirmWriteAttempt, markWriteAttemptUncertain, recordWriteRecoveryRead, rejectWriteAttempt, resetWriteUncertaintyForTests } from './writeUncertainty';
 
 let getAccessToken = () => null;
@@ -19,6 +19,7 @@ let isRefreshing = false;
 let refreshPromise = null;
 const scopeSubscribers = new Set();
 const FACTOR_REQUIRED_CODES = new Set(['passkey_verification_required', 'password_confirmation_required', 'reauth_required']);
+const PATIENT_CHRONICLE_STARTUP_PATH = /^\/api\/v2\/patients\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/chronicle$/i;
 export function subscribeV2ClientScope(subscriber) { scopeSubscribers.add(subscriber); return () => scopeSubscribers.delete(subscriber); }
 // Denial currentness follows committed owner transitions, not observation-clock
 // invalidation or equivalent React reconfiguration. Compare the raw transport
@@ -160,7 +161,14 @@ export async function v2Request(requestConfig) {
   return rawV2Request(requestConfig, true);
 }
 
-async function rawV2Request(requestConfig, retryWithRefresh = true) {
+// Opt-in observation only: after admission, immediately before fetch is invoked.
+// No request body or authority is exposed; observer failure cannot alter I/O.
+export async function v2RequestWithDispatchObserver(requestConfig, observeDispatch) {
+  if (typeof observeDispatch !== 'function') throw new TypeError('A dispatch observer is required.');
+  return rawV2Request(requestConfig, true, observeDispatch);
+}
+
+async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispatch = null) {
   const {
     method = 'GET',
     path,
@@ -169,6 +177,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
     body,
     signal,
     headers: requestHeaders,
+    validateResponse,
     skipAuthRefresh = false,
     includeCsrf = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS',
   } = requestConfig;
@@ -196,7 +205,11 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
   new URL(url, globalThis.location?.href || 'http://localhost').searchParams.forEach((value, key) => { querySnapshot[key] = key in querySnapshot ? [...(Array.isArray(querySnapshot[key]) ? querySnapshot[key] : [querySnapshot[key]]), value] : value; });
   const pathSnapshot = pathParams ? Object.fromEntries(Object.entries(pathParams).map(([key, value]) => [key, String(value)])) : undefined;
   const retryConfig = { ...requestConfig, body: bodySnapshot, query: querySnapshot, pathParams: pathSnapshot };
-  const tracked = isNetworkWorkflowWrite(method, path);
+  // A lost file response grants no data and creates no workflow mutation.
+  // The POST still uses the same writable-network, CSRF, and server proof checks.
+  const tracked = isNetworkWorkflowWrite(method, path)
+    && !(method === 'POST' && resolvedPath.startsWith('/api/v2/admin/audit-exports/')
+      && (await import('./auditExportWriteScope')).isAuditExportDownload(method, resolvedPath));
   const attempt = tracked && originPrincipal?.id ? await beginWriteAttempt({ method, path, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot, unsupportedBody: body instanceof FormData }, { principal: originPrincipal, authority: originAuthority, transport: originTransport }) : null;
   const readEvidence = !tracked && originPrincipal?.id ? captureWriteRecoveryRead() : [];
   try {
@@ -237,6 +250,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
   try { assertSessionReady(); assertWriteAttemptDispatchAllowed(attempt); } catch (error) { rejectWriteAttempt(attempt); throw error; }
   const clockStarted = clockNow(); const clockEpoch = clockGeneration(); const admittedReadOwner = observeReadOwner();
   try {
+    if (observeDispatch) { try { observeDispatch(); } catch { /* Observation cannot change established transport behavior. */ } }
     response = await fetch(url, {
       method,
       headers,
@@ -255,20 +269,28 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
     && currentNetworkReadOwnerValue() === originReadOwnerValue
     && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport
     && ['id', 'facility_id', 'active_profile', 'session_version', 'permission_version'].every((key) => currentNetworkPrincipal()?.[key] === originPrincipal[key]);
-  const admittedReadDenial = response.status === 403 && method === 'GET' && !tracked
+  const forbidden = response.status === 403;
+  const chronicleStartupDenied = forbidden && method === 'GET' && PATIENT_CHRONICLE_STARTUP_PATH.test(resolvedPath);
+  const currentRequestScope = () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport;
+  const admittedReadDenial = forbidden && (method === 'GET' || isLaboratoryPanelMembershipPreview(method, resolvedPath)) && !tracked
     && admittedReadOwner === observeReadOwner() && sameReadOwner();
-  if (response.status === 403 && !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport) invalidateServerClockReads(true);
+  if (forbidden && !chronicleStartupDenied && currentRequestScope()) invalidateServerClockReads(true);
   // Capture the actual committed owner after the existing invalidation; no
   // observation-clock budget is extended and no epoch arithmetic predicts it.
   const deniedReadOwner = admittedReadDenial ? observeReadOwner() : null;
   const currentReadDenial = () => deniedReadOwner !== null && deniedReadOwner === observeReadOwner() && sameReadOwner();
   // Authorization denial invalidates earlier review even if its body is malformed.
-  if (response.status === 403 && !signal?.aborted) { try { await recordWriteRecoveryRead({ resolvedPath }, null, { denied: true, readEvidence, isCurrentScope: () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport }); } catch { /* A denial must not depend on recovery bookkeeping. */ } }
+  if (forbidden && !signal?.aborted) { try { await recordWriteRecoveryRead({ method, resolvedPath }, null, { denied: true, readEvidence, isCurrentScope: currentRequestScope }); } catch { /* A denial must not depend on recovery bookkeeping. */ } }
   let data;
   try { data = await parseResponseBody(response); } catch (error) {
-    if (response.status === 403) data = { error: { code: 'request_denied', message: 'This request is not permitted in the current access context.' } };
+    if (forbidden) data = { error: { code: 'request_denied', message: 'This request is not permitted in the current access context.' } };
     else { markWriteAttemptUncertain(attempt); attachWriteResponseMetadata(error, attempt); throw error; }
   }
+  // Chronicle's typed patient denial still conceals the record and revokes
+  // recovery evidence. The current network proof lets the patient access screen
+  // offer its independently authorized emergency-access review.
+  if (chronicleStartupDenied && data?.error?.code !== 'patient_access_denied'
+    && currentRequestScope() && admittedReadOwner === observeReadOwner()) invalidateServerClockReads(true);
   if (response.ok) {
     if (attempt && (!data || typeof data !== 'object' || !('data' in data))) {
       markWriteAttemptUncertain(attempt);
@@ -276,8 +298,21 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
       attachWriteResponseMetadata(failure, attempt);
       throw failure;
     }
+    // Opt-in pure projection validation precedes both write confirmation and
+    // recovery-read bookkeeping. Never acknowledge an unvalidated HTTP200.
+    if (validateResponse !== undefined) {
+      try { if (typeof validateResponse !== 'function') throw new TypeError(); const validation = validateResponse(data); if (validation && typeof validation.then === 'function') throw new TypeError(); }
+      catch {
+        markWriteAttemptUncertain(attempt);
+        const failure = apiErrorFromEnvelope(0, { error: { code: tracked ? 'write_response_unconfirmed' : 'laboratory_observation_unavailable', message: tracked
+          ? 'The change may already be saved, but its response could not be confirmed. Review the affected workflow before making another change.'
+          : 'The recorded laboratory definition could not be confirmed. Refresh this view before continuing.' } });
+        attachWriteResponseMetadata(failure, attempt);
+        throw failure;
+      }
+    }
     confirmWriteAttempt(attempt, data);
-    if (!tracked) { try { await recordWriteRecoveryRead({ resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport && originalSessionCurrent() && originalNetworkCurrent() && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority)) }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
+    if (!tracked) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport && originalSessionCurrent() && originalNetworkCurrent() && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority)) }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
     if (!tracked && signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (resolvedPath.startsWith('/api/v2/auth/') || resolvedPath === '/api/v2/admin/network-policy') recordServerClockResponse(data, { started: clockStarted, generation: clockEpoch, signal, token, method, path: resolvedPath, current: () => currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport });
     return data;
@@ -300,14 +335,14 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
       if (!originAuthority) throw apiErrorFromEnvelope(403, { error: { code: 'request_scope_changed', message: 'The request context changed. Review this workflow before submitting it again.' } });
       await waitForNetworkRequestAccess({ method, path, transportScope: getV2ClientScopeKey(), authorityScope: originAuthority, signal });
       assertOrigin();
-      return rawV2Request(retryConfig, false);
+      return rawV2Request(retryConfig, false, observeDispatch);
     }
     const refreshed = await performV2TokenRefresh();
     assertOrigin();
     if (refreshed?.access_token) {
       await waitForNetworkRequestAccess({ method, path, transportScope: getV2ClientScopeKey(), authorityScope: originAuthority, signal });
       assertOrigin();
-      return rawV2Request(retryConfig, false);
+      return rawV2Request(retryConfig, false, observeDispatch);
     }
   }
 
@@ -321,6 +356,17 @@ async function rawV2Request(requestConfig, retryWithRefresh = true) {
   }
   const failure = apiErrorFromEnvelope(response.status, data); attachWriteResponseMetadata(failure, attempt);
   if (admittedReadDenial && currentReadDenial()) attachReadDenial(failure, currentReadDenial);
+  if (response.status === 404 && method === 'GET' && readEvidence.length
+    && resolvedPath.startsWith('/api/v2/admin/audit-exports/') && sameReadOwner()
+    && (await import('./auditExportWriteScope')).isAuditExportUnavailableReceipt(method, resolvedPath, response.status, data?.error)) {
+    try {
+      await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot }, failure, {
+        principal: originPrincipal, readEvidence, auditExportUnavailable: true,
+        isCurrentScope: () => sameReadOwner() && admittedReadOwner === observeReadOwner()
+          && originalSessionCurrent() && originalNetworkCurrent() && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority)),
+      });
+    } catch { /* A failed receipt read stays unavailable if review storage is unavailable. */ }
+  }
   throw failure;
 }
 

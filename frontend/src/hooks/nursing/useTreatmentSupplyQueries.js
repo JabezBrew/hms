@@ -18,15 +18,17 @@ import {
 } from '../nursingQueriesV2Bridge';
 import { nursingKeys } from './nursingQueryKeys';
 
-export const useMARGrid = (admissionId, startDate = null, days = 7) => {
+export const useMARGrid = (admissionId, startDate = null, days = 7, patientId) => {
+  const rust = isRustV2ApiMode();
   return useQuery({
-    queryKey: nursingKeys.marGrid(admissionId, startDate, days, isRustV2ApiMode() ? getV2ClientScopeKey() : undefined),
+    queryKey: nursingKeys.marGrid(admissionId, startDate, days, rust ? getV2ClientScopeKey() : undefined, rust ? patientId : undefined),
     queryFn: async ({ signal }) => {
       if (isRustV2ApiMode()) {
         const firstDate = startDate || new Date().toISOString().slice(0, 10);
         const lastDate = addDaysToDateKey(firstDate, Math.max(1, Number.parseInt(days, 10) || 7) - 1);
         const records = await getV2MedicationAdministrations({
           admission: admissionId,
+          patient: patientId,
           start_date: firstDate,
           end_date: lastDate,
         }, { signal });
@@ -42,9 +44,10 @@ export const useMARGrid = (admissionId, startDate = null, days = 7) => {
       return response || { medications: [], date_headers: [], time_slots: [] };
     },
     enabled: !!admissionId,
+    refetchOnMount: rust ? 'always' : true,
     refetchInterval: () => !document.hidden ? 60000 : false,
     refetchOnWindowFocus: true,
-    staleTime: 30000,
+    staleTime: rust ? 0 : 30000,
   });
 };
 

@@ -1,11 +1,11 @@
 use chrono::TimeZone;
 use hms_db::care::{NewEncounter, NewVisit};
+use hms_db::test_support::TestDatabase;
 use hms_db::ward::{
     AdmissionContext, BedUpdate, NewAdmissionCase, NewBed, NewFluidBalanceEntry,
     NewMonitoringEvent, NewNursingAlert, NewNursingTask, NewPatientVitals, NewWard, NewWardSection,
     NewWardStockRequest, WardSectionUpdate, WardUpdate,
 };
-use hms_db::test_support::TestDatabase;
 use hms_domain::care::EncounterType;
 use hms_domain::deployment::DeploymentProfile;
 use hms_domain::ward::{
@@ -13,6 +13,30 @@ use hms_domain::ward::{
     MonitoringEventKind, NursingAlertSeverity, NursingAlertStatus, NursingTaskStatus,
     NursingTaskType, WardBoardSort, WardStatus, WardStockRequestStatus,
 };
+
+// These scenarios deliberately model exact evidence already present at the schema cutover.
+async fn retain_pre_governance_summary_fixture(pool: &sqlx::PgPool, discharge_id: uuid::Uuid) {
+    let mut tx = pool.begin().await.expect("begin historical fixture");
+    sqlx::query("ALTER TABLE legacy_medical_discharge_summary_evidence DISABLE TRIGGER legacy_medical_discharge_summary_evidence_immutable")
+        .execute(&mut *tx).await.expect("unlock isolated historical fixture");
+    let retained = sqlx::query(
+        "INSERT INTO legacy_medical_discharge_summary_evidence
+         SELECT d.facility_id,d.id,d.admission_case_id,d.patient_id,COALESCE(d.encounter_id,a.encounter_id),
+                COALESCE(d.visit_id,a.visit_id),max(n.updated_at)
+         FROM discharge_cases d JOIN admission_cases a ON a.id=d.admission_case_id
+         JOIN clinical_notes n ON n.facility_id=d.facility_id AND n.patient_id=d.patient_id
+           AND n.encounter_id=COALESCE(d.encounter_id,a.encounter_id)
+           AND n.note_type='doctor_note' AND lower(n.title)='discharge summary' AND n.status='signed'
+         WHERE d.id=$1
+         GROUP BY d.id,a.id")
+        .bind(discharge_id).execute(&mut *tx).await.expect("retain exact historic evidence");
+    assert_eq!(retained.rows_affected(), 1);
+    sqlx::query("ALTER TABLE legacy_medical_discharge_summary_evidence ENABLE TRIGGER legacy_medical_discharge_summary_evidence_immutable")
+        .execute(&mut *tx).await.expect("restore historical evidence protection");
+    tx.commit()
+        .await
+        .expect("commit simulated cutover evidence");
+}
 
 #[tokio::test]
 async fn ward_detail_sections_and_beds_are_bounded_and_facility_scoped() {
@@ -685,10 +709,11 @@ async fn admission_case_reserve_activate_cancel_transitions_are_facility_scoped(
     assert_eq!(discharge.encounter_id, Some(encounter.id));
     assert_eq!(discharge.visit_id, Some(visit.id));
 
-    let cancelled_discharge = hms_db::ward::cancel_discharge(&pool, facility_id, discharge.id)
-        .await
-        .expect("discharge cancel query succeeds")
-        .expect("discharge is cancelled");
+    let cancelled_discharge =
+        hms_db::ward::cancel_discharge(&pool, facility_id, discharge.id, owner_id)
+            .await
+            .expect("discharge cancel query succeeds")
+            .expect("discharge is cancelled");
     assert_eq!(cancelled_discharge.status, DischargeStatus::Cancelled);
     let admission_status_after_cancel =
         sqlx::query_scalar::<_, String>("SELECT status FROM admission_cases WHERE id = $1")
@@ -875,6 +900,7 @@ async fn discharge_blockers_are_source_driven_and_holdable_per_blocker() {
     .execute(db.pool())
     .await
     .expect("signed discharge summary inserts");
+    retain_pre_governance_summary_fixture(db.pool(), discharge.id).await;
 
     let invoice_id = uuid::Uuid::new_v4();
     sqlx::query(
@@ -1221,6 +1247,7 @@ async fn discharge_blockers_use_current_admission_context() {
     .execute(db.pool())
     .await
     .expect("prior summary inserts");
+    retain_pre_governance_summary_fixture(db.pool(), prior_discharge.id).await;
     sqlx::query(
         r#"
         INSERT INTO invoices (
@@ -1438,6 +1465,7 @@ async fn discharge_blockers_use_current_admission_context() {
     .execute(db.pool())
     .await
     .expect("current summary inserts");
+    retain_pre_governance_summary_fixture(db.pool(), current_discharge.id).await;
     sqlx::query(
         r#"
         INSERT INTO invoices (
@@ -1457,7 +1485,7 @@ async fn discharge_blockers_use_current_admission_context() {
     .execute(db.pool())
     .await
     .expect("current unpaid invoice inserts");
-    insert_dispensed_pharmacy_fulfillment(
+    let current_fulfillment = insert_dispensed_pharmacy_fulfillment(
         db.pool(),
         facility_id,
         patient_id,
@@ -1496,7 +1524,7 @@ async fn discharge_blockers_use_current_admission_context() {
             DischargeBlockerKind::PharmacyClearance
         )
         .status,
-        DischargeBlockerStatus::Completed
+        DischargeBlockerStatus::Pending
     );
     assert_eq!(current_with_sources.invoice_summary.invoice_count, 1);
 
@@ -1516,6 +1544,538 @@ async fn discharge_blockers_use_current_admission_context() {
     assert_eq!(board_with_sources.len(), 1);
     assert_eq!(board_with_sources[0].admission_id, current_admission.id);
     assert_eq!(board_with_sources[0].open_discharge_blocker_count, 2);
+
+    sqlx::query("UPDATE pharmacy_fulfillments SET dispensed_at = NULL WHERE id = $1")
+        .bind(current_fulfillment)
+        .execute(db.pool())
+        .await
+        .expect("legacy fulfillment header without a dispense time persists");
+    let discharge_without_dispense_time =
+        hms_db::ward::get_discharge_case(db.pool(), facility_id, current_discharge.id)
+            .await
+            .expect("discharge reload succeeds")
+            .expect("discharge exists");
+    assert_eq!(
+        blocker(
+            &discharge_without_dispense_time,
+            DischargeBlockerKind::PharmacyClearance
+        )
+        .status,
+        DischargeBlockerStatus::Pending
+    );
+    let board_detail =
+        hms_db::ward::get_ward_board_admission(db.pool(), facility_id, current_admission.id)
+            .await
+            .expect("ward board detail reload succeeds")
+            .expect("ward board admission exists");
+    let board_list = hms_db::ward::list_ward_board(
+        db.pool(),
+        facility_id,
+        Some(scenario.ward.id),
+        Some(patient_id),
+        None,
+        None,
+        WardBoardSort::Attention,
+        None,
+        10,
+    )
+    .await
+    .expect("ward board list reload succeeds");
+    assert_eq!(board_detail.open_discharge_blocker_count, 2);
+    assert_eq!(board_list[0].open_discharge_blocker_count, 2);
+}
+
+async fn wait_for_discharge_lock_waiter(pool: &sqlx::PgPool, holder_pid: i32) -> i32 {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let waiting = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity
+                 WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+                 LIMIT 1",
+            )
+            .bind(holder_pid)
+            .fetch_optional(pool)
+            .await
+            .expect("lock wait observation succeeds");
+            if let Some(pid) = waiting {
+                return pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("workflow queues behind the expected writer")
+}
+
+struct DischargeBillingFixture {
+    db: hms_db::test_support::TestDb,
+    admission: AdmissionContext,
+    reviewer: uuid::Uuid,
+    service_price: uuid::Uuid,
+}
+
+impl DischargeBillingFixture {
+    async fn new(with_encounter: bool) -> Self {
+        let db = hms_db::test_support::TestDb::hospital()
+            .await
+            .expect("hospital fixture is available");
+        let scenario = db
+            .scenario("discharge-payment-reversal")
+            .admission_case_with_available_bed()
+            .await
+            .expect("admission scenario builds");
+        let facility = db.facility_id();
+        let actor = db.owner_user_id();
+        let patient = scenario.patient.id;
+        let visit = hms_db::care::check_in_visit(
+            db.pool(),
+            NewVisit {
+                id: uuid::Uuid::new_v4(),
+                facility_id: facility,
+                patient_id: patient,
+                appointment_id: None,
+                clinic_id: None,
+                created_by_user_id: actor,
+            },
+        )
+        .await
+        .expect("visit creates");
+        let encounter = if with_encounter {
+            Some(
+                hms_db::care::create_encounter(
+                    db.pool(),
+                    NewEncounter {
+                        id: uuid::Uuid::new_v4(),
+                        facility_id: facility,
+                        patient_id: patient,
+                        visit_id: Some(visit.id),
+                        encounter_type: EncounterType::Outpatient,
+                        created_by_user_id: actor,
+                    },
+                )
+                .await
+                .expect("encounter creates")
+                .id,
+            )
+        } else {
+            None
+        };
+        sqlx::query("UPDATE admission_cases SET encounter_id=$1,visit_id=$2 WHERE id=$3")
+            .bind(encounter)
+            .bind(visit.id)
+            .bind(scenario.admission.id)
+            .execute(db.pool())
+            .await
+            .expect("admission has its selected care context");
+        let admitted = hms_db::ward::activate_admission_case(
+            db.pool(),
+            facility,
+            scenario.admission.id,
+            actor,
+        )
+        .await
+        .expect("activation succeeds")
+        .expect("admission activates");
+        let reviewer = sqlx::query_scalar(
+            "INSERT INTO users(id,facility_id,email,display_name,password_hash,is_active,password_change_required)
+             SELECT gen_random_uuid(),facility_id,'discharge-refund-reviewer@hms.local',
+                    'Synthetic refund reviewer',password_hash,TRUE,FALSE
+             FROM users WHERE facility_id=$1 AND id=$2 RETURNING id",
+        )
+        .bind(facility)
+        .bind(actor)
+        .fetch_one(db.pool())
+        .await
+        .expect("distinct billing reviewer is created");
+        sqlx::query(
+            "INSERT INTO user_permissions(user_id,permission_code) VALUES($1,'billing.manage')",
+        )
+        .bind(reviewer)
+        .execute(db.pool())
+        .await
+        .expect("reviewer has billing management");
+        sqlx::query("INSERT INTO user_features(user_id,feature_key) VALUES($1,'billing')")
+            .bind(reviewer)
+            .execute(db.pool())
+            .await
+            .expect("reviewer has billing feature");
+        let service_price = hms_db::billing::list_service_catalog(
+            db.pool(),
+            facility,
+            None,
+            100,
+            hms_db::billing::ServiceCatalogFilters {
+                is_active: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("current service prices load")
+        .into_iter()
+        .find(|service| service.active && service.active_price_amount_minor.unwrap_or(0) > 0)
+        .and_then(|service| service.active_price_id)
+        .expect("a positively priced service exists");
+        let admission = AdmissionContext {
+            id: admitted.id,
+            patient_id: admitted.patient_id,
+            ward_id: admitted.ward_id,
+            bed_id: admitted.bed_id,
+            encounter_id: admitted.encounter_id,
+            visit_id: admitted.visit_id,
+        };
+        Self {
+            db,
+            admission,
+            reviewer,
+            service_price,
+        }
+    }
+
+    async fn request_discharge(&self) -> uuid::Uuid {
+        let facility = self.db.facility_id();
+        let actor = self.db.owner_user_id();
+        let discharge = hms_db::ward::request_discharge(
+            self.db.pool(),
+            uuid::Uuid::new_v4(),
+            facility,
+            &self.admission,
+            None,
+            None,
+            actor,
+        )
+        .await
+        .expect("discharge request succeeds");
+        hms_db::ward::override_discharge_blocker(
+            self.db.pool(),
+            facility,
+            discharge.id,
+            DischargeBlockerKind::DischargeSummary,
+            "Synthetic reviewed summary override".to_owned(),
+            actor,
+            chrono::Utc::now(),
+        )
+        .await
+        .expect("unrelated summary blocker has an explicit override")
+        .expect("requested discharge remains");
+        hms_db::ward::record_nursing_release(
+            self.db.pool(),
+            facility,
+            discharge.id,
+            "Synthetic release education".to_owned(),
+            "Synthetic release instructions".to_owned(),
+            actor,
+        )
+        .await
+        .expect("nursing release is recorded");
+        discharge.id
+    }
+
+    fn invoice(
+        &self,
+        admission_id: Option<uuid::Uuid>,
+        encounter_id: Option<uuid::Uuid>,
+        visit_id: Option<uuid::Uuid>,
+    ) -> hms_db::billing::NewInvoice {
+        let id = uuid::Uuid::new_v4();
+        hms_db::billing::NewInvoice {
+            id,
+            facility_id: self.db.facility_id(),
+            patient_id: self.admission.patient_id,
+            admission_case_id: admission_id,
+            encounter_id,
+            visit_id,
+            service_price_id: self.service_price,
+            quantity: 1,
+            invoice_number: format!("INV-{id}"),
+            source_type: None,
+            source_id: None,
+            is_auto_generated: false,
+            actor_user_id: self.db.owner_user_id(),
+        }
+    }
+
+    async fn paid_invoice(
+        &self,
+        admission_id: Option<uuid::Uuid>,
+        encounter_id: Option<uuid::Uuid>,
+        visit_id: Option<uuid::Uuid>,
+    ) -> hms_db::billing::NewPaymentReversal {
+        let facility = self.db.facility_id();
+        let actor = self.db.owner_user_id();
+        let input = self.invoice(admission_id, encounter_id, visit_id);
+        let invoice_id = input.id;
+        let invoice = hms_db::billing::create_invoice(self.db.pool(), input)
+            .await
+            .expect("invoice is issued");
+        let payment_id = uuid::Uuid::new_v4();
+        hms_db::billing::create_payment(
+            self.db.pool(),
+            hms_db::billing::NewPayment {
+                id: payment_id,
+                facility_id: facility,
+                invoice_id,
+                receipt_id: uuid::Uuid::new_v4(),
+                receipt_number: format!("RCT-{payment_id}"),
+                amount_minor: invoice.gross_amount_minor,
+                method: hms_domain::billing::PaymentMethod::MobileMoney,
+                cash_session_id: None,
+                actor_user_id: actor,
+            },
+        )
+        .await
+        .expect("invoice is paid");
+        hms_db::billing::NewPaymentReversal {
+            id: uuid::Uuid::new_v4(),
+            facility_id: facility,
+            payment_id,
+            reversal_kind: hms_domain::billing::ReversalKind::Refund,
+            amount_minor: 1,
+            reason: "Synthetic reviewed refund".to_owned(),
+            approved_by_user_id: self.reviewer,
+            recorded_by_user_id: actor,
+            reauthorized_at: chrono::Utc::now(),
+            request_id: None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn payment_reversal_preceding_discharge_request_reopens_exact_balance() {
+    // An explicit admission and the independent visit fallback are each exact
+    // sources even when no discharge request existed when the refund began.
+    for explicit_admission in [true, false] {
+        let fixture = DischargeBillingFixture::new(false).await;
+        let db = &fixture.db;
+        let source = if explicit_admission {
+            fixture
+                .paid_invoice(Some(fixture.admission.id), None, None)
+                .await
+        } else {
+            fixture
+                .paid_invoice(None, None, fixture.admission.visit_id)
+                .await
+        };
+        let mut payment_holder = db.pool().begin().await.expect("payment holder begins");
+        let payment_pid: i32 =
+            sqlx::query_scalar("SELECT pg_backend_pid() FROM payments WHERE id=$1 FOR UPDATE")
+                .bind(source.payment_id)
+                .fetch_one(&mut *payment_holder)
+                .await
+                .expect("payment is held ahead of reversal");
+        let pool = db.pool().clone();
+        let reversal =
+            tokio::spawn(
+                async move { hms_db::billing::record_payment_reversal(&pool, source).await },
+            );
+        let reversal_pid = wait_for_discharge_lock_waiter(db.pool(), payment_pid).await;
+
+        let discharge_id = fixture.request_discharge().await;
+        let facility = db.facility_id();
+        let clinical_pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::query("SET SESSION default_transaction_isolation = 'repeatable read'")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect_with(db.pool().connect_options().as_ref().clone())
+            .await
+            .expect("isolated clinical pool connects");
+        let inherited: String = sqlx::query_scalar("SHOW default_transaction_isolation")
+            .fetch_one(&clinical_pool)
+            .await
+            .expect("clinical session default is observable");
+        assert_eq!(inherited, "repeatable read");
+        let pool = clinical_pool.clone();
+        let completion = tokio::spawn(async move {
+            hms_db::ward::complete_discharge(&pool, facility, discharge_id).await
+        });
+        // Completion has read the clinical parents before it waits here.
+        // Its balance must use a new snapshot once the refund commits.
+        wait_for_discharge_lock_waiter(db.pool(), reversal_pid).await;
+        payment_holder
+            .commit()
+            .await
+            .expect("payment lock releases");
+
+        assert_eq!(
+            reversal
+                .await
+                .expect("refund task finishes")
+                .expect("refund records")
+                .amount_minor,
+            1,
+        );
+        let completed = completion
+            .await
+            .expect("discharge task finishes")
+            .expect("the preceding refund leaves a financial follow-up without blocking discharge");
+        clinical_pool.close().await;
+        assert_eq!(completed.status, DischargeStatus::Completed);
+        let discharge = hms_db::ward::get_discharge_case(db.pool(), facility, discharge_id)
+            .await
+            .expect("discharge reloads")
+            .expect("request remains");
+        assert_eq!(discharge.status, DischargeStatus::Completed);
+        assert_eq!(discharge.invoice_summary.patient_balance_due_minor, 1);
+        assert!(!blocker(&discharge, DischargeBlockerKind::BillingClearance).blocking);
+        assert_eq!(
+            blocker(&discharge, DischargeBlockerKind::BillingClearance).status,
+            DischargeBlockerStatus::Pending,
+        );
+    }
+}
+
+#[tokio::test]
+async fn completion_precedes_encounter_refund_and_unrelated_visit_refund_remains_available() {
+    let fixture = DischargeBillingFixture::new(true).await;
+    let db = &fixture.db;
+    let facility = db.facility_id();
+    let current = fixture
+        .paid_invoice(
+            None,
+            fixture.admission.encounter_id,
+            fixture.admission.visit_id,
+        )
+        .await;
+    let unmatched = fixture
+        .paid_invoice(None, None, fixture.admission.visit_id)
+        .await;
+    let discharge_id = fixture.request_discharge().await;
+    let mut bed_holder = db.pool().begin().await.expect("bed holder begins");
+    let bed_pid: i32 =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM beds WHERE id=$1 FOR UPDATE")
+            .bind(fixture.admission.bed_id.expect("admission has a bed"))
+            .fetch_one(&mut *bed_holder)
+            .await
+            .expect("bed update is held after blocker evaluation");
+    let pool = db.pool().clone();
+    let completion = tokio::spawn(async move {
+        hms_db::ward::complete_discharge(&pool, facility, discharge_id).await
+    });
+    let completion_pid = wait_for_discharge_lock_waiter(db.pool(), bed_pid).await;
+
+    // With an inherited encounter, a visit-only invoice belongs to no
+    // clearance source for this discharge, even when its patient/visit match.
+    let unrelated = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        hms_db::billing::record_payment_reversal(db.pool(), unmatched),
+    )
+    .await
+    .expect("the unrelated refund is independent of discharge")
+    .expect("unrelated refund records");
+    assert_eq!(unrelated.amount_minor, 1);
+
+    let pool = db.pool().clone();
+    let payment_id = current.payment_id;
+    let refund =
+        tokio::spawn(async move { hms_db::billing::record_payment_reversal(&pool, current).await });
+    wait_for_discharge_lock_waiter(db.pool(), completion_pid).await;
+    assert!(
+        hms_db::billing::payment_reversal_ledger(db.pool(), facility, payment_id)
+            .await
+            .expect("ledger reads during completion")
+            .is_empty()
+    );
+    bed_holder.commit().await.expect("bed lock releases");
+
+    let completed = completion
+        .await
+        .expect("completion task finishes")
+        .expect("discharge succeeds")
+        .expect("discharge completes");
+    assert_eq!(completed.status, DischargeStatus::Completed);
+    assert_eq!(completed.invoice_summary.patient_balance_due_minor, 0);
+    assert_eq!(completed.invoice_summary.invoice_count, 1);
+
+    assert_eq!(
+        refund
+            .await
+            .expect("refund task finishes")
+            .expect("late refund records")
+            .amount_minor,
+        1,
+    );
+    let persisted = hms_db::ward::get_discharge_case(db.pool(), facility, discharge_id)
+        .await
+        .expect("discharge reloads")
+        .expect("discharge record remains");
+    assert_eq!(persisted.status, DischargeStatus::Completed);
+    assert_eq!(persisted.discharged_at, completed.discharged_at);
+    assert_eq!(persisted.invoice_summary.patient_balance_due_minor, 1);
+}
+
+#[tokio::test]
+async fn independent_invoice_started_before_request_remains_due_after_clinical_discharge() {
+    // Exercise the encounter and visit-only branches of the live blocker query.
+    for with_encounter in [true, false] {
+        let fixture = DischargeBillingFixture::new(with_encounter).await;
+        let db = &fixture.db;
+        let facility = db.facility_id();
+        let mut price_holder = db.pool().begin().await.expect("price holder begins");
+        let price_pid: i32 = sqlx::query_scalar(
+            "SELECT pg_backend_pid()
+             FROM service_prices p JOIN service_catalog c ON c.id=p.service_id
+             WHERE p.id=$1 FOR UPDATE OF c",
+        )
+        .bind(fixture.service_price)
+        .fetch_one(&mut *price_holder)
+        .await
+        .expect("service row is held before invoice issue");
+        let input = fixture.invoice(
+            None,
+            fixture.admission.encounter_id,
+            fixture.admission.visit_id,
+        );
+        let invoice_id = input.id;
+        let pool = db.pool().clone();
+        let issuing =
+            tokio::spawn(async move { hms_db::billing::create_invoice(&pool, input).await });
+        // The invoice is already waiting for the service and has passed the
+        // existing requested-discharge row lookup before any request exists.
+        let issue_pid = wait_for_discharge_lock_waiter(db.pool(), price_pid).await;
+        let discharge_id = fixture.request_discharge().await;
+        let pool = db.pool().clone();
+        let mut completion = tokio::spawn(async move {
+            hms_db::ward::complete_discharge(&pool, facility, discharge_id).await
+        });
+        tokio::select! {
+            _ = wait_for_discharge_lock_waiter(db.pool(), issue_pid) => {}
+            _ = &mut completion => panic!("completion returned before the same-episode invoice published"),
+        }
+        price_holder.commit().await.expect("service lock releases");
+
+        let invoice = issuing
+            .await
+            .expect("invoice task finishes")
+            .expect("invoice publishes");
+        assert_eq!(invoice.id, invoice_id);
+        assert!(invoice.gross_amount_minor > 0);
+        let completed = completion
+            .await
+            .expect("completion task finishes")
+            .expect("clinical discharge proceeds with an outstanding financial balance");
+        assert_eq!(completed.status, DischargeStatus::Completed);
+
+        let discharge = hms_db::ward::get_discharge_case(db.pool(), facility, discharge_id)
+            .await
+            .expect("requested discharge reloads")
+            .expect("request remains");
+        assert_eq!(discharge.status, DischargeStatus::Completed);
+        assert_eq!(discharge.invoice_summary.invoice_count, 1);
+        assert_eq!(
+            discharge.invoice_summary.patient_balance_due_minor,
+            invoice.gross_amount_minor
+        );
+        assert!(!blocker(&discharge, DischargeBlockerKind::BillingClearance).blocking);
+        assert_eq!(
+            blocker(&discharge, DischargeBlockerKind::BillingClearance).status,
+            DischargeBlockerStatus::Pending,
+        );
+    }
 }
 
 #[tokio::test]
@@ -1611,6 +2171,7 @@ async fn discharge_completion_moves_bed_to_cleaning_then_releases_after_policy_i
     .execute(db.pool())
     .await
     .expect("signed discharge summary inserts");
+    retain_pre_governance_summary_fixture(db.pool(), discharge.id).await;
     hms_db::ward::record_nursing_release(
         db.pool(),
         db.facility_id(),
@@ -1622,11 +2183,136 @@ async fn discharge_completion_moves_bed_to_cleaning_then_releases_after_policy_i
     .await
     .expect("nursing release records");
 
-    let completed = hms_db::ward::complete_discharge(db.pool(), db.facility_id(), discharge.id)
+    sqlx::query("UPDATE admission_cases SET status = 'admitted' WHERE id = $1")
+        .bind(admission.id)
+        .execute(db.pool())
         .await
+        .expect("legacy admission mismatch is staged");
+    let error = hms_db::ward::complete_discharge(db.pool(), db.facility_id(), discharge.id)
+        .await
+        .expect_err("completion requires a pending admission");
+    assert!(error.is::<hms_db::ward::DischargeAdmissionNotPending>());
+    let context = hms_db::ward::get_admission_context(db.pool(), db.facility_id(), admission.id)
+        .await
+        .expect("admission reload succeeds")
+        .expect("admitted case remains");
+    hms_db::ward::request_discharge(
+        db.pool(),
+        uuid::Uuid::new_v4(),
+        db.facility_id(),
+        &context,
+        None,
+        None,
+        db.owner_user_id(),
+    )
+    .await
+    .expect("canonical request restores pending discharge");
+
+    let priced_service = hms_db::billing::list_service_catalog(
+        db.pool(),
+        db.facility_id(),
+        None,
+        100,
+        hms_db::billing::ServiceCatalogFilters {
+            is_active: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("active services load")
+    .into_iter()
+    .find(|service| service.active && service.active_price_amount_minor.unwrap_or_default() > 0)
+    .expect("a positively priced service exists");
+    let price_id = priced_service.active_price_id.expect("active price exists");
+    let facility = db.facility_id();
+    let discharge_id = discharge.id;
+    let patient_id = admission.patient_id;
+    let actor = db.owner_user_id();
+    let encounter_id = encounter.id;
+    let visit_id = visit.id;
+    let invoice_input = |id| hms_db::billing::NewInvoice {
+        id,
+        facility_id: facility,
+        patient_id,
+        admission_case_id: None,
+        encounter_id: Some(encounter_id),
+        visit_id: Some(visit_id),
+        service_price_id: price_id,
+        quantity: 1,
+        invoice_number: format!("INV-{id}"),
+        source_type: None,
+        source_id: None,
+        is_auto_generated: false,
+        actor_user_id: actor,
+    };
+
+    let mut admission_holder = db
+        .pool()
+        .begin()
+        .await
+        .expect("admission transaction starts");
+    let admission_pid: i32 =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM admission_cases WHERE id=$1 FOR UPDATE")
+            .bind(admission.id)
+            .fetch_one(&mut *admission_holder)
+            .await
+            .expect("test holds the admission row before completion");
+    let pool = db.pool().clone();
+    let completion = tokio::spawn(async move {
+        hms_db::ward::complete_discharge(&pool, facility, discharge_id).await
+    });
+    let completion_pid = wait_for_discharge_lock_waiter(db.pool(), admission_pid).await;
+
+    let pool = db.pool().clone();
+    let late_input = invoice_input(uuid::Uuid::new_v4());
+    let late_issue =
+        tokio::spawn(async move { hms_db::billing::create_invoice(&pool, late_input).await });
+    wait_for_discharge_lock_waiter(db.pool(), completion_pid).await;
+    admission_holder
+        .commit()
+        .await
+        .expect("releases the admission row");
+
+    let completed = completion
+        .await
+        .expect("completion task finishes")
         .expect("discharge complete query succeeds")
         .expect("discharge completes");
     assert_eq!(completed.status, DischargeStatus::Completed);
+    let later_invoice = late_issue
+        .await
+        .expect("late invoice task finishes")
+        .expect("a later billing invoice remains valid");
+    assert!(later_invoice.issued_at > completed.discharged_at.expect("discharge time is recorded"));
+
+    let context = hms_db::ward::get_admission_context(db.pool(), db.facility_id(), admission.id)
+        .await
+        .expect("admission context loads")
+        .expect("discharged admission exists");
+    assert!(hms_db::ward::request_discharge(
+        db.pool(),
+        uuid::Uuid::new_v4(),
+        db.facility_id(),
+        &context,
+        None,
+        None,
+        db.owner_user_id(),
+    )
+    .await
+    .is_err());
+    let persisted = hms_db::ward::get_discharge_case(db.pool(), db.facility_id(), discharge.id)
+        .await
+        .expect("completed discharge reloads")
+        .expect("completed discharge exists");
+    assert_eq!(persisted.status, DischargeStatus::Completed);
+    assert_eq!(persisted.discharged_at, completed.discharged_at);
+    let discharged_admission =
+        hms_db::ward::get_admission_case(db.pool(), db.facility_id(), admission.id)
+            .await
+            .expect("discharged admission reloads")
+            .expect("discharged admission exists");
+    assert_eq!(discharged_admission.status, AdmissionStatus::Discharged);
+
     let cleaning_bed = hms_db::ward::get_bed_by_id(
         db.pool(),
         db.facility_id(),

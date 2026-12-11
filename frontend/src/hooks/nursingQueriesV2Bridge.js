@@ -552,6 +552,9 @@ function normalizeDoseStatus(item) {
   return item.status || 'scheduled';
 }
 
+const marWeekday = new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'UTC' });
+const marMonth = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
+
 export function buildPatientMAR(records = [], patientId, date = null) {
   const first = records[0] || {};
   return {
@@ -575,9 +578,12 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
   const today = new Date().toISOString().slice(0, 10);
   const dateHeaders = Array.from({ length: safeDays }, (_, index) => {
     const date = addDaysToDateKey(firstDate, index);
+    const utcDay = new Date(`${date}T00:00:00Z`);
     return {
       date,
-      label: date,
+      day_name: marWeekday.format(utcDay),
+      day_num: utcDay.getUTCDate(),
+      month: marMonth.format(utcDay),
       is_today: date === today,
     };
   });
@@ -593,7 +599,7 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
     if (!date || !allowedDates.has(date)) {
       return;
     }
-    const key = record.prescription_id || record.medication_name || record.id;
+    const key = record.medication_course_id || record.prescription_id || record.id;
     if (!rows.has(key)) {
       rows.set(key, {
         id: key,
@@ -614,6 +620,9 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
     const day = row.days[date];
     const dose = {
       id: record.id,
+      medication_name: record.medication_name,
+      dosage: record.dosage,
+      route_display: record.route_display,
       frequency: record.frequency,
       scheduled_stock_policy: record.scheduled_stock_policy || null,
       dispensed_stock_quantity: record.dispensed_stock_quantity ?? null,
@@ -629,6 +638,7 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
       reason_not_given: record.reason_not_given || '',
       outcome_recorded_at: record.outcome_recorded_at,
       outcome_recorded_by_display_name: record.outcome_recorded_by_display_name,
+      prescription_held: record.prescription_held,
       is_dispensed: record.is_dispensed,
       prescription_id: record.prescription_id,
       pharmacy_fulfillment_id: record.pharmacy_fulfillment_id,
@@ -647,7 +657,9 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
   const medications = Array.from(rows.values()).map((row) => ({
     ...row,
     course_complete: false,
-    period_complete: Object.values(row.days).flatMap((day) => day.doses).every((dose) => ['administered', 'missed', 'refused', 'held'].includes(dose.status)),
+    period_complete: Object.values(row.days).every((day) => day.doses.every((dose) => (
+      dose.status === 'administered' || Boolean(dose.outcome_recorded_at)
+    ))),
   }));
   const first = records[0] || {};
 
@@ -658,6 +670,7 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
     patient_name: first.patient_name || first.patient_display_name || '',
     patient_mrn: first.patient_mrn || first.patient_code || '',
     date_headers: dateHeaders,
+    date_range: { start: firstDate, end: dateHeaders.at(-1).date },
     time_slots: [],
     medications,
   };

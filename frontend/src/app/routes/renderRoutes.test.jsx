@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { adminRoutes } from '@/features/admin/routes'
 import { renderRoutes } from './renderRoutes'
 import { ROUTE_LAYOUTS } from './routeTypes'
 
@@ -57,4 +58,42 @@ describe('renderRoutes Rust V2 support metadata', () => {
 
     expect(screen.getByText('Ward round workflow')).toBeInTheDocument()
   })
+
+  it.each(['leadership-roles'])(
+    'keeps the %s administration route available only in Django mode', (path) => {
+      const route = adminRoutes.find((entry) => entry.path === `/admin/organization/${path}`)
+      const probe = {
+        ...route,
+        component: () => <div>Legacy organization page</div>,
+        layout: ROUTE_LAYOUTS.BARE,
+        title: undefined,
+        breadcrumbs: undefined,
+      }
+
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+      const rustView = renderRoute(probe)
+      expect(screen.getByText('Feature unavailable target')).toBeInTheDocument()
+      expect(screen.queryByText('Legacy organization page')).not.toBeInTheDocument()
+      rustView.unmount()
+
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' }
+      renderRoute(probe)
+      expect(screen.getByText('Legacy organization page')).toBeInTheDocument()
+    },
+  )
+
+  it.each([['duty-roster', 'duty'], ['roster-setup', 'setup'], ['roster-builder', 'builder']])(
+    'mounts the %s route in Rust V2 with the expected audience', (path, mode) => {
+      const route = adminRoutes.find((entry) => entry.path === `/admin/organization/${path}`)
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+      renderRoute({
+        ...route,
+        component: ({ mode: selected }) => <div>Roster mode {selected}</div>,
+        layout: ROUTE_LAYOUTS.BARE,
+        title: undefined,
+        breadcrumbs: undefined,
+      })
+      expect(screen.getByText(`Roster mode ${mode}`)).toBeInTheDocument()
+    },
+  )
 })

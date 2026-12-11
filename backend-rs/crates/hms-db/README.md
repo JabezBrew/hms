@@ -45,6 +45,55 @@ interfaces for workflow projections; handlers should not run SQL directly.
 - `codec.rs`: DB encoding/decoding helpers.
 - `test_support.rs`: test database support.
 
+### Migration admission (checkpoint 28, awaiting execution)
+
+`migrate::run` wraps SQLx's migration-lock seam. It acquires a dedicated
+connection marked `close_on_drop`, opens a bounded read-only transaction, takes
+the existing SQLx advisory lock and evaluates the existing committed-layout
+policy before SQLx can create history or apply a migration. The transaction
+commits while retaining that session lock through SQLx's original per-migration
+transactions. SQLx still owns dirty/unknown history, checksum checks and normal
+success unlock. Failure and cancellation close the dedicated session rather
+than returning a potentially locked connection to the pool.
+
+Both admission and the public locked compatibility probe explicitly select
+`READ COMMITTED READ ONLY` before their first query. An inherited repeatable-read
+or serializable default must not retain the snapshot established by SQLx's
+`current_database()` query before an advisory-lock wait. This changes only these
+read-only transactions, not the session default or SQLx migration transactions.
+SQLx's client-close path alone did not stop the backend during the actual owned
+blocked-DDL cancellation control. Before admission/ownership the dedicated
+disposable migration session now sets `client_connection_check_interval=1000ms`
+and verifies the effective millisecond setting under a three-second setup bound;
+inability to establish it refuses migration before history or DDL. This is a
+session setting retained through apply, not a global, database or application
+pool change. PostgreSQL's supported kernel polling detects reported socket
+closure; it is not a general network-partition deadline without appropriate
+TCP/keepalive prerequisites. See the
+[PostgreSQL 18 connection documentation](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-CLIENT-CONNECTION-CHECK-INTERVAL).
+The unchanged post-ownership cancellation witness must still confirm backend
+disappearance and advisory release while its external blocker remains held.
+The corrected source has not yet been run or accepted.
+
+Fresh epoch 0 and coherent supported epochs 023–035 remain valid inputs. This
+does not add history-prefix/count requirements, an outer transaction around all
+migrations, or protection against a privileged owner rewriting DDL. The same
+transaction-scoped evaluator serves the existing read-only compatibility probe;
+the probe continues to unlock before its own transaction commits.
+
+The migration route must be operator-reviewed direct or session-affine and target
+the intended database. A generic `PgPool`, URL hostname or port cannot establish
+those properties. The supported Compose migrator uses its direct database route;
+API auto-migration is optional and requires a separately configured dedicated
+endpoint. Existing Compose API defaults keep auto-migration disabled.
+
+The new `schema_compatibility::migration_admission` controls exercise the real
+shared entrypoint, live advisory-lock waits, no-write refusals, supported upgrades
+and cancellation/error cleanup. These source changes and controls have not yet
+completed acceptance: the prior candidate compiled and reproduced the owned
+cancellation failure. The current disconnect-check correction awaits its actual
+rerun; earlier checkpoint 27 passes do not accept this delta.
+
 ## Invariants
 
 - Hot lists are bounded and deterministic.
@@ -161,3 +210,28 @@ facility-patient ownership gaps remain checkpoint 28 work. Reviewed source-only
 repairs and regressions await compilation, genuine baseline reproduction and
 correction validation. They are not resolved by availability governance. Final documentation supplements
 are separate from the tested component maps.
+
+## Phase 28 source proposal (uncompiled and unaccepted)
+
+### Ordered laboratory definition retention
+
+Epoch034 adds inline observations on the existing `(order_id,test_id)` binding.
+Its additive guard retains order, exact existing tuple and current source in that
+order, using NOWAIT and a per-binding try gate for invisible duplicate publication.
+An existing no-op copies its original fields before active eligibility and discards
+hostile EXCLUDED input. A genuine new link derives fields/version from the retained
+active local test and samples the actual database clock. It accepts no chosen
+snapshot. The same guard refuses all link deletion/key changes and statement
+TRUNCATE, including parent cascade. Transaction rollback remains supported.
+
+A shared SQL projection supplies current order/result, both Chronicle SQL paths
+and normal result-index rebuild. Results join the optional exact link through a
+matching local order **and patient**; a missing/corrupt link yields explicit unknown
+history without hiding the result. Current same-facility labels are only a fallback
+for unknown history. Captured aliases/search use recorded fields; entered result
+unit remains unchanged. No per-row revision lookup or catalog-edit clinical fanout
+is introduced. The migration's scoped result-document repair retains document UUID
+and unrelated metadata and refuses mismatched source/facility/patient ownership.
+Existing cached reads/indexes require normal turnover; no cross-process eviction
+guarantee is added. New intrinsic source reads add bounded write work that needs
+real publication/load measurements before release.

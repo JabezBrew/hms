@@ -1,11 +1,13 @@
 //! Nonblocking case follow-up with immutable decisions and actor-bound command recovery.
 mod access;
 mod commands;
+mod inbox;
 use crate::{codec, PgPool};
 pub(crate) use access::verify_closure;
 use chrono::{DateTime, Utc};
 pub use commands::{create, decide, receipt};
 use hms_domain::admission_advisories::*;
+pub use inbox::list_inbox;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder, Transaction};
@@ -36,6 +38,7 @@ pub enum AdvisoryError {
     FeatureDisabled,
     PatientDenied,
     WardDenied,
+    InboxRoleDenied,
     ContextChanged,
     VersionChanged,
     TypeExists,
@@ -131,6 +134,7 @@ struct Row {
     captured_ward_id: Uuid,
     captured_ward_name: String,
     task_type: String,
+    assigned_role: Option<String>,
     phase: String,
     notes: String,
     status: String,
@@ -147,8 +151,8 @@ struct Row {
     decision_ward_id: Option<Uuid>,
     decision_ward_name: Option<String>,
 }
-const DETAIL:&str="SELECT id,patient_id,admission_case_id,captured_ward_id,captured_ward_name,task_type,phase,notes,status,version,created_by_user_id,created_by_display_name,created_at,decision_source,decision_reason,system_reason_code,decided_by_user_id,decided_by_display_name,decided_at,decision_ward_id,decision_ward_name FROM admission_advisories";
-const HEADER:&str="SELECT id,patient_id,admission_case_id,captured_ward_id,task_type,phase,status,version,created_at,decided_at FROM admission_advisories";
+const DETAIL:&str="SELECT id,patient_id,admission_case_id,captured_ward_id,captured_ward_name,task_type,assigned_role,phase,notes,status,version,created_by_user_id,created_by_display_name,created_at,decision_source,decision_reason,system_reason_code,decided_by_user_id,decided_by_display_name,decided_at,decision_ward_id,decision_ward_name FROM admission_advisories";
+const HEADER:&str="SELECT id,patient_id,admission_case_id,captured_ward_id,task_type,assigned_role,phase,status,version,created_at,decided_at FROM admission_advisories";
 #[derive(FromRow)]
 struct Header {
     id: Uuid,
@@ -156,6 +160,7 @@ struct Header {
     admission_case_id: Uuid,
     captured_ward_id: Uuid,
     task_type: String,
+    assigned_role: Option<String>,
     phase: String,
     status: String,
     version: i64,
@@ -171,6 +176,11 @@ impl Header {
             admission_case_id: self.admission_case_id,
             captured_ward_id: self.captured_ward_id,
             task_type: codec::decode(&self.task_type)?,
+            assigned_role: self
+                .assigned_role
+                .as_deref()
+                .map(codec::decode)
+                .transpose()?,
             phase: codec::decode(&self.phase)?,
             status: codec::decode(&self.status)?,
             version: self.version,
@@ -213,6 +223,7 @@ fn detail(row: Row, actor: &AdvisoryActor, c: &CaseRow) -> anyhow::Result<Admiss
         admission_case_id: row.admission_case_id,
         captured_ward_id: row.captured_ward_id,
         task_type: row.task_type,
+        assigned_role: row.assigned_role,
         phase: row.phase,
         status: row.status,
         version: row.version,

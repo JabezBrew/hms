@@ -237,6 +237,58 @@ async fn nhis_export_checked_total_rejects_overflow_without_saving_a_record() {
 }
 
 #[tokio::test]
+async fn nhis_export_rejects_an_extra_membership_outside_the_batch_facility() {
+    let fixture = BillingFixture::create().await;
+    let (batch, claim_id) = ready_batch(&fixture).await;
+    let extra_claim = claim(&fixture).await;
+    let foreign_facility: Uuid = sqlx::query_scalar(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         SELECT gen_random_uuid(), 'NHIS-EXPORT-FOREIGN', 'Synthetic facility', deployment_profile
+         FROM facilities WHERE id = $1 RETURNING id",
+    )
+    .bind(fixture.facility_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO nhis_batch_claims (batch_id, claim_id, facility_id) VALUES ($1, $2, $3)",
+    )
+    .bind(batch.id)
+    .bind(extra_claim.id)
+    .bind(foreign_facility)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+
+    let error = hms_db::billing::export_nhis_batch(&fixture.pool, command(&fixture, batch.id))
+        .await
+        .expect_err("the entire membership must match the batch facility and saved count");
+    assert_eq!(
+        error.downcast_ref::<NhisWriteConflict>(),
+        Some(&NhisWriteConflict::ExportSnapshotInvalid)
+    );
+    let saved: (String, Option<String>, Option<chrono::DateTime<chrono::Utc>>, String) =
+        sqlx::query_as(
+            "SELECT batches.status, batches.export_checksum, batches.exported_at, invoices.locked_reason
+             FROM nhis_batches batches
+             JOIN nhis_batch_claims membership ON membership.batch_id = batches.id
+             JOIN nhis_claims claims ON claims.id = membership.claim_id
+             JOIN invoices ON invoices.id = claims.invoice_id
+             WHERE batches.id = $1 AND claims.id = $2",
+        )
+        .bind(batch.id)
+        .bind(claim_id)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        saved,
+        ("draft".to_owned(), None, None, "claim_created".to_owned())
+    );
+    assert_eq!(audit_count(&fixture, batch.id).await, 0);
+}
+
+#[tokio::test]
 async fn nhis_export_audit_failure_rolls_back_record_and_invoice_lock_update() {
     let fixture = BillingFixture::create().await;
     let (batch, claim_id) = ready_batch(&fixture).await;

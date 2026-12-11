@@ -18,13 +18,23 @@ import { clearWorkflowContinuity } from '@/shared/lib/workflowContinuity';
 import { json, failure, jwtFor } from './fixtures';
 import { clockToken, clockNetwork, issuerNow, databaseNow } from './clock-fixtures';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
-let auth, initial, network, refreshReply, receipt, command, retained, captureNotice;
+let auth, initial, network, refreshReply, receipt, command, retained, captureNotice, originalReviewId;
 function Child() { captureNotice = useScopedNotifications(); return <p>Synthetic receipt workspace</p>; }
 function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password', 'HMS').catch(() => {})}>Start receipt clock session</button>{auth.user && <NetworkAccessBoundary><Child /></NetworkAccessBoundary>}</>; }
 async function mount() { render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter></QueryClientProvider>); fireEvent.click(await screen.findByText('Start receipt clock session')); await screen.findByText('Synthetic receipt workspace'); }
 async function read() { const result = await storageLocationApi.recover(command); expect(result.client_request_id).toBe(requestId); expect(getWriteUncertaintySnapshot().entries[0]?.reviewed).toBe(true); }
-async function unknown() { retained = await storageLocationApi.write(command).catch(e => e); expect(retained.name).toBe('StorageLocationUnconfirmedError'); await read(); }
-const acknowledge = kind => kind === 'global' ? acknowledgeWriteReview(getWriteUncertaintySnapshot().entries[0].id, currentNetworkPrincipal()) : Promise.resolve().then(() => acknowledgeWriteResponse(retained));
+async function unknown() {
+  retained = await storageLocationApi.write(command).catch(error => error);
+  expect(retained.name).toBe('StorageLocationUnconfirmedError');
+  await waitFor(() => expect(getWriteUncertaintySnapshot().entries).toHaveLength(1));
+  originalReviewId = getWriteUncertaintySnapshot().entries[0].id;
+  await read();
+}
+const acknowledge = kind => kind === 'global'
+  ? acknowledgeWriteReview(originalReviewId, currentNetworkPrincipal())
+  : Promise.resolve().then(() => acknowledgeWriteResponse(retained));
+const expectOriginalUnresolved = () => expect(getWriteUncertaintySnapshot().entries)
+  .toMatchObject([{ id: originalReviewId, reviewed: false }]);
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto); localStorage.clear(); sessionStorage.clear(); queryClient.clear(); __resetV2ApiClientForTests(); clearWorkflowContinuity();
   queryClient.setDefaultOptions({ queries: { retry: false, gcTime: 0 }, mutations: { retry: false } }); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2', defaultFacilityCode: 'HMS' };
@@ -46,6 +56,7 @@ it.each(['global', 'retained'])('keeps a reviewed receipt blocked while session 
   const refreshed = clockToken({ session: '99999999-0000-4000-8000-000000000021' }); refreshed.user.permissions = initial.user.permissions; refreshed.user.features = initial.user.features;
   await act(async () => { finish(json(refreshed)); await pending; }); await screen.findByText('Synthetic receipt workspace');
   expect(originalNotice.isCurrent()).toBe(false); expect(captureNotice().isCurrent()).toBe(true);
+  await waitFor(expectOriginalUnresolved);
   await expect(acknowledge(kind)).rejects.toMatchObject({ status: 409 }); await read(); await acknowledge(kind); expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
 });
 it.each(['global', 'retained'])('cannot revive an old %s receipt lease when a fresh same-scope network budget returns', async kind => {
@@ -91,5 +102,7 @@ it.each(['global', 'retained'])('expires the ORIGINAL issued session budget befo
   network = () => json(observed(clockNetwork()));
   await act(async () => { await auth.refreshAccessToken(); }); await screen.findByText('Synthetic receipt workspace');
   expect(auth.getSessionBudget().remaining).toBeGreaterThan(0); expect(originalNotice.isCurrent()).toBe(false);
+  // Refresh opens the workspace before the ledger necessarily publishes its scope digest.
+  await waitFor(expectOriginalUnresolved);
   await expect(acknowledge(kind)).rejects.toMatchObject({ status: 409 }); await read(); await acknowledge(kind); expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
 });

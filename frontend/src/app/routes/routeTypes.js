@@ -1,3 +1,8 @@
+import { NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess'
+import { rosterPaths } from '@/features/admin/roster/access'
+import { usesAppointmentSessionFeature } from '@/features/appointments/access'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+
 export const ROUTE_LAYOUTS = Object.freeze({
   APP: 'app',
   BARE: 'bare',
@@ -71,6 +76,9 @@ export function requiredFeaturesForRoute(routePath) {
   // This exact administration route owns current-user Laboratory validation.
   // It must not require the separately authorized global deployment query.
   if (routePath === '/laboratory/catalog-administration/*') return []
+  if (routePath === NOTE_TEMPLATE_CATALOG_PATH && isRustV2ApiMode()) return []
+  if (isRustV2ApiMode() && Object.values(rosterPaths).includes(routePath)) return []
+  if (usesAppointmentSessionFeature(routePath)) return []
   const features = new Set()
   TIER_CONTROLLED_ROUTE_REQUIREMENTS.forEach((requirement) => {
     if (routeMatchesRequirement(routePath, requirement)) {
@@ -78,6 +86,25 @@ export function requiredFeaturesForRoute(routePath) {
     }
   })
   return [...features]
+}
+
+const STANDALONE_CLINICAL_PATIENT_PREFIXES = [
+  '/nursing/',
+  '/vitals/',
+  '/fluid-balance/',
+  '/mar/',
+  '/medications/',
+  '/clinical-notes/',
+  '/lab-results/',
+  '/allergies/',
+  '/problems/',
+]
+
+export function isStandaloneClinicalPatientRoute(routePath) {
+  if (typeof routePath !== 'string') return false
+  const hasPatientParam = /:(?:patientId|patient_id|id)(?:\/|$)/.test(routePath)
+  if (!hasPatientParam) return false
+  return STANDALONE_CLINICAL_PATIENT_PREFIXES.some((prefix) => routePath.startsWith(prefix))
 }
 
 export function validateRoutes(routes, { source = 'routes' } = {}) {
@@ -88,6 +115,11 @@ export function validateRoutes(routes, { source = 'routes' } = {}) {
   routes.forEach((route) => {
     if (!route?.path) {
       throw new Error(`[${source}] Route is missing path`)
+    }
+    if (isStandaloneClinicalPatientRoute(route.path)) {
+      throw new Error(
+        `[${source}] Route ${route.path} violates Patient Chronicle placement: patient clinical data must live under /patients/:id/... or inside a Chronicle panel`
+      )
     }
     if (!route?.component) {
       throw new Error(`[${source}] Route ${route.path} is missing component`)

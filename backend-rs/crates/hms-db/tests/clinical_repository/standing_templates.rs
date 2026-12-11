@@ -79,6 +79,301 @@ fn conflict<T: std::fmt::Debug>(result: anyhow::Result<T>, expected: StandingTem
     );
 }
 
+#[tokio::test]
+async fn standing_scheduler_generates_one_reviewable_draft_and_manual_replay_matches() {
+    let f = Fixture::new().await;
+    let due = f.create().await;
+    let paused = f.create().await;
+    change_standing_template_status(
+        f.db.pool(),
+        f.actor(),
+        paused.summary.id,
+        StandingTemplateStatusRequest {
+            expected_version: paused.summary.version,
+            status: StandingOrderStatus::Paused,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mut future = f.data();
+    future.next_run_on = Utc::now().date_naive() + Duration::days(2);
+    create_standing_template(f.db.pool(), f.actor(), future)
+        .await
+        .unwrap();
+    let movements = || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM stock_movements WHERE facility_id=$1")
+            .bind(f.db.facility_id())
+            .fetch_one(f.db.pool())
+    };
+    let before = movements().await.unwrap();
+
+    let (first, second) = tokio::join!(
+        run_standing_stock_scheduler_tick(f.db.pool(), "same-worker-name", 4),
+        run_standing_stock_scheduler_tick(f.db.pool(), "same-worker-name", 4),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_eq!(first.queued + second.queued, 1);
+    assert_eq!(first.processed + second.processed, 1);
+    assert_eq!(first.failed + second.failed, 0);
+
+    let saved = generate_standing_template_run(f.db.pool(), f.actor(), due.summary.id, f.run(&due))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.status,
+        hms_domain::inventory::RequisitionStatus::Requested
+    );
+    assert_eq!(saved.template_version, 1);
+    assert_eq!(saved.scheduled_for, due.summary.next_run_on);
+    assert_eq!(saved.items[0].quantity_requested, 4);
+    assert_eq!(saved.items[0].unit, f.unit);
+    assert!(saved.approved_at.is_none());
+    assert_eq!(movements().await.unwrap(), before);
+
+    let evidence: (i64, bool, bool, bool) = sqlx::query_as(
+        r#"
+        SELECT count(*) OVER (), r.generated_by_user_id IS NULL, q.created_by_user_id IS NULL,
+               a.actor_user_id IS NULL AND a.metadata->>'system_actor' = 'standing_stock_scheduler'
+        FROM inventory_standing_order_runs r
+        JOIN stock_requisitions q ON q.id=r.requisition_id AND q.facility_id=r.facility_id
+        JOIN audit_events a ON a.facility_id=r.facility_id AND a.resource_id=r.template_id
+            AND a.event_type='inventory.standing_template.request_generated'
+        WHERE r.facility_id=$1"#,
+    )
+    .bind(f.db.facility_id())
+    .fetch_one(f.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(evidence, (1, true, true, true));
+    assert_eq!(
+        run_standing_stock_scheduler_tick(f.db.pool(), "worker-again", 4)
+            .await
+            .unwrap()
+            .processed,
+        0
+    );
+}
+
+async fn queue_expired_standing_job(
+    f: &Fixture,
+    template: &StandingTemplateDetail,
+    facility: Uuid,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(r#"INSERT INTO jobs (id,kind,payload,status,attempts,locked_at,locked_by,available_at)
+        VALUES ($1,'standing_stock_requisition',$2,'running',1,now()-interval '3 minutes','old-lease',now()-interval '1 minute')"#)
+        .bind(id)
+        .bind(serde_json::json!({ "facility_id": facility, "template_id": template.summary.id,
+            "version": template.summary.version, "scheduled_for": template.summary.next_run_on }))
+        .execute(f.db.pool()).await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn standing_scheduler_reclaims_abandoned_jobs_without_publishing_a_superseded_version() {
+    let f = Fixture::new().await;
+    let original = f.create().await;
+    let stale_job = queue_expired_standing_job(&f, &original, f.db.facility_id()).await;
+    let mut reviewed = f.data();
+    reviewed.items[0].quantity = 7;
+    let current = update_standing_template(
+        f.db.pool(),
+        f.actor(),
+        original.summary.id,
+        UpdateStandingTemplateRequest {
+            expected_version: original.summary.version,
+            template: reviewed,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let batch = run_standing_stock_scheduler_tick(f.db.pool(), "recovery-worker", 2)
+        .await
+        .unwrap();
+    assert_eq!((batch.queued, batch.processed, batch.failed), (1, 2, 0));
+    let stale: (String, i32, Option<String>) =
+        sqlx::query_as("SELECT status,attempts,locked_by FROM jobs WHERE id=$1")
+            .bind(stale_job)
+            .fetch_one(f.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(stale, ("completed".to_string(), 2, None));
+    let saved =
+        generate_standing_template_run(f.db.pool(), f.actor(), current.summary.id, f.run(&current))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(saved.template_version, current.summary.version);
+    assert_eq!(saved.items[0].quantity_requested, 7);
+}
+
+#[tokio::test]
+async fn standing_scheduler_does_not_resolve_a_template_in_another_facility() {
+    let f = Fixture::new().await;
+    let local = f.create().await;
+    let foreign_facility = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO facilities(id,code,name,deployment_profile)
+        SELECT $1, 'SYNTH-FOREIGN-STOCK', 'Synthetic foreign stock', deployment_profile
+        FROM facilities WHERE id=$2"#,
+    )
+    .bind(foreign_facility)
+    .bind(f.db.facility_id())
+    .execute(f.db.pool())
+    .await
+    .unwrap();
+    let wrong_scope = queue_expired_standing_job(&f, &local, foreign_facility).await;
+
+    let first = run_standing_stock_scheduler_tick(f.db.pool(), "worker", 1)
+        .await
+        .unwrap();
+    assert_eq!((first.queued, first.processed, first.failed), (1, 1, 0));
+    let status: String = sqlx::query_scalar("SELECT status FROM jobs WHERE id=$1")
+        .bind(wrong_scope)
+        .fetch_one(f.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "completed");
+    let runs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT facility_id FROM inventory_standing_order_runs")
+            .fetch_all(f.db.pool())
+            .await
+            .unwrap();
+    assert!(runs.is_empty());
+
+    let second = run_standing_stock_scheduler_tick(f.db.pool(), "worker", 1)
+        .await
+        .unwrap();
+    assert_eq!((second.queued, second.processed, second.failed), (0, 1, 0));
+    let runs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT facility_id FROM inventory_standing_order_runs")
+            .fetch_all(f.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(runs, vec![f.db.facility_id()]);
+}
+
+#[tokio::test]
+async fn standing_scheduler_respects_facility_entitlement_and_reuses_the_retry_job() {
+    let f = Fixture::new().await;
+    let due = f.create().await;
+    sqlx::query("INSERT INTO facility_feature_entitlements(facility_id,feature_key,enabled) VALUES($1,'inventory',false) ON CONFLICT (facility_id, feature_key) DO UPDATE SET enabled=false")
+        .bind(f.db.facility_id()).execute(f.db.pool()).await.unwrap();
+    let first = run_standing_stock_scheduler_tick(f.db.pool(), "worker", 1)
+        .await
+        .unwrap();
+    assert_eq!((first.queued, first.failed), (1, 1));
+    let job: (Uuid, String, Option<String>) = sqlx::query_as(
+        "SELECT id,status,last_error FROM jobs WHERE kind='standing_stock_requisition'",
+    )
+    .fetch_one(f.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(job.1, "failed");
+    assert_eq!(
+        job.2.as_deref(),
+        Some("standing_stock_inventory_unavailable")
+    );
+    let still_due = get_standing_template(f.db.pool(), f.db.facility_id(), due.summary.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(still_due.summary.next_run_on, due.summary.next_run_on);
+    assert!(still_due.summary.last_requisition_id.is_none());
+    assert_eq!(
+        run_standing_stock_scheduler_tick(f.db.pool(), "worker", 1)
+            .await
+            .unwrap()
+            .queued,
+        0
+    );
+
+    sqlx::query("UPDATE facility_feature_entitlements SET enabled=true WHERE facility_id=$1 AND feature_key='inventory'")
+        .bind(f.db.facility_id()).execute(f.db.pool()).await.unwrap();
+    sqlx::query("UPDATE inventory_standing_order_templates SET automatic_retry_at=now()-interval '1 second' WHERE id=$1")
+        .bind(due.summary.id).execute(f.db.pool()).await.unwrap();
+    let later = run_standing_stock_scheduler_tick(f.db.pool(), "worker", 1)
+        .await
+        .unwrap();
+    assert_eq!((later.queued, later.processed, later.failed), (1, 1, 0));
+    let jobs: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id,status FROM jobs WHERE kind='standing_stock_requisition'")
+            .fetch_all(f.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(jobs, vec![(job.0, "completed".into())]);
+}
+
+#[tokio::test]
+async fn standing_scheduler_rolls_back_all_generated_evidence_if_its_claim_expires() {
+    let f = Fixture::new().await;
+    let due = f.create().await;
+    sqlx::raw_sql(
+        r#"
+        CREATE FUNCTION synthetic_expire_standing_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.event_type = 'inventory.standing_template.request_generated' THEN
+                UPDATE jobs SET available_at=clock_timestamp()-interval '1 second'
+                WHERE kind='standing_stock_requisition' AND status='running';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER synthetic_expire_standing_claim AFTER INSERT ON audit_events
+        FOR EACH ROW EXECUTE FUNCTION synthetic_expire_standing_claim();
+    "#,
+    )
+    .execute(f.db.pool())
+    .await
+    .unwrap();
+
+    let batch = run_standing_stock_scheduler_tick(f.db.pool(), "expired-worker", 1)
+        .await
+        .unwrap();
+    assert_eq!((batch.queued, batch.processed, batch.failed), (1, 1, 0));
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(r#"
+        SELECT (SELECT count(*) FROM inventory_standing_order_runs),
+               (SELECT count(*) FROM stock_requisitions WHERE source_type='standing_order_template'),
+               (SELECT count(*) FROM stock_requisition_items),
+               (SELECT count(*) FROM audit_events WHERE event_type='inventory.standing_template.request_generated')
+    "#).fetch_one(f.db.pool()).await.unwrap();
+    assert_eq!(counts, (0, 0, 0, 0));
+    let unchanged = get_standing_template(f.db.pool(), f.db.facility_id(), due.summary.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged.summary.next_run_on, due.summary.next_run_on);
+
+    sqlx::raw_sql(
+        r#"
+        DROP TRIGGER synthetic_expire_standing_claim ON audit_events;
+        UPDATE jobs SET available_at=clock_timestamp()-interval '1 second'
+        WHERE kind='standing_stock_requisition' AND status='running';
+    "#,
+    )
+    .execute(f.db.pool())
+    .await
+    .unwrap();
+    let recovered = run_standing_stock_scheduler_tick(f.db.pool(), "recovery-worker", 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        (recovered.queued, recovered.processed, recovered.failed),
+        (0, 1, 0)
+    );
+    let result: (String, i32) =
+        sqlx::query_as("SELECT status,attempts FROM jobs WHERE kind='standing_stock_requisition'")
+            .fetch_one(f.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(result, ("completed".into(), 2));
+}
+
 #[test]
 fn standing_schedule_preserves_month_anchor_and_skips_missed_backlog_without_a_loop() {
     let date = |v: &str| NaiveDate::parse_from_str(v, "%Y-%m-%d").unwrap();

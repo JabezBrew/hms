@@ -76,6 +76,11 @@ inactive templates. Owner/admin management capabilities come from fresh server
 detail. This slice adds no mandatory approval, signing, private or departmental
 sharing policy.
 
+Catalog navigation and direct access use current Encounters, clinical
+documentation view, and demographics permission and visibility. This allows
+authorized staff to open the catalog without deployment metadata or patient
+FullClinical access.
+
 Malformed historical structured templates remain readable as raw evidence. They
 cannot seed new notes or be silently converted into another schema. An authorized
 owner may explicitly deactivate one with its original title, type and body kept
@@ -89,12 +94,13 @@ fetches one exact saved body on explicit selection. Saved revision availability
 is separate from the current template's availability. Recorded user identity may
 be unknown/imported; displayed user names are current facility metadata, not a
 historical name snapshot. History requires current Encounters and documentation
-view authority, without patient FullClinical or source-owner requirements.
+view authority. Private template history additionally requires ownership or
+explicit administrative authority.
 
 “Create shared copy” prepares a new record, never an edit to the source. Current
 management and network write authority are required. The copy starts inactive,
-becomes facility-shared, and belongs to the current actor; this adds no private
-copy or persisted source-lineage claim. Title, type, complete content and
+belongs to the current actor and can be made private in the creation dialog.
+Title, type, complete content and
 availability require explicit review. The untouched saved body is sent byte for
 byte, including array/envelope shape and unknown metadata. Supported deliberate
 section edits retain unknown fields and the original root shape. Where JSON
@@ -112,6 +118,22 @@ Fresh protected-read denial clears the catalog editor and all selected content.
 The unused legacy Array-history and duplicate helpers fail explicitly with
 catalog guidance and make no Rust request; they do not fabricate empty history
 or send a retired unreviewed create.
+
+## Private templates and optional review
+
+Private templates are visible to their owner and authorized administrators in
+the same facility. Visibility is chosen at creation. A private copy creates a
+new template identity. The same access check protects the catalog, exact
+template reads, previews and selecting a template for a new note. Prior notes
+retain their captured revision. Current template access controls whether its
+title and starter are shown on note detail or a recovered command receipt.
+
+The current template offers optional revision review alongside ordinary editing.
+A manager saves and submits an exact draft, and an authorized administrator
+publishes it. Draft content appears only in the protected review panel and has
+its own request receipt. The existing current revision stays available until
+publication. If the source changes first, withdraw the stale draft to start
+again. Publication adds one immutable revision and keeps previous versions.
 
 ## Patient-aware template preview
 

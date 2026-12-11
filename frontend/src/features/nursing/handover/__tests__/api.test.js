@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
-import { handoverApi } from '../api';
+import { handoverApi, outpatientHandoverApi } from '../api';
 import { handoverKeys } from '../keys';
 import { handoverPayload, emptyHandover } from '../model';
 import { ids, rootId, patientId, admissionId, requestId, payload, command, receipt, detail, header, current, json, page } from './fixtures';
@@ -50,4 +50,26 @@ it('requires an explicit shift and condition and retains all seven bounded narra
 it('requires the exact requested historical revision rather than another version from the same root', async () => {
   globalThis.fetch.mockResolvedValueOnce(json({ data: current })); await expect(handoverApi.revision(rootId, ids[9])).rejects.toThrow('selected historical revision');
   const signal = new AbortController().signal; globalThis.fetch.mockResolvedValueOnce(json({ data: current })); await expect(handoverApi.revision(rootId, current.id, { signal })).resolves.toEqual(current); expect(globalThis.fetch.mock.calls[1][1].signal).toBe(signal);
+});
+
+it('sends the exact outpatient context and rejects a receipt from a different encounter', async () => {
+  const outpatient = { visitId: ids[6], encounterId: ids[7] };
+  const api = outpatientHandoverApi(patientId, outpatient);
+  const { patient_id: patient, admission_case_id: admission, ...body } = payload;
+  const outbound = { ...command, outpatient, admissionId: null, payload: body };
+  const response = receipt(outbound);
+  delete response.handover.admission_case_id;
+  delete response.handover.ward_id;
+  response.handover.visit_id = outpatient.visitId;
+  response.handover.encounter_id = outpatient.encounterId;
+  const signal = new AbortController().signal;
+  globalThis.fetch.mockResolvedValueOnce(json({ data: response }));
+  await expect(api.write(outbound, { signal })).resolves.toMatchObject({ handover: { visit_id: outpatient.visitId, encounter_id: outpatient.encounterId } });
+  const [url, options] = globalThis.fetch.mock.calls[0];
+  expect(new URL(url).pathname).toBe('/api/v2/nursing/outpatient-handovers');
+  expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ patient_id: patient, visit_id: outpatient.visitId, encounter_id: outpatient.encounterId });
+  expect(JSON.parse(options.body)).not.toHaveProperty('admission_case_id', admission);
+  expect(options.signal).toBe(signal);
+  globalThis.fetch.mockResolvedValueOnce(json({ data: { ...response, handover: { ...response.handover, encounter_id: ids[9] } } }));
+  await expect(api.write(outbound, { signal })).rejects.toMatchObject({ name: 'HandoverUnconfirmedError' });
 });

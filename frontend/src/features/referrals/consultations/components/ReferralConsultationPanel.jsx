@@ -25,10 +25,13 @@ function CurrentConsultation({ current, scope, access, open, controller, onDenie
     {current.link ? <><LinkEvidence link={current.link} /><p className="text-sm">Current encounter: {current.current_linked_encounter.status.replaceAll('_', ' ')}. Current referral: {current.referral.status}.</p>
       <Button type="button" variant="outline" disabled={preparationOnly || !current.can_resume} onClick={onOpenNote}>Open clinical note for linked encounter</Button>
       {preparationOnly ? <p className="text-sm text-muted-foreground">Clinical notes require freshly confirmed Chronicle access and independent documentation authority.</p> : !current.can_resume && <p className="text-sm text-muted-foreground">The linked encounter is unavailable for new clinical notes. The saved start remains historical evidence.</p>}
-    </> : <StartComposer {...{ scope, access, controller, selectedEncounter, allHistory, onDenied, open }} baseContextToken={current.context_token} />}
+    </> : current.unavailable_reason === 'selection_required' ? (
+      <StartComposer {...{ scope, access, controller, selectedEncounter, allHistory, onDenied, open }} baseContextToken={current.context_token} />
+    ) : (
+      <p className="text-sm text-muted-foreground">{unavailableCopy[current.unavailable_reason]}</p>
+    )}
     {onResponse && <Button type="button" variant="outline" disabled={controller.busy || controller.unknown} onClick={onResponse}>Review this referral response</Button>}
     {!access.canWrite && <p className="text-sm text-muted-foreground">Current access is read-only. A new consultation start cannot be submitted.</p>}
-    {!current.link && !current.can_issue_start_command && <p className="text-sm text-muted-foreground">{unavailableCopy[current.unavailable_reason]}</p>}
   </>;
 }
 function Workspace({ open, onClose, patient, referralId, access, selectedEncounter, allHistory, onDenied, onResponse, onNoteCreated, preparationOnly, onRecorded }) {

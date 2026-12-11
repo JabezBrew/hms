@@ -82,6 +82,11 @@ pub(super) async fn patient(
     r: &Root,
     ordinary: bool,
 ) -> anyhow::Result<()> {
+    if !super::super::destinations::may_view(&mut **tx, actor.facility_id, r.id, actor.user_id)
+        .await?
+    {
+        return Err(ResponseError::NotFound.into());
+    }
     let found: Option<Uuid> = hms_observability::observe_db_query(
         "referrals.response.proof.patient",
         sqlx::query_scalar("SELECT id FROM patients WHERE facility_id=$1 AND id=$2 FOR SHARE")
@@ -106,6 +111,20 @@ pub(super) async fn patient(
                 return Err(ResponseError::Unavailable.into());
             }
         }
+    }
+    deadline(tx, actor).await
+}
+
+pub(super) async fn receiving_actor(
+    tx: &mut Tx<'_>,
+    actor: &mut ReferralResponseActor,
+    id: Uuid,
+) -> anyhow::Result<()> {
+    let until = super::super::destinations::receive_until(tx, actor.facility_id, id, actor.user_id)
+        .await?
+        .ok_or(ResponseError::Unavailable)?;
+    if let Some(until) = until {
+        actor.authorization.valid_until = actor.authorization.valid_until.min(until);
     }
     deadline(tx, actor).await
 }

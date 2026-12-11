@@ -1,11 +1,87 @@
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
 
-use crate::handlers::{laboratory, laboratory_administration};
+use crate::handlers::{
+    laboratory, laboratory_administration, laboratory_catalog_configuration,
+    laboratory_catalog_values, laboratory_panel_membership, laboratory_test_definitions,
+};
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/v2/laboratory/catalog-values/:kind/:id",
+            get(laboratory_catalog_values::current)
+                .post(laboratory_catalog_values::correct)
+                .layer(DefaultBodyLimit::max(288 * 1024)),
+        )
+        .route(
+            "/api/v2/laboratory/catalog-value-commands/:client_request_id",
+            get(laboratory_catalog_values::receipt),
+        )
+        .route(
+            "/api/v2/laboratory/panels/:id/definition",
+            get(laboratory_catalog_configuration::get_panel),
+        )
+        .route(
+            "/api/v2/laboratory/panels/:id/definition-corrections",
+            post(laboratory_catalog_configuration::correct_panel)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/api/v2/laboratory/test-catalog/:id/turnaround",
+            get(laboratory_catalog_configuration::get_turnaround),
+        )
+        .route(
+            "/api/v2/laboratory/test-catalog/:id/turnaround-corrections",
+            post(laboratory_catalog_configuration::correct_turnaround)
+                .layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/api/v2/laboratory/catalog-configuration-commands/:client_request_id",
+            get(laboratory_catalog_configuration::receipt),
+        )
+        .route(
+            "/api/v2/laboratory/panels/:panel_id/membership-previews",
+            post(laboratory_panel_membership::preview).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/api/v2/laboratory/panels/:panel_id/membership",
+            post(laboratory_panel_membership::correct).layer(DefaultBodyLimit::max(256 * 1024)),
+        )
+        .route(
+            "/api/v2/laboratory/panel-membership-commands/:client_request_id",
+            get(laboratory_panel_membership::receipt),
+        )
+        .route(
+            "/api/v2/laboratory/panels/:panel_id/membership-history",
+            get(laboratory_panel_membership::history),
+        )
+        .route(
+            "/api/v2/laboratory/panels/:panel_id/membership-revisions/:revision_id",
+            get(laboratory_panel_membership::revision),
+        )
+        .route(
+            "/api/v2/laboratory/test-catalog/:id/definition",
+            get(laboratory_test_definitions::current),
+        )
+        .route(
+            "/api/v2/laboratory/test-catalog/:id/definition-corrections",
+            post(laboratory_test_definitions::correct),
+        )
+        .route(
+            "/api/v2/laboratory/test-catalog/:id/definition-history",
+            get(laboratory_test_definitions::history),
+        )
+        .route(
+            "/api/v2/laboratory/test-catalog/:id/definition-revisions/:revision_id",
+            get(laboratory_test_definitions::revision),
+        )
+        .route(
+            "/api/v2/laboratory/test-definition-commands/:client_request_id",
+            get(laboratory_test_definitions::receipt),
+        )
         .route(
             "/api/v2/laboratory/test-administration",
             get(laboratory_administration::list_test_administration),
@@ -44,13 +120,16 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v2/laboratory/test-catalog",
-            get(laboratory::list_test_catalog),
+            get(laboratory::list_test_catalog).post(laboratory_test_definitions::create),
         )
         .route(
             "/api/v2/laboratory/test-catalog/:id",
             get(laboratory::get_test_catalog_item),
         )
-        .route("/api/v2/laboratory/panels", get(laboratory::list_panels))
+        .route(
+            "/api/v2/laboratory/panels",
+            get(laboratory::list_panels).post(laboratory_catalog_configuration::create_panel),
+        )
         .route("/api/v2/laboratory/panels/:id", get(laboratory::get_panel))
         .route(
             "/api/v2/laboratory/orders",
@@ -88,6 +167,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v2/laboratory/specimens/:id/receive",
             post(laboratory::receive_specimen),
+        )
+        .route(
+            "/api/v2/laboratory/specimens/:id/reject",
+            post(laboratory::reject_specimen).layer(DefaultBodyLimit::max(8 * 1024)),
         )
         .route(
             "/api/v2/laboratory/results",

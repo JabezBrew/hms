@@ -143,3 +143,13 @@ async fn actual_worker_refuses_028_before_serving_and_accepts_029() {
 async fn actual_worker_refuses_029_before_serving_and_accepts_030() {
     refuses_before_serving_and_serves_required_schema(202610300030).await;
 }
+
+#[tokio::test]
+async fn actual_worker_refuses_033_before_serving_and_accepts_034() {
+    refuses_before_serving_and_serves_required_schema(202611040034).await;
+}
+
+#[tokio::test]
+async fn worker_refuses_034_before_serving_and_accepts_035() {
+    refuses_before_serving_and_serves_required_schema(202611050035).await;
+}

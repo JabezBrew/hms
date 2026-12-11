@@ -71,29 +71,11 @@ function staffDisplayName(staff) {
   return staff?.name || staff?.display_name || staff?.email || staffUserId(staff);
 }
 
-function currentUserWitnessOption(user) {
-  if (!user?.id) {
-    return null;
-  }
-  const displayName = user.display_name
-    || [user.first_name, user.last_name].filter(Boolean).join(' ').trim()
-    || user.email
-    || user.id;
-  return {
-    user_id: user.id,
-    name: displayName,
-    display_name: displayName,
-    email: user.email || '',
-  };
-}
-
 function witnessOptionsFrom(staffData, user) {
-  const staffOptions = staffOptionsFromResponse(staffData);
-  if (staffOptions.length > 0) {
-    return staffOptions;
-  }
-  const currentUserOption = currentUserWitnessOption(user);
-  return currentUserOption ? [currentUserOption] : [];
+  return staffOptionsFromResponse(staffData).filter((staff) => {
+    const id = staffUserId(staff);
+    return id && String(id) !== String(user?.id) && staff.is_active !== false;
+  });
 }
 
 function requireWitness(form, data, rustV2Mode) {
@@ -130,11 +112,9 @@ function WitnessVerificationSection({
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <User className="size-4 text-amber-500" />
-          Witness Verification
+          {rustV2Mode ? 'Witness' : 'Witness Verification'}
         </CardTitle>
-        <CardDescription className="text-xs">
-          {description}
-        </CardDescription>
+        {!rustV2Mode && <CardDescription className="text-xs">{description}</CardDescription>}
       </CardHeader>
       <CardContent className="space-y-4">
         {rustV2Mode ? (
@@ -145,30 +125,18 @@ function WitnessVerificationSection({
               <FormItem>
                 <FormLabel>Witness *</FormLabel>
                 <Select
-                  onValueChange={(value) => {
-                    const selectedStaff = staffOptions.find((staff) => (
-                      String(staffUserId(staff)) === String(value)
-                    ));
-                    field.onChange(value);
-                    form.setValue('witness_name', staffDisplayName(selectedStaff), {
-                      shouldDirty: true,
-                      shouldValidate: true,
-                    });
-                  }}
+                  onValueChange={field.onChange}
                   value={field.value}
                   disabled={staffLoading}
                 >
                   <FormControl>
                     <SelectTrigger>
-                      <SelectValue placeholder={staffLoading ? 'Loading staff...' : 'Select witness'} />
+                    <SelectValue placeholder={staffLoading ? 'Loading staff...' : 'Select witness'} />
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
                     {staffOptions.map((staff) => {
                       const userId = staffUserId(staff);
-                      if (!userId) {
-                        return null;
-                      }
                       return (
                         <SelectItem key={userId} value={String(userId)}>
                           {staffDisplayName(staff)}
@@ -679,6 +647,11 @@ const wastageSchema = z.object({
   notes: z.string().optional(),
 });
 
+const stockReductionSchema = z.object({
+  quantity: z.coerce.number().int('Enter a whole quantity').min(1, 'Quantity must be at least 1'),
+  witness_user_id: z.string().min(1, 'Witness is required'),
+});
+
 const WASTAGE_REASONS = [
   { value: 'expired', label: 'Expired' },
   { value: 'damaged', label: 'Damaged/Broken' },
@@ -688,6 +661,34 @@ const WASTAGE_REASONS = [
   { value: 'medication_error', label: 'Medication Error' },
   { value: 'other', label: 'Other' },
 ];
+
+const LEGACY_WASTAGE_FORM = {
+  schema: wastageSchema,
+  defaultValues: {
+    quantity: 1,
+    reason: '',
+    batch_number: '',
+    witness_name: '',
+    witness_id: '',
+    witness_user_id: '',
+    notes: '',
+  },
+  title: 'Record Wastage',
+  quantityLabel: 'Wastage',
+  description: (itemName) => `Record disposal/wastage of ${itemName}. A witness is required to verify destruction.`,
+  success: 'Wastage recorded',
+  failure: 'Failed to record wastage',
+};
+
+const STOCK_REDUCTION_FORM = {
+  schema: stockReductionSchema,
+  defaultValues: { quantity: 1, witness_user_id: '' },
+  title: 'Reduce Stock',
+  quantityLabel: 'Reduction',
+  description: (itemName) => `Reduce stock for ${itemName}.`,
+  success: 'Stock reduction recorded',
+  failure: 'Failed to record stock reduction',
+};
 
 /**
  * WastageForm - Form for recording controlled substance wastage
@@ -707,17 +708,10 @@ export function WastageForm({
   );
   const staffOptions = witnessOptionsFrom(staffData, user);
 
+  const formMode = rustV2Mode ? STOCK_REDUCTION_FORM : LEGACY_WASTAGE_FORM;
   const form = useForm({
-    resolver: zodResolver(wastageSchema),
-    defaultValues: {
-      quantity: 1,
-      reason: '',
-      batch_number: '',
-      witness_name: '',
-      witness_id: '',
-      witness_user_id: '',
-      notes: '',
-    },
+    resolver: zodResolver(formMode.schema),
+    defaultValues: formMode.defaultValues,
   });
 
   const onSubmit = async (data) => {
@@ -732,12 +726,12 @@ export function WastageForm({
         location_id: register.location_id,
         ...data,
       });
-      toast.success('Wastage recorded');
+      toast.success(formMode.success);
       form.reset();
       onOpenChange(false);
       onSuccess?.();
     } catch (error) {
-      toast.error(error.message || 'Failed to record wastage');
+      toast.error(error.message || formMode.failure);
     }
   };
 
@@ -751,11 +745,10 @@ export function WastageForm({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Trash2 className="size-5 text-amber-500" />
-            Record Wastage
+            {formMode.title}
           </DialogTitle>
           <DialogDescription>
-            Record disposal/wastage of {register?.item_name || 'controlled substance'}.
-            A witness is required to verify destruction.
+            {formMode.description(register?.item_name || 'the controlled substance')}
           </DialogDescription>
         </DialogHeader>
 
@@ -768,7 +761,7 @@ export function WastageForm({
                 <p className="text-xl font-mono font-semibold">{currentBalance}</p>
               </div>
               <div className="text-center">
-                <p className="text-xs text-muted-foreground">Wastage</p>
+                <p className="text-xs text-muted-foreground">{formMode.quantityLabel}</p>
                 <p className="text-xl font-mono font-semibold text-amber-500">-{watchQuantity}</p>
               </div>
               <div className="text-right">
@@ -804,46 +797,48 @@ export function WastageForm({
               )}
             />
 
-            {/* Reason */}
-            <FormField
-              control={form.control}
-              name="reason"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Reason *</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select reason" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {WASTAGE_REASONS.map((reason) => (
-                        <SelectItem key={reason.value} value={reason.value}>
-                          {reason.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {!rustV2Mode && (
+              <FormField
+                control={form.control}
+                name="reason"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Reason *</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select reason" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {WASTAGE_REASONS.map((reason) => (
+                          <SelectItem key={reason.value} value={reason.value}>
+                            {reason.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
-            {/* Batch */}
-            <FormField
-              control={form.control}
-              name="batch_number"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Batch Number</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Batch being wasted" className="font-mono" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {!rustV2Mode && (
+              <FormField
+                control={form.control}
+                name="batch_number"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Batch Number</FormLabel>
+                    <FormControl>
+                      <Input placeholder="Batch being wasted" className="font-mono" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
             {/* Witness Section */}
             <WitnessVerificationSection
@@ -854,20 +849,21 @@ export function WastageForm({
               description="A second authorized staff member must witness the destruction"
             />
 
-            {/* Notes */}
-            <FormField
-              control={form.control}
-              name="notes"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Notes</FormLabel>
-                  <FormControl>
-                    <Textarea placeholder="Additional details about wastage..." rows={2} {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {!rustV2Mode && (
+              <FormField
+                control={form.control}
+                name="notes"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Notes</FormLabel>
+                    <FormControl>
+                      <Textarea placeholder="Additional details about wastage..." rows={2} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -876,14 +872,14 @@ export function WastageForm({
               <Button
                 type="submit"
                 disabled={wastageMutation.isPending || newBalance < 0}
-                className="bg-amber-600 hover:bg-amber-700"
+                className="font-medium"
               >
                 {wastageMutation.isPending ? (
                   <LoadingSpinner className="size-4 mr-2" />
                 ) : (
                   <Trash2 className="size-4 mr-2" />
                 )}
-                Record Wastage
+                {formMode.title}
               </Button>
             </DialogFooter>
           </form>

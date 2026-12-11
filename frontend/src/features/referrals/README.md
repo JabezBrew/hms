@@ -14,9 +14,18 @@ Scope: referral routing/status and a protected response workspace in Patient Chr
 
 - `/api/v2/referrals`
 - `/api/v2/referrals/:id/*`
+- `/api/v2/referrals/destinations` searches active named clinicians, departments, or services in the current facility.
 - `/api/v2/referrals/clinic-waitlist/*`
 
 ## Invariants
+
+New referrals in the Rust workspace use a selected destination. The sender sees
+the referral in Sent. The named recipient or a staff member with `referral.manage`
+on the exact destination unit sees it in Inbox. Facilities can designate queue
+staff through an organization-unit permission assignment or an active authority
+appointment whose position template includes `referral.manage`. Recipients also
+need ordinary facility referral and patient-demographics access. Historical
+free-text destinations do not create an inbox assignment.
 
 - Referral state transitions are backend-authoritative.
 - Waitlist promotion creates appointment/offer state through backend contracts.
@@ -74,3 +83,17 @@ still fetches current context and performs its own full review.
 Browser/rendered acceptance remains pending the existing browser approval. The
 component and generated-transport tests exercise the actual retained Host and
 shared uncertainty store; they do not establish rendered breakpoint acceptance.
+
+## Linked appointment booking
+
+The Rust Inbox reserves a selected clinic session for the exact referral through
+the scoped scheduling command. Current referral, scheduling and demographics
+authority apply. The form rechecks the referral version, selected slot and its
+clinic and service. Rust retains the selected booking and publishes the
+appointment, referral link, audit and original receipt in one transaction.
+
+An uncertain command retains its original UUID and salted fingerprints in the
+browser ledger. The retained form can explicitly retry its exact reviewed booking.
+The original actor can recover the immutable receipt after a reload with current
+authority and acknowledge it separately. Routing and appointment reads describe
+the current state. The older unkeyed route predates original command receipts.

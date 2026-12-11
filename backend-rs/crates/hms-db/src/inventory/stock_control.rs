@@ -1,11 +1,12 @@
 use chrono::{DateTime, Utc};
+use hms_domain::deployment::{FeatureKey, PermissionCode};
 use hms_domain::inventory::{
     InventoryItemStockLocationItem, RequisitionStatus, StandingOrderListItem, StandingOrderStatus,
     StockBatchListItem, StockCheckQueueItem, StockCheckQueueStatus, StockMovementListItem,
     StockMovementType, StockRequisitionListItem, StockTransferListItem, StorageLocationStockItem,
     SupplyRequestDispenseResult, TransferStatus,
 };
-use sqlx::{FromRow, Postgres, QueryBuilder};
+use sqlx::{FromRow, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
 use super::{
@@ -13,8 +14,12 @@ use super::{
     NewStockBatch, NewStockRequisition, NewStockTransfer, StandingOrderFilters, StockBatchFilters,
     StockRequisitionFilters, StockTransferFilters, SupplyDispenseLine,
 };
-use crate::codec;
 use crate::PgPool;
+use crate::{
+    care::lifecycle::{self, CareActor},
+    clinical::prescription_courses::{self, PrescriptionActor},
+    codec,
+};
 
 #[derive(Clone, Debug, FromRow)]
 struct BatchRow {
@@ -229,19 +234,33 @@ pub async fn create_batch(
     batch: NewStockBatch,
 ) -> anyhow::Result<StockBatchListItem> {
     let mut transaction = pool.begin().await?;
-    let actor = crate::clinical::stock_basis::authorize(
-        &mut transaction,
-        batch.facility_id,
-        batch.actor_user_id,
-        batch.authorization.clone(),
-    )
-    .await?;
+    let mut actor = CareActor {
+        identity: PrescriptionActor {
+            facility_id: batch.facility_id,
+            user_id: batch.actor_user_id,
+            request_id: None,
+            authorization: batch.authorization.clone(),
+        },
+        permission: PermissionCode::InventoryManage,
+        feature: FeatureKey::Inventory,
+    };
+    if actor.identity.authorization.is_some() {
+        lifecycle::authority_tx(&mut transaction, &mut actor).await?;
+    } else {
+        // Trusted repository fixtures/imports keep the existing identity proof.
+        prescription_courses::verify_actor(&mut transaction, &mut actor.identity).await?;
+    }
     if batch.quantity_received <= 0 || batch.quantity_received > 9_007_199_254_740_991 {
         anyhow::bail!("invalid_stock_receipt_quantity");
     }
-    let unit =
-        super::lock_generic_stock_item_tx(&mut transaction, batch.facility_id, batch.item_id)
-            .await?;
+    let item =
+        super::lock_generic_stock_item_tx(&mut transaction, batch.facility_id, batch.item_id).await;
+    let item = match item {
+        Err(error) if error.is::<sqlx::Error>() => return Err(error),
+        result => result,
+    };
+    prescription_courses::check_authorization(&mut transaction, &actor.identity).await?;
+    let unit = item?;
     if unit.as_deref() != Some(batch.expected_unit.trim()) {
         return Err(crate::clinical::stock_basis::StockBasisError::ReceiptUnitChanged.into());
     }
@@ -252,6 +271,7 @@ pub async fn create_batch(
     .bind(batch.location_id)
     .fetch_optional(&mut *transaction)
     .await?;
+    prescription_courses::check_authorization(&mut transaction, &actor.identity).await?;
     if location.is_none() {
         anyhow::bail!("stock_receipt_location_invalid");
     }
@@ -295,11 +315,12 @@ pub async fn create_batch(
     .bind(batch.expected_unit.trim())
     .execute(&mut *transaction)
     .await?;
-    crate::clinical::stock_basis::check_authorization(&mut transaction, &actor).await?;
-    transaction.commit().await?;
-    fetch_batch_by_id(pool, batch.facility_id, batch.id)
+    let saved = fetch_batch_by_id(&mut transaction, batch.facility_id, batch.id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("created stock batch was not found"))
+        .ok_or_else(|| anyhow::anyhow!("created stock batch was not found"))?;
+    prescription_courses::check_authorization(&mut transaction, &actor.identity).await?;
+    transaction.commit().await?;
+    Ok(saved)
 }
 
 pub async fn list_movements(
@@ -309,7 +330,7 @@ pub async fn list_movements(
     limit: i64,
 ) -> anyhow::Result<Vec<StockMovementListItem>> {
     let mut query = movement_query();
-    query.push(" WHERE stock_movements.facility_id = ");
+    query.push(" AND stock_movements.facility_id = ");
     query.push_bind(facility_id);
     apply_cursor(
         &mut query,
@@ -334,7 +355,7 @@ pub async fn list_item_movements(
     limit: i64,
 ) -> anyhow::Result<Vec<StockMovementListItem>> {
     let mut query = movement_query();
-    query.push(" WHERE stock_movements.facility_id = ");
+    query.push(" AND stock_movements.facility_id = ");
     query.push_bind(facility_id);
     query.push(" AND stock_movements.item_id = ");
     query.push_bind(item_id);
@@ -391,8 +412,18 @@ pub async fn list_transfers(
     query.push(" WHERE stock_transfers.facility_id = ");
     query.push_bind(facility_id);
     if let Some(status) = filters.status {
-        query.push(" AND stock_transfers.status = ");
-        query.push_bind(codec::encode(status)?);
+        match status {
+            TransferStatus::ExceptionClosed => {
+                query.push(" AND stock_transfers.status='in_transit' AND custody_exception.transfer_id IS NOT NULL");
+            }
+            TransferStatus::InTransit => {
+                query.push(" AND stock_transfers.status='in_transit' AND custody_exception.transfer_id IS NULL");
+            }
+            _ => {
+                query.push(" AND stock_transfers.status = ");
+                query.push_bind(codec::encode(status)?);
+            }
+        }
     }
     if let Some(from_location_id) = filters.from_location_id {
         query.push(" AND stock_transfers.from_location_id = ");
@@ -483,6 +514,7 @@ async fn create_transfer_inner(
 ) -> anyhow::Result<StockTransferListItem> {
     if transfer.quantity <= 0
         || transfer.quantity > 9_007_199_254_740_991
+        || transfer.from_location_id == transfer.to_location_id
         || [
             transfer.id,
             transfer.facility_id,
@@ -520,11 +552,10 @@ async fn create_transfer_inner(
     if unit != transfer.expected_unit {
         return Err(StockTransferError::UnitChanged.into());
     }
-    let mut locations = vec![transfer.from_location_id, transfer.to_location_id];
+    let mut locations = [transfer.from_location_id, transfer.to_location_id];
     locations.sort();
-    locations.dedup();
-    let found:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_locations WHERE facility_id=$1 AND id=ANY($2) AND is_active ORDER BY id FOR SHARE NOWAIT").bind(transfer.facility_id).bind(&locations).fetch_all(&mut *tx).await.map_err(|e|if e.as_database_error().is_some_and(|d|d.code().as_deref()==Some("55P03")){anyhow::Error::from(StockTransferError::LocationBusy)}else{e.into()})?;
-    if found != locations {
+    let found:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_locations WHERE facility_id=$1 AND id=ANY($2) AND is_active ORDER BY id FOR SHARE NOWAIT").bind(transfer.facility_id).bind(locations.as_slice()).fetch_all(&mut *tx).await.map_err(|e|if e.as_database_error().is_some_and(|d|d.code().as_deref()==Some("55P03")){anyhow::Error::from(StockTransferError::LocationBusy)}else{e.into()})?;
+    if found.as_slice() != locations.as_slice() {
         return Err(StockTransferError::LocationUnavailable.into());
     }
     let row=sqlx::query_as::<_,TransferRow>(r#"INSERT INTO stock_transfers(id,facility_id,item_id,from_location_id,to_location_id,quantity,status,created_by_user_id,requested_unit)VALUES($1,$2,$3,$4,$5,$6,'requested',$7,$8) RETURNING id,item_id,$9::text AS item_name,from_location_id,to_location_id,quantity,status,created_at,requested_unit"#).bind(transfer.id).bind(transfer.facility_id).bind(transfer.item_id).bind(transfer.from_location_id).bind(transfer.to_location_id).bind(transfer.quantity).bind(transfer.actor_user_id).bind(unit).bind(name).fetch_one(&mut *tx).await?;
@@ -1028,6 +1059,7 @@ fn apply_batch_filters(query: &mut QueryBuilder<Postgres>, filters: &StockBatchF
     if filters.expired == Some(true) {
         query.push(
             " AND stock_batches.expires_on IS NOT NULL \
+             AND stock_batches.quantity_on_hand > 0 \
              AND stock_batches.expires_on < CURRENT_DATE",
         );
         return;
@@ -1036,6 +1068,7 @@ fn apply_batch_filters(query: &mut QueryBuilder<Postgres>, filters: &StockBatchF
     if let Some(days) = filters.expiring_within_days.filter(|days| *days >= 0) {
         query.push(
             " AND stock_batches.expires_on IS NOT NULL \
+             AND stock_batches.quantity_on_hand > 0 \
              AND stock_batches.expires_on >= CURRENT_DATE \
              AND stock_batches.expires_on <= CURRENT_DATE + (",
         );
@@ -1045,7 +1078,7 @@ fn apply_batch_filters(query: &mut QueryBuilder<Postgres>, filters: &StockBatchF
 }
 
 async fn fetch_batch_by_id(
-    pool: &PgPool,
+    transaction: &mut Transaction<'_, Postgres>,
     facility_id: Uuid,
     id: Uuid,
 ) -> anyhow::Result<Option<StockBatchListItem>> {
@@ -1054,13 +1087,11 @@ async fn fetch_batch_by_id(
     query.push_bind(facility_id);
     query.push(" AND stock_batches.id = ");
     query.push_bind(id);
-    query
+    Ok(query
         .build_query_as::<BatchRow>()
-        .fetch_optional(pool)
+        .fetch_optional(&mut **transaction)
         .await?
-        .map(Ok::<_, anyhow::Error>)
-        .transpose()
-        .map(|row| row.map(batch_from_row))
+        .map(batch_from_row))
 }
 
 async fn fetch_transfer_by_id(
@@ -1200,7 +1231,9 @@ fn batch_query() -> QueryBuilder<'static, Postgres> {
                stock_batches.received_at
         FROM stock_batches
         INNER JOIN inventory_items ON inventory_items.id = stock_batches.item_id
+                                  AND inventory_items.facility_id = stock_batches.facility_id
         INNER JOIN storage_locations ON storage_locations.id = stock_batches.location_id
+                                    AND storage_locations.facility_id = stock_batches.facility_id
         "#,
     )
 }
@@ -1219,6 +1252,14 @@ fn movement_query() -> QueryBuilder<'static, Postgres> {
                stock_movements.created_at
         FROM stock_movements
         INNER JOIN inventory_items ON inventory_items.id = stock_movements.item_id
+                                  AND inventory_items.facility_id = stock_movements.facility_id
+        INNER JOIN storage_locations ON storage_locations.id = stock_movements.location_id
+                                    AND storage_locations.facility_id = stock_movements.facility_id
+        LEFT JOIN stock_batches ON stock_batches.id = stock_movements.batch_id
+                               AND stock_batches.facility_id = stock_movements.facility_id
+                               AND stock_batches.item_id = stock_movements.item_id
+                               AND stock_batches.location_id = stock_movements.location_id
+        WHERE (stock_movements.batch_id IS NULL OR stock_batches.id IS NOT NULL)
         "#,
     )
 }
@@ -1232,12 +1273,16 @@ fn transfer_query() -> QueryBuilder<'static, Postgres> {
                stock_transfers.from_location_id,
                stock_transfers.to_location_id,
                stock_transfers.quantity,
-               stock_transfers.status,
+               CASE WHEN custody_exception.transfer_id IS NOT NULL THEN 'exception_closed'
+                    ELSE stock_transfers.status END AS status,
                stock_transfers.created_at
         FROM stock_transfers
         INNER JOIN inventory_items
             ON inventory_items.id = stock_transfers.item_id
            AND inventory_items.facility_id = stock_transfers.facility_id
+        LEFT JOIN stock_transfer_exceptions custody_exception
+           ON custody_exception.transfer_id = stock_transfers.id
+          AND custody_exception.facility_id = stock_transfers.facility_id
         "#,
     )
 }

@@ -6,7 +6,7 @@ import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,6 +25,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCreateInvoice, useServices } from '@/features/billing/hooks';
 import { patientsApi } from '@/lib/api/patients';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { toast } from 'sonner';
 import PatientSelector from '@/components/patients/PatientSelector';
 
@@ -52,7 +53,7 @@ function getDefaultDueDate() {
   return date.toISOString().split('T')[0];
 }
 
-function InvoiceCreateHeader({ onBack }) {
+function InvoiceCreateHeader({ rustV2, onBack }) {
   return (
     <PageHeader
       title={(
@@ -63,7 +64,7 @@ function InvoiceCreateHeader({ onBack }) {
           Create Invoice
         </span>
       )}
-      description="Add services and generate a new invoice"
+      description={rustV2 ? 'Select one service and enter its quantity.' : 'Add services and generate a new invoice'}
       contentClassName="max-w-4xl mx-auto w-full"
     >
       <Button
@@ -155,9 +156,11 @@ function InvoiceItemCard({
   index,
   itemCount,
   services,
+  rustV2,
   onItemChange,
   onRemoveItem,
 }) {
+  const serviceField = useId();
   const unitPrice = getEstimatedUnitPrice(item.service, services);
   const subtotal = (parseFloat(item.quantity) || 0) * (parseFloat(unitPrice) || 0);
 
@@ -165,32 +168,34 @@ function InvoiceItemCard({
     <div
       className="p-4 bg-muted/20 rounded-xl border border-border/50 space-y-4"
     >
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-xs text-muted-foreground">
-          Item {index + 1}
-        </span>
-        {itemCount > 1 && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onRemoveItem(index)}
-            className="size-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        )}
-      </div>
+      {!rustV2 && (
+        <div className="flex items-center justify-between">
+          <span className="font-mono text-xs text-muted-foreground">
+            Item {index + 1}
+          </span>
+          {itemCount > 1 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onRemoveItem(index)}
+              className="size-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="space-y-2">
-        <Label className="font-mono text-[10px] text-muted-foreground uppercase">
+        <Label htmlFor={serviceField} className="font-mono text-[10px] text-muted-foreground uppercase">
           Service <span className="text-destructive">*</span>
         </Label>
         <Select
           value={item.service}
           onValueChange={(value) => onItemChange(index, 'service', value)}
         >
-          <SelectTrigger>
+          <SelectTrigger id={serviceField}>
             <SelectValue placeholder="Select from service catalog..." />
           </SelectTrigger>
           <SelectContent>
@@ -199,7 +204,7 @@ function InvoiceItemCard({
                 <span className="flex items-center justify-between gap-4">
                   <span>{service.name}</span>
                   <span className="text-muted-foreground">
-                    {formatCurrency(service.base_price || service.total_price || service.price)}
+                    {formatCurrency(service.base_price ?? service.total_price ?? service.price)}
                   </span>
                 </span>
               </SelectItem>
@@ -208,16 +213,18 @@ function InvoiceItemCard({
         </Select>
       </div>
 
-      <div className="space-y-2">
-        <Label className="font-mono text-[10px] text-muted-foreground uppercase">
-          Description
-        </Label>
-        <Input
-          placeholder="Service or item description"
-          value={item.description}
-          onChange={(event) => onItemChange(index, 'description', event.target.value)}
-        />
-      </div>
+      {!rustV2 && (
+        <div className="space-y-2">
+          <Label className="font-mono text-[10px] text-muted-foreground uppercase">
+            Description
+          </Label>
+          <Input
+            placeholder="Service or item description"
+            value={item.description}
+            onChange={(event) => onItemChange(index, 'description', event.target.value)}
+          />
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-3">
         <div className="space-y-2">
@@ -238,7 +245,7 @@ function InvoiceItemCard({
           </Label>
           <div className="h-10 px-3 flex items-center bg-muted/50 rounded-md">
             <span className="font-mono text-sm text-foreground">
-              {formatCurrency(unitPrice)}
+              {unitPrice == null ? 'Unavailable' : formatCurrency(unitPrice)}
             </span>
           </div>
         </div>
@@ -262,6 +269,7 @@ function InvoiceItemsSection({
   services,
   total,
   error,
+  rustV2,
   onAddItem,
   onItemChange,
   onRemoveItem,
@@ -271,18 +279,20 @@ function InvoiceItemsSection({
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-display text-lg text-foreground flex items-center gap-2">
           <DollarSign className="size-5 text-muted-foreground" />
-          Invoice Items
+          {rustV2 ? 'Invoice Item' : 'Invoice Items'}
         </h2>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onAddItem}
-          className="font-mono text-xs"
-        >
-          <Plus className="size-3 mr-1" />
-          Add Item
-        </Button>
+        {!rustV2 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onAddItem}
+            className="font-mono text-xs"
+          >
+            <Plus className="size-3 mr-1" />
+            Add Item
+          </Button>
+        )}
       </div>
 
       {error && (
@@ -297,6 +307,7 @@ function InvoiceItemsSection({
             index={index}
             itemCount={items.length}
             services={services}
+            rustV2={rustV2}
             onItemChange={onItemChange}
             onRemoveItem={onRemoveItem}
           />
@@ -369,8 +380,13 @@ export default function InvoiceCreatePage() {
   const preselectedPatientId = searchParams.get('patient');
 
   const createInvoiceMutation = useCreateInvoice();
-  const { data: servicesData, isLoading: servicesLoading } = useServices({ is_active: true });
-  const services = servicesData?.results || servicesData || [];
+  const rustV2 = isRustV2ApiMode();
+  const { data: servicesData, isLoading: servicesLoading, isError: servicesUnavailable } = useServices({ is_active: true });
+  const catalog = servicesData?.results || servicesData || [];
+  const services = rustV2
+    ? (servicesUnavailable ? [] : catalog.filter((service) => Boolean(service.service_price_id)))
+    : catalog;
+  const currentPricesByServiceId = rustV2 ? new Map(services.map((service) => [service.id, service.service_price_id])) : null;
 
   // Selected patient state
   const [selectedPatient, setSelectedPatient] = useState(null);
@@ -442,7 +458,7 @@ export default function InvoiceCreatePage() {
       newItems[index] = { ...newItems[index], [field]: value };
 
       // Auto-fill description when service is selected
-      if (field === 'service' && value) {
+      if (!rustV2 && field === 'service' && value) {
         const selectedService = services.find((s) => s.id === value);
         if (selectedService) {
           newItems[index].description = selectedService.name;
@@ -480,7 +496,9 @@ export default function InvoiceCreatePage() {
 
     const validItems = items.filter((item) => item.service);
     if (validItems.length === 0) {
-      newErrors.items = 'Please add at least one service item';
+      newErrors.items = rustV2 ? 'Select a service.' : 'Please add at least one service item';
+    } else if (currentPricesByServiceId && validItems.some((item) => !currentPricesByServiceId.has(item.service))) {
+      newErrors.items = 'Choose services with current prices.';
     } else if (validItems.some((item) => !(parseInt(item.quantity, 10) > 0))) {
       newErrors.items = 'All items must have a quantity greater than zero';
     }
@@ -497,13 +515,14 @@ export default function InvoiceCreatePage() {
     try {
       const invoiceData = {
         patient: selectedPatient.id,
-        due_date: formData.due_date || null,
-        notes: formData.notes || null,
+        ...(rustV2 ? {} : { due_date: formData.due_date || null, notes: formData.notes || null }),
         items: items.reduce((invoiceItems, item) => {
           if (item.service) {
             invoiceItems.push({
               service: item.service,
-              description: item.description || null,
+              ...(rustV2
+                ? { service_price_id: currentPricesByServiceId.get(item.service) }
+                : { description: item.description || null }),
               quantity: parseInt(item.quantity) || 1,
             });
           }
@@ -530,7 +549,7 @@ export default function InvoiceCreatePage() {
 
   return (
     <PageShell>
-      <InvoiceCreateHeader onBack={() => navigate('/billing/invoices')} />
+      <InvoiceCreateHeader rustV2={rustV2} onBack={() => navigate('/billing/invoices')} />
 
       <div className="p-4 sm:p-6">
         <div className="max-w-4xl mx-auto">
@@ -541,23 +560,28 @@ export default function InvoiceCreatePage() {
               onClearPatient={clearPatient}
               error={errors.patient}
             />
-            <InvoiceDetailsSection
-              dueDate={formData.due_date}
-              onDueDateChange={(value) => handleChange('due_date', value)}
-            />
+            {!rustV2 && (
+              <InvoiceDetailsSection
+                dueDate={formData.due_date}
+                onDueDateChange={(value) => handleChange('due_date', value)}
+              />
+            )}
             <InvoiceItemsSection
               items={items}
               services={services}
               total={calculateTotal()}
               error={errors.items}
+              rustV2={rustV2}
               onAddItem={addItem}
               onItemChange={handleItemChange}
               onRemoveItem={removeItem}
             />
-            <InvoiceNotesSection
-              notes={formData.notes}
-              onNotesChange={(value) => handleChange('notes', value)}
-            />
+            {!rustV2 && (
+              <InvoiceNotesSection
+                notes={formData.notes}
+                onNotesChange={(value) => handleChange('notes', value)}
+              />
+            )}
             <InvoiceActions
               isSubmitting={createInvoiceMutation.isPending}
               onCancel={() => navigate('/billing/invoices')}
@@ -576,6 +600,6 @@ function formatCurrency(amount) {
 function getEstimatedUnitPrice(serviceId, services = []) {
   if (!serviceId) return 0;
   const service = services.find((s) => s.id === serviceId);
-  if (!service) return 0;
-  return service.base_price || service.total_price || service.price || 0;
+  if (!service) return null;
+  return service.base_price ?? service.total_price ?? service.price ?? 0;
 }

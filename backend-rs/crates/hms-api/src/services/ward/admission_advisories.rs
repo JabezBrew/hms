@@ -21,11 +21,10 @@ impl AdmissionAdvisoriesService {
     pub(super) fn new(state: AppState) -> Self {
         Self { state }
     }
-    async fn actor(
+    fn scope(
         &self,
         ctx: &hms_access::RequestContext,
         deadline: DateTime<Utc>,
-        patient: Uuid,
     ) -> Result<AdvisoryActor, ApiError> {
         let facility = self.state.facility_id();
         super::common::require_patient_workflow_access(
@@ -40,10 +39,28 @@ impl AdmissionAdvisoriesService {
                 "Full clinical record access is required for admission follow-up.",
             ));
         }
+        Ok(AdvisoryActor {
+            facility_id: facility,
+            user_id: ctx.user_id,
+            request_id: Some(ctx.request_id.clone()),
+            authorization: crate::services::clinical::prescription_courses::authorization(
+                ctx, deadline,
+            ),
+            can_write: !ctx.offsite.is_read_only(),
+            can_view_all_wards: super::can_view_all_ward_board(ctx, facility),
+        })
+    }
+    async fn actor(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+        patient: Uuid,
+    ) -> Result<AdvisoryActor, ApiError> {
+        let mut actor = self.scope(ctx, deadline)?;
         let record = super::common::load_patient_for_access(&self.state, ctx, patient).await?;
         let evidence = hms_db::auth::clinical_patient_access_evidence(
             self.state.db_pool(),
-            facility,
+            actor.facility_id,
             ctx.user_id,
             patient,
             Utc::now(),
@@ -69,28 +86,33 @@ impl AdmissionAdvisoriesService {
                         "Current clinical access is required for this admission follow-up.",
                     )
                 })?;
-        Ok(AdvisoryActor {
-            facility_id: facility,
-            user_id: ctx.user_id,
-            request_id: Some(ctx.request_id.clone()),
-            authorization: hms_db::clinical::prescription_courses::PrescriptionAuthorization {
-                ordinary_reauth_required: ctx.offsite
-                    == hms_access::OffsiteState::OffsiteFreshReauth,
-                original_password_verified_at: ctx.password_verified_at,
-                resolved_network_policy_version: ctx.resolved_network_policy_version,
-                session_id: ctx.session_id,
-                session_version: ctx.session_version,
-                permission_version: ctx.permission_version,
-                active_profile: ctx.active_profile,
-                valid_until: if ctx.offsite == hms_access::OffsiteState::OffsiteFreshReauth {
-                    deadline.min(ctx.reauth.required_after)
-                } else {
-                    deadline
-                },
-            },
-            can_write: !decision.read_only,
-            can_view_all_wards: super::can_view_all_ward_board(ctx, facility),
-        })
+        actor.can_write = !decision.read_only;
+        Ok(actor)
+    }
+    pub async fn inbox(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+        q: AdmissionAdvisoryInboxQuery,
+    ) -> Result<ListResponse<AdmissionAdvisoryInboxItem>, ApiError> {
+        let actor = self.scope(ctx, deadline)?;
+        let page =
+            cursor_list::page_request(q.cursor.as_deref(), q.limit, 25, 100, |created_at, id| {
+                AdvisoryCaseCursor { created_at, id }
+            })?;
+        let fetch_limit = page.fetch_limit();
+        let rows = db::list_inbox(
+            self.state.db_pool(),
+            actor,
+            q.assigned_role,
+            page.cursor,
+            fetch_limit,
+        )
+        .await
+        .map_err(|error| map_error(error, false))?;
+        Ok(cursor_list::page_response(rows, page.limit, |row| {
+            cursor_list::encode_cursor(row.created_at, row.id)
+        }))
     }
     pub async fn cases(
         &self,
@@ -209,6 +231,7 @@ pub(super) fn map_error(error: anyhow::Error, write: bool) -> ApiError {
         AdvisoryError::FeatureDisabled=>ApiError::forbidden("feature_disabled","A required admission follow-up feature is disabled."),
         AdvisoryError::PatientDenied=>ApiError::forbidden("admission_advisory_access_denied","Current full clinical access and an ordinary care relationship are required."),
         AdvisoryError::WardDenied=>ApiError::forbidden("admission_advisory_ward_denied","Current authority for this admission's ward is required."),
+        AdvisoryError::InboxRoleDenied=>ApiError::forbidden("admission_advisory_inbox_role_denied","Current access to this follow-up inbox is required."),
         AdvisoryError::ContextChanged=>ApiError::conflict("admission_advisory_context_changed","The selected admission or ward changed. Review its current context."),
         AdvisoryError::VersionChanged=>ApiError::conflict("admission_advisory_version_changed","This follow-up changed. Reload its saved evidence."),
         AdvisoryError::TypeExists=>ApiError::conflict("admission_advisory_type_exists","This admission already has that type of follow-up. Review its existing evidence."),

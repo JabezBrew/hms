@@ -4,31 +4,41 @@ import { LoginForm } from '@/components/auth/login-form'
 import { ResetPasswordForm } from '@/components/auth/reset-password-form'
 import { ResetPasswordConfirmForm } from '@/components/auth/reset-password-confirm-form'
 
+function AuthSurface({ children }) {
+  return (
+    <div className="hms-workspace-shell flex min-h-dvh items-center justify-center p-4 sm:p-8">
+      <div className="hms-workspace-sheet w-full max-w-[460px] p-6 sm:p-10">
+        {children}
+      </div>
+    </div>
+  )
+}
+
 export default function PublicAuthApp() {
   return (
     <Routes>
       <Route
         path="/login"
         element={
-          <div className="flex min-h-dvh items-start justify-center pt-24 pb-10 sm:min-h-screen sm:items-center sm:py-10">
+          <AuthSurface>
             <LoginForm />
-          </div>
+          </AuthSurface>
         }
       />
       <Route
         path="/reset-password"
         element={
-          <div className="flex min-h-screen items-center justify-center">
+          <AuthSurface>
             <ResetPasswordForm />
-          </div>
+          </AuthSurface>
         }
       />
       <Route
         path="/reset-password/confirm"
         element={
-          <div className="flex min-h-screen items-center justify-center">
+          <AuthSurface>
             <ResetPasswordConfirmForm />
-          </div>
+          </AuthSurface>
         }
       />
       <Route path="*" element={<Navigate to="/login" />} />

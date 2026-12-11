@@ -535,7 +535,7 @@ function EditStaffAssignmentDialog({
           <Button
             onClick={handleSaveEdit}
             disabled={!editingAssignment?.assignment_type || updateAssignment.isPending}
-            className="bg-amber-600 hover:bg-amber-700 text-white font-mono text-xs"
+            className="font-medium"
           >
             Save Changes
           </Button>

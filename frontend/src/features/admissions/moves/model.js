@@ -20,6 +20,7 @@ const nullableId = value => value === null || validId(value);
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const same = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 const invalid = () => new Error('The selected admission placement evidence could not be confirmed. Refresh the exact admission before continuing.');
+const validPrimaryTeam = value => validId(value?.unit_id) && text(value.unit_name);
 export function moveScope(scope) {
   if (!validId(scope?.patientId) || !validId(scope.caseId)) throw invalid();
   return { patient_id: scope.patientId, admission_case_id: scope.caseId };
@@ -44,7 +45,8 @@ export function placementContext(value, scope) {
     || typeof value.placement_history_partial !== 'boolean' || !nullableDate(value.placement_known_from)
     || !count(value.open_task_count) || !count(value.assigned_open_task_count) || value.assigned_open_task_count > value.open_task_count
     || value.max_open_tasks !== 500 || !count(value.source_cleaning_minutes) || typeof value.can_move !== 'boolean'
-    || !(value.unavailable_reason === null || reasons.has(value.unavailable_reason))) throw invalid();
+    || !(value.unavailable_reason === null || reasons.has(value.unavailable_reason))
+    || (value.primary_team != null && !validPrimaryTeam(value.primary_team))) throw invalid();
   if (value.current_placement !== null) {
     placementSnapshot(value.current_placement);
     if (value.current_placement.labels.ward_id !== value.ward_id || value.current_placement.labels.bed_id !== value.bed_id || value.current_placement.placement_revision !== value.placement_revision) throw invalid();
@@ -56,7 +58,14 @@ export function placementContext(value, scope) {
   if (!value.can_move && value.unavailable_reason === null) throw invalid();
   return value;
 }
-export function moveDestination(value) { placementLabels(value); if (!TOKEN.test(value.candidate_token)) throw invalid(); return value; }
+export function moveDestination(value) {
+  placementLabels(value);
+  const options = value.primary_team_options;
+  if (!TOKEN.test(value.candidate_token) || (options !== undefined && (!Array.isArray(options) || options.length > 24
+    || options.some(option => !validPrimaryTeam(option?.team) || !TOKEN.test(option.review_token))
+    || new Set(options.map(option => option.team.unit_id)).size !== options.length))) throw invalid();
+  return value;
+}
 export function moveHistoryItem(value, scope) {
   moveScope(scope);
   if (!validId(value?.id) || value.patient_id !== scope.patientId || value.admission_case_id !== scope.caseId || !count(value.placement_revision) || value.placement_revision < 1
@@ -72,6 +81,11 @@ export function moveDetail(value, scope, moveId) {
     || value.task_policy !== MOVE_TASK_POLICY || typeof value.placement_history_partial !== 'boolean' || value.can_move === true) throw invalid();
   const episode = value.episode;
   if (!episode || !nullableId(episode.encounter_id) || !nullableId(episode.visit_id) || !date(episode.admitted_at) || !['admitted', 'discharge_pending'].includes(episode.status)) throw invalid();
+  if (value.primary_team_change !== undefined) {
+    const change = value.primary_team_change;
+    if (!validPrimaryTeam(change?.assigned) || (change.previous !== null && !validPrimaryTeam(change.previous))
+        || change.previous?.unit_id === change.assigned.unit_id || value.source.ward_id === value.destination.ward_id) throw invalid();
+  }
   placementSnapshot(value.source_placement); placementSnapshot(value.destination_placement);
   if (!same(value.source_placement.labels, value.source) || !same(value.destination_placement.labels, value.destination)
     || value.source_placement.placement_revision + 1 !== value.placement_revision || value.destination_placement.placement_revision !== value.placement_revision
@@ -82,11 +96,15 @@ export function moveDetail(value, scope, moveId) {
     || Date.parse(release.cleaning_due_at) !== Date.parse(value.moved_at) + release.cleaning_minutes * 60000) throw invalid();
   return value;
 }
-export function moveCommand({ scope, source, destination, reason, requestId, actorId }) {
+export function moveCommand({ scope, source, destination, reason, requestId, actorId, primaryTeamId }) {
   placementContext(source, scope); moveDestination(destination);
   const normalized = typeof reason === 'string' ? reason.trim() : '';
   if (!source.can_move || !validId(requestId) || !validId(actorId) || destination.bed_id === source.bed_id || !normalized || Array.from(normalized).length > 1000) throw new Error('Choose an explicit different destination and enter a reason of 1 to 1,000 characters before reviewing the move.');
-  return { ...scope, actorId, source, destination, payload: { client_request_id: requestId, expected_placement_token: source.placement_token, destination_bed_id: destination.bed_id, expected_destination_token: destination.candidate_token, expected_task_membership_token: source.task_membership_token, task_policy: MOVE_TASK_POLICY, reason: normalized } };
+  const choice = destination.primary_team_options?.find(option => option.team.unit_id === primaryTeamId);
+  if (primaryTeamId != null && (!choice || source.ward_id === destination.ward_id || primaryTeamId === source.primary_team?.unit_id)) throw invalid();
+  const payload = { client_request_id: requestId, expected_placement_token: source.placement_token, destination_bed_id: destination.bed_id, expected_destination_token: destination.candidate_token, expected_task_membership_token: source.task_membership_token, task_policy: MOVE_TASK_POLICY, reason: normalized };
+  if (choice) payload.primary_team_review = { unit_id: choice.team.unit_id, expected_token: choice.review_token };
+  return { ...scope, actorId, source, destination, payload };
 }
 export function moveReceipt(value, command) {
   const movement = moveDetail(value?.movement, command), source = command.source, destination = command.destination;
@@ -97,10 +115,14 @@ export function moveReceipt(value, command) {
     || !same(movement.episode, { encounter_id: source.encounter_id, visit_id: source.visit_id, admitted_at: source.admitted_at, status: source.status })
     || movement.reason !== command.payload.reason || movement.task_result.open_task_count !== source.open_task_count || movement.cleared_assignee_count !== source.assigned_open_task_count
     || movement.source_bed_release.cleaning_minutes !== source.source_cleaning_minutes || movement.placement_history_partial !== source.placement_history_partial || value.can_move === true) throw invalid();
+  const review = command.payload.primary_team_review;
+  const reviewedTeam = destination.primary_team_options?.find(option => option.team.unit_id === review?.unit_id && option.review_token === review.expected_token)?.team;
+  if (review ? (!reviewedTeam || !same(movement.primary_team_change, { previous: source.primary_team ?? null, assigned: reviewedTeam }))
+    : movement.primary_team_change !== undefined) throw invalid();
   return value;
 }
 export function validateMoveCommand(command) {
-  const expected = moveCommand({ scope: command, source: command.source, destination: command.destination, reason: command.payload?.reason, requestId: command.payload?.client_request_id, actorId: command.actorId });
+  const expected = moveCommand({ scope: command, source: command.source, destination: command.destination, reason: command.payload?.reason, requestId: command.payload?.client_request_id, actorId: command.actorId, primaryTeamId: command.payload?.primary_team_review?.unit_id });
   if (!same(command.payload, expected.payload)) throw invalid();
   return command;
 }

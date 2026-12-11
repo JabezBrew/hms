@@ -13,6 +13,8 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { userHasCapability } from '@/shared/lib/access';
 import { useDebounce } from '@/hooks/use-debounce';
 import { VirtualizedTable } from '@/components/ui/VirtualizedTable';
 import { Button } from '@/components/ui/button';
@@ -24,6 +26,8 @@ import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { BillingPagination } from '@/features/billing/components/BillingPagination';
+import { CashMovementDialog } from '@/features/billing/components/CashMovementDialog';
+import { CashSessionReviewDialog } from '@/features/billing/components/CashSessionReviewDialog';
 import {
   Select,
   SelectContent,
@@ -67,9 +71,9 @@ function CashSessionStatusBadge({ status }) {
 }
 
 function createCashSessionColumns({
-  cashSessionReviewAvailable,
-  isAdmin,
+  canReview,
   onReviewSession,
+  onMovements,
 }) {
   return [
     {
@@ -152,16 +156,23 @@ function createCashSessionColumns({
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
-        isAdmin && cashSessionReviewAvailable && row.status === 'closed' ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="font-mono text-xs h-8 px-2"
-            onClick={() => onReviewSession(row)}
-          >
-            Review
-          </Button>
-        ) : null
+        <div className="flex justify-end gap-1">
+          {onMovements ? (
+            <Button variant="ghost" size="sm" className="font-mono text-xs h-8 px-2" onClick={() => onMovements(row)}>
+              Movements
+            </Button>
+          ) : null}
+          {canReview && row.status === 'closed' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="font-mono text-xs h-8 px-2"
+              onClick={() => onReviewSession(row)}
+            >
+              Review
+            </Button>
+          ) : null}
+        </div>
       ),
     },
   ];
@@ -201,24 +212,6 @@ function CashSessionsHeader({ onBack, onRefresh }) {
         </div>
       )}
     />
-  );
-}
-
-function CashSessionReviewUnavailableNotice({ isAdmin, cashSessionReviewAvailable }) {
-  if (!isAdmin || cashSessionReviewAvailable) {
-    return null;
-  }
-
-  return (
-    <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
-      <p className="font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
-        Rust V2 read-only review
-      </p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Cash session review notes are not available in Rust V2 mode yet. Cashiers can still
-        open and close sessions through the Rust backend.
-      </p>
-    </div>
   );
 }
 
@@ -484,8 +477,7 @@ function CloseCashSessionDialog({
   );
 }
 
-function ReviewCashSessionDialog({
-  cashSessionReviewAvailable,
+function LegacyReviewCashSessionDialog({
   onSaveReview,
   reviewCashSessionMutation,
   reviewDialog,
@@ -493,10 +485,6 @@ function ReviewCashSessionDialog({
   setReviewDialog,
   setReviewNotes,
 }) {
-  if (!cashSessionReviewAvailable) {
-    return null;
-  }
-
   return (
     <Dialog
       open={reviewDialog.open}
@@ -551,6 +539,7 @@ function ReviewCashSessionDialog({
 export default function CashSessionsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const reviewScope = useAuthScope(user);
   const [searchParams, setSearchParams] = useSearchParams();
   const rustV2Mode = isRustV2ApiMode();
 
@@ -593,12 +582,12 @@ export default function CashSessionsPage() {
   const [countedCash, setCountedCash] = useState('');
   const [reviewDialog, setReviewDialog] = useState({ open: false, session: null });
   const [reviewNotes, setReviewNotes] = useState('');
+  const [movementDialog, setMovementDialog] = useState(null);
 
   const sessions = sessionsData?.results || [];
   const totalCount = sessionsData?.count || 0;
 
-  const isAdmin = user?.role === 'admin';
-  const cashSessionReviewAvailable = !rustV2Mode;
+  const canReview = rustV2Mode ? userHasCapability(user, 'billing.manage') : user?.role === 'admin';
 
   const handleSearchChange = useCallback((event) => {
     const value = event.target.value;
@@ -631,9 +620,9 @@ export default function CashSessionsPage() {
   }, [setSearchParams]);
 
   const handleOpenReviewDialog = useCallback((session) => {
-    setReviewNotes(session.review_notes || '');
-    setReviewDialog({ open: true, session });
-  }, []);
+    if (!rustV2Mode) setReviewNotes(session.review_notes || '');
+    setReviewDialog({ open: true, session, scope: reviewScope });
+  }, [reviewScope, rustV2Mode]);
 
   const handleOpenSession = async () => {
     try {
@@ -680,11 +669,16 @@ export default function CashSessionsPage() {
     }
   };
 
+  const showMovements = useCallback((session) => {
+    setMovementDialog({ session, scope: reviewScope });
+  }, [reviewScope]);
   const columns = useMemo(() => createCashSessionColumns({
-    cashSessionReviewAvailable,
-    isAdmin,
+    canReview,
     onReviewSession: handleOpenReviewDialog,
-  }), [cashSessionReviewAvailable, handleOpenReviewDialog, isAdmin]);
+    onMovements: rustV2Mode ? showMovements : undefined,
+  }), [canReview, handleOpenReviewDialog, rustV2Mode, showMovements]);
+  const movementSession = movementDialog && movementDialog.scope === reviewScope ? movementDialog.session : null;
+  const mayRecoverMovement = canReview && movementSession?.opened_by_user_id === user?.id;
 
   if (isLoading && !sessionsData) {
     return (
@@ -717,10 +711,6 @@ export default function CashSessionsPage() {
       />
 
       <div className="p-4 sm:p-6 space-y-6">
-        <CashSessionReviewUnavailableNotice
-          isAdmin={isAdmin}
-          cashSessionReviewAvailable={cashSessionReviewAvailable}
-        />
 
         <CurrentSessionSection
           closeCashSessionMutation={closeCashSessionMutation}
@@ -764,15 +754,36 @@ export default function CashSessionsPage() {
         setOpen={setCloseDialogOpen}
       />
 
-      <ReviewCashSessionDialog
-        cashSessionReviewAvailable={cashSessionReviewAvailable}
-        onSaveReview={handleSaveReview}
-        reviewCashSessionMutation={reviewCashSessionMutation}
-        reviewDialog={reviewDialog}
-        reviewNotes={reviewNotes}
-        setReviewDialog={setReviewDialog}
-        setReviewNotes={setReviewNotes}
-      />
+      {rustV2Mode && movementSession ? (
+        <CashMovementDialog
+          key={movementSession.id}
+          session={movementSession}
+          scope={reviewScope}
+          actorId={user?.id}
+          mayRecover={mayRecoverMovement}
+          mayRecord={mayRecoverMovement && movementSession.status === 'open'}
+          onClose={() => setMovementDialog(null)}
+        />
+      ) : null}
+      {rustV2Mode ? (
+        canReview && reviewDialog.open && reviewDialog.scope === reviewScope ? (
+          <CashSessionReviewDialog
+            key={reviewDialog.session.id}
+            sessionId={reviewDialog.session.id}
+            scope={reviewScope}
+            onClose={() => setReviewDialog({ open: false, session: null })}
+          />
+        ) : null
+      ) : (
+        <LegacyReviewCashSessionDialog
+          onSaveReview={handleSaveReview}
+          reviewCashSessionMutation={reviewCashSessionMutation}
+          reviewDialog={reviewDialog}
+          reviewNotes={reviewNotes}
+          setReviewDialog={setReviewDialog}
+          setReviewNotes={setReviewNotes}
+        />
+      )}
     </PageShell>
   );
 }

@@ -5,7 +5,10 @@ async fn current() -> (hms_db::test_support::TestDatabase, hms_db::PgPool) {
     let p = hms_db::connect(d.database_url()).await.unwrap();
     hms_db::migrate::run(&p).await.unwrap();
     require_runtime_schema(&p).await.unwrap();
-    assert_eq!(committed_breaking_epoch(&p).await.unwrap(), 202611030033);
+    assert_eq!(
+        committed_breaking_epoch(&p).await.unwrap(),
+        hms_db::schema_compatibility::REQUIRED_RUNTIME_SCHEMA_EPOCH
+    );
     (d, p)
 }
 async fn fault(p: &hms_db::PgPool, break_sql: &str, restore_sql: &str) {

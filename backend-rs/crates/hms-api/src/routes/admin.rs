@@ -61,6 +61,10 @@ pub fn routes() -> Router<AppState> {
             get(admin::list_authority_appointments).post(admin::create_authority_appointment),
         )
         .route(
+            "/api/v2/admin/authority-appointments/eligible-staff",
+            get(admin::list_authority_appointment_staff),
+        )
+        .route(
             "/api/v2/admin/permission-assignments",
             get(admin::list_permission_assignments).post(admin::create_permission_assignment),
         )
@@ -118,7 +122,23 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v2/admin/audit-events", get(admin::list_audit_events))
         .route(
+            "/api/v2/admin/audit-events/stats",
+            get(admin::audit_event_statistics),
+        )
+        .route(
             "/api/v2/admin/audit-events/search",
             post(admin::search_audit_events),
+        )
+        .route(
+            "/api/v2/admin/audit-exports",
+            post(admin::prepare_audit_export),
+        )
+        .route(
+            "/api/v2/admin/audit-exports/:request_id",
+            get(admin::get_audit_export_receipt),
+        )
+        .route(
+            "/api/v2/admin/audit-exports/:request_id/download",
+            post(admin::download_audit_export),
         )
 }

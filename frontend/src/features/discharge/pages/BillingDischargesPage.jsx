@@ -15,6 +15,7 @@ import { PageState } from '@/shared/components/page/PageState'
 import { usePageMeta } from '@/shared/hooks/usePageMeta'
 import { useClearBilling, useDischargeCase, useDischargeCases, useUpdateBillingCutoff } from '@/features/discharge/hooks/useDischargeCaseQueries'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import { AdmissionBillingWorkspace } from '@/features/billing/components/AdmissionBillingWorkspace'
 
 function getBillingBlocker(item) {
   return (item?.blockers || []).find((task) => task.task_type === 'billing_clearance') || null
@@ -42,6 +43,10 @@ function formatDateTime(value) {
 }
 
 export default function BillingDischargesPage() {
+  return isRustV2ApiMode() ? <AdmissionBillingWorkspace /> : <LegacyBillingDischarges />
+}
+
+function LegacyBillingDischarges() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedCaseId = searchParams.get('case')

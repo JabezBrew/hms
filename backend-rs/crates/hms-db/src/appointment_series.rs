@@ -1,5 +1,5 @@
 //! Atomic explicit-slot booking, immutable membership, and scoped retry receipts.
-use crate::{care, PgPool};
+use crate::{appointment_types, care, PgPool};
 use chrono::{DateTime, Duration, Utc};
 use hms_domain::{
     appointment_series::*,
@@ -10,6 +10,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{types::Json, FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
+mod recurrence;
+mod schedules;
+pub use recurrence::preview_recurrence;
+pub use schedules::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeriesError {
     Invalid,
@@ -18,16 +23,18 @@ pub enum SeriesError {
     RequestConflict,
     SnapshotChanged,
     Incomplete,
+    RecurrenceUnavailable,
 }
 impl SeriesError {
     pub fn message(self) -> &'static str {
         match self {
         Self::Invalid => "Choose 2 to 50 distinct, nonoverlapping real session slots in the next 180 days.",
-        Self::References => "The patient, clinic, service or practitioner is no longer available in this facility.",
+        Self::References => "The patient, clinic, service or practitioner could not be confirmed as available in this facility.",
         Self::SlotChanged => "A selected session or slot is no longer available. Refresh every selected date before booking.",
         Self::RequestConflict => "This request reference was already used for different booking instructions.",
         Self::SnapshotChanged => "An appointment changed since this review. Refresh the series before cancelling future appointments.",
         Self::Incomplete => "The complete saved series could not be confirmed. Reload before making another change.",
+        Self::RecurrenceUnavailable => "Each recurrence must match one available slot for the same practitioner. Review the dates or select individual appointments.",
     }
     }
 }
@@ -37,11 +44,30 @@ impl std::fmt::Display for SeriesError {
     }
 }
 impl std::error::Error for SeriesError {}
+
+fn slot_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<care::BookingRejection>() {
+        SeriesError::SlotChanged.into()
+    } else {
+        error
+    }
+}
+
 #[derive(Clone)]
 pub struct SeriesActor {
     pub facility_id: Uuid,
     pub user_id: Uuid,
     pub request_id: Option<String>,
+}
+
+impl From<&care::lifecycle::CareActor> for SeriesActor {
+    fn from(actor: &care::lifecycle::CareActor) -> Self {
+        Self {
+            facility_id: actor.identity.facility_id,
+            user_id: actor.identity.user_id,
+            request_id: actor.identity.request_id.clone(),
+        }
+    }
 }
 fn hash(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
@@ -152,6 +178,7 @@ fn detail(row: DetailRow) -> anyhow::Result<AppointmentSeriesDetail> {
 }
 // One statement supplies a single MVCC snapshot even when ordinary appointment
 // actions change members without updating the series header.
+// A series link alone is insufficient because the member FK names only the ID.
 async fn detail_tx(
     tx: &mut Transaction<'_, Postgres>,
     facility: Uuid,
@@ -159,8 +186,10 @@ async fn detail_tx(
 ) -> anyhow::Result<Option<AppointmentSeriesDetail>> {
     let row=sqlx::query_as::<_,DetailRow>(r#"SELECT s.id,s.patient_id,p.patient_code,p.first_name||' '||p.last_name AS patient_display_name,
         s.clinic_id,c.name AS clinic_name,s.service_id,t.name AS service_name,s.occurrence_count,s.created_at,
-        COALESCE((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM (SELECT a.id,a.clinic_session_id,a.practitioner_user_id,a.starts_at,a.ends_at,a.status,a.cancellation_reason,a.created_at
-            FROM appointments a WHERE a.facility_id=s.facility_id AND a.series_id=s.id ORDER BY a.id LIMIT 51) m),'[]'::jsonb) AS appointments
+        COALESCE((SELECT CASE WHEN bool_and(m.patient_id=s.patient_id)
+            THEN jsonb_agg(to_jsonb(m)-'patient_id' ORDER BY m.id) END
+            FROM (SELECT a.id,a.patient_id,a.clinic_session_id,a.practitioner_user_id,a.starts_at,a.ends_at,a.status,a.cancellation_reason,a.created_at
+                FROM appointments a WHERE a.facility_id=s.facility_id AND a.series_id=s.id ORDER BY a.id LIMIT 51) m),'[]'::jsonb) AS appointments
         FROM appointment_series s JOIN patients p ON p.id=s.patient_id AND p.facility_id=s.facility_id
         JOIN clinics c ON c.id=s.clinic_id AND c.facility_id=s.facility_id
         JOIN appointment_types t ON t.id=s.service_id AND t.facility_id=s.facility_id
@@ -216,7 +245,9 @@ pub async fn list_series(
         created_at: DateTime<Utc>,
     }
     let rows=sqlx::query_as::<_,Row>(r#"SELECT s.id,s.clinic_id,c.name AS clinic_name,s.service_id,t.name AS service_name,s.occurrence_count,s.created_at,
-        (SELECT count(*) FROM appointments a WHERE a.facility_id=s.facility_id AND a.series_id=s.id AND a.status='scheduled') AS scheduled_count
+        (SELECT count(*) FILTER (WHERE m.patient_id=s.patient_id AND m.status='scheduled')
+            FROM (SELECT a.patient_id,a.status FROM appointments a
+                WHERE a.facility_id=s.facility_id AND a.series_id=s.id ORDER BY a.id LIMIT 50) m) AS scheduled_count
         FROM appointment_series s JOIN clinics c ON c.id=s.clinic_id AND c.facility_id=s.facility_id
         JOIN appointment_types t ON t.id=s.service_id AND t.facility_id=s.facility_id
         WHERE s.facility_id=$1 AND s.patient_id=$2 AND s.request_key_hash IS NOT NULL
@@ -242,9 +273,15 @@ async fn audit(
     event: &str,
     id: Uuid,
     count: i64,
+    worker: Option<Uuid>,
 ) -> anyhow::Result<()> {
+    let mut metadata = json!({"appointment_count":count});
+    if let Some(worker) = worker {
+        metadata["service_identity_id"] = json!(worker);
+        metadata["reviewer_user_id"] = json!(actor.user_id);
+    }
     sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,'appointment_series',$6,$7)")
-        .bind(Uuid::new_v4()).bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(event).bind(id).bind(json!({"appointment_count":count})).execute(&mut **tx).await?;
+        .bind(Uuid::new_v4()).bind(actor.facility_id).bind(worker.is_none().then_some(actor.user_id)).bind(&actor.request_id).bind(event).bind(id).bind(metadata).execute(&mut **tx).await?;
     Ok(())
 }
 pub async fn create_series(
@@ -252,24 +289,83 @@ pub async fn create_series(
     actor: SeriesActor,
     data: CreateAppointmentSeriesRequest,
 ) -> anyhow::Result<AppointmentSeriesDetail> {
+    create_series_inner(pool, actor, data, None).await
+}
+
+pub async fn create_series_authorized(
+    pool: &PgPool,
+    authority: care::lifecycle::CareActor,
+    data: CreateAppointmentSeriesRequest,
+) -> anyhow::Result<AppointmentSeriesDetail> {
+    use hms_domain::deployment::{FeatureKey, PermissionCode};
+
+    care::lifecycle::purpose(
+        &authority,
+        PermissionCode::AppointmentManage,
+        FeatureKey::Appointments,
+    )?;
+    let actor = SeriesActor::from(&authority);
+    create_series_inner(pool, actor, data, Some(authority)).await
+}
+
+async fn create_series_inner(
+    pool: &PgPool,
+    actor: SeriesActor,
+    data: CreateAppointmentSeriesRequest,
+    mut authority: Option<care::lifecycle::CareActor>,
+) -> anyhow::Result<AppointmentSeriesDetail> {
+    let data = normalize(data)?;
+    let mut tx = pool.begin().await?;
+    if let Some(authority) = authority.as_mut() {
+        let session_ids: Vec<_> = data.occurrences.iter().map(|row| row.session_id).collect();
+        let practitioners: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT practitioner_user_id FROM clinic_sessions
+             WHERE facility_id=$1 AND id=ANY($2) AND practitioner_user_id IS NOT NULL",
+        )
+        .bind(actor.facility_id)
+        .bind(&session_ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        crate::network::prelock_publication_users_tx(
+            &mut tx,
+            actor.facility_id,
+            actor.user_id,
+            &practitioners,
+        )
+        .await?;
+        care::lifecycle::authority_tx(&mut tx, authority).await?;
+    }
+    let saved = create_series_tx(pool, &mut tx, &actor, data, None).await?;
+    if let Some(authority) = authority.as_ref() {
+        care::lifecycle::deadline_tx(&mut tx, authority).await?;
+    }
+    tx.commit().await?;
+    Ok(saved)
+}
+
+async fn create_series_tx(
+    pool: &PgPool,
+    mut tx: &mut Transaction<'_, Postgres>,
+    actor: &SeriesActor,
+    data: CreateAppointmentSeriesRequest,
+    worker: Option<(Uuid, &std::collections::HashMap<Uuid, Option<Uuid>>)>,
+) -> anyhow::Result<AppointmentSeriesDetail> {
     let data = normalize(data)?;
     let fingerprint = hash(&serde_json::to_vec(&data)?);
-    let mut tx = pool.begin().await?;
-    request_lock(&mut tx, &actor, data.client_request_id).await?;
+    request_lock(&mut tx, actor, data.client_request_id).await?;
     let replay:Option<(Uuid,String)>=sqlx::query_as("SELECT id,request_fingerprint FROM appointment_series WHERE facility_id=$1 AND created_by_user_id=$2 AND request_key_hash=$3")
-        .bind(actor.facility_id).bind(actor.user_id).bind(key(data.client_request_id)).fetch_optional(&mut *tx).await?;
+        .bind(actor.facility_id).bind(actor.user_id).bind(key(data.client_request_id)).fetch_optional(&mut **tx).await?;
     if let Some((id, original)) = replay {
-        if original != fingerprint {
+        if worker.is_some() || original != fingerprint {
             return Err(SeriesError::RequestConflict.into());
         }
         let saved = detail_tx(&mut tx, actor.facility_id, id)
             .await?
             .ok_or(SeriesError::Incomplete)?;
-        tx.commit().await?;
         return Ok(saved);
     }
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
     if data
         .occurrences
@@ -279,20 +375,20 @@ pub async fn create_series(
         return Err(SeriesError::Invalid.into());
     }
     let patient:Option<Uuid>=sqlx::query_scalar("SELECT id FROM patients WHERE facility_id=$1 AND id=$2 AND record_status='registered' AND vital_status<>'deceased' FOR SHARE")
-        .bind(actor.facility_id).bind(data.patient_id).fetch_optional(&mut *tx).await?;
+        .bind(actor.facility_id).bind(data.patient_id).fetch_optional(&mut **tx).await?;
     let clinic: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM clinics WHERE facility_id=$1 AND id=$2 AND is_active FOR SHARE",
     )
     .bind(actor.facility_id)
     .bind(data.clinic_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
     let service: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM appointment_types WHERE facility_id=$1 AND id=$2 AND is_active",
     )
     .bind(actor.facility_id)
     .bind(data.service_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
     if patient.is_none() || clinic.is_none() || service.is_none() {
         return Err(SeriesError::References.into());
@@ -304,19 +400,44 @@ pub async fn create_series(
     for id in ids {
         let session = care::load_clinic_session_for_update(&mut tx, actor.facility_id, id)
             .await
-            .map_err(|_| SeriesError::SlotChanged)?;
+            .map_err(slot_error)?;
+        if let Some((_, expected)) = worker {
+            if expected.get(&id) != Some(&session.practitioner_user_id) {
+                return Err(SeriesError::SlotChanged.into());
+            }
+        }
         sessions.insert(id, session);
     }
     let mut type_ids = vec![data.service_id];
     for session in sessions.values() {
         care::validate_new_session_source_tx(&mut tx, actor.facility_id, session)
             .await
-            .map_err(|_| SeriesError::SlotChanged)?;
+            .map_err(slot_error)?;
         if matches!(session.owner_type, care::ClinicSessionOwnerType::Service) {
             type_ids.push(session.owner_id.ok_or(SeriesError::References)?);
         }
     }
-    crate::appointment_types::retain_active_types_tx(&mut tx, actor.facility_id, &type_ids).await?;
+    appointment_types::retain_active_types_tx(&mut tx, actor.facility_id, &type_ids)
+        .await
+        .map_err(|error| {
+            let unavailable = error
+                .downcast_ref::<sqlx::Error>()
+                .and_then(sqlx::Error::as_database_error)
+                .is_some_and(|db| {
+                    db.code().as_deref() == Some("P0001")
+                        && db.message() == "appointment_type_reference_unavailable"
+                });
+            if unavailable
+                || matches!(
+                    error.downcast_ref::<appointment_types::AppointmentTypeError>(),
+                    Some(appointment_types::AppointmentTypeError::Busy)
+                )
+            {
+                SeriesError::References.into()
+            } else {
+                error
+            }
+        })?;
     let mut practitioners: Vec<_> = sessions
         .values()
         .filter_map(|s| s.practitioner_user_id)
@@ -324,7 +445,7 @@ pub async fn create_series(
     practitioners.sort();
     practitioners.dedup();
     let active:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM users WHERE facility_id=$1 AND id=ANY($2) AND is_active ORDER BY id FOR SHARE")
-        .bind(actor.facility_id).bind(&practitioners).fetch_all(&mut *tx).await?;
+        .bind(actor.facility_id).bind(&practitioners).fetch_all(&mut **tx).await?;
     if active.len() != practitioners.len() {
         return Err(SeriesError::References.into());
     }
@@ -356,7 +477,7 @@ pub async fn create_series(
     // Locks may have waited behind an exception, deactivation or another booker.
     // Validate the time horizon against the database clock after those waits.
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
     if data
         .occurrences
@@ -368,7 +489,7 @@ pub async fn create_series(
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO appointment_series(id,facility_id,patient_id,clinic_id,service_id,occurrence_count,request_key_hash,request_fingerprint,selected_dates,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
         .bind(id).bind(actor.facility_id).bind(data.patient_id).bind(data.clinic_id).bind(data.service_id).bind(data.occurrences.len() as i16).bind(key(data.client_request_id)).bind(fingerprint)
-        .bind(Json(data.occurrences.iter().map(|o|o.starts_at).collect::<Vec<_>>())).bind(actor.user_id).execute(&mut *tx).await?;
+        .bind(Json(data.occurrences.iter().map(|o|o.starts_at).collect::<Vec<_>>())).bind(actor.user_id).execute(&mut **tx).await?;
     for o in data.occurrences {
         let session = &sessions[&o.session_id];
         care::create_booked_appointment_in_transaction(
@@ -396,13 +517,13 @@ pub async fn create_series(
         .ok_or(SeriesError::Incomplete)?;
     audit(
         &mut tx,
-        &actor,
+        actor,
         "appointment.series_created",
         id,
         i64::from(saved.occurrence_count),
+        worker.map(|(identity, _)| identity),
     )
     .await?;
-    tx.commit().await?;
     Ok(saved)
 }
 #[derive(FromRow)]
@@ -416,6 +537,34 @@ pub async fn cancel_future(
     pool: &PgPool,
     actor: SeriesActor,
     id: Uuid,
+    data: CancelFutureAppointmentsRequest,
+) -> anyhow::Result<Option<AppointmentSeriesCancellationReceipt>> {
+    cancel_future_inner(pool, actor, id, None, data).await
+}
+
+pub async fn cancel_future_authorized(
+    pool: &PgPool,
+    authority: care::lifecycle::CareActor,
+    id: Uuid,
+    patient_id: Uuid,
+    data: CancelFutureAppointmentsRequest,
+) -> anyhow::Result<Option<AppointmentSeriesCancellationReceipt>> {
+    use hms_domain::deployment::{FeatureKey, PermissionCode};
+
+    care::lifecycle::purpose(
+        &authority,
+        PermissionCode::AppointmentManage,
+        FeatureKey::Appointments,
+    )?;
+    let actor = SeriesActor::from(&authority);
+    cancel_future_inner(pool, actor, id, Some((authority, patient_id)), data).await
+}
+
+async fn cancel_future_inner(
+    pool: &PgPool,
+    actor: SeriesActor,
+    id: Uuid,
+    mut proof: Option<(care::lifecycle::CareActor, Uuid)>,
     mut data: CancelFutureAppointmentsRequest,
 ) -> anyhow::Result<Option<AppointmentSeriesCancellationReceipt>> {
     data.reason = data.reason.trim().to_owned();
@@ -428,8 +577,21 @@ pub async fn cancel_future(
     }
     let fingerprint = hash(&serde_json::to_vec(&data)?);
     let mut tx = pool.begin().await?;
-    let found:Option<Uuid>=sqlx::query_scalar("SELECT id FROM appointment_series WHERE facility_id=$1 AND id=$2 AND request_key_hash IS NOT NULL FOR UPDATE")
-        .bind(actor.facility_id).bind(id).fetch_optional(&mut *tx).await?;
+    if let Some((authority, patient_id)) = proof.as_mut() {
+        care::lifecycle::authority_tx(&mut tx, authority).await?;
+        care::lifecycle::local_patient_tx(&mut tx, actor.facility_id, *patient_id).await?;
+    }
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM appointment_series
+         WHERE facility_id=$1 AND id=$2 AND request_key_hash IS NOT NULL
+           AND ($3::uuid IS NULL OR patient_id=$3)
+         FOR UPDATE",
+    )
+    .bind(actor.facility_id)
+    .bind(id)
+    .bind(proof.as_ref().map(|(_, patient_id)| *patient_id))
+    .fetch_optional(&mut *tx)
+    .await?;
     if found.is_none() {
         return Ok(None);
     }
@@ -441,7 +603,7 @@ pub async fn cancel_future(
         }
         row
     } else {
-        sqlx::query("SELECT id FROM appointments WHERE facility_id=$1 AND series_id=$2 ORDER BY id FOR UPDATE").bind(actor.facility_id).bind(id).fetch_all(&mut *tx).await?;
+        sqlx::query("SELECT id FROM appointments WHERE facility_id=$1 AND series_id=$2 ORDER BY id LIMIT 51 FOR UPDATE").bind(actor.facility_id).bind(id).fetch_all(&mut *tx).await?;
         let current = detail_tx(&mut tx, actor.facility_id, id)
             .await?
             .ok_or(SeriesError::Incomplete)?;
@@ -457,10 +619,32 @@ pub async fn cancel_future(
             .partition(|m| m.status == AppointmentStatus::Scheduled && m.starts_at > cutoff);
         let cancelled: Vec<_> = cancelled.into_iter().map(|m| m.id).collect();
         let retained: Vec<_> = retained.into_iter().map(|m| m.id).collect();
-        sqlx::query("UPDATE appointments SET status='cancelled',cancellation_reason=$3,cancelled_at=$4,cancelled_by_user_id=$5,updated_at=now() WHERE facility_id=$1 AND id=ANY($2) AND status='scheduled'")
-            .bind(actor.facility_id).bind(&cancelled).bind(&data.reason).bind(cutoff).bind(actor.user_id).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO appointment_history(id,facility_id,appointment_id,event_type,actor_user_id,reason) SELECT gen_random_uuid(),$1,id,'cancelled',$3,$4 FROM appointments WHERE facility_id=$1 AND id=ANY($2)")
-            .bind(actor.facility_id).bind(&cancelled).bind(actor.user_id).bind(&data.reason).execute(&mut *tx).await?;
+        let history = sqlx::query(
+            r#"
+            WITH changed AS (
+                UPDATE appointments
+                SET status='cancelled',cancellation_reason=$5,cancelled_at=$6,
+                    cancelled_by_user_id=$7,updated_at=now()
+                WHERE facility_id=$1 AND series_id=$2 AND patient_id=$3
+                    AND id=ANY($4) AND status='scheduled'
+                RETURNING id
+            )
+            INSERT INTO appointment_history(id,facility_id,appointment_id,event_type,actor_user_id,reason)
+            SELECT gen_random_uuid(),$1,id,'cancelled',$7,$5 FROM changed
+            "#,
+        )
+        .bind(actor.facility_id)
+        .bind(id)
+        .bind(current.patient_id)
+        .bind(&cancelled)
+        .bind(&data.reason)
+        .bind(cutoff)
+        .bind(actor.user_id)
+        .execute(&mut *tx)
+        .await?;
+        if history.rows_affected() != cancelled.len() as u64 {
+            return Err(SeriesError::Incomplete.into());
+        }
         sqlx::query("INSERT INTO appointment_series_cancellations(id,facility_id,series_id,actor_user_id,request_key_hash,request_fingerprint,cutoff_at,cancelled_appointment_ids,retained_appointment_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(Uuid::new_v4()).bind(actor.facility_id).bind(id).bind(actor.user_id).bind(key(data.client_request_id)).bind(&fingerprint).bind(cutoff).bind(&cancelled).bind(&retained).execute(&mut *tx).await?;
         audit(
@@ -469,6 +653,7 @@ pub async fn cancel_future(
             "appointment.series_future_cancelled",
             id,
             cancelled.len() as i64,
+            None,
         )
         .await?;
         CancelRow {
@@ -488,6 +673,9 @@ pub async fn cancel_future(
         cancelled_appointment_ids: receipt.cancelled_appointment_ids,
         retained_appointment_ids: receipt.retained_appointment_ids,
     };
+    if let Some((authority, _)) = proof.as_ref() {
+        care::lifecycle::deadline_tx(&mut tx, authority).await?;
+    }
     tx.commit().await?;
     Ok(Some(result))
 }

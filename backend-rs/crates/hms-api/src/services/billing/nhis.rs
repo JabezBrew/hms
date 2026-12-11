@@ -1,14 +1,16 @@
 use chrono::Utc;
+use hms_db::billing::nhis_settlement::{self, NhisSettlementConflict};
 use hms_db::billing::{
     ClaimListFilters, NewClaim, NewNhisArAdjustment, NewNhisBatch, NewNhisServiceMapping,
-    NewRemittanceImport, NhisServiceMappingFilters, NhisWriteConflict, RemittanceLineFilters,
+    NhisServiceMappingFilters, NhisWriteConflict, RemittanceLineFilters,
 };
 use hms_domain::billing::{
     BillingListQuery, ClaimListItem, ClaimListQuery, CreateClaimRequest, CreateNhisBatchRequest,
     CreateNhisServiceMappingRequest, CreateRemittanceImportRequest, NhisArAdjustmentEntry,
-    NhisBatchExport, NhisBatchListItem, NhisClaimArState, NhisExportJobListItem,
-    NhisExportJobListQuery, NhisServiceMappingListItem, NhisServiceMappingListQuery,
-    RecordNhisArAdjustmentRequest, RemittanceImportListItem, RemittanceLineListItem,
+    NhisBatchExport, NhisBatchListItem, NhisBatchSettlementReview, NhisBatchSubmissionReceipt,
+    NhisClaimArState, NhisExportJobListItem, NhisExportJobListQuery, NhisRemittanceReceipt,
+    NhisServiceMappingListItem, NhisServiceMappingListQuery, RecordNhisArAdjustmentRequest,
+    RecordNhisBatchSubmissionRequest, RemittanceImportListItem, RemittanceLineListItem,
     RemittanceLineListQuery,
 };
 use hms_domain::deployment::PermissionCode;
@@ -381,11 +383,20 @@ impl NhisService {
             if crate::services::auth_factor::is_authority_error(&error) {
                 return crate::services::auth_factor::error(error);
             }
-            if error.is::<hms_db::billing::FinancialWriteConflict>() {
-                return ApiError::conflict(
-                    "nhis_ar_adjustment_failed",
-                    "NHIS AR adjustment could not be recorded.",
-                );
+            use hms_db::billing::FinancialWriteConflict;
+            if let Some(conflict) = error.downcast_ref::<FinancialWriteConflict>() {
+                return match conflict {
+                    FinancialWriteConflict::ClaimUsesBatchSettlement => {
+                        ApiError::conflict(
+                            "nhis_ar_adjustment_batch_controlled",
+                            "This claim uses batch remittance. Open its NHIS batch to record an allocation.",
+                        )
+                    }
+                    _ => ApiError::conflict(
+                        "nhis_ar_adjustment_failed",
+                        "NHIS AR adjustment could not be recorded.",
+                    ),
+                };
             }
             ApiError::conflict(
                 "nhis_ar_adjustment_write_unconfirmed",
@@ -451,32 +462,168 @@ impl NhisService {
         }))
     }
 
+    pub async fn settlement_review(
+        &self,
+        ctx: &hms_access::RequestContext,
+        batch_id: Uuid,
+    ) -> Result<ObjectResponse<NhisBatchSettlementReview>, ApiError> {
+        common::require_nhis_access(ctx, self.facility_id())?;
+        let review = nhis_settlement::review(self.pool(), self.facility_id(), batch_id)
+            .await
+            .map_err(|error| {
+                settlement_error(
+                    error,
+                    true,
+                    "nhis_settlement_review_failed",
+                    "The NHIS batch review could not be loaded.",
+                )
+            })?
+            .ok_or_else(|| {
+                ApiError::not_found("nhis_batch_not_found", "NHIS batch was not found.")
+            })?;
+        Ok(object(review))
+    }
+
+    pub async fn record_batch_submission(
+        &self,
+        ctx: &hms_access::RequestContext,
+        batch_id: Uuid,
+        payload: RecordNhisBatchSubmissionRequest,
+    ) -> Result<ObjectResponse<NhisBatchSubmissionReceipt>, ApiError> {
+        let actor = self.settlement_actor(ctx)?;
+        let receipt = nhis_settlement::record_submission(
+            self.pool(), actor, batch_id, payload, &ctx.request_id,
+        )
+        .await
+        .map_err(|error| settlement_error(error, true, "nhis_submission_write_unconfirmed",
+            "The submission record could not be confirmed. Check the original request before trying again."))?;
+        Ok(object(receipt))
+    }
+
+    pub async fn own_batch_submission_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<ObjectResponse<NhisBatchSubmissionReceipt>, ApiError> {
+        let actor = self.settlement_actor(ctx)?;
+        let receipt = nhis_settlement::own_submission_receipt(self.pool(), actor, id)
+            .await
+            .map_err(|error| {
+                settlement_error(
+                    error,
+                    true,
+                    "nhis_submission_receipt_unavailable",
+                    "The submission receipt could not be loaded.",
+                )
+            })?
+            .ok_or_else(|| {
+                ApiError::not_found(
+                    "nhis_submission_receipt_not_found",
+                    "The original submission receipt was not found.",
+                )
+            })?;
+        Ok(object(receipt))
+    }
+
     pub async fn create_remittance_import(
         &self,
         ctx: &hms_access::RequestContext,
         payload: CreateRemittanceImportRequest,
-    ) -> Result<ObjectResponse<RemittanceImportListItem>, ApiError> {
-        common::require_nhis_access(ctx, self.facility_id())?;
-        common::require_positive(payload.total_paid_minor, "total_paid_minor")?;
-        let reference = common::normalize_text(payload.reference, "reference")?;
-        let remittance = hms_db::billing::create_remittance_import(
-            self.pool(),
-            NewRemittanceImport {
-                id: Uuid::new_v4(),
-                facility_id: self.facility_id(),
-                batch_id: payload.batch_id,
-                reference,
-                total_paid_minor: payload.total_paid_minor,
-                actor_user_id: ctx.user_id,
-            },
-        )
-        .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "remittance_create_failed",
-                "Remittance import could not be saved.",
-            )
-        })?;
-        Ok(object(remittance))
+    ) -> Result<ObjectResponse<NhisRemittanceReceipt>, ApiError> {
+        let actor = self.settlement_actor(ctx)?;
+        let receipt = nhis_settlement::allocate_remittance(self.pool(), actor, payload, &ctx.request_id)
+            .await
+            .map_err(|error| settlement_error(error, false, "nhis_remittance_write_unconfirmed",
+                "The remittance could not be confirmed. Check the original request before trying again."))?;
+        Ok(object(receipt))
     }
+
+    pub async fn own_remittance_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<ObjectResponse<NhisRemittanceReceipt>, ApiError> {
+        let actor = self.settlement_actor(ctx)?;
+        let receipt = nhis_settlement::own_remittance_receipt(self.pool(), actor, id)
+            .await
+            .map_err(|error| {
+                settlement_error(
+                    error,
+                    false,
+                    "nhis_remittance_receipt_unavailable",
+                    "The remittance receipt could not be loaded.",
+                )
+            })?
+            .ok_or_else(|| {
+                ApiError::not_found(
+                    "nhis_remittance_receipt_not_found",
+                    "The original remittance receipt was not found.",
+                )
+            })?;
+        Ok(object(receipt))
+    }
+
+    fn settlement_actor(
+        &self,
+        ctx: &hms_access::RequestContext,
+    ) -> Result<hms_db::auth::assurance::BusinessFactorActor, ApiError> {
+        common::require_nhis_access(ctx, self.facility_id())?;
+        hms_access::require_high_risk_facility_permission(
+            ctx,
+            self.facility_id(),
+            PermissionCode::NhisClaimManage,
+            Utc::now(),
+        )?;
+        crate::services::auth_factor::privileged_actor(ctx)
+    }
+}
+
+fn settlement_error(
+    error: anyhow::Error,
+    submission: bool,
+    fallback_code: &'static str,
+    fallback_message: &'static str,
+) -> ApiError {
+    use NhisSettlementConflict::*;
+    if crate::services::auth_factor::is_authority_error(&error) {
+        return crate::services::auth_factor::error(error);
+    }
+    let Some(conflict) = error.downcast_ref::<NhisSettlementConflict>() else {
+        return ApiError::conflict(fallback_code, fallback_message);
+    };
+    let code = match (submission, conflict) {
+        (_, BatchUnavailable) => {
+            return ApiError::not_found("nhis_batch_not_found", "NHIS batch was not found.")
+        }
+        (true, InvalidInput) => {
+            return ApiError::bad_request(
+                "nhis_submission_invalid",
+                "Review the export checksum and external submission reference.",
+            )
+        }
+        (false, InvalidInput) => {
+            return ApiError::bad_request(
+                "nhis_remittance_allocations_invalid",
+                "Review the current allocations, amounts and paid dates.",
+            )
+        }
+        (true, BatchIneligible | ClaimIneligible) => "nhis_submission_batch_ineligible",
+        (true, ReviewChanged) => "nhis_submission_review_changed",
+        (true, RequestConflict) => "nhis_submission_request_conflict",
+        (true, ReferenceUsed) => "nhis_submission_reference_used",
+        (false, BatchIneligible) => "nhis_remittance_batch_ineligible",
+        (false, ClaimIneligible) => "nhis_remittance_claim_ineligible",
+        (false, ReviewChanged) => "nhis_remittance_review_changed",
+        (false, RequestConflict) => "nhis_remittance_request_conflict",
+        (false, ReferenceUsed) => "nhis_remittance_reference_used",
+    };
+    let message = match conflict {
+        BatchIneligible => "The NHIS batch is not eligible for this action.",
+        ClaimIneligible => "One or more selected claims are not eligible.",
+        ReviewChanged => "The reviewed record changed. Load it again before continuing.",
+        RequestConflict => "This request identifier cannot be used for these details.",
+        ReferenceUsed => "This external reference has already been recorded.",
+        _ => fallback_message,
+    };
+    ApiError::conflict(code, message)
 }

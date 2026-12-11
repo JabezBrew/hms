@@ -1,24 +1,34 @@
+import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
+import { SCALAR_VITAL_LABELS } from '@/features/patients/chronicle/scalarVitals';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js';
 import { useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
-export const VitalsContent = ({ vitals }) => {
-  if (!vitals) return null;
-
+function groupedVitalItems(vitals) {
   const bloodPressure = vitals.blood_pressure
     || (vitals.blood_pressure_systolic && vitals.blood_pressure_diastolic
       ? `${vitals.blood_pressure_systolic}/${vitals.blood_pressure_diastolic}`
       : null);
 
-  const vitalItems = [
+  return [
     { label: 'Temp', value: vitals.temperature, unit: '°C' },
     { label: 'BP', value: bloodPressure, unit: '' },
     { label: 'HR', value: vitals.heart_rate || vitals.pulse, unit: ' bpm' },
     { label: 'SpO2', value: vitals.spo2 || vitals.oxygen_saturation, unit: '%' },
     { label: 'RR', value: vitals.respiratory_rate, unit: '/min' },
-  ].filter(item => item.value !== null && item.value !== undefined && String(item.value).trim() !== '');
+  ];
+}
+
+export const VitalsContent = ({ vitals }) => {
+  if (!vitals) return null;
+
+  const label = SCALAR_VITAL_LABELS.get(vitals.entry_type);
+  const items = label
+    ? [{ label, value: vitals.value, unit: vitals.unit ? ` ${vitals.unit}` : '' }]
+    : groupedVitalItems(vitals);
+  const vitalItems = items.filter(item => item.value !== null && item.value !== undefined && String(item.value).trim() !== '');
 
   return (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -41,12 +51,14 @@ export const LabResultContent = ({ result }) => {
 
   if (!result) return null;
 
-  if (result.test_name && !result.results) {
+  if ((result.ordered_definition || result.test_name) && !result.results) {
     return (
       <div className="space-y-2">
         <h4 className="font-medium text-foreground/90">
-          {result.test_name}
+          {result.test_name === '' ? 'Blank text' : result.test_name}
         </h4>
+        <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
+        {result.ordered_definition && <p className={result.is_critical ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{result.is_critical ? 'Critical' : 'Not assessed'}</p>}
         <div className="flex items-baseline gap-3">
           <span className={cn(
             'font-mono text-2xl',

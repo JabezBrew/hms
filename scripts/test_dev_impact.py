@@ -52,6 +52,8 @@ RUNNER_TESTS = {
     "scripts/test_dev_impact.py": ("test_test_dev.py",),
     "scripts/cargo_capture.py": ("test_cargo_capture.py", "test_test_dev.py"),
     "scripts/cargo-budget.py": ("test_cargo_budget.py", "test_cargo_capture.py", "test_test_dev.py"),
+    "scripts/check_architecture.py": ("test_check_architecture.py",),
+    "scripts/tests/test_check_architecture.py": ("test_check_architecture.py",),
 }
 
 # Recognize only rustfmt's ordinary free test functions. Anything outside

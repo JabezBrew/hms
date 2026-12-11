@@ -34,6 +34,22 @@ export const seriesApi = {
   async create(payload, { signal, currentMembership = false } = {}) { return write(() => v2Api.postSchedulingAppointmentSeries(payload, { signal }), (response) => confirmedSeries(response, { ...payload, verifyTimes: !currentMembership })); },
   async get(id, { signal } = {}) { return confirmedSeries(await v2Api.getSchedulingAppointmentSeriesById({ id }, { signal }), { id }); },
   async recover(clientRequestId, { signal, expected } = {}) { return confirmedSeries(await v2Api.getSchedulingAppointmentSeriesByRequest({ client_request_id: clientRequestId }, { signal }), expected); },
+  async previewRecurrence(query, { signal } = {}) {
+    const result = await v2Api.getSchedulingAppointmentSeriesRecurrencePreview({ query, signal });
+    const slots = result?.data?.slots;
+    const duration = Date.parse(query.anchor_ends_at) - Date.parse(query.anchor_starts_at);
+    if (!Array.isArray(slots) || slots.length !== query.occurrence_count
+      || slots[0]?.session_id !== query.anchor_session_id
+      || Date.parse(slots[0]?.starts_at) !== Date.parse(query.anchor_starts_at)
+      || slots.some((slot, index) => !slot.session_id || typeof slot.session_name !== 'string'
+        || Date.parse(slot.ends_at) - Date.parse(slot.starts_at) !== duration
+        || (index > 0 && Date.parse(slot.starts_at) < Date.parse(slots[index - 1].ends_at)))) {
+      throw new Error('Matching appointment slots could not be confirmed.');
+    }
+    return slots.map(({ session_id, session_name, practitioner_user_id, starts_at, ends_at }) => ({
+      session_id, session_name, ...(practitioner_user_id !== undefined ? { practitioner_user_id } : {}), start: starts_at, end: ends_at,
+    }));
+  },
   async cancel(id, payload, { signal } = {}) {
     return write(() => v2Api.postSchedulingAppointmentSeriesCancelFuture({ id }, payload, { signal }), (response) => {
       const value = response?.data;

@@ -23,6 +23,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useCreateReferral, useSubmitReferral } from "@/features/referrals/hooks";
 import { toast } from "sonner";
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { useAuth } from '@/lib/auth';
+import { ReferralRecipientField } from '@/features/referrals/components/ReferralRecipientField';
 
 /**
  * ReferralForm - Referral creation wizard
@@ -332,6 +336,9 @@ function ReferralFormContent({
   encounterId,
   onReferralCreated,
 }) {
+  const rust = isRustV2ApiMode();
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
   // Form state
   const [formData, setFormData] = useState(createReferralFormDraft);
 
@@ -349,8 +356,9 @@ function ReferralFormContent({
   const validate = () => {
     const newErrors = {};
 
-    if (!formData.department) {
+    if (rust ? !formData.destination || formData.destination.scope !== scope : !formData.department) {
       newErrors.department = "Department is required";
+      if (rust) newErrors.department = 'Select a current recipient.';
     }
     if (!formData.urgency) {
       newErrors.urgency = "Urgency level is required";
@@ -383,7 +391,12 @@ function ReferralFormContent({
       const referralType = isInpatientReferral() ? 'inpatient' : 'opd';
 
       // Create referral
-      const referralData = {
+      const referralData = rust ? {
+        patient: patientId,
+        destination: { kind: formData.destination.kind, id: formData.destination.id },
+        urgency: formData.urgency,
+        reason: formData.reason,
+      } : {
         patient: patientId,
         encounter: encounterId || null,
         referred_to_department: formData.department,
@@ -396,10 +409,10 @@ function ReferralFormContent({
       const createdReferral = await createReferral.mutateAsync(referralData);
 
       // Submit referral immediately
-      await submitReferral.mutateAsync(createdReferral.id);
+      if (!rust) await submitReferral.mutateAsync(createdReferral.id);
 
       toast.success("Referral submitted", {
-        description: `Referral #${createdReferral.referral_number} has been sent to ${formData.department}`,
+        description: `Referral #${createdReferral.referral_number} has been sent to ${rust ? formData.destination.label : formData.department}`,
       });
 
       if (onReferralCreated) {
@@ -431,11 +444,11 @@ function ReferralFormContent({
             <EmergencyReferralAlert />
           )}
 
-          <ReferralDestinationSection
+          {rust ? <ReferralRecipientField value={formData.destination} error={errors.department} onChange={recipient => updateField('destination', recipient)} /> : <ReferralDestinationSection
             formData={formData}
             errors={errors}
             onChange={updateField}
-          />
+          />}
 
           <ReferralUrgencySection
             formData={formData}
@@ -449,7 +462,7 @@ function ReferralFormContent({
             onChange={updateField}
           />
 
-          <ReferralNotice department={formData.department} />
+          <ReferralNotice department={rust ? formData.destination?.label : formData.department} />
         </div>
       </div>
 

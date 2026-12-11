@@ -37,7 +37,7 @@ export function SlideOver({ open, onClose, title, header, children, className })
             {/* Backdrop */}
             <div
                 className={cn(
-                    "fixed inset-0 bg-background/80 backdrop-blur-sm z-50 transition-opacity duration-300",
+                    "fixed inset-0 bg-foreground/25 backdrop-blur-[2px] z-50 transition-opacity duration-300",
                     open ? "opacity-100" : "opacity-0 pointer-events-none"
                 )}
                 onClick={onClose}
@@ -51,7 +51,7 @@ export function SlideOver({ open, onClose, title, header, children, className })
                 aria-labelledby="slideover-title"
                 tabIndex={-1}
                 className={cn(
-                    "fixed inset-y-0 left-auto right-0 z-50 m-0 h-auto max-h-none w-full max-w-none p-0 sm:w-[500px] bg-background border-0 border-l shadow-lg transform transition-transform duration-300 ease-in-out focus:outline-none",
+                    "fixed inset-y-0 left-auto right-0 z-50 m-0 h-auto max-h-none w-full max-w-none p-0 sm:w-[500px] bg-card border-0 border-l border-border shadow-[var(--shadow-card)] transform transition-transform duration-300 ease-in-out focus:outline-none",
                     open ? "translate-x-0" : "translate-x-full",
                     className
                 )}
@@ -60,8 +60,8 @@ export function SlideOver({ open, onClose, title, header, children, className })
                     {header ? (
                         header
                     ) : (
-                        <div className="flex items-center justify-between p-4 border-b">
-                            <h2 id="slideover-title" className="text-lg font-semibold">{title}</h2>
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
+                            <h2 id="slideover-title" className="font-display text-xl text-foreground">{title}</h2>
                             <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close panel">
                                 <X className="size-4" aria-hidden="true" />
                                 <span className="sr-only">Close</span>

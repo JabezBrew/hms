@@ -6,11 +6,29 @@ use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/v2/discharges/:discharge_case_id/medical-summary",
+            post(crate::handlers::medical_discharge_summary::submit),
+        )
+        .route(
+            "/api/v2/discharges/:discharge_case_id/medical-summary/requests/:request_id",
+            get(crate::handlers::medical_discharge_summary::receipt),
+        )
+        .route(
+            "/api/v2/discharges/:discharge_case_id/take-home",
+            get(crate::handlers::discharge_supply::clinical_list),
+        )
+        .route(
+            "/api/v2/discharges/:discharge_case_id/take-home/:prescription_id/review",
+            post(crate::handlers::discharge_supply::review),
+        )
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:admission_case_id/placement",get(crate::handlers::admission_moves::context))
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:admission_case_id/move-destinations",get(crate::handlers::admission_moves::destinations))
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:admission_case_id/moves",get(crate::handlers::admission_moves::history).post(crate::handlers::admission_moves::command))
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:admission_case_id/moves/:move_id",get(crate::handlers::admission_moves::detail))
         .route("/api/v2/patients/:patient_id/chronicle/admissions/:admission_case_id/move-requests/:request_id",get(crate::handlers::admission_moves::receipt))
+        .route("/api/v2/wards/:ward_id/primary-team-allocations",get(crate::handlers::admission_moves::primary_team_allocations).post(crate::handlers::admission_moves::configure_primary_team_allocation))
+        .route("/api/v2/wards/:ward_id/primary-team-allocations/requests/:request_id",get(crate::handlers::admission_moves::primary_team_allocation_receipt))
         .route(
             "/api/v2/nursing/fluid-observations",
             get(crate::handlers::fluid::list).post(crate::handlers::fluid::create),
@@ -113,6 +131,10 @@ pub fn routes() -> Router<AppState> {
             get(ward::get_admission_case),
         )
         .route(
+            "/api/v2/admissions/cases/:id/nursing-release",
+            get(ward::get_admission_nursing_release),
+        )
+        .route(
             "/api/v2/admissions/cases/:id/reserve-bed",
             post(ward::reserve_admission_bed),
         )
@@ -131,6 +153,10 @@ pub fn routes() -> Router<AppState> {
             get(ward::list_discharges).post(ward::request_discharge),
         )
         .route("/api/v2/discharges/:id", get(ward::get_discharge))
+        .route(
+            "/api/v2/discharges/:id/cancellation",
+            get(ward::get_discharge_cancellation),
+        )
         .route(
             "/api/v2/discharges/:id/cancel",
             post(ward::cancel_discharge),

@@ -1,4 +1,11 @@
+import { useSyncExternalStore } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { useAuth } from '@/lib/auth';
+import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
+import { networkClockCurrent } from '@/lib/api/v2/networkAccessGuard';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
 import { inventoryApi } from '@/features/inventory/api';
 import { hasMeaningfulQueryParams, immutableMetadataQueryOptions } from '@/lib/react-query';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
@@ -95,7 +102,7 @@ export const inventoryKeys = {
 
   // Controlled Discrepancies
   controlledDiscrepancies: () => [...inventoryKeys.all, 'controlledDiscrepancies'],
-  controlledDiscrepancyList: (filters) => [...inventoryKeys.controlledDiscrepancies(), 'list', { filters }],
+  controlledDiscrepancyList: (filters, scope) => [...inventoryKeys.controlledDiscrepancies(), 'list', scope, { filters }],
   pendingDiscrepancies: () => [...inventoryKeys.controlledDiscrepancies(), 'pending'],
 
   // Analytics
@@ -1546,11 +1553,21 @@ export function useRecordControlledCount() {
  * @returns {Object} Query result
  */
 export function useControlledDiscrepancies(filters = {}) {
-  return useQuery({
-    queryKey: inventoryKeys.controlledDiscrepancyList(filters),
-    queryFn: ({ signal }) => inventoryApi.getControlledDiscrepancies(filters, { signal }),
+  const { user } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
+  const rustV2 = isRustV2ApiMode();
+  const ready = !rustV2 || Boolean(user?.id && network?.networkConfirmed
+    && network.canRead && networkClockCurrent(network.networkDecision));
+  const scope = rustV2 && ready ? requestAuthorizationScope(user, transport) : null;
+  const query = useQuery({
+    queryKey: inventoryKeys.controlledDiscrepancyList(filters, scope),
+    queryFn: ({ signal }) => inventoryApi.getControlledDiscrepancies(filters, { signal, scope }),
+    enabled: ready,
+    retry: !rustV2,
     staleTime: 30 * 1000,
   });
+  return { ...query, ready };
 }
 
 /**

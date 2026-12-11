@@ -479,12 +479,20 @@ async fn lab33_membership_generation_counts_real_transitions_only_and_never_auth
 }
 
 #[tokio::test]
-async fn lab33_existing_inactive_link_noop_retains_exact_tuple_against_delete_both_orders() {
+async fn lab34_existing_inactive_link_noop_survives_both_delete_orders() {
     let f = F::new().await;
     let p = f.db.pool();
     let order = laboratory::create_order(p, f.order(vec![f.test], vec![]))
         .await
         .unwrap();
+    let original: serde_json::Value = sqlx::query_scalar(
+        "SELECT to_jsonb(t) FROM lab_order_tests t WHERE order_id=$1 AND test_id=$2",
+    )
+    .bind(order.id)
+    .bind(f.test)
+    .fetch_one(p)
+    .await
+    .unwrap();
     catalog::command(
         p,
         f.actor.clone(),
@@ -506,53 +514,45 @@ async fn lab33_existing_inactive_link_noop_retains_exact_tuple_against_delete_bo
         .execute(&mut *delete)
         .await
         .unwrap();
-    let refused = sqlx::query("DELETE FROM lab_order_tests WHERE order_id=$1 AND test_id=$2")
-        .bind(order.id)
-        .bind(f.test)
-        .execute(&mut *delete)
-        .await;
-    let code = refused.err().and_then(|e| {
-        e.as_database_error()
-            .and_then(|d| d.code())
-            .map(|v| v.to_string())
-    });
+    assert!(
+        sqlx::query("DELETE FROM lab_order_tests WHERE order_id=$1 AND test_id=$2")
+            .bind(order.id)
+            .bind(f.test)
+            .execute(&mut *delete)
+            .await
+            .is_err()
+    );
     delete.rollback().await.unwrap();
     noop.commit().await.unwrap();
-    assert_eq!(code.as_deref(), Some("55P03"));
-    let mut delete = p.begin().await.unwrap();
-    sqlx::query("DELETE FROM lab_order_tests WHERE order_id=$1 AND test_id=$2")
-        .bind(order.id)
-        .bind(f.test)
-        .execute(&mut *delete)
-        .await
-        .unwrap();
-    let attempt = sqlx::query(
+    // With no competing tuple lock,034 still refuses the actual deletion.
+    assert!(
+        sqlx::query("DELETE FROM lab_order_tests WHERE order_id=$1 AND test_id=$2")
+            .bind(order.id)
+            .bind(f.test)
+            .execute(p)
+            .await
+            .is_err()
+    );
+    sqlx::query(
         "INSERT INTO lab_order_tests(order_id,test_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
     )
     .bind(order.id)
     .bind(f.test)
     .execute(p)
-    .await;
-    let refused = attempt.is_err();
-    delete.commit().await.unwrap();
-    assert!(
-        refused,
-        "deletion-first cannot become an unlocked inactive-history exception"
-    );
-    assert!(sqlx::query(
-        "INSERT INTO lab_order_tests(order_id,test_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
+    .await
+    .unwrap();
+    let after: serde_json::Value = sqlx::query_scalar(
+        "SELECT to_jsonb(t) FROM lab_order_tests t WHERE order_id=$1 AND test_id=$2",
     )
     .bind(order.id)
     .bind(f.test)
-    .execute(p)
+    .fetch_one(p)
     .await
-    .is_err());
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM lab_order_tests WHERE order_id=$1")
-        .bind(order.id)
-        .fetch_one(p)
-        .await
-        .unwrap();
-    assert_eq!(count, 0);
+    .unwrap();
+    assert_eq!(
+        original, after,
+        "new034 no-op preserves retained original, not old033 deletion allowance"
+    );
 }
 
 #[tokio::test]
@@ -633,6 +633,37 @@ async fn lab33_retained_real_order_selection_refuses_availability_and_membership
 async fn lab33_existing_order_can_collect_enter_and_verify_after_source_disable() {
     let f = F::new().await;
     let p = f.db.pool();
+    let reviewer = Uuid::new_v4();
+    assert_ne!(reviewer, f.db.owner_user_id());
+    // A stored local reviewer keeps this source-disable control independent of
+    // self-verification policy; it does not manufacture public factor proof.
+    let stored_reviewer: Uuid = sqlx::query_scalar("INSERT INTO users(id,facility_id,email,display_name,password_hash,password_change_required) SELECT $1,facility_id,'lab33-reviewer@hms.local','Synthetic laboratory reviewer',password_hash,false FROM users WHERE id=$2 AND facility_id=$3 AND is_active RETURNING id")
+        .bind(reviewer).bind(f.db.owner_user_id()).bind(f.db.facility_id()).fetch_one(p).await.unwrap();
+    assert_eq!(stored_reviewer, reviewer);
+    for permission in [
+        hms_domain::deployment::PermissionCode::LaboratoryResultVerify,
+        hms_domain::deployment::PermissionCode::PatientDemographicsView,
+    ] {
+        sqlx::query("INSERT INTO user_permissions(user_id,permission_code) VALUES($1,$2)")
+            .bind(reviewer)
+            .bind(hms_db::codec::encode(permission).unwrap())
+            .execute(p)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO user_features(user_id,feature_key) VALUES($1,'laboratory')")
+        .bind(reviewer)
+        .execute(p)
+        .await
+        .unwrap();
+    for visibility in ["demographics", "laboratory"] {
+        sqlx::query("INSERT INTO user_patient_visibility(user_id,visibility) VALUES($1,$2)")
+            .bind(reviewer)
+            .bind(visibility)
+            .execute(p)
+            .await
+            .unwrap();
+    }
     let order = laboratory::create_order(p, f.order(vec![f.test], vec![]))
         .await
         .unwrap();
@@ -673,11 +704,14 @@ async fn lab33_existing_order_can_collect_enter_and_verify_after_source_disable(
     .await
     .unwrap();
     assert!(
-        laboratory::verify_result(p, f.db.facility_id(), result.id, f.db.owner_user_id())
+        laboratory::verify_result(p, f.db.facility_id(), result.id, reviewer)
             .await
             .unwrap()
             .is_some()
     );
     let witness:(i64,bool,i64)=sqlx::query_as("SELECT(SELECT count(*) FROM lab_order_tests WHERE order_id=$1 AND test_id=$2),(SELECT NOT is_active FROM lab_tests WHERE id=$2),(SELECT count(*) FROM lab_results WHERE id=$3 AND verified_at IS NOT NULL)").bind(order.id).bind(f.test).bind(result.id).fetch_one(p).await.unwrap();
     assert_eq!(witness, (1, true, 1));
+    let independent_review: bool = sqlx::query_scalar("SELECT entered_by_user_id=$2 AND verified_by_user_id=$3 FROM lab_results WHERE id=$1 AND facility_id=$4")
+        .bind(result.id).bind(f.db.owner_user_id()).bind(reviewer).bind(f.db.facility_id()).fetch_one(p).await.unwrap();
+    assert!(independent_review);
 }

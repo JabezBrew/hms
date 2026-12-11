@@ -9,6 +9,9 @@ use serde::Serialize;
 use sqlx::{FromRow, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
+mod review;
+pub use review::*;
+
 #[derive(FromRow)]
 struct Row {
     id: Uuid,
@@ -21,9 +24,11 @@ struct Row {
     owner_display_name: Option<String>,
     updated_at: DateTime<Utc>,
     body_template: Option<String>,
+    visibility: String,
 }
-const SELECT: &str = "SELECT t.id,t.title,t.note_type,t.is_active,t.current_revision AS version,t.current_revision_id,u.id AS owner_user_id,u.display_name AS owner_display_name,t.updated_at";
+const SELECT: &str = "SELECT t.id,t.title,t.note_type,t.is_active,t.current_revision AS version,t.current_revision_id,u.id AS owner_user_id,u.display_name AS owner_display_name,t.updated_at,t.visibility";
 fn item(row: &Row, actor: &NoteActor) -> anyhow::Result<GovernedNoteTemplateItem> {
+    let visibility = codec::decode(&row.visibility)?;
     Ok(GovernedNoteTemplateItem {
         id: row.id,
         title: row.title.clone(),
@@ -36,6 +41,7 @@ fn item(row: &Row, actor: &NoteActor) -> anyhow::Result<GovernedNoteTemplateItem
         can_manage: actor.can_manage
             && (row.owner_user_id == Some(actor.user_id) || actor.override_ownership),
         updated_at: row.updated_at,
+        visibility: (visibility != NoteTemplateVisibility::FacilityShared).then_some(visibility),
     })
 }
 async fn detail(
@@ -57,10 +63,12 @@ pub async fn get(
     let mut tx = pool.begin().await?;
     verify_actor(&mut tx, &mut actor).await?;
     let exists: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 FOR SHARE",
+        "SELECT id FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 AND (visibility='facility_shared' OR owner_user_id=$3 OR $4) FOR SHARE",
     )
     .bind(actor.facility_id)
     .bind(id)
+    .bind(actor.user_id)
+    .bind(actor.override_ownership)
     .fetch_optional(&mut *tx)
     .await?;
     exists.ok_or(NoteError::NotFound)?;
@@ -118,10 +126,12 @@ async fn history_root(
     let found: Option<Uuid> = hms_observability::observe_db_query(
         "clinical.note_template.history.root",
         sqlx::query_scalar(
-            "SELECT id FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 FOR SHARE",
+            "SELECT id FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 AND (visibility='facility_shared' OR owner_user_id=$3 OR $4) FOR SHARE",
         )
         .bind(actor.facility_id)
         .bind(id)
+        .bind(actor.user_id)
+        .bind(actor.override_ownership)
         .fetch_optional(&mut **tx),
     )
     .await?;
@@ -228,6 +238,11 @@ pub async fn list(
     verify_actor(&mut tx, &mut actor).await?;
     let mut q=QueryBuilder::<Postgres>::new(format!("{SELECT},NULL::text AS body_template FROM clinical_note_templates t LEFT JOIN users u ON u.id=t.owner_user_id AND u.facility_id=t.facility_id WHERE t.facility_id="));
     q.push_bind(actor.facility_id);
+    q.push(" AND (t.visibility='facility_shared' OR t.owner_user_id=")
+        .push_bind(actor.user_id)
+        .push(" OR ")
+        .push_bind(actor.override_ownership)
+        .push(")");
     match input.activity.unwrap_or(TemplateActivity::Active) {
         TemplateActivity::Active => {
             q.push(" AND t.is_active=TRUE");
@@ -278,7 +293,7 @@ async fn reserve(
     kind: &str,
     target: Option<Uuid>,
     payload: &impl Serialize,
-) -> anyhow::Result<Option<NoteTemplateCommandReceipt>> {
+) -> anyhow::Result<Option<serde_json::Value>> {
     if key.is_nil() {
         return Err(NoteError::InvalidInput.into());
     }
@@ -293,13 +308,7 @@ async fn reserve(
     {
         return Err(NoteError::RequestConflict.into());
     }
-    row.receipt
-        .map(|v| {
-            let mut r: NoteTemplateCommandReceipt = serde_json::from_value(v)?;
-            r.replayed = true;
-            Ok(r)
-        })
-        .transpose()
+    Ok(row.receipt)
 }
 async fn snapshot(
     tx: &mut Transaction<'_, Postgres>,
@@ -327,10 +336,26 @@ async fn finish(
         template,
         replayed: false,
     };
-    sqlx::query("UPDATE clinical_note_template_commands SET result_id=$3,receipt=$4 WHERE facility_id=$1 AND request_key_hash=$2").bind(actor.facility_id).bind(digest(key.as_bytes())).bind(id).bind(serde_json::to_value(&receipt)?).execute(&mut **tx).await?;
+    store_receipt(tx, actor, key, id, &receipt).await?;
     sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,'clinical_note_template',$6,$7)").bind(Uuid::new_v4()).bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(match action{NoteTemplateCommandAction::Created=>"clinical.note_template.created",NoteTemplateCommandAction::Changed=>"clinical.note_template.changed"}).bind(id).bind(serde_json::json!({"version":receipt.template.template.version})).execute(&mut **tx).await?;
     check_deadline(tx, actor).await?;
     Ok(receipt)
+}
+async fn store_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &NoteActor,
+    key: Uuid,
+    id: Uuid,
+    receipt: &impl Serialize,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE clinical_note_template_commands SET result_id=$3,receipt=$4 WHERE facility_id=$1 AND request_key_hash=$2").bind(actor.facility_id).bind(digest(key.as_bytes())).bind(id).bind(serde_json::to_value(receipt)?).execute(&mut **tx).await?;
+    Ok(())
+}
+
+fn replayed_receipt(value: serde_json::Value) -> anyhow::Result<NoteTemplateCommandReceipt> {
+    let mut result: NoteTemplateCommandReceipt = serde_json::from_value(value)?;
+    result.replayed = true;
+    Ok(result)
 }
 pub async fn record(
     pool: &PgPool,
@@ -356,11 +381,11 @@ pub async fn record(
     {
         check_deadline(&mut tx, &actor).await?;
         tx.commit().await?;
-        return Ok(saved);
+        return replayed_receipt(saved);
     }
     let id = Uuid::new_v4();
     let revision = Uuid::new_v4();
-    sqlx::query("INSERT INTO clinical_note_templates(id,facility_id,title,note_type,body_template,is_active,owner_user_id,current_revision,current_revision_id,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,1,$8,clock_timestamp())").bind(id).bind(actor.facility_id).bind(input.title).bind(codec::encode(input.note_type)?).bind(input.body_template).bind(input.is_active).bind(actor.user_id).bind(revision).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO clinical_note_templates(id,facility_id,title,note_type,body_template,is_active,owner_user_id,current_revision,current_revision_id,visibility,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,1,$8,$9,clock_timestamp())").bind(id).bind(actor.facility_id).bind(input.title).bind(codec::encode(input.note_type)?).bind(input.body_template).bind(input.is_active).bind(actor.user_id).bind(revision).bind(codec::encode(input.visibility.unwrap_or_default())?).execute(&mut *tx).await?;
     snapshot(&mut tx, &actor, id, revision, 1, None).await?;
     let result = finish(
         &mut tx,
@@ -390,7 +415,7 @@ pub async fn change(
     }
     let mut tx = pool.begin().await?;
     verify_actor(&mut tx, &mut actor).await?;
-    let row:Option<(Option<Uuid>,i64,String)>=sqlx::query_as("SELECT owner_user_id,current_revision,body_template FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 FOR UPDATE").bind(actor.facility_id).bind(id).fetch_optional(&mut *tx).await?;
+    let row:Option<(Option<Uuid>,i64,String)>=sqlx::query_as("SELECT owner_user_id,current_revision,body_template FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 AND (visibility='facility_shared' OR owner_user_id=$3 OR $4) FOR UPDATE").bind(actor.facility_id).bind(id).bind(actor.user_id).bind(actor.override_ownership).fetch_optional(&mut *tx).await?;
     let (owner, version, previous_body) = row.ok_or(NoteError::NotFound)?;
     if let Some(saved) = reserve(
         &mut tx,
@@ -404,7 +429,7 @@ pub async fn change(
     {
         check_deadline(&mut tx, &actor).await?;
         tx.commit().await?;
-        return Ok(saved);
+        return replayed_receipt(saved);
     }
     if owner != Some(actor.user_id) && !actor.override_ownership {
         return Err(NoteError::AuthorRequired.into());
@@ -450,10 +475,8 @@ pub async fn receipt(
 ) -> anyhow::Result<NoteTemplateCommandReceipt> {
     let mut tx = pool.begin().await?;
     verify_actor(&mut tx, &mut actor).await?;
-    let value:Option<serde_json::Value>=sqlx::query_scalar("SELECT receipt FROM clinical_note_template_commands WHERE facility_id=$1 AND actor_user_id=$2 AND request_key_hash=$3 AND receipt IS NOT NULL").bind(actor.facility_id).bind(actor.user_id).bind(digest(key.as_bytes())).fetch_optional(&mut *tx).await?;
-    let mut result: NoteTemplateCommandReceipt =
-        serde_json::from_value(value.ok_or(NoteError::NotFound)?)?;
-    result.replayed = true;
+    let value:Option<serde_json::Value>=sqlx::query_scalar("SELECT c.receipt FROM clinical_note_template_commands c JOIN clinical_note_templates t ON t.facility_id=c.facility_id AND t.id=c.result_id WHERE c.facility_id=$1 AND c.actor_user_id=$2 AND c.request_key_hash=$3 AND c.receipt IS NOT NULL AND c.command_kind IN ('record','change') AND (t.visibility='facility_shared' OR t.owner_user_id=$2 OR $4)").bind(actor.facility_id).bind(actor.user_id).bind(digest(key.as_bytes())).bind(actor.override_ownership).fetch_optional(&mut *tx).await?;
+    let result = replayed_receipt(value.ok_or(NoteError::NotFound)?)?;
     check_deadline(&mut tx, &actor).await?;
     tx.commit().await?;
     Ok(result)

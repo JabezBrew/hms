@@ -29,11 +29,23 @@ pub fn page_request<C>(
     max_limit: u8,
     build_cursor: impl FnOnce(DateTime<Utc>, Uuid) -> C,
 ) -> Result<CursorPage<C>, CursorListError> {
+    page_request_with(cursor, limit, default_limit, max_limit, |value| {
+        decode_cursor(value, build_cursor)
+    })
+}
+
+pub(crate) fn page_request_with<C>(
+    cursor: Option<&str>,
+    limit: Option<u8>,
+    default_limit: u8,
+    max_limit: u8,
+    decode: impl FnOnce(&str) -> Result<C, CursorListError>,
+) -> Result<CursorPage<C>, CursorListError> {
     let limit = limit.unwrap_or(default_limit).clamp(1, max_limit);
     let cursor = cursor
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| decode_cursor(value, build_cursor))
+        .map(decode)
         .transpose()?;
 
     Ok(CursorPage { cursor, limit })

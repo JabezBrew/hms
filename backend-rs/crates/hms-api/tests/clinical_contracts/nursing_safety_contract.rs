@@ -576,3 +576,346 @@ async fn reviewed_patient_mismatch_rejects_vital_and_task_creation_before_any_in
         );
     }
 }
+
+async fn requested_nursing_release(app: &TestApp) -> (Uuid, Uuid, Uuid) {
+    let (patient, admission, ward) = fixture(app).await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    sqlx::query(
+        "UPDATE admission_cases SET status='discharge_pending' WHERE facility_id=$1 AND id=$2",
+    )
+    .bind(facility)
+    .bind(admission)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let discharge = sqlx::query_scalar(
+        "INSERT INTO discharge_cases(id,facility_id,admission_case_id,patient_id,status)
+         VALUES(gen_random_uuid(),$1,$2,$3,'requested') RETURNING id",
+    )
+    .bind(facility)
+    .bind(admission)
+    .bind(patient)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    (discharge, admission, ward)
+}
+
+fn release_body(education: &str) -> Value {
+    json!({"education": education, "instructions": "Synthetic instructions"})
+}
+
+#[tokio::test]
+async fn discharge_nursing_release_keeps_first_author_and_normalized_narrative() {
+    let app = app().await;
+    let (discharge, admission, ward) = requested_nursing_release(&app).await;
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    grant_nursing(&app, limited, true).await;
+    let (nurse, _, _) = login(app.clone(), "limited@hms.local").await;
+    let path = format!("/api/v2/discharges/{discharge}/nursing-release");
+    let read_path = format!("/api/v2/admissions/cases/{admission}/nursing-release");
+
+    let denied = send(
+        app.clone(),
+        &nurse,
+        Method::POST,
+        path.clone(),
+        Some(release_body("Synthetic unassigned")),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "nursing_ward_access_denied"
+    );
+    let denied = send(app.clone(), &nurse, Method::GET, read_path.clone(), None).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "nursing_ward_access_denied"
+    );
+
+    assign(&app, limited, ward).await;
+    let (nurse, _, _) = login(app.clone(), "limited@hms.local").await;
+    let current = send(app.clone(), &nurse, Method::GET, read_path.clone(), None).await;
+    assert_eq!(current.status(), StatusCode::OK);
+    assert_eq!(current.headers()["cache-control"], "no-store");
+    let current = json_body(current).await;
+    let current = &current["data"];
+    assert_eq!(current["discharge_case_id"], json!(discharge));
+    assert_eq!(current["admission_case_id"], json!(admission));
+    assert_eq!(current["ward_id"], json!(ward));
+    assert_eq!(current["release_status"], "not_recorded");
+    assert_eq!(current["can_record"], true);
+    assert!(current.get("invoice_summary").is_none());
+    assert!(current.get("patient_display_name").is_none());
+    assert_eq!(
+        send(
+            app.clone(),
+            &nurse,
+            Method::GET,
+            format!("/api/v2/discharges/{discharge}"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let mut stale = release_body("Synthetic stale ward");
+    stale["expected_ward_id"] = json!(Uuid::new_v4());
+    let denied = send(app.clone(), &owner, Method::POST, path.clone(), Some(stale)).await;
+    assert_eq!(denied.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "nursing_context_changed"
+    );
+
+    let mut matching = release_body("Synthetic nurse education");
+    matching["expected_ward_id"] = json!(ward);
+    let (owner_response, nurse_response) = tokio::join!(
+        send(
+            app.clone(),
+            &owner,
+            Method::POST,
+            path.clone(),
+            Some(release_body("Synthetic owner education"))
+        ),
+        send(
+            app.clone(),
+            &nurse,
+            Method::POST,
+            path.clone(),
+            Some(matching)
+        ),
+    );
+    let (winner, loser, actor_id, education, saved, conflict) =
+        if owner_response.status() == StatusCode::OK {
+            (
+                &owner,
+                &nurse,
+                owner_id,
+                "Synthetic owner education",
+                owner_response,
+                nurse_response,
+            )
+        } else {
+            (
+                &nurse,
+                &owner,
+                limited,
+                "Synthetic nurse education",
+                nurse_response,
+                owner_response,
+            )
+        };
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert!(!json_body(saved).await.to_string().contains(education));
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(conflict).await["error"]["code"],
+        "discharge_nursing_release_already_recorded"
+    );
+
+    let pool = app.db_pool().await;
+    let release_sql = "SELECT nursing_release_education, nursing_release_instructions,
+        nursing_released_by_user_id, nursing_released_at FROM discharge_cases WHERE facility_id=$1 AND id=$2";
+    let recorded: (String, String, Uuid, chrono::DateTime<Utc>) = sqlx::query_as(release_sql)
+        .bind(app.state().facility_id())
+        .bind(discharge)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(recorded.0, education);
+    assert_eq!(recorded.1, "Synthetic instructions");
+    assert_eq!(recorded.2, actor_id);
+    for (token, own_result) in [(winner, true), (loser, false)] {
+        let current = send(app.clone(), token, Method::GET, read_path.clone(), None).await;
+        assert_eq!(current.status(), StatusCode::OK);
+        let current = json_body(current).await;
+        let current = &current["data"];
+        assert_eq!(current["release_status"], "recorded");
+        assert_eq!(current["can_record"], false);
+        assert_eq!(current["recorded_at"], json!(recorded.3));
+        assert_eq!(current["recorded_by_current_user"], own_result);
+        assert_eq!(current["education"], education);
+        assert_eq!(current["instructions"], "Synthetic instructions");
+    }
+    assert_eq!(
+        send(
+            app.clone(),
+            winner,
+            Method::POST,
+            path.clone(),
+            Some(release_body(&format!("  {education}  ")))
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            app.clone(),
+            loser,
+            Method::POST,
+            path,
+            Some(release_body(education))
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let after: (String, String, Uuid, chrono::DateTime<Utc>) = sqlx::query_as(release_sql)
+        .bind(app.state().facility_id())
+        .bind(discharge)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(after, recorded);
+    let events: Vec<Value> = sqlx::query_scalar(
+        "SELECT metadata FROM audit_events
+         WHERE facility_id=$1 AND resource_id=$2 AND event_type='nursing.discharge_release.recorded'",
+    ).bind(app.state().facility_id()).bind(discharge).fetch_all(&pool).await.unwrap();
+    assert_eq!(events, vec![json!({})]);
+}
+
+#[tokio::test]
+async fn discharge_nursing_release_keeps_incomplete_legacy_source_and_denies_summary_access() {
+    let app = app().await;
+    let (discharge, admission, ward) = requested_nursing_release(&app).await;
+    let pool = app.db_pool().await;
+    sqlx::query("UPDATE discharge_cases SET nursing_release_education = $1 WHERE id = $2")
+        .bind("Synthetic partial source")
+        .bind(discharge)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_nursing(&app, limited, false).await;
+    grant_test_patient_visibility(&app, limited, PatientDataVisibility::ClinicalSummary).await;
+    assign(&app, limited, ward).await;
+    let (nurse, _, _) = login(app.clone(), "limited@hms.local").await;
+    let read = format!("/api/v2/admissions/cases/{admission}/nursing-release");
+    let write = format!("/api/v2/discharges/{discharge}/nursing-release");
+    for (method, path, body) in [
+        (Method::GET, read.clone(), None),
+        (
+            Method::POST,
+            write.clone(),
+            Some(release_body("Synthetic introduction")),
+        ),
+    ] {
+        let denied = send(app.clone(), &nurse, method, path, body).await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            json_body(denied).await["error"]["code"],
+            "nursing_visibility_denied"
+        );
+    }
+
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let record = send(app.clone(), &owner, Method::GET, read.clone(), None).await;
+    assert_eq!(record.status(), StatusCode::OK);
+    let record = json_body(record).await;
+    assert_eq!(record["data"]["release_status"], "incomplete");
+    assert_eq!(record["data"]["can_record"], false);
+    assert_eq!(record["data"]["recorded_by_current_user"], false);
+    assert_eq!(record["data"]["education"], "Synthetic partial source");
+    assert!(record["data"]["recorded_at"].is_null());
+    assert!(record["data"]["instructions"].is_null());
+    let denied = send(
+        app.clone(),
+        &owner,
+        Method::POST,
+        write,
+        Some(release_body("Synthetic attempt to replace")),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "discharge_nursing_release_already_recorded"
+    );
+    let unchanged = send(app, &owner, Method::GET, read, None).await;
+    assert_eq!(json_body(unchanged).await["data"], record["data"]);
+}
+
+#[tokio::test]
+async fn discharge_nursing_release_source_wait_rechecks_network_publication() {
+    let app = app().await;
+    let (discharge, _, ward) = requested_nursing_release(&app).await;
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_nursing(&app, limited, true).await;
+    assign(&app, limited, ward).await;
+    let (token, _, _) = login(app.clone(), "limited@hms.local").await;
+    let facility = app.state().facility_id();
+    let pool = app.db_pool().await;
+    let mut held = pool.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM discharge_cases WHERE facility_id=$1 AND id=$2 FOR UPDATE",
+    )
+    .bind(facility)
+    .bind(discharge)
+    .fetch_one(&mut *held)
+    .await
+    .unwrap();
+    let copy = app.clone();
+    let pending = tokio::spawn(async move {
+        send(
+            copy,
+            &token,
+            Method::POST,
+            format!("/api/v2/discharges/{discharge}/nursing-release"),
+            Some(release_body("Synthetic publication fence")),
+        )
+        .await
+    });
+
+    wait_for_block(&pool, holder).await;
+    let policy = hms_db::network::get_policy(&pool, facility).await.unwrap();
+    let publication = hms_db::network::update_policy(
+        &pool,
+        hms_db::network::NetworkPolicyActor {
+            facility_id: facility,
+            user_id: None,
+            request_id: None,
+            reauth_deadline: None,
+            auth_versions: None,
+            session_id: None,
+            active_profile: None,
+            resolved_policy_version: None,
+        },
+        hms_domain::network::UpdateNetworkPolicyRequest {
+            client_request_id: Uuid::new_v4(),
+            expected_version: policy.version,
+            onsite_cidrs: vec!["192.0.2.254/32".to_owned()],
+            offsite_mode: hms_domain::network::NetworkOffsiteMode::Deny,
+            reason: "Synthetic release publication ordering".into(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(publication.policy.version, policy.version + 1);
+    held.commit().await.unwrap();
+    let denied = pending.await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "network_policy_changed"
+    );
+    let untouched: bool = sqlx::query_scalar(
+        "SELECT nursing_release_education IS NULL AND nursing_release_instructions IS NULL
+          AND nursing_released_by_user_id IS NULL AND nursing_released_at IS NULL
+         FROM discharge_cases WHERE facility_id=$1 AND id=$2",
+    )
+    .bind(facility)
+    .bind(discharge)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(untouched);
+}

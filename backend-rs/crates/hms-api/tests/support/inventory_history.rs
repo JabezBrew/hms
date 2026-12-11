@@ -12,13 +12,35 @@ where
     F: FnOnce(hms_db::PgPool, Uuid) -> Fut,
     Fut: std::future::Future<Output = T>,
 {
+    app_with_inventory_import_before(202610300030, items, import).await
+}
+
+pub(crate) async fn app_with_inventory_batches_before_location_guard<T, F, Fut>(
+    import: F,
+) -> (TestApp, T)
+where
+    F: FnOnce(hms_db::PgPool, Uuid) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    app_with_inventory_import_before(202610170028, &[], import).await
+}
+
+async fn app_with_inventory_import_before<T, F, Fut>(
+    first_current_migration: i64,
+    items: &[(Uuid, &str, &str, bool)],
+    import: F,
+) -> (TestApp, T)
+where
+    F: FnOnce(hms_db::PgPool, Uuid) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
     let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
     let pool = hms_db::connect(database.database_url()).await.unwrap();
     let historical = sqlx::migrate::Migrator {
         migrations: std::borrow::Cow::Owned(
             hms_db::migrate::MIGRATOR
                 .iter()
-                .filter(|m| m.version < 202610300030)
+                .filter(|m| m.version < first_current_migration)
                 .cloned()
                 .collect(),
         ),

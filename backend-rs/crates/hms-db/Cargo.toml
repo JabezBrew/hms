@@ -27,4 +27,5 @@ tokio.workspace = true
 uuid.workspace = true
 
 [features]
+lab-orders-trial = []
 test-support = []

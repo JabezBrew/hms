@@ -1,20 +1,25 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   labKeys,
   patchLabOrderStatusSummary,
+  useCreateLabSpecimen,
   useLabOrder,
   useLabPanel,
   useLabResult,
   useLabSpecimen,
   useLabTest,
+  useStartProcessingLabOrder,
 } from '../useLabQueries';
 import { laboratoryApi } from '@/features/laboratory/api';
+import { createClockHarness } from '@/features/laboratory/ordered-definition/__tests__/clockHarness';
 
 vi.mock('@/features/laboratory/api', () => ({
   laboratoryApi: {
+    createLabSpecimen: vi.fn(),
+    startProcessingLabOrder: vi.fn(),
     getLabTest: vi.fn(),
     getLabPanel: vi.fn(),
     getLabOrder: vi.fn(),
@@ -23,20 +28,9 @@ vi.mock('@/features/laboratory/api', () => ({
   },
 }));
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-        gcTime: 0,
-      },
-    },
-  });
-
-  return function Wrapper({ children }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  };
-}
+let harness;
+const createWrapper = () => harness.Wrapper;
+afterEach(() => { cleanup(); harness?.dispose(); });
 
 async function expectSuccessfulHook(render) {
   const { result } = renderHook(render, { wrapper: createWrapper() });
@@ -46,11 +40,12 @@ async function expectSuccessfulHook(render) {
 }
 
 describe('useLabQueries Rust V2 behavior', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     Object.values(laboratoryApi).forEach((mockFn) => {
       mockFn.mockResolvedValue({});
     });
+    harness = await createClockHarness();
   });
 
   it('threads React Query AbortSignal into lab detail reads', async () => {
@@ -75,6 +70,30 @@ describe('useLabQueries Rust V2 behavior', () => {
     expect(laboratoryApi.getLabResult).toHaveBeenCalledWith('result-1', {
       signal: expect.any(AbortSignal),
     });
+  });
+
+  it.each([
+    ['collection', useCreateLabSpecimen, { order: 'order-1', specimen_type: 'blood' }, 'ordered', 'collected'],
+    ['start processing', useStartProcessingLabOrder, 'order-1', 'collected', 'processing'],
+  ])('invalidates both native worklist buckets after %s', async (_action, useCommand, input, from, to) => {
+    const source = labKeys.ordersList({ status: from });
+    const target = labKeys.ordersList({ status: to });
+    const exact = labKeys.order('order-1');
+    const { client } = harness.model;
+    client.setQueryData(source, { results: [{ id: 'order-1' }] });
+    client.setQueryData(target, { results: [] });
+    client.setQueryData(exact, { id: 'order-1' });
+    laboratoryApi.createLabSpecimen.mockResolvedValue({ id: 'specimen-1', order: 'order-1' });
+    laboratoryApi.startProcessingLabOrder.mockResolvedValue({ id: 'order-1', status: 'processing' });
+
+    const { result } = renderHook(useCommand, { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.mutateAsync(input);
+    });
+
+    for (const key of [source, target, exact]) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
   });
 
   it('patches lab order status summaries without broad list invalidation', () => {

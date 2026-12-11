@@ -89,25 +89,26 @@ describe('Rust V2 dashboard bridge', () => {
         }),
       }),
     );
-    expect(response).toMatchObject({
-      kpis: {
-        active_patients: { count: 12 },
-        appointment_throughput: { scheduled: 3 },
-        billing: { open_invoices: 2 },
-      },
-      section_summaries: {
-        capacity: { status: 'normal' },
-        workforce: { status: 'normal' },
-        compliance: { status: 'normal' },
-      },
-      alerts_top: [],
-      action_queue_top: [],
+    expect(response).toEqual({
+      metrics: [
+        expect.objectContaining({ key: 'active_patients', label: 'Active Patients', value: 12 }),
+        expect.objectContaining({ key: 'waiting_visits', label: 'Waiting Visits', value: 3 }),
+        expect.objectContaining({ key: 'open_invoices', label: 'Open Invoices', value: 2 }),
+      ],
+      navigation: { groups: [] },
       meta: {
+        deployment_profile: 'hospital',
         generated_at: '2026-05-12T03:26:23Z',
         stale: false,
         refresh_queued: false,
       },
     });
+  });
+
+  it('keeps workforce and compliance details absent in Rust mode', async () => {
+    await expect(dashboardsApi.getAdminDashboardV2Workforce()).resolves.toBeNull();
+    await expect(dashboardsApi.getAdminDashboardV2Compliance()).resolves.toBeNull();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('adapts the Rust dashboard snapshot for the background critical-alert monitor', async () => {
@@ -299,96 +300,10 @@ describe('Rust V2 dashboard bridge', () => {
     }));
   });
 
-  it('builds the inpatient dashboard from bounded Rust ward, discharge, and task lists', async () => {
-    globalThis.fetch
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: [
-              {
-                admission_id: 'admission-1',
-                patient_id: 'patient-1',
-                patient_code: 'MRN-001',
-                patient_display_name: 'Ama Mensah',
-                ward_id: 'ward-1',
-                ward_name: 'Medical Ward',
-                bed_code: 'B-12',
-                admitted_at: '2026-05-12T07:00:00Z',
-                open_nursing_task_count: 2,
-              },
-            ],
-            page: { limit: 20, has_next: false, next_cursor: null },
-            meta: {},
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'discharge-1',
-                admission_case_id: 'admission-1',
-                patient_id: 'patient-1',
-                patient_code: 'MRN-001',
-                patient_display_name: 'Ama Mensah',
-                status: 'planned',
-                requested_at: '2026-05-12T08:00:00Z',
-              },
-            ],
-            page: { limit: 20, has_next: false, next_cursor: null },
-            meta: {},
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'task-1',
-                patient_id: 'patient-1',
-                patient_display_name: 'Ama Mensah',
-                task_type: 'care_plan_review',
-                status: 'pending',
-                due_at: '2026-05-12T10:00:00Z',
-              },
-            ],
-            page: { limit: 20, has_next: false, next_cursor: null },
-            meta: {},
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      );
-
-    const response = await dashboardsApi.getInpatientDashboard({ signal: new AbortController().signal });
-
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(
-      1,
-      'http://localhost:8080/api/v2/wards/board?limit=20',
-      expect.objectContaining({ method: 'GET' }),
-    );
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(
-      2,
-      'http://localhost:8080/api/v2/discharges?limit=20',
-      expect.objectContaining({ method: 'GET' }),
-    );
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(
-      3,
-      'http://localhost:8080/api/v2/nursing/tasks?limit=20',
-      expect.objectContaining({ method: 'GET' }),
-    );
-    expect(response).toEqual(expect.objectContaining({
-      new_admissions: [expect.objectContaining({ id: 'admission-1', patient_name: 'Ama Mensah' })],
-      my_patients: [expect.objectContaining({ id: 'admission-1', patient_id: 'patient-1' })],
-      planned_discharges: [expect.objectContaining({ id: 'discharge-1', patient_name: 'Ama Mensah' })],
-      pending: {
-        results_to_review: 0,
-        orders_to_sign: 1,
-      },
-    }));
+  it('withholds the unsupported inpatient dashboard before making protected requests', async () => {
+    await expect(dashboardsApi.getInpatientDashboard({ signal: new AbortController().signal }))
+      .rejects.toThrow('The inpatient dashboard is unavailable in Rust V2');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('builds the receptionist dashboard from bounded Rust appointments, patients, and billing summary', async () => {
@@ -490,7 +405,6 @@ describe('Rust V2 dashboard bridge', () => {
     const abortError = new DOMException('The operation was aborted.', 'AbortError');
     globalThis.fetch.mockRejectedValue(abortError);
 
-    await expect(dashboardsApi.getInpatientDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);
     await expect(dashboardsApi.getReceptionistDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);
     await expect(dashboardsApi.getAdminDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);
     await expect(dashboardsApi.getMyWorkDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);

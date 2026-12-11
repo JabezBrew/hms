@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+pub mod catalog_metadata;
+pub mod insurance_admin;
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceKind {
@@ -31,7 +34,7 @@ pub enum InvoiceStatus {
     Void,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PaymentMethod {
     Cash,
@@ -96,6 +99,30 @@ pub enum ClaimStatus {
     Submitted,
     Remitted,
     Rejected,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct AdmissionBillingQueueItem {
+    pub discharge_case_id: Uuid,
+    pub admission_case_id: Uuid,
+    pub patient_display_name: String,
+    pub requested_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct AdmissionBillingBalance {
+    pub discharge_case_id: Uuid,
+    pub admission_case_id: Uuid,
+    pub currencies: Vec<AdmissionBillingCurrencyBalance>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct AdmissionBillingCurrencyBalance {
+    pub currency: String,
+    pub patient_due_minor: String,
+    pub insurer_due_minor: String,
+    pub draft_claim_minor: String,
+    pub review_required_count: i64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
@@ -267,6 +294,8 @@ pub struct CashSessionListQuery {
     pub cursor: Option<String>,
     pub limit: Option<u8>,
     pub status: Option<CashSessionStatus>,
+    /// Limit results to sessions opened by the signed-in user.
+    pub mine: Option<bool>,
     pub search: Option<String>,
     pub is_flagged: Option<bool>,
 }
@@ -324,6 +353,8 @@ pub struct ServiceCatalogItem {
     pub code: String,
     pub name: String,
     pub service_kind: ServiceKind,
+    pub category_id: Option<Uuid>,
+    pub category_name: Option<String>,
     pub active: bool,
     pub active_price_id: Option<Uuid>,
     pub active_price_amount_minor: Option<i64>,
@@ -340,6 +371,46 @@ pub struct ServicePriceListItem {
     pub amount_minor: i64,
     pub currency: String,
     pub active: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishServicePriceVersionRequest {
+    pub client_request_id: Uuid,
+    pub baseline_price_id: Uuid,
+    pub amount_minor: i64,
+    pub effective_from: NaiveDate,
+    pub effective_until: NaiveDate,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServicePriceVersion {
+    pub id: Uuid,
+    pub baseline_price_id: Uuid,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub effective_from: NaiveDate,
+    pub effective_until: NaiveDate,
+    pub published_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServicePriceVersionReceipt {
+    pub service_id: Uuid,
+    pub client_request_id: Uuid,
+    pub published_by_user_id: Uuid,
+    pub reason: String,
+    pub version: ServicePriceVersion,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServicePriceBaseline {
+    pub id: Uuid,
+    pub service_name: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub utc_day: NaiveDate,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
@@ -392,6 +463,30 @@ pub struct InvoiceListItem {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InvoicePrintDetail {
+    pub id: Uuid,
+    pub patient_code: String,
+    pub patient_display_name: String,
+    pub invoice_number: String,
+    pub status: InvoiceStatus,
+    pub gross_amount_minor: i64,
+    pub paid_amount_minor: i64,
+    pub balance_minor: i64,
+    pub currency: String,
+    pub issued_at: DateTime<Utc>,
+    pub lines: Vec<InvoicePrintLine>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InvoicePrintLine {
+    pub description: String,
+    pub quantity: i64,
+    pub unit_amount_minor: i64,
+    pub line_amount_minor: i64,
+    pub currency: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct InvoiceLockState {
     pub invoice_id: Uuid,
     pub locked_at: Option<DateTime<Utc>>,
@@ -433,6 +528,40 @@ pub struct CreatePaymentRequest {
     pub amount_minor: i64,
     pub method: PaymentMethod,
     pub cash_session_id: Option<Uuid>,
+    pub client_request_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PaymentCreateResult {
+    #[serde(flatten)]
+    pub payment: PaymentListItem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_receipt: Option<PaymentCommandReceipt>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PaymentCommandReceipt {
+    pub actor_user_id: Uuid,
+    pub reviewed_input: PaymentCommandReviewedInput,
+    pub result: PaymentCommandResult,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct PaymentCommandReviewedInput {
+    pub client_request_id: Uuid,
+    pub invoice_id: Uuid,
+    pub method: PaymentMethod,
+    pub amount_minor: i64,
+    pub cash_session_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PaymentCommandResult {
+    pub id: Uuid,
+    pub receipt_number: String,
+    pub currency: String,
+    pub status: PaymentStatus,
+    pub paid_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -789,6 +918,52 @@ pub struct NhisBatchExport {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NhisSettlementClaim {
+    pub claim_id: Uuid,
+    pub claim_number: String,
+    pub invoice_number: String,
+    pub status: ClaimStatus,
+    pub payer_receivable_minor: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NhisBatchSettlementReview {
+    pub batch_id: Uuid,
+    pub batch_number: String,
+    pub status: NhisBatchStatus,
+    pub currency: String,
+    pub export_checksum: Option<String>,
+    pub submission_reference: Option<String>,
+    pub claims: Vec<NhisSettlementClaim>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordNhisBatchSubmissionRequest {
+    pub client_request_id: Uuid,
+    pub expected_export_checksum: String,
+    pub submission_reference: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NhisBatchSubmissionResult {
+    pub batch_id: Uuid,
+    pub batch_number: String,
+    pub export_checksum: String,
+    pub submission_reference: String,
+    pub submitted_at: DateTime<Utc>,
+    pub status: NhisBatchStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NhisBatchSubmissionReceipt {
+    pub client_request_id: Uuid,
+    pub recorded_by_user_id: Uuid,
+    pub reviewed_input: RecordNhisBatchSubmissionRequest,
+    pub result: NhisBatchSubmissionResult,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct RemittanceImportListItem {
     pub id: Uuid,
     pub batch_id: Uuid,
@@ -799,11 +974,32 @@ pub struct RemittanceImportListItem {
     pub imported_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NhisRemittanceAllocation {
+    pub claim_id: Uuid,
+    pub expected_payer_receivable_minor: i64,
+    pub paid_amount_minor: i64,
+    pub paid_date: NaiveDate,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateRemittanceImportRequest {
+    pub client_request_id: Uuid,
     pub batch_id: Uuid,
     pub reference: String,
+    pub currency: String,
     pub total_paid_minor: i64,
+    pub allocations: Vec<NhisRemittanceAllocation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NhisRemittanceReceipt {
+    pub client_request_id: Uuid,
+    pub recorded_by_user_id: Uuid,
+    pub reviewed_input: CreateRemittanceImportRequest,
+    pub result: RemittanceImportListItem,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -881,6 +1077,45 @@ pub struct OpenCashSessionRequest {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct CloseCashSessionRequest {
     pub counted_cash_minor: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CashSessionReviewQuery {
+    /// When supplied, return only the current actor's exact original review.
+    pub request_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordCashSessionReviewRequest {
+    pub client_request_id: Uuid,
+    pub expected_closed_at: DateTime<Utc>,
+    pub notes: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CashSessionCloseEvidence {
+    pub closed_at: DateTime<Utc>,
+    pub counted_cash_minor: i64,
+    pub expected_cash_minor: i64,
+    pub variance_minor: i64,
+    pub currency: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CashSessionReview {
+    pub reviewed_by_user_id: Uuid,
+    pub reviewed_at: DateTime<Utc>,
+    pub notes: Option<String>,
+    pub close: CashSessionCloseEvidence,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CashSessionReviewDetail {
+    pub cash_session_id: Uuid,
+    pub close: CashSessionCloseEvidence,
+    pub review: Option<CashSessionReview>,
 }
 
 #[cfg(test)]
@@ -988,4 +1223,62 @@ mod tests {
         });
         assert_eq!(remittance.search.as_deref(), Some("remittance"));
     }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CashMovementDirection {
+    In,
+    Out,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CashMovementKind {
+    FloatIn,
+    FloatOut,
+    CashDrop,
+    Expense,
+    Adjustment,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordCashMovementRequest {
+    pub client_request_id: Uuid,
+    pub movement_type: CashMovementKind,
+    pub direction: CashMovementDirection,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub reference: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CashMovement {
+    pub id: Uuid,
+    pub cash_session_id: Uuid,
+    pub recorded_by_user_id: Uuid,
+    pub movement_type: CashMovementKind,
+    pub direction: CashMovementDirection,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub reference: Option<String>,
+    pub notes: Option<String>,
+    pub recorded_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CashMovementReceipt {
+    pub client_request_id: Uuid,
+    pub recorded_by_user_id: Uuid,
+    pub reviewed_input: RecordCashMovementRequest,
+    pub result: CashMovement,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct CashMovementListQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<u8>,
 }

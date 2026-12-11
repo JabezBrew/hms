@@ -57,6 +57,9 @@ impl PrivilegedDeadline {
     pub fn expires_at(self) -> DateTime<Utc> {
         self.authority.min(self.password).min(self.factor)
     }
+    pub(crate) fn factor_verified_at(self) -> DateTime<Utc> {
+        self.factor_verified_at
+    }
     pub(crate) fn check_at(self, at: DateTime<Utc>) -> Result<(), FactorError> {
         if at >= self.authority {
             return Err(FactorError::AuthorizationExpired);
@@ -1139,6 +1142,14 @@ pub async fn check_session_deadline_tx(tx: &mut Tx<'_>, end: DateTime<Utc>) -> a
     deadline(tx, end).await
 }
 
+/// Retain the ordinary session's identity and epoch without taking writer locks.
+pub(crate) async fn require_read_session_tx(
+    tx: &mut Tx<'_>,
+    actor: &mut WebAuthnActor,
+) -> anyhow::Result<()> {
+    session_locked(tx, actor, false).await.map(|_| ())
+}
+
 pub async fn require_bound_privileged_tx(
     tx: &mut Tx<'_>,
     actor: &mut WebAuthnActor,
@@ -1217,6 +1228,27 @@ pub async fn require_current_feature_tx(
     actor: &WebAuthnActor,
     feature: FeatureKey,
 ) -> anyhow::Result<()> {
+    require_current_facility_feature_tx(tx, actor, feature).await?;
+    let user_enabled: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM user_features WHERE user_id=$1 AND feature_key=$2)",
+    )
+    .bind(actor.user_id)
+    .bind(codec::encode(feature)?)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !user_enabled {
+        return Err(FactorError::AuthorizationExpired.into());
+    }
+    Ok(())
+}
+
+/// Workflows with dedicated per-user permission grants can gate availability
+/// by facility entitlement without requiring a second user feature grant.
+pub(crate) async fn require_current_facility_feature_tx(
+    tx: &mut Tx<'_>,
+    actor: &WebAuthnActor,
+    feature: FeatureKey,
+) -> anyhow::Result<()> {
     let configured: Option<bool> = sqlx::query_scalar(
         "SELECT enabled FROM facility_feature_entitlements WHERE facility_id=$1 AND feature_key=$2",
     )
@@ -1230,14 +1262,7 @@ pub async fn require_current_feature_tx(
             .copied()
             .unwrap_or(false)
     });
-    let user_enabled: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM user_features WHERE user_id=$1 AND feature_key=$2)",
-    )
-    .bind(actor.user_id)
-    .bind(codec::encode(feature)?)
-    .fetch_one(&mut **tx)
-    .await?;
-    if !enabled || !user_enabled {
+    if !enabled {
         return Err(FactorError::AuthorizationExpired.into());
     }
     Ok(())

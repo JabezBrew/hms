@@ -1,3 +1,4 @@
+import { OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
@@ -59,7 +60,7 @@ const ClinicalSummarySidebar = ({
   return (
     <aside
       className={cn(
-        "w-80 min-h-0 overflow-y-auto bg-background border-r border-border p-6 space-y-6",
+        "w-80 min-h-0 overflow-y-auto bg-[var(--surface-sidebar)] border-r border-border p-6 space-y-6",
         "chronicle-scrollbar",
         className
       )}
@@ -525,9 +526,10 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
                   : "bg-card/50 border-border"
               )}
             >
-              <span className="min-w-0 truncate text-sm text-foreground/80">
-                {result.name}
-              </span>
+              <div className="min-w-0 text-sm text-foreground/80">
+                <p className="break-words [overflow-wrap:anywhere]">{result.name === '' ? 'Blank text' : result.name}</p>
+                <OrderedDefinitionStatus definition={result.ordered_definition} currentLabel={result.name} />
+              </div>
               <span className={cn(
                 "shrink-0 font-mono text-xs",
                 result.is_abnormal ? "text-amber-600" : "text-muted-foreground"

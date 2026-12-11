@@ -19,10 +19,12 @@ describe('chronicle workspace registry', () => {
       'note',
       'noteTemplatePreview',
       'vitals',
+      'configuredCharts',
       'prescription',
       'labs',
       'referral',
       'referralResponse',
+      'patientConsent',
       'crossFacility',
       'receiveRecord',
       'medicationHistory',
@@ -102,6 +104,24 @@ describe('chronicle workspace registry', () => {
     const context={patient:{current_admission_id:'current-admission'},selectedAdmissionId:'selected-admission',clinicalPermissions:{can_view_full_clinical:true}};
     expect(buildChronicleWorkspaceProps('handover',context)).toMatchObject({admission:{id:'selected-admission'},clinicalPermissions:{can_view_full_clinical:true}});
     expect(buildChronicleWorkspaceProps('handover',{...context,selectedAdmissionId:null}).admission).toEqual({id:'current-admission'});
+  });
+
+  it('binds outpatient handover to the explicitly selected encounter and its recorded visit', () => {
+    const context = {
+      patient: { current_admission_id: 'another-admission' },
+      selectedEncounterId: 'selected-encounter',
+      selectedEncounter: { id: 'selected-encounter', visit_id: 'recorded-visit', encounter_type: 'outpatient', status: 'in-progress' },
+    };
+    expect(buildChronicleWorkspaceProps('handover', context)).toMatchObject({
+      admission: null,
+      outpatient: { encounterId: 'selected-encounter', visitId: 'recorded-visit', active: true },
+    });
+    const closed = { ...context, selectedEncounter: { ...context.selectedEncounter, status: 'completed' } };
+    expect(buildChronicleWorkspaceProps('handover', closed).outpatient.active).toBe(false);
+    expect(buildChronicleWorkspaceProps('handover', { ...context, selectedEncounterId: 'other' }).outpatient).toBeNull();
+    expect(buildChronicleWorkspaceProps('handover', { ...context, selectedEncounter: { ...context.selectedEncounter, visit_id: null } })).toMatchObject({ outpatientUnavailable: true, outpatient: null, admission: null });
+    expect(buildChronicleWorkspaceProps('handover', { ...context, chronicleAllHistory: true }).outpatient).toBeNull();
+    expect(buildChronicleWorkspaceProps('handover', { ...context, selectedAdmissionId: 'reviewed-admission' }).admission.id).toBe('reviewed-admission');
   });
 
   it('builds historical medication workspace props without requiring an admission', () => {

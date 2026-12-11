@@ -76,14 +76,14 @@ export function LoginForm() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[420px] flex-col justify-center gap-8 px-5 sm:w-[380px] sm:px-0">
+    <div className="mx-auto flex w-full flex-col justify-center gap-7">
       {/* Header */}
       <div className="flex flex-col items-center gap-4 text-center">
-        <div className="flex size-14 items-center justify-center rounded-full bg-amber-500/10 text-amber-600">
-          <LogIn className="size-7" aria-hidden="true" />
+        <div className="flex size-14 items-center justify-center rounded-2xl border border-border bg-secondary text-primary">
+          <LogIn className="size-6" aria-hidden="true" />
         </div>
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
+        <div className="space-y-1.5">
+          <h1 className="font-display text-3xl text-foreground">
             Welcome Back
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -143,7 +143,7 @@ export function LoginForm() {
               </Label>
               <a
                 href="/reset-password"
-                className="text-xs font-medium text-amber-600 hover:text-amber-700 transition-colors"
+                className="text-xs font-medium text-primary hover:underline underline-offset-4 transition-colors"
               >
                 Forgot password?
               </a>
@@ -179,7 +179,7 @@ export function LoginForm() {
         <Button
           type="submit"
           disabled={isLoading}
-          className="w-full h-11 bg-amber-600 hover:bg-amber-700 text-white font-medium"
+          className="w-full h-11 font-medium"
         >
           {isLoading ? "Signing in..." : "Sign In"}
         </Button>

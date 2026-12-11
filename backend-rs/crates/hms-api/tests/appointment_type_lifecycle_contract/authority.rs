@@ -84,6 +84,17 @@ async fn ordinary_scheduling_manager_renews_actual_password_without_admin_or_fac
         receipt["data"]["recorded_by_user_id"],
         claims.sub.to_string()
     );
+    let service_id = service_id(&receipt["data"]);
+    let creator_query =
+        "SELECT created_by_user_id FROM appointment_types WHERE facility_id = $1 AND id = $2";
+    let creator: Option<Uuid> = sqlx::query_scalar(creator_query)
+        .bind(app.state().facility_id())
+        .bind(service_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(creator, Some(claims.sub));
+
     let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
     let key = receipt["data"]["client_request_id"].as_str().unwrap();
     let before = effects(&app).await;
@@ -100,6 +111,31 @@ async fn ordinary_scheduling_manager_renews_actual_password_without_admin_or_fac
         StatusCode::NOT_FOUND
     );
     assert_eq!(effects(&app).await, before);
+    let (status, update) = request(
+        &app,
+        &owner,
+        Method::POST,
+        &format!("/api/v2/scheduling/services/{service_id}/metadata"),
+        Some(json!({
+            "client_request_id": Uuid::new_v4(),
+            "expected_version": 1,
+            "name": "Synthetic updated service",
+            "default_duration_minutes": 45,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        update["data"]["recorded_by_user_id"],
+        access_claims(&owner).sub.to_string()
+    );
+    let creator_after_update: Option<Uuid> = sqlx::query_scalar(creator_query)
+        .bind(app.state().facility_id())
+        .bind(service_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(creator_after_update, creator);
 }
 #[tokio::test]
 async fn demographics_visibility_and_deployed_feature_are_independent_of_manage_permission() {

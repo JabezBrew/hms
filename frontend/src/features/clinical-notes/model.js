@@ -67,8 +67,14 @@ export function notePayload(form, { requestId, revision = null, encounterId = nu
   const sections = templateSections(revision);
   if (sections.length) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Complete the selected template sections before review.');
-    const known = new Set(sections.map((item) => item.id)); const byKey = new Map(Object.entries(parsed).map(([key, value]) => [sectionKey(key), value]));
-    if (Object.keys(parsed).some((key) => !key.startsWith('_') && !known.has(sectionKey(key)))) throw new Error('This note does not match the captured template sections.');
+    const known = new Set(sections.map((item) => item.id));
+    const byKey = new Map();
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key.startsWith('_')) continue;
+      const normalized = sectionKey(key);
+      if (!known.has(normalized) || byKey.has(normalized)) throw new Error('This note does not match the captured template sections.');
+      byKey.set(normalized, value);
+    }
     const present = (value) => typeof value === 'string' ? Boolean(value.trim()) : value && typeof value === 'object' ? Object.keys(value).length > 0 : value !== null && value !== undefined;
     if (sections.some((item) => item.required && !present(byKey.get(item.id)))) throw new Error('Complete each required template section before saving.');
   }

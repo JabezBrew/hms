@@ -276,7 +276,21 @@ pub async fn execute(
         )
         .await?;
         let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO appointment_types(id,facility_id,code,name,default_duration_minutes,created_at,updated_at)VALUES($1,$2,$3,$4,$5,$6,$6)").bind(id).bind(actor.facility_id).bind(code).bind(name).bind(default_duration_minutes).bind(now).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO appointment_types (
+                id, facility_id, code, name, default_duration_minutes, created_by_user_id,
+                created_at, updated_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
+        )
+        .bind(id)
+        .bind(actor.facility_id)
+        .bind(code)
+        .bind(name)
+        .bind(default_duration_minutes)
+        .bind(actor.user_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
         (locked_type(&mut tx, actor.facility_id, id).await?, true)
     } else {
         let id = id.ok_or(AppointmentTypeError::Invalid)?;

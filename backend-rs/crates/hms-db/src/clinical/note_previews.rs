@@ -155,6 +155,7 @@ pub async fn preview(
 ) -> anyhow::Result<ClinicalNoteTemplatePreview> {
     validate(&input)?;
     let mut tx = pool.begin().await?;
+    let may_override_template = actor.override_ownership;
     authority(&mut tx, &mut actor).await?;
     let patient = patient(&mut tx, &actor, patient_id).await?;
     prescription_courses::validate_care_context_tx(
@@ -172,11 +173,23 @@ pub async fn preview(
             error
         }
     })?;
-    let active:Option<bool>=observe_db_query("clinical.note_preview.template",sqlx::query_scalar(
-        "SELECT is_active FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 FOR SHARE",
+    let root:Option<(bool, String, Option<Uuid>)>=observe_db_query("clinical.note_preview.template",sqlx::query_as(
+        "SELECT is_active,visibility,owner_user_id FROM clinical_note_templates WHERE facility_id=$1 AND id=$2 FOR SHARE",
     ).bind(actor.facility_id).bind(input.template_id).fetch_optional(&mut *tx)).await?;
-    if active != Some(true) {
+    let Some((true, visibility, owner)) = root else {
         return Err(PreviewError::SourceUnavailable.into());
+    };
+    if visibility == "private" && owner != Some(actor.user_id) {
+        if !may_override_template {
+            return Err(PreviewError::SourceUnavailable.into());
+        }
+        medication_access::require_current_features_tx(
+            &mut tx,
+            actor.facility_id,
+            actor.authorization.active_profile,
+            &[FeatureKey::Admin],
+        )
+        .await?;
     }
     let revision:Option<(i64,String)>=observe_db_query("clinical.note_preview.revision",sqlx::query_as(
         "SELECT version,body_template FROM clinical_note_template_revisions WHERE facility_id=$1 AND template_id=$2 AND id=$3",

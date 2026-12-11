@@ -56,4 +56,26 @@ describe('Rust medication history cursor controls', () => {
     expect(screen.queryByText('No medication history found')).not.toBeInTheDocument();
     client.clear();
   });
+
+  it('rejects a loop to an already visited cursor while allowing a return to the earlier page', async () => {
+    globalThis.fetch.mockImplementation(async (url) => {
+      const cursor = new URL(url).searchParams.get('cursor');
+      return new Response(JSON.stringify({
+        data: [{ id: cursor || 'newer', patient_id: 'selected-patient', admission_case_id: 'synthetic-admission',
+          medication_name: cursor ? 'Older synthetic medication' : 'Newer synthetic medication',
+          status: 'scheduled', scheduled_at: '2026-05-12T10:00:00Z' }],
+        page: { has_next: true, next_cursor: 'repeated-cursor' },
+      }), { headers: { 'content-type': 'application/json' } });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><MedicationHistorySlideOver open patient={{ id: 'selected-patient' }} onClose={vi.fn()} /></QueryClientProvider>);
+    await screen.findByText('Newer synthetic medication');
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Medication history could not be loaded');
+    expect(screen.queryByText('Older synthetic medication')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to previous page' }));
+    await screen.findByText('Newer synthetic medication');
+    client.clear();
+  });
 });

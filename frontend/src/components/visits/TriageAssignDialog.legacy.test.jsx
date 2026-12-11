@@ -67,7 +67,7 @@ function renderDialog() {
   );
 }
 
-describe('TriageAssignDialog Rust V2 guards', () => {
+describe('Legacy triage clinic assignment', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clinicsApi.list.mockResolvedValue([]);
@@ -78,26 +78,13 @@ describe('TriageAssignDialog Rust V2 guards', () => {
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
-  it('requires a practitioner assignment in Rust V2 mode', () => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
-
-    renderDialog();
-
-    expect(screen.getByText('Practitioner *')).toBeInTheDocument();
-    expect(screen.getByText(/select a practitioner before assigning/i)).toBeInTheDocument();
-    expect(screen.queryByText(/rust v2/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('Any available')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /assign to clinic/i })).toBeDisabled();
-  });
-
-  it('keeps pooled practitioner assignment available outside Rust V2 mode', () => {
+  it('permits pooled practitioner assignment', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
 
     renderDialog();
 
     expect(screen.getByText('Practitioner (Optional)')).toBeInTheDocument();
     expect(screen.getByText('Any available')).toBeInTheDocument();
-    expect(screen.queryByText(/select a practitioner before assigning/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /assign to clinic/i })).not.toBeDisabled();
   });
 });

@@ -89,6 +89,11 @@ pub fn routes() -> Router<AppState> {
             axum::routing::post(patients::end_break_glass_grants),
         )
         .route(
+            "/api/v2/patients/:id/contact-details",
+            get(patients::get_patient_contact_details)
+                .patch(patients::update_patient_contact_details),
+        )
+        .route(
             "/api/v2/patients/:id",
             get(patients::get_patient).patch(patients::update_patient),
         )

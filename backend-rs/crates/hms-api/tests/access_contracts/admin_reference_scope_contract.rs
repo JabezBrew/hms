@@ -97,6 +97,92 @@ async fn organization_parent_must_be_active_and_local_before_creation() {
     assert_eq!(effects, 0);
     assert_eq!(api_post_json(f.app.clone(),&f.actor,"/api/v2/admin/org-units",json!({"client_request_id":Uuid::new_v4(),"code":"REF-VALID-CHILD","name":"Synthetic valid child","unit_type":"department","parent_unit_id":f.local})).await.status(),StatusCode::OK);
 }
+
+#[tokio::test]
+async fn organization_directory_filters_hierarchy_before_pagination() {
+    let f = fixture().await;
+    let facility = f.app.state().facility_id();
+    let [root, second_root, child, second_child, inactive_child] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    for (id, parent, code, active, sequence) in [
+        (root, None, "HIERARCHY-ROOT", true, 3),
+        (second_root, None, "HIERARCHY-OTHER-ROOT", true, 4),
+        (child, Some(root), "HIERARCHY-CHILD", true, 1),
+        (second_child, Some(root), "HIERARCHY-OTHER-CHILD", true, 2),
+        (
+            inactive_child,
+            Some(root),
+            "HIERARCHY-CLOSED-CHILD",
+            false,
+            0,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO organization_units
+                (id, facility_id, parent_unit_id, code, name, unit_type, is_active, created_at)
+             VALUES ($1, $2, $3, $4, $4, 'department', $5,
+                     TIMESTAMPTZ '2000-01-01 00:00:00+00' + $6::integer * INTERVAL '1 second')",
+        )
+        .bind(id)
+        .bind(facility)
+        .bind(parent)
+        .bind(code)
+        .bind(active)
+        .bind(sequence)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    }
+
+    let list = async |query: &str| {
+        let response = api_get(
+            f.app.clone(),
+            &f.actor,
+            format!("/api/v2/admin/org-units?{query}"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        json_body(response).await
+    };
+    let roots_query = "roots_only=true&unit_type=department&is_active=true&limit=1";
+    let roots = list(roots_query).await;
+    assert_eq!(roots["data"].as_array().unwrap().len(), 1);
+    assert_eq!(roots["data"][0]["id"], root.to_string());
+    let cursor = roots["page"]["next_cursor"].as_str().unwrap();
+    let roots = list(&format!("{roots_query}&cursor={cursor}")).await;
+    assert_eq!(roots["data"][0]["id"], second_root.to_string());
+
+    let children_query = format!("parent_unit_id={root}&is_active=true&limit=1");
+    let children = list(&children_query).await;
+    assert_eq!(children["data"][0]["id"], child.to_string());
+    let cursor = children["page"]["next_cursor"].as_str().unwrap();
+    let children = list(&format!("{children_query}&cursor={cursor}")).await;
+    assert_eq!(children["data"][0]["id"], second_child.to_string());
+    assert_eq!(children["page"]["has_next"], false);
+
+    let children = list(&format!("parent_unit_id={root}&is_active=false")).await;
+    assert_eq!(children["data"].as_array().unwrap().len(), 1);
+    assert_eq!(children["data"][0]["id"], inactive_child.to_string());
+
+    let foreign_parent = list(&format!("parent_unit_id={}", f.foreign)).await;
+    assert_eq!(foreign_parent["data"], json!([]));
+    let roots = list("roots_only=true&limit=100").await;
+    assert!(roots["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|unit| unit["id"] != f.legacy_child.to_string()));
+
+    let limited = Actor::login(&f.app, "limited@hms.local").await;
+    let denied = api_get(
+        f.app.clone(),
+        &limited,
+        format!("/api/v2/admin/org-units?{roots_query}"),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn position_organization_and_optional_template_must_belong_to_actual_facility() {
     let f = fixture().await;

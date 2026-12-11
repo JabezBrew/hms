@@ -284,7 +284,7 @@ export function SessionForm({
   );
 }
 
-export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId }) {
+export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId, emptyTitle = 'No active waitlist entries' }) {
   if (isLoading) {
     return (
       <PageState
@@ -299,8 +299,7 @@ export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId }) {
     return (
       <PageState
         variant="empty"
-        title="No active waitlist entries"
-        description="Accepted demand will appear here before promotion."
+        title={emptyTitle}
         fullHeight={false}
         className="min-h-0 rounded-md border border-dashed border-border bg-card/40 py-10"
       />

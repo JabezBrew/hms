@@ -476,13 +476,9 @@ function AppointmentTile({ appointment, onViewAppointment }) {
 }
 
 function appointmentStatusClassName(status) {
-  const tone = status === 'checked-in'
-    ? 'bg-emerald-500/10 text-emerald-400'
-    : status === 'completed'
-    ? 'bg-sky-500/10 text-sky-400'
-    : 'bg-amber-500/10 text-amber-400';
-
-  return `text-xs font-mono px-2 py-1 rounded ${tone}`;
+  if (status === 'checked-in') return 'badge-chronicle-emerald';
+  if (status === 'completed') return 'badge-chronicle-sky';
+  return 'badge-chronicle-amber';
 }
 
 function RecentRegistrationsSection({

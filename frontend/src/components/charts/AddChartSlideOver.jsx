@@ -334,7 +334,7 @@ function AddChartFooter({
               size="sm"
               onClick={onSubmit}
               disabled={isAssigning || !selectedTemplate}
-              className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+              className="font-medium"
             >
               {isAssigning ? (
                 <>

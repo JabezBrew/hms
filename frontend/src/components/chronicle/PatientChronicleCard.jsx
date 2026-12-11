@@ -81,10 +81,9 @@ const PatientChronicleCard = ({
       onPointerEnter={handleIntentPrefetch}
       onFocus={handleIntentPrefetch}
       className={cn(
-        'group relative bg-card/50 backdrop-blur border border-border',
-        'rounded-xl sm:rounded-2xl p-4 sm:p-6',
-        'hover:border-primary/30 transition-all duration-500',
-        'hover:shadow-[0_0_40px_-12px_var(--chronicle-amber)]',
+        'group relative bg-card border border-border',
+        'rounded-[14px] p-4 sm:p-5',
+        'hover:border-input hover:bg-accent/35 transition-[border-color,background-color] duration-150',
         'animate-chronicle-enter',
         className
       )}

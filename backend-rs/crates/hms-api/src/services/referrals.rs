@@ -7,10 +7,12 @@ use hms_domain::deployment::PermissionCode;
 use hms_domain::patients::PatientRecord;
 use hms_domain::referrals::{
     AcceptReferralRequest, CancelClinicWaitlistEntryRequest, ClinicWaitlistEntryListItem,
-    ClinicWaitlistStatus, CompleteReferralRequest, CreateClinicWaitlistEntryRequest,
-    CreateReferralRequest, DeclineReferralRequest, OfferNextClinicWaitlistEntryRequest,
-    PromoteClinicWaitlistEntryRequest, ReferralListItem, ReferralListQuery, ReferralPriority,
-    ReferralSlaDashboard, ReferralSlaState, ScheduleReferralAppointmentRequest,
+    ClinicWaitlistListQuery, ClinicWaitlistStatus, CompleteReferralRequest,
+    CreateClinicWaitlistEntryRequest, CreateReferralRequest, DeclineReferralRequest,
+    OfferNextClinicWaitlistEntryRequest, PromoteClinicWaitlistEntryRequest,
+    ReferralDestinationOption, ReferralDestinationsQuery, ReferralListItem, ReferralListQuery,
+    ReferralMailbox, ReferralPriority, ReferralSlaDashboard, ReferralSlaState,
+    ScheduleReferralAppointmentRequest,
 };
 use hms_domain::scheduling::BookAppointmentRequest;
 use serde_json::json;
@@ -59,6 +61,8 @@ impl ReferralsService {
             cursor,
             page_size as i64 + 1,
             status,
+            ctx.user_id,
+            query.mailbox,
         )
         .await
         .map_err(|_| {
@@ -77,9 +81,18 @@ impl ReferralsService {
     ) -> Result<ObjectResponse<ReferralListItem>, ApiError> {
         require_referral_permission(ctx, self.facility_id())?;
         let _patient = load_patient_for_access(&self.state, ctx, payload.patient_id).await?;
-        let to_service = required_text(payload.to_service, "to_service")?;
+        let to_service = match &payload.destination {
+            Some(destination) if !destination.id.is_nil() => String::new(),
+            Some(_) => {
+                return Err(ApiError::bad_request(
+                    "invalid_referral_destination",
+                    "Select a current referral destination.",
+                ))
+            }
+            None => required_text(payload.to_service.unwrap_or_default(), "to_service")?,
+        };
         let reason = optional_text(payload.reason);
-        let referral = hms_db::referrals::create_referral(
+        let referral = hms_db::referrals::create_referral_to(
             self.pool(),
             NewReferral {
                 id: Uuid::new_v4(),
@@ -91,22 +104,60 @@ impl ReferralsService {
                 sla_due_at: sla_due_at(payload.priority),
                 created_by_user_id: ctx.user_id,
             },
+            payload.destination,
         )
         .await
         .map_err(|_| {
             ApiError::conflict("referral_create_failed", "Referral could not be created.")
+        })?
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "referral_destination_unavailable",
+                "The referral destination is no longer available.",
+            )
         })?;
 
         Ok(object(referral))
+    }
+
+    pub async fn destination_options(
+        &self,
+        ctx: &hms_access::RequestContext,
+        query: ReferralDestinationsQuery,
+    ) -> Result<ObjectResponse<Vec<ReferralDestinationOption>>, ApiError> {
+        require_referral_permission(ctx, self.facility_id())?;
+        let search = query.search.trim();
+        if !(2..=80).contains(&search.chars().count()) || search.chars().any(char::is_control) {
+            return Err(ApiError::bad_request(
+                "invalid_referral_destination_search",
+                "Enter 2 to 80 characters to find a recipient.",
+            ));
+        }
+        Ok(object(
+            hms_db::referrals::destinations::options(
+                self.pool(),
+                self.facility_id(),
+                query.kind,
+                search,
+            )
+            .await
+            .map_err(|_| {
+                ApiError::conflict(
+                    "referral_destinations_unavailable",
+                    "Referral destinations could not be loaded.",
+                )
+            })?,
+        ))
     }
 
     pub async fn get_referral(
         &self,
         ctx: &hms_access::RequestContext,
         id: Uuid,
+        mailbox: Option<ReferralMailbox>,
     ) -> Result<ObjectResponse<ReferralListItem>, ApiError> {
         require_referral_permission(ctx, self.facility_id())?;
-        let referral = load_referral_for_access(&self.state, ctx, id).await?;
+        let referral = load_referral_in_mailbox(&self.state, ctx, id, mailbox).await?;
         Ok(object(referral))
     }
 
@@ -208,14 +259,15 @@ impl ReferralsService {
         ctx: &hms_access::RequestContext,
     ) -> Result<ObjectResponse<ReferralSlaDashboard>, ApiError> {
         require_patient_workflow_access(ctx, self.facility_id())?;
-        let dashboard = hms_db::referrals::referral_sla_dashboard(self.pool(), self.facility_id())
-            .await
-            .map_err(|_| {
-                ApiError::conflict(
-                    "referral_sla_dashboard_failed",
-                    "Referral SLA dashboard could not be loaded.",
-                )
-            })?;
+        let dashboard =
+            hms_db::referrals::referral_sla_dashboard(self.pool(), self.facility_id(), ctx.user_id)
+                .await
+                .map_err(|_| {
+                    ApiError::conflict(
+                        "referral_sla_dashboard_failed",
+                        "Referral SLA dashboard could not be loaded.",
+                    )
+                })?;
 
         Ok(object(dashboard))
     }
@@ -223,15 +275,19 @@ impl ReferralsService {
     pub async fn list_clinic_waitlist_entries(
         &self,
         ctx: &hms_access::RequestContext,
-        query: CursorListQuery,
+        query: ClinicWaitlistListQuery,
     ) -> Result<ListResponse<ClinicWaitlistEntryListItem>, ApiError> {
         require_patient_workflow_access(ctx, self.facility_id())?;
-        let (cursor, page_size) = page_request(query)?;
+        let (cursor, page_size) = page_request(CursorListQuery {
+            cursor: query.cursor,
+            limit: query.limit,
+        })?;
         let rows = hms_db::referrals::list_clinic_waitlist_entries(
             self.pool(),
             self.facility_id(),
             cursor,
             page_size as i64 + 1,
+            query.active_only.unwrap_or_default(),
         )
         .await
         .map_err(|_| {
@@ -244,6 +300,37 @@ impl ReferralsService {
         Ok(page_response(rows, page_size, |item| {
             encode_cursor(item.created_at, item.id)
         }))
+    }
+
+    pub async fn get_clinic_waitlist_entry(
+        &self,
+        ctx: &hms_access::RequestContext,
+        id: Uuid,
+    ) -> Result<ObjectResponse<ClinicWaitlistEntryListItem>, ApiError> {
+        require_patient_workflow_access(ctx, self.facility_id())?;
+        let entry =
+            hms_db::referrals::get_clinic_waitlist_entry(self.pool(), self.facility_id(), id)
+                .await
+                .map_err(|_| {
+                    ApiError::conflict(
+                        "clinic_waitlist_load_failed",
+                        "Clinic waitlist entry could not be loaded.",
+                    )
+                })?
+                .filter(|entry| {
+                    matches!(
+                        entry.status,
+                        ClinicWaitlistStatus::Waiting | ClinicWaitlistStatus::Offered
+                    )
+                })
+                .ok_or_else(|| {
+                    ApiError::not_found(
+                        "clinic_waitlist_not_found",
+                        "Clinic waitlist entry was not found.",
+                    )
+                })?;
+        load_patient_for_access(&self.state, ctx, entry.patient_id).await?;
+        Ok(object(entry))
     }
 
     pub async fn create_clinic_waitlist_entry(
@@ -337,11 +424,13 @@ impl ReferralsService {
                 "Only waiting or offered entries can be promoted.",
             ));
         }
-        let appointment_id = self
-            .book_scheduling_appointment(
+        let (booking, manual_reason) = self
+            .state
+            .scheduling_service()
+            .prepare_booking(
                 ctx,
-                entry.patient_id,
-                SchedulingAppointmentPayload {
+                BookAppointmentRequest {
+                    patient_id: entry.patient_id,
                     starts_at: payload.starts_at,
                     ends_at: payload.ends_at,
                     session_id: payload.session_id,
@@ -356,14 +445,19 @@ impl ReferralsService {
 
         let entry = hms_db::referrals::promote_clinic_waitlist_entry(
             self.pool(),
-            self.facility_id(),
             id,
-            appointment_id,
-            ctx.user_id,
+            booking,
+            manual_reason.as_deref(),
             Some(ctx.request_id.clone()),
         )
         .await
-        .map_err(|_| {
+        .map_err(|error| {
+            if error.is::<hms_db::care::BookingRejection>() {
+                return ApiError::conflict(
+                    "appointment_booking_failed",
+                    "Appointment could not be booked into the selected capacity.",
+                );
+            }
             ApiError::conflict(
                 "clinic_waitlist_promote_failed",
                 "Clinic waitlist entry could not be promoted.",
@@ -377,34 +471,6 @@ impl ReferralsService {
         })?;
 
         Ok(object(entry))
-    }
-
-    async fn book_scheduling_appointment(
-        &self,
-        ctx: &hms_access::RequestContext,
-        patient_id: Uuid,
-        payload: SchedulingAppointmentPayload,
-    ) -> Result<Uuid, ApiError> {
-        let response = self
-            .state
-            .scheduling_service()
-            .book_appointment(
-                ctx,
-                BookAppointmentRequest {
-                    patient_id,
-                    service_id: payload.service_id,
-                    session_id: payload.session_id,
-                    clinic_id: payload.clinic_id,
-                    practitioner_user_id: payload.practitioner_user_id,
-                    starts_at: payload.starts_at,
-                    ends_at: payload.ends_at,
-                    overbook_reason: payload.overbook_reason,
-                    manual_booking_reason: payload.manual_booking_reason,
-                },
-            )
-            .await?;
-
-        Ok(response.data.appointment.id)
     }
 
     pub async fn cancel_clinic_waitlist_entry(
@@ -435,6 +501,7 @@ impl ReferralsService {
             self.pool(),
             self.facility_id(),
             id,
+            entry.patient_id,
             ctx.user_id,
             reason,
             Some(ctx.request_id.clone()),
@@ -455,17 +522,6 @@ impl ReferralsService {
 
         Ok(object(entry))
     }
-}
-
-struct SchedulingAppointmentPayload {
-    starts_at: DateTime<Utc>,
-    ends_at: DateTime<Utc>,
-    session_id: Option<Uuid>,
-    service_id: Option<Uuid>,
-    clinic_id: Option<Uuid>,
-    practitioner_user_id: Option<Uuid>,
-    overbook_reason: Option<String>,
-    manual_booking_reason: Option<String>,
 }
 
 impl AppState {
@@ -498,13 +554,25 @@ async fn load_referral_for_access(
     ctx: &hms_access::RequestContext,
     referral_id: Uuid,
 ) -> Result<ReferralListItem, ApiError> {
-    let referral =
-        hms_db::referrals::get_referral(state.db_pool(), state.facility_id(), referral_id)
-            .await
-            .map_err(|_| {
-                ApiError::conflict("referral_load_failed", "Referral could not be loaded.")
-            })?
-            .ok_or_else(|| ApiError::not_found("referral_not_found", "Referral was not found."))?;
+    load_referral_in_mailbox(state, ctx, referral_id, None).await
+}
+
+async fn load_referral_in_mailbox(
+    state: &AppState,
+    ctx: &hms_access::RequestContext,
+    referral_id: Uuid,
+    mailbox: Option<ReferralMailbox>,
+) -> Result<ReferralListItem, ApiError> {
+    let referral = hms_db::referrals::get_referral_for_view(
+        state.db_pool(),
+        state.facility_id(),
+        referral_id,
+        ctx.user_id,
+        mailbox,
+    )
+    .await
+    .map_err(|_| ApiError::conflict("referral_load_failed", "Referral could not be loaded."))?
+    .ok_or_else(|| ApiError::not_found("referral_not_found", "Referral was not found."))?;
     let _patient = load_patient_for_access(state, ctx, referral.patient_id).await?;
     Ok(referral)
 }

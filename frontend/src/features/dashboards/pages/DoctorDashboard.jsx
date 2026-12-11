@@ -391,9 +391,9 @@ function WaitingRoomSection({
   return (
     <section>
       <header className="flex items-center gap-3 mb-4">
-        <Users className="size-5 text-amber-400" />
+        <Users className="size-5 text-primary" />
         <h2 className="font-display text-2xl text-foreground">Waiting Room</h2>
-        <span className="font-mono text-xs text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
+        <span className="font-mono text-xs text-primary bg-secondary px-2.5 py-0.5 rounded-full">
           {visits.length}
         </span>
       </header>
@@ -625,10 +625,10 @@ function WaitingPatientCard({ visit, index, onCall, onStart, onViewPatient, isCa
   return (
     <article
       className={cn(
-        "group relative bg-card border rounded-xl p-5",
+        "group relative bg-card border rounded-[14px] p-5",
         isCalled
-          ? "border-amber-500/50 shadow-[0_0_20px_-8px_var(--chronicle-amber)]"
-          : "border-border hover:border-primary/30",
+          ? "border-primary/45 bg-secondary/25"
+          : "border-border hover:border-input hover:bg-accent/35",
         "transition-all duration-300",
         "animate-chronicle-enter"
       )}
@@ -655,10 +655,9 @@ function WaitingPatientCard({ visit, index, onCall, onStart, onViewPatient, isCa
               )}
             </h3>
             <span className={cn(
-              "text-xs font-mono px-2 py-0.5 rounded",
               isCalled
-                ? "bg-amber-500/10 text-amber-400 animate-pulse"
-                : "bg-sky-500/10 text-sky-400"
+                ? "badge-chronicle-amber"
+                : "badge-chronicle-sky"
             )}>
               {isCalled ? 'Called' : 'Waiting'}
             </span>
@@ -669,7 +668,7 @@ function WaitingPatientCard({ visit, index, onCall, onStart, onViewPatient, isCa
               Checked in {visit.checked_in_at ? new Date(visit.checked_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
             </span>
             {isCalled && visit.called_at && (
-              <span className="flex items-center gap-1.5 font-mono text-xs text-amber-400">
+              <span className="flex items-center gap-1.5 font-mono text-xs text-[var(--chronicle-amber-foreground)]">
                 <Phone className="size-3" />
                 Called {new Date(visit.called_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </span>

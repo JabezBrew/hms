@@ -485,3 +485,61 @@ async fn waiting_full_narrative_read_rechecks_natural_managed_authority_expiry()
 async fn waiting_task_commit_rechecks_natural_managed_nursing_authority_expiry() {
     waiting_proof(false, true, true).await;
 }
+
+#[tokio::test]
+async fn ward_round_panel_order_retains_provenance_on_the_exact_laboratory_detail() {
+    let app = app().await;
+    let (patient, admission, _) = fixture(&app).await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let test = Uuid::new_v4();
+    let panel = Uuid::new_v4();
+    sqlx::query("INSERT INTO lab_tests(id,facility_id,code,name,specimen_type) VALUES($1,$2,'WARDMEMBER067','Synthetic ward panel member','blood')")
+        .bind(test).bind(facility).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO lab_panels(id,facility_id,code,name) VALUES($1,$2,'WARDPANEL067','Synthetic ward panel')")
+        .bind(panel).bind(facility).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO lab_panel_tests(panel_id,test_id) VALUES($1,$2)")
+        .bind(panel)
+        .bind(test)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut input = draft(admission);
+    input["actions"] = json!([{
+        "action_type":"lab_order",
+        "payload":{"panel_ids":[panel],"test_ids":[],"priority":"routine"}
+    }]);
+    let saved = save(&app, &token, patient, input).await;
+    let round = saved["ward_round"]["id"].as_str().unwrap();
+    let response = send(
+        app.clone(),
+        &token,
+        Method::POST,
+        format!("{}/{round}/commit", path(patient)),
+        Some(json!({"client_request_id":Uuid::new_v4(),"expected_version":1})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    let artifact = &body["data"]["created_artifacts"][0];
+    assert_eq!(artifact["resource_type"], "lab_order");
+    let order = artifact["resource_id"].as_str().unwrap();
+    let response = send(
+        app,
+        &token,
+        Method::GET,
+        format!("/api/v2/laboratory/orders/{order}"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(
+        body["data"]["selected_panels"],
+        json!({"state":"captured","test_ids":[test],"panels":[{
+            "id":panel,"code":"WARDPANEL067","name":"Synthetic ward panel",
+            "catalog_version":"2","membership_generation":"1","member_bits":"1"
+        }]}),
+    );
+}

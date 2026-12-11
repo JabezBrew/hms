@@ -57,6 +57,25 @@ pub struct TemplateActor {
     pub request_id: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum StandingRunActor<'a> {
+    User(&'a TemplateActor),
+    Scheduler(Uuid),
+}
+
+impl<'a> StandingRunActor<'a> {
+    fn audit_identity(self) -> (Uuid, Option<Uuid>, Option<&'a str>) {
+        match self {
+            Self::User(actor) => (
+                actor.facility_id,
+                Some(actor.user_id),
+                actor.request_id.as_deref(),
+            ),
+            Self::Scheduler(facility_id) => (facility_id, None, None),
+        }
+    }
+}
+
 #[derive(FromRow)]
 struct TemplateRow {
     id: Uuid,
@@ -356,13 +375,14 @@ async fn write_items(
 }
 async fn audit(
     tx: &mut Transaction<'_, Postgres>,
-    actor: &TemplateActor,
+    actor: StandingRunActor<'_>,
     event: &str,
     id: Uuid,
     metadata: serde_json::Value,
 ) -> anyhow::Result<()> {
+    let (facility_id, user_id, request_id) = actor.audit_identity();
     sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,request_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5,'standing_order_template',$6,$7)")
-        .bind(Uuid::new_v4()).bind(actor.facility_id).bind(actor.user_id).bind(&actor.request_id).bind(event).bind(id).bind(metadata).execute(&mut **tx).await?;
+        .bind(Uuid::new_v4()).bind(facility_id).bind(user_id).bind(request_id).bind(event).bind(id).bind(metadata).execute(&mut **tx).await?;
     Ok(())
 }
 pub async fn create_standing_template(
@@ -380,7 +400,7 @@ pub async fn create_standing_template(
     write_items(&mut tx, actor.facility_id, id, &data, items).await?;
     audit(
         &mut tx,
-        &actor,
+        StandingRunActor::User(&actor),
         "inventory.standing_template.created",
         id,
         serde_json::json!({"line_count":data.items.len(),"version":1}),
@@ -425,7 +445,7 @@ pub async fn update_standing_template(
     write_items(&mut tx, actor.facility_id, id, d, items).await?;
     audit(
         &mut tx,
-        &actor,
+        StandingRunActor::User(&actor),
         "inventory.standing_template.updated",
         id,
         serde_json::json!({"line_count":d.items.len(),"version":version}),
@@ -465,7 +485,8 @@ pub async fn change_standing_template_status(
         return Err(StandingTemplateError::Terminal.into());
     }
     if data.status == StandingOrderStatus::Active {
-        validate_saved_references(&mut tx, actor.facility_id, id).await?;
+        let saved = detail_tx(&mut tx, actor.facility_id, id).await?;
+        validate_saved_references(&mut tx, actor.facility_id, &saved).await?;
     }
     let version = version
         .checked_add(1)
@@ -473,7 +494,7 @@ pub async fn change_standing_template_status(
     sqlx::query("UPDATE inventory_standing_order_templates SET status=$3,version=$4,updated_at=now() WHERE facility_id=$1 AND id=$2").bind(actor.facility_id).bind(id).bind(&target).bind(version).execute(&mut *tx).await?;
     audit(
         &mut tx,
-        &actor,
+        StandingRunActor::User(&actor),
         "inventory.standing_template.status_changed",
         id,
         serde_json::json!({"status":target,"version":version}),
@@ -486,17 +507,16 @@ pub async fn change_standing_template_status(
 async fn validate_saved_references(
     tx: &mut Transaction<'_, Postgres>,
     facility: Uuid,
-    id: Uuid,
+    saved: &StandingTemplateDetail,
 ) -> anyhow::Result<()> {
-    let saved = detail_tx(tx, facility, id).await?;
     let data = CreateStandingTemplateRequest {
-        name: saved.summary.name,
+        name: saved.summary.name.clone(),
         requesting_location_id: saved.summary.requesting_location_id,
         fulfilling_location_id: saved.summary.fulfilling_location_id,
         frequency: saved.summary.frequency,
         next_run_on: saved.summary.next_run_on,
         monthly_day: saved.summary.monthly_day.map(|d| d as u8),
-        notes: saved.notes,
+        notes: saved.notes.clone(),
         items: saved
             .items
             .iter()
@@ -507,15 +527,8 @@ async fn validate_saved_references(
             })
             .collect(),
     };
-    let current = references(tx, facility, &data).await?;
-    if current.iter().any(|item| {
-        !saved
-            .items
-            .iter()
-            .any(|line| line.item_id == item.id && line.unit == item.unit)
-    }) {
-        return Err(StandingTemplateError::UnitChanged.into());
-    }
+    validate_standing_template(&data)?;
+    references(tx, facility, &data).await?;
     Ok(())
 }
 pub async fn generate_standing_template_run(
@@ -525,23 +538,36 @@ pub async fn generate_standing_template_run(
     data: GenerateStandingTemplateRequest,
 ) -> anyhow::Result<Option<RequisitionReview>> {
     let mut tx = pool.begin().await?;
-    let Some((version, status)) = lock_template(&mut tx, actor.facility_id, id).await? else {
+    let saved =
+        generate_standing_template_run_tx(&mut tx, StandingRunActor::User(&actor), id, data)
+            .await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+pub(super) async fn generate_standing_template_run_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: StandingRunActor<'_>,
+    id: Uuid,
+    data: GenerateStandingTemplateRequest,
+) -> anyhow::Result<Option<RequisitionReview>> {
+    let (facility_id, user_id, _) = actor.audit_identity();
+    let Some((version, status)) = lock_template(tx, facility_id, id).await? else {
         return Ok(None);
     };
     let replay=sqlx::query_scalar::<_,Uuid>("SELECT requisition_id FROM inventory_standing_order_runs WHERE facility_id=$1 AND template_id=$2 AND scheduled_for=$3")
-        .bind(actor.facility_id).bind(id).bind(data.scheduled_for).fetch_optional(&mut *tx).await?;
+        .bind(facility_id).bind(id).bind(data.scheduled_for).fetch_optional(&mut **tx).await?;
     if let Some(request) = replay {
         // Header and line snapshots must describe the same committed request.
         // Approval and issue serialize on this parent, independently of the template.
         sqlx::query("SELECT id FROM stock_requisitions WHERE facility_id=$1 AND id=$2 FOR SHARE")
-            .bind(actor.facility_id)
+            .bind(facility_id)
             .bind(request)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
-        let saved = review_tx(&mut tx, actor.facility_id, request)
+        let saved = review_tx(tx, facility_id, request)
             .await?
             .ok_or(StandingTemplateError::IncompleteSnapshot)?;
-        tx.commit().await?;
         return Ok(Some(saved));
     }
     if version != data.expected_version {
@@ -555,15 +581,18 @@ pub async fn generate_standing_template_run(
         }
         .into());
     }
-    let template = detail_tx(&mut tx, actor.facility_id, id).await?;
-    let today = Utc::now().date_naive();
+    let template = detail_tx(tx, facility_id, id).await?;
+    let today: NaiveDate =
+        sqlx::query_scalar("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date")
+            .fetch_one(&mut **tx)
+            .await?;
     if template.summary.next_run_on != data.scheduled_for {
         return Err(StandingTemplateError::OccurrenceChanged.into());
     }
     if data.scheduled_for > today {
         return Err(StandingTemplateError::NotDue.into());
     }
-    validate_saved_references(&mut tx, actor.facility_id, id).await?;
+    validate_saved_references(tx, facility_id, &template).await?;
     let next = next_standing_occurrence(
         data.scheduled_for,
         template.summary.frequency,
@@ -573,17 +602,27 @@ pub async fn generate_standing_template_run(
     .ok_or(StandingTemplateError::InvalidInput)?;
     let request = Uuid::new_v4();
     sqlx::query("INSERT INTO stock_requisitions(id,facility_id,requesting_location_id,fulfilling_location_id,status,created_by_user_id,source_type,source_id,line_count) VALUES($1,$2,$3,$4,'requested',$5,'standing_order_template',$6,$7)")
-        .bind(request).bind(actor.facility_id).bind(template.summary.requesting_location_id).bind(template.summary.fulfilling_location_id).bind(actor.user_id).bind(id).bind(template.summary.line_count).execute(&mut *tx).await?;
+        .bind(request).bind(facility_id).bind(template.summary.requesting_location_id).bind(template.summary.fulfilling_location_id).bind(user_id).bind(id).bind(template.summary.line_count).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO stock_requisition_items(id,facility_id,requisition_id,item_id,item_code,item_name,unit,quantity_requested) SELECT gen_random_uuid(),facility_id,$3,item_id,item_code,item_name,unit,quantity FROM inventory_standing_order_template_items WHERE facility_id=$1 AND template_id=$2")
-        .bind(actor.facility_id).bind(id).bind(request).execute(&mut *tx).await?;
+        .bind(facility_id).bind(id).bind(request).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO inventory_standing_order_runs(id,facility_id,template_id,template_version,scheduled_for,requisition_id,generated_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7)")
-        .bind(Uuid::new_v4()).bind(actor.facility_id).bind(id).bind(version).bind(data.scheduled_for).bind(request).bind(actor.user_id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE inventory_standing_order_templates SET next_run_on=$3,updated_at=now() WHERE facility_id=$1 AND id=$2").bind(actor.facility_id).bind(id).bind(next).execute(&mut *tx).await?;
-    audit(&mut tx,&actor,"inventory.standing_template.request_generated",id,serde_json::json!({"requisition_id":request,"template_version":version,"line_count":template.summary.line_count})).await?;
-    let saved = review_tx(&mut tx, actor.facility_id, request)
+        .bind(Uuid::new_v4()).bind(facility_id).bind(id).bind(version).bind(data.scheduled_for).bind(request).bind(user_id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE inventory_standing_order_templates SET next_run_on=$3,updated_at=now() WHERE facility_id=$1 AND id=$2").bind(facility_id).bind(id).bind(next).execute(&mut **tx).await?;
+    let mut metadata = serde_json::json!({"requisition_id":request,"template_version":version,"line_count":template.summary.line_count});
+    if matches!(actor, StandingRunActor::Scheduler(_)) {
+        metadata["system_actor"] = serde_json::json!("standing_stock_scheduler");
+    }
+    audit(
+        tx,
+        actor,
+        "inventory.standing_template.request_generated",
+        id,
+        metadata,
+    )
+    .await?;
+    let saved = review_tx(tx, facility_id, request)
         .await?
         .ok_or(StandingTemplateError::IncompleteSnapshot)?;
-    tx.commit().await?;
     Ok(Some(saved))
 }
 pub async fn get_requisition_review(

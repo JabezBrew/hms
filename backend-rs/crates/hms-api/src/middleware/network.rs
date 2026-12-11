@@ -68,8 +68,10 @@ pub(crate) fn read_post(method: &Method, path: &str) -> bool {
                 | "/api/v2/encounters/search"
                 | "/api/v2/patients/:patient_id/clinical/note-template-previews"
                 | "/api/v2/admin/audit-events/search"
+                | "/api/v2/admin/department-rosters/:department_id/team-roster-previews"
                 | "/api/v2/laboratory/orders/search"
                 | "/api/v2/laboratory/results/search"
+                | "/api/v2/laboratory/panels/:panel_id/membership-previews"
                 | "/api/v2/billing/patient-insurances/search"
                 | "/api/v2/billing/invoices/search"
                 | "/api/v2/billing/payment-intents/search"
@@ -113,6 +115,14 @@ pub async fn layer(State(state): State<AppState>, request: Request, next: Next) 
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
+    if parts.method == Method::GET && path == crate::services::dashboard::realtime::ROUTE {
+        if let Err(error) = crate::services::dashboard::realtime::normalize_upgrade_auth(
+            &mut parts,
+            &state.webauthn_config().rp_origin,
+        ) {
+            return error.into_response();
+        }
+    }
     // Non-HMS auth providers retain their own guards. Public schema/metrics remain
     // network-governed reads; ordinary unauthenticated workflows still return401
     // from their existing extractor without an unnecessary auth/version lookup.

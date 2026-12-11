@@ -16,6 +16,7 @@ import { userHasCapability } from '@/shared/lib/access';
 import { canUseAdmissionAdvisories } from '@/features/admissions/advisory/access';
 import { canUseAdmissionMoves } from '@/features/admissions/moves/access';
 import { canUseTreatmentCourses } from '@/features/nursing/treatment/access';
+import { canUsePatientConsent } from '@/features/patients/consent/access';
 
 const ClinicalSummarySidebar = lazy(() => import('@/components/chronicle/ClinicalSummarySidebar'));
 const ChronicleTimelinePanel = lazy(() => import('@/features/patients/chronicle/ChronicleTimelinePanel'));
@@ -23,6 +24,7 @@ const ChronicleWorkspaceHost = lazy(() => import('@/features/patients/components
 const DischargeCasePanel = lazy(() => import('@/features/discharge/components/DischargeCasePanel').then((module) => ({
   default: module.DischargeCasePanel,
 })));
+const NursingRelease = lazy(() => import('@/features/discharge/components/NursingRelease'));
 const ProblemListSidebar = lazy(() => import('@/features/problems').then((module) => ({
   default: module.ProblemListSidebar,
 })));
@@ -244,6 +246,7 @@ export function PatientChroniclePageContent({
   problemSummaries,
   recentVitals,
   refetchTimeline,
+  timelineError,
   searchInput,
   selectedEncounter,
   setActiveFilter,
@@ -277,8 +280,10 @@ export function PatientChroniclePageContent({
     handleStartDischarge,
     handleViewMedicationHistory,
     handleViewTreatmentSheet,
+    handlePatientConsent,
     handleViewMedicationCourses,
     handleViewPatientHandover,
+    handleViewConfiguredCharts,
     handleViewAdmissionFollowUp,
     handleMoveAdmission,
     handleViewTrends,
@@ -307,6 +312,7 @@ export function PatientChroniclePageContent({
   } = timelineExpansion;
   const clinicalPermissions = useMemo(() => chronicleClinicalPermissions(chronicleContext, rustV2Mode), [chronicleContext, rustV2Mode]);
   const fullClinical = clinicalPermissions.can_view_full_clinical;
+  const canUseConsent = canUsePatientConsent(user);
   const wardRoundAdmissionId = workspaceContext.chronicleAllHistory ? null : workspaceContext.selectedAdmissionId;
   const currentAdmissionId = chronicleActiveAdmission?.admission_id || chronicleActiveAdmission?.id || chronicleActiveAdmission?.admission_case_id;
   const wardRoundAdmission = wardRoundAdmissionId ? { ...(String(currentAdmissionId) === String(wardRoundAdmissionId) ? chronicleActiveAdmission : {}), id: wardRoundAdmissionId, admission_id: wardRoundAdmissionId } : null;
@@ -322,7 +328,7 @@ export function PatientChroniclePageContent({
     <ChronicleClinicalPermissionsContext.Provider value={clinicalPermissions}>
     <NotePatientContext.Provider value={notePatient}>
       {pageMeta}
-      <div className="min-h-screen max-w-full overflow-x-clip bg-background">
+      <div className="min-w-0 max-w-full overflow-x-clip bg-transparent">
         {emergencyAccess && <div className="px-4 pt-4 sm:px-6"><ChronicleEmergencyAccess {...emergencyAccess} /></div>}
         {rustV2Mode && !fullClinical && <Alert className="mx-4 mt-4 w-auto sm:mx-6"><AlertDescription>Summary access: medication, vital and laboratory summaries remain available. Full clinical access is required for clinical notes, detailed records and clinical changes.</AlertDescription></Alert>}
         <div data-perf-ready="patient-chronicle">
@@ -335,10 +341,11 @@ export function PatientChroniclePageContent({
             onAddNote={clinicalPermissions.can_add_note ? handleAddNote : undefined}
             onRecordVitals={clinicalPermissions.can_record_vitals ? handleRecordVitals : undefined}
             onPrescribe={clinicalPermissions.can_prescribe ? handlePrescribe : undefined}
-            onOrderLabs={!rustV2Mode || (fullClinical && chronicleContext?.permissions?.can_order_labs === true) ? handleOrderLabs : undefined}
+            onOrderLabs={clinicalPermissions.can_order_labs ? handleOrderLabs : undefined}
             onRequestConsult={!rustV2Mode ? handleRequestConsult : undefined}
-            onShareRecord={fullClinical ? handleShareRecord : undefined}
-            onReceiveRecord={fullClinical ? handleReceiveRecord : undefined}
+            onPatientConsent={canUseConsent ? handlePatientConsent : undefined}
+            onShareRecord={!rustV2Mode && fullClinical ? handleShareRecord : undefined}
+            onReceiveRecord={!rustV2Mode && fullClinical ? handleReceiveRecord : undefined}
             onScheduleFollowUp={handleScheduleFollowUp}
             onViewTreatmentSheet={fullClinical && nursing ? handleViewTreatmentSheet : undefined}
             onViewMedicationCourses={rustV2Mode && canUseTreatmentCourses(user, fullClinical) ? handleViewMedicationCourses : undefined}
@@ -358,10 +365,17 @@ export function PatientChroniclePageContent({
 
         {showChronicleBody ? (
           <>
+            {rustV2Mode && fullClinical && userHasCapability(user, 'clinical_documentation.view') && (
+              <div className="px-4 py-2 sm:px-6"><Button type="button" variant="outline" size="sm" onClick={handleViewConfiguredCharts}>Monitoring charts</Button></div>
+            )}
             <WardBoardQuickAction
               canOpenWardBoard={canOpenWardBoard}
               onOpenWardBoard={handleOpenWardBoard}
             />
+
+            {rustV2Mode && fullClinical && nursing && <Suspense fallback={null}>
+              <NursingRelease admission={chronicleContext?.active_admission} patientId={patientLocalId || patientId} />
+            </Suspense>}
 
             <ChronicleDischargeClearance
               admissionId={dischargeCaseAdmissionId}
@@ -424,6 +438,7 @@ export function PatientChroniclePageContent({
                         searchInput={searchInput}
                         selectedEncounter={selectedEncounter}
                         timelineState={chronicleTimelineState}
+                        timelineError={timelineError}
                         totalCount={totalCount}
                         userId={user?.id}
                         visitState={visitState}
@@ -454,7 +469,7 @@ export function PatientChroniclePageContent({
               <Suspense fallback={null}>
                 <ChronicleWorkspaceHost
                   activeWorkspace={externallyHostedConsultation && slideOvers.activeSlideOver === 'consultation' ? null : slideOvers.activeSlideOver}
-                  workspaceContext={{ ...workspaceContext, onReviewPrescriptions: () => { workspaceContext.onClose?.(); setActiveFilter('medication'); } }}
+                  workspaceContext={{ ...workspaceContext, canUsePatientConsent: canUseConsent, onReviewPrescriptions: () => { workspaceContext.onClose?.(); setActiveFilter('medication'); } }}
                 />
               </Suspense>
             </div>

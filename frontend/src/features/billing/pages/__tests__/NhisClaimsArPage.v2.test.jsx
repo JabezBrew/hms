@@ -174,4 +174,12 @@ describe('NhisClaimsArPage Rust V2 guards', () => {
     expect(screen.getByText('Import Remittance')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^import$/i })).toBeInTheDocument();
   });
+
+  it('links to exact claim receivables without presenting synthetic aggregate balances', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    renderPage('/billing/nhis?tab=ar');
+    expect(screen.getByRole('link', { name: 'Open insurance claims' })).toHaveAttribute('href', '/billing/claims');
+    expect(screen.queryByText('Insurance AR Snapshot')).not.toBeInTheDocument();
+    expect(screen.queryByText('No queue items yet.')).not.toBeInTheDocument();
+  });
 });

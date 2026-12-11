@@ -1,4 +1,4 @@
-import { ADVISORY_TYPES, ADVISORY_STATUS, CASE_STATUS, uuid, instant } from './model';
+import { ADVISORY_TYPES, ADVISORY_STATUS, ADVISORY_ROLES, CASE_STATUS, uuid, instant } from './model';
 const unavailable = () => new Error('The selected admission follow-up evidence could not be confirmed. Reload before continuing.');
 const flags = ['can_create', 'can_complete', 'can_acknowledge_unresolved', 'can_cancel'];
 export function caseHeader(value, patientId) {
@@ -8,6 +8,7 @@ export function caseHeader(value, patientId) {
 export function advisoryHeader(value, { patientId, caseId, id } = {}) {
   if (!uuid(value?.id) || (id && value.id !== id) || value.patient_id !== patientId || value.admission_case_id !== caseId || !uuid(value.captured_ward_id)
     || !Object.hasOwn(ADVISORY_TYPES, value.task_type) || !Object.hasOwn(ADVISORY_STATUS, value.status) || !['pre_activation', 'post_activation'].includes(value.phase)
+    || (value.assigned_role != null && !Object.hasOwn(ADVISORY_ROLES, value.assigned_role))
     || !Number.isSafeInteger(value.version) || value.version !== (value.status === 'pending' ? 1 : 2) || !instant(value.created_at)
     || flags.slice(1).some((key) => typeof value[key] !== 'boolean' || (value.status !== 'pending' && value[key]))
     || (value.status === 'pending' ? value.decided_at !== null : !instant(value.decided_at))) throw unavailable();
@@ -40,13 +41,25 @@ export function casePage(response, patientId, query) {
   if (new Set(result.map((row) => row.admission_case_id)).size !== result.length) throw unavailable();
   return { rows: result, hasNext: page.has_next, cursor: page.next_cursor || null };
 }
+export function advisoryInboxPage(response, query) {
+  const rows = response?.data;
+  const page = response?.page;
+  if (!Array.isArray(rows) || rows.length > query.limit || typeof page?.has_next !== 'boolean'
+    || (page.has_next ? (!rows.length || typeof page.next_cursor !== 'string' || !page.next_cursor || page.next_cursor === query.cursor) : page.next_cursor != null)) throw unavailable();
+  if (new Set(rows.map((row) => row?.id)).size !== rows.length || rows.some((row) => !uuid(row?.id) || !uuid(row.patient_id) || !uuid(row.admission_case_id) || !uuid(row.current_ward_id)
+    || typeof row.patient_display_name !== 'string' || typeof row.current_ward_name !== 'string' || !instant(row.created_at)
+    || !Object.hasOwn(ADVISORY_TYPES, row.task_type) || !Object.hasOwn(ADVISORY_ROLES, row.assigned_role)
+    || !['ready_for_activation', 'admitted', 'discharge_pending'].includes(row.admission_status)
+    || (query.assigned_role && row.assigned_role !== query.assigned_role))) throw unavailable();
+  return { rows, cursor: page.has_next ? page.next_cursor : null };
+}
 export function advisoryReceipt(value, command) {
   const { patientId, caseId, actorId, payload, kind, source, context } = command;
   const detail = advisoryDetail(value?.advisory, { patientId, caseId, id: source?.id });
   if (flags.slice(1).some((key) => detail[key] !== false) || value.client_request_id !== payload.client_request_id || value.operation !== (kind === 'create' ? 'created' : 'decided') || typeof value.replayed !== 'boolean' || !instant(value.recorded_at)) throw unavailable();
   if (kind === 'create') {
-    if (detail.status !== 'pending' || detail.task_type !== payload.task_type || detail.notes !== payload.notes || detail.created_by_user_id !== actorId || detail.captured_ward_id !== context.current_ward_id || detail.captured_ward_name !== context.current_ward_name || detail.phase !== (context.admission_status === 'ready_for_activation' ? 'pre_activation' : 'post_activation')) throw unavailable();
+    if (detail.status !== 'pending' || detail.task_type !== payload.task_type || (detail.assigned_role ?? null) !== (payload.assigned_role ?? null) || detail.notes !== payload.notes || detail.created_by_user_id !== actorId || detail.captured_ward_id !== context.current_ward_id || detail.captured_ward_name !== context.current_ward_name || detail.phase !== (context.admission_status === 'ready_for_activation' ? 'pre_activation' : 'post_activation')) throw unavailable();
   } else if (detail.version !== payload.expected_version + 1 || detail.task_type !== source.task_type || detail.notes !== source.notes || detail.phase !== source.phase || detail.created_at !== source.created_at || detail.captured_ward_id !== source.captured_ward_id || detail.captured_ward_name !== source.captured_ward_name || detail.created_by_user_id !== source.created_by_user_id || detail.created_by_display_name !== source.created_by_display_name
-    || detail.status !== payload.decision || detail.decision.source !== 'manual' || (detail.decision.reason || null) !== payload.reason || detail.decision.recorded_by_user_id !== actorId || detail.decision.ward_id !== context.current_ward_id || detail.decision.ward_name !== context.current_ward_name) throw unavailable();
+    || (detail.assigned_role ?? null) !== (source.assigned_role ?? null) || detail.status !== payload.decision || detail.decision.source !== 'manual' || (detail.decision.reason || null) !== payload.reason || detail.decision.recorded_by_user_id !== actorId || detail.decision.ward_id !== context.current_ward_id || detail.decision.ward_name !== context.current_ward_name) throw unavailable();
   return value;
 }

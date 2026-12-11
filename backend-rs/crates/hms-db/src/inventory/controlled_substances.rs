@@ -14,11 +14,16 @@ use super::{
 use crate::codec;
 use crate::PgPool;
 
+pub mod reconciliation;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlledWriteError {
     InvalidWitness,
     InvalidLocation,
     BalanceReviewRequired,
+    CountRequiresDedicatedCommand,
+    ReconciliationRequiresApproval,
+    InvalidMovementQuantity,
 }
 impl std::fmt::Display for ControlledWriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,6 +33,9 @@ impl std::fmt::Display for ControlledWriteError {
             Self::BalanceReviewRequired => {
                 "The saved register and physical stock require governed reconciliation."
             }
+            Self::CountRequiresDedicatedCommand => "Record counts through the count command.",
+            Self::ReconciliationRequiresApproval => "Reconciliation requires witness approval.",
+            Self::InvalidMovementQuantity => "The quantity is invalid for this movement type.",
         })
     }
 }
@@ -292,12 +300,16 @@ pub async fn list_controlled_register_entries(
     let mut query = QueryBuilder::new(
         r#"
         WITH target AS (
-            SELECT item_id, location_id
-            FROM controlled_substance_register
-            WHERE facility_id = "#,
+            SELECT register.item_id, register.location_id
+            FROM controlled_substance_register AS register
+            INNER JOIN inventory_items AS item
+                ON item.id = register.item_id AND item.facility_id = register.facility_id
+            INNER JOIN storage_locations AS location
+                ON location.id = register.location_id AND location.facility_id = register.facility_id
+            WHERE register.facility_id = "#,
     );
     query.push_bind(facility_id);
-    query.push(" AND id = ");
+    query.push(" AND register.id = ");
     query.push_bind(register_entry_id);
     query.push(
         r#"
@@ -547,6 +559,20 @@ async fn create_controlled_movement_inner(
     movement: NewControlledMovement,
     authorization: Option<crate::auth::assurance::BusinessFactorActor>,
 ) -> anyhow::Result<ControlledSubstanceRegisterItem> {
+    let valid_quantity = match movement.movement_type {
+        ControlledMovementType::Count => {
+            return Err(ControlledWriteError::CountRequiresDedicatedCommand.into());
+        }
+        ControlledMovementType::Reconciliation => {
+            return Err(ControlledWriteError::ReconciliationRequiresApproval.into());
+        }
+        ControlledMovementType::Receipt => movement.quantity_delta > 0,
+        ControlledMovementType::Dispense => movement.quantity_delta < 0,
+        ControlledMovementType::Adjustment => movement.quantity_delta != 0,
+    };
+    if !valid_quantity {
+        return Err(ControlledWriteError::InvalidMovementQuantity.into());
+    }
     let mut tx = pool.begin().await?;
     lock_controlled_users(
         &mut tx,
@@ -577,7 +603,7 @@ async fn create_controlled_movement_inner(
         anyhow::bail!("controlled register requires a controlled item");
     }
     if movement.quantity_delta < 0 && movement.witness_user_id.is_none() {
-        anyhow::bail!("negative controlled movement requires a witness");
+        return Err(ControlledWriteError::InvalidWitness.into());
     }
     lock_controlled_location(&mut tx, movement.facility_id, movement.location_id).await?;
     let current_balance = current_controlled_balance(
@@ -649,17 +675,62 @@ pub async fn list_controlled_discrepancies(
     cursor: Option<InventoryCursor>,
     limit: i64,
 ) -> anyhow::Result<Vec<ControlledDiscrepancyListItem>> {
+    list_discrepancies(pool, facility_id, None, cursor, limit).await
+}
+
+pub async fn list_controlled_register_discrepancies(
+    pool: &PgPool,
+    facility_id: Uuid,
+    register_id: Uuid,
+    cursor: Option<InventoryCursor>,
+    limit: i64,
+) -> anyhow::Result<Option<Vec<ControlledDiscrepancyListItem>>> {
+    let Some(register) = controlled_context_by_id(pool, facility_id, register_id).await? else {
+        return Ok(None);
+    };
+    list_discrepancies(pool, facility_id, Some(register), cursor, limit)
+        .await
+        .map(Some)
+}
+
+async fn list_discrepancies(
+    pool: &PgPool,
+    facility_id: Uuid,
+    register: Option<ControlledContextRow>,
+    cursor: Option<InventoryCursor>,
+    limit: i64,
+) -> anyhow::Result<Vec<ControlledDiscrepancyListItem>> {
     let mut query = QueryBuilder::new(
         r#"
-        SELECT id, register_entry_id, category, expected_balance, actual_count, quantity_delta,
-               reason, status, severity, created_at
-        FROM controlled_substance_discrepancies
-        WHERE facility_id =
+        SELECT discrepancy.id, discrepancy.register_entry_id, discrepancy.category,
+               discrepancy.expected_balance, discrepancy.actual_count, discrepancy.quantity_delta,
+               discrepancy.reason, discrepancy.status, discrepancy.severity, discrepancy.created_at
+        FROM controlled_substance_discrepancies AS discrepancy
+        INNER JOIN controlled_substance_register AS register
+            ON register.id = discrepancy.register_entry_id
+           AND register.facility_id = discrepancy.facility_id
+        INNER JOIN inventory_items AS item
+            ON item.id = register.item_id AND item.facility_id = register.facility_id
+        INNER JOIN storage_locations AS location
+            ON location.id = register.location_id AND location.facility_id = register.facility_id
+        WHERE discrepancy.facility_id =
         "#,
     );
     query.push_bind(facility_id);
-    apply_cursor(&mut query, "created_at", "id", cursor);
-    query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
+    if let Some(register) = register {
+        query
+            .push(" AND register.item_id = ")
+            .push_bind(register.item_id)
+            .push(" AND register.location_id = ")
+            .push_bind(register.location_id);
+    }
+    apply_cursor(
+        &mut query,
+        "discrepancy.created_at",
+        "discrepancy.id",
+        cursor,
+    );
+    query.push(" ORDER BY discrepancy.created_at DESC, discrepancy.id DESC LIMIT ");
     query.push_bind(limit);
     let rows = query
         .build_query_as::<ControlledDiscrepancyRow>()
@@ -779,9 +850,13 @@ where
         "inventory.controlled_register.context_by_id",
         sqlx::query_as::<_, ControlledContextRow>(
             r#"
-        SELECT item_id, location_id
-        FROM controlled_substance_register
-        WHERE facility_id = $1 AND id = $2
+        SELECT register.item_id, register.location_id
+        FROM controlled_substance_register AS register
+        INNER JOIN inventory_items AS item
+            ON item.id = register.item_id AND item.facility_id = register.facility_id
+        INNER JOIN storage_locations AS location
+            ON location.id = register.location_id AND location.facility_id = register.facility_id
+        WHERE register.facility_id = $1 AND register.id = $2
         "#,
         )
         .bind(facility_id)
@@ -874,8 +949,12 @@ fn controlled_query() -> QueryBuilder<'static, Postgres> {
                controlled_substance_register.witness_user_id,
                controlled_substance_register.created_at
         FROM controlled_substance_register
-        INNER JOIN inventory_items ON inventory_items.id = controlled_substance_register.item_id
-        INNER JOIN storage_locations ON storage_locations.id = controlled_substance_register.location_id
+        INNER JOIN inventory_items
+            ON inventory_items.id = controlled_substance_register.item_id
+           AND inventory_items.facility_id = controlled_substance_register.facility_id
+        INNER JOIN storage_locations
+            ON storage_locations.id = controlled_substance_register.location_id
+           AND storage_locations.facility_id = controlled_substance_register.facility_id
         "#,
     )
 }

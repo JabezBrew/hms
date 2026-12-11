@@ -10,14 +10,30 @@ const row = { id: 'fulfillment-opaque', patient_id: 'patient-opaque', patient_di
 const actor = { id: 'actor-1', facilityCode: 'HMS', accessContext: { facility_id: 'facility-1', active_profile: 'pharmacy-1' }, adminAccess: { capabilities: ['pharmacy.dispense'] } };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 const page = (data, cursor = null) => ({ data, page: { limit: 25, has_next: Boolean(cursor), next_cursor: cursor } });
+const uuid = (index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 let client; let locationsFail; let saved; let unknown; let stockReceipt;
 beforeEach(() => {
   row.requested_dose_count = 1; row.dispensed_dose_count = 0; row.inventory_item_unit = 'tablet'; row.frequency = 'prn'; row.prn_policy = { stock_units_per_dose: 2, stock_unit: 'tablet' }; row.scheduled_stock_policy = null;
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' }; __resetV2ApiClientForTests(); configureV2ApiClient({ getAccessToken: () => 'synthetic-token', getFacilityCode: () => 'HMS', canRefreshSession: () => false }); client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: 1 } } }); locationsFail = false; saved = false; unknown = false; stockReceipt = {};
-  globalThis.fetch = vi.fn(async (url) => {
+  globalThis.fetch = vi.fn(async (url, options) => {
     const parsed = new URL(url); const path = parsed.pathname;
     if (path.endsWith('/dispensing-locations')) return locationsFail ? json({ error: { code: 'unavailable', message: 'Locations unavailable' } }, 503) : json(page(parsed.searchParams.get('cursor') ? [{ id: 'location-2', name: 'Ward pharmacy', code: 'WARD' }] : [{ id: 'location-1', name: 'Main pharmacy', code: 'MAIN' }], parsed.searchParams.get('cursor') ? null : 'next-location'));
-    if (path.endsWith('/fulfillment-opaque/dispense')) { saved = true; if (unknown) throw new TypeError('Lost supply response'); return json({ data: { fulfillment: { ...row, status: 'dispensed', dispensed_dose_count: 1 }, dispensed_dose_count: 1, remaining_dose_count: 0, issued_stock_quantity: 2, issued_stock_unit: 'tablet', ...stockReceipt } }); }
+    if (path.endsWith('/fulfillment-opaque/dispense')) {
+      const command = JSON.parse(options.body);
+      const replayed = saved;
+      saved = true;
+      if (unknown) throw new TypeError('Lost supply response');
+      const issue_receipt = {
+        issue_id: uuid(1), client_request_id: command.client_request_id, location_id: command.location_id,
+        recorded_at: '2026-10-16T12:00:00Z', replayed,
+        lots: [
+          { batch_id: uuid(2), batch_number: 'EARLY-LOT', expires_on: '2026-10-31', quantity: 1, balance_after: 0, stock_movement_id: uuid(3) },
+          { batch_id: uuid(4), batch_number: 'LATER-LOT', expires_on: null, quantity: 1, balance_after: 10, stock_movement_id: uuid(5) },
+        ],
+      };
+      return json({ data: { fulfillment: { ...row, status: 'dispensed', dispensed_dose_count: 1 }, dispensed_dose_count: 1, remaining_dose_count: 0,
+        issued_stock_quantity: 2, issued_stock_unit: 'tablet', issue_receipt, ...stockReceipt } });
+    }
     if (path.endsWith('/dispensing-queue')) return json(page(saved ? [] : [row]));
     throw new Error('Unexpected pharmacy picker test request');
   });
@@ -36,7 +52,10 @@ describe('real queue dispensing with named locations', () => {
   it('requires explicit bounded location selection and posts linked identity with actual PRN dose basis', async () => {
     render(tree()); const choice = await open(); expect(screen.getByRole('dialog')).toHaveTextContent('Synthetic Patient · SYNTHETIC'); expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled(); expect(screen.getByText('Actual linked tablets')).toBeInTheDocument(); expect(screen.queryByText('stock-opaque')).not.toBeInTheDocument(); expect(screen.queryByLabelText('Location ID')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next locations' })); fireEvent.click(await screen.findByRole('button', { name: /Ward pharmacy/ })); expect(choice).not.toBeInTheDocument(); expect(screen.getByText(/This supply uses 2 tablet/)).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Confirm Dispense' })); await screen.findByText('Supply confirmed');
-    expect(issues()).toHaveLength(1); expect(JSON.parse(issues()[0][1].body)).toEqual({ item_id: 'stock-opaque', location_id: 'location-2', quantity: 1 });
+    expect(issues()).toHaveLength(1); expect(JSON.parse(issues()[0][1].body)).toEqual({ item_id: 'stock-opaque', location_id: 'location-2', quantity: 1, client_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), reviewed_stock_policy: { stock_unit: 'tablet', stock_units_per_dose: 2 } });
+    expect(screen.getByRole('grid', { name: 'Lots issued' })).toBeInTheDocument();
+    expect(screen.getByText('EARLY-LOT')).toBeInTheDocument();
+    expect(screen.getByText('LATER-LOT')).toBeInTheDocument();
   });
   it('fails closed on location load error and recovers through explicit refresh', async () => {
     locationsFail = true; render(tree()); fireEvent.click(await screen.findByRole('button', { name: /^Dispense$/ })); await screen.findByText(/Locations could not be loaded/); expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled(); locationsFail = false; fireEvent.click(screen.getByRole('button', { name: 'Retry locations' })); await screen.findByRole('button', { name: /Main pharmacy/ }); expect(issues()).toHaveLength(0);
@@ -46,6 +65,23 @@ describe('real queue dispensing with named locations', () => {
   });
   it('keeps uncertain stock issue locked without automatic retry', async () => {
     unknown = true; render(tree()); fireEvent.click(await open()); fireEvent.click(screen.getByRole('button', { name: 'Confirm Dispense' })); await screen.findByText('Supply status unknown'); expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled(); expect(issues()).toHaveLength(1);
+  });
+  it('reopens an unknown issue after the row leaves the queue and sends the identical reviewed request', async () => {
+    unknown = true;
+    render(tree());
+    fireEvent.click(await open());
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Dispense' }));
+    await screen.findByText('Supply status unknown');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: /^Dispense$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review pending supply' }));
+    expect(screen.getByLabelText('Doses to supply')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled();
+    unknown = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry unchanged issue' }));
+    await screen.findByText('Original supply confirmed');
+    expect(issues()).toHaveLength(2);
+    expect(issues()[1][1].body).toBe(issues()[0][1].body);
   });
   it('blocks duplicate clicks and pending dismissal until the issue is confirmed', async () => {
     render(tree()); fireEvent.click(await open()); const normal = globalThis.fetch.getMockImplementation(); let finish;
@@ -64,7 +100,7 @@ describe('real queue dispensing with named locations', () => {
   it('does not infer one stock unit for an old scheduled course with no reviewed policy', async () => {
     row.frequency = 'daily'; row.prn_policy = null; row.scheduled_stock_policy = null; render(tree()); fireEvent.click(await open()); expect(screen.getByText(/saved stock basis is unconfigured/)).toBeInTheDocument(); expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: 'Confirm Dispense' })); expect(issues()).toHaveLength(0);
   });
-  it.each([{ issued_stock_quantity: 1 }, { issued_stock_unit: 'pack' }, { issued_stock_quantity: undefined }])('keeps malformed physical issue evidence unknown (%j)', async (fault) => {
+  it.each([{ issued_stock_quantity: 1 }, { issued_stock_unit: 'pack' }, { issued_stock_quantity: undefined }, { issue_receipt: null }])('keeps malformed physical issue evidence unknown (%j)', async (fault) => {
     stockReceipt = fault; render(tree()); fireEvent.click(await open()); fireEvent.click(screen.getByRole('button', { name: 'Confirm Dispense' })); await screen.findByText('Supply status unknown'); expect(screen.queryByText('Supply confirmed')).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled(); expect(issues()).toHaveLength(1);
   });
   it('refuses an overflowing scheduled stock calculation before dispatch', async () => {

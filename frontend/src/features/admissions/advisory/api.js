@@ -1,12 +1,15 @@
 import { v2Api } from '@/lib/api/v2/client';
 import { acknowledgeWriteResponse, copyWriteResponseMetadata, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
-import { advisoryContext, advisoryDetail, advisoryReceipt, casePage } from './contracts';
+import { advisoryContext, advisoryDetail, advisoryInboxPage, advisoryReceipt, casePage } from './contracts';
 export const ADVISORY_ROOT = '/api/v2/patients/{patient_id}/chronicle/admissions/{case_id}/advisories';
 export class AdvisoryUnconfirmedError extends Error {
   constructor() { super('This follow-up change may already be recorded. Keep the request unchanged and check its original saved result.'); this.name = 'AdvisoryUnconfirmedError'; }
 }
 const pathParams = (scope) => ({ patient_id: scope.patientId, case_id: scope.caseId });
 export const advisoryApi = {
+  async inbox(query, { signal } = {}) {
+    return advisoryInboxPage(await v2Api.getAdmissionAdvisoryInbox({ query, signal }), query);
+  },
   async cases(patientId, query, { signal } = {}) {
     return casePage(await v2Api.getPatientChronicleAdmissionAdvisoryCases({ patient_id: patientId }, { query, signal }), patientId, query);
   },

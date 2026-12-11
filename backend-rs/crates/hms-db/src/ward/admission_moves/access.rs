@@ -7,6 +7,7 @@ use hms_domain::deployment::{FeatureKey, PermissionCode};
 pub(super) struct Scope {
     pub wards: Option<Vec<Uuid>>,
     pub can_route_tasks: bool,
+    pub can_assign_primary_team: bool,
 }
 pub(super) async fn deadline(tx: &mut Tx<'_>, actor: &AdmissionMoveActor) -> anyhow::Result<()> {
     let valid: bool = observe_db_query(
@@ -48,7 +49,7 @@ pub(super) async fn authority(
     .into_iter()
     .map(codec::encode)
     .collect::<anyhow::Result<Vec<_>>>()?;
-    let (allowed,all_wards,nursing_permission,boundary):(bool,bool,bool,Option<DateTime<Utc>>)=observe_db_query("ward.moves.proof.permissions",sqlx::query_as(r#"
+    let (allowed,all_wards,nursing_permission,team_permission,boundary):(bool,bool,bool,bool,Option<DateTime<Utc>>)=observe_db_query("ward.moves.proof.permissions",sqlx::query_as(r#"
  WITH point AS MATERIALIZED(SELECT clock_timestamp() at), effective AS(
  SELECT p.permission_code FROM user_permissions p WHERE p.user_id=$2
  UNION SELECT p.permission_code FROM permission_assignments p CROSS JOIN point n WHERE p.facility_id=$1 AND p.grantee_user_id=$2 AND p.scope_type='facility' AND p.scope_id IS NULL AND p.status='active' AND p.starts_at<=n.at AND (p.ends_at IS NULL OR p.ends_at>n.at)
@@ -57,6 +58,7 @@ pub(super) async fn authority(
  AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics') AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
  AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key IN('patients','admissions'))=2,
  EXISTS(SELECT 1 FROM effective WHERE permission_code='ward_board.view_all'),EXISTS(SELECT 1 FROM effective WHERE permission_code='nursing.task.manage'),
+ EXISTS(SELECT 1 FROM effective WHERE permission_code='encounter.manage'),
  (SELECT min(boundary) FROM user_authority_boundaries b CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) boundaries(boundary) CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)
  "#).bind(actor.facility_id).bind(actor.user_id).bind(required).fetch_one(&mut **tx)).await?;
     if !allowed {
@@ -65,12 +67,15 @@ pub(super) async fn authority(
     if let Some(at) = boundary {
         actor.authorization.valid_until = actor.authorization.valid_until.min(at);
     }
-    let default =
-        hms_domain::capabilities::feature_flags_for_profile(actor.authorization.active_profile)
-            .get(&FeatureKey::Nursing)
-            .copied()
-            .unwrap_or(false);
-    let nursing:bool=observe_db_query("ward.moves.proof.nursing",sqlx::query_scalar("SELECT COALESCE((SELECT enabled FROM facility_feature_entitlements WHERE facility_id=$1 AND feature_key='nursing'),$3) AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='nursing')").bind(actor.facility_id).bind(actor.user_id).bind(default).fetch_one(&mut **tx)).await?;
+    let defaults =
+        hms_domain::capabilities::feature_flags_for_profile(actor.authorization.active_profile);
+    let (nursing, encounters): (bool, bool) = observe_db_query("ward.moves.proof.prerequisites",sqlx::query_as(r#"
+        SELECT COALESCE((SELECT enabled FROM facility_feature_entitlements WHERE facility_id=$1 AND feature_key='nursing'),$3)
+                  AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='nursing'),
+               COALESCE((SELECT enabled FROM facility_feature_entitlements WHERE facility_id=$1 AND feature_key='encounters'),$4)
+                  AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='encounters')
+        "#).bind(actor.facility_id).bind(actor.user_id).bind(defaults.get(&FeatureKey::Nursing).copied().unwrap_or(false))
+         .bind(defaults.get(&FeatureKey::Encounters).copied().unwrap_or(false)).fetch_one(&mut **tx)).await?;
     let wards = if all_wards {
         None
     } else {
@@ -80,6 +85,7 @@ pub(super) async fn authority(
     Ok(Scope {
         wards,
         can_route_tasks: nursing && nursing_permission,
+        can_assign_primary_team: encounters && team_permission,
     })
 }
 pub(super) fn ward(scope: &Scope, ward: Uuid) -> anyhow::Result<()> {

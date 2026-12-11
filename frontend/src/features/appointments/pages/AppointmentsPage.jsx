@@ -23,7 +23,6 @@ import {
   useSchedulingSessions,
 } from '@/features/appointments/hooks';
 import { clinicsApi } from '@/features/clinics/api';
-import { useClinicWaitlist } from '@/features/referrals/hooks';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -33,12 +32,12 @@ import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
 import { keyWith } from '@/shared/lib/queryKeys';
 import { AppointmentMetrics } from './appointments/AppointmentMetrics';
+import { AppointmentWaitlist } from './appointments/AppointmentWaitlist';
 import {
   ExceptionForm,
   ExceptionRows,
   SessionForm,
   SessionRows,
-  WaitlistRows,
 } from './appointments/AppointmentScheduleSections';
 import {
   initialExceptionForm,
@@ -115,19 +114,12 @@ const AppointmentsPage = () => {
     end_date: today,
     limit: 50,
   });
-  const { data: waitlist = [], isLoading: waitlistLoading } = useClinicWaitlist({
-    page_size: targetWaitlistId ? 100 : 50,
-  });
   const { data: clinics = [] } = useQuery({
     queryKey: keyWith('clinics', 'scheduling-options'),
     queryFn: ({ signal }) => clinicsApi.list({ is_active: true, page_size: 100 }, { signal }),
     staleTime: 60 * 1000,
   });
 
-  const activeWaitlist = useMemo(
-    () => waitlist.filter((entry) => ['waiting', 'offered'].includes(entry.status)),
-    [waitlist],
-  );
   const remainingCapacity = useMemo(
     () => sessions.reduce((total, session) => total + Math.max(0, session.remaining_capacity || 0), 0),
     [sessions],
@@ -229,12 +221,10 @@ const AppointmentsPage = () => {
 
       <div className="space-y-6 p-6">
         <AppointmentMetrics
-          activeWaitlistCount={activeWaitlist.length}
           remainingCapacity={remainingCapacity}
           sessionCount={sessions.length}
           sessionsIcon={Calendar}
           capacityIcon={UsersRound}
-          waitlistIcon={ListChecks}
         />
 
         <Tabs value={view} onValueChange={setView} className="w-full">
@@ -316,9 +306,7 @@ const AppointmentsPage = () => {
           </TabsContent>
 
           <TabsContent value="waitlist" className="animate-chronicle-enter pt-6">
-            <WaitlistRows
-              entries={activeWaitlist}
-              isLoading={waitlistLoading}
+            <AppointmentWaitlist
               targetEntryId={targetWaitlistId}
               onPromote={(entry) => {
                 const params = new URLSearchParams({

@@ -511,7 +511,7 @@ function TemplateStructureStep({
         <Button
           type="button"
           size="sm"
-          className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+          className="font-medium"
           onClick={addSection}
         >
           <PlusCircle className="size-3.5 mr-1.5" />
@@ -907,7 +907,7 @@ function TemplateBuilderFooter({
               key="next-step"
               type="button"
               size="sm"
-              className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+              className="font-medium"
               onClick={(event) => {
                 event.preventDefault();
                 onNext();
@@ -922,7 +922,7 @@ function TemplateBuilderFooter({
               type="submit"
               size="sm"
               disabled={isSaving}
-              className="font-mono text-xs bg-amber-600 hover:bg-amber-700"
+              className="font-medium"
             >
               {isSaving ? (
                 <>

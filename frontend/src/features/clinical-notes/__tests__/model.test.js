@@ -18,6 +18,17 @@ it('enforces required captured sections without rejecting recorded false or zero
   for (const value of [false, 0, ['Synthetic'], { text: 'Synthetic' }]) expect(notePayload({ ...templateDraft(revision), body: JSON.stringify({ assessment: value }) }, { requestId, revision }).body).toBe(JSON.stringify({ assessment: value }));
   expect(() => notePayload({ ...templateDraft(revision), body: JSON.stringify({ assessment: 'Synthetic', another: 'Synthetic' }) }, { requestId, revision })).toThrow(/does not match/);
 });
+it('keeps reserved metadata separate and rejects multiple keys for a clinical section', () => {
+  const create = (content) => notePayload({ ...templateDraft(revision), body: JSON.stringify(content) }, { requestId, revision });
+
+  expect(() => create({ _assessment: 'Synthetic metadata' })).toThrow(/required template section/);
+  expect(() => create({ Assessment: 'Synthetic clinical evidence', assessment: '' })).toThrow(/does not match/);
+
+  const content = { Assessment: ['First clinical observation', 'Second clinical observation'], _assessment: '' };
+  expect(create(content).body).toBe(JSON.stringify(content));
+  const structuredDetail = { ...detail, template_revision: revision };
+  expect(() => amendmentPayload(JSON.stringify({ _assessment: 'Synthetic metadata' }), 'Synthetic correction', structuredDetail, requestId)).toThrow(/required template section/);
+});
 it('does not pretend to substitute patient placeholders', () => {
   expect(() => notePayload({ title: 'Synthetic', note_type: 'doctor_note', body: 'Hello {{patient_name}}' }, { requestId })).toThrow(/Replace the remaining template placeholders/);
 });

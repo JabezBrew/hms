@@ -3,7 +3,7 @@ export function templateEditorDraft(source) {
   const schema = templateSchema(source?.body_template); const { document } = schema; const malformed = Boolean(source && schema.kind === 'invalid');
   const sections = source ? schema.sections : [{ section: 'Notes', type: 'text', required: true }];
   const structured = !source || schema.kind === 'structured';
-  return { title: source?.title || '', note_type: source?.note_type || 'doctor_note', is_active: malformed ? false : source?.is_active ?? true, description: typeof document?.description === 'string' ? document.description : '', rawDescription: Boolean(document && Object.hasOwn(document, 'description') && typeof document.description !== 'string'), document, malformed,
+  return { title: source?.title || '', note_type: source?.note_type || 'doctor_note', is_active: malformed ? false : source?.is_active ?? true, visibility: source?.visibility ?? 'facility_shared', description: typeof document?.description === 'string' ? document.description : '', rawDescription: Boolean(document && Object.hasOwn(document, 'description') && typeof document.description !== 'string'), document, malformed,
     structured, text: source?.body_template || '', change_summary: '', sections: sections.map((item) => ({ key: crypto.randomUUID(), raw: item.raw || item, name: item.label || (typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.section || ''), default_text: typeof item.default_text === 'string' ? item.default_text : typeof item.defaultText === 'string' ? item.defaultText : '', rawStarter: (item.default_text !== undefined && typeof item.default_text !== 'string') || (item.defaultText !== undefined && typeof item.defaultText !== 'string'), required: item.required === true })) };
 }
 export function templatePayload(form, source, requestId) {
@@ -25,7 +25,7 @@ export function templatePayload(form, source, requestId) {
   if (typeof body !== 'string' || !body.trim() || [...body].length > 20000) throw new Error('Keep the template content within 20,000 characters.');
   if (!source && templateSchema(body).kind === 'invalid') throw new Error('This historical structure is read-only and cannot seed a new template.');
   if (source && (!source.can_manage || !Number.isSafeInteger(source.version))) throw new Error('This template cannot be changed with your current access.');
-  return { client_request_id: requestId, title, note_type: form.note_type, body_template: body, is_active: form.is_active, ...(source ? { expected_version: source.version, change_summary: summary } : {}) };
+  return { client_request_id: requestId, title, note_type: form.note_type, body_template: body, is_active: form.is_active, ...(source ? { expected_version: source.version, change_summary: summary } : form.visibility === 'private' ? { visibility: 'private' } : {}) };
 }
 
 
@@ -56,5 +56,6 @@ function copiedStructuredBody(form) {
 }
 export function sharedCopyDraft(revision) {
   if (!validId(revision?.id) || !validId(revision.template_id) || templateSchema(revision.body_template).kind === 'invalid') throw new Error('This historical structure is read-only and cannot seed a new template.');
+  if (revision.current_template?.visibility === 'private') return { ...revision, title: `${[...revision.title].slice(0, 145).join('')} (private copy)`, is_active: false, visibility: 'private' };
   return { ...revision, title: `${[...revision.title].slice(0, 146).join('')} (shared copy)`, is_active: false };
 }

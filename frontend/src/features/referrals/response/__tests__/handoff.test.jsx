@@ -8,17 +8,27 @@ import { useChronicleWorkspaceActions } from '@/features/patients/chronicle/useC
 import { buildChronicleWorkspaceProps, chronicleWorkspaceLoaders } from '@/features/patients/chronicle/workspaceRegistry';
 import { patientId, referralId } from './fixtures';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
-const hooks = vi.hoisted(() => ({ complete: vi.fn(), accept: vi.fn() }));
+const hooks = vi.hoisted(() => ({ inboxStatus: 'accepted', complete: vi.fn(), accept: vi.fn(), waitlist: vi.fn(() => ({ data: { rows: [{ total: 8 }] } })) }));
 const row = { id: referralId, referral_number: 'SYNTHETIC', patient: patientId, patient_name: 'Synthetic patient', status: 'accepted', priority: 'routine', to_service: 'Synthetic service', reason: 'Synthetic referral', created_at: '2026-10-17T09:00:00Z', specialist_notes: '[Acceptance Notes] Private synthetic old body', recommendations: 'Private synthetic old recommendation' };
-vi.mock('@/features/referrals/hooks', () => ({ useReferral: () => ({ data: null }), useReferralInbox: () => ({ data: { referrals: [row] } }), useReferralsSent: () => ({ data: { referrals: [{ ...row, status: 'completed' }] } }), useReferralSlaDashboard: () => ({ data: {} }), useClinicWaitlistSummary: () => ({ data: {} }), useReferralSlaState: () => ({ data: {} }), useAcceptReferral: () => ({ mutateAsync: hooks.accept }), useDeclineReferral: () => ({ mutateAsync: vi.fn() }), useCompleteReferral: () => ({ mutateAsync: hooks.complete }) }));
+vi.mock('@/features/referrals/hooks', () => ({ useReferral: () => ({ data: null }), useReferralInbox: () => ({ data: { referrals: [{ ...row, status: hooks.inboxStatus }] } }), useReferralsSent: () => ({ data: { referrals: [{ ...row, status: 'completed' }] } }), useReferralSlaDashboard: () => ({ data: {} }), useClinicWaitlistSummary: hooks.waitlist, useReferralSlaState: () => ({ data: {} }), useAcceptReferral: () => ({ mutateAsync: hooks.accept }), useDeclineReferral: () => ({ mutateAsync: vi.fn() }), useCompleteReferral: () => ({ mutateAsync: hooks.complete }) }));
 vi.mock('@/shared/hooks/useListFilters', () => ({ useListFilters: () => ({ search: '', updateSearch: vi.fn(), hasActiveFilters: false }) }));
 function Route() { const location = useLocation(); return <output aria-label="Destination">{location.pathname + location.search}</output>; }
-beforeEach(() => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; vi.clearAllMocks(); }); afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime; });
+beforeEach(() => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; hooks.inboxStatus = 'accepted'; vi.clearAllMocks(); }); afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime; });
 it('handoffs an exact inbox response to Chronicle and never opens the old editor or rich cached body', () => {
   render(<MemoryRouter><ReferralInbox /><Route /></MemoryRouter>); expect(screen.queryByText(/Private synthetic/)).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Review response in Chronicle' })); expect(screen.getByLabelText('Destination')).toHaveTextContent(`/patients/${patientId}?action=referral_response&referral_id=${referralId}`); expect(screen.queryByLabelText('Specialist Notes *')).not.toBeInTheDocument(); expect(hooks.complete).not.toHaveBeenCalled();
 });
-it('opens reviewed consultation selection in exact Chronicle context without starting care or substituting add-note', () => {
-  render(<MemoryRouter><ReferralInbox /><Route /></MemoryRouter>); fireEvent.click(screen.getByRole('button', { name: 'Review consultation in Chronicle' })); expect(screen.getByLabelText('Destination')).toHaveTextContent(`/patients/${patientId}/chronicle?action=consultation&referral_id=${referralId}`); expect(screen.getByLabelText('Destination')).not.toHaveTextContent('action=add_note'); expect(hooks.complete).not.toHaveBeenCalled(); expect(hooks.accept).not.toHaveBeenCalled();
+it.each(['accepted', 'scheduled', 'completed'])('opens the exact %s referral consultation in Chronicle', status => {
+  hooks.inboxStatus = status;
+  render(<MemoryRouter><ReferralInbox /><Route /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Review consultation in Chronicle' }));
+  expect(screen.getByLabelText('Destination')).toHaveTextContent(`/patients/${patientId}/chronicle?action=consultation&referral_id=${referralId}`);
+  expect(hooks.complete).not.toHaveBeenCalled();
+  expect(hooks.accept).not.toHaveBeenCalled();
+});
+it('keeps the first-page waitlist subtotal out of the Rust inbox', () => {
+  render(<MemoryRouter><ReferralInbox /></MemoryRouter>);
+  expect(screen.queryByText(/Waitlist/)).not.toBeInTheDocument();
+  expect(hooks.waitlist).toHaveBeenCalledWith({ enabled: false });
 });
 it('keeps sent routing/status but opens protected responses only in exact Chronicle context', () => {
   render(<MemoryRouter><ReferralSent /><Route /></MemoryRouter>); expect(screen.queryByText(/Private synthetic/)).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'View Details' })); expect(screen.queryByText(/Private synthetic/)).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Review response in Chronicle' })); expect(screen.getByLabelText('Destination')).toHaveTextContent(`/patients/${patientId}?action=referral_response&referral_id=${referralId}`);

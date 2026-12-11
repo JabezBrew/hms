@@ -3,7 +3,7 @@ import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Filter from 'lucide-react/dist/esm/icons/funnel.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -37,6 +37,12 @@ import {
 import { BillingPagination } from '@/features/billing/components/BillingPagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { focusWorkspaceTarget } from '@/features/patients/components/workspaceDialogFocus';
+import { InsuranceLifecycleCatalog } from '../components/InsuranceLifecycleCatalog';
+import { InsuranceLifecycleDialog } from '../components/InsuranceLifecycleDialog';
+import { InsuranceLifecycleRecovery } from '../components/InsuranceLifecycleRecovery';
+import { useInsuranceLifecycleAccess } from '../hooks/useInsuranceLifecycleAccess';
+import { insuranceId } from '../api/insuranceLifecycle';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
 import format from 'date-fns/format';
 import parseISO from 'date-fns/parseISO';
@@ -52,6 +58,7 @@ const STATUS_OPTIONS = [
 
 function createInsuranceColumns({
   insuranceMutationsAvailable,
+  onReviewPolicy,
   onDelete,
   onEdit,
 }) {
@@ -145,6 +152,8 @@ function createInsuranceColumns({
               Delete
             </Button>
           </div>
+        ) : onReviewPolicy && insuranceId(insurance.id) ? (
+          <Button type="button" variant="outline" size="sm" onClick={(event) => onReviewPolicy(insurance, event.currentTarget)}>Review reported policy</Button>
         ) : null
       ),
     },
@@ -171,21 +180,12 @@ function InsuranceHeader({ insuranceMutationsAvailable, onAddInsurance }) {
   );
 }
 
-function InsuranceReadOnlyNotice({ insuranceMutationsAvailable }) {
-  if (insuranceMutationsAvailable) {
-    return null;
-  }
-
+function InsurancePolicyNotice({ canWrite, onRecord }) {
   return (
-    <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
-      <p className="font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
-        Rust V2 read-only mode
-      </p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Patient insurance editing is not available in Rust V2 mode yet. Existing coverage
-        records remain read-only until patient insurance mutation contracts are implemented.
-      </p>
-    </div>
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
+      <div><h2 className="font-display text-lg">Reported patient policies</h2><p className="text-sm text-muted-foreground">Eligibility is unverified.</p></div>
+      {canWrite && <Button type="button" onClick={(event) => onRecord(event.currentTarget)}>Record reported policy</Button>}
+    </section>
   );
 }
 
@@ -362,6 +362,10 @@ export default function InsuranceManagementPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rustV2Mode = isRustV2ApiMode();
   const insuranceMutationsAvailable = !rustV2Mode;
+  const lifecycleAccess = useInsuranceLifecycleAccess();
+  const [lifecycleSelection, setLifecycleSelection] = useState(null);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  useLayoutEffect(() => { setLifecycleSelection(null); }, [lifecycleAccess.scope, lifecycleAccess.canWrite]);
 
   const urlSearch = searchParams.get('search') || '';
   const [privateFilters, setPrivateFilters] = useRouteTableState('billing:insurancePrivateFilters', {
@@ -408,6 +412,10 @@ export default function InsuranceManagementPage() {
 
   const insurances = insurancesData?.results || [];
   const totalCount = insurancesData?.count || 0;
+  const openRecord = (kind, row, opener) => {
+    if (lifecycleAccess.canWrite) setLifecycleSelection({ kind, row, opener, scope: lifecycleAccess.scope });
+  };
+  const refreshInsurance = () => { setCatalogRefresh((value) => value + 1); void refetch(); };
 
   const handleSearchChange = (event) => {
     const value = event.target.value;
@@ -480,6 +488,7 @@ export default function InsuranceManagementPage() {
 
   const insuranceColumns = createInsuranceColumns({
     insuranceMutationsAvailable,
+    onReviewPolicy: lifecycleAccess.canWrite ? (row, opener) => openRecord('patient_policy', row, opener) : null,
     onDelete: handleDeleteClick,
     onEdit: handleEditInsurance,
   });
@@ -520,7 +529,9 @@ export default function InsuranceManagementPage() {
       />
 
       <div className="p-4 sm:p-6 space-y-6">
-        <InsuranceReadOnlyNotice insuranceMutationsAvailable={insuranceMutationsAvailable} />
+        {lifecycleAccess.canRead && <InsuranceLifecycleCatalog key={lifecycleAccess.scope} access={lifecycleAccess} onOpen={openRecord} refresh={catalogRefresh} />}
+        {lifecycleAccess.canManage && <InsuranceLifecycleRecovery key={lifecycleAccess.scope} access={lifecycleAccess} onSaved={refreshInsurance} />}
+        {rustV2Mode && <InsurancePolicyNotice canWrite={lifecycleAccess.canWrite} onRecord={(opener) => openRecord('patient_policy', null, opener)} />}
 
         <InsuranceFilters
           activeFilter={activeFilter}
@@ -543,6 +554,15 @@ export default function InsuranceManagementPage() {
           totalCount={totalCount}
         />
       </div>
+
+      {lifecycleAccess.canWrite && lifecycleSelection?.scope === lifecycleAccess.scope && <InsuranceLifecycleDialog
+        key={`${lifecycleAccess.scope}/${lifecycleSelection.kind}/${lifecycleSelection.row?.id ?? 'new'}`}
+        access={lifecycleAccess}
+        selection={lifecycleSelection}
+        onClose={() => setLifecycleSelection(null)}
+        onSaved={refreshInsurance}
+        returnFocus={() => focusWorkspaceTarget(lifecycleSelection.opener)}
+      />}
 
       <InsuranceMutations
         deleteDialogOpen={deleteDialogOpen}

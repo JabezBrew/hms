@@ -39,12 +39,24 @@ pub fn routes() -> Router<AppState> {
             get(referrals::response_receipt),
         )
         .route(
+            "/api/v2/patients/:patient_id/referrals/:referral_id/scheduling/commands",
+            post(referrals::schedule_command),
+        )
+        .route(
+            "/api/v2/patients/:patient_id/referrals/:referral_id/scheduling/requests/:request_id",
+            get(referrals::schedule_receipt),
+        )
+        .route(
             "/api/v2/referrals",
             get(referrals::list_referrals).post(referrals::create_referral),
         )
         .route(
             "/api/v2/referrals/sla-dashboard",
             get(referrals::get_referral_sla_dashboard),
+        )
+        .route(
+            "/api/v2/referrals/destinations",
+            get(referrals::list_destinations),
         )
         .route("/api/v2/referrals/:id", get(referrals::get_referral))
         .route(
@@ -71,6 +83,10 @@ pub fn routes() -> Router<AppState> {
             "/api/v2/referrals/clinic-waitlist",
             get(referrals::list_clinic_waitlist_entries)
                 .post(referrals::create_clinic_waitlist_entry),
+        )
+        .route(
+            "/api/v2/referrals/clinic-waitlist/:id",
+            get(referrals::get_clinic_waitlist_entry),
         )
         .route(
             "/api/v2/referrals/clinic-waitlist/offer-next",

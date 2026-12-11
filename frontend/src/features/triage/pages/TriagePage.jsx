@@ -1,291 +1,235 @@
-import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
-import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
-import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
-import React, { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import Clock from 'lucide-react/dist/esm/icons/clock.js';
+import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
+import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
+import { useState } from 'react';
+import { ToggleButton, ToggleButtonGroup } from 'react-aria-components';
+import { Link } from 'react-router-dom';
+import { DashboardGrid, DashboardSection, StatCard } from '@/components/dashboard';
+import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
 import { Layout } from '@/components/layout/layout';
-import { StatCard, DashboardSection, DashboardGrid } from '@/components/dashboard';
-import { TriageQueueList } from '@/components/visits/TriageQueueList';
+import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { TriageAssessmentDialog } from '@/components/visits/TriageAssessmentDialog';
 import { TriageAssignDialog } from '@/components/visits/TriageAssignDialog';
-import { useTriageQueue, useTriageActions } from '@/hooks/useVisitQueries';
-import { Button } from '@/components/ui/button';
-import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TriageQueueList } from '@/components/visits/TriageQueueList';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { useTriageActions, useTriageQueue } from '@/hooks/useVisitQueries';
 import { useAuth } from '@/lib/auth';
-import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
+import { TriageStaffAssignmentDialog } from '../components/TriageStaffAssignmentDialog';
+import { TriageClinicHandoffDialog } from '../components/TriageClinicHandoffDialog';
+import { TriageWorkTable } from '../components/TriageWorkTable';
+import { canHandOffTriageToClinic, triageActionsFor } from '../workflow';
 
-const TRIAGE_PRIORITY_FILTERS = ['all', 'emergency', 'urgent', 'routine'];
+const ACUITY_LABELS = { all: 'All acuities', emergency: 'Emergency', urgent: 'Urgent', routine: 'Routine' };
+const VIEW_LABELS = { active: 'Active', completed: 'Completed', cancelled: 'Cancelled' };
+const TRIAGE_PRIORITY_FILTERS = Object.keys(ACUITY_LABELS);
+const TRIAGE_VIEWS = Object.keys(VIEW_LABELS);
+const EMPTY_ENTRIES = [];
+const FIRST_PAGE = [null];
 
 export default function TriagePage() {
-  const navigate = useNavigate();
-  const { facilityCode } = useAuth();
-  const [priorityFilter, setPriorityFilter] = useUrlEnumParam({
+  const { user, facilityCode } = useAuth();
+  const scope = useAuthScope(user);
+  const isRustV2 = isRustV2ApiMode();
+  const [priority, setPriority] = useUrlEnumParam({
     param: 'priority',
     values: TRIAGE_PRIORITY_FILTERS,
     defaultValue: 'all',
   });
-  const [triageEntry, setTriageEntry] = useState(null);
-  const [assignEntry, setAssignEntry] = useState(null);
-
-  // Fetch triage queue
-  const filters = priorityFilter !== 'all' ? { priority: priorityFilter } : {};
-  const {
-    data: queue,
-    isLoading,
-    error,
-    refetch,
-    isFetching,
-  } = useTriageQueue(filters);
-
-  const { cancelEntry } = useTriageActions();
-
-  // Calculate stats
-  const stats = useMemo(() => {
-    if (!queue?.results && !Array.isArray(queue)) {
-      return { waiting: 0, triaged: 0, emergency: 0, urgent: 0 };
-    }
-
-    const entries = queue.results || queue;
-    return {
-      waiting: entries.filter((e) => e.status === 'waiting').length,
-      triaged: entries.filter((e) => e.status === 'triaged').length,
-      emergency: entries.filter((e) => e.priority === 'emergency').length,
-      urgent: entries.filter((e) => e.priority === 'urgent').length,
-    };
-  }, [queue]);
-
-  const handleTriage = (entry) => {
-    setTriageEntry(entry);
-  };
-
-  const handleAssign = (entry) => {
-    setAssignEntry(entry);
-  };
-
-  const handleCancel = (entry) => {
-    if (window.confirm('Are you sure you want to cancel this triage entry?')) {
-      cancelEntry.mutate(entry.id);
-    }
-  };
-
-  const handlePatientClick = (entry) => {
-    navigate(`/patients/${entry.patient}`);
-  };
-
-  const handleAddWalkIn = () => {
-    // Navigate to patient registration with walk-in flag
-    navigate('/patients/find-or-register?intent=emergency');
-  };
-
-  if (!facilityCode) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Triage Queue"
-            description="Manage walk-in patients and clinic assignments"
-            actions={(
-              <div className="flex items-center gap-2">
-                <Button variant="default" size="sm" onClick={handleAddWalkIn}>
-                  <UserPlus className="size-4 mr-2" />
-                  Add Walk-In
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => refetch()}
-                  disabled={isFetching}
-                >
-                  {isFetching ? (
-                    <LoadingSpinner className="h-4 w-8" />
-                  ) : (
-                    <RefreshCw className="size-4" />
-                  )}
-                </Button>
-              </div>
-            )}
-          />
-          <div className="p-4 sm:p-6">
-            <FacilityRequiredPanel />
-          </div>
-        </PageShell>
-      </Layout>
-    );
-  }
-
-  if (error) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Triage Queue"
-            description="Manage walk-in patients and clinic assignments"
-            actions={(
-              <div className="flex items-center gap-2">
-                <Button variant="default" size="sm" onClick={handleAddWalkIn}>
-                  <UserPlus className="size-4 mr-2" />
-                  Add Walk-In
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => refetch()}
-                  disabled={isFetching}
-                >
-                  {isFetching ? (
-                    <LoadingSpinner className="h-4 w-8" />
-                  ) : (
-                    <RefreshCw className="size-4" />
-                  )}
-                </Button>
-              </div>
-            )}
-          />
-          <PageState
-            variant="error"
-            title="Failed to load triage queue"
-            description={error.message}
-            action={() => refetch()}
-            fullHeight={false}
-            className="min-h-0"
-          />
-        </PageShell>
-      </Layout>
-    );
-  }
+  const [view, setView] = useUrlEnumParam({
+    param: 'view',
+    values: TRIAGE_VIEWS,
+    defaultValue: 'active',
+  });
 
   return (
     <Layout>
       <PageShell>
-        <PageHeader
-          title="Triage Queue"
-          description="Manage walk-in patients and clinic assignments"
-          actions={(
-            <div className="flex items-center gap-2">
-              <Button variant="default" size="sm" onClick={handleAddWalkIn}>
-                <UserPlus className="size-4 mr-2" />
-                Add Walk-In
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                {isFetching ? (
-                  <LoadingSpinner className="h-4 w-8" />
-                ) : (
-                  <RefreshCw className="size-4" />
-                )}
-              </Button>
-            </div>
-          )}
-        />
-
-        <div className="p-4 sm:p-6 space-y-6 sm:space-y-8">
-          {/* Statistics */}
-          {isLoading ? (
-            <DashboardGrid columns="4">
-              {[...Array(4)].map((_, i) => (
-                <Skeleton key={i} className="h-32" />
-              ))}
-            </DashboardGrid>
-          ) : (
-            <DashboardGrid columns="4">
-              <StatCard
-                title="Waiting for Triage"
-                value={stats.waiting}
-                subtitle="Need assessment"
-                icon={Clock}
-                color="amber"
-              />
-              <StatCard
-                title="Pending Assignment"
-                value={stats.triaged}
-                subtitle="Ready for clinic"
-                icon={CheckCircle}
-                color="sky"
-              />
-              <StatCard
-                title="Emergency"
-                value={stats.emergency}
-                subtitle="High priority"
-                icon={AlertTriangle}
-                color="rose"
-              />
-              <StatCard
-                title="Urgent"
-                value={stats.urgent}
-                subtitle="Moderate priority"
-                icon={AlertCircle}
-                color="amber"
-              />
-            </DashboardGrid>
-          )}
-
-          {/* Priority Filter */}
-          <div className="flex items-center gap-4">
-            <span className="text-sm text-muted-foreground">Filter by priority:</span>
-            <Tabs value={priorityFilter} onValueChange={setPriorityFilter}>
-              <TabsList>
-                <TabsTrigger value="all">All</TabsTrigger>
-                <TabsTrigger value="emergency" className="text-rose-400">
-                  Emergency
-                </TabsTrigger>
-                <TabsTrigger value="urgent" className="text-amber-400">
-                  Urgent
-                </TabsTrigger>
-                <TabsTrigger value="routine">Routine</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-
-          {/* Triage Queue */}
-          <DashboardSection
-            title="Patients"
-            subtitle="Ordered by priority and arrival time"
-          >
-            <TriageQueueList
-              filters={filters}
-              onTriage={handleTriage}
-              onAssign={handleAssign}
-              onCancel={handleCancel}
-              onPatientClick={handlePatientClick}
-            />
-          </DashboardSection>
-        </div>
-
-        {/* Triage Assessment Dialog */}
-        <TriageAssessmentDialog
-          open={Boolean(triageEntry)}
-          onClose={() => setTriageEntry(null)}
-          entry={triageEntry}
-          onSuccess={() => {
-            setTriageEntry(null);
-            refetch();
-          }}
-        />
-
-        {/* Triage Assign Dialog */}
-        <TriageAssignDialog
-          open={Boolean(assignEntry)}
-          onClose={() => setAssignEntry(null)}
-          entry={assignEntry}
-          onSuccess={() => {
-            setAssignEntry(null);
-            refetch();
-          }}
-        />
+        {facilityCode ? (
+          <TriageQueuePanel
+            key={JSON.stringify([scope, facilityCode])}
+            isRustV2={isRustV2}
+            scope={scope}
+            canBookHandoff={isRustV2 && canHandOffTriageToClinic(user)}
+            priority={priority}
+            onPriorityChange={setPriority}
+            view={view}
+            onViewChange={setView}
+          />
+        ) : (
+          <>
+            <PageHeader title="Triage Queue" />
+            <div className="p-4 sm:p-6"><FacilityRequiredPanel /></div>
+          </>
+        )}
       </PageShell>
     </Layout>
+  );
+}
+
+function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorityChange, view, onViewChange }) {
+  const filterKey = `${view}:${priority}`;
+  const [appliedFilterKey, setAppliedFilterKey] = useState(filterKey);
+  const [cursors, setCursors] = useState(FIRST_PAGE);
+  const [selection, setSelection] = useState(null);
+  const [pendingHandoff, setPendingHandoff] = useState(null);
+  if (filterKey !== appliedFilterKey) {
+    setAppliedFilterKey(filterKey);
+    setCursors(FIRST_PAGE);
+    setSelection(null);
+  }
+
+  const { queue, entries, nextCursor } = useTriageQueuePage({ isRustV2, priority, view, cursors });
+  const { cancelEntry } = useTriageActions();
+  const selectedEntry = selection ? entries.find((entry) => entry.id === selection.id) : null;
+  const selectedEntryIsEligible = entryAllowsAction(selectedEntry, selection?.action, isRustV2, canBookHandoff);
+  if (selection && !selectedEntryIsEligible) setSelection(null);
+
+  const onAction = (action, entry, trigger) => {
+    const currentEntry = entries.find((row) => row.id === entry.id);
+    if (!entryAllowsAction(currentEntry, action, isRustV2, canBookHandoff)) return;
+    if (action === 'cancel') {
+      if (!cancelEntry.isPending && window.confirm('Cancel this triage entry?')) {
+        cancelEntry.mutate(currentEntry.id);
+      }
+    } else {
+      setSelection({ id: currentEntry.id, action, trigger });
+    }
+  };
+
+  const closeDialog = () => setSelection(null);
+  const changePage = (nextCursors) => {
+    closeDialog();
+    setCursors(nextCursors);
+  };
+  return (
+    <>
+      <PageHeader
+        title="Triage Queue"
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild size="sm">
+              <Link to="/patients/find-or-register?intent=emergency"><UserPlus className="size-4" aria-hidden="true" />Add Walk-In</Link>
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => queue.refetch()} disabled={queue.isFetching}>
+              <RefreshCw className="size-4" aria-hidden="true" />Refresh
+            </Button>
+          </div>
+        )}
+      />
+      <div className="space-y-4 p-4 sm:p-6">
+        {isRustV2 && (
+          <TriageFilter label="Triage status" options={VIEW_LABELS} value={view} onChange={onViewChange} />
+        )}
+        <TriageFilter label="Triage acuity" options={ACUITY_LABELS} value={priority} onChange={onPriorityChange} />
+
+        <TriageQueueContent isRustV2={isRustV2} queue={queue} entries={entries} onAction={onAction} cancelPending={cancelEntry.isPending} canBookHandoff={canBookHandoff} />
+        {isRustV2 && (cursors.length > 1 || nextCursor) && (
+          <nav aria-label="Triage queue pages" className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={queue.isFetching || cursors.length === 1} onClick={() => changePage(cursors.slice(0, -1))}>Previous</Button>
+            <span className="text-sm text-muted-foreground">Page {cursors.length}</span>
+            <Button type="button" variant="outline" size="sm" disabled={queue.isFetching || !nextCursor} onClick={() => changePage([...cursors, nextCursor])}>Next</Button>
+          </nav>
+        )}
+      </div>
+
+      {selectedEntryIsEligible && (
+        <TriageActionDialog selection={selection} entry={selectedEntry} scope={scope} isRustV2={isRustV2} onClose={closeDialog}
+          pendingHandoff={pendingHandoff} onPendingHandoff={setPendingHandoff} />
+      )}
+    </>
+  );
+}
+
+function entryAllowsAction(entry, action, isRustV2, canBookHandoff) {
+  if (action === 'handoff') return canBookHandoff && entry?.v2_status === 'completed';
+  return Boolean(triageActionsFor(entry, isRustV2)[action]);
+}
+
+function useTriageQueuePage({ isRustV2, priority, view, cursors }) {
+  const filters = {
+    ...(priority !== 'all' ? { priority } : {}),
+    ...(isRustV2 ? {
+      view: view === 'active' ? 'active' : 'arrival',
+      ...(view !== 'active' ? { status: view } : {}),
+      cursor: cursors.at(-1),
+      page: cursors.length,
+    } : {}),
+  };
+  const queue = useTriageQueue(filters);
+  const rows = queue.data?.results ?? queue.data;
+  return {
+    queue,
+    entries: !queue.error && Array.isArray(rows) ? rows : EMPTY_ENTRIES,
+    nextCursor: queue.error ? null : queue.data?.next,
+  };
+}
+
+function TriageQueueContent({ isRustV2, queue, entries, onAction, cancelPending, canBookHandoff }) {
+  if (queue.isLoading) return <PageState variant="loading" title="Loading triage queue" fullHeight={false} />;
+  if (queue.error) return <PageState variant="error" title="Triage queue could not be loaded" action={() => queue.refetch()} fullHeight={false} />;
+
+  if (isRustV2) {
+    return entries.length ? <TriageWorkTable {...{ entries, onAction, cancelPending, canBookHandoff }} /> : (
+      <PageState variant="empty" title="No triage entries" fullHeight={false} />
+    );
+  }
+
+  return (
+    <>
+      <LegacyTriageStats entries={entries} />
+      <DashboardSection title="Patients">
+        <TriageQueueList
+          entries={entries}
+          onTriage={(entry) => onAction('assess', entry)}
+          onAssign={(entry) => onAction('assign', entry)}
+          onCancel={(entry) => onAction('cancel', entry)}
+        />
+      </DashboardSection>
+    </>
+  );
+}
+
+function TriageActionDialog({ selection: { action, trigger }, entry, scope, isRustV2, onClose, pendingHandoff, onPendingHandoff }) {
+  if (action === 'assess') return <TriageAssessmentDialog open entry={entry} onClose={onClose} onSuccess={onClose} />;
+  if (action === 'handoff') return <TriageClinicHandoffDialog {...{ entry, scope, trigger, onClose, pendingHandoff, onPendingHandoff }} />;
+  if (isRustV2) return <TriageStaffAssignmentDialog entry={entry} onClose={onClose} />;
+  return <TriageAssignDialog open entry={entry} onClose={onClose} onSuccess={onClose} />;
+}
+
+function TriageFilter({ label, options, value, onChange }) {
+  return (
+    <ToggleButtonGroup
+      aria-label={label}
+      className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1"
+      disallowEmptySelection
+      selectedKeys={[value]}
+      onSelectionChange={(keys) => onChange([...keys][0])}
+    >
+      {Object.entries(options).map(([id, option]) => (
+        <ToggleButton key={id} id={id} className={buttonVariants({ size: 'sm', variant: value === id ? 'outline' : 'ghost' })}>
+          {option}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  );
+}
+
+function LegacyTriageStats({ entries }) {
+  return (
+    <DashboardGrid columns="4">
+      <StatCard title="Waiting for Triage" value={entries.filter((entry) => entry.status === 'waiting').length} icon={Clock} color="amber" />
+      <StatCard title="Pending Assignment" value={entries.filter((entry) => entry.status === 'triaged').length} icon={CheckCircle} color="sky" />
+      <StatCard title="Emergency" value={entries.filter((entry) => entry.priority === 'emergency').length} icon={AlertTriangle} color="rose" />
+      <StatCard title="Urgent" value={entries.filter((entry) => entry.priority === 'urgent').length} icon={AlertCircle} color="amber" />
+    </DashboardGrid>
   );
 }

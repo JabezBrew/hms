@@ -118,7 +118,7 @@ impl Matrix {
             let specimen = Uuid::new_v4();
             let result = Uuid::new_v4();
             sqlx::query("INSERT INTO lab_specimens(id,facility_id,order_id,patient_id,specimen_type,status,collected_by_user_id) VALUES($1,$2,$3,$4,'blood','received',$5)").bind(specimen).bind(facility).bind(order).bind(patient).bind(owner).execute(&pool).await.unwrap();
-            sqlx::query("INSERT INTO lab_results(id,facility_id,order_id,specimen_id,patient_id,test_id,value,status,entered_by_user_id) VALUES($1,$2,$3,$4,$5,$6,'12','entered',$7)").bind(result).bind(facility).bind(order).bind(specimen).bind(patient).bind(test).bind(owner).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO lab_results(id,facility_id,order_id,specimen_id,patient_id,test_id,value,status,entered_by_user_id) VALUES($1,$2,$3,$4,$5,$6,'12','entered',$7)").bind(result).bind(facility).bind(order).bind(specimen).bind(patient).bind(test).bind(target).execute(&pool).await.unwrap();
             results.push(result);
         }
         let ward: Uuid = sqlx::query_scalar(

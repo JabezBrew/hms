@@ -72,7 +72,101 @@ pub(super) fn routing_actor(
     })?;
     actor(ctx, facility, deadline, false)
 }
+
+fn schedule_error(error: anyhow::Error, write: bool) -> ApiError {
+    if let Some(error) = ApiError::network_publication(&error) {
+        return error;
+    }
+    if error.is::<db::ScheduleCommandBusy>() {
+        return ApiError::conflict(
+            "referral_schedule_command_busy",
+            "The original booking is still being processed.",
+        );
+    }
+    if error.is::<PrescriptionCourseError>() || error.is::<MedicationAccessError>() {
+        return ApiError::forbidden(
+            "referral_schedule_unavailable",
+            "Current referral, appointment and patient access are required.",
+        );
+    }
+    if error.is::<hms_db::care::BookingRejection>() {
+        return ApiError::conflict(
+            "referral_schedule_source_changed",
+            "The selected appointment slot is unavailable.",
+        );
+    }
+    if let Some(reason) = error.downcast_ref::<ResponseError>() {
+        return match reason {
+            ResponseError::InvalidInput => ApiError::bad_request(
+                "invalid_referral_schedule_command",
+                "Review the required booking fields.",
+            ),
+            ResponseError::NotFound => ApiError::not_found(
+                "referral_schedule_not_found",
+                "The exact referral or booking receipt is unavailable.",
+            ),
+            ResponseError::Unavailable => ApiError::forbidden(
+                "referral_schedule_unavailable",
+                "Current referral, appointment and patient access are required.",
+            ),
+            ResponseError::SourceChanged => ApiError::conflict(
+                "referral_schedule_source_changed",
+                "The referral or selected booking source changed.",
+            ),
+            ResponseError::RequestConflict => ApiError::conflict(
+                "referral_schedule_request_conflict",
+                "This request identifier is already bound to another reviewed booking.",
+            ),
+        };
+    }
+    if write {
+        ApiError::conflict(
+            "referral_schedule_write_unconfirmed",
+            "Check the original booking receipt before scheduling again.",
+        )
+    } else {
+        ApiError::conflict(
+            "referral_schedule_receipt_unavailable",
+            "The original booking receipt could not be confirmed.",
+        )
+    }
+}
+
 impl ReferralsService {
+    pub async fn schedule_command(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+        patient: Uuid,
+        id: Uuid,
+        input: ReferralScheduleCommandRequest,
+    ) -> Result<ObjectResponse<ReferralScheduleReceipt>, ApiError> {
+        require_appointment_manage(ctx, self.facility_id())?;
+        let actor = actor(ctx, self.facility_id(), deadline, false)?;
+        Ok(object(
+            db::schedule_command(self.pool(), actor, patient, id, input)
+                .await
+                .map_err(|error| schedule_error(error, true))?,
+        ))
+    }
+
+    pub async fn schedule_receipt(
+        &self,
+        ctx: &hms_access::RequestContext,
+        deadline: DateTime<Utc>,
+        patient: Uuid,
+        id: Uuid,
+        key: Uuid,
+    ) -> Result<ObjectResponse<ReferralScheduleReceipt>, ApiError> {
+        require_appointment_manage(ctx, self.facility_id())?;
+        let actor = actor(ctx, self.facility_id(), deadline, false)?;
+        Ok(object(
+            db::schedule_receipt(self.pool(), actor, patient, id, key)
+                .await
+                .map_err(|error| schedule_error(error, false))?,
+        ))
+    }
+
     pub async fn response_context(
         &self,
         ctx: &hms_access::RequestContext,

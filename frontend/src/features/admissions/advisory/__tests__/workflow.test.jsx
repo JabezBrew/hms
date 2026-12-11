@@ -18,10 +18,10 @@ const clinicalPermissions = { can_view_full_clinical: true, can_add_note: false,
 const pointerNames = ['hasPointerCapture', 'setPointerCapture', 'releasePointerCapture'];
 const pointerOriginals = new Map(pointerNames.map((key) => [key, Object.getOwnPropertyDescriptor(Element.prototype, key)]));
 const onClose = vi.fn(); let client, rows, receipts, writes, requests, lose, malformed, slowWrite, finishWrite, contextStatus, failAfterSave, denyDetail, paged, caseStatus, contextToken;
-function Harness({ open = true, selected = null, requested = caseId, history = false, actor = user, readonly = false, host = false, full = true, patient = patientId }) {
+function Harness({ open = true, selected = null, requested = caseId, requestedTask = null, history = false, actor = user, readonly = false, host = false, full = true, patient = patientId }) {
   const person = { id: patient, name: 'Synthetic follow-up patient', local_data: { id: patient, medical_record_number: 'SYNTHETIC-ADVISORY-MRN', current_admission_id: otherCaseId } };
   const proof = { ...clinicalPermissions, can_view_full_clinical: full };
-  return <AuthContext.Provider value={{ user: actor }}><QueryClientProvider client={client}><ReadOnlyModeProvider network={{ confirmed: true, decision: { ...decision, read_only: readonly } }}>{host ? <ChronicleWorkspaceHost activeWorkspace={open ? 'admissionAdvisory' : null} workspaceContext={{ patient: person, patientId: patient, selectedAdmissionId: selected, chronicleAllHistory: history, requestedAdvisoryCaseId: requested, clinicalPermissions: proof, onClose }} /> : <AdmissionAdvisoryPanel {...{ open, onClose }} patient={person} requestedCaseId={requested} selectedAdmissionId={selected} allHistory={history} clinicalPermissions={proof} />}</ReadOnlyModeProvider></QueryClientProvider></AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user: actor }}><QueryClientProvider client={client}><ReadOnlyModeProvider network={{ confirmed: true, decision: { ...decision, read_only: readonly } }}>{host ? <ChronicleWorkspaceHost activeWorkspace={open ? 'admissionAdvisory' : null} workspaceContext={{ patient: person, patientId: patient, selectedAdmissionId: selected, chronicleAllHistory: history, requestedAdvisoryCaseId: requested, requestedAdvisoryId: requestedTask, clinicalPermissions: proof, onClose }} /> : <AdmissionAdvisoryPanel {...{ open, onClose }} patient={person} requestedCaseId={requested} requestedTaskId={requestedTask} selectedAdmissionId={selected} allHistory={history} clinicalPermissions={proof} />}</ReadOnlyModeProvider></QueryClientProvider></AuthContext.Provider>;
 }
 function currentContext(targetPatient, targetCase) {
   const selected = targetCase === otherCaseId ? caseRow({ patient_id: targetPatient, admission_case_id: targetCase, current_ward_name: 'Synthetic active ward', admission_status: 'admitted' }) : caseRow({ patient_id: targetPatient, admission_case_id: targetCase });
@@ -60,6 +60,26 @@ async function draftCreate() {
 async function saveCreate() { await draftCreate(); fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); }
 it('records an explicit reviewed Ready-case task without activating the stay or assuming a current admission', async () => {
   render(<Harness />); await draftCreate(); expect(screen.getByText(/Selected admission case · Ready for activation/)).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText(/Follow-up change recorded/); expect(writes).toHaveLength(1); expect(writes[0].path).toContain(`/admissions/${caseId}/advisories`); expect(writes[0].payload).toMatchObject({ task_type: 'transport', notes: 'Synthetic private follow-up note', expected_context_token: 'a'.repeat(64) }); expect(writes[0].payload).not.toHaveProperty('assigned_role'); expect(screen.getByText(/SYNTHETIC-ADVISORY-MRN/)).toBeInTheDocument(); expect(screen.getByText(/Before admission activation/)).toBeInTheDocument();
+});
+it('requires a fresh review after changing team and confirms the recorded assignment', async () => {
+  render(<Harness />);
+  await draftCreate();
+  await userEvent.click(screen.getByRole('combobox', { name: 'Assigned team' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Nursing' }));
+  expect(screen.getByRole('button', { name: 'Confirm reviewed change' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /I confirmed/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed change' }));
+  expect(await screen.findByText('Assigned to Nursing')).toBeInTheDocument();
+  expect(writes[0].payload.assigned_role).toBe('nursing');
+});
+it('loads the exact inbox task only after the protected admission confirms membership', async () => {
+  rows.set(advisoryId, detail({ admission_case_id: otherCaseId }));
+  const view = render(<Harness host requestedTask={advisoryId} />);
+  expect(await screen.findByText('The selected task is unavailable for this admission.')).toBeInTheDocument();
+  expect(requests.some((row) => row.url.pathname.endsWith(`/${advisoryId}`))).toBe(false);
+  view.rerender(<Harness host requested={otherCaseId} requestedTask={advisoryId} />);
+  expect(await screen.findByText('Synthetic private follow-up note')).toBeInTheDocument();
+  expect(requests.find((row) => row.url.pathname.endsWith(`/${advisoryId}`)).url.pathname).toContain(`/admissions/${otherCaseId}/`);
 });
 it('allows a completion note to be empty and preserves completed versus unresolved decisions', async () => {
   rows.set(advisoryId, detail()); render(<Harness />); fireEvent.click(await screen.findByRole('button', { name: /Transport Pending/ })); fireEvent.click(await screen.findByRole('button', { name: 'Complete follow-up' })); expect(screen.getByLabelText('Completion note (optional)')).toHaveValue(''); fireEvent.click(screen.getByRole('checkbox', { name: /I confirmed/ })); fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText(/Follow-up change recorded/); expect(writes[0].payload).toMatchObject({ decision: 'completed', reason: null, expected_version: 1 }); expect(screen.getByText('No completion note recorded.')).toBeInTheDocument();

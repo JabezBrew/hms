@@ -56,7 +56,10 @@ async fn admission_scope(
     }
     Ok(())
 }
-fn actor(ctx: &hms_access::RequestContext, deadline: DateTime<Utc>) -> repo::HandoverActor {
+pub(super) fn actor(
+    ctx: &hms_access::RequestContext,
+    deadline: DateTime<Utc>,
+) -> repo::HandoverActor {
     repo::HandoverActor {
         resolved_network_policy_version: ctx.resolved_network_policy_version,
         facility_id: ctx.facility_id,
@@ -74,7 +77,7 @@ fn actor(ctx: &hms_access::RequestContext, deadline: DateTime<Utc>) -> repo::Han
         },
     }
 }
-fn page(
+pub(super) fn page(
     cursor: Option<&str>,
     limit: Option<u8>,
 ) -> Result<cursor_list::CursorPage<WardCursor>, ApiError> {
@@ -202,30 +205,6 @@ pub async fn recipients(
 ) -> Result<ListResponse<HandoverRecipient>, ApiError> {
     patient(s, ctx, q.patient_id).await?;
     admission_scope(s, ctx, q.patient_id, q.admission_case_id).await?;
-    if let Some(id) = q.handover_id {
-        let tuple = repo::context(s.db_pool(), s.facility_id(), id)
-            .await
-            .map_err(error)?
-            .ok_or_else(not_found)?;
-        if (tuple.0, tuple.1) != (q.patient_id, q.admission_case_id) {
-            return Err(ApiError::bad_request(
-                "handover_context_mismatch",
-                "The handover and admission must refer to the same patient context.",
-            ));
-        }
-    }
-    let required_ward = if let Some(id) = q.handover_id {
-        repo::context(s.db_pool(), s.facility_id(), id)
-            .await
-            .map_err(error)?
-            .ok_or_else(not_found)?
-            .2
-    } else {
-        common::load_admission_for_access(s, ctx, q.admission_case_id)
-            .await?
-            .ward_id
-    };
-    ward(s, ctx, required_ward).await?;
     let p = page(q.cursor.as_deref(), q.limit)?;
     let size = p.limit;
     let limit = p.fetch_limit();

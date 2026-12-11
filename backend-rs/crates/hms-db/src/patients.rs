@@ -16,6 +16,8 @@ use uuid::Uuid;
 use crate::codec;
 use crate::PgPool;
 
+pub mod contact_details;
+
 #[derive(Clone, Debug)]
 pub struct PatientCursor {
     pub created_at: DateTime<Utc>,
@@ -170,6 +172,18 @@ pub struct PatientUpdate {
     pub actor_user_id: Uuid,
     pub request_id: Option<String>,
 }
+
+#[derive(Debug)]
+pub struct InvalidCanonicalPatient;
+
+impl std::fmt::Display for InvalidCanonicalPatient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .write_str("canonical patient must be a different registered patient in the facility")
+    }
+}
+
+impl std::error::Error for InvalidCanonicalPatient {}
 
 #[derive(Clone, Debug)]
 pub struct DuplicateOverrideAudit {
@@ -1209,11 +1223,52 @@ pub async fn update_patient(
     pool: &PgPool,
     patient: PatientUpdate,
 ) -> anyhow::Result<Option<PatientRecord>> {
-    let mut transaction = pool.begin().await?;
     let legacy_identity = patient.status.map(identity_for_legacy_status);
     let record_status = patient
         .record_status
         .or(legacy_identity.map(|value| value.0));
+    let loses_canonical_eligibility =
+        record_status.is_some_and(|status| status != PatientRecordStatus::Registered);
+    let mut transaction = pool.begin().await?;
+    if loses_canonical_eligibility || patient.superseded_by_patient_id.is_some() {
+        // Link creation and status changes share the same patient locks.
+        // Lock both records in ID order to avoid a deadlock on opposing links.
+        let locked: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, record_status FROM patients WHERE facility_id=$1 AND id IN ($2,$3)
+             ORDER BY id FOR NO KEY UPDATE",
+        )
+        .bind(patient.facility_id)
+        .bind(patient.id)
+        .bind(patient.superseded_by_patient_id)
+        .fetch_all(&mut *transaction)
+        .await?;
+        if !locked.iter().any(|(id, _)| *id == patient.id) {
+            return Ok(None);
+        }
+        if let Some(canonical_id) = patient.superseded_by_patient_id {
+            if canonical_id == patient.id
+                || !locked
+                    .iter()
+                    .any(|(id, status)| *id == canonical_id && status == "registered")
+            {
+                return Err(InvalidCanonicalPatient.into());
+            }
+        }
+        if loses_canonical_eligibility {
+            // Read after taking the lock so links committed while waiting are visible.
+            let referenced = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM patients
+                 WHERE facility_id=$1 AND superseded_by_patient_id=$2)",
+            )
+            .bind(patient.facility_id)
+            .bind(patient.id)
+            .fetch_one(&mut *transaction)
+            .await?;
+            if referenced {
+                return Err(InvalidCanonicalPatient.into());
+            }
+        }
+    }
     let vital_status = patient
         .vital_status
         .or(legacy_identity.map(|value| value.1));

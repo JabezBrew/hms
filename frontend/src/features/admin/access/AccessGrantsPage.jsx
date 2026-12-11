@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { userHasCapability } from '@/shared/lib/access';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
@@ -12,6 +13,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { RevokeAccessGrantDialog } from './RevokeAccessGrantDialog';
+import { AuthorityAppointmentAction } from './AuthorityAppointmentDialog';
+import { hasAppointmentAccess } from './authorityAppointment';
 import { ACCESS_CAPABILITY, useAccessGrants } from './useAdminAccess';
 
 const LABELS = { permission_assignment: 'Permission assignment', delegation: 'Delegation', authority_appointment: 'Authority appointment' };
@@ -30,15 +33,30 @@ function GrantsTable({ rows, onSelect, busy }) {
 }
 export default function AccessGrantsPage() {
   usePageMeta({ title: 'Access grants', breadcrumbs: [{ label: 'Admin', path: '/admin/organization' }, { label: 'Access grants', path: '/admin/access-grants' }] });
-  const { user, login, reauthenticate } = useAuth();
+  const { user, login, reauthenticate, sessionReady } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const refreshGrants = useRef(null);
   const [pagination, setPagination] = useState({ kind: '', cursors: [null], page: 0 });
   const [selected, setSelected] = useState(null);
   const enabled = isRustV2ApiMode() && userHasCapability(user, ACCESS_CAPABILITY);
   const query = useAccessGrants({ cursor: pagination.cursors[pagination.page], kind: pagination.kind, enabled });
   const rows = query.data?.data || [];
+  const canReadAppointments = sessionReady === true && network?.networkConfirmed === true && network.canRead === true;
+  const canWriteAppointments = canReadAppointments && network.isReadOnly === false
+    && user?.accessContext?.auth_security?.passkey_enrolled === true && typeof reauthenticate === 'function';
   const next = () => { const cursor = query.data?.page?.next_cursor; if (cursor) setPagination((current) => ({ ...current, cursors: [...current.cursors.slice(0, current.page + 1), cursor], page: current.page + 1 })); };
   if (!enabled) return <PageShell><PageState variant="error" title="Access administration unavailable" description={isRustV2ApiMode() ? 'Your account needs permission to manage authority grants.' : 'This access workflow is available with the Rust backend.'} /></PageShell>;
-  return <PageShell><PageHeader title="Access grants" description="Review temporary permissions, delegated authority and appointments. Revoke grants while retaining their history and independently assigned access." actions={<Button type="button" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>Refresh grants</Button>} />
+  return <PageShell><PageHeader title="Access grants" description="Review temporary permissions, delegated authority and appointments. Revoke grants while retaining their history and independently assigned access." actions={<>
+    <Button ref={refreshGrants} type="button" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>Refresh grants</Button>
+    {hasAppointmentAccess(user) && <AuthorityAppointmentAction
+      key={JSON.stringify([user.id, user.facilityCode, user.accessContext.facility_id, user.accessContext.active_profile, user.accessContext.session_version, user.accessContext.permission_version])}
+      user={user} canRead={canReadAppointments} canWrite={canWriteAppointments} reauthenticate={reauthenticate}
+      blocked={!query.isSuccess || query.isFetching || Boolean(selected)} fallback={refreshGrants}
+      onReviewGrants={() => {
+        if (pagination.kind === 'authority_appointment' && pagination.page === 0) void query.refetch();
+        else setPagination({ kind: 'authority_appointment', cursors: [null], page: 0 });
+      }} />}
+  </>} />
     <div className="grid min-w-0 gap-5 p-4 sm:p-6">
       <div className="grid max-w-xs gap-2"><Label htmlFor="access-grant-kind">Grant type</Label><Select value={pagination.kind || 'all'} onValueChange={(kind) => setPagination({ kind: kind === 'all' ? '' : kind, cursors: [null], page: 0 })}><SelectTrigger id="access-grant-kind"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All grants</SelectItem>{Object.entries(LABELS).map(([kind,label]) => <SelectItem key={kind} value={kind}>{label}</SelectItem>)}</SelectContent></Select></div>
       {query.isLoading ? <PageState variant="loading" title="Loading access grants" fullHeight={false} /> : query.isError ? <PageState variant="error" title="Access grants could not be loaded" description="Refresh before making changes. Previously loaded grants are hidden until the request succeeds." action={() => query.refetch()} fullHeight={false} /> : rows.length ? <GrantsTable rows={rows} onSelect={setSelected} busy={query.isFetching} /> : <PageState variant="empty" title="No access grants on this page" fullHeight={false} />}

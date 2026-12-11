@@ -146,18 +146,18 @@ fn good(out: (StatusCode, Value)) -> Value {
     );
     out.1["data"].clone()
 }
-struct MoveFixture {
-    app: TestApp,
+pub(super) struct MoveFixture {
+    pub(super) app: TestApp,
     pool: hms_db::PgPool,
-    token: String,
-    patient: Uuid,
-    case: Uuid,
-    source: Uuid,
-    destination: Uuid,
+    pub(super) token: String,
+    pub(super) patient: Uuid,
+    pub(super) case: Uuid,
+    pub(super) source: Uuid,
+    pub(super) destination: Uuid,
     beds: Vec<Uuid>,
 }
 impl MoveFixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let app = app().await;
         let pool = app.db_pool().await;
         let facility = app.state().facility_id();
@@ -247,6 +247,10 @@ impl MoveFixture {
             .find(|v| v["bed_id"] == json!(bed))
             .expect("explicit available destination is present");
         json!({"client_request_id":Uuid::new_v4(),"expected_placement_token":c["placement_token"],"destination_bed_id":bed,"expected_destination_token":d["candidate_token"],"expected_task_membership_token":c["task_membership_token"],"task_policy":"route_all_clear_assignees","reason":"Synthetic reviewed same-episode move"})
+    }
+    pub(super) async fn move_to_destination(&self) {
+        let input = self.prepared(self.beds[1]).await;
+        good(self.post(input).await);
     }
     async fn task(&self, assigned: bool) -> Uuid {
         let id = Uuid::new_v4();
@@ -723,12 +727,15 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
 ) {
     let f = MoveFixture::new().await;
     let facility = f.app.state().facility_id();
+    let visit = Uuid::new_v4();
     let encounter = Uuid::new_v4();
-    must(sqlx::query("INSERT INTO encounters(id,facility_id,patient_id,encounter_type,status,created_by_user_id) VALUES($1,$2,$3,'inpatient','in_progress',$4)").bind(encounter).bind(facility).bind(f.patient).bind(Uuid::from_u128(hms_db::provision::OWNER_USER_ID)).execute(&f.pool).await,"explicit actual inpatient encounter persists");
+    must(sqlx::query("INSERT INTO visits(id,facility_id,patient_id,status) VALUES($1,$2,$3,'in_consultation')").bind(visit).bind(facility).bind(f.patient).execute(&f.pool).await,"explicit visit for the inpatient encounter persists");
+    must(sqlx::query("INSERT INTO encounters(id,facility_id,patient_id,visit_id,encounter_type,status,created_by_user_id) VALUES($1,$2,$3,$4,'inpatient','in_progress',$5)").bind(encounter).bind(facility).bind(f.patient).bind(visit).bind(Uuid::from_u128(hms_db::provision::OWNER_USER_ID)).execute(&f.pool).await,"explicit actual inpatient encounter persists");
     must(
-        sqlx::query("UPDATE admission_cases SET encounter_id=$2 WHERE id=$1")
+        sqlx::query("UPDATE admission_cases SET encounter_id=$2,visit_id=$3 WHERE id=$1")
             .bind(f.case)
             .bind(encounter)
+            .bind(visit)
             .execute(&f.pool)
             .await,
         "fixture retains actual exact encounter foreign key",
@@ -754,6 +761,11 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
     );
     for bed in [f.beds[1], f.beds[2]] {
         let saved = good(f.post(f.prepared(bed).await).await);
+        assert_eq!(
+            saved["movement"]["episode"]["encounter_id"],
+            json!(encounter)
+        );
+        assert_eq!(saved["movement"]["episode"]["visit_id"], json!(visit));
         let current = good(read().await);
         let selected = current["encounters"]
             .as_array()
@@ -763,7 +775,7 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
             .unwrap();
         assert!(selected["admission"]["admission_id"]==json!(f.case)&&selected["admission"]["placement_revision"]==saved["movement"]["placement_revision"]&&selected["admission"]["bed_id"]==json!(bed)&&current["active_admission"]["placement_revision"]==saved["movement"]["placement_revision"],"both crossward and sameward actual moves refresh authoritative selected case placement without changing episode binding");
     }
-    must(sqlx::query("INSERT INTO admission_cases(id,facility_id,patient_id,ward_id,encounter_id,status) VALUES(gen_random_uuid(),$1,$2,$3,$4,'cancelled')").bind(facility).bind(f.patient).bind(f.source).bind(encounter).execute(&f.pool).await,"historical second exact binding inserts without active-patient conflict");
+    must(sqlx::query("INSERT INTO admission_cases(id,facility_id,patient_id,ward_id,encounter_id,visit_id,status) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,'cancelled')").bind(facility).bind(f.patient).bind(f.source).bind(encounter).bind(visit).execute(&f.pool).await,"historical second exact binding inserts without active-patient conflict");
     let ambiguous = good(read().await);
     let selected = ambiguous["encounters"]
         .as_array()
@@ -799,6 +811,118 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
         .find(|v| v["id"] == json!(historical))
         .unwrap();
     assert!(selected["admission"]["status"]=="ready_for_activation"&&selected["admission"]["admitted_at"].is_null(),"ready linked metadata does not fabricate clinical admission chronology from stored default timestamp");
+}
+
+#[tokio::test]
+async fn legacy_foreign_episode_binding_is_neither_disclosed_nor_republished_by_a_move() {
+    let f = MoveFixture::new().await;
+    let facility = f.app.state().facility_id();
+    let other_patient = synthetic_patient(&f.pool, facility).await;
+    let visit = Uuid::new_v4();
+    let encounter = Uuid::new_v4();
+    must(
+        sqlx::query("INSERT INTO visits(id,facility_id,patient_id,status) VALUES($1,$2,$3,'in_consultation')")
+            .bind(visit).bind(facility).bind(other_patient).execute(&f.pool).await,
+        "other synthetic patient's visit exists",
+    );
+    must(
+        sqlx::query("INSERT INTO encounters(id,facility_id,patient_id,visit_id,encounter_type,status) VALUES($1,$2,$3,$4,'inpatient','in_progress')")
+            .bind(encounter).bind(facility).bind(other_patient).bind(visit).execute(&f.pool).await,
+        "other synthetic patient's encounter exists",
+    );
+
+    let first_input = f.prepared(f.beds[1]).await;
+    let saved = good(f.post(first_input.clone()).await);
+    let move_id = saved["movement"]["id"].as_str().unwrap();
+    let move_key = first_input["client_request_id"].as_str().unwrap();
+    let old_episode = json!({
+        "encounter_id": encounter,
+        "visit_id": visit,
+        "admitted_at": saved["movement"]["episode"]["admitted_at"],
+        "status": saved["movement"]["episode"]["status"],
+    });
+
+    // Model a move recorded before the admission-binding trigger existed. The
+    // legacy admission, move and its original receipt all agree on the same bad tuple.
+    let mut tx = must(f.pool.begin().await, "isolated historical import begins");
+    must(
+        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+            .execute(&mut *tx)
+            .await,
+        "unrelated deferred placement checks remain active during the import",
+    );
+    for sql in [
+        "ALTER TABLE admission_cases DISABLE TRIGGER admission_encounter_binding",
+        "ALTER TABLE admission_moves DISABLE TRIGGER admission_move_immutable",
+        "ALTER TABLE admission_move_commands DISABLE TRIGGER admission_move_command_immutable",
+    ] {
+        must(
+            sqlx::query(sql).execute(&mut *tx).await,
+            "isolated historical import guard toggles",
+        );
+    }
+    must(
+        sqlx::query("UPDATE admission_cases SET encounter_id=$2,visit_id=$3 WHERE id=$1")
+            .bind(f.case)
+            .bind(encounter)
+            .bind(visit)
+            .execute(&mut *tx)
+            .await,
+        "pre-026 admission tuple is present",
+    );
+    must(
+        sqlx::query("UPDATE admission_moves SET detail=jsonb_set(detail,'{episode}',$2) WHERE admission_case_id=$1")
+            .bind(f.case).bind(&old_episode).execute(&mut *tx).await,
+        "pre-026 move evidence has the same legacy tuple",
+    );
+    must(
+        sqlx::query("UPDATE admission_move_commands SET receipt=jsonb_set(receipt,'{movement,episode}',$2) WHERE admission_case_id=$1")
+            .bind(f.case).bind(&old_episode).execute(&mut *tx).await,
+        "pre-026 original receipt matches the historical move",
+    );
+    for sql in [
+        "ALTER TABLE admission_cases ENABLE TRIGGER admission_encounter_binding",
+        "ALTER TABLE admission_moves ENABLE TRIGGER admission_move_immutable",
+        "ALTER TABLE admission_move_commands ENABLE TRIGGER admission_move_command_immutable",
+    ] {
+        must(
+            sqlx::query(sql).execute(&mut *tx).await,
+            "current guards are restored before commit",
+        );
+    }
+    must(tx.commit().await, "isolated historical evidence persists");
+
+    let chronicle = good(
+        send(
+            &f.app,
+            &f.token,
+            Method::GET,
+            format!("/api/v2/patients/{}/chronicle", f.patient),
+            None,
+        )
+        .await,
+    );
+    assert_eq!(chronicle["active_admission"]["admission_id"], json!(f.case));
+    assert!(chronicle["active_admission"]["encounter_id"].is_null());
+
+    let placement = good(f.get("/placement").await);
+    assert!(placement["encounter_id"].is_null());
+    assert!(placement["visit_id"].is_null());
+    assert_eq!(placement["can_move"], false);
+    assert_eq!(placement["unavailable_reason"], "source_inconsistent");
+    let refused = f.post(f.prepared(f.beds[2]).await).await;
+    assert_eq!(refused.0, StatusCode::CONFLICT);
+    assert_eq!(refused.1["error"]["code"], "admission_move_source_changed");
+    assert_eq!(
+        f.get(&format!("/moves/{move_id}")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.get(&format!("/move-requests/{move_key}")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(f.post(first_input).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(f.effects().await, (1, 1, 1));
 }
 
 async fn source_section(f: &MoveFixture) -> Uuid {

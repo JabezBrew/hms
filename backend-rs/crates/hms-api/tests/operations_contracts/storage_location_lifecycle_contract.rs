@@ -102,6 +102,13 @@ async fn metadata_reference_producers_reject_inactive_and_foreign_locations() {
     .fetch_one(&pool)
     .await
     .unwrap();
+    let destination = Uuid::new_v4();
+    sqlx::query("INSERT INTO storage_locations(id,facility_id,code,name) VALUES($1,$2,'SYNTH21_DESTINATION','Synthetic local destination')")
+        .bind(destination)
+        .bind(f)
+        .execute(&pool)
+        .await
+        .unwrap();
     let inactive = Uuid::new_v4();
     sqlx::query("INSERT INTO storage_locations(id,facility_id,code,name,is_active)VALUES($1,$2,'SYNTH21_INACTIVE','Synthetic inactive location',false)").bind(inactive).bind(f).execute(&pool).await.unwrap();
     let foreign_f = Uuid::new_v4();
@@ -114,7 +121,7 @@ async fn metadata_reference_producers_reject_inactive_and_foreign_locations() {
         .await
         .unwrap();
     let mut statuses = vec![];
-    for location in [local, inactive, foreign] {
+    for location in [destination, inactive, foreign] {
         statuses.push(request(&app,&token,Method::POST,"/api/v2/inventory/transfers",Some(json!({"expected_unit":reviewed_unit,"item_id":item,"from_location_id":local,"to_location_id":location,"quantity":1}))).await.0.as_u16());
         statuses.push(
             request(

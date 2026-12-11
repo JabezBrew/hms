@@ -22,8 +22,10 @@ export function AvailabilityCalendarPanel({
       <div className="rounded-xl border border-border/50 p-4">
         <div className="mb-4 flex items-center justify-between">
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            aria-label="Previous month"
             onClick={goToPreviousMonth}
             className="size-8 p-0"
           >
@@ -33,8 +35,10 @@ export function AvailabilityCalendarPanel({
             {format(currentMonth, 'MMMM yyyy')}
           </h3>
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            aria-label="Next month"
             onClick={goToNextMonth}
             className="size-8 p-0"
           >

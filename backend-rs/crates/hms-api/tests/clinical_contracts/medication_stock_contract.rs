@@ -137,6 +137,356 @@ async fn production_schedule_supply_and_given_return_reviewed_stock_evidence() {
         "invalid_stock_receipt"
     );
 }
+
+#[tokio::test]
+async fn pharmacy_ignores_mismatched_mar_ownership_during_review_and_issue() {
+    let f = Fixture::new().await;
+    let fulfillment = f.generate().await;
+    let pool = f.app.db_pool().await;
+    let patient: Uuid = sqlx::query_scalar("SELECT patient_id FROM admission_cases WHERE id = $1")
+        .bind(f.admission)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let other_patient: Uuid = sqlx::query_scalar(
+        "INSERT INTO patients (id, facility_id, patient_code, first_name, last_name, date_of_birth, sex, status)
+         VALUES (gen_random_uuid(), $1, 'SYN-PHARM-OTHER', 'Synthetic', 'Other', '2000-01-01', 'other', 'active')
+         RETURNING id",
+    )
+    .bind(f.app.state().facility_id())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mismatched = f.dose().await;
+    let (valid_dose, valid_due): (Uuid, chrono::DateTime<Utc>) = sqlx::query_as(
+        "SELECT id, scheduled_at FROM medication_administrations WHERE pharmacy_fulfillment_id = $1 AND id <> $2",
+    )
+    .bind(fulfillment)
+    .bind(mismatched)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE medication_administrations SET patient_id = $1 WHERE id = $2")
+        .bind(other_patient)
+        .bind(mismatched)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let queue_path = format!("/api/v2/pharmacy/dispensing-queue?patient_id={patient}");
+    let response = call(&f.app, &f.owner, Method::GET, &queue_path, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["data"][0]["id"], fulfillment.to_string());
+    assert_eq!(body["data"][0]["overdue_count"], 0);
+    assert_eq!(
+        serde_json::from_value::<chrono::DateTime<Utc>>(body["data"][0]["next_due_at"].clone())
+            .unwrap(),
+        valid_due
+    );
+
+    let issue = f.supply(fulfillment).await;
+    assert_eq!(issue["dispensed_dose_count"], 1);
+    assert_eq!(issue["issued_stock_quantity"], 2);
+    assert!(issue["fulfillment"]["next_due_at"].is_null());
+    let balances = || {
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT
+                (SELECT coalesce(sum(quantity_on_hand), 0)::bigint FROM stock_batches WHERE item_id = $1 AND location_id = $2),
+                (SELECT count(*) FROM stock_movements WHERE item_id = $1 AND location_id = $2),
+                (SELECT count(*) FROM pharmacy_dispenses WHERE item_id = $1 AND location_id = $2)",
+        )
+        .bind(f.item)
+        .bind(f.location)
+        .fetch_one(&pool)
+    };
+    let before = balances().await.unwrap();
+    let response = call(
+        &f.app,
+        &f.owner,
+        Method::POST,
+        format!("/api/v2/pharmacy/dispensing-queue/{fulfillment}/dispense"),
+        json!({"item_id":f.item,"location_id":f.location,"quantity":1}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(balances().await.unwrap(), before);
+    let actual: Vec<(Uuid, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT id, is_dispensed, dispensed_stock_quantity FROM medication_administrations
+         WHERE pharmacy_fulfillment_id = $1 ORDER BY scheduled_at",
+    )
+    .bind(fulfillment)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actual,
+        [(mismatched, false, None), (valid_dose, true, Some(2))]
+    );
+
+    for path in [
+        queue_path.clone(),
+        format!("{queue_path}&status=partially_dispensed"),
+    ] {
+        let response = call(&f.app, &f.owner, Method::GET, path, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(json_body(response).await["data"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn pharmacy_active_queue_excludes_closed_admission_but_keeps_detail() {
+    let f = Fixture::new().await;
+    let fulfillment = f.generate().await;
+    let pool = f.app.db_pool().await;
+    let patient: Uuid = sqlx::query_scalar(
+        "UPDATE admission_cases SET status = 'discharged', discharged_at = now()
+         WHERE id = $1 RETURNING patient_id",
+    )
+    .bind(f.admission)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let response = call(
+        &f.app,
+        &f.owner,
+        Method::GET,
+        format!("/api/v2/pharmacy/dispensing-queue?patient_id={patient}&status=pending"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["data"], json!([]));
+    let response = call(
+        &f.app,
+        &f.owner,
+        Method::GET,
+        format!("/api/v2/pharmacy/dispensing-queue/{fulfillment}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["data"]["status"], "pending");
+}
+
+#[tokio::test]
+async fn pharmacy_reviewed_issue_pairs_fefo_lots_and_replays_once() {
+    let f = Fixture::new().await;
+    let fulfillment = f.generate().await;
+    let pool = f.app.db_pool().await;
+    let facility = f.app.state().facility_id();
+    let location: Uuid = sqlx::query_scalar(
+        "INSERT INTO storage_locations(id, facility_id, code, name)
+         VALUES (gen_random_uuid(), $1, 'SYN-LOTS', 'Synthetic allocation') RETURNING id",
+    )
+    .bind(facility)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let expired = Uuid::new_v4();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO stock_batches(id, facility_id, item_id, location_id, batch_number, expires_on, quantity_on_hand)
+         VALUES ($1,$4,$5,$6,'SYN-EXPIRED',CURRENT_DATE-1,100),
+                ($2,$4,$5,$6,'SYN-FIRST',CURRENT_DATE+7,1),
+                ($3,$4,$5,$6,'SYN-SECOND',CURRENT_DATE+8,1)",
+    )
+    .bind(expired).bind(first).bind(second).bind(facility).bind(f.item).bind(location)
+    .execute(&pool).await.unwrap();
+    let request = Uuid::new_v4();
+    let body = json!({
+        "item_id": f.item,
+        "location_id": location,
+        "quantity": 2,
+        "client_request_id": request,
+        "reviewed_stock_policy": {"stock_unit": f.unit, "stock_units_per_dose": 2},
+    });
+    let path = format!("/api/v2/pharmacy/dispensing-queue/{fulfillment}/dispense");
+    let response = call(&f.app, &f.owner, Method::POST, &path, body.clone()).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        "insufficient_stock"
+    );
+    let changes: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM stock_movements WHERE location_id=$1),
+                (SELECT count(*) FROM pharmacy_fulfillment_issues WHERE fulfillment_id=$2),
+                (SELECT count(*) FROM medication_administrations WHERE pharmacy_fulfillment_id=$2 AND is_dispensed)",
+    )
+    .bind(location).bind(fulfillment).fetch_one(&pool).await.unwrap();
+    assert_eq!(changes, (0, 0, 0));
+    sqlx::query("UPDATE stock_batches SET quantity_on_hand = 3 WHERE id = $1")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let unkeyed = call(
+        &f.app,
+        &f.owner,
+        Method::POST,
+        &path,
+        json!({"item_id": f.item, "location_id": location, "quantity": 2}),
+    )
+    .await;
+    assert_eq!(unkeyed.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(unkeyed).await["error"]["code"],
+        "insufficient_stock"
+    );
+
+    let (first_response, second_response) = tokio::join!(
+        call(&f.app, &f.owner, Method::POST, &path, body.clone()),
+        call(&f.app, &f.owner, Method::POST, &path, body.clone()),
+    );
+    assert_eq!(first_response.status(), StatusCode::OK);
+    assert_eq!(second_response.status(), StatusCode::OK);
+    let first_body = json_body(first_response).await;
+    let second_body = json_body(second_response).await;
+    let (saved, replay) = if first_body["data"]["issue_receipt"]["replayed"] == false {
+        (first_body, second_body)
+    } else {
+        (second_body, first_body)
+    };
+    let issued = &saved["data"];
+    let receipt = &issued["issue_receipt"];
+    assert_eq!(issued["issued_stock_quantity"], 4);
+    assert_eq!(issued["dispensed_dose_count"], 2);
+    assert_eq!(receipt["client_request_id"], request.to_string());
+    assert_eq!(receipt["replayed"], false);
+    assert_eq!(replay["data"]["issue_receipt"]["replayed"], true);
+    assert_eq!(
+        replay["data"]["issue_receipt"]["issue_id"],
+        receipt["issue_id"]
+    );
+    assert_eq!(replay["data"]["issue_receipt"]["lots"], receipt["lots"]);
+    assert_eq!(receipt["lots"][0]["batch_id"], first.to_string());
+    assert_eq!(receipt["lots"][0]["quantity"], 1);
+    assert_eq!(receipt["lots"][1]["batch_id"], second.to_string());
+    assert_eq!(receipt["lots"][1]["quantity"], 3);
+    let bindings: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+        "SELECT movement.batch_id, movement.quantity, movement.balance_after
+         FROM pharmacy_fulfillment_issue_lots lot
+         JOIN pharmacy_fulfillment_issues issue ON issue.id=lot.issue_id
+         JOIN stock_movements movement ON movement.id=lot.stock_movement_id
+         WHERE issue.facility_id=$1 AND issue.client_request_id=$2 ORDER BY lot.sequence_number",
+    )
+    .bind(facility)
+    .bind(request)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bindings, [(first, -1, 0), (second, -3, 0)]);
+    let stock: i64 = sqlx::query_scalar(
+        "SELECT sum(quantity_on_hand)::bigint FROM stock_batches WHERE location_id = $1",
+    )
+    .bind(location)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stock, 100);
+    let mut changed = body;
+    changed["quantity"] = json!(1);
+    let response = call(&f.app, &f.owner, Method::POST, path, changed).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        "pharmacy_issue_request_conflict"
+    );
+    assert!(sqlx::query(
+        "UPDATE pharmacy_fulfillment_issue_lots SET quantity = quantity + 1 WHERE batch_id = $1"
+    )
+    .bind(first)
+    .execute(&pool)
+    .await
+    .is_err());
+    assert!(
+        sqlx::query("UPDATE stock_movements SET quantity = quantity - 1 WHERE batch_id = $1")
+            .bind(first)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn pharmacy_issue_read_recovers_only_the_original_authorized_actor() {
+    let f = Fixture::new().await;
+    let fulfillment = f.generate().await;
+    let request = Uuid::new_v4();
+    let reviewed = json!({
+        "item_id":f.item,"location_id":f.location,"quantity":1,"client_request_id":request,
+        "reviewed_stock_policy":{"stock_unit":f.unit,"stock_units_per_dose":2},
+    });
+    let receipt_path = format!("/api/v2/pharmacy/dispensing-issue-requests/{request}");
+    let missing = call(&f.app, &f.owner, Method::GET, &receipt_path, Value::Null).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let issue = call(
+        &f.app,
+        &f.owner,
+        Method::POST,
+        format!("/api/v2/pharmacy/dispensing-queue/{fulfillment}/dispense"),
+        reviewed.clone(),
+    )
+    .await;
+    assert_eq!(issue.status(), StatusCode::OK);
+    let issue = json_body(issue).await;
+    // Advance the fulfillment so the saved request reflects its original issue only.
+    f.supply(fulfillment).await;
+    let pool = f.app.db_pool().await;
+    sqlx::query("UPDATE admission_cases SET status='discharged', discharged_at=now() WHERE id=$1")
+        .bind(f.admission)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let expected_actor = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let (next_session, _, _) = login(f.app.clone(), "owner@hms.local").await;
+    let saved = call(
+        &f.app,
+        &next_session,
+        Method::GET,
+        &receipt_path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let body = json_body(saved).await;
+    let recovered = &body["data"];
+    assert_eq!(recovered["receipt"], issue["data"]["issue_receipt"]);
+    assert_eq!(recovered["recorded_by_user_id"], expected_actor.to_string());
+    let mut input = reviewed;
+    input["fulfillment_id"] = json!(fulfillment);
+    assert_eq!(recovered["reviewed_input"], input);
+    assert_eq!(recovered["issued_stock_quantity"], 2);
+    assert_eq!(recovered["remaining_dose_count"], 1);
+    assert!(recovered.get("fulfillment").is_none());
+
+    let other = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_feature(&f.app, other, FeatureKey::Pharmacy).await;
+    for permission in [
+        PermissionCode::PharmacyDispense,
+        PermissionCode::PatientDemographicsView,
+    ] {
+        grant_test_permission(&f.app, other, permission).await;
+    }
+    grant_test_patient_visibility(&f.app, other, PatientDataVisibility::Demographics).await;
+    grant_test_patient_visibility(&f.app, other, PatientDataVisibility::Prescription).await;
+    let (other_token, _, _) = login(f.app.clone(), "limited@hms.local").await;
+    let denied = call(
+        &f.app,
+        &other_token,
+        Method::GET,
+        &receipt_path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "pharmacy_issue_receipt_not_found"
+    );
+}
+
 async fn blocked(pool: &hms_db::PgPool, pid: i32) {
     tokio::time::timeout(std::time::Duration::from_secs(2),async{loop{let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))").bind(pid).fetch_one(pool).await.unwrap();if waiting{break;}tokio::time::sleep(std::time::Duration::from_millis(10)).await;}}).await.expect("HTTP command reaches held production row");
 }
@@ -339,7 +689,7 @@ async fn physical_issue_item_wait_cannot_outlive_managed_authority() {
 async fn actual_given_item_wait_cannot_outlive_managed_authority() {
     assert_item_wait_expiry(Action::Given).await;
 }
-async fn inventory_item_wait_expiry(catalog: bool) {
+async fn inventory_item_wait_expiry(catalog: bool, mismatched_unit: bool) {
     use hms_db::admin::{create_permission_assignment, NewPermissionAssignment};
     let f = Fixture::new().await;
     let pool = f.app.db_pool().await;
@@ -393,9 +743,14 @@ async fn inventory_item_wait_expiry(catalog: bool) {
             json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"item_id":f.item,"effective_from":Utc::now().date_naive(),"code":"SYNTHETIC-CORRECTION","name":"Synthetic reviewed catalog","unit":f.unit,"reason":"Synthetic reviewed correction"}),
         )
     } else {
+        let expected_unit = if mismatched_unit {
+            "synthetic-different-unit"
+        } else {
+            &f.unit
+        };
         (
             "/api/v2/inventory/stock-batches",
-            json!({"item_id":f.item,"location_id":f.location,"batch_number":"SYNTHETIC-WAITING","quantity_received":2,"expected_unit":f.unit}),
+            json!({"item_id":f.item,"location_id":f.location,"batch_number":"SYNTHETIC-WAITING","quantity_received":2,"expected_unit":expected_unit}),
         )
     };
     let app = f.app.clone();
@@ -417,8 +772,20 @@ async fn inventory_item_wait_expiry(catalog: bool) {
         return;
     }
     blocked(&pool, pid).await;
-    let ms:i64=sqlx::query_scalar("SELECT GREATEST(0,CEIL(EXTRACT(EPOCH FROM($1::timestamptz-clock_timestamp()))*1000))::bigint").bind(expires).fetch_one(&pool).await.unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(ms as u64 + 80)).await;
+    sqlx::query("SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp())))::float8)")
+        .bind(expires)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let expired: bool = sqlx::query_scalar("SELECT clock_timestamp() >= $1")
+        .bind(expires)
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    assert!(
+        expired,
+        "database authority must expire before the row lock is released"
+    );
     held.commit().await.unwrap();
     let response = write.await.unwrap();
     let status = response.status();
@@ -430,11 +797,15 @@ async fn inventory_item_wait_expiry(catalog: bool) {
 }
 #[tokio::test]
 async fn receipt_item_wait_cannot_outlive_managed_authority() {
-    inventory_item_wait_expiry(false).await;
+    inventory_item_wait_expiry(false, false).await;
+}
+#[tokio::test]
+async fn expired_authority_precedes_stock_receipt_unit_conflict() {
+    inventory_item_wait_expiry(false, true).await;
 }
 #[tokio::test]
 async fn catalog_item_exclusion_refuses_without_waiting_or_publication() {
-    inventory_item_wait_expiry(true).await;
+    inventory_item_wait_expiry(true, false).await;
 }
 
 #[tokio::test]

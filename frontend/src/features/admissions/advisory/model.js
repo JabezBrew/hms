@@ -4,6 +4,9 @@ export const ADVISORY_TYPES = Object.freeze({
   transport: 'Transport', documents: 'Documents', other: 'Other follow-up',
 });
 export const ADVISORY_STATUS = Object.freeze({ pending: 'Pending', completed: 'Completed', acknowledged_unresolved: 'Acknowledged unresolved', cancelled: 'Cancelled' });
+export const ADVISORY_ROLES = Object.freeze({
+  pharmacy: 'Pharmacy', laboratory: 'Laboratory', nursing: 'Nursing', admission_operations: 'Admission operations',
+});
 export const CASE_STATUS = Object.freeze({ ready_for_activation: 'Ready for activation', admitted: 'Admitted', discharge_pending: 'Discharge pending', discharged: 'Discharged', cancelled: 'Cancelled' });
 export const DECISIONS = Object.freeze({ completed: 'Complete', acknowledged_unresolved: 'Acknowledge unresolved', cancelled: 'Cancel' });
 export const uuid = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -18,7 +21,8 @@ export function advisoryPayload(draft) {
   const base = { client_request_id: draft.requestId, expected_context_token: draft.context.context_token };
   if (draft.kind === 'create') {
     if (!Object.hasOwn(ADVISORY_TYPES, draft.taskType) || !draft.context.available_types.includes(draft.taskType)) throw new Error('Choose an available follow-up type.');
-    return { ...base, task_type: draft.taskType, notes: reviewedText(draft.notes, 4000, true, 'Follow-up note') };
+    if (draft.assignedRole && !Object.hasOwn(ADVISORY_ROLES, draft.assignedRole)) throw new Error('Choose a follow-up team.');
+    return { ...base, task_type: draft.taskType, notes: reviewedText(draft.notes, 4000, true, 'Follow-up note'), ...(draft.assignedRole ? { assigned_role: draft.assignedRole } : {}) };
   }
   if (!Object.hasOwn(DECISIONS, draft.decision) || draft.source?.status !== 'pending' || !Number.isSafeInteger(draft.source.version)) throw new Error('Reload a pending follow-up before recording a decision.');
   return { ...base, expected_version: draft.source.version, decision: draft.decision, reason: reviewedText(draft.reason, 2000, draft.decision !== 'completed', 'Decision note') || null };

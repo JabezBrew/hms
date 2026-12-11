@@ -246,14 +246,14 @@ function PatientInsuranceCard({
           </p>
           <p className="font-mono text-foreground">{insurance.policy_number}</p>
         </div>
-        <div>
+        {insurance.coverage_percentage != null && insurance.coverage_percentage !== '' && <div>
           <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
-            Coverage
+            Plan coverage
           </p>
           <p className="font-mono text-[oklch(0.70_0.15_230)]">
-            {insurance.coverage_percentage || 0}%
+            {insurance.coverage_percentage}%
           </p>
-        </div>
+        </div>}
       </div>
 
       <div className="flex items-center gap-2 mt-3 pt-3 border-t border-border text-xs text-muted-foreground">

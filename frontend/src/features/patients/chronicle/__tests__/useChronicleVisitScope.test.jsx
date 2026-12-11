@@ -56,6 +56,7 @@ describe('actual startup encounter linkage in visit selection', () => {
       status: 'in_progress', started_at: recordedAt, ended_at: null };
     return {
       patient: { id: patientId, patient_code: 'SYNTHETIC', display_name: 'Synthetic selected patient' },
+      lab_results: [], summaries: { labs: [] },
       active_context: { encounter: thinActive, admission: admission(currentAdmissionId, currentEncounterId) },
       encounters: [
         encounter(currentEncounterId, { linkedAdmission: admission(currentAdmissionId, currentEncounterId) }),

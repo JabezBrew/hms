@@ -31,6 +31,28 @@ it('gives readers exact item navigation without an editing wall or inferred stoc
   await user.click(screen.getByRole('button', { name: `View catalog details for ${item.name}` })); expect(onView).toHaveBeenCalledWith(item.id); expect(onAction).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: /Catalog actions/ })).not.toBeInTheDocument(); expect(screen.queryByText(/stock|price/i)).not.toBeInTheDocument();
 });
+it('preserves catalog server order and exposes row headers and the exact action by keyboard', async () => {
+  const retired = { ...item, id: '24242424-0000-4000-8000-000000000029', name: 'A retired item', is_active: false };
+  const onAction = vi.fn();
+  const user = userEvent.setup();
+  render(<CatalogDirectoryTable rows={[item, retired]} canManage onView={vi.fn()} onAction={onAction} />);
+
+  const grid = within(screen.getByRole('grid', { name: 'Inventory catalog' }));
+  expect(grid.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Item', 'Category and classification', 'Unit', 'Status', 'Actions']);
+  const [activeRow, retiredRow] = grid.getAllByRole('rowheader');
+  expect(activeRow).toHaveTextContent(item.name);
+  expect(retiredRow).toHaveTextContent(retired.name);
+
+  await user.tab();
+  await user.keyboard('{ArrowRight>6}');
+  expect(grid.getByRole('button', { name: `Catalog actions for ${item.name}` })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  const retirement = await screen.findByRole('menuitem', { name: 'Review retirement' });
+  await user.keyboard('{End}');
+  expect(retirement).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(onAction).toHaveBeenCalledExactlyOnceWith('retire', item);
+});
 it('keeps controlled/unsupported lifecycle absent while permitting metadata review through the exact item', async () => {
   const onAction = vi.fn(), user = userEvent.setup(); const controlled = { ...item, controlled: true, effective_controlled: true };
   render(<CatalogDirectoryTable rows={[controlled]} canManage onView={vi.fn()} onAction={onAction} />);

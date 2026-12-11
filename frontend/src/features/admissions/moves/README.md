@@ -20,6 +20,19 @@ The original admission, encounter, visit and admission time remain distinct
 from a bed-placement interval. Legacy observation timestamps do not establish
 the unknown earlier occupancy start.
 
+For a cross-ward move, an authorized clinician can keep the current primary
+clinical responsibility or explicitly select an eligible unit configured for
+the destination ward. The server retains both the chosen allocation and the
+organization unit version while it records the move. The original receipt
+captures the previous and assigned unit labels. An unrecorded previous team
+remains unknown. Allocation never establishes clinician access, roster
+membership or a patient relationship.
+
+Administrators can manage eligible unit allocations from Ward Detail. The
+review uses exact unit and allocation versions. Deactivation removes the unit
+from subsequent move selection. Recorded allocations and earlier move receipts
+retain their original evidence.
+
 Every new move captures fresh placement, destination and task membership tokens
 with a single request UUID. Submitted input stays in RAM and is compared with
 the exact immutable receipt before success. Unknown outcomes preserve the same

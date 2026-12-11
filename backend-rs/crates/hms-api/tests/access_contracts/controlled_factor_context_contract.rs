@@ -143,6 +143,273 @@ async fn assert_balances(app: &TestApp, payload: &Value, expected: i64) {
 }
 
 #[tokio::test]
+async fn controlled_movements_cannot_impersonate_counts_or_reverse_their_quantity() {
+    let matrix = Matrix::new().await;
+    let app = &matrix.app;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let witness = witness(app).await;
+    let receipt = movement(&matrix, 10, None);
+    let path = "/api/v2/pharmacy/controlled-substances/register";
+    let saved = checked(
+        fixture_json_post(app, Some(&token), path, receipt.clone()).await,
+        StatusCode::OK,
+    )
+    .await;
+    let register = Uuid::parse_str(saved["data"]["id"].as_str().unwrap()).unwrap();
+    let before = evidence(app).await;
+
+    for (kind, quantity, witness, field) in [
+        ("count", 1, None, "movement_type"),
+        ("count", -1, Some(witness), "movement_type"),
+        ("reconciliation", -1, Some(witness), "movement_type"),
+        ("receipt", -1, Some(witness), "quantity_delta"),
+        ("dispense", 1, None, "quantity_delta"),
+    ] {
+        let mut payload = movement(&matrix, quantity, witness);
+        payload["movement_type"] = json!(kind);
+        let denied = checked(
+            fixture_json_post(app, Some(&token), path, payload).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(denied["error"]["code"], "invalid_inventory_request");
+        assert!(denied["error"]["details"][field].is_array());
+        assert_eq!(evidence(app).await, before);
+    }
+
+    let saved = checked(
+        count(app, &token, register, witness, 9).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(saved["data"]["movement_type"], "count");
+    assert_eq!(saved["data"]["discrepancy_count"], 1);
+    assert_balances(app, &receipt, 9).await;
+}
+
+#[tokio::test]
+async fn controlled_reconciliation_requires_the_named_witness_and_a_new_passkey_assertion() {
+    let matrix = Matrix::new().await;
+    let app = &matrix.app;
+    let pool = app.db_pool().await;
+    let witness_id = witness(app).await;
+    for permission in [
+        PermissionCode::ControlledSubstanceManage,
+        PermissionCode::PatientDemographicsView,
+    ] {
+        grant_test_permission(app, witness_id, permission).await;
+    }
+    for feature in [FeatureKey::Patients, FeatureKey::Inventory] {
+        grant_test_feature(app, witness_id, feature).await;
+    }
+    grant_test_patient_visibility(app, witness_id, PatientDataVisibility::Demographics).await;
+    let (owner_token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let (witness_token, _, _) = login(app.clone(), "factor-target@hms.local").await;
+    let stock = movement(&matrix, 10, None);
+    let entry = checked(
+        fixture_json_post(
+            app,
+            Some(&owner_token),
+            "/api/v2/pharmacy/controlled-substances/register",
+            stock.clone(),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let entry_id = entry["data"]["id"].as_str().unwrap();
+    let item = Uuid::parse_str(stock["item_id"].as_str().unwrap()).unwrap();
+    let location = Uuid::parse_str(stock["location_id"].as_str().unwrap()).unwrap();
+    let updated = sqlx::query(
+        "UPDATE stock_batches SET quantity_on_hand = 8
+         WHERE facility_id = $1 AND item_id = $2 AND location_id = $3 AND quantity_on_hand = 10",
+    )
+    .bind(app.state().facility_id())
+    .bind(item)
+    .bind(location)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    let basis = matrix::Operation {
+        name: "controlled reconciliation basis",
+        method: Method::GET,
+        path: format!(
+            "/api/v2/pharmacy/controlled-substances/register/{entry_id}/reconciliation-basis"
+        ),
+        body: None,
+    };
+    let basis = checked(basis.send(app, &owner_token).await, StatusCode::OK).await;
+    assert_eq!(basis["data"]["register_balance"], 10);
+    assert_eq!(basis["data"]["recorded_stock"], 8);
+    let id = Uuid::new_v4();
+    let root = "/api/v2/pharmacy/controlled-substances/reconciliations";
+    let draft = json!({
+        "client_request_id": id,
+        "basis": basis["data"],
+        "counted_quantity": 8,
+        "witness_user_id": witness_id,
+    });
+    let initial_evidence = evidence(app).await;
+    let prepared = checked(
+        fixture_json_post(app, Some(&owner_token), root, draft.clone()).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(prepared["data"]["receipt"], Value::Null);
+    assert_eq!(evidence(app).await, initial_evidence);
+    let approval = json!({
+        "client_request_id": id,
+        "intent_digest": prepared["data"]["intent_digest"],
+        "witnessed_count": 8,
+    });
+    let path = format!("{root}/{id}/approve");
+    checked(
+        fixture_json_post(app, Some(&owner_token), &path, approval.clone()).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let denied = checked(
+        fixture_json_post(app, Some(&witness_token), &path, approval.clone()).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(denied["error"]["code"], "passkey_verification_required");
+    let witness_token = step_up_test_session(app, &witness_token, None).await;
+    let mut different_count = approval.clone();
+    different_count["witnessed_count"] = json!(7);
+    checked(
+        fixture_json_post(app, Some(&witness_token), &path, different_count).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(evidence(app).await, initial_evidence);
+    let saved = checked(
+        fixture_json_post(app, Some(&witness_token), &path, approval.clone()).await,
+        StatusCode::OK,
+    )
+    .await;
+    let receipt = &saved["data"]["receipt"];
+    assert_eq!(receipt["quantity_delta"], -2);
+    assert_eq!(receipt["balance_after"], 8);
+    assert_eq!(receipt["witness_user_id"], json!(witness_id));
+    assert!(receipt["witness_passkey_verified_at"].is_string());
+    assert_balances(app, &stock, 8).await;
+    let final_evidence = evidence(app).await;
+    assert_eq!(final_evidence["movements"], initial_evidence["movements"]);
+    assert_eq!(final_evidence["batches"], initial_evidence["batches"]);
+    assert_eq!(final_evidence["physical"], initial_evidence["physical"]);
+    let replay = checked(
+        fixture_json_post(app, Some(&witness_token), &path, approval).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replay["data"]["receipt"], *receipt);
+    assert_eq!(evidence(app).await, final_evidence);
+    let review = matrix::Operation {
+        name: "exact original controlled reconciliation",
+        method: Method::GET,
+        path: format!("{root}/{id}"),
+        body: None,
+    };
+    let recovered = checked(review.send(app, &owner_token).await, StatusCode::OK).await;
+    assert_eq!(recovered["data"]["receipt"], *receipt);
+}
+
+#[tokio::test]
+async fn controlled_register_reads_exclude_retained_foreign_parent_links() {
+    let matrix = Matrix::new().await;
+    let app = &matrix.app;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let item = Uuid::parse_str(movement(&matrix, 1, None)["item_id"].as_str().unwrap()).unwrap();
+    let foreign_facility = Uuid::new_v4();
+    let foreign_location = Uuid::new_v4();
+    let invalid_register = Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO facilities (id, code, name, deployment_profile)
+         SELECT $1, 'SYN_LEGACY_FOREIGN', 'Synthetic facility', deployment_profile
+         FROM facilities WHERE id = $2",
+    )
+    .bind(foreign_facility)
+    .bind(facility)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO storage_locations (id, facility_id, code, name)
+         VALUES ($1, $2, 'SYN_LEGACY_LOCATION', 'Synthetic foreign location')",
+    )
+    .bind(foreign_location)
+    .bind(foreign_facility)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    // Import a historical mismatch in the isolated test database and restore the write guard.
+    sqlx::query("ALTER TABLE controlled_substance_register DISABLE TRIGGER storage_location_controlled_reference")
+        .execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO controlled_substance_register
+         (id, facility_id, item_id, location_id, movement_type, quantity_delta, balance_after)
+         VALUES ($1, $2, $3, $4, 'count', 1, 1)",
+    )
+    .bind(invalid_register)
+    .bind(facility)
+    .bind(item)
+    .bind(foreign_location)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE controlled_substance_register ENABLE TRIGGER storage_location_controlled_reference")
+        .execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO controlled_substance_discrepancies
+         (id, facility_id, register_entry_id, category, expected_balance, actual_count, quantity_delta, reason)
+         VALUES ($1, $2, $3, 'surplus', 0, 1, 1, 'Synthetic retained mismatch')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(facility)
+    .bind(invalid_register)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let register_path = "/api/v2/pharmacy/controlled-substances/register";
+    for suffix in ["", "/entries", "/balance-validation"] {
+        let operation = matrix::Operation {
+            name: "retained controlled register",
+            method: Method::GET,
+            path: format!("{register_path}/{invalid_register}{suffix}"),
+            body: None,
+        };
+        let denied = checked(operation.send(app, &token).await, StatusCode::NOT_FOUND).await;
+        assert_eq!(denied["error"]["code"], "controlled_register_not_found");
+    }
+    let discrepancies = matrix::Operation {
+        name: "controlled discrepancy directory",
+        method: Method::GET,
+        path: "/api/v2/pharmacy/controlled-substances/discrepancies".into(),
+        body: None,
+    };
+    let saved = checked(discrepancies.send(app, &token).await, StatusCode::OK).await;
+    assert!(saved["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| { row["register_entry_id"] != json!(invalid_register) }));
+    let retained: i64 =
+        sqlx::query_scalar("SELECT balance_after FROM controlled_substance_register WHERE id = $1")
+            .bind(invalid_register)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(retained, 1);
+}
+
+#[tokio::test]
 async fn controlled_commands_require_real_local_location_and_distinct_active_witness() {
     let matrix = Matrix::new().await;
     let app = &matrix.app;

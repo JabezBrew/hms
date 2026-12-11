@@ -1,3 +1,5 @@
+pub mod charting;
+pub mod medical_discharge_summary;
 pub mod medication_access;
 pub mod note_previews;
 pub mod note_records;
@@ -362,6 +364,7 @@ pub struct ChronicleCareTeamMemberRead {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ChronicleLabResultRead {
+    pub ordered_definition: hms_domain::laboratory::LabOrderedDefinition,
     pub id: Uuid,
     pub order_id: Uuid,
     pub specimen_id: Uuid,
@@ -1648,7 +1651,7 @@ pub async fn patient_chronicle_startup_for_patient(
 
     let row = observe_db_query(
         "clinical.patient_chronicle.startup",
-        sqlx::query_as::<_, ChronicleStartupRow>(CHRONICLE_STARTUP_SQL)
+        sqlx::query_as::<_, ChronicleStartupRow>(CHRONICLE_STARTUP_SQL.as_str())
             .bind(patient.facility_id)
             .bind(patient.id)
             .bind(summary_limit)
@@ -1704,7 +1707,7 @@ pub async fn patient_chronicle_timeline(
 
     let rows = observe_db_query(
         "clinical.patient_chronicle.timeline",
-        sqlx::query_as::<_, ChronicleTimelineEntryRead>(CHRONICLE_TIMELINE_SQL)
+        sqlx::query_as::<_, ChronicleTimelineEntryRead>(CHRONICLE_TIMELINE_SQL.as_str())
             .bind(facility_id)
             .bind(patient_id)
             .bind(limit)
@@ -1792,7 +1795,56 @@ async fn patient_chronicle_sections(
     Ok(row)
 }
 
-const CHRONICLE_STARTUP_SQL: &str = r#"
+// Startup and subsequent pages must agree on round ownership and visit scope.
+const CHRONICLE_WARD_ROUND_TIMELINE: &str = r#"
+SELECT r.id AS entry_id,
+       'ward_round' AS entry_type,
+       'ward_round' AS entry_category,
+       r.signed_at AS occurred_at,
+       e.id AS encounter_id,
+       v.id AS visit_id,
+       'Ward Round' AS title,
+       concat_ws(' · ', 'signed', count(action.id)::text || ' actions') AS summary,
+       jsonb_build_object(
+         'status', r.status,
+         'version', r.version,
+         'action_counts', jsonb_build_object(
+           'prescriptions', count(action.id) FILTER (WHERE action.action_type = 'prescription'),
+           'lab_orders', count(action.id) FILTER (WHERE action.action_type = 'lab_order'),
+           'nursing_tasks', count(action.id) FILTER (WHERE action.action_type = 'nursing_task'),
+           'discharge_requests', count(action.id) FILTER (WHERE action.action_type = 'discharge_request')
+         ),
+         'created_artifacts', COALESCE((
+           SELECT jsonb_agg(
+             jsonb_build_object(
+               'resource_type', links.resource_type,
+               'resource_id', links.resource_id,
+               'title', links.title
+             )
+             ORDER BY links.created_at ASC, links.id ASC
+           )
+           FROM ward_round_artifact_links links
+           WHERE links.ward_round_id = r.id AND links.facility_id = r.facility_id
+             AND links.patient_id = r.patient_id AND links.admission_case_id = r.admission_case_id
+         ), '[]'::jsonb)
+       ) AS data
+FROM ward_rounds r
+JOIN admission_cases a ON a.id = r.admission_case_id AND a.facility_id = r.facility_id
+ AND a.patient_id = r.patient_id
+LEFT JOIN encounters e ON e.id = a.encounter_id AND e.facility_id = a.facility_id
+ AND e.patient_id = a.patient_id AND e.visit_id IS NOT DISTINCT FROM a.visit_id
+LEFT JOIN visits v ON v.id = a.visit_id AND v.facility_id = a.facility_id AND v.patient_id = a.patient_id
+LEFT JOIN ward_round_actions action ON action.ward_round_id = r.id AND action.facility_id = r.facility_id
+ AND action.patient_id = r.patient_id AND action.admission_case_id = r.admission_case_id
+WHERE r.facility_id = $1 AND r.patient_id = $2 AND r.status = 'committed' AND r.signed_at IS NOT NULL
+  AND (a.encounter_id IS NULL OR e.id IS NOT NULL)
+  AND (a.visit_id IS NULL OR v.id IS NOT NULL)
+GROUP BY r.id, e.id, v.id
+"#;
+
+static CHRONICLE_STARTUP_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    crate::laboratory::ordered_definition::render(
+        r#"
 WITH encounter_choices AS MATERIALIZED (
   SELECT id,patient_id,visit_id,encounter_type,status,started_at,ended_at
   FROM encounters WHERE facility_id=$1 AND patient_id=$2
@@ -1812,7 +1864,10 @@ patient_encounters AS (
       FROM admission_cases a
       JOIN wards w ON w.id=a.ward_id AND w.facility_id=a.facility_id
       LEFT JOIN beds b ON b.id=a.bed_id AND b.facility_id=a.facility_id AND b.ward_id=a.ward_id
+      LEFT JOIN visits v ON v.id=a.visit_id AND v.facility_id=a.facility_id AND v.patient_id=a.patient_id
       WHERE a.facility_id=$1 AND a.patient_id=$2 AND a.encounter_id=e.id
+        AND a.visit_id IS NOT DISTINCT FROM e.visit_id
+        AND (a.visit_id IS NULL OR v.id IS NOT NULL)
       ORDER BY a.admitted_at DESC,a.id DESC LIMIT 2
     ) exact_case
   ) linked ON true
@@ -1823,7 +1878,7 @@ active_encounter AS (
 ),
 active_admission AS (
   SELECT admission_cases.id AS admission_id,
-         admission_cases.encounter_id,
+         CASE WHEN admission_cases.visit_id IS NULL OR v.id IS NOT NULL THEN e.id END AS encounter_id,
          admission_cases.placement_revision,
          admission_cases.patient_id,
          admission_cases.ward_id,
@@ -1840,6 +1895,11 @@ active_admission AS (
   LEFT JOIN beds
     ON beds.id = admission_cases.bed_id
    AND beds.facility_id = admission_cases.facility_id
+   AND beds.ward_id = admission_cases.ward_id
+  LEFT JOIN encounters e ON e.id=admission_cases.encounter_id AND e.facility_id=admission_cases.facility_id
+   AND e.patient_id=admission_cases.patient_id AND e.visit_id IS NOT DISTINCT FROM admission_cases.visit_id
+  LEFT JOIN visits v ON v.id=admission_cases.visit_id AND v.facility_id=admission_cases.facility_id
+   AND v.patient_id=admission_cases.patient_id
   WHERE admission_cases.facility_id = $1
     AND admission_cases.patient_id = $2
     AND admission_cases.status IN ('admitted', 'discharge_pending')
@@ -1856,7 +1916,7 @@ care_team AS (
          assignments.created_at
   FROM encounter_care_team_assignments assignments
   JOIN active_encounter ON active_encounter.id = assignments.encounter_id
-  JOIN users ON users.id = assignments.user_id
+  JOIN users ON users.id = assignments.user_id AND users.facility_id = $1 AND users.is_active
   WHERE assignments.is_active = TRUE
   ORDER BY assignments.created_at ASC, assignments.id ASC
   LIMIT 10
@@ -1927,17 +1987,18 @@ care_team AS (
            chart_entries.visit_id AS visit_id,
            chart_entries.entry_type AS title,
            concat_ws(' ', chart_entries.value, chart_entries.unit) AS summary,
-           CASE chart_entries.entry_type
+           jsonb_build_object(
+             'entry_type', chart_entries.entry_type,
+             'value', chart_entries.value,
+             'unit', chart_entries.unit
+           ) || CASE chart_entries.entry_type
              WHEN 'temperature' THEN jsonb_build_object('temperature', chart_entries.value)
              WHEN 'pulse' THEN jsonb_build_object('heart_rate', chart_entries.value)
              WHEN 'respiratory_rate' THEN jsonb_build_object('respiratory_rate', chart_entries.value)
              WHEN 'blood_pressure' THEN jsonb_build_object('blood_pressure', chart_entries.value)
              WHEN 'oxygen_saturation' THEN jsonb_build_object('oxygen_saturation', chart_entries.value, 'spo2', chart_entries.value)
-             ELSE jsonb_build_object(
-               'entry_type', chart_entries.entry_type,
-               'value', chart_entries.value,
-               'unit', chart_entries.unit
-             )
+             WHEN 'weight' THEN jsonb_build_object('weight', chart_entries.value)
+             ELSE '{}'::jsonb
            END AS data
     FROM chart_entries
     WHERE chart_entries.facility_id = $1
@@ -1951,23 +2012,27 @@ care_team AS (
            lab_results.entered_at AS occurred_at,
 	           lab_orders.encounter_id AS encounter_id,
 	           lab_orders.visit_id AS visit_id,
-           lab_tests.name AS title,
+           @definition_name@ AS title,
            concat_ws(' ', lab_results.value, lab_results.unit, lab_results.status) AS summary,
            jsonb_build_object(
              'order_id', lab_results.order_id,
              'specimen_id', lab_results.specimen_id,
              'test_id', lab_results.test_id,
-             'test_name', lab_tests.name,
+             'test_name', @definition_name@,
+             'ordered_definition', @ordered_definition@,
              'value', lab_results.value,
              'unit', lab_results.unit,
              'status', lab_results.status,
              'verified_at', lab_results.verified_at
            ) AS data
 	    FROM lab_results
-	    JOIN lab_orders
-	      ON lab_orders.id = lab_results.order_id
-	     AND lab_orders.facility_id = lab_results.facility_id
-	    JOIN lab_tests
+	    INNER JOIN lab_orders
+          ON lab_orders.id = lab_results.order_id
+         AND lab_orders.facility_id = lab_results.facility_id
+         AND lab_orders.patient_id = lab_results.patient_id
+        LEFT JOIN lab_order_tests ordered_binding
+          ON ordered_binding.order_id = lab_orders.id AND ordered_binding.test_id = lab_results.test_id
+        LEFT JOIN lab_tests
       ON lab_tests.id = lab_results.test_id
      AND lab_tests.facility_id = lab_results.facility_id
     WHERE lab_results.facility_id = $1
@@ -2014,58 +2079,21 @@ care_team AS (
 
     UNION ALL
 
-    SELECT ward_rounds.id AS entry_id,
-           'ward_round' AS entry_type,
-           'ward_round' AS entry_category,
-           ward_rounds.signed_at AS occurred_at,
-           NULL::uuid AS encounter_id,
-           NULL::uuid AS visit_id,
-           'Ward Round' AS title,
-           concat_ws(' · ', 'signed', count(ward_round_actions.id)::text || ' actions') AS summary,
-           jsonb_build_object(
-             'status', ward_rounds.status,
-             'version', ward_rounds.version,
-             'action_counts', jsonb_build_object(
-               'prescriptions', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'prescription'),
-               'lab_orders', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'lab_order'),
-               'nursing_tasks', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'nursing_task'),
-               'discharge_requests', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'discharge_request')
-             ),
-             'created_artifacts', COALESCE((
-               SELECT jsonb_agg(
-                 jsonb_build_object(
-                   'resource_type', links.resource_type,
-                   'resource_id', links.resource_id,
-                   'title', links.title
-                 )
-                 ORDER BY links.created_at ASC, links.id ASC
-               )
-               FROM ward_round_artifact_links links
-               WHERE links.ward_round_id = ward_rounds.id
-             ), '[]'::jsonb)
-           ) AS data
-    FROM ward_rounds
-    LEFT JOIN ward_round_actions
-      ON ward_round_actions.ward_round_id = ward_rounds.id
-    WHERE ward_rounds.facility_id = $1
-      AND ward_rounds.patient_id = $2
-      AND ward_rounds.status = 'committed'
-      AND ward_rounds.signed_at IS NOT NULL
-    GROUP BY ward_rounds.id, ward_rounds.status, ward_rounds.version, ward_rounds.signed_at
+    @ward_round_timeline@
   ) entries
   WHERE ($5::timestamptz IS NULL OR (entries.occurred_at, entries.entry_id) < ($5::timestamptz, $6::uuid))
     AND ($7::text IS NULL OR entries.entry_category = $7)
-    AND ($8::text IS NULL OR entries.title ILIKE $8 OR entries.summary ILIKE $8)
+    AND ($8::text IS NULL OR entries.title ILIKE $8 OR entries.summary ILIKE $8 OR (entries.entry_category = 'lab_result' AND entries.data->'ordered_definition'->>'code' ILIKE $8))
 	    AND (
 	      $9::uuid IS NULL
 	      OR entries.encounter_id = $9
-	      OR entries.visit_id = (
+	      OR ((entries.entry_category <> 'ward_round' OR entries.encounter_id IS NULL) AND entries.visit_id = (
 	        SELECT encounters.visit_id
         FROM encounters
         WHERE encounters.facility_id = $1
           AND encounters.patient_id = $2
 	          AND encounters.id = $9
-	      )
+	      ))
 	      OR entries.entry_category IN ('problem', 'allergy')
 	      OR (
 	        entries.encounter_id IS NULL
@@ -2175,7 +2203,8 @@ SELECT
              lab_results.patient_id,
              patients.patient_code,
              lab_results.test_id,
-             lab_tests.name AS test_name,
+             @definition_name@ AS test_name,
+             @ordered_definition@ AS ordered_definition,
              lab_results.value,
              lab_results.unit,
              lab_results.status,
@@ -2185,7 +2214,11 @@ SELECT
       JOIN patients
         ON patients.id = lab_results.patient_id
        AND patients.facility_id = lab_results.facility_id
-      JOIN lab_tests
+      INNER JOIN lab_orders snapshot_order ON snapshot_order.id = lab_results.order_id
+        AND snapshot_order.facility_id = lab_results.facility_id AND snapshot_order.patient_id = lab_results.patient_id
+      LEFT JOIN lab_order_tests ordered_binding ON ordered_binding.order_id = snapshot_order.id
+        AND ordered_binding.test_id = lab_results.test_id
+      LEFT JOIN lab_tests
         ON lab_tests.id = lab_results.test_id
        AND lab_tests.facility_id = lab_results.facility_id
       WHERE lab_results.facility_id = $1 AND lab_results.patient_id = $2
@@ -2197,9 +2230,14 @@ SELECT
     SELECT jsonb_agg(to_jsonb(timeline_entries) ORDER BY timeline_entries.occurred_at DESC, timeline_entries.entry_id DESC)
     FROM timeline_entries
   ), '[]'::jsonb) AS timeline_entries
-"#;
+"#,
+    )
+    .replace("@ward_round_timeline@", CHRONICLE_WARD_ROUND_TIMELINE)
+});
 
-const CHRONICLE_TIMELINE_SQL: &str = r#"
+static CHRONICLE_TIMELINE_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    crate::laboratory::ordered_definition::render(
+        r#"
 SELECT entries.entry_id,
        entries.entry_type,
        entries.occurred_at,
@@ -2265,17 +2303,18 @@ FROM (
          chart_entries.visit_id AS visit_id,
          chart_entries.entry_type AS title,
          concat_ws(' ', chart_entries.value, chart_entries.unit) AS summary,
-         CASE chart_entries.entry_type
+         jsonb_build_object(
+           'entry_type', chart_entries.entry_type,
+           'value', chart_entries.value,
+           'unit', chart_entries.unit
+         ) || CASE chart_entries.entry_type
            WHEN 'temperature' THEN jsonb_build_object('temperature', chart_entries.value)
            WHEN 'pulse' THEN jsonb_build_object('heart_rate', chart_entries.value)
            WHEN 'respiratory_rate' THEN jsonb_build_object('respiratory_rate', chart_entries.value)
            WHEN 'blood_pressure' THEN jsonb_build_object('blood_pressure', chart_entries.value)
            WHEN 'oxygen_saturation' THEN jsonb_build_object('oxygen_saturation', chart_entries.value, 'spo2', chart_entries.value)
-           ELSE jsonb_build_object(
-             'entry_type', chart_entries.entry_type,
-             'value', chart_entries.value,
-             'unit', chart_entries.unit
-           )
+           WHEN 'weight' THEN jsonb_build_object('weight', chart_entries.value)
+           ELSE '{}'::jsonb
          END AS data
   FROM chart_entries
   WHERE chart_entries.facility_id = $1
@@ -2289,23 +2328,27 @@ FROM (
          lab_results.entered_at AS occurred_at,
          lab_orders.encounter_id AS encounter_id,
          lab_orders.visit_id AS visit_id,
-         lab_tests.name AS title,
+         @definition_name@ AS title,
          concat_ws(' ', lab_results.value, lab_results.unit, lab_results.status) AS summary,
          jsonb_build_object(
            'order_id', lab_results.order_id,
            'specimen_id', lab_results.specimen_id,
            'test_id', lab_results.test_id,
-           'test_name', lab_tests.name,
+           'test_name', @definition_name@,
+             'ordered_definition', @ordered_definition@,
            'value', lab_results.value,
            'unit', lab_results.unit,
            'status', lab_results.status,
            'verified_at', lab_results.verified_at
          ) AS data
 	  FROM lab_results
-	  JOIN lab_orders
-	    ON lab_orders.id = lab_results.order_id
-	   AND lab_orders.facility_id = lab_results.facility_id
-	  JOIN lab_tests
+	  INNER JOIN lab_orders
+          ON lab_orders.id = lab_results.order_id
+         AND lab_orders.facility_id = lab_results.facility_id
+         AND lab_orders.patient_id = lab_results.patient_id
+        LEFT JOIN lab_order_tests ordered_binding
+          ON ordered_binding.order_id = lab_orders.id AND ordered_binding.test_id = lab_results.test_id
+        LEFT JOIN lab_tests
     ON lab_tests.id = lab_results.test_id
    AND lab_tests.facility_id = lab_results.facility_id
   WHERE lab_results.facility_id = $1
@@ -2352,58 +2395,21 @@ FROM (
 
   UNION ALL
 
-  SELECT ward_rounds.id AS entry_id,
-         'ward_round' AS entry_type,
-         'ward_round' AS entry_category,
-         ward_rounds.signed_at AS occurred_at,
-         NULL::uuid AS encounter_id,
-         NULL::uuid AS visit_id,
-         'Ward Round' AS title,
-         concat_ws(' · ', 'signed', count(ward_round_actions.id)::text || ' actions') AS summary,
-         jsonb_build_object(
-           'status', ward_rounds.status,
-           'version', ward_rounds.version,
-           'action_counts', jsonb_build_object(
-             'prescriptions', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'prescription'),
-             'lab_orders', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'lab_order'),
-             'nursing_tasks', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'nursing_task'),
-             'discharge_requests', count(ward_round_actions.id) FILTER (WHERE ward_round_actions.action_type = 'discharge_request')
-           ),
-           'created_artifacts', COALESCE((
-             SELECT jsonb_agg(
-               jsonb_build_object(
-                 'resource_type', links.resource_type,
-                 'resource_id', links.resource_id,
-                 'title', links.title
-               )
-               ORDER BY links.created_at ASC, links.id ASC
-             )
-             FROM ward_round_artifact_links links
-             WHERE links.ward_round_id = ward_rounds.id
-           ), '[]'::jsonb)
-         ) AS data
-  FROM ward_rounds
-  LEFT JOIN ward_round_actions
-    ON ward_round_actions.ward_round_id = ward_rounds.id
-  WHERE ward_rounds.facility_id = $1
-    AND ward_rounds.patient_id = $2
-    AND ward_rounds.status = 'committed'
-    AND ward_rounds.signed_at IS NOT NULL
-  GROUP BY ward_rounds.id, ward_rounds.status, ward_rounds.version, ward_rounds.signed_at
+  @ward_round_timeline@
 ) entries
 WHERE ($4::timestamptz IS NULL OR (entries.occurred_at, entries.entry_id) < ($4::timestamptz, $5::uuid))
   AND ($6::text IS NULL OR entries.entry_category = $6)
-  AND ($7::text IS NULL OR entries.title ILIKE $7 OR entries.summary ILIKE $7)
+  AND ($7::text IS NULL OR entries.title ILIKE $7 OR entries.summary ILIKE $7 OR (entries.entry_category = 'lab_result' AND entries.data->'ordered_definition'->>'code' ILIKE $7))
 	  AND (
 	    $8::uuid IS NULL
 	    OR entries.encounter_id = $8
-	    OR entries.visit_id = (
+	    OR ((entries.entry_category <> 'ward_round' OR entries.encounter_id IS NULL) AND entries.visit_id = (
       SELECT encounters.visit_id
       FROM encounters
       WHERE encounters.facility_id = $1
         AND encounters.patient_id = $2
 	        AND encounters.id = $8
-	    )
+	    ))
 	    OR entries.entry_category IN ('problem', 'allergy')
 	    OR (
 	      entries.encounter_id IS NULL
@@ -2428,7 +2434,10 @@ WHERE ($4::timestamptz IS NULL OR (entries.occurred_at, entries.entry_id) < ($4:
 	  )
 ORDER BY entries.occurred_at DESC, entries.entry_id DESC
 LIMIT $3
-"#;
+"#,
+    )
+    .replace("@ward_round_timeline@", CHRONICLE_WARD_ROUND_TIMELINE)
+});
 
 fn decode_chronicle_section<T>(value: JsonValue, section: &'static str) -> anyhow::Result<Vec<T>>
 where

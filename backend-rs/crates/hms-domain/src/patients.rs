@@ -5,6 +5,11 @@ use uuid::Uuid;
 
 use crate::ward::AdmissionStatus;
 
+mod contact_details;
+pub use contact_details::{
+    PatientContactDetails, PatientContactValidationError, UpdatePatientContactDetailsRequest,
+};
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PatientAdministrativeStatus {

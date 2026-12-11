@@ -48,18 +48,18 @@ const patient = { id: patientId, name: 'Synthetic Patient', code: 'SYNTHETIC-IDE
 const proof = { can_view_full_clinical: true, can_add_note: true, can_record_vitals: true, can_prescribe: true };
 function mount({ host = false, open = true, clinicalPermissions = proof } = {}) {
   let props = { open, onClose: vi.fn(), patient, admission: { id: admissionId }, clinicalPermissions };
-  const wrap = () => <QueryClientProvider client={client}><MemoryRouter>{host ? <ChronicleWorkspaceHost activeWorkspace={props.open ? 'handover' : null} workspaceContext={{ patient: props.patient, selectedAdmissionId: props.selectedAdmissionId, onClose: props.onClose, clinicalPermissions: props.clinicalPermissions }} /> : <PatientHandoverPanel {...props} />}</MemoryRouter></QueryClientProvider>;
+  const wrap = () => <QueryClientProvider client={client}><MemoryRouter>{host ? <ChronicleWorkspaceHost activeWorkspace={props.open ? 'handover' : null} workspaceContext={{ patient: props.patient, selectedAdmissionId: props.selectedAdmissionId, selectedEncounter: props.selectedEncounter, selectedEncounterId: props.selectedEncounter?.id, onClose: props.onClose, clinicalPermissions: props.clinicalPermissions }} /> : <PatientHandoverPanel {...props} />}</MemoryRouter></QueryClientProvider>;
   const result = render(wrap());
   return { ...result, close: props.onClose, update(next) { props = { ...props, ...next }; result.rerender(wrap()); } };
 }
-async function reviewNew() {
+async function reviewNew(confirmation = 'I confirmed this patient and admission and reviewed every field.') {
   const events = userEvent.setup(); await events.click(await screen.findByRole('button', { name: 'Record handover' }));
   fireEvent.change(screen.getByLabelText('Shift'), { target: { value: 'night' } });
   const fields = ['Current condition (required)', 'Ongoing issues (optional)', 'Pending tasks for the next shift (optional)', 'Medication changes (optional)', 'Key events (optional)', 'Care plan updates (optional)', 'Family communication (optional)'];
   for (const [index, name] of fields.entries()) fireEvent.change(screen.getByLabelText(name), { target: { value: Object.values(narrative)[index] } });
   await events.click(screen.getByRole('button', { name: 'Review handover change' }));
   expect(screen.getByRole('button', { name: 'Save reviewed handover' })).toBeDisabled();
-  await events.click(screen.getByLabelText('I confirmed this patient and admission and reviewed every field.'));
+  await events.click(screen.getByLabelText(confirmation));
   return events;
 }
 async function save(events) { await events.click(screen.getByRole('button', { name: 'Save reviewed handover' })); }
@@ -67,6 +67,35 @@ it('records all seven explicit fields only after patient review and shows immuta
   mount(); const events = await reviewNew(); expect(writes).toHaveLength(0); await save(events);
   await screen.findByText(/Handover change saved/); expect(writes).toHaveLength(1); expect(writes[0]).toMatchObject({ patient_id: patientId, admission_case_id: admissionId, narrative });
   expect(screen.getByRole('region', { name: 'Original saved result' })).toBeInTheDocument(); expect(screen.getByText(/does not confirm delivery or acknowledgment/)).toBeInTheDocument(); expect(writes[0]).not.toHaveProperty('author_user_id');
+});
+it('records an outpatient handover through the Chronicle Host and an exact selected consultation', async () => {
+  const encounter = { id: ids[6], visit_id: ids[7], encounter_type: 'outpatient', status: 'in-progress', started_at: '2026-12-10T08:00:00Z' };
+  globalThis.fetch.mockImplementation((url, options = {}) => {
+    const parsed = new URL(url);
+    expect(parsed.pathname).toContain('/nursing/outpatient-handovers');
+    expect(parsed.searchParams.get('patient_id')).toBe(patientId);
+    expect(parsed.searchParams.get('visit_id')).toBe(encounter.visit_id);
+    expect(parsed.searchParams.get('encounter_id')).toBe(encounter.id);
+    expect(parsed.searchParams.has('admission_case_id')).toBe(false);
+    if (options.method !== 'POST') return Promise.resolve(page([]));
+    const body = JSON.parse(options.body);
+    writes.push(body);
+    const result = receipt({ kind: 'record', payload: body });
+    Object.assign(result.handover, { visit_id: encounter.visit_id, encounter_id: encounter.id });
+    delete result.handover.admission_case_id;
+    delete result.handover.ward_id;
+    delete result.handover.ward_name;
+    return Promise.resolve(json({ data: result }));
+  });
+  const panel = mount({ host: true, open: false });
+  panel.update({ open: true, selectedEncounter: encounter });
+  const events = await reviewNew('I confirmed the patient and outpatient consultation and reviewed every field.');
+  expect(writes).toHaveLength(0);
+  await save(events);
+  await screen.findByText(/Handover change saved/);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ narrative });
+  expect(writes[0]).not.toHaveProperty('admission_case_id');
 });
 it.each(['lost', 'generic409'])('keeps an exact unknown %s command across actual Host close and original-result recovery', async (failure) => {
   mode = failure; const panel = mount({ host: true }); const events = await reviewNew(); await save(events); await screen.findByRole('button', { name: 'Check original saved result' }); const original = structuredClone(writes[0]);

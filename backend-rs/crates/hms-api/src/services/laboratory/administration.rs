@@ -1,4 +1,8 @@
 //! Current no-patient catalog administration and original availability commands.
+mod configuration;
+mod definitions;
+mod panel_membership;
+mod values;
 use chrono::{DateTime, Utc};
 use hms_access::RequestContext;
 use hms_db::laboratory_catalog::{self as db, LabCatalogActor, LabCatalogError};
@@ -268,6 +272,10 @@ pub(super) fn repository_error(error: anyhow::Error, write: bool) -> ApiError {
         return match kind {
             LabCatalogError::Invalid => invalid(),
             LabCatalogError::NotFound => not_found(),
+            LabCatalogError::CodeConflict => ApiError::conflict(
+                "laboratory_test_code_conflict",
+                "This code is already reserved in this facility.",
+            ),
             LabCatalogError::VersionConflict => ApiError::conflict(
                 "laboratory_catalog_version_conflict",
                 "This definition changed. Refresh and review its current version.",
