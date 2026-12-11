@@ -87,7 +87,10 @@ export default function ReferralScheduleDialog({ target, access, onClose }) {
   };
 
   const invalidateAndClose = () => {
-    [referralKeys.all, appointmentKeys.lists(), ['appointments', 'availableSlots']].forEach(queryKey => { void client.invalidateQueries({ queryKey }); });
+    // The closing dialog already rechecked availability just before saving.
+    void client.invalidateQueries({ queryKey: referralKeys.all, predicate: query => query.queryKey[1] !== 'booking' });
+    void client.invalidateQueries({ queryKey: appointmentKeys.lists() });
+    void client.invalidateQueries({ queryKey: ['appointments', 'availableSlots'] });
     onClose();
   };
 

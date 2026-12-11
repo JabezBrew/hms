@@ -42,6 +42,15 @@ async fn openapi_contains_foundation_paths() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let body = json_body(response).await;
+    let schema_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi/hms-v2.openapi.json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(schema_path).expect("read checked-in OpenAPI"))
+            .expect("parse checked-in OpenAPI");
+    assert!(
+        body == saved,
+        "Served OpenAPI differs from the checked-in contract. Regenerate OpenAPI and the frontend client."
+    );
     let paths = body["paths"].as_object().expect("paths object exists");
     for path in [
         "/api/v2/health/alive",

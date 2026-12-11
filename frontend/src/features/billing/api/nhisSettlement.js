@@ -1,25 +1,16 @@
-import { v2Request, v2RequestWithDispatchObserver } from '@/lib/api/v2/client';
+import { scopedClient } from './scopedClient';
 import { assertExactWriteRecoveryReviewCurrent } from '@/lib/api/v2/writeUncertainty';
 import { settlementCommands, settlementReceipt, settlementReview } from '../nhisSettlementContract';
 
-async function client(current, validateResponse, onDispatch) {
-  const { createGeneratedClient } = await import('@/lib/api/v2/generated/client');
-  return createGeneratedClient((request) => {
-    current();
-    const config = { ...request, validateResponse, skipAuthRefresh: true };
-    return onDispatch ? v2RequestWithDispatchObserver(config, onDispatch) : v2Request(config);
-  });
-}
-
 export const nhisSettlementApi = {
   async review(batchId, current, signal) {
-    const api = await client(current);
+    const api = await scopedClient(current);
     const response = await api.getNhisBatchSettlementReview({ id: batchId }, { signal });
     return settlementReview(response?.data, batchId);
   },
   async record(kind, batchId, input, actorId, { current, onDispatch, signal }) {
     const context = { actorId, batchId, requestId: input.client_request_id, input };
-    const api = await client(current, (response) => {
+    const api = await scopedClient(current, (response) => {
       current();
       settlementReceipt(kind, response?.data, context);
     }, onDispatch);
@@ -30,7 +21,7 @@ export const nhisSettlementApi = {
     return { receipt: settlementReceipt(kind, response?.data, context), response };
   },
   async recover({ kind, requestId, entryId }, actorId, current, signal) {
-    const api = await client(current);
+    const api = await scopedClient(current);
     const call = api[settlementCommands[kind].receiptOperation];
     const path = kind === 'submission' ? { request_id: requestId } : { id: requestId };
     const response = await call(path, { signal });

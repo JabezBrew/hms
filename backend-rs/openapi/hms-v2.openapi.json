@@ -888,6 +888,84 @@
         ],
         "type": "string"
       },
+      "AdmissionBillingBalance": {
+        "properties": {
+          "admission_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "currencies": {
+            "items": {
+              "$ref": "#/components/schemas/AdmissionBillingCurrencyBalance"
+            },
+            "type": "array"
+          },
+          "discharge_case_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "discharge_case_id",
+          "admission_case_id",
+          "currencies"
+        ],
+        "type": "object"
+      },
+      "AdmissionBillingCurrencyBalance": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "draft_claim_minor": {
+            "type": "string"
+          },
+          "insurer_due_minor": {
+            "type": "string"
+          },
+          "patient_due_minor": {
+            "type": "string"
+          },
+          "review_required_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "patient_due_minor",
+          "insurer_due_minor",
+          "draft_claim_minor",
+          "review_required_count"
+        ],
+        "type": "object"
+      },
+      "AdmissionBillingQueueItem": {
+        "properties": {
+          "admission_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "discharge_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "patient_display_name": {
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "discharge_case_id",
+          "admission_case_id",
+          "patient_display_name",
+          "requested_at"
+        ],
+        "type": "object"
+      },
       "AdmissionCaseListItem": {
         "properties": {
           "admitted_at": {
@@ -2504,6 +2582,45 @@
               "null"
             ]
           },
+          "patient_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "patient_id"
+        ],
+        "type": "object"
+      },
+      "AppointmentSeriesScheduleReceipt": {
+        "properties": {
+          "client_request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "facility_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "recorded_by_user_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/AppointmentSeriesSchedule"
+          }
+        },
+        "required": [
+          "client_request_id",
+          "facility_id",
+          "recorded_by_user_id",
+          "schedule"
+        ],
+        "type": "object"
+      },
+      "AppointmentSeriesScheduleReceiptQuery": {
+        "additionalProperties": false,
+        "properties": {
           "patient_id": {
             "format": "uuid",
             "type": "string"
@@ -5105,6 +5222,20 @@
       },
       "CancelDischargeRequest": {
         "properties": {
+          "expected_cancellation_revision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expected_placement_revision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "reason": {
             "type": [
               "string",
@@ -5669,6 +5800,15 @@
             "format": "uuid",
             "type": "string"
           },
+          "discontinuation_reason": {
+            "description": "Optional narrative for a discontinued assignment.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expected_version": {
             "format": "int32",
             "type": "integer"
@@ -5771,6 +5911,16 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "discontinuation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChartDiscontinuation"
+              }
+            ]
           },
           "encounter_id": {
             "format": "uuid",
@@ -6221,6 +6371,30 @@
             "type": "object"
           }
         ]
+      },
+      "ChartDiscontinuation": {
+        "properties": {
+          "changed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "changed_by": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Present only when a reason was recorded with the original transition.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "changed_by",
+          "changed_at"
+        ],
+        "type": "object"
       },
       "ChartEntryListItem": {
         "properties": {
@@ -7916,6 +8090,13 @@
           "specialist_notes"
         ],
         "type": "object"
+      },
+      "ConsentCommandKind": {
+        "enum": [
+          "grant",
+          "revoke"
+        ],
+        "type": "string"
       },
       "ConsentGrantListItem": {
         "properties": {
@@ -10238,6 +10419,36 @@
         ],
         "type": "object"
       },
+      "CreatePatientConsentGrantRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purpose": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ConsentScope"
+          }
+        },
+        "required": [
+          "request_id",
+          "scope",
+          "purpose"
+        ],
+        "type": "object"
+      },
       "CreatePatientHandoverRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10390,6 +10601,13 @@
             "type": "integer"
           },
           "cash_session_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_request_id": {
             "format": "uuid",
             "type": [
               "string",
@@ -10695,6 +10913,16 @@
       },
       "CreateReferralRequest": {
         "properties": {
+          "destination": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferralDestination"
+              }
+            ]
+          },
           "patient_id": {
             "format": "uuid",
             "type": "string"
@@ -10709,12 +10937,14 @@
             ]
           },
           "to_service": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "patient_id",
-          "to_service",
           "priority"
         ],
         "type": "object"
@@ -11657,6 +11887,112 @@
         ],
         "type": "string"
       },
+      "DischargeCancellationDetail": {
+        "properties": {
+          "admission_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "can_cancel": {
+            "type": "boolean"
+          },
+          "cancellation_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "discharge_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "evidence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DischargeCancellationEvidence"
+              }
+            ]
+          },
+          "patient_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "placement_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DischargeStatus"
+          },
+          "ward_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "discharge_case_id",
+          "admission_case_id",
+          "patient_id",
+          "ward_id",
+          "status",
+          "can_cancel",
+          "cancellation_revision",
+          "placement_revision"
+        ],
+        "type": "object"
+      },
+      "DischargeCancellationEvidence": {
+        "properties": {
+          "cancelled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cancelled_by_current_user": {
+            "type": "boolean"
+          },
+          "cancelled_by_user_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "cancelled_at",
+          "cancelled_by_user_id",
+          "cancelled_by_current_user"
+        ],
+        "type": "object"
+      },
+      "DischargeCaseDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DischargeCaseListItem"
+          },
+          {
+            "properties": {
+              "cancellation_revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cancellation_revision"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "DischargeCaseListItem": {
         "properties": {
           "admission_case_id": {
@@ -11765,6 +12101,76 @@
           "currency"
         ],
         "type": "object"
+      },
+      "DischargeNursingRelease": {
+        "properties": {
+          "admission_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "can_record": {
+            "type": "boolean"
+          },
+          "discharge_case_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "discharge_status": {
+            "$ref": "#/components/schemas/DischargeStatus"
+          },
+          "education": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patient_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recorded_by_current_user": {
+            "type": "boolean"
+          },
+          "release_status": {
+            "$ref": "#/components/schemas/DischargeNursingReleaseStatus"
+          },
+          "ward_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "discharge_case_id",
+          "admission_case_id",
+          "patient_id",
+          "ward_id",
+          "discharge_status",
+          "release_status",
+          "can_record",
+          "recorded_by_current_user"
+        ],
+        "type": "object"
+      },
+      "DischargeNursingReleaseStatus": {
+        "enum": [
+          "not_recorded",
+          "recorded",
+          "incomplete"
+        ],
+        "type": "string"
       },
       "DischargeStatus": {
         "enum": [
@@ -16715,6 +17121,95 @@
         },
         "type": "object"
       },
+      "InvoicePrintDetail": {
+        "properties": {
+          "balance_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "gross_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "invoice_number": {
+            "type": "string"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/InvoicePrintLine"
+            },
+            "type": "array"
+          },
+          "paid_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "patient_code": {
+            "type": "string"
+          },
+          "patient_display_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatus"
+          }
+        },
+        "required": [
+          "id",
+          "patient_code",
+          "patient_display_name",
+          "invoice_number",
+          "status",
+          "gross_amount_minor",
+          "paid_amount_minor",
+          "balance_minor",
+          "currency",
+          "issued_at",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "InvoicePrintLine": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "line_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quantity": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unit_amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "description",
+          "quantity",
+          "unit_amount_minor",
+          "line_amount_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
       "InvoiceStatus": {
         "enum": [
           "issued",
@@ -19369,6 +19864,49 @@
                 "task_type",
                 "assigned_role",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {},
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "data",
+          "page",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ListResponse_AdmissionBillingQueueItem": {
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "admission_case_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "discharge_case_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "patient_display_name": {
+                  "type": "string"
+                },
+                "requested_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "discharge_case_id",
+                "admission_case_id",
+                "patient_display_name",
+                "requested_at"
               ],
               "type": "object"
             },
@@ -25478,6 +26016,66 @@
         ],
         "type": "object"
       },
+      "ListResponse_PatientConsentGrant": {
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expires_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "purpose": {
+                  "type": "string"
+                },
+                "revoked_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "scope": {
+                  "$ref": "#/components/schemas/ConsentScope"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ConsentGrantStatus"
+                }
+              },
+              "required": [
+                "id",
+                "scope",
+                "purpose",
+                "status",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {},
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "data",
+          "page",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ListResponse_PatientContextListItem": {
         "properties": {
           "data": {
@@ -27015,6 +27613,86 @@
                 "label",
                 "status",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {},
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "data",
+          "page",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ListResponse_ProcurementPostedLot": {
+        "properties": {
+          "data": {
+            "items": {
+              "description": "The accepted receipt's exact lot and its immutable stock posting.",
+              "properties": {
+                "batch_number": {
+                  "type": "string"
+                },
+                "expires_on": {
+                  "format": "date",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "item_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "item_name": {
+                  "type": "string"
+                },
+                "posted_version": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "posting_recorded_at": {
+                  "description": "Time recorded by the linked posting command, when that link exists.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "quantity_received": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "receipt_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "receipt_version": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "stock_unit": {
+                  "description": "Unit recorded on this posting's movement. It can be absent in history.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "receipt_id",
+                "receipt_version",
+                "posted_version",
+                "item_id",
+                "item_name",
+                "batch_number",
+                "quantity_received"
               ],
               "type": "object"
             },
@@ -33248,6 +33926,40 @@
         ],
         "type": "object"
       },
+      "ObjectResponse_AdmissionBillingBalance": {
+        "properties": {
+          "data": {
+            "properties": {
+              "admission_case_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "currencies": {
+                "items": {
+                  "$ref": "#/components/schemas/AdmissionBillingCurrencyBalance"
+                },
+                "type": "array"
+              },
+              "discharge_case_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "discharge_case_id",
+              "admission_case_id",
+              "currencies"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ObjectResponse_AdmissionCaseListItem": {
         "properties": {
           "data": {
@@ -34019,6 +34731,42 @@
               "expires_at",
               "state",
               "occurrences"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_AppointmentSeriesScheduleReceipt": {
+        "properties": {
+          "data": {
+            "properties": {
+              "client_request_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "facility_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "recorded_by_user_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "schedule": {
+                "$ref": "#/components/schemas/AppointmentSeriesSchedule"
+              }
+            },
+            "required": [
+              "client_request_id",
+              "facility_id",
+              "recorded_by_user_id",
+              "schedule"
             ],
             "type": "object"
           },
@@ -35595,6 +36343,16 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "discontinuation": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChartDiscontinuation"
+                  }
+                ]
+              },
               "encounter_id": {
                 "format": "uuid",
                 "type": [
@@ -36889,6 +37647,100 @@
         ],
         "type": "object"
       },
+      "ObjectResponse_DischargeCancellationDetail": {
+        "properties": {
+          "data": {
+            "properties": {
+              "admission_case_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "can_cancel": {
+                "type": "boolean"
+              },
+              "cancellation_revision": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "discharge_case_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "evidence": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DischargeCancellationEvidence"
+                  }
+                ]
+              },
+              "patient_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "placement_revision": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "status": {
+                "$ref": "#/components/schemas/DischargeStatus"
+              },
+              "ward_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "discharge_case_id",
+              "admission_case_id",
+              "patient_id",
+              "ward_id",
+              "status",
+              "can_cancel",
+              "cancellation_revision",
+              "placement_revision"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_DischargeCaseDetail": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DischargeCaseListItem"
+              },
+              {
+                "properties": {
+                  "cancellation_revision": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "cancellation_revision"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ObjectResponse_DischargeCaseListItem": {
         "properties": {
           "data": {
@@ -36972,6 +37824,78 @@
               "blockers",
               "invoice_summary",
               "schedule_follow_up_action"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_DischargeNursingRelease": {
+        "properties": {
+          "data": {
+            "properties": {
+              "admission_case_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "can_record": {
+                "type": "boolean"
+              },
+              "discharge_case_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "discharge_status": {
+                "$ref": "#/components/schemas/DischargeStatus"
+              },
+              "education": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "instructions": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "patient_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "recorded_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recorded_by_current_user": {
+                "type": "boolean"
+              },
+              "release_status": {
+                "$ref": "#/components/schemas/DischargeNursingReleaseStatus"
+              },
+              "ward_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "discharge_case_id",
+              "admission_case_id",
+              "patient_id",
+              "ward_id",
+              "discharge_status",
+              "release_status",
+              "can_record",
+              "recorded_by_current_user"
             ],
             "type": "object"
           },
@@ -38734,6 +39658,75 @@
               "balance_minor",
               "currency",
               "issued_at"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_InvoicePrintDetail": {
+        "properties": {
+          "data": {
+            "properties": {
+              "balance_minor": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "gross_amount_minor": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "invoice_number": {
+                "type": "string"
+              },
+              "issued_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "lines": {
+                "items": {
+                  "$ref": "#/components/schemas/InvoicePrintLine"
+                },
+                "type": "array"
+              },
+              "paid_amount_minor": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "patient_code": {
+                "type": "string"
+              },
+              "patient_display_name": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/InvoiceStatus"
+              }
+            },
+            "required": [
+              "id",
+              "patient_code",
+              "patient_display_name",
+              "invoice_number",
+              "status",
+              "gross_amount_minor",
+              "paid_amount_minor",
+              "balance_minor",
+              "currency",
+              "issued_at",
+              "lines"
             ],
             "type": "object"
           },
@@ -42272,6 +43265,160 @@
         ],
         "type": "object"
       },
+      "ObjectResponse_PatientConsentCommandReceipt": {
+        "properties": {
+          "data": {
+            "properties": {
+              "applied": {
+                "description": "Whether this command created the grant or changed its revocation status.",
+                "type": "boolean"
+              },
+              "grant": {
+                "$ref": "#/components/schemas/PatientConsentGrant"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ConsentCommandKind"
+              },
+              "request_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "request_id",
+              "kind",
+              "applied",
+              "grant"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_PatientContactDetails": {
+        "properties": {
+          "data": {
+            "description": "Exact demographic contact projection. No registry or Chronicle response embeds it.",
+            "properties": {
+              "address_line1": {
+                "maxLength": 200,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address_line2": {
+                "maxLength": 200,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "city": {
+                "maxLength": 100,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "country": {
+                "maxLength": 100,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "email": {
+                "maxLength": 254,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "emergency_contact_name": {
+                "maxLength": 100,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "emergency_contact_phone": {
+                "maxLength": 64,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "emergency_contact_relationship": {
+                "maxLength": 100,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "patient_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "phone_number": {
+                "maxLength": 64,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "postal_code": {
+                "maxLength": 32,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "maxLength": 100,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "patient_id",
+              "version",
+              "email",
+              "phone_number",
+              "address_line1",
+              "address_line2",
+              "city",
+              "state",
+              "postal_code",
+              "country",
+              "emergency_contact_name",
+              "emergency_contact_phone",
+              "emergency_contact_relationship"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ObjectResponse_PatientCurrentContexts": {
         "properties": {
           "data": {
@@ -42661,63 +43808,59 @@
         ],
         "type": "object"
       },
-      "ObjectResponse_PaymentListItem": {
+      "ObjectResponse_PaymentCommandReceipt": {
         "properties": {
           "data": {
             "properties": {
-              "amount_minor": {
-                "format": "int64",
-                "type": "integer"
-              },
-              "currency": {
-                "type": "string"
-              },
-              "id": {
+              "actor_user_id": {
                 "format": "uuid",
                 "type": "string"
               },
-              "invoice_id": {
-                "format": "uuid",
-                "type": "string"
+              "result": {
+                "$ref": "#/components/schemas/PaymentCommandResult"
               },
-              "invoice_number": {
-                "type": "string"
-              },
-              "method": {
-                "$ref": "#/components/schemas/PaymentMethod"
-              },
-              "paid_at": {
-                "format": "date-time",
-                "type": "string"
-              },
-              "patient_code": {
-                "type": "string"
-              },
-              "patient_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "receipt_number": {
-                "type": "string"
-              },
-              "status": {
-                "$ref": "#/components/schemas/PaymentStatus"
+              "reviewed_input": {
+                "$ref": "#/components/schemas/PaymentCommandReviewedInput"
               }
             },
             "required": [
-              "id",
-              "invoice_id",
-              "invoice_number",
-              "patient_id",
-              "patient_code",
-              "receipt_number",
-              "amount_minor",
-              "currency",
-              "method",
-              "status",
-              "paid_at"
+              "actor_user_id",
+              "reviewed_input",
+              "result"
             ],
             "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_PaymentCreateResult": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaymentListItem"
+              },
+              {
+                "properties": {
+                  "command_receipt": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "$ref": "#/components/schemas/PaymentCommandReceipt"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            ]
           },
           "meta": {}
         },
@@ -46387,6 +47530,35 @@
         ],
         "type": "object"
       },
+      "ObjectResponse_Vec_ReferralDestinationOption": {
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ObjectResponse_VisitListItem": {
         "properties": {
           "data": {
@@ -49843,6 +51015,183 @@
         ],
         "type": "object"
       },
+      "PatientConsentCommandReceipt": {
+        "properties": {
+          "applied": {
+            "description": "Whether this command created the grant or changed its revocation status.",
+            "type": "boolean"
+          },
+          "grant": {
+            "$ref": "#/components/schemas/PatientConsentGrant"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConsentCommandKind"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "kind",
+          "applied",
+          "grant"
+        ],
+        "type": "object"
+      },
+      "PatientConsentGrant": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ConsentScope"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConsentGrantStatus"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "purpose",
+          "status",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PatientContactDetails": {
+        "description": "Exact demographic contact projection. No registry or Chronicle response embeds it.",
+        "properties": {
+          "address_line1": {
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address_line2": {
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "maxLength": 254,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency_contact_name": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency_contact_phone": {
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency_contact_relationship": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patient_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "phone_number": {
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postal_code": {
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "patient_id",
+          "version",
+          "email",
+          "phone_number",
+          "address_line1",
+          "address_line2",
+          "city",
+          "state",
+          "postal_code",
+          "country",
+          "emergency_contact_name",
+          "emergency_contact_phone",
+          "emergency_contact_relationship"
+        ],
+        "type": "object"
+      },
       "PatientContextKind": {
         "enum": [
           "assigned",
@@ -51302,6 +52651,110 @@
           "recorded_at"
         ],
         "type": "object"
+      },
+      "PaymentCommandReceipt": {
+        "properties": {
+          "actor_user_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/PaymentCommandResult"
+          },
+          "reviewed_input": {
+            "$ref": "#/components/schemas/PaymentCommandReviewedInput"
+          }
+        },
+        "required": [
+          "actor_user_id",
+          "reviewed_input",
+          "result"
+        ],
+        "type": "object"
+      },
+      "PaymentCommandResult": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "paid_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "receipt_number": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          }
+        },
+        "required": [
+          "id",
+          "receipt_number",
+          "currency",
+          "status",
+          "paid_at"
+        ],
+        "type": "object"
+      },
+      "PaymentCommandReviewedInput": {
+        "properties": {
+          "amount_minor": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cash_session_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "invoice_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          }
+        },
+        "required": [
+          "client_request_id",
+          "invoice_id",
+          "method",
+          "amount_minor"
+        ],
+        "type": "object"
+      },
+      "PaymentCreateResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PaymentListItem"
+          },
+          {
+            "properties": {
+              "command_receipt": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PaymentCommandReceipt"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ]
       },
       "PaymentListGetQuery": {
         "properties": {
@@ -53560,6 +55013,69 @@
         ],
         "type": "object"
       },
+      "ProcurementPostedLot": {
+        "description": "The accepted receipt's exact lot and its immutable stock posting.",
+        "properties": {
+          "batch_number": {
+            "type": "string"
+          },
+          "expires_on": {
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "item_name": {
+            "type": "string"
+          },
+          "posted_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "posting_recorded_at": {
+            "description": "Time recorded by the linked posting command, when that link exists.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity_received": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "receipt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "receipt_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "stock_unit": {
+            "description": "Unit recorded on this posting's movement. It can be absent in history.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "receipt_id",
+          "receipt_version",
+          "posted_version",
+          "item_id",
+          "item_name",
+          "batch_number",
+          "quantity_received"
+        ],
+        "type": "object"
+      },
       "ProcurementQuery": {
         "properties": {
           "cursor": {
@@ -54612,6 +56128,13 @@
           "education": {
             "type": "string"
           },
+          "expected_ward_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "instructions": {
             "type": "string"
           }
@@ -55465,6 +56988,47 @@
         ],
         "type": "object"
       },
+      "ReferralDestination": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReferralDestinationKind"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "ReferralDestinationKind": {
+        "enum": [
+          "clinician",
+          "department",
+          "service"
+        ],
+        "type": "string"
+      },
+      "ReferralDestinationOption": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
       "ReferralListItem": {
         "properties": {
           "acceptance_notes": {
@@ -55591,6 +57155,16 @@
               "null"
             ]
           },
+          "mailbox": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferralMailbox"
+              }
+            ]
+          },
           "status": {
             "oneOf": [
               {
@@ -55603,6 +57177,13 @@
           }
         },
         "type": "object"
+      },
+      "ReferralMailbox": {
+        "enum": [
+          "inbox",
+          "sent"
+        ],
+        "type": "string"
       },
       "ReferralPriority": {
         "enum": [
@@ -56639,6 +58220,19 @@
         },
         "required": [
           "revoked_count"
+        ],
+        "type": "object"
+      },
+      "RevokePatientConsentGrantRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
         ],
         "type": "object"
       },
@@ -62110,6 +63704,100 @@
           "onsite_cidrs",
           "offsite_mode",
           "reason"
+        ],
+        "type": "object"
+      },
+      "UpdatePatientContactDetailsRequest": {
+        "additionalProperties": false,
+        "description": "Omit a field to retain it, or supply null to clear it.",
+        "properties": {
+          "address_line1": {
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address_line2": {
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "maxLength": 254,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency_contact_name": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency_contact_phone": {
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emergency_contact_relationship": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_number": {
+            "maxLength": 64,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postal_code": {
+            "maxLength": 32,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expected_version"
         ],
         "type": "object"
       },
@@ -71531,6 +73219,83 @@
         ]
       }
     },
+    "/api/v2/admissions/cases/{id}/nursing-release": {
+      "get": {
+        "operationId": "getAdmissionNursingRelease",
+        "parameters": [
+          {
+            "description": "Admission case id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_DischargeNursingRelease"
+                }
+              }
+            },
+            "description": "Exact nursing release for the selected admission"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Nursing access denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Admission or discharge not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Nursing release cannot be loaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "wards"
+        ]
+      }
+    },
     "/api/v2/admissions/cases/{id}/reserve-bed": {
       "post": {
         "operationId": "postAdmissionCaseReserveBed",
@@ -74145,6 +75910,18 @@
             }
           },
           {
+            "description": "Limit results to sessions opened by the signed-in user.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
             "in": "query",
             "name": "search",
             "required": false,
@@ -75294,6 +77071,135 @@
         ]
       }
     },
+    "/api/v2/billing/discharge-balances": {
+      "get": {
+        "operationId": "getAdmissionBillingQueue",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "patient_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_AdmissionBillingQueueItem"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v2/billing/discharge-balances/{id}": {
+      "get": {
+        "operationId": "getAdmissionBillingBalance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_AdmissionBillingBalance"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v2/billing/discharge-clearances/{patient_id}": {
       "post": {
         "operationId": "postBillingDischargeClearance",
@@ -76222,6 +78128,168 @@
         ]
       }
     },
+    "/api/v2/billing/invoices/{id}/payment-requests/{client_request_id}": {
+      "get": {
+        "operationId": "getInvoicePaymentRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client_request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_PaymentCommandReceipt"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v2/billing/invoices/{id}/print-detail": {
+      "get": {
+        "operationId": "getBillingInvoicePrintDetail",
+        "parameters": [
+          {
+            "description": "Invoice id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_InvoicePrintDetail"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v2/billing/patient-insurances": {
       "get": {
         "operationId": "getBillingPatientInsurances",
@@ -76639,7 +78707,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_PaymentListItem"
+                  "$ref": "#/components/schemas/ObjectResponse_PaymentCreateResult"
                 }
               }
             },
@@ -76676,6 +78744,16 @@
             "description": ""
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -82681,7 +84759,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_DischargeCaseListItem"
+                  "$ref": "#/components/schemas/ObjectResponse_DischargeCaseDetail"
                 }
               }
             },
@@ -83019,6 +85097,83 @@
         ]
       }
     },
+    "/api/v2/discharges/{id}/cancellation": {
+      "get": {
+        "operationId": "getDischargeCancellation",
+        "parameters": [
+          {
+            "description": "Discharge case id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_DischargeCancellationDetail"
+                }
+              }
+            },
+            "description": "Exact current cancellation evidence"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Cancellation access denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Discharge not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Cancellation evidence could not be loaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "wards"
+        ]
+      }
+    },
     "/api/v2/discharges/{id}/complete": {
       "post": {
         "operationId": "postDischargeComplete",
@@ -83031,6 +85186,24 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_cancellation_revision",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_placement_revision",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
             }
           }
         ],
@@ -83053,7 +85226,7 @@
                 }
               }
             },
-            "description": "This command accepts no additional fields"
+            "description": "Invalid reviewed revision or unexpected request body"
           },
           "401": {
             "content": {
@@ -86841,6 +89014,111 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ObjectResponse_ProcurementCase"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v2/inventory/procurement/{id}/posted-deliveries": {
+      "get": {
+        "operationId": "getInventoryProcurementPostedDeliveries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_ProcurementPostedLot"
                 }
               }
             },
@@ -107031,6 +109309,178 @@
         ]
       }
     },
+    "/api/v2/patients/{id}/contact-details": {
+      "get": {
+        "operationId": "getPatientContactDetails",
+        "parameters": [
+          {
+            "description": "Patient id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_PatientContactDetails"
+                }
+              }
+            },
+            "description": "Current patient contact details"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient access denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Contact details unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "patients"
+        ]
+      },
+      "patch": {
+        "operationId": "patchPatientContactDetails",
+        "parameters": [
+          {
+            "description": "Patient id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePatientContactDetailsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_PatientContactDetails"
+                }
+              }
+            },
+            "description": "Saved patient contact details"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid contact details"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient access denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Contact details changed or the update was unconfirmed"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "patients"
+        ]
+      }
+    },
     "/api/v2/patients/{id}/current-contexts": {
       "get": {
         "operationId": "getPatientCurrentContexts",
@@ -109378,6 +111828,410 @@
         ],
         "tags": [
           "wards"
+        ]
+      }
+    },
+    "/api/v2/patients/{patient_id}/chronicle/consents": {
+      "get": {
+        "operationId": "getPatientConsentGrants",
+        "parameters": [
+          {
+            "description": "Authorized patient",
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_PatientConsentGrant"
+                }
+              }
+            },
+            "description": "Bounded current consent grants for this patient"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid list query"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Current consent and patient authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Consent read unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "consent"
+        ]
+      },
+      "post": {
+        "operationId": "postPatientConsentGrant",
+        "parameters": [
+          {
+            "description": "Authorized patient",
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePatientConsentGrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_PatientConsentCommandReceipt"
+                }
+              }
+            },
+            "description": "Original grant command receipt"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid consent grant"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Current consent and patient authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request reference conflict or unconfirmed write"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "consent"
+        ]
+      }
+    },
+    "/api/v2/patients/{patient_id}/chronicle/consents/requests/{request_id}": {
+      "get": {
+        "operationId": "getPatientConsentCommandReceipt",
+        "parameters": [
+          {
+            "description": "Authorized patient",
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Original request reference",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_PatientConsentCommandReceipt"
+                }
+              }
+            },
+            "description": "Immutable original actor and patient scoped receipt"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request reference"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Current consent and patient authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient or receipt not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Consent read unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "consent"
+        ]
+      }
+    },
+    "/api/v2/patients/{patient_id}/chronicle/consents/{grant_id}/revoke": {
+      "post": {
+        "operationId": "postPatientConsentRevoke",
+        "parameters": [
+          {
+            "description": "Authorized patient",
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact patient consent grant",
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokePatientConsentGrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_PatientConsentCommandReceipt"
+                }
+              }
+            },
+            "description": "Original revocation command receipt"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid revocation request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Current consent and patient authority required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient or grant not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request reference conflict or unconfirmed write"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "consent"
         ]
       }
     },
@@ -115141,6 +117995,21 @@
                 }
               ]
             }
+          },
+          {
+            "in": "query",
+            "name": "mailbox",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/components/schemas/ReferralMailbox"
+                }
+              ]
+            }
           }
         ],
         "responses": {
@@ -115721,6 +118590,69 @@
         ]
       }
     },
+    "/api/v2/referrals/destinations": {
+      "get": {
+        "operationId": "getReferralDestinations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ReferralDestinationKind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_Vec_ReferralDestinationOption"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "referrals"
+        ]
+      }
+    },
     "/api/v2/referrals/sla-dashboard": {
       "get": {
         "operationId": "getReferralSlaDashboard",
@@ -115778,6 +118710,14 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mailbox",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReferralMailbox"
             }
           }
         ],
@@ -116747,6 +119687,101 @@
             "description": ""
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "scheduling"
+        ]
+      }
+    },
+    "/api/v2/scheduling/appointment-series/schedules/requests/{client_request_id}": {
+      "get": {
+        "operationId": "getAppointmentSeriesScheduleByRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_AppointmentSeriesScheduleReceipt"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {

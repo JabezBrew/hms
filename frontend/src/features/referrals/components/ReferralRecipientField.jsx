@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuthScope } from '@/features/auth/useAuthScope'
 import { useAuth } from '@/lib/auth'
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext'
-import { v2Request } from '@/lib/api/v2/client'
+import { v2Api } from '@/lib/api/v2/client'
 import { hashQueryValue } from '@/shared/lib/privateQueryKey'
 import { keyWith } from '@/shared/lib/queryKeys'
 
@@ -25,7 +25,7 @@ export function ReferralRecipientField({ value, onChange, error }) {
     queryKey: keyWith('referrals', 'recipient-options', scope, kind, hashQueryValue(submitted)),
     enabled: Boolean(user?.id && canRead && submitted.length >= 2),
     queryFn: async ({ signal }) => {
-      const { data } = await v2Request({ path: '/api/v2/referrals/destinations', query: { kind, search: submitted }, signal })
+      const { data } = await v2Api.getReferralDestinations({ query: { kind, search: submitted }, signal })
       if (!Array.isArray(data) || data.some(row => typeof row?.id !== 'string' || typeof row.label !== 'string')) {
         throw new Error('Referral destinations could not be loaded.')
       }

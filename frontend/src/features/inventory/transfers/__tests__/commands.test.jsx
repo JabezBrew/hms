@@ -12,25 +12,6 @@ import { authorizationIdentity } from '@/shared/lib/authorizationScope';
 import { bindServerClock } from '@/shared/lib/serverClock';
 import TransferRoute from '../TransferRoute';
 
-// Exercise real transport and write recovery against the agreed wire during
-// frontend development. Use the actual generated functions when available.
-vi.mock('@/lib/api/v2/generated/client', async (load) => {
-  const sdk = await load();
-  const post = { method: 'POST', path: '/api/v2/inventory/transfers/{id}/commands' };
-  const get = { method: 'GET', path: '/api/v2/inventory/transfer-commands/{client_request_id}' };
-  return {
-    ...sdk,
-    operations: { postStockTransferCommand: post, getStockTransferCommand: get, ...sdk.operations },
-    createGeneratedClient(request) {
-      return {
-        postStockTransferCommand: (pathParams, body, { signal }) => request({ ...post, pathParams, body, signal }),
-        getStockTransferCommand: (pathParams, { signal }) => request({ ...get, pathParams, signal }),
-        ...sdk.createGeneratedClient(request),
-      };
-    },
-  };
-});
-
 const fixtureId = index => `24242424-0000-4000-8000-${String(index).padStart(12, '0')}`;
 const ids = Array.from({ length: 8 }, (_, index) => fixtureId(index + 31));
 const [actorId, facilityId, transferId, itemId, sourceId, destinationId, firstBatchId, secondBatchId] = ids;

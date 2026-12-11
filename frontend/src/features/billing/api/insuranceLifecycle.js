@@ -1,4 +1,5 @@
-import { v2Api, v2Request, v2RequestWithDispatchObserver } from '@/lib/api/v2/client';
+import { v2Api } from '@/lib/api/v2/client';
+import { scopedClient } from './scopedClient';
 import { assertExactWriteRecoveryReviewCurrent } from '@/lib/api/v2/writeUncertainty';
 
 export const INSURANCE_CHANGE_PATH = '/api/v2/billing/insurance-administration/changes';
@@ -27,15 +28,6 @@ export function insuranceReceipt(value, requestId, actorId, expected) {
   if (!same(saved.fields, submitted.fields) || saved.is_active !== submitted.is_active
     || (submitted.id === null ? saved.version !== 1 : ![submitted.expected_version, submitted.expected_version + 1].includes(saved.version))) throw unavailable();
   return value;
-}
-
-async function scopedClient(assertCurrent, validateResponse, onDispatch) {
-  const { createGeneratedClient } = await import('@/lib/api/v2/generated/client');
-  return createGeneratedClient((request) => {
-    assertCurrent();
-    const config = { ...request, validateResponse, skipAuthRefresh: true };
-    return onDispatch ? v2RequestWithDispatchObserver(config, onDispatch) : v2Request(config);
-  });
 }
 
 export const insuranceLifecycleApi = {

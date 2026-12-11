@@ -1,4 +1,4 @@
-import { v2Request, v2RequestWithDispatchObserver } from '@/lib/api/v2/client';
+import { scopedClient } from './scopedClient';
 import { assertExactWriteRecoveryReviewCurrent } from '@/lib/api/v2/writeUncertainty';
 
 export const BILLING_CATALOG_METADATA_PATH = '/api/v2/billing/catalog-administration';
@@ -62,15 +62,6 @@ export function validateCatalogReceipt(value, requestId, actorId, expectedInput)
     default: throw failReceipt();
   }
   return value;
-}
-
-async function scopedClient(assertCurrent, validateResponse, onDispatch) {
-  const { createGeneratedClient } = await import('@/lib/api/v2/generated/client');
-  return createGeneratedClient((request) => {
-    assertCurrent();
-    const target = { ...request, validateResponse, skipAuthRefresh: true };
-    return onDispatch ? v2RequestWithDispatchObserver(target, onDispatch) : v2Request(target);
-  });
 }
 
 export const billingCatalogMetadataApi = {
