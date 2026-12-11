@@ -124,6 +124,8 @@ async fn referrals_sla_and_waitlist_are_facility_scoped() {
         None,
         25,
         Some(ReferralStatus::Completed),
+        owner_id,
+        None,
     )
     .await
     .expect("status-filtered referrals list succeeds");
@@ -162,12 +164,18 @@ async fn referrals_sla_and_waitlist_are_facility_scoped() {
     assert_eq!(offered.status, ClinicWaitlistStatus::Offered);
 
     let other_facility = uuid::Uuid::new_v4();
-    assert!(
-        hms_db::referrals::list_referrals(&pool, other_facility, None, 25, None)
-            .await
-            .expect("cross-facility referrals list succeeds")
-            .is_empty()
-    );
+    assert!(hms_db::referrals::list_referrals(
+        &pool,
+        other_facility,
+        None,
+        25,
+        None,
+        owner_id,
+        None
+    )
+    .await
+    .expect("cross-facility referrals list succeeds")
+    .is_empty());
     assert!(hms_db::referrals::list_clinic_waitlist_entries(
         &pool,
         other_facility,

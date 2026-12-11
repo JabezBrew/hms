@@ -137,15 +137,32 @@ async fn a_referenced_canonical_patient_must_stay_registered() {
     let actor = Actor::login(&app, "owner@hms.local").await;
     let patients: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM patients WHERE facility_id=$1 AND record_status='registered'
-         ORDER BY id LIMIT 3",
+         ORDER BY id LIMIT 2",
     )
     .bind(facility_id)
     .fetch_all(&pool)
     .await
     .expect("synthetic patients are available");
-    let [duplicate, canonical, other] = patients.as_slice() else {
-        panic!("expected three synthetic patients");
+    let [duplicate, canonical] = patients.as_slice() else {
+        panic!("expected two synthetic patients");
     };
+    let other = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &actor,
+            "/api/v2/patients",
+            json!({
+                "first_name": "Synthetic",
+                "last_name": "CanonicalTarget",
+                "date_of_birth": "1995-03-10",
+                "sex": "female"
+            }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let other = other["data"]["id"].as_str().expect("created patient id");
     let duplicate_path = format!("/api/v2/patients/{duplicate}");
     let canonical_path = format!("/api/v2/patients/{canonical}");
     let first_link = api_patch_json(

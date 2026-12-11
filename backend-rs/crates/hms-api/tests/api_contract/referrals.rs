@@ -198,7 +198,7 @@ async fn clinic_waitlist_promotion_and_cancel_publish_with_audit_atomically() {
     )
     .await;
     assert_json_status(
-        api_post_json(app, &owner, &cancel_path, cancellation).await,
+        api_post_json(app.clone(), &owner, &cancel_path, cancellation).await,
         StatusCode::CONFLICT,
     )
     .await;

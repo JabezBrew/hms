@@ -1912,7 +1912,8 @@ async fn payment_reversal_preceding_discharge_request_reopens_exact_balance() {
         let completed = completion
             .await
             .expect("discharge task finishes")
-            .expect("the preceding refund leaves a financial follow-up without blocking discharge");
+            .expect("the preceding refund leaves a financial follow-up without blocking discharge")
+            .expect("requested discharge exists");
         clinical_pool.close().await;
         assert_eq!(completed.status, DischargeStatus::Completed);
         let discharge = hms_db::ward::get_discharge_case(db.pool(), facility, discharge_id)
@@ -2057,7 +2058,8 @@ async fn independent_invoice_started_before_request_remains_due_after_clinical_d
         let completed = completion
             .await
             .expect("completion task finishes")
-            .expect("clinical discharge proceeds with an outstanding financial balance");
+            .expect("clinical discharge proceeds with an outstanding financial balance")
+            .expect("requested discharge exists");
         assert_eq!(completed.status, DischargeStatus::Completed);
 
         let discharge = hms_db::ward::get_discharge_case(db.pool(), facility, discharge_id)
