@@ -80,6 +80,12 @@ small synthetic smoke dataset of 50 patients. Account-setup delivery is
 disabled, so staff setup/reset email delivery is not available. Passkey origin
 and RP ID use the chosen HTTPS domain. Keep real patient data out of this host.
 
+Use the generated `true` / `smoke` seed settings only to initialize a fresh
+synthetic database. Before the next deployment, set `HMS_SEED_DEMO_DATA=false`
+and `HMS_DEMO_SEED_PROFILE=off` together in the private env file. Keep that
+pair for upgrades to retain existing records. The migrator still applies
+schema changes, provisions the baseline and rebuilds search when configured.
+
 The factor-authentication rollout changes privileged sign-in: the bootstrap
 password alone returns a restricted setup grant, without an ordinary session.
 Run the migrator's aggregate `auth-readiness` command in the private migration

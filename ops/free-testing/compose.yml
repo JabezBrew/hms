@@ -42,8 +42,8 @@ services:
   hms-migrator:
     environment:
       HMS_ENV: staging
-      HMS_SEED_DEMO_DATA: "true"
-      HMS_DEMO_SEED_PROFILE: smoke
+      HMS_SEED_DEMO_DATA: ${HMS_SEED_DEMO_DATA:?set synthetic seed mode}
+      HMS_DEMO_SEED_PROFILE: ${HMS_DEMO_SEED_PROFILE:?set synthetic seed profile}
 
   # Disable SQL text and bind-parameter logging. Aggregate pg_stat_statements
   # remains available inside the private database network.

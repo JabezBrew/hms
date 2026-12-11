@@ -536,6 +536,13 @@ def verify_source(bundle, value, root):
     return total
 
 
+def seed_settings(values):
+    pair = values.get("HMS_SEED_DEMO_DATA"), values.get("HMS_DEMO_SEED_PROFILE")
+    require(pair in (("true", "smoke"), ("false", "off")),
+            "Synthetic seed settings must be true/smoke for initialization or false/off for upgrades.")
+    return pair
+
+
 def read_env(path):
     regular(path, private=True)
     require(path.stat().st_size <= 1024 * 1024, "Private env file exceeds the size limit.")
@@ -548,8 +555,8 @@ def read_env(path):
                 "Private env has invalid or duplicate settings.")
         require(not any(char in value for char in "\x00\r\n"), "Private env contains invalid content.")
         values[key] = value
-    for key, expected in {"COMPOSE_PROJECT_NAME": PROJECT, "HMS_ENV": "staging", "HMS_SEED_DEMO_DATA": "true",
-                          "HMS_DEMO_SEED_PROFILE": "smoke", "HMS_COOKIE_SECURE": "true"}.items():
+    seed_settings(values)
+    for key, expected in {"COMPOSE_PROJECT_NAME": PROJECT, "HMS_ENV": "staging", "HMS_COOKIE_SECURE": "true"}.items():
         require(values.get(key) == expected, "Prebuilt deployment requires the private synthetic profile.")
     return values
 
@@ -702,7 +709,13 @@ def verify_images(value, image_ids=None):
                     and descriptor["annotations"].get("config.digest") == expected["config_id"],
                     "Loaded engine object is not bound to the canonical image config.")
         positive(actual.get("Size"), "Loaded image reported an invalid storage size.")
-        require(actual["Size"] <= max(expected["size"], expected["unpacked_size"]) + 16 * 1024 * 1024,
+        # A containerd store can report both the compressed content and the
+        # unpacked snapshot. Bound their sum by the pre-load disk reservation.
+        size, unpacked = expected["size"], expected["unpacked_size"]
+        limit = max(size, unpacked)
+        if actual["Id"] != expected["config_id"] and size < unpacked:
+            limit = size + unpacked
+        require(actual["Size"] <= limit + 16 * 1024 * 1024,
                 "Loaded image storage exceeds the verified image budget.")
         require(labels.get("org.opencontainers.image.revision") == value["revision"]
                 and labels.get("systems.thehms.component") == component,
@@ -753,8 +766,7 @@ def model_contract(model, tunnel=False, value=None, infra_ids=None, image_ids=No
             require(environment.get("HMS_BUILD_SHA") == value["revision"] and environment.get("HMS_IMAGE_TAG") == value["revision"],
                     "Runtime provenance differs from the image manifest.")
     migrator = services["hms-migrator"]["environment"]
-    require(migrator.get("HMS_SEED_DEMO_DATA") == "true" and migrator.get("HMS_DEMO_SEED_PROFILE") == "smoke",
-            "Prebuilt free-testing mode requires the synthetic smoke seed.")
+    seed_settings(migrator)
     api = services["hms-api"]["environment"]
     require(api.get("HMS_ACCOUNT_SETUP_DELIVERY_MODE") == "disabled", "Synthetic account delivery must remain disabled.")
     frontend = services["frontend"].get("environment", {})
@@ -805,6 +817,8 @@ def prepare(bundle, root, env_file, override, tunnel=False):
     verify_environment(root, values, value)
     base_model = compose_model(root, env_file, tunnel)
     services = model_contract(base_model, tunnel)
+    require(seed_settings(services["hms-migrator"]["environment"]) == seed_settings(values),
+            "Compose seed settings differ from the verified private profile.")
     facts = headroom(bundle, value, root, env_file, expanded)
     report_storage_warning(facts)
     infra = {}

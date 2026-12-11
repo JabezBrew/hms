@@ -63,7 +63,13 @@ download-and-execute bootstrap.
 
 Keep the existing private environment outside versioned source trees and pass
 its absolute path. It must still satisfy `prepare-env.py --check`; do not
-generate new credentials over an existing installation. On the Linux host:
+generate new credentials over an existing installation.
+
+For a populated staging database, first set `HMS_SEED_DEMO_DATA=false` and
+`HMS_DEMO_SEED_PROFILE=off` in the private env file. The generated
+`true` / `smoke` pair is for an empty synthetic database. Replacing a demo
+graph with retained evidence is refused after schema migration, which can
+leave writers stopped. Check the pair before deploying on the Linux host.
 
 ```sh
 cd "/opt/hms-releases/$revision"

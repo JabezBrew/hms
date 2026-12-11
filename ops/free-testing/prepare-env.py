@@ -60,12 +60,16 @@ def validate(path: Path, require_tunnel: bool, public: bool = False) -> None:
     if not DOMAIN.fullmatch(values.get("CLIENT_DOMAIN", "")):
         raise ValueError("CLIENT_DOMAIN must be a DNS hostname")
     for key, expected in {
-        "HMS_ENV": "staging", "HMS_SEED_DEMO_DATA": "true",
-        "HMS_DEMO_SEED_PROFILE": "smoke", "HMS_COOKIE_SECURE": "true",
+        "HMS_ENV": "staging", "HMS_COOKIE_SECURE": "true",
         "COMPOSE_PROJECT_NAME": "hms-free-test",
     }.items():
         if values.get(key) != expected:
             raise ValueError(f"{key} must be {expected} for the synthetic testing kit")
+    seed_keys = ("HMS_SEED_DEMO_DATA", "HMS_DEMO_SEED_PROFILE")
+    if tuple(values.get(key) for key in seed_keys) not in (("true", "smoke"), ("false", "off")):
+        raise ValueError("Synthetic seed settings must be true/smoke for initialization or false/off for upgrades")
+    if any(key in os.environ and os.environ[key] != values[key] for key in seed_keys):
+        raise ValueError("Shell seed settings conflict with the private synthetic profile")
     for key, minimum in {"DB_PASSWORD": 64, "HMS_JWT_SECRET": 128,
                          "HMS_BOOTSTRAP_ADMIN_PASSWORD": 48}.items():
         if not re.fullmatch(rf"[0-9a-f]{{{minimum},}}", values.get(key, "")):

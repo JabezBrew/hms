@@ -772,6 +772,42 @@ def test_prebuilt_identity_and_compose_pins_are_portable_across_docker_image_sto
     MODULE.verified_model(bundle.path, bundle.config, bundle.override)
 
 
+def test_containerd_combined_storage_is_bounded_by_content_and_expansion(bundle, monkeypatch):
+    engine_manifest_bundle(bundle)
+    docker = FakeDocker(bundle, monkeypatch)
+    for image in bundle.value['images'].values():
+        actual = docker.images[image['ref']]
+        actual['Descriptor'] = {'digest': image['id'], 'annotations': {'config.digest': image['config_id']}}
+        image.update(size=75214223, unpacked_size=238036480)
+        actual['Size'] = 321969551
+    MODULE.verify_images(bundle.value)
+    actual['Size'] = image['size'] + image['unpacked_size'] + 16 * 1024 * 1024 + 1
+    with pytest.raises(MODULE.VerificationError, match='storage exceeds'):
+        MODULE.verify_images(bundle.value)
+
+
+@pytest.mark.parametrize('mode', ['preserve', 'drift', 'mixed', 'unsupported'])
+def test_prebuilt_upgrade_must_preserve_the_private_seed_mode(bundle, monkeypatch, mode):
+    docker = FakeDocker(bundle, monkeypatch)
+    bundle.env.write_text(bundle.env.read_text().replace('HMS_SEED_DEMO_DATA=true', 'HMS_SEED_DEMO_DATA=false')
+                          .replace('HMS_DEMO_SEED_PROFILE=smoke', 'HMS_DEMO_SEED_PROFILE=off'))
+    settings = docker.base_model['services']['hms-migrator']['environment']
+    if mode != 'drift':
+        settings.update(HMS_SEED_DEMO_DATA='false', HMS_DEMO_SEED_PROFILE='off')
+    if mode == 'mixed':
+        settings['HMS_SEED_DEMO_DATA'] = 'true'
+    if mode == 'unsupported':
+        bundle.env.write_text(bundle.env.read_text().replace('PROFILE=off', 'PROFILE=large'))
+    if mode == 'preserve':
+        MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+        docker.final_model()
+        MODULE.verified_model(bundle.path, bundle.config, bundle.override)
+    else:
+        with pytest.raises(MODULE.VerificationError, match='seed settings'):
+            MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+        assert not docker.loaded
+
+
 def test_platform_object_must_resolve_to_canonical_config_and_not_an_index(bundle, monkeypatch):
     engine_manifest_bundle(bundle)
     docker = FakeDocker(bundle, monkeypatch)

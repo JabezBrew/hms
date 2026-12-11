@@ -45,7 +45,8 @@ def test_generation_protects_credentials_and_preserves_existing_settings(tmp_pat
 
 
 @pytest.mark.parametrize('setting', [
-    'HMS_ENV=production', 'HMS_SEED_DEMO_DATA=false',
+    'HMS_ENV=production', 'HMS_SEED_DEMO_DATA=false', 'HMS_DEMO_SEED_PROFILE=off',
+    'HMS_DEMO_SEED_PROFILE=large',
     'COMPOSE_PROJECT_NAME=production', 'HMS_COOKIE_SECURE=false',
     'DB_PASSWORD=CHANGE_ME', 'HMS_TEST_HTTP_PORT=80',
 ])
@@ -56,6 +57,17 @@ def test_unsafe_or_non_synthetic_env_is_rejected(tmp_path, setting):
     path.write_text('\n'.join(setting if line.startswith(key + '=') else line
                               for line in path.read_text().splitlines()))
     with pytest.raises(ValueError):
+        ENV_MODULE.validate(path, False)
+
+
+def test_shell_cannot_enable_reseeding_on_upgrade(tmp_path, monkeypatch):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    path.write_text(path.read_text().replace('HMS_SEED_DEMO_DATA=true', 'HMS_SEED_DEMO_DATA=false')
+                    .replace('HMS_DEMO_SEED_PROFILE=smoke', 'HMS_DEMO_SEED_PROFILE=off'))
+    monkeypatch.setenv('HMS_DEMO_SEED_PROFILE', 'smoke')
+    monkeypatch.setenv('HMS_SEED_DEMO_DATA', 'true')
+    with pytest.raises(ValueError, match='Shell seed'):
         ENV_MODULE.validate(path, False)
 
 
@@ -130,9 +142,13 @@ exit 0
 
 
 @pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
-def test_effective_compose_is_private_staging_with_same_domain_and_no_monitoring(tmp_path):
+@pytest.mark.parametrize('enabled,profile', [('true', 'smoke'), ('false', 'off')])
+def test_effective_compose_is_private_staging_with_same_domain_and_no_monitoring(tmp_path, enabled, profile):
     path = tmp_path / '.env'
     assert generate(path).returncode == 0
+    path.write_text(path.read_text().replace('HMS_SEED_DEMO_DATA=true', f'HMS_SEED_DEMO_DATA={enabled}')
+                    .replace('HMS_DEMO_SEED_PROFILE=smoke', f'HMS_DEMO_SEED_PROFILE={profile}'))
+    ENV_MODULE.validate(path, False)
     env = os.environ.copy()
     # Test the private-file contract independently of the operator's shell.
     for key in ENV_MODULE.read_env(path):
@@ -160,7 +176,9 @@ def test_effective_compose_is_private_staging_with_same_domain_and_no_monitoring
     assert api['HMS_ACCOUNT_SETUP_DELIVERY_MODE'] == 'disabled'
     assert api['HMS_WEBAUTHN_RP_ID'] == 'staging.example.test'
     assert api['HMS_WEBAUTHN_RP_ORIGIN'] == 'https://staging.example.test'
-    assert services['hms-migrator']['environment']['HMS_DEMO_SEED_PROFILE'] == 'smoke'
+    migrator = services['hms-migrator']['environment']
+    assert migrator['HMS_DEMO_SEED_PROFILE'] == profile
+    assert migrator['HMS_SEED_DEMO_DATA'] == enabled
     assert 'log_min_duration_statement=-1' in services['db']['command']
     assert 'log_parameter_max_length_on_error=0' in services['db']['command']
 
