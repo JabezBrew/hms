@@ -2,8 +2,6 @@ import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { ThemeProvider } from './components/theme-provider'
 import { AuthProvider, useAuth } from './lib/auth.jsx'
-import { ViewModeProvider } from './contexts/ViewModeContext'
-import { WorkflowProvider } from './contexts/WorkflowContext'
 import { HelmetProvider } from 'react-helmet-async'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
@@ -130,11 +128,7 @@ function App() {
           <AuthProvider>
             <BrowserRouter>
               <BreadcrumbProvider>
-                <ViewModeProvider>
-                  <WorkflowProvider>
-                    <AppContent />
-                  </WorkflowProvider>
-                </ViewModeProvider>
+                <AppContent />
               </BreadcrumbProvider>
             </BrowserRouter>
           </AuthProvider>

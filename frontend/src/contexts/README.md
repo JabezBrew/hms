@@ -10,8 +10,6 @@ Scope: shared React context providers.
 | File | Role |
 | --- | --- |
 | `ReadOnlyModeContext.jsx` | read-only mode state shared across UI surfaces. |
-| `ViewModeContext.jsx` | view-mode state. |
-| `WorkflowContext.jsx` | workflow state shared by guided workflow components. |
 
 ## Invariants
 
