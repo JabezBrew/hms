@@ -902,8 +902,14 @@ def verify_containers(bundle, config, override, tunnel=False):
                     "Running container settings differ from the verified private configuration.")
         image_config = inspect_image(item["Image"]).get("Config", {})
         require(isinstance(image_config, dict), "Loaded runtime image configuration is invalid.")
-        command = services[service].get("command", image_config.get("Cmd"))
-        entrypoint = services[service].get("entrypoint", image_config.get("Entrypoint"))
+        # Compose may serialize inherited defaults as JSON null. An explicit
+        # empty list clears the default, and an entrypoint override drops CMD.
+        command = services[service].get("command")
+        entrypoint = services[service].get("entrypoint")
+        if entrypoint is None:
+            entrypoint = image_config.get("Entrypoint")
+            if command is None:
+                command = image_config.get("Cmd")
         require((config.get("Cmd") or []) == (command or [])
                 and (config.get("Entrypoint") or []) == (entrypoint or []),
                 "Running container command differs from the verified release.")

@@ -399,8 +399,19 @@ def test_preparation_receipt_and_private_config_remain_bound(bundle, monkeypatch
         MODULE.verified_model(bundle.path, bundle.config, bundle.override)
 
 
-def test_actual_container_labels_and_image_not_mutable_tag_prove_release(bundle, monkeypatch):
+@pytest.mark.parametrize("overrides,cmd,entrypoint", [
+    ({}, ["/start.sh"], ["/docker-entrypoint.sh"]),
+    ({"command": None, "entrypoint": None}, ["/start.sh"], ["/docker-entrypoint.sh"]),
+    ({"command": [], "entrypoint": None}, [], ["/docker-entrypoint.sh"]),
+    ({"command": None, "entrypoint": ["/custom"]}, [], ["/custom"]),
+    ({"command": ["/start.sh"], "entrypoint": []}, ["/start.sh"], []),
+])
+def test_actual_container_labels_and_image_not_mutable_tag_prove_release(
+        bundle, monkeypatch, overrides, cmd, entrypoint):
     docker = FakeDocker(bundle, monkeypatch)
+    docker.base_model["services"]["frontend"].update(overrides)
+    docker.images[bundle.value["images"]["frontend"]["id"]]["Config"].update(
+        Cmd=["/start.sh"], Entrypoint=["/docker-entrypoint.sh"])
     MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
     final = docker.final_model()
     for index, name in enumerate(("hms-api", "hms-worker", "frontend"), 1):
@@ -408,6 +419,7 @@ def test_actual_container_labels_and_image_not_mutable_tag_prove_release(bundle,
             "inspect": {"Image": final["services"][name]["image"], "State": {"Running": True},
                         "Config": {"Env": [key + "=" + value for key, value in final["services"][name]["environment"].items()], "Labels": {"com.docker.compose.project": MODULE.PROJECT,
                                                "com.docker.compose.service": name, "com.docker.compose.oneoff": "False"}}}}
+    docker.containers["frontend"]["inspect"]["Config"].update(Cmd=cmd, Entrypoint=entrypoint)
     MODULE.verify_containers(bundle.path, bundle.config, bundle.override)
     good_config = copy.deepcopy(docker.containers["frontend"]["inspect"]["Config"])
     for field, altered in (("Env", ["PRIVATE_SENTINEL=private-value"]), ("Cmd", ["unreviewed-command"]),
