@@ -854,6 +854,95 @@ async fn actual_discharge_is_nonblocking_and_records_episode_retirement_with_ope
 }
 
 #[tokio::test]
+async fn discharge_finance_exception_requires_billing_rights_and_the_current_balance() {
+    let app = app().await;
+    let (patient, case) = fixture(&app, "admitted").await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    let actor = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let admission = hms_db::ward::get_admission_context(&pool, facility, case)
+        .await
+        .unwrap()
+        .unwrap();
+    let discharge = hms_db::ward::request_discharge(
+        &pool,
+        Uuid::new_v4(),
+        facility,
+        &admission,
+        None,
+        None,
+        actor,
+    )
+    .await
+    .unwrap();
+    let invoice = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO invoices (id,facility_id,patient_id,invoice_number,status,gross_amount_minor,
+         admission_case_id,issued_by_user_id) VALUES ($1,$2,$3,'SYNTHETIC-FINANCE','issued',12500,$4,$5)"
+    ).bind(invoice).bind(facility).bind(patient).bind(case).bind(actor).execute(&pool).await.unwrap();
+    grant_limited(&app, false).await;
+    let (admissions, _, _) = login(app.clone(), "limited@hms.local").await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let url = format!("/api/v2/billing/discharge-balances/{}", discharge.id);
+    let read = || send(&app, &owner, Method::GET, url.clone(), None);
+    let review = data(read().await).await;
+    assert_eq!(review["currencies"][0]["patient_due_minor"], "12500");
+    assert_eq!(
+        review["currencies"][0]["patient_invoice_id"],
+        invoice.to_string()
+    );
+    assert_eq!(review["exception_approved"], false);
+    let action = |review: &Value| {
+        Some(json!({
+            "blocker_type": "billing_clearance", "reason": "Synthetic finance exception",
+            "expected_billing_revision": review["billing_revision"]
+        }))
+    };
+    let approval = format!("/api/v2/discharges/{}/blockers/override", discharge.id);
+    assert_eq!(
+        send(
+            &app,
+            &admissions,
+            Method::POST,
+            approval.clone(),
+            action(&review)
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE invoices SET paid_amount_minor=100,status='partially_paid' WHERE id=$1")
+        .bind(invoice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            approval.clone(),
+            action(&review)
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let current = data(read().await).await;
+    assert_ne!(current["billing_revision"], review["billing_revision"]);
+    assert_eq!(current["exception_approved"], false);
+    assert_eq!(
+        send(&app, &owner, Method::POST, approval, action(&current))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let after = data(read().await).await;
+    assert_eq!(after["exception_approved"], true);
+    assert_eq!(after["currencies"][0]["patient_due_minor"], "12400");
+}
+
+#[tokio::test]
 async fn real_case_lock_wait_cannot_publish_cancel_after_exact_session_revocation() {
     let app = app().await;
     let (patient, case) = fixture(&app, "ready_for_activation").await;

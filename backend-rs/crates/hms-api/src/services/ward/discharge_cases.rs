@@ -495,6 +495,7 @@ impl DischargeCasesService {
         id: Uuid,
         blocker_type: DischargeBlockerKind,
         reason: String,
+        expected_billing_revision: Option<String>,
     ) -> Result<ObjectResponse<DischargeCaseListItem>, ApiError> {
         hms_access::require_high_risk_facility_permission(
             ctx,
@@ -502,6 +503,30 @@ impl DischargeCasesService {
             PermissionCode::AdmissionManage,
             Utc::now(),
         )?;
+        if blocker_type == DischargeBlockerKind::BillingClearance {
+            hms_access::require_billing_access(
+                ctx,
+                self.state.facility_id(),
+                PermissionCode::BillingManage,
+            )
+            .map_err(|_| {
+                ApiError::forbidden("permission_denied", "Billing approval is required.")
+            })?;
+            if !expected_billing_revision
+                .as_ref()
+                .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(ApiError::bad_request(
+                    "billing_review_required",
+                    "Review the current discharge balance first.",
+                ));
+            }
+        } else if expected_billing_revision.is_some() {
+            return Err(ApiError::bad_request(
+                "invalid_billing_review",
+                "Only billing exceptions accept a balance review.",
+            ));
+        }
         let reason =
             common::normalize_required_text(Some(reason), "reason", MAX_BLOCKER_REASON_LEN)?;
         let existing =
@@ -523,6 +548,7 @@ impl DischargeCasesService {
             reason,
             ctx.user_id,
             ctx.reauth.verified_at.unwrap_or_else(Utc::now),
+            expected_billing_revision,
             crate::services::auth_factor::privileged_actor(ctx)?,
         )
         .await

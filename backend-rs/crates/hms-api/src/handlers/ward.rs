@@ -1340,7 +1340,13 @@ pub async fn override_discharge_blocker(
         state
             .ward_services()
             .discharge_cases()
-            .override_blocker(&user, id, payload.blocker_type, payload.reason)
+            .override_blocker(
+                &user,
+                id,
+                payload.blocker_type,
+                payload.reason,
+                payload.expected_billing_revision,
+            )
             .await?,
     ))
 }

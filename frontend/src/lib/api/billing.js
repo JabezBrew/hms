@@ -52,6 +52,9 @@ function adaptV2Invoice(invoice) {
   }
   return {
     id: invoice.id,
+    admission_case_id: invoice.admission_case_id,
+    encounter_id: invoice.encounter_id,
+    visit_id: invoice.visit_id,
     patient: invoice.patient_id,
     patient_id: invoice.patient_id,
     patient_mrn: invoice.patient_code,
@@ -550,7 +553,9 @@ async function findV2Invoice(id, options = {}) {
     { id },
     { signal: options.signal },
   );
-  return adaptV2Invoice(response?.data || response || {});
+  const invoice = response?.data ?? response;
+  if (!id || invoice?.id !== id) throw new Error('The selected invoice could not be confirmed.');
+  return adaptV2Invoice(invoice);
 }
 
 function captureBillingPrintRead() {

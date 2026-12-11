@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,10 +10,11 @@ const request = vi.hoisted(() => vi.fn());
 const caseId = '31b40000-0000-4000-8000-000000000001';
 const admissionId = '31b40000-0000-4000-8000-000000000002';
 
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'staff' }, sessionReady: true }) }));
-vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ networkConfirmed: true, canRead: true }) }));
+const staff = vi.hoisted(() => ({ id: 'staff', adminAccess: { capabilities: [] } }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: staff, sessionReady: true }) }));
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ networkConfirmed: true, canRead: true, canWrite: () => true }) }));
 vi.mock('@/features/auth/useAuthScope', () => ({ useAuthScope: () => 'billing-scope' }));
-vi.mock('@/lib/api/v2/client', () => ({ v2Request: request }));
+vi.mock('@/lib/api/v2/session', () => ({ v2Request: request }));
 
 const dischargeCase = {
   id: 'discharge-1',
@@ -82,6 +84,7 @@ function renderPage(id = 'discharge-1') {
 describe('BillingDischargesPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    staff.adminAccess.capabilities = [];
   });
 
   afterEach(() => {
@@ -103,6 +106,65 @@ describe('BillingDischargesPage Rust V2 guards', () => {
     expect(screen.queryByRole('button', { name: /save cutoff/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /clear billing/i })).not.toBeInTheDocument();
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ pathParams: { id: caseId } }));
+  });
+
+  it('limits an exception to the current reviewed balance and keeps the debt visible', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    staff.adminAccess.capabilities = ['billing.manage', 'admission.manage', 'patient.demographics.view'];
+    const user = userEvent.setup();
+    const revision = 'a'.repeat(64);
+    const invoiceId = '31b40000-0000-4000-8000-000000000003';
+    let approved = false;
+    request.mockImplementation(async ({ method, path }) => {
+      if (method === 'POST') {
+        approved = true;
+        return { data: { id: caseId, admission_case_id: admissionId, status: 'completed',
+          blockers: [{ blocker_type: 'billing_clearance', status: 'overridden' }] } };
+      }
+      return path.endsWith('/{id}') ? {
+        data: { discharge_case_id: caseId, admission_case_id: admissionId, billing_revision: revision,
+          exception_approved: approved, currencies: [{ currency: 'GHS', patient_invoice_id: invoiceId, patient_due_minor: '12500',
+            insurer_due_minor: '30000', draft_claim_minor: '0', review_required_count: 0 }] },
+      } : { data: approved ? [] : [{ discharge_case_id: caseId, admission_case_id: admissionId, patient_display_name: 'Synthetic Patient' }] };
+    });
+    renderPage(caseId);
+    expect(await screen.findByRole('link', { name: 'Open invoice' })).toHaveAttribute('href', `/billing/invoices/${invoiceId}`);
+    await user.click(await screen.findByRole('button', { name: 'Review exception' }));
+    const save = screen.getByRole('button', { name: 'Approve exception' });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText('Reason for exception'), 'Reviewed by finance');
+    await user.dblClick(save);
+    expect(await screen.findByText('No open finance tasks.')).toBeVisible();
+    expect(await screen.findByText('Finance exception approved')).toBeVisible();
+    expect(screen.getByText('GHS 125.00')).toBeVisible();
+    expect(request.mock.calls.filter(([config]) => config.method === 'POST')).toHaveLength(1);
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/api/v2/discharges/{id}/blockers/override', pathParams: { id: caseId },
+      body: { blocker_type: 'billing_clearance', reason: 'Reviewed by finance', expected_billing_revision: revision },
+    }));
+  });
+
+  it('keeps admissions-only accounts out of the finance approval workflow', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    staff.adminAccess.capabilities = ['admission.manage', 'patient.demographics.view'];
+    request.mockImplementation(async ({ path }) => path.endsWith('/{id}') ? {
+      data: { discharge_case_id: caseId, admission_case_id: admissionId, exception_approved: false,
+        billing_revision: 'a'.repeat(64), currencies: [{ currency: 'GHS', patient_due_minor: '2500',
+          insurer_due_minor: '7500', draft_claim_minor: '0', review_required_count: 0 }] },
+    } : { data: [{ discharge_case_id: caseId, admission_case_id: admissionId, patient_display_name: 'Synthetic Patient' }] });
+    renderPage(caseId);
+    expect(await screen.findByText('GHS 25.00')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /exception/i })).not.toBeInTheDocument();
+  });
+
+  it('withholds a balance for the right discharge but the wrong admission', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    request.mockImplementation(async ({ path }) => path.endsWith('/{id}') ? {
+      data: { discharge_case_id: caseId, admission_case_id: caseId, currencies: [] },
+    } : { data: [{ discharge_case_id: caseId, admission_case_id: admissionId, patient_display_name: 'Synthetic Patient' }] });
+    renderPage(caseId);
+    expect(await screen.findByText('Unable to load the selected balance')).toBeInTheDocument();
+    expect(screen.queryByText(/no active invoices/i)).not.toBeInTheDocument();
   });
 
   it('does not show a settled balance for a different discharge', async () => {

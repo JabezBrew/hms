@@ -894,6 +894,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "billing_revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "currencies": {
             "items": {
               "$ref": "#/components/schemas/AdmissionBillingCurrencyBalance"
@@ -903,12 +909,16 @@
           "discharge_case_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "exception_approved": {
+            "type": "boolean"
           }
         },
         "required": [
           "discharge_case_id",
           "admission_case_id",
-          "currencies"
+          "currencies",
+          "exception_approved"
         ],
         "type": "object"
       },
@@ -925,6 +935,13 @@
           },
           "patient_due_minor": {
             "type": "string"
+          },
+          "patient_invoice_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "review_required_count": {
             "format": "int64",
@@ -11859,6 +11876,12 @@
           "blocker_type": {
             "$ref": "#/components/schemas/DischargeBlockerKind"
           },
+          "expected_billing_revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reason": {
             "type": "string"
           }
@@ -12080,7 +12103,10 @@
       "DischargeInvoiceSummary": {
         "properties": {
           "currency": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "invoice_count": {
             "format": "int64",
@@ -12091,14 +12117,15 @@
           },
           "patient_balance_due_minor": {
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
           "invoice_count",
-          "patient_balance_due",
-          "patient_balance_due_minor",
-          "currency"
+          "patient_balance_due"
         ],
         "type": "object"
       },

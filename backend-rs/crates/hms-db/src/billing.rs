@@ -1323,7 +1323,39 @@ async fn create_payment_inner(
     if invoice.status == "void" {
         return Err(PaymentCreateConflict::InvoiceVoid.into());
     }
-    let balance = invoice.gross_amount_minor - invoice.paid_amount_minor;
+    // Claim creation also locks the invoice. Take a fresh snapshot after that
+    // lock and retain the claim through posting so remittance cannot race us.
+    // Batch export may already hold the claim while waiting for this invoice.
+    // Fail immediately in that case. Even a stand-alone manual draft needs a
+    // lock while applying the existing self-pay rule.
+    let claim_due = sqlx::query_scalar::<_, Option<i64>>(concat!(
+        r#"SELECT CASE WHEN c.status = 'draft' AND i.admission_case_id IS NULL
+                  AND i.encounter_id IS NULL AND i.visit_id IS NULL
+                  THEN i.gross_amount_minor - i.paid_amount_minor ELSE ("#,
+        include_str!("billing/patient_due.sql"),
+        r#")::bigint END FROM invoices i
+           JOIN nhis_claims c ON (c.facility_id, c.invoice_id) = (i.facility_id, i.id)
+           WHERE i.facility_id = $1 AND i.id = $2
+           FOR UPDATE OF c NOWAIT"#
+    ))
+    .bind(payment.facility_id)
+    .bind(payment.invoice_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(|error| -> anyhow::Error {
+        if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("55P03") {
+            PaymentCreateConflict::ClaimBusy.into()
+        } else {
+            error.into()
+        }
+    })?;
+    if let Some(actor) = actor {
+        payment_deadline(&mut transaction, actor).await?;
+    }
+    let balance = match claim_due {
+        Some(due) => due.ok_or(PaymentCreateConflict::BalanceChanged)?,
+        None => invoice.gross_amount_minor - invoice.paid_amount_minor,
+    };
     if payment.amount_minor <= 0 || payment.amount_minor > balance {
         return Err(PaymentCreateConflict::BalanceChanged.into());
     }

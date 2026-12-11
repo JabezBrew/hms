@@ -114,10 +114,13 @@ pub struct AdmissionBillingBalance {
     pub discharge_case_id: Uuid,
     pub admission_case_id: Uuid,
     pub currencies: Vec<AdmissionBillingCurrencyBalance>,
+    pub billing_revision: Option<String>,
+    pub exception_approved: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AdmissionBillingCurrencyBalance {
+    pub patient_invoice_id: Option<Uuid>,
     pub currency: String,
     pub patient_due_minor: String,
     pub insurer_due_minor: String,

@@ -3,21 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { billingApi } from '../billing';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '../v2/client';
 
-vi.mock('../v2/generated/client', async (importOriginal) => {
-  const generated = await importOriginal();
-  return {
-    ...generated,
-    createGeneratedClient(request) {
-      const client = generated.createGeneratedClient(request);
-      // Once the SDK contains this operation, exercise its generated implementation.
-      client.getBillingInvoicePrintDetail ??= (pathParams, { signal } = {}) => request({
-        method: 'GET', path: '/api/v2/billing/invoices/{id}/print-detail', pathParams, signal,
-      });
-      return client;
-    },
-  };
-});
-
 describe('Rust V2 billing bridge', () => {
   const originalFetch = globalThis.fetch;
   const originalRuntimeConfig = globalThis.window.__HMS_RUNTIME_CONFIG__;
@@ -539,6 +524,11 @@ describe('Rust V2 billing bridge', () => {
         total_paid: 200,
       }),
     ]);
+  });
+
+  it('rejects a different invoice returned for the selected payment route', async () => {
+    globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: { id: 'other-invoice' } }));
+    await expect(billingApi.getInvoice('selected-invoice')).rejects.toThrow();
   });
 
   it('loads billing invoice detail through Rust detail contract without list-and-find fetching', async () => {

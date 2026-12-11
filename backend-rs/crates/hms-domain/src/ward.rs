@@ -74,8 +74,8 @@ pub struct DischargeBlocker {
 pub struct DischargeInvoiceSummary {
     pub invoice_count: i64,
     pub patient_balance_due: String,
-    pub patient_balance_due_minor: i64,
-    pub currency: String,
+    pub patient_balance_due_minor: Option<i64>,
+    pub currency: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -702,6 +702,7 @@ pub struct DischargeNursingRelease {
 pub struct DischargeBlockerActionRequest {
     pub blocker_type: DischargeBlockerKind,
     pub reason: String,
+    pub expected_billing_revision: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

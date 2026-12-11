@@ -972,6 +972,7 @@ async fn discharge_blockers_are_source_driven_and_holdable_per_blocker() {
         .await
         .expect("overridden discharge reload succeeds")
         .expect("overridden discharge exists");
+    assert!(!finance_task_open(&db, discharge.id).await);
     let overridden_billing = blocker(&overridden, DischargeBlockerKind::BillingClearance);
     assert_eq!(
         overridden_billing.status,
@@ -1607,6 +1608,14 @@ async fn wait_for_discharge_lock_waiter(pool: &sqlx::PgPool, holder_pid: i32) ->
     .expect("workflow queues behind the expected writer")
 }
 
+async fn finance_task_open(db: &hms_db::test_support::TestDb, id: uuid::Uuid) -> bool {
+    hms_db::billing::admission_balances::queue(db.pool(), db.facility_id(), None, 25)
+        .await
+        .expect("open finance tasks load")
+        .iter()
+        .any(|item| item.discharge_case_id == id)
+}
+
 struct DischargeBillingFixture {
     db: hms_db::test_support::TestDb,
     admission: AdmissionContext,
@@ -1840,6 +1849,107 @@ impl DischargeBillingFixture {
 }
 
 #[tokio::test]
+async fn completed_discharge_keeps_finance_open_until_payment_or_a_current_exception() {
+    let fixture = DischargeBillingFixture::new(true).await;
+    let db = &fixture.db;
+    let facility = db.facility_id();
+    let invoice = hms_db::billing::create_invoice(
+        db.pool(),
+        fixture.invoice(Some(fixture.admission.id), None, None),
+    )
+    .await
+    .unwrap();
+    let id = fixture.request_discharge().await;
+    assert!(finance_task_open(db, id).await);
+    let completed = hms_db::ward::complete_discharge(db.pool(), facility, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(finance_task_open(db, id).await);
+
+    let approve = |kind| {
+        hms_db::ward::override_discharge_blocker(
+            db.pool(),
+            facility,
+            id,
+            kind,
+            "Reviewed finance exception".to_owned(),
+            db.owner_user_id(),
+            chrono::Utc::now(),
+        )
+    };
+    assert!(approve(DischargeBlockerKind::NursingRelease)
+        .await
+        .unwrap()
+        .is_none());
+    let approved = approve(DischargeBlockerKind::BillingClearance)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(approved.discharged_at, completed.discharged_at);
+    assert_eq!(
+        approved.invoice_summary.patient_balance_due_minor,
+        Some(invoice.gross_amount_minor)
+    );
+    assert!(!finance_task_open(db, id).await);
+
+    let claim = hms_db::billing::create_claim(
+        db.pool(),
+        hms_db::billing::NewClaim {
+            id: uuid::Uuid::new_v4(),
+            facility_id: facility,
+            invoice_id: invoice.id,
+            claim_number: "SYNTHETIC-DISCHARGE".to_owned(),
+            actor_user_id: db.owner_user_id(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(finance_task_open(db, id).await, "new draft needs review");
+    let pay = || {
+        hms_db::billing::create_payment(
+            db.pool(),
+            hms_db::billing::NewPayment {
+                id: uuid::Uuid::new_v4(),
+                facility_id: facility,
+                invoice_id: invoice.id,
+                receipt_id: uuid::Uuid::new_v4(),
+                receipt_number: "SYNTHETIC-RECEIPT".to_owned(),
+                amount_minor: 1,
+                method: hms_domain::billing::PaymentMethod::MobileMoney,
+                cash_session_id: None,
+                actor_user_id: db.owner_user_id(),
+            },
+        )
+    };
+    assert!(
+        pay().await.is_err(),
+        "unconfirmed split cannot authorize collection"
+    );
+    sqlx::query("UPDATE nhis_claims SET status='ready', updated_at=clock_timestamp() WHERE id=$1")
+        .bind(claim.id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(!finance_task_open(db, id).await, "only insurer owes");
+    assert!(
+        pay().await.is_err(),
+        "an insurer balance cannot be collected from the patient"
+    );
+    sqlx::query("UPDATE nhis_claims SET patient_liability_minor=1, payer_receivable_minor=amount_minor-1, updated_at=clock_timestamp() WHERE id=$1")
+        .bind(claim.id).execute(db.pool()).await.unwrap();
+    assert!(finance_task_open(db, id).await);
+    pay().await.expect("only the patient share is collected");
+    assert!(!finance_task_open(db, id).await);
+    let saved = hms_db::ward::get_discharge_case(db.pool(), facility, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.invoice_summary.patient_balance_due_minor, Some(0));
+    assert_eq!(saved.discharged_at, completed.discharged_at);
+}
+
+#[tokio::test]
 async fn payment_reversal_preceding_discharge_request_reopens_exact_balance() {
     // An explicit admission and the independent visit fallback are each exact
     // sources even when no discharge request existed when the refund began.
@@ -1921,7 +2031,7 @@ async fn payment_reversal_preceding_discharge_request_reopens_exact_balance() {
             .expect("discharge reloads")
             .expect("request remains");
         assert_eq!(discharge.status, DischargeStatus::Completed);
-        assert_eq!(discharge.invoice_summary.patient_balance_due_minor, 1);
+        assert_eq!(discharge.invoice_summary.patient_balance_due_minor, Some(1));
         assert!(!blocker(&discharge, DischargeBlockerKind::BillingClearance).blocking);
         assert_eq!(
             blocker(&discharge, DischargeBlockerKind::BillingClearance).status,
@@ -1953,6 +2063,7 @@ async fn completion_precedes_encounter_refund_and_unrelated_visit_refund_remains
             .fetch_one(&mut *bed_holder)
             .await
             .expect("bed update is held after blocker evaluation");
+    assert!(!finance_task_open(db, discharge_id).await);
     let pool = db.pool().clone();
     let completion = tokio::spawn(async move {
         hms_db::ward::complete_discharge(&pool, facility, discharge_id).await
@@ -1989,7 +2100,7 @@ async fn completion_precedes_encounter_refund_and_unrelated_visit_refund_remains
         .expect("discharge succeeds")
         .expect("discharge completes");
     assert_eq!(completed.status, DischargeStatus::Completed);
-    assert_eq!(completed.invoice_summary.patient_balance_due_minor, 0);
+    assert_eq!(completed.invoice_summary.patient_balance_due_minor, Some(0));
     assert_eq!(completed.invoice_summary.invoice_count, 1);
 
     assert_eq!(
@@ -2006,7 +2117,8 @@ async fn completion_precedes_encounter_refund_and_unrelated_visit_refund_remains
         .expect("discharge record remains");
     assert_eq!(persisted.status, DischargeStatus::Completed);
     assert_eq!(persisted.discharged_at, completed.discharged_at);
-    assert_eq!(persisted.invoice_summary.patient_balance_due_minor, 1);
+    assert_eq!(persisted.invoice_summary.patient_balance_due_minor, Some(1));
+    assert!(finance_task_open(db, discharge_id).await);
 }
 
 #[tokio::test]
@@ -2070,12 +2182,31 @@ async fn independent_invoice_started_before_request_remains_due_after_clinical_d
         assert_eq!(discharge.invoice_summary.invoice_count, 1);
         assert_eq!(
             discharge.invoice_summary.patient_balance_due_minor,
-            invoice.gross_amount_minor
+            Some(invoice.gross_amount_minor)
         );
         assert!(!blocker(&discharge, DischargeBlockerKind::BillingClearance).blocking);
         assert_eq!(
             blocker(&discharge, DischargeBlockerKind::BillingClearance).status,
             DischargeBlockerStatus::Pending,
+        );
+        assert!(finance_task_open(db, discharge_id).await);
+        let target = hms_db::billing::admission_balances::target(db.pool(), facility, discharge_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let balances = hms_db::billing::admission_balances::balances(
+            db.pool(),
+            facility,
+            discharge_id,
+            target,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(balances.currencies.len(), 1);
+        assert_eq!(
+            balances.currencies[0].patient_due_minor,
+            invoice.gross_amount_minor.to_string()
         );
     }
 }

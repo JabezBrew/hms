@@ -102,6 +102,14 @@ describe('RecordPaymentSlideOver Rust V2 guards', () => {
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
+  it('does not propose collecting the entire episode invoice from the patient', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    render(<RecordPaymentSlideOver open onClose={vi.fn()} invoice={{ ...invoice, admission_case_id: 'admission' }} />);
+    expect(screen.getByLabelText(/payment amount/i)).toHaveValue(null);
+    expect(screen.queryByRole('button', { name: 'Full Amount' })).not.toBeInTheDocument();
+    expect(screen.getByText(/verified patient share/i)).toBeInTheDocument();
+  });
+
   it('requires an open session for cash but lets a bank transfer post without one', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     const user = userEvent.setup();

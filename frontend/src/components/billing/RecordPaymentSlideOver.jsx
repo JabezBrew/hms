@@ -60,9 +60,13 @@ const V2_PAYMENT_METHODS = [
   { value: 'card', label: 'Card' },
 ];
 
+function requiresPatientShare(invoice) {
+  return isRustV2ApiMode() && Boolean(invoice?.admission_case_id || invoice?.encounter_id || invoice?.visit_id);
+}
+
 function getInitialPaymentForm(invoice) {
   return {
-    amount: invoice?.balance_due?.toString() || '',
+    amount: requiresPatientShare(invoice) ? '' : invoice?.balance_due?.toString() || '',
     payment_method: 'cash',
     reference_number: '',
     notes: '',
@@ -380,7 +384,7 @@ function InvoiceSummary({ invoice }) {
           </span>
         </div>
         <div className="flex justify-between pt-2 border-t border-border">
-          <span className="text-sm font-medium text-foreground">Balance Due</span>
+          <span className="text-sm font-medium text-foreground">{requiresPatientShare(invoice) ? 'Invoice balance' : 'Balance Due'}</span>
           <span className="font-mono text-lg font-medium text-primary">
             {formatGhsCurrency(invoice?.balance_due)}
           </span>
@@ -418,26 +422,30 @@ function PaymentAmountField({ error, invoice, value, onChange }) {
       {error && (
         <p className="text-xs text-destructive">{error}</p>
       )}
-      <div className="flex gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onChange(invoice?.balance_due?.toString() || '')}
-          className="font-mono text-xs"
-        >
-          Full Amount
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onChange(((invoice?.balance_due || 0) / 2).toFixed(2))}
-          className="font-mono text-xs"
-        >
-          50%
-        </Button>
-      </div>
+      {requiresPatientShare(invoice) ? (
+        <p className="text-sm text-muted-foreground">Enter only the verified patient share. The invoice may include insurer charges.</p>
+      ) : (
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onChange(invoice?.balance_due?.toString() || '')}
+            className="font-mono text-xs"
+          >
+            Full Amount
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onChange(((invoice?.balance_due || 0) / 2).toFixed(2))}
+            className="font-mono text-xs"
+          >
+            50%
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

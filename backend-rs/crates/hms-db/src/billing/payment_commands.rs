@@ -21,6 +21,7 @@ pub enum PaymentCreateConflict {
     InvoiceUnavailable,
     InvoiceVoid,
     BalanceChanged,
+    ClaimBusy,
 }
 
 impl PaymentCreateConflict {
@@ -34,6 +35,7 @@ impl PaymentCreateConflict {
             Self::InvoiceUnavailable => "payment_invoice_unavailable",
             Self::InvoiceVoid => "payment_invoice_void",
             Self::BalanceChanged => "payment_balance_changed",
+            Self::ClaimBusy => "payment_claim_busy",
         }
     }
 
@@ -46,7 +48,8 @@ impl PaymentCreateConflict {
             Self::DrawerCurrencyMismatch => "The cash session currency does not match the invoice.",
             Self::InvoiceUnavailable => "The invoice is unavailable.",
             Self::InvoiceVoid => "A void invoice cannot receive a new payment.",
-            Self::BalanceChanged => "The payment amount exceeds the current invoice balance.",
+            Self::BalanceChanged => "Check the current patient share before collecting payment.",
+            Self::ClaimBusy => "The claim is being updated. Review the balance again.",
         }
     }
 }

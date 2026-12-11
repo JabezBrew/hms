@@ -21,11 +21,18 @@ Scope: billing dashboard, invoices, payments, catalog, cash sessions, insurance,
 - `/billing/insurance`
 - `/billing/discharges`
 
-Rust Billing Discharges lists pending and completed discharge cases. It reads
-only invoices linked to the selected admission and presents separate currencies,
-patient balances, insurer receivables, and draft claims. Incomplete coverage
-evidence stays in finance review. Clinical discharge can complete while finance
-continues following up the balance.
+Discharge billing shows open patient balances and uncertain claims during
+and after discharge. A matching admission takes priority. For bills without
+an admission, the encounter identifies the stay. A visit match applies only
+when the stay has no encounter. Finance sees each currency separately.
+Insurer-only balances stay with claims. Clinical discharge can proceed.
+The payment shortcut opens the exact invoice when one GHS invoice carries
+the patient share and no GHS invoice needs review.
+
+Payment closes the task automatically. Staff with admission and billing
+management rights can approve an exception with a current sign-in proof and
+a reason. The invoice stays payable. Changes to the reviewed bills, claims
+or discharge cancellation history require a fresh review.
 
 ## Backend Contracts
 

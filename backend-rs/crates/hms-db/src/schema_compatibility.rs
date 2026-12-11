@@ -102,7 +102,8 @@ pub const CONFIGURED_CHART_DISCONTINUATION_REASON_BREAKING_EPOCH: i64 = 20261210
 pub const PAYMENT_COMMAND_IDENTITY_BREAKING_EPOCH: i64 = 202612100074;
 pub const DISCHARGE_CANCELLATION_EVIDENCE_BREAKING_EPOCH: i64 = 202612100075;
 pub const REFERRAL_DESTINATIONS_BREAKING_EPOCH: i64 = 202612100076;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = REFERRAL_DESTINATIONS_BREAKING_EPOCH;
+pub const DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH: i64 = 202612110077;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH;
 
 /// This once-per-process startup gate is separate from cheap health probes.
 pub async fn require_runtime_schema(pool: &PgPool) -> anyhow::Result<()> {
@@ -379,6 +380,17 @@ async fn committed_extended_epochs(
         (
             REFERRAL_DESTINATIONS_BREAKING_EPOCH,
             referral_destinations::layout(tx).await?,
+        ),
+        (
+            DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH,
+            sqlx::query_as::<_, (bool, bool)>(
+                "SELECT count(*) > 0, count(*) FILTER (WHERE atttypid = 'text'::regtype
+                    AND NOT attnotnull AND NOT atthasdef AND attgenerated = '') = 1
+                 FROM pg_attribute WHERE attrelid = to_regclass('public.discharge_blocker_overrides')
+                 AND attname = 'billing_revision' AND NOT attisdropped",
+            )
+            .fetch_one(&mut **tx)
+            .await?,
         ),
     ];
     let mut applied = applied.iter().peekable();

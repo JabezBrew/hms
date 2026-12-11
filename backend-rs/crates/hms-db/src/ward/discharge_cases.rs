@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use crate::billing::admission_balances::{BILLING_REVISION, DISCHARGE_INVOICES};
 use crate::codec;
 use crate::PgPool;
 
@@ -37,7 +38,8 @@ struct DischargeCaseRow {
     discharge_summary_posted_at: Option<DateTime<Utc>>,
     pharmacy_dispensed_at: Option<DateTime<Utc>>,
     invoice_count: i64,
-    patient_balance_due_minor: i64,
+    patient_balance_due_minor: Option<i64>,
+    finance_pending: bool,
     invoice_currency: Option<String>,
     discharge_summary_hold_reason: Option<String>,
     nursing_release_hold_reason: Option<String>,
@@ -656,6 +658,7 @@ pub async fn override_discharge_blocker(
         actor_user_id,
         reauth_verified_at,
         None,
+        None,
     )
     .await
 }
@@ -668,6 +671,7 @@ pub async fn override_discharge_blocker_authorized(
     reason: String,
     actor_user_id: Uuid,
     reauth_verified_at: DateTime<Utc>,
+    expected_billing_revision: Option<String>,
     authorization: crate::auth::assurance::BusinessFactorActor,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
     override_discharge_blocker_inner(
@@ -678,6 +682,7 @@ pub async fn override_discharge_blocker_authorized(
         reason,
         actor_user_id,
         reauth_verified_at,
+        expected_billing_revision,
         Some(authorization),
     )
     .await
@@ -691,17 +696,41 @@ async fn override_discharge_blocker_inner(
     reason: String,
     actor_user_id: Uuid,
     reauth_verified_at: DateTime<Utc>,
+    expected_billing_revision: Option<String>,
     authorization: Option<crate::auth::assurance::BusinessFactorActor>,
 ) -> anyhow::Result<Option<DischargeCaseListItem>> {
     let mut transaction = pool.begin().await?;
     // Match canonical complete_discharge: case parent precedes current actor
     // proof. An actor-first override would invert the existing closure order.
-    let parent:Option<Uuid>=sqlx::query_scalar("SELECT id FROM discharge_cases WHERE facility_id=$1 AND id=$2 AND status='requested' FOR UPDATE")
-        .bind(facility_id).bind(discharge_case_id).fetch_optional(&mut *transaction).await?;
-    if parent.is_none() {
+    // Clinical completion freezes the care record. Only the separate
+    // finance follow-up may still receive an audited exception.
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM discharge_cases WHERE facility_id=$1 AND id=$2
+         AND (status='requested' OR (status='completed' AND $3)) FOR UPDATE",
+    )
+    .bind(facility_id)
+    .bind(discharge_case_id)
+    .bind(blocker_type == DischargeBlockerKind::BillingClearance)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some(status) = status else {
         return Ok(None);
-    }
+    };
     let privileged_deadline = if let Some(mut actor) = authorization {
+        if blocker_type == DischargeBlockerKind::BillingClearance {
+            if expected_billing_revision.is_none() {
+                return Ok(None);
+            }
+            crate::auth::assurance::require_family_privileged_tx(
+                &mut transaction,
+                &mut actor.identity,
+                facility_id,
+                actor_user_id,
+                hms_domain::deployment::PermissionCode::BillingManage,
+                hms_domain::deployment::FeatureKey::Billing,
+            )
+            .await?;
+        }
         Some(
             crate::auth::assurance::require_family_business_tx(
                 &mut transaction,
@@ -717,62 +746,68 @@ async fn override_discharge_blocker_inner(
         None
     };
     let blocker_type = codec::encode(blocker_type)?;
-    let row = observe_db_query(
-        "ward.discharge_cases.blocker_override",
-        sqlx::query_as::<_, DischargeContextRow>(
-            r#"
+    let query = format!(
+        r#"
         WITH target AS (
-            SELECT admission_case_id
+            SELECT discharge_cases.admission_case_id,
+                   CASE WHEN $5 = 'billing_clearance' THEN (
+                       SELECT {BILLING_REVISION} FROM LATERAL ({DISCHARGE_INVOICES}) evidence
+                   ) END AS revision
             FROM discharge_cases
-            WHERE facility_id = $1
-              AND id = $2
-              AND status = $3
+            JOIN admission_cases ON (admission_cases.facility_id, admission_cases.id, admission_cases.patient_id)
+                                 = (discharge_cases.facility_id, discharge_cases.admission_case_id, discharge_cases.patient_id)
+            WHERE discharge_cases.facility_id = $1
+              AND discharge_cases.id = $2
+              AND discharge_cases.status = $3
         ),
         upserted AS (
             INSERT INTO discharge_blocker_overrides (
                 id, facility_id, discharge_case_id, blocker_type, reason,
-                overridden_by_user_id, reauth_verified_at
+                overridden_by_user_id, reauth_verified_at, billing_revision
             )
-            SELECT $4, $1, $2, $5, $6, $7, $8
-            FROM target
+            SELECT $4, $1, $2, $5, $6, $7, $8, revision
+            FROM target WHERE $9::text IS NULL OR revision = $9
             ON CONFLICT (discharge_case_id, blocker_type) DO UPDATE
             SET reason = EXCLUDED.reason,
                 overridden_by_user_id = EXCLUDED.overridden_by_user_id,
                 reauth_verified_at = EXCLUDED.reauth_verified_at,
-                created_at = now()
+                billing_revision = EXCLUDED.billing_revision,
+                created_at = clock_timestamp()
             RETURNING discharge_case_id
         )
         SELECT target.admission_case_id
         FROM target
         JOIN upserted ON TRUE
-        "#,
-        )
-        .bind(facility_id)
-        .bind(discharge_case_id)
-        .bind(codec::encode(DischargeStatus::Requested)?)
-        .bind(Uuid::new_v4())
-        .bind(blocker_type)
-        .bind(reason)
-        .bind(actor_user_id)
-        .bind(reauth_verified_at)
-        .fetch_optional(&mut *transaction),
+        "#
+    );
+    let row = observe_db_query(
+        "ward.discharge_cases.blocker_override",
+        sqlx::query_as::<_, DischargeContextRow>(&query)
+            .bind(facility_id)
+            .bind(discharge_case_id)
+            .bind(status)
+            .bind(Uuid::new_v4())
+            .bind(blocker_type)
+            .bind(reason)
+            .bind(actor_user_id)
+            .bind(reauth_verified_at)
+            .bind(expected_billing_revision)
+            .fetch_optional(&mut *transaction),
     )
     .await?;
 
+    let Some(row) = row else {
+        return Ok(None);
+    };
     sqlx::query("INSERT INTO audit_events(id,facility_id,actor_user_id,event_type,resource_type,resource_id,metadata) VALUES(gen_random_uuid(),$1,$2,'admission.discharge_blocker.overridden','discharge_case',$3,'{}'::jsonb)")
         .bind(facility_id).bind(actor_user_id).bind(discharge_case_id).execute(&mut *transaction).await?;
-    let result = match row {
-        Some(row) => Some(
-            discharge_item_by_admission(&mut *transaction, facility_id, row.admission_case_id)
-                .await?,
-        ),
-        None => None,
-    };
+    let result =
+        discharge_item_by_admission(&mut *transaction, facility_id, row.admission_case_id).await?;
     if let Some(end) = privileged_deadline {
         crate::auth::assurance::check_privileged_deadline_tx(&mut transaction, end).await?;
     }
     transaction.commit().await?;
-    Ok(result)
+    Ok(Some(result))
 }
 
 pub async fn complete_discharge(
@@ -1508,7 +1543,7 @@ pub(crate) async fn fence_independent_invoice_issue(
 }
 
 fn discharge_query() -> QueryBuilder<'static, Postgres> {
-    QueryBuilder::<Postgres>::new(
+    QueryBuilder::<Postgres>::new(format!(
         r#"
         SELECT discharge_cases.id,
                discharge_cases.admission_case_id,
@@ -1529,7 +1564,8 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
                summary_sources.completed_at AS discharge_summary_posted_at,
                pharmacy_sources.completed_at AS pharmacy_dispensed_at,
                COALESCE(invoice_sources.invoice_count, 0) AS invoice_count,
-               COALESCE(invoice_sources.patient_balance_due_minor, 0) AS patient_balance_due_minor,
+               invoice_sources.patient_balance_due_minor,
+               invoice_sources.finance_pending,
                invoice_sources.currency AS invoice_currency,
                holds.discharge_summary_hold_reason,
                holds.nursing_release_hold_reason,
@@ -1538,7 +1574,7 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
                overrides.discharge_summary_override_reason,
                overrides.nursing_release_override_reason,
                overrides.pharmacy_clearance_override_reason,
-               overrides.billing_clearance_override_reason
+               invoice_sources.billing_clearance_override_reason
         FROM discharge_cases
         JOIN patients
           ON patients.id = discharge_cases.patient_id
@@ -1573,27 +1609,16 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
             discharge_cases.patient_id, discharge_cases.pharmacy_required
         ) pharmacy_sources
         LEFT JOIN LATERAL (
-            SELECT count(*) FILTER (WHERE invoices.status <> 'void') AS invoice_count,
-                   COALESCE(sum(GREATEST(invoices.gross_amount_minor - invoices.paid_amount_minor, 0))
-                       FILTER (WHERE invoices.status <> 'void'), 0)::bigint AS patient_balance_due_minor,
-                   max(invoices.currency) FILTER (WHERE invoices.status <> 'void') AS currency
-            FROM invoices
-            WHERE invoices.facility_id = discharge_cases.facility_id
-              AND invoices.patient_id = discharge_cases.patient_id
-              AND (
-                  invoices.admission_case_id = discharge_cases.admission_case_id
-                  OR (
-                      invoices.admission_case_id IS NULL
-                      AND COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id) IS NOT NULL
-                      AND invoices.encounter_id = COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id)
-                  )
-                  OR (
-                      invoices.admission_case_id IS NULL
-                      AND COALESCE(discharge_cases.encounter_id, admission_cases.encounter_id) IS NULL
-                      AND COALESCE(discharge_cases.visit_id, admission_cases.visit_id) IS NOT NULL
-                      AND invoices.visit_id = COALESCE(discharge_cases.visit_id, admission_cases.visit_id)
-                  )
-              )
+            SELECT count(*) AS invoice_count,
+                   CASE WHEN count(*) = 0 THEN 0
+                        WHEN min(currency) = max(currency) AND count(patient_due) = count(*)
+                         AND sum(patient_due) <= 9223372036854775807 THEN sum(patient_due)::bigint
+                   END AS patient_balance_due_minor,
+                   CASE WHEN min(currency) = max(currency) THEN max(currency) END AS currency,
+                   COALESCE(bool_or(patient_due IS NULL OR patient_due > 0), false) AS finance_pending,
+                   CASE WHEN max(approved_revision) IS NOT NULL AND max(approved_revision) = {BILLING_REVISION}
+                        THEN max(exception_reason) END AS billing_clearance_override_reason
+            FROM LATERAL ({DISCHARGE_INVOICES}) evidence
         ) invoice_sources ON true
         LEFT JOIN (
             SELECT discharge_case_id,
@@ -1615,14 +1640,12 @@ fn discharge_query() -> QueryBuilder<'static, Postgres> {
                    max(reason) FILTER (WHERE blocker_type = 'nursing_release')
                        AS nursing_release_override_reason,
                    max(reason) FILTER (WHERE blocker_type = 'pharmacy_clearance')
-                       AS pharmacy_clearance_override_reason,
-                   max(reason) FILTER (WHERE blocker_type = 'billing_clearance')
-                       AS billing_clearance_override_reason
+                       AS pharmacy_clearance_override_reason
             FROM discharge_blocker_overrides
             GROUP BY discharge_case_id
         ) overrides ON overrides.discharge_case_id = discharge_cases.id
-        "#,
-    )
+        "#
+    ))
 }
 
 async fn discharge_item_by_admission<'e, E>(
@@ -1650,7 +1673,7 @@ where
 
 fn discharge_from_row(row: DischargeCaseRow) -> anyhow::Result<DischargeCaseListItem> {
     let blockers = blockers_from_row(&row)?;
-    let currency = row.invoice_currency.unwrap_or_else(|| "GHS".to_owned());
+    let currency = row.invoice_currency;
     Ok(DischargeCaseListItem {
         id: row.id,
         admission_case_id: row.admission_case_id,
@@ -1667,7 +1690,10 @@ fn discharge_from_row(row: DischargeCaseRow) -> anyhow::Result<DischargeCaseList
         blockers,
         invoice_summary: DischargeInvoiceSummary {
             invoice_count: row.invoice_count,
-            patient_balance_due: format_minor_amount(row.patient_balance_due_minor),
+            patient_balance_due: row
+                .patient_balance_due_minor
+                .map(format_minor_amount)
+                .unwrap_or_else(|| "See discharge billing".to_owned()),
             patient_balance_due_minor: row.patient_balance_due_minor,
             currency,
         },
@@ -1713,7 +1739,7 @@ fn blockers_from_row(row: &DischargeCaseRow) -> anyhow::Result<Vec<DischargeBloc
             DischargeBlockerKind::BillingClearance,
             "Billing follow-up",
             format!("/billing/discharges?case={}", row.id),
-            (row.patient_balance_due_minor <= 0).then_some(row.requested_at),
+            (!row.finance_pending).then_some(row.requested_at),
             row.billing_clearance_hold_reason.clone(),
             row.billing_clearance_override_reason.clone(),
         )?,
