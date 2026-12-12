@@ -174,6 +174,8 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         initialTemplate: editNoteData?.template || copyForwardData?.template,
         initialData: editNoteData?.data || copyForwardData?.data,
         noteDraftOverrides: noteDraft,
+        noteChart: context.noteChart,
+        noteGuard: context.noteGuard,
         editNoteId: editNoteData?.noteId,
       };
     case 'vitals':

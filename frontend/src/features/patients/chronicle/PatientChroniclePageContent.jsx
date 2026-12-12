@@ -2,8 +2,11 @@ import { ChronicleClinicalPermissionsContext, chronicleClinicalPermissions } fro
 import { NotePatientContext } from '@/features/clinical-notes/NotePatientContext';
 import { patientContext as notePatientContext } from '@/features/clinical-notes/model';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
+import { ChronicleVitalsStrip } from './ChronicleVitalsStrip';
+import './chronicle.css';
 import PatientIdentityHero from '@/components/chronicle/PatientIdentityHero';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -18,6 +21,7 @@ import { canUseAdmissionMoves } from '@/features/admissions/moves/access';
 import { canUseTreatmentCourses } from '@/features/nursing/treatment/access';
 import { canUsePatientConsent } from '@/features/patients/consent/access';
 
+const ChronicleWardList = lazy(() => import('./ChronicleWardList'));
 const ClinicalSummarySidebar = lazy(() => import('@/components/chronicle/ClinicalSummarySidebar'));
 const ChronicleTimelinePanel = lazy(() => import('@/features/patients/chronicle/ChronicleTimelinePanel'));
 const ChronicleWorkspaceHost = lazy(() => import('@/features/patients/components/ChronicleWorkspaceHost'));
@@ -131,6 +135,7 @@ function ChronicleSidebar({
   activeEncounter,
   allergies,
   contentHeight,
+  showSummary,
   canViewNursingClinical,
   isAnySlideOverOpen,
   labResults,
@@ -151,8 +156,10 @@ function ChronicleSidebar({
   return (
     <div
       className={cn(
-        'hidden lg:sticky lg:top-20 lg:z-10 lg:flex lg:w-80 lg:min-h-0 lg:flex-col lg:self-start lg:overflow-hidden',
-        isAnySlideOverOpen && 'lg:hidden',
+        'lg:sticky lg:top-16 lg:z-10 lg:min-h-0 lg:self-start lg:overflow-hidden',
+        rustV2Mode ? 'w-full shrink-0 flex-col lg:w-[clamp(13.5rem,20vw,18rem)]' : 'hidden lg:flex lg:w-80 lg:flex-col',
+        rustV2Mode && (showSummary ? 'flex' : 'hidden lg:flex'),
+        isAnySlideOverOpen && 'hidden lg:hidden',
       )}
       style={sidebarBoundaryStyle}
     >
@@ -164,6 +171,7 @@ function ChronicleSidebar({
         )}
         <ClinicalSummarySidebar
           patient={patient}
+          compact={rustV2Mode}
           problems={rustV2Mode ? problems : EMPTY_PROBLEMS}
           medications={medications}
           allergies={allergies}
@@ -319,20 +327,36 @@ export function PatientChroniclePageContent({
   const notePatient = useMemo(() => ({ ...notePatientContext(patientForChronicle), id: patientLocalId || patientId, encounterId: rustV2Mode ? workspaceContext.selectedEncounterId || null : selectedEncounter?.id || activeEncounter?.id || null, encounterStatus: workspaceContext.selectedEncounter?.v2_status || workspaceContext.selectedEncounter?.status || null, admissionId: workspaceContext.selectedAdmissionId || null }), [patientForChronicle, patientLocalId, patientId, rustV2Mode, workspaceContext.selectedEncounterId, workspaceContext.selectedAdmissionId, workspaceContext.selectedEncounter?.v2_status, workspaceContext.selectedEncounter?.status, selectedEncounter?.id, activeEncounter?.id]);
   const nursing = !rustV2Mode || (userHasCapability(user, 'nursing.task.manage') && user?.accessContext?.features?.includes('nursing'));
   const contentMeasure = useMeasuredElementHeight();
+  const [showSummary, setShowSummary] = useState(false);
+  const noteGuard = useRef(null);
+  const beforeLeavingChart = () => noteGuard.current?.() ?? true;
+  const guarded = action => action && ((...args) => {
+    if (beforeLeavingChart()) action(...args);
+  });
+  const ordinaryNote = rustV2Mode && !workspaceContext.noteDraft?.medicalSummaryCase && !isWardRoundMode;
+  const writing = ordinaryNote && slideOvers.activeSlideOver === 'note' && clinicalPermissions.can_add_note;
+  const overlay = isAnySlideOverOpen && !writing;
+  const wardId = chronicleActiveAdmission?.ward_id;
+  const wardList = rustV2Mode && canOpenWardBoard && fullClinical && wardId && !isWardRoundMode
+    && optionalReadAccess(user).wardWork;
+  const noteChart = ordinaryNote && clinicalPermissions.can_add_note ? {
+    recentVitals, labResults, medications, problemSummaries,
+    visitLabel: workspaceContext.selectedEncounterId ? workspaceContext.mobileContext?.visitLabel : 'Patient record · no linked visit',
+  } : null;
   const showChronicleBody = useAfterInitialPaint({
     minimumDelayMs: 200,
     timeoutMs: 450,
   });
 
-  return (
-    <ChronicleClinicalPermissionsContext.Provider value={clinicalPermissions}>
-    <NotePatientContext.Provider value={notePatient}>
-      {pageMeta}
-      <div className="min-w-0 max-w-full overflow-x-clip bg-transparent">
+  const chart = (
+      <div className={cn('min-w-0 flex-1 overflow-x-clip', rustV2Mode && 'chronicle-record')}>
         {emergencyAccess && <div className="px-4 pt-4 sm:px-6"><ChronicleEmergencyAccess {...emergencyAccess} /></div>}
         {rustV2Mode && !fullClinical && <Alert className="mx-4 mt-4 w-auto sm:mx-6"><AlertDescription>Summary access: medication, vital and laboratory summaries remain available. Full clinical access is required for clinical notes, detailed records and clinical changes.</AlertDescription></Alert>}
         <div data-perf-ready="patient-chronicle">
           <PatientIdentityHero
+            compact={rustV2Mode}
+            onOpenBoard={rustV2Mode && canOpenWardBoard ? guarded(handleOpenWardBoard) : undefined}
+            onOpenCharts={rustV2Mode && fullClinical && userHasCapability(user, 'clinical_documentation.view') ? handleViewConfiguredCharts : undefined}
             patient={patientForChronicle}
             allergies={allergies}
             onActionIntent={rustV2Mode ? undefined : prefetchActionResources}
@@ -354,7 +378,10 @@ export function PatientChroniclePageContent({
             onViewPatientHandover={rustV2Mode && fullClinical && userHasCapability(user, 'nursing.task.manage') && user?.accessContext?.features?.includes('nursing') ? handleViewPatientHandover : undefined}
             onViewMedicationHistory={fullClinical && nursing ? handleViewMedicationHistory : undefined}
             onRecordFluids={fullClinical && nursing ? handleRecordFluids : undefined}
-            onStartWardRound={fullClinical ? handleStartWardRound : undefined}
+            onStartWardRound={fullClinical && (!rustV2Mode || !isWardRoundMode) ? guarded(() => {
+              if (writing) slideOvers.close();
+              handleStartWardRound();
+            }) : undefined}
             onStartDischarge={canUseStandaloneClinicalWorkflows ? handleStartDischarge : undefined}
             onManageInsurance={handleManageInsurance}
             onPrintSummary={fullClinical ? handlePrintSummary : undefined}
@@ -363,13 +390,11 @@ export function PatientChroniclePageContent({
           />
         </div>
 
+        {rustV2Mode && <ChronicleVitalsStrip vitals={recentVitals} onViewTrends={nursing ? () => handleViewTrends('vitals') : undefined} />}
         {showChronicleBody ? (
           <>
-            {rustV2Mode && fullClinical && userHasCapability(user, 'clinical_documentation.view') && (
-              <div className="px-4 py-2 sm:px-6"><Button type="button" variant="outline" size="sm" onClick={handleViewConfiguredCharts}>Monitoring charts</Button></div>
-            )}
             <WardBoardQuickAction
-              canOpenWardBoard={canOpenWardBoard}
+              canOpenWardBoard={!rustV2Mode && canOpenWardBoard}
               onOpenWardBoard={handleOpenWardBoard}
             />
 
@@ -382,18 +407,25 @@ export function PatientChroniclePageContent({
               canViewDischargeCase={canViewDischargeCase}
             />
 
+            {rustV2Mode && !overlay && (
+              <div className="flex items-center gap-1 border-b p-1 lg:hidden" role="group" aria-label="Patient record view">
+                <Button type="button" size="sm" variant={showSummary ? 'ghost' : 'secondary'} aria-pressed={!showSummary} onClick={() => setShowSummary(false)}>{isWardRoundMode ? 'Ward round' : 'Chronicle'}</Button>
+                <Button type="button" size="sm" variant={showSummary ? 'secondary' : 'ghost'} aria-pressed={showSummary} onClick={() => setShowSummary(true)}>Summary</Button>
+              </div>
+            )}
             <div className={cn(
-              'flex min-w-0 max-w-full overflow-x-clip transition-all duration-300 lg:items-start',
+              'flex min-w-0 max-w-full overflow-x-clip lg:items-start',
               isCopilotSlideOverOpen
                 ? 'lg:mr-[34rem]'
-                : isAnySlideOverOpen && 'lg:mr-[50%]'
+                : overlay && 'lg:mr-[50%]'
             )}>
               <ChronicleSidebar
                 activeEncounter={activeEncounter}
                 allergies={allergies}
-                contentHeight={contentMeasure.height}
+                contentHeight={showSummary ? null : contentMeasure.height}
                 canViewNursingClinical={fullClinical && nursing}
-                isAnySlideOverOpen={isAnySlideOverOpen}
+                isAnySlideOverOpen={overlay}
+                showSummary={showSummary}
                 labResults={labResults}
                 medications={medications}
                 patient={patientForChronicle}
@@ -404,7 +436,8 @@ export function PatientChroniclePageContent({
                 onViewVitalsTrends={nursing ? () => handleViewTrends('vitals') : undefined}
                 onViewFluidTrends={fullClinical && nursing ? () => handleViewTrends('fluids') : undefined}
               />
-              <div className="min-w-0 flex-1 p-4 pb-[calc(5rem+env(safe-area-inset-bottom))] transition-all duration-300 sm:p-6">
+              <div className={cn('min-w-0 flex-1 p-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-4',
+                showSummary && !overlay && 'hidden lg:block')}>
                 <div ref={contentMeasure.ref}>
                   {isWardRoundMode && fullClinical ? (
                     <WardRoundChronicleMode
@@ -456,29 +489,58 @@ export function PatientChroniclePageContent({
                         onSearchInputChange={setSearchInput}
                         onToggleEncounter={toggleEncounter}
                         onToggleNoteExpanded={toggleNoteExpanded}
-                        onViewAllHistory={handleViewAllHistory}
-                        onViewCurrentVisit={handleViewCurrentVisit}
+                        onViewAllHistory={guarded(handleViewAllHistory)}
+                        onViewCurrentVisit={guarded(handleViewCurrentVisit)}
                         onViewMedicationHistory={fullClinical && nursing ? handleViewMedicationHistory : undefined}
-                        onVisitScopeChange={handleVisitScopeChange}
+                        onVisitScopeChange={guarded(handleVisitScopeChange)}
                       /></PrescriptionPatientProvider>
                     </Suspense>
                   )}
                 </div>
               </div>
-
-              <Suspense fallback={null}>
-                <ChronicleWorkspaceHost
-                  activeWorkspace={externallyHostedConsultation && slideOvers.activeSlideOver === 'consultation' ? null : slideOvers.activeSlideOver}
-                  workspaceContext={{ ...workspaceContext, canUsePatientConsent: canUseConsent, onReviewPrescriptions: () => { workspaceContext.onClose?.(); setActiveFilter('medication'); } }}
-                />
-              </Suspense>
             </div>
           </>
         ) : (
           <ChronicleDeferredBodyPlaceholder />
         )}
       </div>
-    </NotePatientContext.Provider>
+  );
+
+  return (
+    <ChronicleClinicalPermissionsContext.Provider value={clinicalPermissions}>
+      <NotePatientContext.Provider value={notePatient}>
+        {pageMeta}
+        <div className={cn('min-w-0', !isAnySlideOverOpen && 'lg:flex')}>
+          {wardList && showChronicleBody && (
+            <Suspense fallback={null}>
+              <ChronicleWardList
+                compact={isAnySlideOverOpen}
+                wardId={wardId}
+                admissionId={currentAdmissionId}
+                wardName={chronicleActiveAdmission.ward_name}
+                patientId={patientLocalId || patientId}
+                onOpenWardBoard={guarded(handleOpenWardBoard)}
+                onBeforeLeave={beforeLeavingChart}
+              />
+            </Suspense>
+          )}
+          <div className={cn('min-w-0 max-w-full flex-1 overflow-x-clip bg-transparent', writing && 'md:flex md:items-start')}>
+            {chart}
+            {showChronicleBody && (
+              <Suspense fallback={null}>
+                <ChronicleWorkspaceHost
+                  activeWorkspace={externallyHostedConsultation && slideOvers.activeSlideOver === 'consultation' ? null : slideOvers.activeSlideOver}
+                  workspaceContext={{
+                    ...workspaceContext, noteChart, noteGuard,
+                    canUsePatientConsent: canUseConsent,
+                    onReviewPrescriptions: () => { workspaceContext.onClose?.(); setActiveFilter('medication'); },
+                  }}
+                />
+              </Suspense>
+            )}
+          </div>
+        </div>
+      </NotePatientContext.Provider>
     </ChronicleClinicalPermissionsContext.Provider>
   );
 }

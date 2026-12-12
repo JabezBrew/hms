@@ -44,6 +44,7 @@ function useSidebar() {
 
 function SidebarProvider({
   defaultOpen = true,
+  drawerOnly = false,
   open: openProp,
   onOpenChange: setOpenProp,
   className,
@@ -51,14 +52,18 @@ function SidebarProvider({
   children,
   ...props
 }) {
-  const isMobile = useIsMobile()
+  const narrow = useIsMobile()
+  const isMobile = drawerOnly || narrow
   const [openMobile, setOpenMobile] = useState(false)
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = useState(defaultOpen)
-  const open = openProp ?? _open
+  const open = drawerOnly ? false : openProp ?? _open
   const setOpen = useCallback((value) => {
+    // Chronicle uses the navigation sheet at every width. Opening an editor
+    // here must not change the user's desktop sidebar preference elsewhere.
+    if (drawerOnly) return
     const openState = typeof value === "function" ? value(open) : value
     if (setOpenProp) {
       setOpenProp(openState)
@@ -68,7 +73,7 @@ function SidebarProvider({
 
     // This sets the cookie to keep the sidebar state.
     document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`
-  }, [setOpenProp, open])
+  }, [setOpenProp, open, drawerOnly])
 
   // Helper to toggle the sidebar.
   const toggleSidebar = useCallback(() => {

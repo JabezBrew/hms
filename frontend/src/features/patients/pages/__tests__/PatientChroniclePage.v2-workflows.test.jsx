@@ -211,12 +211,19 @@ vi.mock('@/hooks/useSystemQueries', () => ({
   }),
 }))
 
+const wardContext = vi.hoisted(() => vi.fn())
+vi.mock('@/features/ward-board/hooks', () => ({
+  useWardBoardContext: wardContext,
+  useWardBoard: () => ({ isFetchedAfterMount: true, data: { results: [] } }),
+}))
+
 vi.mock('@/components/chronicle/PatientIdentityHero', () => ({
   default: ({ onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe, onShareRecord, onReceiveRecord, onOrderLabs }) => (
     <div>
       <span data-testid="ask-chronicle-action">{String(Boolean(onAskChronicle))}</span>
       <span data-testid="ward-round-action">{String(Boolean(onStartWardRound))}</span>
       <span data-testid="preview-template-action">{String(Boolean(onPreviewNoteTemplate))}</span>
+      {onAddNote && <button type="button" onClick={onAddNote}>Add Note</button>}
       <span data-testid="note-action">{String(Boolean(onAddNote))}</span>
       <span data-testid="vitals-action">{String(Boolean(onRecordVitals))}</span>
       <span data-testid="prescribe-action">{String(Boolean(onPrescribe))}</span>
@@ -398,6 +405,58 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     realChronicleHarness?.dispose()
     realHookState.enabled = false
     delete window.__HMS_RUNTIME_CONFIG__
+  })
+
+  it('switches the authorized ward list to a picker only while the composer is open', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    authState.user.adminAccess.capabilities.push('ward.view', 'patient.demographics.view')
+    authState.user.accessContext.features.push('wards')
+    wardContext.mockReturnValue({ isFetchedAfterMount: true, data: {
+      assigned_wards: [{ ward_id: 'ward-1', ward_name: 'Assigned unit' }],
+    } })
+    const events = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('navigation', { name: 'Ward patients' })).toBeInTheDocument()
+    await events.click(screen.getByRole('button', { name: 'Add Note' }))
+    expect(screen.queryByRole('navigation', { name: 'Ward patients' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Assigned unit' })).toBeInTheDocument()
+    expect(workspaceHostState.lastProps.activeWorkspace).toBe('note')
+    expect(workspaceHostState.lastProps.workspaceContext.noteChart).toBeTruthy()
+    expect(screen.getByTestId('clinical-summary')).toBeInTheDocument()
+    act(() => workspaceHostState.lastProps.workspaceContext.onClose())
+    expect(await screen.findByRole('navigation', { name: 'Ward patients' })).toBeInTheDocument()
+  })
+
+  it('avoids ward reads on summary-only access even if the clinician can view wards', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    authState.user.adminAccess.capabilities.push('ward.view', 'patient.demographics.view')
+    authState.user.accessContext.features.push('wards')
+    chronicleStartupState.data.permissions = { can_view_full_clinical: false }
+    renderPage()
+    await screen.findByTestId('clinical-summary')
+    expect(wardContext).not.toHaveBeenCalled()
+    expect(workspaceHostState.lastProps.workspaceContext.noteChart).toBeNull()
+  })
+
+  it('selects the visit linked to the selected ward admission even with a newer active visit', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    const startup = chronicleStartupState.data
+    startup.active_admission = { ...startup.active_admission, patient_id: 'patient-1', encounter_id: 'ward-visit' }
+    startup.encounters = [{ ...startup.active_encounter, patient_id: 'patient-1', id: 'ward-visit' }]
+    startup.active_encounter = { id: 'newer-visit', status: 'in-progress', encounter_type: 'outpatient' }
+    renderPage('/patients/patient-1/chronicle?wardAdmission=admission-1')
+    await screen.findByTestId('clinical-summary')
+    expect(workspaceHostState.lastProps.workspaceContext).toMatchObject({
+      selectedEncounterId: 'ward-visit', selectedAdmissionId: 'admission-1',
+    })
+  })
+
+  it('withholds chart actions on a stale ward selection', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    renderPage('/patients/patient-1/chronicle?wardAdmission=prior-admission')
+    expect(await screen.findByText(/ward admission and active visit could not be matched/)).toBeInTheDocument()
+    expect(screen.queryByTestId('note-action')).not.toBeInTheDocument()
+    expect(workspaceHostState.lastProps).toBeNull()
   })
 
   it('exposes Ward Round mode but not standalone discharge workflow actions in Rust V2 mode', () => {

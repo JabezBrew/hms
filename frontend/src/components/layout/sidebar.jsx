@@ -74,7 +74,7 @@ import { userCanAccess } from '@/shared/lib/access'
 import { areFeaturesEnabled } from '@/shared/lib/features'
 import { useSidebarState } from '@/hooks/useSidebarState'
 import { SIDEBARS } from '@/app/routes/routeTypes'
-import { useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { useState } from 'react'
 
 const DASHBOARD_ROLES = [
@@ -908,6 +908,30 @@ export function SidebarRenderer({ sections, badges = DEFAULT_EMPTY_OBJECT }) {
         </div>
       ))}
     </>
+  )
+}
+
+export function ChronicleNavigation() {
+  const { user } = useAuth()
+  const { data } = useSystemCapabilities()
+  const { count } = useInboxCount()
+  const location = useLocation()
+  const params = useParams()
+  const sections = resolveSidebarSections({ sidebar: SIDEBARS.GLOBAL, user, enabledFeatures: data?.features, inboxCount: count, location, params })
+  const shortcuts = sections.flatMap(group => group.items).filter(entry => ['ward-board', 'inbox'].includes(entry.key))
+  return (
+    <nav aria-label="Clinical navigation" className="hidden shrink-0 items-center gap-1 md:flex">
+      <span className="mr-2 text-lg font-semibold tracking-tight">HMS</span>
+      <span aria-current="page" className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-sm">
+        <BookOpen className="size-4" /> Chronicle
+      </span>
+      {shortcuts.map(({ key, href, label, icon: Icon }) => (
+        <Link key={key} to={href} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm text-white hover:bg-white/15">
+          <Icon className="size-4" />{label}
+          {key === 'inbox' && formatBadge(count) && <span className="rounded bg-amber-100 px-1 text-xs text-amber-950">{formatBadge(count)}</span>}
+        </Link>
+      ))}
+    </nav>
   )
 }
 

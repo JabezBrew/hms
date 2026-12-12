@@ -1,6 +1,8 @@
 import { OmniBar } from "./OmniBar"
 import { AppSidebar } from "./sidebar"
 import { PageBreadcrumb } from "./PageBreadcrumb"
+import { useMatch } from 'react-router-dom'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { ReadOnlyBanner } from '@/components/readonly'
 import {
   Sidebar,
@@ -19,8 +21,11 @@ function getSidebarDefaultOpen() {
 }
 
 export function Layout({ children, sidebar }) {
+  const chart = useMatch('/patients/:id/chronicle')
+  const round = useMatch('/patients/:id/ward-round')
+  const clinical = isRustV2ApiMode() && Boolean(chart || round)
   return (
-    <SidebarProvider defaultOpen={getSidebarDefaultOpen()}>
+    <SidebarProvider drawerOnly={clinical} defaultOpen={getSidebarDefaultOpen()}>
       <div className="hms-workspace-shell relative min-h-svh w-full">
         {/* Skip link for keyboard navigation */}
         <a
@@ -29,12 +34,12 @@ export function Layout({ children, sidebar }) {
         >
           Skip to main content
         </a>
-        <OmniBar />
-        <div className="flex min-h-svh pt-16 w-full">
+        <OmniBar clinical={clinical} />
+        <div className={clinical ? 'flex min-h-svh w-full pt-14' : 'flex min-h-svh w-full pt-16'}>
           <Sidebar variant="floating">
             <AppSidebar sidebar={sidebar} />
           </Sidebar>
-          <SidebarInset className="bg-transparent p-0 md:p-3 md:pl-0 flex-1 min-w-0 flex flex-col">
+          <SidebarInset className={clinical ? 'min-w-0 flex-1 bg-transparent md:p-2' : 'bg-transparent p-0 md:p-3 md:pl-0 flex-1 min-w-0 flex flex-col'}>
             <main
               id="main-content"
               tabIndex={-1}
@@ -42,7 +47,7 @@ export function Layout({ children, sidebar }) {
               className="hms-workspace-sheet w-full min-w-0 flex-1 flex flex-col"
             >
               <ReadOnlyBanner />
-              <PageBreadcrumb />
+              {!clinical && <PageBreadcrumb />}
               {children}
             </main>
           </SidebarInset>

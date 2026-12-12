@@ -46,7 +46,7 @@ function ChronicleTimelineTitle({
 }) {
   return (
     <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0 space-y-2">
+      <div className="min-w-0 space-y-0.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Clock className="size-5 text-muted-foreground" />
           <h2 className="font-display text-xl text-foreground sm:text-2xl">
@@ -60,7 +60,7 @@ function ChronicleTimelineTitle({
         </div>
         <div className="min-w-0 space-y-1">
           {selectedEncounter && !isAllVisitsScope && (
-            <p className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground/80">
+            <p className="sr-only">
               Focused on {formatEncounterScopeLabel(selectedEncounter, activeEncounterId)}
             </p>
           )}
@@ -77,14 +77,14 @@ function ChronicleTimelineTitle({
         size="sm"
         onClick={onRefresh}
         aria-label="Refresh timeline"
-        className="size-9 shrink-0 p-0 font-mono text-xs sm:w-auto sm:px-3"
+        className="size-9 shrink-0 p-0" title="Refresh timeline"
       >
         {isTimelineLoading ? (
           <LoadingSpinner className="h-3.5 w-7 sm:mr-1.5" />
         ) : (
-          <RefreshCw className="size-3.5 sm:mr-1.5" />
+          <RefreshCw className="size-3.5" />
         )}
-        <span className="hidden sm:inline">Refresh</span>
+        <span className="sr-only">Refresh</span>
       </Button>
     </div>
   );
@@ -101,8 +101,8 @@ function VisitScopeSelector({
   onVisitScopeChange,
 }) {
   return (
-    <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-      <div className="flex items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-1">
+      <div className="sr-only">
         <Calendar className="size-4 text-muted-foreground" />
         <span className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
           Visit focus
@@ -112,10 +112,10 @@ function VisitScopeSelector({
         value={resolvedVisitScope || CHRONICLE_ALL_VISITS}
         onValueChange={onVisitScopeChange}
       >
-        <SelectTrigger className="w-full font-mono text-xs sm:min-w-[260px] sm:max-w-[420px]">
+        <SelectTrigger aria-label="Visit focus" className="min-w-0 max-w-full flex-1 text-sm [&>span]:truncate">
           <SelectValue placeholder="Select visit" />
         </SelectTrigger>
-        <SelectContent className="z-[200]">
+        <SelectContent className="z-[200] max-w-[calc(100vw-2rem)]">
           {visitScopeOptions.map((option) => (
             <SelectItem
               key={option.value}
@@ -153,9 +153,9 @@ function VisitScopeSelector({
 
 function ChronicleFilterTabs({ activeFilter, onFilterChange }) {
   return (
-    <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-      <Filter className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
-      <div className="flex w-full min-w-0 max-w-full overflow-x-auto rounded-lg bg-muted p-1 [-webkit-overflow-scrolling:touch] sm:w-auto" data-onboarding="chronicle-filter-group">
+    <div className="flex min-w-0 max-w-full items-center gap-1">
+      <Filter className="sr-only" />
+      <div className="flex min-w-0 max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1" data-onboarding="chronicle-filter-group">
         {CHRONICLE_FILTER_OPTIONS.map((filter) => {
           const FilterIcon = filter.icon;
 
@@ -163,17 +163,18 @@ function ChronicleFilterTabs({ activeFilter, onFilterChange }) {
             <button
               type="button"
               key={filter.key}
+              aria-pressed={activeFilter === filter.key}
               onClick={() => onFilterChange(filter.key)}
               data-onboarding={filter.onboardingId}
               className={cn(
-                "shrink-0 px-2 py-1.5 rounded-md font-mono text-xs transition-colors sm:px-3",
+                "shrink-0 rounded-md px-2 py-1.5 text-[13px] font-medium transition-colors",
                 "flex items-center gap-1 sm:gap-1.5",
                 activeFilter === filter.key
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              {FilterIcon && <FilterIcon className="size-3" />}
+              {FilterIcon && <FilterIcon className="hidden size-3 xl:block" />}
               {filter.label}
             </button>
           );
@@ -193,15 +194,16 @@ function ChronicleSearchAndFilters({
   onSearchInputChange,
 }) {
   return (
-    <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-      <div className="relative w-full min-w-0 sm:max-w-sm sm:flex-1">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-0 flex-[1_1_12rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
           type="text"
+          aria-label="Search timeline"
           placeholder="Search notes, prescriptions..."
           value={searchInput}
           onChange={(event) => onSearchInputChange(event.target.value)}
-          className="pl-9 font-mono text-sm"
+          className="h-9 pl-9 text-sm"
         />
       </div>
 
@@ -257,7 +259,7 @@ function ChronicleTimelineHeader({
   onVisitScopeChange,
 }) {
   return (
-    <div className="mb-6 space-y-4">
+    <div className="mb-3 space-y-2">
       <ChronicleTimelineTitle
         activeEncounterId={activeEncounterId}
         documentedEncounterCount={documentedEncounterCount}
@@ -334,7 +336,7 @@ export default function ChronicleTimelinePanel({
   const { isTimelineLoading } = timelineState;
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-4xl">
+    <div className="mx-auto w-full min-w-0 max-w-5xl">
       <ChronicleTimelineHeader
         activeEncounterId={activeEncounter?.id}
         activeFilter={activeFilter}

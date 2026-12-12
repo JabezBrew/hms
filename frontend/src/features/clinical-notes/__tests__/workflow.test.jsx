@@ -91,6 +91,61 @@ it.each(['lost', 'missing', 'malformed-lookup', 'malformed2xx'])('preserves an u
   else { await waitFor(() => expect(screen.getByRole('button', { name: 'Retry exact note change' })).toBeEnabled()); expect(getWriteUncertaintySnapshot().entries).toHaveLength(1); expect(screen.queryByLabelText('Note title')).not.toBeInTheDocument(); mode = 'saved'; await events.click(screen.getByRole('button', { name: 'Check original saved result' })); await screen.findByText(/Note saved/); }
   expect(writes).toEqual([original]);
 });
+it('composes a local chart note, filters unverified labs and guards navigation until review', async () => {
+  vi.stubGlobal('matchMedia', () => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const noteGuard = { current: null };
+  const timestamp = '2026-01-10T07:41:00Z';
+  const lab = { timestamp, ordered_definition: { state: 'captured' }, observed_value: '4', value: '4', status: 'verified', verified_at: timestamp };
+  const panel = mount('host', { noteGuard, noteChart: {
+    recentVitals: [{ timestamp, name: 'Temperature', value: 37, unit: '°C' }],
+    labResults: [{ ...lab, name: 'Verified sample' }, { ...lab, name: 'Pending sample', verified_at: null },
+      { ...lab, name: 'Missing definition', ordered_definition: { state: 'unknown' } }],
+    problemSummaries: [{ label: 'Prior finding', status: 'resolved' }],
+    medications: [{ medication_name: 'Synthetic drug', dose: '1 unit', route: 'oral', status: 'active', frequency: 'PRN' }],
+  } });
+  fireEvent.change(await screen.findByLabelText('Note title'), { target: { value: 'Progress' } });
+  const note = screen.getByLabelText('Note', { exact: true });
+  fireEvent.change(note, { target: { value: 'Existing text' } });
+  for (const name of ['Insert labs', 'Insert vitals', 'Insert problems']) {
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+  }
+  expect(screen.queryByRole('button', { name: 'Insert medications' })).not.toBeInTheDocument();
+  expect(note.value).toMatch(/^Existing text[\s\S]*Verified sample 4[\s\S]*Temperature 37 °C[\s\S]*Prior finding \(resolved\)/);
+  expect(note.value).not.toMatch(/Pending sample|Missing definition/);
+  const text = note.value;
+  panel.update({ open: false });
+  vi.stubGlobal('confirm', vi.fn(() => false));
+  expect(noteGuard.current()).toBe(false);
+  const link = document.createElement('a');
+  link.href = new URL('/inbox', window.location.href).href;
+  document.body.append(link);
+  expect(fireEvent.click(link)).toBe(false);
+  link.remove();
+  panel.update({ open: true });
+  expect(await screen.findByLabelText('Note', { exact: true })).toHaveValue(text);
+  fireEvent.click(screen.getByRole('button', { name: 'Review note before saving' }));
+  expect(await screen.findByRole('button', { name: 'Save reviewed note' })).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  panel.unmount();
+  expect(noteGuard.current).toBeNull();
+});
+
+it('preserves structured bodies and clears the composer when the admission changes', async () => {
+  vi.stubGlobal('matchMedia', () => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const panel = mount('host', { noteChart: {
+    recentVitals: [], labResults: [], medications: [], problemSummaries: [{ label: 'Finding', status: 'active' }],
+  } });
+  const note = await screen.findByLabelText('Note', { exact: true });
+  expect(screen.getByRole('button', { name: 'Insert problems' })).toBeInTheDocument();
+  fireEvent.change(note, { target: { value: JSON.stringify({ section: 'Structured text' }) } });
+  expect(screen.queryByRole('group', { name: 'Insert from this chart' })).not.toBeInTheDocument();
+  expect(screen.getByDisplayValue('Structured text')).toBeInTheDocument();
+  panel.update({ admissionId: ids[22] });
+  expect(await screen.findByLabelText('Note', { exact: true })).toHaveValue('');
+  expect(writes).toHaveLength(0);
+});
+
 it('keeps a local unsaved draft without rendering it in the closed Host or claiming it was saved', async () => {
   const panel = mount('host'); fireEvent.change(await screen.findByLabelText('Note title'), { target: { value: 'Synthetic unsaved title' } }); fireEvent.change(screen.getByLabelText('Note', { exact: true }), { target: { value: 'SYNTHETIC-UNSAVED-TEXT' } }); expect(screen.queryByRole('button', { name: 'Save Draft' })).not.toBeInTheDocument(); expect(screen.getByText(/Unsaved text stays only/)).toBeInTheDocument();
   panel.update({ open: false }); expect(screen.queryByDisplayValue('SYNTHETIC-UNSAVED-TEXT')).not.toBeInTheDocument(); panel.update({ open: true }); await screen.findByDisplayValue('SYNTHETIC-UNSAVED-TEXT'); expect(writes).toHaveLength(0);

@@ -31,10 +31,13 @@ const AddNoteSlideOver = ({
   initialTemplate = null,
   initialData = null,
   noteDraftOverrides = null,
+  noteChart,
+  noteGuard,
+  renderMobileContextDock,
   editNoteId = null,
   admissionId = null,
 }) => {
-  if (isRustV2ApiMode()) return <ClinicalNoteWorkspace {...{ open, onClose, patient, encounter, onNoteCreated, noteDraftOverrides, admissionId }} />;
+  if (isRustV2ApiMode()) return <ClinicalNoteWorkspace {...{ open, onClose, patient, encounter, onNoteCreated, noteDraftOverrides, admissionId, noteChart, noteGuard, renderMobileContextDock }} />;
   const patientId = patient?.local_data?.id || patient?.id;
   const contentKey = buildContentKey({ open, patientId, editNoteId, initialTemplate });
 

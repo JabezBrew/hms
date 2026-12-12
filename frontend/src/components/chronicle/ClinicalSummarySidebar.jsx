@@ -38,6 +38,7 @@ const ClinicalSummarySidebar = ({
   onViewVitalsTrends,
   onViewFluidTrends,
   showFluidBalance = true,
+  compact = false,
   className,
   style
 }) => {
@@ -56,6 +57,22 @@ const ClinicalSummarySidebar = ({
 
   const patientId = patient?.local_data?.id || patient?.id;
   const admissionId = patient?.local_data?.current_admission_id || patient?.current_admission_id;
+
+  if (compact) {
+    return (
+      <aside aria-label="Clinical summary" style={style}
+        className="chronicle-summary chronicle-scrollbar min-h-0 w-full divide-y overflow-y-auto border-r bg-card px-4 [overflow-wrap:anywhere]">
+        <ProblemsSection problems={normalizedProblems} />
+        <MedicationsSection medications={medications} maxVisible={medications?.length ?? 0} />
+        <LabResultsSection results={labResults} maxVisible={labResults?.length ?? 0} />
+        {clinicalPermissions.can_view_full_clinical && showFluidBalance && isAdmitted && patientId && (
+          <FluidBalanceSection patientId={patientId} admissionId={admissionId} onViewTrends={onViewFluidTrends} />
+        )}
+        {encounter && <PatientCareTeamCompact encounter={encounter} />}
+        {patientId && <InvoiceChronicleCard patientId={patientId} />}
+      </aside>
+    );
+  }
 
   return (
     <aside
@@ -223,6 +240,7 @@ const ProblemsSection = ({ problems }) => {
   };
 
   const getSeverityLabel = (problem) => {
+    if (problem.status && problem.status !== 'active') return problem.status;
     if (problem.is_primary) return 'Primary';
     if (problem.is_chronic) return 'Chronic';
     if (problem.duration) return problem.duration;
@@ -233,7 +251,7 @@ const ProblemsSection = ({ problems }) => {
     <section>
       <header className="flex items-center justify-between mb-4">
         <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-          Active Problems
+          {normalizedProblems.some(problem => problem.status && problem.status !== 'active') ? 'Problems' : 'Active Problems'}
         </h3>
         <span className="font-mono text-xs text-primary">
           {normalizedProblems.length}
@@ -250,7 +268,7 @@ const ProblemsSection = ({ problems }) => {
               className={cn(
                 "flex items-start gap-3 p-3 rounded-lg",
                 "bg-card/50 border border-border",
-                "hover:border-border/80 transition-colors cursor-pointer"
+                "transition-colors"
               )}
             >
               <div className={cn(
@@ -258,7 +276,7 @@ const ProblemsSection = ({ problems }) => {
                 getSeverityColor(problem.severity)
               )} />
               <div className="min-w-0 flex-1">
-                <p className="text-foreground/90 text-sm font-medium truncate">
+                <p className="text-foreground/90 text-sm font-medium [overflow-wrap:anywhere]">
                   {problem.name}
                 </p>
                 {getSeverityLabel(problem) && (
@@ -312,12 +330,12 @@ const MedicationsSection = ({ medications, maxVisible = 5 }) => {
                 className={cn(
                   "px-3 py-2 rounded-lg text-sm",
                   "text-foreground/80",
-                  "hover:bg-card/50 transition-colors cursor-pointer",
+                  "transition-colors",
                   "flex items-center gap-2"
                 )}
               >
                 <Pill className="size-3 text-muted-foreground shrink-0" />
-                <span className="truncate">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
                   {medicationName}
                   {dose && ` ${dose}`}
                   {frequency && ` ${frequency}`}
@@ -528,10 +546,13 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
             >
               <div className="min-w-0 text-sm text-foreground/80">
                 <p className="break-words [overflow-wrap:anywhere]">{result.name === '' ? 'Blank text' : result.name}</p>
+                {result.status && <p className="text-xs font-medium">
+                  {result.verified_at && result.status === 'verified' ? 'Verified' : 'Unverified'} · {formatSidebarTimestamp(result.timestamp)}
+                </p>}
                 <OrderedDefinitionStatus definition={result.ordered_definition} currentLabel={result.name} />
               </div>
               <span className={cn(
-                "shrink-0 font-mono text-xs",
+                "min-w-0 max-w-[50%] text-right font-mono text-xs [overflow-wrap:anywhere]",
                 result.is_abnormal ? "text-amber-600" : "text-muted-foreground"
               )}>
                 {result.value ?? 'Resulted'}
@@ -613,7 +634,7 @@ const FluidBalanceSection = ({ patientId, admissionId, onViewTrends }) => {
         <Droplet className="size-3.5 text-sky-500" />
       </header>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-2 [&>div]:px-1.5">
         {/* Intake */}
         <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/20">
           <div className="flex items-center gap-1 mb-1">

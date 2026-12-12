@@ -21,7 +21,7 @@ const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
   const Icon = config.icon;
 
   return (
-    <div className="mb-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mb-1.5 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
         <time className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-primary">
           {formatTimelineTime(entryTimestamp)}
@@ -67,7 +67,7 @@ const TimelineEntryActions = ({
   }
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
       {canInlineExpand && (
         <Button
           variant="ghost"
@@ -191,7 +191,7 @@ const TimelineEntryFrame = ({
   return (
     <article
       className={cn(
-        "relative min-w-0 max-w-full pl-5 pb-8 last:pb-0 sm:pl-8",
+        "relative min-w-0 max-w-full pl-5 pb-3 last:pb-0",
         !hasAnimated && "animate-chronicle-enter",
         className
       )}
@@ -205,7 +205,7 @@ const TimelineEntryFrame = ({
       )} />
 
       <div className={cn(
-        "min-w-0 max-w-full overflow-hidden bg-card/30 rounded-xl border border-border/50 p-4 sm:p-5",
+        "min-w-0 max-w-full overflow-hidden border-b border-border/70 pb-3 [overflow-wrap:anywhere]",
         "hover:border-border transition-colors group"
       )}>
         <TimelineEntryMeta

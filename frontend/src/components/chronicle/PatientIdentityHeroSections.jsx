@@ -34,7 +34,7 @@ function getAllergyLabel(allergy) {
   return allergy.name || allergy.allergen_name || allergy.substance || allergy.allergen;
 }
 
-function PatientStatusHeading({ displayName, status }) {
+function PatientStatusHeading({ displayName, status, compact }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-4">
       {status === 'critical' && (
@@ -43,7 +43,7 @@ function PatientStatusHeading({ displayName, status }) {
           CRITICAL
         </span>
       )}
-      <h1 className="min-w-0 [overflow-wrap:anywhere] font-display text-4xl md:text-5xl text-foreground tracking-tight">
+      <h1 className={cn("min-w-0 [overflow-wrap:anywhere] font-display text-foreground tracking-tight", compact ? "text-3xl" : "text-4xl md:text-5xl")}>
         {displayName}
       </h1>
     </div>
@@ -51,6 +51,7 @@ function PatientStatusHeading({ displayName, status }) {
 }
 
 function PatientDemographics({
+  compact,
   activeAdmission,
   activeVisit,
   age,
@@ -64,12 +65,12 @@ function PatientDemographics({
   phone,
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2 text-muted-foreground">
+    <div className={cn("flex min-w-0 flex-wrap items-center text-muted-foreground", compact ? "gap-x-3 gap-y-1" : "gap-x-6 gap-y-2")}>
       <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-sm">
         MRN: <span className="text-foreground">{mrn}</span>
       </span>
 
-      {age && gender && (
+      {age !== null && gender && (
         <span className="font-mono text-sm">
           {age} yrs · {gender}
         </span>
@@ -124,7 +125,7 @@ function PatientDemographics({
           className={cn(
             "flex items-center gap-1.5 font-mono text-sm px-2 py-0.5 rounded-md transition-colors",
             "hover:bg-muted cursor-pointer border",
-            insurance.length > 0
+            compact ? "border-border text-foreground" : insurance.length > 0
               ? "text-[oklch(0.70_0.15_230)] border-[oklch(0.70_0.15_230_/_0.3)] bg-[oklch(0.70_0.15_230_/_0.05)]"
               : "text-amber-600 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950"
           )}
@@ -136,7 +137,7 @@ function PatientDemographics({
               {insurance.length > 1 && ` +${insurance.length - 1}`}
             </span>
           ) : (
-            <span>No Insurance</span>
+            <span>{compact ? 'Insurance' : 'No Insurance'}</span>
           )}
         </button>
       )}
@@ -144,15 +145,15 @@ function PatientDemographics({
   );
 }
 
-function AllergyWarnings({ allergies }) {
+function AllergyWarnings({ allergies, compact }) {
   if (allergies.length === 0) {
-    return null;
+    return compact ? <span className="text-sm text-muted-foreground">No allergies listed</span> : null;
   }
 
   return (
-    <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/5 border border-destructive/20 w-fit">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg bg-destructive/5 px-2.5 py-1.5 text-sm font-medium text-destructive">
       <AlertTriangle className="size-4 text-destructive shrink-0" />
-      <span className="font-mono text-xs uppercase tracking-wider text-destructive mr-2">
+      <span className="text-sm font-medium text-destructive">
         Allergies:
       </span>
       <div className="flex flex-wrap gap-2">
@@ -165,9 +166,12 @@ function AllergyWarnings({ allergies }) {
           return (
             <span
               key={key}
-              className="px-2 py-0.5 rounded bg-destructive/10 text-destructive font-mono text-xs border border-destructive/30"
+              className="[overflow-wrap:anywhere]"
             >
-              {label}
+              {label || 'Unspecified allergen'}
+              {typeof allergy === 'object' && allergy.severity && <span> ({allergy.severity})</span>}
+              {compact && allergy.reaction && <span> · {allergy.reaction}</span>}
+              {compact && allergy.status && allergy.status !== 'active' && <span> · {allergy.status}</span>}
             </span>
           );
         })}
@@ -176,14 +180,14 @@ function AllergyWarnings({ allergies }) {
   );
 }
 
-function PrimaryActions({ actions, activeAdmission, prefetchAction }) {
+function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
   return (
     <>
       {actions.onAddNote && (
       <Button
-        variant="outline"
+        variant={compact ? 'default' : 'outline'}
         size="sm"
-        className="font-mono text-xs"
+        className="text-[13px]"
         data-onboarding="chronicle-add-note"
         onClick={actions.onAddNote}
         onPointerEnter={() => prefetchAction('note')}
@@ -198,7 +202,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction }) {
       <Button
         variant="outline"
         size="sm"
-        className="font-mono text-xs"
+        className="text-[13px]"
         onClick={actions.onRecordVitals}
         onPointerEnter={() => prefetchAction('vitals')}
         onFocus={() => prefetchAction('vitals')}
@@ -212,7 +216,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction }) {
       <Button
         variant="outline"
         size="sm"
-        className="font-mono text-xs"
+        className="text-[13px]"
         data-onboarding="chronicle-prescribe"
         onClick={actions.onPrescribe}
         onPointerEnter={() => prefetchAction('prescription')}
@@ -227,7 +231,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction }) {
         <Button
           variant="outline"
           size="sm"
-          className="font-mono text-xs"
+          className="text-[13px]"
           onClick={actions.onOrderLabs}
           onPointerEnter={() => prefetchAction('labs')}
           onFocus={() => prefetchAction('labs')}
@@ -237,11 +241,21 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction }) {
         </Button>
       )}
 
+      {compact && activeAdmission && actions.onStartWardRound && (
+        <Button type="button" variant="outline" size="sm" onClick={actions.onStartWardRound}>
+          <Stethoscope aria-hidden="true" /> Ward Round
+        </Button>
+      )}
+      {compact && actions.onOpenCharts && (
+        <Button type="button" variant="outline" size="sm" onClick={actions.onOpenCharts}>
+          Monitoring charts
+        </Button>
+      )}
       {activeAdmission && actions.onViewTreatmentSheet && (
         <Button
           variant="outline"
           size="sm"
-          className="font-mono text-xs"
+          className="text-[13px]"
           onClick={actions.onViewTreatmentSheet}
         >
           <ClipboardList className="size-3.5 mr-1.5" />
@@ -266,7 +280,7 @@ function AdmissionMenuActions({ actions }) {
   </>;
 }
 
-function MoreActionsMenu({ actions, activeAdmission, prefetchAction }) {
+function MoreActionsMenu({ actions, activeAdmission, prefetchAction, compact }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -337,9 +351,10 @@ function MoreActionsMenu({ actions, activeAdmission, prefetchAction }) {
             Fluid Balance
           </DropdownMenuItem>
         )}
+        {actions.onOpenBoard && <DropdownMenuItem onClick={actions.onOpenBoard}>Open Ward Board</DropdownMenuItem>}
         <TemplatePreviewMenuAction onClick={actions.onPreviewNoteTemplate} />
         <AdmissionMenuActions actions={actions} />
-        {activeAdmission && actions.onStartWardRound && (
+        {!compact && activeAdmission && actions.onStartWardRound && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -385,16 +400,18 @@ function MoreActionsMenu({ actions, activeAdmission, prefetchAction }) {
   );
 }
 
-function PatientActions({ actions, activeAdmission, prefetchAction }) {
+function PatientActions({ actions, activeAdmission, prefetchAction, compact }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 xl:max-w-[32rem] xl:justify-end">
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-1.5", !compact && "xl:max-w-[32rem] xl:justify-end")}>
       <PrimaryActions
+        compact={compact}
         actions={actions}
         activeAdmission={activeAdmission}
         prefetchAction={prefetchAction}
       />
 
       <MoreActionsMenu
+        compact={compact}
         actions={actions}
         activeAdmission={activeAdmission}
         prefetchAction={prefetchAction}
@@ -406,10 +423,23 @@ function PatientActions({ actions, activeAdmission, prefetchAction }) {
 export function PatientIdentityHeroLayout({
   actions,
   className,
+  compact,
   clinicalContext,
   patientSummary,
   prefetchAction,
 }) {
+  if (compact) {
+    return (
+      <header className={cn('min-w-0 space-y-2.5 border-b bg-card px-3 py-3 sm:px-4', className)}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <PatientStatusHeading compact {...patientSummary} />
+          <AllergyWarnings compact allergies={patientSummary.allergies} />
+        </div>
+        <PatientDemographics compact {...patientSummary} {...clinicalContext} onManageInsurance={actions.onManageInsurance} />
+        <PatientActions compact actions={actions} activeAdmission={clinicalContext.activeAdmission} prefetchAction={prefetchAction} />
+      </header>
+    );
+  }
   return (
     <header className={cn(
       "relative max-w-full overflow-hidden bg-card border-b border-border",

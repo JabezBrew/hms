@@ -117,7 +117,7 @@ function useChronicleWardBoardAccess({
 function usePatientChroniclePageModel(defaultAction) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
   const { user, login, reauthenticate, loading: authLoading } = useAuth();
   const { data: deploymentCapabilities } = useSystemCapabilities({ enabled: !authLoading });
   const queryClient = useQueryClient();
@@ -189,6 +189,15 @@ function usePatientChroniclePageModel(defaultAction) {
     search,
   });
 
+  // A ward row identifies an admission, not necessarily the most recent
+  // encounter. Resolve it only from this mount's authorized startup response.
+  const wardAdmission = rustV2Mode ? new URLSearchParams(search).get('wardAdmission') : null;
+  const wardVisit = wardAdmission && wardAdmission === rustV2ActiveAdmissionId
+    && chronicleActiveAdmission.patient_id === patientLocalId
+    && encounters.find(encounter => encounter.id === chronicleActiveAdmission.encounter_id
+      && encounter.patient_id === patientLocalId && encounter.admission_id === wardAdmission
+      && !encounter.admission_link_ambiguous && encounter.status === 'in-progress');
+  const wardMismatch = Boolean(wardAdmission && chronicleContext && !wardVisit);
   const debouncedSearch = useDebounce(searchInput, 300);
 
   const isAnySlideOverOpen = slideOvers.activeSlideOver !== null;
@@ -233,16 +242,23 @@ function usePatientChroniclePageModel(defaultAction) {
     pathname,
     rustV2ActiveAdmissionId,
     search,
-    visitParam,
+    visitParam: wardVisit?.id || visitParam,
   });
 
   useEffect(() => {
-    if (!visitScopeRedirectSearch) {
+    if (wardVisit) {
+      const params = new URLSearchParams(search);
+      params.delete('wardAdmission');
+      params.set('visit', wardVisit.id);
+      navigate({ pathname, search: params.toString() }, { replace: true, state });
+      return;
+    }
+    if (wardAdmission || !visitScopeRedirectSearch) {
       return;
     }
 
     navigate({ pathname, search: visitScopeRedirectSearch }, { replace: true });
-  }, [navigate, pathname, visitScopeRedirectSearch]);
+  }, [navigate, pathname, search, state, visitScopeRedirectSearch, wardAdmission, wardVisit]);
 
   useChronicleOnboardingEvents({
     activeFilter,
@@ -509,11 +525,13 @@ function usePatientChroniclePageModel(defaultAction) {
       workspaceActions,
     },
     errorProps: {
-      gateError,
+      gateError: wardMismatch
+        ? { message: 'The ward admission and active visit could not be matched. Return to the ward list and select the patient again.' }
+        : gateError,
       pageMeta,
       onRetry: handleRetryGate,
     },
-    isGateError: hasGateError,
+    isGateError: hasGateError || wardMismatch,
     isGateLoading: isLoading || isContextLoading || authLoading,
     pageMeta,
   };

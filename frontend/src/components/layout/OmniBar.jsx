@@ -21,8 +21,10 @@ import { useNavigate } from "react-router-dom"
 import { useOmniSearch } from '@/shared/components/omni-search/OmniSearchContext'
 
 import NotificationCenter from "./NotificationCenter"
+import { ChronicleNavigation } from './sidebar'
+import { cn } from '@/lib/utils'
 
-export function OmniBar() {
+export function OmniBar({ clinical = false }) {
     const { user, logout } = useAuth()
     const navigate = useNavigate()
     const { openDialog } = useOmniSearch()
@@ -32,13 +34,16 @@ export function OmniBar() {
     }
 
     return (
-        <header className="fixed top-0 left-0 right-0 z-50 flex h-16 w-full items-center gap-2 border-b border-border/70 bg-background/95 backdrop-blur-sm px-3 sm:gap-3 sm:px-5">
-            <SidebarTrigger className="rounded-[10px] text-muted-foreground hover:bg-accent hover:text-foreground" />
+        <header className={cn("fixed inset-x-0 top-0 z-50 flex w-full items-center border-b border-border/70 px-2 sm:gap-3 sm:px-5", clinical
+            ? "h-14 gap-1 bg-[#153e35] text-white dark:bg-[#102f28] [&_button]:text-white [&_button:hover]:bg-white/15 [&_button:focus-visible]:ring-white [&_button_svg]:text-white"
+            : "h-16 gap-2 bg-background/95 backdrop-blur-sm")}>
+            <SidebarTrigger className={cn("rounded-[10px] hover:bg-accent hover:text-foreground", !clinical && 'text-muted-foreground')} />
+            {clinical && <ChronicleNavigation />}
 
             <div className="flex min-w-0 flex-1 items-center max-w-xl">
                 <Button
                     variant="outline"
-                    className="h-10 w-full min-w-9 justify-start gap-2.5 rounded-[10px] border-input/80 bg-card px-3 text-sm font-normal shadow-[var(--shadow-control)] hover:bg-accent/70"
+                    className={cn("h-10 w-full min-w-9 justify-start gap-2.5 rounded-[10px] border-input/80 bg-card px-3 text-sm font-normal shadow-[var(--shadow-control)] hover:bg-accent/70", clinical && "h-9 border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white [&_span]:text-white/90")}
                     onClick={openDialog}
                     aria-label="Search patients, pages, or actions"
                     aria-keyshortcuts="Meta+K Control+K"
@@ -46,7 +51,7 @@ export function OmniBar() {
                     <Search data-icon="inline-start" aria-hidden="true" className="text-muted-foreground" />
                     <span className="hidden min-w-0 truncate text-muted-foreground lg:block">Search patients, pages, or actions…</span>
                     <span className="hidden min-w-0 truncate text-muted-foreground sm:block lg:hidden">Search…</span>
-                    <kbd aria-hidden="true" className="pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded-md border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex">
+                    <kbd aria-hidden="true" className={cn("pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded-md border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex", clinical && "border-white/20 bg-transparent text-white")}>
                         <span className="text-xs">⌘</span>K
                     </kbd>
                 </Button>

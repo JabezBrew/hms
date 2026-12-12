@@ -116,7 +116,12 @@ const TimelineEntry = ({
       onNoteUpdated={onNoteUpdated}
       onToggleNoteExpanded={handleToggleNoteExpanded}
     >
-      {rustNote ? <div className="flex flex-col gap-2"><p className="font-medium">{entry.title || config.label}</p><p className="text-sm text-muted-foreground">Recorded version {entry.version || 1}. Open details to load the protected note and its history.</p></div> : <TimelineEntryContent
+      {rustNote ? (
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <p className="font-medium [overflow-wrap:anywhere]">{entry.title || config.label}</p>
+          <span className="text-xs text-muted-foreground">Version {entry.version || 1}</span>
+        </div>
+      ) : <TimelineEntryContent
         canInlineExpand={canInlineExpand}
         entry={entry}
         noteBodyId={noteBodyId}

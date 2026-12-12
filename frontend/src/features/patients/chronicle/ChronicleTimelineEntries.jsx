@@ -70,7 +70,7 @@ function EncounterGroup({
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="flex w-full flex-col gap-3 p-3 text-left transition-colors hover:bg-accent/50 sm:flex-row sm:items-center sm:px-4">
+      <div className="flex w-full flex-wrap items-center gap-2 p-2 text-left transition-colors hover:bg-accent/50">
         <button
           type="button"
           onClick={() => onToggleEncounter(normalizedEncounterId)}
@@ -126,9 +126,9 @@ function EncounterGroup({
           </div>
         </button>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <div className="hidden xl:flex items-center gap-1">
-            <Button
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {(onViewMedicationHistory || onRecordFluids) && <div className="hidden 2xl:flex items-center gap-1">
+            {onViewMedicationHistory && <Button
               variant="ghost"
               size="sm"
               className="h-7 px-2 font-mono text-[10px]"
@@ -139,8 +139,8 @@ function EncounterGroup({
             >
               <Pill className="size-3.5 mr-1" />
               Meds
-            </Button>
-            <Button
+            </Button>}
+            {onRecordFluids && <Button
               variant="ghost"
               size="sm"
               className="h-7 px-2 font-mono text-[10px]"
@@ -151,8 +151,8 @@ function EncounterGroup({
             >
               <Droplets className="size-3.5 mr-1" />
               Fluids
-            </Button>
-          </div>
+            </Button>}
+          </div>}
 
           <span className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
             {entries.length} {entries.length === 1 ? 'entry' : 'entries'}

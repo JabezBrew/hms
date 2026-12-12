@@ -25,7 +25,7 @@ function useRetainedClinicalWorkspaces(activeWorkspace, context) {
 function RetainedWorkspace({ id, activeWorkspace, context }) {
   const Component = chronicleWorkspaceComponents[id];
   const props = buildChronicleWorkspaceProps(id, context);
-  const modalContext = ownsModalContextDock(id);
+  const modalContext = ownsModalContextDock(id) || (id === 'note' && Boolean(context.noteChart));
   const renderMobileContextDock = modalContext && activeWorkspace === id && context.mobileContext
     ? returnFocusRef => <MobileWorkspaceContextDock key={id} activeWorkspace={id} context={context.mobileContext} triggerPlacement="embedded" returnFocusRef={returnFocusRef} /> : null;
   return props ? <Component {...props} open={activeWorkspace === id} {...(modalContext ? { renderMobileContextDock, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle } : {})} /> : null;
@@ -47,7 +47,7 @@ const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
     {denied && <DeniedWorkspace onClose={workspaceContext.onClose} workspaceReturnFocus={workspaceContext.workspaceReturnFocus} workspaceFocusCycle={workspaceContext.workspaceFocusCycle} managedFocus={ownsModalContextDock(activeWorkspace)} />}
     {retained.map((id) => <RetainedWorkspace key={id === 'admissionMove' ? id : `${id}:${workspaceContext.selectedWardId || ''}`} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} />)}
     {Component && props && <Component {...props} />}
-    {activeWorkspace && !denied && !ownsModalContextDock(activeWorkspace) && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
+    {activeWorkspace && !denied && !ownsModalContextDock(activeWorkspace) && !(activeWorkspace === 'note' && workspaceContext.noteChart) && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
   </Suspense>;
 };
 export default ChronicleWorkspaceHost;

@@ -1,0 +1,107 @@
+import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
+import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
+import Users from 'lucide-react/dist/esm/icons/users.js';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useWardBoard, useWardBoardContext } from '@/features/ward-board/hooks';
+import { cn } from '@/lib/utils';
+
+function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onOpenWardBoard, compact }) {
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const [page, setPage] = useState(() => {
+    const requested = state?.chronicleWardPage;
+    return Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+  });
+  const board = useWardBoard({ ward_id: wardId, page, page_size: 10 }, {
+    placeholderData: undefined,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
+  // Don't reuse an earlier page, another ward's rows, or a previous grant.
+  const data = board.isFetchedAfterMount && !board.isError ? board.data : null;
+  const rows = data?.results ?? [];
+  const inconsistent = rows.some(row => !row.patient_id || !row.admission_id || row.ward_id !== wardId);
+  const current = data?.resolved_page ?? page;
+  const index = rows.findIndex(row => row.patient_id === patientId && row.admission_id === admissionId);
+  const next = index >= 0 && !inconsistent ? rows[index + 1] : null;
+
+  function select(row) {
+    if (row.patient_id === patientId || !onBeforeLeave()) return;
+    const search = new URLSearchParams({ wardAdmission: row.admission_id });
+    navigate({
+      pathname: `/patients/${encodeURIComponent(row.patient_id)}/chronicle`,
+      search: search.toString(),
+    }, { state: { chronicleWardPage: current } });
+  }
+
+  const list = (
+    <nav aria-label="Ward patients" className="flex min-w-0 flex-col gap-1 p-2">
+      <div className="flex items-center justify-between gap-2 px-2 py-1">
+        <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">{wardName || 'Ward patients'}</h2>
+        <Button type="button" variant="ghost" size="sm" onClick={onOpenWardBoard} aria-label="Open Ward Board" className="px-1 text-xs text-primary">Board</Button>
+      </div>
+      {board.isError || inconsistent ? (
+        <div className="p-2 text-sm" role="status">Ward list unavailable.
+          <Button type="button" variant="link" onClick={() => board.refetch()}>Retry</Button>
+        </div>
+      ) : !data ? <p className="p-2 text-sm text-muted-foreground" role="status">Loading ward…</p>
+        : rows.length === 0 ? <p className="p-2 text-sm text-muted-foreground">No patients on this page.</p>
+          : rows.map(row => {
+            const selected = row.patient_id === patientId && row.admission_id === admissionId;
+            return (
+              <button type="button" key={row.admission_id} aria-current={selected ? 'page' : undefined}
+                disabled={row.patient_id === patientId} onClick={() => select(row)}
+                className={cn('flex min-h-12 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                  selected && 'bg-secondary text-primary')}>
+                <span className={cn('max-w-[38%] rounded-md px-1.5 py-1 font-mono text-xs [overflow-wrap:anywhere]',
+                  selected ? 'bg-primary text-primary-foreground' : 'bg-muted')}>
+                  {row.bed_label || 'No bed'}
+                </span>
+                <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                  {row.patient_name}
+                  <span className="block font-mono text-xs font-normal text-muted-foreground">{row.medical_record_number}</span>
+                </span>
+              </button>
+            );
+          })}
+      {(data?.next || data?.previous) && (
+        <div className="flex items-center justify-between gap-1 pt-2">
+          <Button type="button" variant="ghost" size="icon" aria-label="Previous ward page" disabled={!data.previous} onClick={() => setPage(current - 1)}><ChevronLeft /></Button>
+          <span className="text-xs">Page {current}</span>
+          <Button type="button" variant="ghost" size="icon" aria-label="Next ward page" disabled={!data.next} onClick={() => setPage(current + 1)}><ChevronRight /></Button>
+        </div>
+      )}
+    </nav>
+  );
+  const advance = next && (
+    <Button type="button" variant="outline" size="sm" onClick={() => select(next)}>Next patient <ChevronRight /></Button>
+  );
+  return (
+    <>
+      {!compact && <aside className="print:hidden sticky top-14 hidden max-h-[calc(100dvh-4rem)] w-[clamp(11.5rem,17vw,14rem)] shrink-0 flex-col gap-3 self-start overflow-y-auto border-r bg-sidebar pb-3 lg:flex">
+        {list}
+        {advance && <div className="px-3">{advance}</div>}
+      </aside>}
+      <div className={cn('print:hidden flex items-center justify-between gap-2 border-b bg-sidebar px-3 py-1', !compact && 'lg:hidden')}>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="min-w-0"><Users /><span className="truncate">{wardName || 'Ward patients'}</span></Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="print:hidden max-h-[70dvh] max-w-[calc(100vw-2rem)] overflow-y-auto p-0">{list}</PopoverContent>
+        </Popover>
+        {advance}
+      </div>
+    </>
+  );
+}
+
+export default function ChronicleWardList({ wardId, wardName, ...props }) {
+  const context = useWardBoardContext({ refetchOnMount: 'always', retry: false });
+  if (!wardId || wardId === 'all' || context.isError || !context.isFetchedAfterMount) return null;
+  const assignment = context.data?.assigned_wards?.find(ward => ward.ward_id === wardId);
+  if (!assignment && !context.data?.can_view_all_wards) return null;
+  return <WardPage key={wardId} wardId={wardId} wardName={assignment?.ward_name || wardName} {...props} />;
+}

@@ -156,6 +156,11 @@ function normalizeLabResultsForSidebar(results) {
       value: result.value ?? result.result_value ?? result.status_display ?? result.status ?? null,
       unit: isRustV2ApiMode() ? result.unit : result.unit || result.result_unit || null,
       ordered_definition: result.ordered_definition,
+      ...(isRustV2ApiMode() && {
+        status: result.status,
+        verified_at: result.verified_at,
+        observed_value: result.value,
+      }),
       timestamp: result.timestamp || result.entered_at || result.completed_at || result.ordered_at || result.created_at || null,
       is_abnormal: result.is_abnormal === true || ['low', 'high', 'abnormal', 'critical_low', 'critical_high'].includes(result.flag),
       abnormal_direction: result.abnormal_direction || result.flag || null,
