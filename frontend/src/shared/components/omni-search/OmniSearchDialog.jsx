@@ -1,6 +1,5 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
-import UserRound from 'lucide-react/dist/esm/icons/user-round.js'
 import FileText from 'lucide-react/dist/esm/icons/file-text.js'
 import Sparkles from 'lucide-react/dist/esm/icons/sparkles.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
@@ -19,12 +18,10 @@ import GitPullRequestArrow from 'lucide-react/dist/esm/icons/git-pull-request-ar
 
 import {
   CommandDialog,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
 } from '@/components/ui/command'
 import {
   AlertDialog,
@@ -50,229 +47,22 @@ import { useOmniSearchResults } from '@/shared/hooks/useOmniSearchResults'
 import { toast } from 'sonner'
 
 import { useOmniSearch } from './OmniSearchContext'
-import { getOmniActionsForRole } from './omniActions'
-import { getStaticPagesForRole, getStaticPathSetForRole } from './pageIndex'
+import { availablePages } from './pageIndex'
+import { indexPages, findPages } from './localSearch'
+import { parseQuery, searchScopes, suggestedScopes } from './searchScopes'
+import { recordResults } from './recordResults'
+import { PatientResults } from './PatientResults'
 
-const EMPTY_GROUPS = Object.freeze({
-  recent_patients: [],
-  patients: [],
-  wards: [],
-  encounters: [],
-  appointments: [],
-  admissions: [],
-  staff: [],
-  visits: [],
-  clinics: [],
-  laboratory: [],
-  billing: [],
-  inventory: [],
-  referrals: [],
-})
-
-const COMMAND_ITEM_CLASSNAME = cn(
-  "cursor-pointer rounded-xl border border-transparent px-3 py-2.5",
-  "transition-colors",
-  "hover:bg-muted/40 hover:border-border/60",
-  "data-[selected=true]:bg-muted/60 data-[selected=true]:border-border/70 data-[selected=true]:shadow-sm",
-  "data-[disabled=true]:cursor-not-allowed"
-)
-
-const COMMAND_SEPARATOR_CLASSNAME = "bg-transparent divider-gradient"
-
-const ICON_TONES = Object.freeze({
-  amber: {
-    container:
-      "border-[oklch(0.75_0.18_55_/_0.18)] bg-[oklch(0.75_0.18_55_/_0.10)]",
-    icon: "text-[oklch(0.75_0.18_55)]",
-  },
-  emerald: {
-    container:
-      "border-[oklch(0.70_0.17_155_/_0.18)] bg-[oklch(0.70_0.17_155_/_0.10)]",
-    icon: "text-[oklch(0.70_0.17_155)]",
-  },
-  rose: {
-    container:
-      "border-[oklch(0.65_0.22_15_/_0.18)] bg-[oklch(0.65_0.22_15_/_0.10)]",
-    icon: "text-[oklch(0.65_0.22_15)]",
-  },
-  sky: {
-    container:
-      "border-[oklch(0.70_0.15_230_/_0.18)] bg-[oklch(0.70_0.15_230_/_0.10)]",
-    icon: "text-[oklch(0.70_0.15_230)]",
-  },
-})
-
-const GENERIC_RESULT_GROUPS = Object.freeze([
-  { heading: 'Visits', itemsKey: 'visits', Icon: RouteIcon, tone: 'amber', keyPrefix: 'visit' },
-  { heading: 'Clinics', itemsKey: 'clinics', Icon: Building2, tone: 'emerald', keyPrefix: 'clinic' },
-  { heading: 'Laboratory', itemsKey: 'laboratory', Icon: FlaskConical, tone: 'sky', keyPrefix: 'laboratory' },
-  { heading: 'Billing', itemsKey: 'billing', Icon: ReceiptText, tone: 'amber', keyPrefix: 'billing' },
-  { heading: 'Inventory', itemsKey: 'inventory', Icon: Boxes, tone: 'emerald', keyPrefix: 'inventory' },
-  { heading: 'Referrals', itemsKey: 'referrals', Icon: GitPullRequestArrow, tone: 'rose', keyPrefix: 'referral' },
-])
-
-function LeadingIcon({ Icon, tone = 'sky' }) {
-  const selected = ICON_TONES[tone] || ICON_TONES.sky
-  return (
-    <span
-      className={cn(
-        "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border",
-        selected.container
-      )}
-    >
-      <Icon className={cn("size-4", selected.icon)} />
-    </span>
-  )
+const DRAFT_QUERY_TTL_MS = 10 * 60 * 1000
+const COMMAND_ITEM_CLASSNAME = 'cursor-pointer gap-3 px-3 py-2'
+const RECORD_ICONS = {
+  wards: Building2, encounters: Stethoscope, appointments: CalendarClock, admissions: BedDouble,
+  visits: RouteIcon, clinics: Building2, staff: IdCard, laboratory: FlaskConical,
+  inventory: Boxes, billing: ReceiptText, referrals: GitPullRequestArrow,
 }
 
-function GenericResultGroup({ heading, items, Icon, tone, keyPrefix, renderItem }) {
-  if (!Array.isArray(items) || items.length === 0) return null
-
-  return (
-    <>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-      <CommandGroup heading={heading}>
-        {items.map((item) => renderItem(item, { Icon, tone, keyPrefix }))}
-      </CommandGroup>
-    </>
-  )
-}
-
-function tokenize(query) {
-  return String(query).toLowerCase().split(/\s+/).filter(Boolean)
-}
-
-function scoreLocalItem({ label, keywords }, query) {
-  const q = String(query).toLowerCase().trim()
-  if (!q) return 0
-
-  const labelLower = String(label || '').toLowerCase()
-  let score = 0
-
-  if (labelLower.startsWith(q)) score += 100
-  else if (labelLower.includes(q)) score += 50
-
-  const tokens = tokenize(q)
-  for (const token of tokens) {
-    if (!token) continue
-    for (const kw of keywords || []) {
-      if (String(kw).toLowerCase().includes(token)) {
-        score += 10
-        break
-      }
-    }
-  }
-
-  return score
-}
-
-function matchLocalItems(items, query, limit = 8) {
-  const scored = []
-  for (const item of items) {
-    const score = scoreLocalItem(item, query)
-    if (score > 0) scored.push({ item, score })
-  }
-  scored.sort((a, b) => b.score - a.score)
-  return scored.slice(0, limit).map((x) => x.item)
-}
-
-function parseQuery(rawQuery, { isAdmin, isClinical }) {
-  const raw = rawQuery ?? ''
-  const input = String(raw).trimStart()
-  const lower = input.toLowerCase()
-
-  if (lower.startsWith('>')) {
-    return {
-      mode: 'pages',
-      effectiveQuery: input.slice(1).trim(),
-      types: null,
-      patientAction: null,
-      hint: null,
-    }
-  }
-
-  if (lower.startsWith('#')) {
-    return {
-      mode: 'patients',
-      effectiveQuery: input.slice(1).trim(),
-      types: ['patients'],
-      patientAction: null,
-      hint: null,
-    }
-  }
-
-  if (lower.startsWith('@')) {
-    if (!isAdmin) {
-      return {
-        mode: 'staff',
-        effectiveQuery: input.slice(1).trim(),
-        types: null,
-        patientAction: null,
-        hint: 'Staff search is admin-only.',
-        staffDisabled: true,
-      }
-    }
-
-    return {
-      mode: 'staff',
-      effectiveQuery: input.slice(1).trim(),
-      types: ['staff'],
-      patientAction: null,
-      hint: null,
-      staffDisabled: false,
-    }
-  }
-
-  const actionMatch = lower.match(/^(note|rx|wardround|consult)\s+(.*)$/)
-  if (actionMatch && isClinical) {
-    const cmd = actionMatch[1]
-    const rest = (actionMatch[2] || '').trim()
-    const actionMap = {
-      note: 'add_note',
-      rx: 'add_prescription',
-      wardround: 'ward_round',
-      consult: 'consultation',
-    }
-    return {
-      mode: 'patient_action',
-      effectiveQuery: rest,
-      types: ['patients'],
-      patientAction: actionMap[cmd] || null,
-      hint: null,
-    }
-  }
-
-  return {
-    mode: 'all',
-    effectiveQuery: input.trim(),
-    types: null,
-    patientAction: null,
-    hint: null,
-  }
-}
-
-function isUserClinical(role) {
-  return ROLE_GROUPS.CLINICAL.includes(role)
-}
-
-function buildSuggestedCommands({ isAdmin, isClinical }) {
-  const base = [
-    { id: 'suggest.pages', label: '> pages', query: '> ' },
-    { id: 'suggest.patients', label: '# patients', query: '# ' },
-  ]
-
-  if (isAdmin) {
-    base.push({ id: 'suggest.staff', label: '@ staff', query: '@ ' })
-  }
-
-  if (isClinical) {
-    base.push({ id: 'suggest.note', label: 'note <patient>', query: 'note ' })
-    base.push({ id: 'suggest.rx', label: 'rx <patient>', query: 'rx ' })
-    base.push({ id: 'suggest.wardround', label: 'wardround <patient>', query: 'wardround ' })
-    base.push({ id: 'suggest.consult', label: 'consult <patient>', query: 'consult ' })
-  }
-
-  return base
+function LeadingIcon({ Icon }) {
+  return <Icon aria-hidden="true" className="mt-0.5 size-4 text-muted-foreground" />
 }
 
 const CONFIDENCE_STYLES = Object.freeze({
@@ -293,387 +83,6 @@ function confidenceLabel(band) {
   return 'Needs Review'
 }
 
-function normalizeNameKey(value) {
-  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase()
-}
-
-function buildPatientNameCounts(patients) {
-  const counts = new Map()
-  const seenPatientIds = new Set()
-  for (const patient of patients || []) {
-    if (patient?.id) {
-      if (seenPatientIds.has(patient.id)) continue
-      seenPatientIds.add(patient.id)
-    }
-    const key = normalizeNameKey(patient?.name)
-    if (!key) continue
-    counts.set(key, (counts.get(key) || 0) + 1)
-  }
-  return counts
-}
-
-function dedupePatientsById(patients) {
-  const out = []
-  const seen = new Set()
-  for (const patient of patients || []) {
-    const id = patient?.id
-    if (id) {
-      if (seen.has(id)) continue
-      seen.add(id)
-    }
-    out.push(patient)
-  }
-  return out
-}
-
-function formatPatientDate(value) {
-  if (!value) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toISOString().slice(0, 10)
-}
-
-function formatPatientGender(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return null
-  const lower = raw.toLowerCase()
-  if (lower === 'm' || lower === 'male') return 'Male'
-  if (lower === 'f' || lower === 'female') return 'Female'
-  return raw
-}
-
-function formatPatientStatus(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return null
-  return raw
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
-
-function getPatientLocationLabel(patient) {
-  const ward = patient?.current_ward || null
-  const bedNumber = patient?.bed_number || patient?.current_bed || null
-  const patientLocation = patient?.patient_location || null
-  const admissionStatus = formatPatientStatus(patient?.admission_status)
-
-  if (ward && bedNumber) return `${ward} · Bed ${bedNumber}`
-  if (ward) return ward
-  if (patientLocation) return patientLocation
-  if (admissionStatus) return admissionStatus
-  return 'Not currently admitted'
-}
-
-function getPatientCurrentLocationLabel(patient) {
-  const ward = patient?.current_ward || null
-  const bedNumber = patient?.bed_number || patient?.current_bed || null
-  const patientLocation = patient?.patient_location || null
-
-  if (ward && bedNumber) return `${ward} · Bed ${bedNumber}`
-  if (ward) return ward
-  if (patientLocation) return patientLocation
-  return null
-}
-
-function buildPatientCareContextParts(patient) {
-  const status = formatPatientStatus(patient?.admission_status)
-  const location = getPatientCurrentLocationLabel(patient)
-  if (location) return [status, location].filter(Boolean)
-  if (status) return [status]
-  return ['Not currently admitted']
-}
-
-function getPatientDuplicateCount(patient, nameCounts) {
-  const key = normalizeNameKey(patient?.name)
-  if (!key) return 0
-  return nameCounts.get(key) || 0
-}
-
-function buildPatientIdentityParts(patient) {
-  const mrn = patient?.medical_record_number ? `MRN ${patient.medical_record_number}` : null
-  const dob = formatPatientDate(patient?.date_of_birth)
-  const gender = formatPatientGender(patient?.gender)
-  const location = getPatientLocationLabel(patient)
-
-  return [
-    mrn,
-    dob ? `DOB ${dob}` : null,
-    gender,
-    location,
-  ].filter(Boolean)
-}
-
-function buildPatientIdentityWarnings(patient) {
-  const warnings = []
-  if (!patient?.medical_record_number || !patient?.date_of_birth) {
-    warnings.push('Identity needs verification')
-  }
-  if (patient?.match_reason === 'name_fuzzy') warnings.push('Fuzzy match')
-  return warnings
-}
-
-function shouldConfirmPatientSelection(patient, { action, duplicateCount }) {
-  if (!patient?.id) return false
-  if (duplicateCount > 1) return true
-  if (!patient?.medical_record_number || !patient?.date_of_birth) return true
-  if (patient?.match_reason === 'name_fuzzy') return true
-  return Boolean(action && patient?.match_reason && !['id_exact', 'id_prefix'].includes(patient.match_reason))
-}
-
-function buildDuplicateNameSummaries(patients, nameCounts) {
-  const summaries = []
-  const seen = new Set()
-  for (const patient of patients || []) {
-    const key = normalizeNameKey(patient?.name)
-    if (!key || seen.has(key)) continue
-    const count = nameCounts.get(key) || 0
-    if (count <= 1) continue
-    seen.add(key)
-    summaries.push({
-      key,
-      name: patient?.name || 'this name',
-      count,
-    })
-  }
-  return summaries
-}
-
-function PatientIdentityNotice({ summaries }) {
-  if (!Array.isArray(summaries) || summaries.length === 0) return null
-
-  const summaryText = summaries
-    .slice(0, 2)
-    .map((summary) => `${summary.count} patients named ${summary.name}`)
-    .join(' · ')
-  const extraCount = summaries.length - 2
-
-  return (
-    <div
-      role="note"
-      className="mx-1 mb-1 rounded-lg border border-border/70 bg-muted/35 px-3 py-2"
-    >
-      <div className="min-w-0">
-        <div className="font-heading text-xs font-semibold text-foreground">
-          {summaryText}
-          {extraCount > 0 ? ` · ${extraCount} more same-name group${extraCount === 1 ? '' : 's'}` : ''}
-        </div>
-        <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-          Use MRN, DOB, sex, and location to choose the correct record.
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function NoResultsItem({ value, children }) {
-  return (
-    <CommandItem disabled value={value} className={COMMAND_ITEM_CLASSNAME}>
-      <span className="font-mono text-[10px] text-muted-foreground">{children}</span>
-    </CommandItem>
-  )
-}
-
-function PageCommandItem({ page, onSelectPage }) {
-  if (!page?.path) return null
-
-  return (
-    <CommandItem
-      key={`page:${page.path}`}
-      value={`${page.label || ''} ${page.path}`.trim()}
-      onSelect={() => onSelectPage(page.path)}
-      className={COMMAND_ITEM_CLASSNAME}
-    >
-      <div className="flex min-w-0 items-start gap-3">
-        <LeadingIcon Icon={FileText} tone="sky" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-heading text-sm font-semibold text-foreground">
-            {page.label || page.path}
-          </div>
-          <div className="truncate font-mono text-[10px] text-muted-foreground">{page.path}</div>
-        </div>
-      </div>
-    </CommandItem>
-  )
-}
-
-function getPatientActionLabel(action) {
-  if (action === 'add_note') return 'Note'
-  if (action === 'add_prescription') return 'Rx'
-  if (action === 'ward_round') return 'Ward Round'
-  if (action === 'consultation') return 'Consult'
-  return null
-}
-
-function safeInternalHref(value, fallback = null) {
-  const href = String(value || '').trim()
-  if (!href || !href.startsWith('/') || href.startsWith('//')) return fallback
-  return href
-}
-
-function splitHref(href) {
-  const hashIndex = href.indexOf('#')
-  const beforeHash = hashIndex >= 0 ? href.slice(0, hashIndex) : href
-  const hash = hashIndex >= 0 ? href.slice(hashIndex) : ''
-  const queryIndex = beforeHash.indexOf('?')
-  return {
-    pathname: queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash,
-    search: queryIndex >= 0 ? beforeHash.slice(queryIndex + 1) : '',
-    hash,
-  }
-}
-
-function appendHrefSearchParam(href, key, value) {
-  const safeHref = safeInternalHref(href)
-  if (!safeHref) return null
-
-  const { pathname, search, hash } = splitHref(safeHref)
-  const params = new URLSearchParams(search)
-  params.set(key, String(value))
-  const nextSearch = params.toString()
-  return `${pathname}${nextSearch ? `?${nextSearch}` : ''}${hash}`
-}
-
-function appendHrefPathSegment(href, segment) {
-  const safeHref = safeInternalHref(href)
-  if (!safeHref) return null
-
-  const { pathname, search, hash } = splitHref(safeHref)
-  const suffix = `/${segment}`
-  const nextPathname = pathname.endsWith(suffix)
-    ? pathname
-    : `${pathname.replace(/\/+$/, '')}${suffix}`
-  return `${nextPathname}${search ? `?${search}` : ''}${hash}`
-}
-
-function getResultHref(item, fallback = null) {
-  return safeInternalHref(item?.route_path) || safeInternalHref(item?.href) || safeInternalHref(fallback)
-}
-
-function getPatientHref(patient, action) {
-  const fallback = patient?.id ? `/patients/${patient.id}` : null
-  const href = getResultHref(patient, fallback)
-  if (!href) return null
-  return action ? appendHrefSearchParam(href, 'action', action) : href
-}
-
-function PatientCommandItem({ patient, action, patientNameCounts, onSelectPatient, onConfirmPatient }) {
-  const name = patient?.name || 'Patient'
-  const id = patient?.id
-  const destination = getPatientHref(patient, action)
-  if (!id || !destination) return null
-
-  const duplicateCount = getPatientDuplicateCount(patient, patientNameCounts)
-  const identityParts = buildPatientIdentityParts(patient)
-  const identityWarnings = buildPatientIdentityWarnings(patient)
-  const actionLabel = getPatientActionLabel(action)
-  const identifierParts = [
-    patient?.medical_record_number ? `MRN ${patient.medical_record_number}` : null,
-    patient?.date_of_birth ? `DOB ${formatPatientDate(patient.date_of_birth)}` : null,
-    formatPatientGender(patient?.gender),
-  ].filter(Boolean)
-  const careContextParts = buildPatientCareContextParts(patient)
-  const duplicateAssistiveText =
-    duplicateCount > 1 ? `${duplicateCount} patients share this name. Confirm DOB and MRN before opening.` : null
-  const patientAriaLabel = [
-    name,
-    duplicateAssistiveText,
-    identifierParts.join(', '),
-    careContextParts.join(', '),
-  ].filter(Boolean).join('. ')
-
-  return (
-    <CommandItem
-      key={`patient:${id}:${action || 'view'}`}
-      value={`${name} ${patient?.medical_record_number || ''} ${patient?.date_of_birth || ''}`.trim()}
-      aria-label={patientAriaLabel}
-      onSelect={() => {
-        if (shouldConfirmPatientSelection(patient, { action, duplicateCount })) {
-          onConfirmPatient({
-            kind: 'patient_identity',
-            href: destination,
-            patient,
-            actionLabel,
-            duplicateCount,
-            identityParts,
-            identityWarnings,
-          })
-          return
-        }
-        onSelectPatient(destination)
-      }}
-      className={COMMAND_ITEM_CLASSNAME}
-    >
-      <div className="flex min-w-0 items-start gap-3">
-        <LeadingIcon Icon={UserRound} tone="sky" />
-        <div className="grid min-w-0 flex-1 gap-1 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,auto)] sm:items-start">
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="truncate font-display text-base text-foreground">{name}</span>
-              {actionLabel && (
-                <span className="shrink-0 rounded-full border border-[oklch(0.75_0.18_55_/_0.25)] bg-[oklch(0.75_0.18_55_/_0.10)] px-2 py-0.5 font-mono text-[10px] text-[oklch(0.75_0.18_55)]">
-                  {actionLabel}
-                </span>
-              )}
-              {identityWarnings.map((warning) => (
-                <span
-                  key={`${id}:${warning}`}
-                  className={cn(
-                    "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px]",
-                    warning === 'Identity needs verification'
-                      ? "border-rose-200 bg-rose-50 text-rose-700"
-                      : "border-amber-200 bg-amber-50 text-amber-700"
-                  )}
-                >
-                  {warning}
-                </span>
-              ))}
-            </div>
-            <div className="break-words font-mono text-[10px] text-muted-foreground">
-              {identifierParts.length > 0 ? identifierParts.join('  ·  ') : 'No verified identifiers available'}
-            </div>
-          </div>
-          <div className="min-w-0 font-mono text-[10px] text-muted-foreground sm:text-right">
-            <div className="break-words text-foreground/75">{careContextParts[0]}</div>
-            <div className="break-words">{careContextParts.slice(1).join('  ·  ')}</div>
-          </div>
-          {identityParts.length === 0 && (
-            <span className="sr-only">No verified identifiers available</span>
-          )}
-        </div>
-      </div>
-    </CommandItem>
-  )
-}
-
-function GenericCommandItem({ item, Icon = FileText, tone = 'sky', keyPrefix = 'search', onSelectResult }) {
-  const href = getResultHref(item)
-  const label = item?.label || item?.title || 'Result'
-  const description = item?.description || item?.subtitle || item?.status_label || href
-  if (!href || !item?.id) return null
-
-  return (
-    <CommandItem
-      key={`${keyPrefix}:${item.id}`}
-      value={`${label} ${description || ''}`.trim()}
-      onSelect={() => onSelectResult(href)}
-      className={COMMAND_ITEM_CLASSNAME}
-    >
-      <div className="flex min-w-0 items-start gap-3">
-        <LeadingIcon Icon={Icon} tone={tone} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-heading text-sm font-semibold text-foreground">
-            {label}
-          </div>
-          <div className="truncate font-mono text-[10px] text-muted-foreground">
-            {description}
-          </div>
-        </div>
-      </div>
-    </CommandItem>
-  )
-}
-
 function AiIntentPreviewGroup({ preview, onRunPreview }) {
   const {
     show,
@@ -687,7 +96,6 @@ function AiIntentPreviewGroup({ preview, onRunPreview }) {
     confirmationRequired,
     note,
     disabled,
-    serverQuery,
   } = preview
 
   if (!show) return null
@@ -709,15 +117,14 @@ function AiIntentPreviewGroup({ preview, onRunPreview }) {
         {!isLoading && isError && (
           <CommandItem disabled value="AI intent error" className={COMMAND_ITEM_CLASSNAME}>
             <span className="font-mono text-[10px] text-muted-foreground">
-              AI intent unavailable. Use standard search results below.
+              AI intent unavailable. Use standard search results.
             </span>
           </CommandItem>
         )}
 
         {!isLoading && !isError && result && (
           <CommandItem
-            key={`ai-intent:${serverQuery}`}
-            value={`AI ${result.intent_type || ''} ${href}`}
+            value="ai-intent"
             onSelect={onRunPreview}
             disabled={disabled}
             className={COMMAND_ITEM_CLASSNAME}
@@ -760,522 +167,7 @@ function AiIntentPreviewGroup({ preview, onRunPreview }) {
           </CommandItem>
         )}
       </CommandGroup>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
     </>
-  )
-}
-
-function EmptyOmniSearchGroups({
-  hasQuery,
-  recentPatients,
-  visibleRecentPages,
-  suggestedCommands,
-  patientNameCounts,
-  onSelectPage,
-  onSelectPatient,
-  onConfirmPatient,
-  onChooseCommand,
-}) {
-  if (hasQuery) return null
-  const visibleRecentPatients = dedupePatientsById(recentPatients)
-  const duplicateSummaries = buildDuplicateNameSummaries(visibleRecentPatients, patientNameCounts)
-
-  return (
-    <>
-      <CommandGroup heading="Recent Patients">
-        <PatientIdentityNotice summaries={duplicateSummaries} />
-        {visibleRecentPatients.map((patient) => (
-          <PatientCommandItem
-            key={`recent-patient:${patient?.id}`}
-            patient={patient}
-            patientNameCounts={patientNameCounts}
-            onSelectPatient={onSelectPatient}
-            onConfirmPatient={onConfirmPatient}
-          />
-        ))}
-        {visibleRecentPatients.length === 0 && (
-          <NoResultsItem value="No recent patients">No recent patients</NoResultsItem>
-        )}
-      </CommandGroup>
-
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-
-      <CommandGroup heading="Recent Pages">
-        {visibleRecentPages.map((page) => (
-          <PageCommandItem key={`recent-page:${page.path}`} page={page} onSelectPage={onSelectPage} />
-        ))}
-        {visibleRecentPages.length === 0 && (
-          <NoResultsItem value="No recent pages">No recent pages</NoResultsItem>
-        )}
-      </CommandGroup>
-
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-
-      <CommandGroup heading="Suggested Commands">
-        {suggestedCommands.map((cmd) => (
-          <CommandItem
-            key={cmd.id}
-            value={cmd.label}
-            onSelect={() => onChooseCommand(cmd.query)}
-            className={COMMAND_ITEM_CLASSNAME}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <LeadingIcon Icon={Sparkles} tone="amber" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-heading text-sm font-semibold text-foreground">
-                  {cmd.label}
-                </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">{cmd.query}</div>
-              </div>
-            </div>
-          </CommandItem>
-        ))}
-      </CommandGroup>
-    </>
-  )
-}
-
-function PagesOnlyResults({ hasQuery, mode, pages, onSelectPage }) {
-  if (!(hasQuery && mode === 'pages')) return null
-
-  return (
-    <CommandGroup heading="Pages">
-      {pages.map((page) => (
-        <PageCommandItem key={`page-only:${page.path}`} page={page} onSelectPage={onSelectPage} />
-      ))}
-      {pages.length === 0 && (
-        <NoResultsItem value="No matching pages">No matching pages</NoResultsItem>
-      )}
-    </CommandGroup>
-  )
-}
-
-function ActionResultsGroup({ hasQuery, mode, actions, onRunAction }) {
-  if (!(hasQuery && mode === 'all' && actions.length > 0)) return null
-
-  return (
-    <>
-      <CommandGroup heading="Actions">
-        {actions.map((action) => (
-          <CommandItem
-            key={action.id}
-            value={`${action.label} ${(action.keywords || []).join(' ')}`}
-            onSelect={() => onRunAction(action)}
-            className={COMMAND_ITEM_CLASSNAME}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <LeadingIcon Icon={Sparkles} tone="amber" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-heading text-sm font-semibold text-foreground">
-                  {action.label}
-                </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
-                  {(action.keywords || []).slice(0, 4).join(' · ')}
-                </div>
-              </div>
-            </div>
-          </CommandItem>
-        ))}
-      </CommandGroup>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-    </>
-  )
-}
-
-function PageResultsGroup({ hasQuery, mode, pages, onSelectPage }) {
-  if (!(hasQuery && mode === 'all' && pages.length > 0)) return null
-
-  return (
-    <>
-      <CommandGroup heading="Pages">
-        {pages.map((page) => (
-          <PageCommandItem key={`page-result:${page.path}`} page={page} onSelectPage={onSelectPage} />
-        ))}
-      </CommandGroup>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-    </>
-  )
-}
-
-function getPatientGroupHeading({ mode, effectiveQuery }) {
-  if (mode === 'patients') return effectiveQuery.length < 2 ? 'Recent Patients' : 'Patients'
-  if (mode === 'patient_action') return effectiveQuery.length < 2 ? 'Recent Patients' : 'Select Patient'
-  return 'Patients'
-}
-
-function PatientResultsGroup({
-  hasQuery,
-  serverEnabled,
-  serverQueryReady,
-  mode,
-  effectiveQuery,
-  patientPickerItems,
-  patientAction,
-  isLoading,
-  patientNameCounts,
-  onSelectPatient,
-  onConfirmPatient,
-}) {
-  const isPatientMode = mode === 'patients' || mode === 'patient_action' || mode === 'all'
-  if (!(hasQuery && serverEnabled && serverQueryReady && mode !== 'staff' && mode !== 'pages' && isPatientMode)) {
-    return null
-  }
-  const visiblePatientPickerItems = dedupePatientsById(patientPickerItems)
-  const duplicateSummaries = buildDuplicateNameSummaries(visiblePatientPickerItems, patientNameCounts)
-
-  return (
-    <>
-      <CommandGroup heading={getPatientGroupHeading({ mode, effectiveQuery })}>
-        <PatientIdentityNotice summaries={duplicateSummaries} />
-        {visiblePatientPickerItems.map((patient) => (
-          <PatientCommandItem
-            key={`patient-result:${patient?.id}:${patientAction || 'view'}`}
-            patient={patient}
-            action={patientAction}
-            patientNameCounts={patientNameCounts}
-            onSelectPatient={onSelectPatient}
-            onConfirmPatient={onConfirmPatient}
-          />
-        ))}
-        {visiblePatientPickerItems.length === 0 && !isLoading && (
-          <NoResultsItem value={effectiveQuery.length >= 2 ? 'No matching patients' : 'No recent patients'}>
-            {effectiveQuery.length >= 2 ? 'No matching patients' : 'No recent patients'}
-          </NoResultsItem>
-        )}
-      </CommandGroup>
-      {mode === 'all' && <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />}
-    </>
-  )
-}
-
-function WardsGroup({ wards, effectiveQuery, isLoading, onSelectResult }) {
-  return (
-    <>
-      <CommandGroup heading="Wards">
-        {(wards || []).map((ward) => (
-          <CommandItem
-            key={`ward:${ward.id}`}
-            value={`${ward.name} ${ward.ward_type || ''}`.trim()}
-            onSelect={() => onSelectResult(getResultHref(ward, `/wards/${ward.id}`))}
-            className={COMMAND_ITEM_CLASSNAME}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <LeadingIcon Icon={Building2} tone="emerald" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-heading text-sm font-semibold text-foreground">
-                  {ward.name}
-                </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
-                  {ward.ward_type ? String(ward.ward_type).toUpperCase() : 'WARD'}
-                </div>
-              </div>
-            </div>
-          </CommandItem>
-        ))}
-        {(wards || []).length === 0 && effectiveQuery.length >= 2 && !isLoading && (
-          <NoResultsItem value="No matching wards">No matching wards</NoResultsItem>
-        )}
-      </CommandGroup>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-    </>
-  )
-}
-
-function EncountersGroup({ encounters, role, effectiveQuery, isLoading, onSelectResult }) {
-  return (
-    <>
-      <CommandGroup heading="Encounters">
-        {(encounters || []).map((encounter) => (
-          <CommandItem
-            key={`encounter:${encounter.id}`}
-            value={`${encounter.patient_name || ''} ${encounter.reason || ''}`.trim()}
-            onSelect={() => {
-              const href = getResultHref(encounter, `/encounters/${encounter.id}`)
-              const to = ROLE_GROUPS.ENCOUNTER_WORKSPACE.includes(role)
-                ? appendHrefPathSegment(href, 'workspace')
-                : href
-              onSelectResult(to)
-            }}
-            className={COMMAND_ITEM_CLASSNAME}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <LeadingIcon Icon={Stethoscope} tone="amber" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-heading text-sm font-semibold text-foreground">
-                  {encounter.patient_name || 'Encounter'}
-                </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
-                  {encounter.reason ? String(encounter.reason) : 'No reason recorded'}
-                </div>
-              </div>
-            </div>
-          </CommandItem>
-        ))}
-        {(encounters || []).length === 0 && effectiveQuery.length >= 2 && !isLoading && (
-          <NoResultsItem value="No matching encounters">No matching encounters</NoResultsItem>
-        )}
-      </CommandGroup>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-    </>
-  )
-}
-
-function AppointmentsGroup({ appointments, effectiveQuery, isLoading, onSelectResult }) {
-  return (
-    <>
-      <CommandGroup heading="Appointments">
-        {(appointments || []).map((appointment) => (
-          <CommandItem
-            key={`appointment:${appointment.id}`}
-            value={`${appointment.patient_name || ''} ${appointment.practitioner_name || ''}`.trim()}
-            onSelect={() => onSelectResult(getResultHref(appointment, `/appointments/${appointment.id}`))}
-            className={COMMAND_ITEM_CLASSNAME}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <LeadingIcon Icon={CalendarClock} tone="sky" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-heading text-sm font-semibold text-foreground">
-                  {appointment.patient_name || 'Appointment'}
-                </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
-                  {appointment.start_time ? new Date(appointment.start_time).toLocaleString() : ''}
-                </div>
-              </div>
-            </div>
-          </CommandItem>
-        ))}
-        {(appointments || []).length === 0 && effectiveQuery.length >= 2 && !isLoading && (
-          <NoResultsItem value="No matching appointments">No matching appointments</NoResultsItem>
-        )}
-      </CommandGroup>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-    </>
-  )
-}
-
-function AdmissionsGroup({ admissions, effectiveQuery, isLoading, onSelectResult }) {
-  return (
-    <>
-      <CommandGroup heading="Admissions">
-        {(admissions || []).map((admission) => (
-          <CommandItem
-            key={`admission:${admission.id}`}
-            value={`${admission.patient_name || ''} ${admission.ward_name || ''}`.trim()}
-            onSelect={() => onSelectResult(getResultHref(admission, `/admissions/${admission.id}`))}
-            className={COMMAND_ITEM_CLASSNAME}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <LeadingIcon Icon={BedDouble} tone="emerald" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-heading text-sm font-semibold text-foreground">
-                  {admission.patient_name || 'Admission'}
-                </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
-                  {admission.ward_name ? String(admission.ward_name) : 'No ward'}
-                  {admission.bed_number ? `  ·  Bed ${admission.bed_number}` : ''}
-                </div>
-              </div>
-            </div>
-          </CommandItem>
-        ))}
-        {(admissions || []).length === 0 && effectiveQuery.length >= 2 && !isLoading && (
-          <NoResultsItem value="No matching admissions">No matching admissions</NoResultsItem>
-        )}
-      </CommandGroup>
-    </>
-  )
-}
-
-function StaffResultItems({ staff, effectiveQuery, isLoading, onSelectResult }) {
-  return (
-    <>
-      {(staff || []).map((member) => (
-        <CommandItem
-          key={`staff:${member.id}`}
-          value={`${member.name || ''} ${member.employee_id || ''}`.trim()}
-          onSelect={() => onSelectResult(getResultHref(member, `/staff/${member.id}`))}
-          className={COMMAND_ITEM_CLASSNAME}
-        >
-          <div className="flex min-w-0 items-start gap-3">
-            <LeadingIcon Icon={IdCard} tone="rose" />
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-heading text-sm font-semibold text-foreground">
-                {member.name || 'Staff'}
-              </div>
-              <div className="truncate font-mono text-[10px] text-muted-foreground">
-                {member.employee_id || ''}
-              </div>
-            </div>
-          </div>
-        </CommandItem>
-      ))}
-      {(staff || []).length === 0 && effectiveQuery.length >= 2 && !isLoading && (
-        <NoResultsItem value="No matching staff">No matching staff</NoResultsItem>
-      )}
-    </>
-  )
-}
-
-function AdminStaffGroup({ isAdmin, staff, effectiveQuery, isLoading, onSelectResult }) {
-  if (!isAdmin) return null
-
-  return (
-    <>
-      <CommandSeparator className={COMMAND_SEPARATOR_CLASSNAME} />
-      <CommandGroup heading="Staff">
-        <StaffResultItems
-          staff={staff}
-          effectiveQuery={effectiveQuery}
-          isLoading={isLoading}
-          onSelectResult={onSelectResult}
-        />
-      </CommandGroup>
-    </>
-  )
-}
-
-function AllModeServerGroups({
-  hasQuery,
-  mode,
-  serverEnabled,
-  serverQueryReady,
-  groups,
-  role,
-  isAdmin,
-  effectiveQuery,
-  isLoading,
-  onSelectResult,
-}) {
-  if (!(hasQuery && mode === 'all' && serverEnabled && serverQueryReady)) return null
-
-  return (
-    <>
-      <WardsGroup
-        wards={groups.wards}
-        effectiveQuery={effectiveQuery}
-        isLoading={isLoading}
-        onSelectResult={onSelectResult}
-      />
-      <EncountersGroup
-        encounters={groups.encounters}
-        role={role}
-        effectiveQuery={effectiveQuery}
-        isLoading={isLoading}
-        onSelectResult={onSelectResult}
-      />
-      <AppointmentsGroup
-        appointments={groups.appointments}
-        effectiveQuery={effectiveQuery}
-        isLoading={isLoading}
-        onSelectResult={onSelectResult}
-      />
-      <AdmissionsGroup
-        admissions={groups.admissions}
-        effectiveQuery={effectiveQuery}
-        isLoading={isLoading}
-        onSelectResult={onSelectResult}
-      />
-      <AdminStaffGroup
-        isAdmin={isAdmin}
-        staff={groups.staff}
-        effectiveQuery={effectiveQuery}
-        isLoading={isLoading}
-        onSelectResult={onSelectResult}
-      />
-      {GENERIC_RESULT_GROUPS.map((group) => (
-        <GenericResultGroup
-          key={group.keyPrefix}
-          heading={group.heading}
-          items={groups[group.itemsKey]}
-          Icon={group.Icon}
-          tone={group.tone}
-          keyPrefix={group.keyPrefix}
-          renderItem={(item, options) => (
-            <GenericCommandItem
-              key={`${options.keyPrefix}:${item?.id}`}
-              item={item}
-              Icon={options.Icon}
-              tone={options.tone}
-              keyPrefix={options.keyPrefix}
-              onSelectResult={onSelectResult}
-            />
-          )}
-        />
-      ))}
-    </>
-  )
-}
-
-function StaffModeGroup({ hasQuery, mode, parsed, effectiveQuery, staff, isLoading, onSelectResult }) {
-  if (!(hasQuery && mode === 'staff')) return null
-
-  return (
-    <CommandGroup heading="Staff">
-      {parsed.staffDisabled && (
-        <NoResultsItem value="Staff search is admin-only">{parsed.hint}</NoResultsItem>
-      )}
-      {!parsed.staffDisabled && effectiveQuery.length < 2 && (
-        <NoResultsItem value="Type at least 2 characters">
-          Type at least 2 characters to search staff
-        </NoResultsItem>
-      )}
-      {!parsed.staffDisabled && effectiveQuery.length >= 2 && (
-        <StaffResultItems
-          staff={staff}
-          effectiveQuery={effectiveQuery}
-          isLoading={isLoading}
-          onSelectResult={onSelectResult}
-        />
-      )}
-    </CommandGroup>
-  )
-}
-
-function SearchStatusItems({ isLoading, isError, hasQuery }) {
-  return (
-    <>
-      {isLoading && hasQuery && (
-        <CommandItem disabled value="Loading" className={COMMAND_ITEM_CLASSNAME}>
-          <div className="flex min-w-0 items-start gap-3">
-            <LeadingIcon Icon={Sparkles} tone="amber" />
-            <span className="font-mono text-[10px] text-muted-foreground">Searching…</span>
-          </div>
-        </CommandItem>
-      )}
-
-      {isError && (
-        <CommandItem disabled value="Error" className={COMMAND_ITEM_CLASSNAME}>
-          <span className="font-mono text-[10px] text-muted-foreground">Search failed. Try again.</span>
-        </CommandItem>
-      )}
-    </>
-  )
-}
-
-function OmniSearchFooter({ isAdmin }) {
-  return (
-    <div className="border-t bg-muted/20 px-4 py-2 text-muted-foreground">
-      <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-tight">
-        <span>Enter to open</span>
-        <span className="opacity-50">·</span>
-        <span>Esc to close</span>
-        <span className="opacity-50">·</span>
-        <span className="rounded-full border bg-card px-2 py-0.5 text-[oklch(0.70_0.15_230)]">
-          &gt; pages
-        </span>
-        <span className="rounded-full border bg-card px-2 py-0.5 text-[oklch(0.75_0.18_55)]">
-          # patients
-        </span>
-        <span
-          className={cn(
-            "rounded-full border bg-card px-2 py-0.5 text-[oklch(0.65_0.22_15)]",
-            !isAdmin && "opacity-50"
-          )}
-        >
-          @ staff
-        </span>
-      </div>
-    </div>
   )
 }
 
@@ -1285,10 +177,11 @@ function OmniSearchConfirmationDialog({
   onOpenChange,
   onCancel,
   onConfirm,
+  onCloseAutoFocus,
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-lg">
+      <AlertDialogContent className="max-w-lg" onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle className="font-display text-xl">
             {pendingExecution?.kind === 'patient_identity' ? 'Confirm Patient Identity' : 'Confirm Sensitive Action'}
@@ -1377,184 +270,27 @@ function OmniSearchConfirmationDialog({
   )
 }
 
-function useOmniSearchDialogModel({ inputRef, navigate }) {
-  const { user, facilityCode } = useAuth()
-  const role = user?.role || ''
-  const isAdmin = role === ROLES.ADMIN
-  const isClinical = isUserClinical(role)
-
-  const {
-    open,
-    setOpen,
-    recentPages,
-    draftQuery,
-    setDraftQuery,
-    clearDraftQuery,
-  } = useOmniSearch()
-  const [rawQuery, setRawQueryState] = React.useState(() => draftQuery || '')
-  const [confirmOpen, setConfirmOpen] = React.useState(false)
-  const [pendingExecution, setPendingExecution] = React.useState(null)
-  const { data: deploymentCapabilities } = useSystemCapabilities({ enabled: Boolean(user && open) })
-  const aiOmniEnabled = deploymentCapabilities?.features?.ai_omni_nl === true
-
-  const parsed = React.useMemo(
-    () => parseQuery(rawQuery, { isAdmin, isClinical }),
-    [rawQuery, isAdmin, isClinical]
-  )
-
-  const effectiveQuery = parsed.effectiveQuery
-  const mode = parsed.mode
-  const [serverQuery, setServerQuery] = React.useState(effectiveQuery)
-
-  const suggestedCommands = React.useMemo(
-    () => buildSuggestedCommands({ isAdmin, isClinical }),
-    [isAdmin, isClinical]
-  )
-
-  const setRawQuery = React.useCallback((value) => {
-    setRawQueryState(value)
-    setDraftQuery(value)
-  }, [setDraftQuery])
-
-  const closeDialogAndClearDraft = React.useCallback(() => {
-    clearDraftQuery()
-    setRawQueryState('')
-    setOpen(false)
-  }, [clearDraftQuery, setOpen])
-
-  const handleDialogOpenChange = React.useCallback(
-    (nextOpen) => {
-      setOpen(nextOpen)
-    },
-    [setOpen]
-  )
-
-  React.useEffect(() => {
-    if (!open) return
-
-    // Ensure focus moves to the input after the dialog portal is mounted.
-    const id = window.setTimeout(() => inputRef.current?.focus(), 0)
-    return () => window.clearTimeout(id)
-  }, [open, inputRef])
-
-  React.useEffect(() => {
-    if (open) {
-      setRawQueryState(draftQuery || '')
-    }
-  }, [draftQuery, open])
-
-  React.useEffect(() => {
-    if (!open || effectiveQuery.length === 0) {
-      setServerQuery('')
-      return
-    }
-
-    const id = window.setTimeout(() => setServerQuery(effectiveQuery), 150)
-    return () => window.clearTimeout(id)
-  }, [open, effectiveQuery])
-
-  const isDebouncing = effectiveQuery !== serverQuery
-
-  const serverEnabled =
-    mode !== 'pages' && !(mode === 'staff' && parsed.staffDisabled) && Boolean(facilityCode)
-
-  const { data, isLoading, isError } = useOmniSearchResults({
-    open,
-    facilityCode,
-    q: serverQuery,
-    // For empty query, always fetch recents without narrowing types (prevents duplicate calls
-    // when switching between operator modes like `#`/`note` with no search text yet).
-    types: serverQuery.length === 0 ? null : parsed.types,
-    limit: 8,
-    enabled: serverEnabled && !isDebouncing,
-  })
-
-  const groups = data?.groups || EMPTY_GROUPS
-  const aiIntentEnabled = aiOmniEnabled && serverEnabled && !isDebouncing && mode === 'all'
-  const {
-    data: aiIntentData,
-    isLoading: isAiIntentLoading,
-    isError: isAiIntentError,
-  } = useOmniIntentPreview({
-    open,
-    query: serverQuery,
-    mode,
-    enabled: aiIntentEnabled,
-  })
+function useSearchPreview({ scope, enabled, serverQuery, onSelectAndClose, confirm }) {
+  const intent = useOmniIntentPreview({ scope, open: enabled, query: serverQuery, enabled })
   const executePreviewMutation = useOmniExecutePreview()
-
-  const aiIntentResult = aiIntentData?.result || null
-  const aiIntentPreview = aiIntentResult?.preview || null
-  const aiIntentHref = buildOmniTargetHref(aiIntentResult?.target_route)
+  const aiIntentData = enabled && intent.isSuccess ? intent.data : null
+  const aiIntentResult = aiIntentData?.result
+  const aiIntentPreview = aiIntentResult?.preview
   const aiIntentBand = aiIntentData?.confidence_band || 'needs_review'
   const aiIntentFallback = Boolean(aiIntentResult?.fallback_to_legacy)
   const aiIntentBlocked = aiIntentPreview?.allowed === false
-  const aiIntentConfirmationRequired = Boolean(aiIntentResult?.requires_confirmation)
-
-  const actions = React.useMemo(() => {
-    if (!effectiveQuery) return []
-    if (mode !== 'all') return []
-    return matchLocalItems(
-      getOmniActionsForRole(role).map((a) => ({
-        ...a,
-        keywords: a.keywords || [],
-      })),
-      effectiveQuery,
-      8
-    )
-  }, [role, effectiveQuery, mode])
-
-  const pages = React.useMemo(() => {
-    if (!effectiveQuery) return []
-    if (mode !== 'all' && mode !== 'pages') return []
-    return matchLocalItems(
-      getStaticPagesForRole(role).map((p) => ({
-        ...p,
-        keywords: p.keywords || [],
-      })),
-      effectiveQuery,
-      8
-    )
-  }, [role, effectiveQuery, mode])
-
-  const allowedStaticPaths = React.useMemo(() => getStaticPathSetForRole(role), [role])
-  const visibleRecentPages = React.useMemo(() => {
-    const filtered = (recentPages || []).filter((p) => allowedStaticPaths.has(p.path))
-    return filtered.slice(0, 8)
-  }, [recentPages, allowedStaticPaths])
-
-  const onSelectAndClose = React.useCallback(
-    (to) => {
-      closeDialogAndClearDraft()
-      if (to) navigate(to)
-    },
-    [closeDialogAndClearDraft, navigate]
-  )
-
-  const closeConfirmation = React.useCallback(() => {
-    setConfirmOpen(false)
-    setPendingExecution(null)
-  }, [])
-
-  const handleConfirmExecution = React.useCallback(() => {
-    const target = pendingExecution?.href
-    closeConfirmation()
-    if (target) {
-      clearDraftQuery()
-      setRawQueryState('')
-      navigate(target)
-    }
-  }, [clearDraftQuery, closeConfirmation, navigate, pendingExecution?.href])
-
-  const patientNameCounts = React.useMemo(
-    () => buildPatientNameCounts([...(groups.recent_patients || []), ...(groups.patients || [])]),
-    [groups.patients, groups.recent_patients]
-  )
+  const confirmationRequired = Boolean(aiIntentResult?.requires_confirmation)
+  const current = React.useRef(null)
+  React.useLayoutEffect(() => {
+    current.current = enabled ? { data: aiIntentData } : null
+    return () => { current.current = null }
+  }, [enabled, aiIntentData, serverQuery])
 
   const handleRunAiPreview = React.useCallback(async () => {
-    if (!serverQuery || serverQuery.length < 2) return
+    const request = current.current
+    if (!aiIntentData || request?.data !== aiIntentData) return
     if (aiIntentFallback) {
-      toast.info('Low-confidence intent. Use standard results below.')
+      toast.info('Low-confidence intent. Use standard results.')
       return
     }
     if (aiIntentBlocked) {
@@ -1580,6 +316,7 @@ function useOmniSearchDialogModel({ inputRef, navigate }) {
         text: serverQuery,
         intent: intentPayload,
       })
+      if (current.current !== request) return
       const previewIntent = previewEnvelope?.result?.intent || {}
       const previewDecision = previewEnvelope?.result?.preview || {}
       const href = buildOmniTargetHref(previewIntent.target_route)
@@ -1591,295 +328,335 @@ function useOmniSearchDialogModel({ inputRef, navigate }) {
       }
 
       if (previewDecision.requires_confirmation || previewIntent.requires_confirmation) {
-        setOpen(false)
-        setPendingExecution({
+        confirm({
           href,
           intent: previewIntent,
           preview: previewDecision,
           confidenceBand: previewEnvelope?.confidence_band || aiIntentBand,
         })
-        setConfirmOpen(true)
         return
       }
 
       onSelectAndClose(href)
     } catch (error) {
+      if (current.current !== request) return
       toast.error(error?.message || 'Unable to preview AI command.')
     }
   }, [
     aiIntentBand,
     aiIntentBlocked,
-    aiIntentData?.confidence,
+    aiIntentData,
     aiIntentFallback,
     aiIntentPreview?.denial_reasons,
     aiIntentResult,
     executePreviewMutation,
     onSelectAndClose,
     serverQuery,
-    setOpen,
+    confirm,
   ])
 
-  const handleConfirmPatient = React.useCallback(
-    (execution) => {
-      setOpen(false)
-      setPendingExecution(execution)
-      setConfirmOpen(true)
-    },
-    [setOpen]
-  )
-
-  const handleRunAction = React.useCallback(
-    (action) => {
-      closeDialogAndClearDraft()
-      action.run({ navigate, user })
-    },
-    [closeDialogAndClearDraft, navigate, user]
-  )
-
-  const handleConfirmationOpenChange = React.useCallback(
-    (nextOpen) => (!nextOpen ? closeConfirmation() : setConfirmOpen(nextOpen)),
-    [closeConfirmation]
-  )
-
-  const hasQuery = rawQuery.trim().length > 0
-  const serverQueryReady = effectiveQuery.length === 0 || effectiveQuery.length >= 2
-  const isSearching = isLoading || isDebouncing
-  const showAiIntentPreview = aiOmniEnabled && hasQuery && mode === 'all' && serverEnabled && serverQueryReady && serverQuery.length >= 2
-  const aiIntentDisabled = aiIntentFallback || aiIntentBlocked || executePreviewMutation.isPending
-  const hasAiIntentContent =
-    showAiIntentPreview && (isAiIntentLoading || isAiIntentError || Boolean(aiIntentResult))
-
-  let aiIntentNote = null
-  if (aiIntentFallback) {
-    aiIntentNote = 'Low confidence. Falling back to standard results.'
-  } else if (aiIntentBlocked) {
-    aiIntentNote = aiIntentPreview?.denial_reasons?.[0] || 'Not allowed for this role or scope.'
-  } else if (aiIntentConfirmationRequired) {
-    aiIntentNote = 'Confirmation required before navigation.'
-  }
-
-  const aiIntentPreviewGroup = {
-    show: showAiIntentPreview,
-    isLoading: isAiIntentLoading,
-    isError: isAiIntentError,
-    result: aiIntentResult,
-    href: aiIntentHref,
-    confidenceBand: aiIntentBand,
-    isBlocked: aiIntentBlocked,
-    isFallback: aiIntentFallback,
-    confirmationRequired: aiIntentConfirmationRequired,
-    note: aiIntentNote,
-    disabled: aiIntentDisabled,
-    serverQuery,
-  }
-
-  const patientPickerItems =
-    (mode === 'patients' || mode === 'patient_action') && effectiveQuery.length < 2
-      ? groups.recent_patients || []
-      : groups.patients || []
-
-  const showEmpty =
-    hasQuery &&
-    !hasAiIntentContent &&
-    !isSearching &&
-    !isError &&
-    mode !== 'pages' &&
-    actions.length === 0 &&
-    pages.length === 0 &&
-    (mode === 'patients' || mode === 'patient_action'
-      ? patientPickerItems.length === 0
-      : mode === 'staff'
-        ? !parsed.staffDisabled && effectiveQuery.length >= 2 && (groups.staff || []).length === 0
-        : (groups.patients || []).length === 0 &&
-          (groups.wards || []).length === 0 &&
-          (groups.encounters || []).length === 0 &&
-          (groups.appointments || []).length === 0 &&
-          (groups.admissions || []).length === 0 &&
-          (groups.staff || []).length === 0 &&
-          (groups.visits || []).length === 0 &&
-          (groups.clinics || []).length === 0 &&
-          (groups.laboratory || []).length === 0 &&
-          (groups.billing || []).length === 0 &&
-          (groups.inventory || []).length === 0 &&
-          (groups.referrals || []).length === 0)
+  let note = null
+  if (aiIntentFallback) note = 'Low confidence. Use standard results.'
+  else if (aiIntentBlocked) note = aiIntentPreview?.denial_reasons?.[0] || 'Action is not permitted.'
+  else if (confirmationRequired) note = 'Confirmation required before navigation.'
 
   return {
-    actions,
-    aiIntentBand,
-    aiIntentBlocked,
-    aiIntentConfirmationRequired,
-    aiIntentDisabled,
-    aiIntentFallback,
-    aiIntentHref,
-    aiIntentNote,
-    aiIntentPreviewGroup,
-    aiIntentResult,
-    closeConfirmation,
-    confirmOpen,
-    effectiveQuery,
-    groups,
-    handleConfirmExecution,
-    handleConfirmPatient,
-    handleDialogOpenChange,
-    handleConfirmationOpenChange,
-    handleRunAction,
-    handleRunAiPreview,
-    hasQuery,
-    isAdmin,
-    isAiIntentError,
-    isAiIntentLoading,
-    isError,
-    isLoading,
-    mode,
-    onSelectAndClose,
-    open,
-    pages,
-    parsed,
-    patientNameCounts,
-    patientPickerItems,
-    pendingExecution,
-    rawQuery,
-    role,
-    serverEnabled,
-    serverQuery,
-    serverQueryReady,
-    setRawQuery,
-    showAiIntentPreview,
-    showEmpty,
-    suggestedCommands,
-    visibleRecentPages,
+    onRunPreview: handleRunAiPreview,
+    preview: {
+      show: enabled && (intent.isLoading || intent.isError || Boolean(aiIntentResult)),
+      isLoading: intent.isLoading,
+      isError: intent.isError,
+      result: aiIntentResult,
+      href: buildOmniTargetHref(aiIntentResult?.target_route),
+      confidenceBand: aiIntentBand,
+      isBlocked: aiIntentBlocked,
+      isFallback: aiIntentFallback,
+      disabled: aiIntentFallback || aiIntentBlocked || executePreviewMutation.isPending,
+      confirmationRequired,
+      note,
+    },
   }
 }
 
+function PageResults({ pages, heading, onSelect }) {
+  if (!pages.length) return null
+  return (
+    <CommandGroup heading={heading}>
+      {pages.map(page => (
+        <CommandItem
+          key={page.path}
+          value={'page:' + page.path}
+          onSelect={() => onSelect(page.path)}
+          className={COMMAND_ITEM_CLASSNAME}
+        >
+          <LeadingIcon Icon={page.action ? RouteIcon : FileText} />
+          <span className="min-w-0 truncate font-medium">{page.action ? page.label : page.title || page.label}</span>
+          <span className="ml-auto max-w-[50%] truncate text-xs text-muted-foreground">{page.path}</span>
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  )
+}
+
+function RecordGroup({ group, action, onSelect, onConfirm }) {
+  const { id, heading, rows } = group
+  const Icon = RECORD_ICONS[id]
+  return (
+    <CommandGroup heading={heading}>
+      {id === 'patients' ? (
+        <PatientResults rows={rows} action={action} onSelect={onSelect} onConfirm={onConfirm} />
+      ) : rows.map(({ item, href, title, description }) => (
+        <CommandItem
+          key={item.id}
+          value={id + ':' + item.id}
+          onSelect={() => onSelect(href)}
+          className={COMMAND_ITEM_CLASSNAME}
+        >
+          <LeadingIcon Icon={Icon} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{title}</span>
+            {description && <span className="block truncate text-xs text-muted-foreground">{description}</span>}
+          </span>
+          {item.status_label && item.status_label !== description && (
+            <span className="max-w-[32%] truncate text-xs text-muted-foreground">{item.status_label}</span>
+          )}
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  )
+}
+
+function ScopeSuggestions({ scopes, onChoose }) {
+  return (
+    <CommandGroup heading="Search shortcuts">
+      {scopes.map(scope => (
+        <CommandItem
+          key={scope.id}
+          value={'scope:' + scope.id}
+          onSelect={() => onChoose(scope, '')}
+          className={COMMAND_ITEM_CLASSNAME}
+        >
+          <span>{scope.label}</span>
+          <kbd className="ml-auto text-xs text-muted-foreground">{scope.prefix}</kbd>
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  )
+}
+
+function SearchFooter({ parsed, scopes, onChoose, onShortcuts }) {
+  return (
+    <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+      <select
+        aria-label="Search in"
+        value={parsed.scope.id}
+        className="h-9 min-w-0 max-w-[58%] rounded-md border bg-card px-2 font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
+        onKeyDown={event => event.stopPropagation()}
+        onChange={event => onChoose(scopes.find(scope => scope.id === event.target.value))}
+      >
+        {parsed.mode === 'shortcuts' && <option value="shortcuts">Shortcuts</option>}
+        {parsed.staffDisabled && <option disabled value="staff">Staff</option>}
+        {scopes.map(scope => (
+          <option key={scope.id} value={scope.id}>
+            {scope.label}{scope.prefix && '  ·  ' + scope.prefix}
+          </option>
+        ))}
+      </select>
+      <div className="flex items-center gap-3 [&_kbd]:rounded [&_kbd]:border [&_kbd]:bg-card [&_kbd]:px-1 [&_kbd]:py-0.5 [&_kbd]:font-sans">
+        <span className="hidden sm:inline"><kbd>↑ ↓</kbd> Move</span>
+        <span className="hidden sm:inline"><kbd>Alt ↑ ↓</kbd> Group</span>
+        <span className="hidden sm:inline"><kbd>Enter</kbd> Open</span>
+        <span className="hidden sm:inline"><kbd>Esc</kbd> Close</span>
+        <button
+          type="button"
+          className="h-9 whitespace-nowrap rounded px-1 text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
+          onKeyDown={event => event.stopPropagation()}
+          onClick={onShortcuts}
+        >
+          {parsed.mode === 'shortcuts' ? 'Back to search' : <><kbd>?</kbd> Shortcuts</>}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function searchStatus({ parsed, search, hasResults, tooLong, facilityCode }) {
+  if (parsed.staffDisabled) return 'Staff search is admin-only.'
+  if (tooLong) return 'Use up to 120 characters.'
+  if (parsed.mode === 'shortcuts') return hasResults ? null : 'No matching shortcuts'
+  if (parsed.mode === 'pages') return hasResults ? null : 'No matching pages'
+  if (!facilityCode) return 'Choose a facility to search records.'
+  if (search.isError) return 'Could not load records.'
+  if (search.isLoading) return parsed.effectiveQuery ? 'Searching…' : 'Loading recent patients…'
+  const incomplete = parsed.effectiveQuery && search.data?.index_status?.some(index =>
+    (!parsed.types || parsed.types.includes(index.resource_type)) &&
+    ['rebuilding', 'failed', 'stale'].includes(index.status))
+  if (incomplete) return 'Some records may be missing or out of date.'
+  if (hasResults) return null
+  if (parsed.effectiveQuery.length < 2) {
+    if (parsed.mode === 'patients' || parsed.mode === 'patient_action') {
+      return 'Type at least 2 characters of a patient name or MRN.'
+    }
+    return 'Type at least 2 characters to search ' + (parsed.mode === 'all' ? 'records' : parsed.scope.label.toLowerCase()) + '.'
+  }
+  return 'No results found. Check the spelling or try a shorter search.'
+}
+
+function useSearchModel({ open, scope, recentPages, raw, delay }) {
+  const { user, facilityCode } = useAuth()
+  const role = user?.role
+  const isAdmin = role === ROLES.ADMIN
+  const isClinical = ROLE_GROUPS.CLINICAL.includes(role)
+  const { data: capabilities } = useSystemCapabilities({ enabled: Boolean(user && open) })
+  const scopes = React.useMemo(() => searchScopes({ isAdmin, isClinical }), [isAdmin, isClinical])
+  const parsed = React.useMemo(() => parseQuery(raw, { isAdmin, isClinical }), [raw, isAdmin, isClinical])
+  const { mode, effectiveQuery: q, types } = parsed
+  const index = React.useMemo(() => indexPages(availablePages(user, capabilities?.features)), [user, capabilities?.features])
+  const hasQuery = Boolean(raw.trim())
+  const tooLong = q.length > 120 && Array.from(q).length > 120
+  const pages = React.useMemo(() => {
+    if (!open || tooLong || (mode !== 'all' && mode !== 'pages')) return []
+    if (hasQuery) return findPages(index, q, mode === 'pages')
+    const allowed = new Set(index.map(entry => entry.page.path))
+    return recentPages.filter(page => allowed.has(page.path))
+  }, [index, q, mode, recentPages, hasQuery, tooLong, open])
+
+  const recents = !q && (mode === 'all' || mode === 'patients' || mode === 'patient_action')
+  const search = useOmniSearchResults({
+    enabled: open && Boolean(facilityCode) && mode !== 'pages' && mode !== 'shortcuts' && !parsed.staffDisabled && !tooLong && (recents || q.length >= 2),
+    scope, q, delay,
+    types: recents ? null : types,
+    limit: !recents && types ? 25 : 8,
+  })
+  const groups = React.useMemo(() =>
+    recordResults(search.data?.groups, parsed, { role, isAdmin }), [search.data, parsed, role, isAdmin])
+  const suggestions = React.useMemo(() => suggestedScopes(scopes, parsed, isClinical), [scopes, parsed, isClinical])
+  const status = searchStatus({
+    parsed, search, tooLong, facilityCode,
+    hasResults: pages.length + groups.length + suggestions.length > 0,
+  })
+  const aiEnabled = capabilities?.features?.ai_omni_nl === true && search.ready && mode === 'all' && q.length >= 2
+  const retry = search.isError ? search.retry : null
+  return { parsed, pages, groups, scopes, suggestions, hasQuery, status, aiEnabled, retry }
+}
+
+const emptyDraft = { raw: '', delay: 0, ts: 0 }
+
 export function OmniSearchDialog() {
-  const inputRef = React.useRef(null)
   const navigate = useNavigate()
-  const dialog = useOmniSearchDialogModel({ inputRef, navigate })
+  const inputRef = React.useRef(null)
+  const listRef = React.useRef(null)
+  const { open, setOpen, scope, recentPages, returnFocus } = useOmniSearch()
+  const [draft, setDraft] = React.useState(emptyDraft)
+  const [pending, setPending] = React.useState(null)
+  const { raw, delay } = draft
+  const model = useSearchModel({ open, scope, recentPages, raw, delay })
+  const { parsed, pages, groups, scopes, suggestions, hasQuery, status, aiEnabled } = model
+
+  React.useEffect(() => {
+    if (open || !draft.ts) return
+    const remaining = DRAFT_QUERY_TTL_MS - (Date.now() - draft.ts)
+    const timer = window.setTimeout(() => setDraft(emptyDraft), Math.max(0, remaining))
+    return () => window.clearTimeout(timer)
+  }, [draft.ts, open])
+
+  const select = React.useCallback(href => {
+    setPending(null)
+    setDraft(emptyDraft)
+    setOpen(false)
+    navigate(href)
+  }, [navigate, setOpen])
+  const confirm = React.useCallback(execution => {
+    setOpen(false)
+    setPending(execution)
+  }, [setOpen])
+  const ai = useSearchPreview({ scope, enabled: aiEnabled, serverQuery: parsed.effectiveQuery, onSelectAndClose: select, confirm })
+
+  function changeQuery(value, previous = draft.previous) {
+    // Coalesce ordinary typing. Pasted, replaced and scanned terms need less delay.
+    const typing = value.startsWith(raw) && value.length === raw.length + 1
+    const ts = Date.now()
+    const cadence = Math.min(145, Math.max(60, ts - draft.ts + 24))
+    setDraft({
+      raw: value, delay: typing ? cadence : 45, ts,
+      previous: value.trimStart().startsWith('?') ? previous : undefined,
+    })
+    if (listRef.current) listRef.current.scrollTop = 0
+  }
+
+  function restoreFocus(event) {
+    event.preventDefault()
+    if (returnFocus.current?.isConnected) returnFocus.current.focus()
+  }
+
+  function toggleShortcuts() {
+    if (parsed.mode === 'shortcuts') changeQuery(draft.previous?.raw || '')
+    else changeQuery('?', { raw, term: parsed.effectiveQuery })
+    inputRef.current?.focus()
+  }
+
+  function chooseScope(next, term = parsed.effectiveQuery) {
+    const query = parsed.mode === 'shortcuts' ? draft.previous?.term || '' : term
+    changeQuery((next.prefix ? next.prefix + ' ' : '') + query)
+    inputRef.current?.focus()
+  }
 
   return (
     <>
       <CommandDialog
-      open={dialog.open}
-      onOpenChange={dialog.handleDialogOpenChange}
-      title="Omni Search"
-      description="Search patients, pages, or actions."
-      contentClassName="sm:max-w-2xl rounded-2xl border-border/60 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80"
-      commandProps={{ shouldFilter: false }}
-      commandClassName={cn(
-        "bg-card text-foreground",
-        "font-heading",
-        // Input styling
-        "[&_[data-slot=command-input-wrapper]]:h-14 [&_[data-slot=command-input-wrapper]]:gap-3 [&_[data-slot=command-input-wrapper]]:px-4",
-        "[&_[data-slot=command-input-wrapper]]:bg-gradient-to-r [&_[data-slot=command-input-wrapper]]:from-muted/50 [&_[data-slot=command-input-wrapper]]:via-muted/20 [&_[data-slot=command-input-wrapper]]:to-muted/50",
-        "[&_[data-slot=command-input]]:text-[15px]",
-        // Group headings
-        "[&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-widest",
-        // Items (sane defaults; fine-grained styles applied per item)
-        "[&_[cmdk-item]]:rounded-xl"
-      )}
-    >
-      <CommandInput
-        ref={inputRef}
-        placeholder="Type a command or search..."
-        value={dialog.rawQuery}
-        onValueChange={dialog.setRawQuery}
-        className="font-heading tracking-tight"
-      />
-
-      <CommandList className="chronicle-scrollbar max-h-[420px]">
-        {dialog.showEmpty && <CommandEmpty>No results found.</CommandEmpty>}
-
-        <AiIntentPreviewGroup
-          preview={dialog.aiIntentPreviewGroup}
-          onRunPreview={dialog.handleRunAiPreview}
+        open={open && !pending}
+        onOpenChange={setOpen}
+        title="Omni Search"
+        description="Search pages, actions and records. Use arrow keys to move and Enter to open."
+        contentClassName="top-[10dvh] max-h-[82dvh] translate-y-0 gap-0 rounded-2xl sm:max-w-2xl"
+        contentProps={{
+          onOpenAutoFocus: event => {
+            event.preventDefault()
+            inputRef.current?.focus()
+            inputRef.current?.select()
+          },
+          onCloseAutoFocus: pending ? event => event.preventDefault() : restoreFocus,
+        }}
+        commandProps={{ label: 'Search pages, actions and records', shouldFilter: false, vimBindings: false, loop: true }}
+        commandClassName={cn(
+          'bg-card font-heading text-foreground',
+          '[&_[data-slot=command-input-wrapper]]:h-14 [&_[data-slot=command-input-wrapper]]:shrink-0 [&_[data-slot=command-input-wrapper]]:pl-4 [&_[data-slot=command-input-wrapper]]:pr-11',
+          '[&_[data-slot=command-input]]:text-base [&_[cmdk-group-heading]]:font-semibold',
+          '[&_[cmdk-item]]:min-h-10 [&_[cmdk-item]]:rounded-lg [&_[cmdk-item][data-selected=true]]:bg-secondary [&_[cmdk-item][data-selected=true]]:text-secondary-foreground'
+        )}
+      >
+        <CommandInput
+          ref={inputRef}
+          placeholder="Type a command or search..."
+          value={raw}
+          onValueChange={changeQuery}
         />
-
-        <EmptyOmniSearchGroups
-          hasQuery={dialog.hasQuery}
-          recentPatients={dialog.groups.recent_patients}
-          visibleRecentPages={dialog.visibleRecentPages}
-          suggestedCommands={dialog.suggestedCommands}
-          patientNameCounts={dialog.patientNameCounts}
-          onSelectPage={dialog.onSelectAndClose}
-          onSelectPatient={dialog.onSelectAndClose}
-          onConfirmPatient={dialog.handleConfirmPatient}
-          onChooseCommand={dialog.setRawQuery}
-        />
-
-        <PagesOnlyResults
-          hasQuery={dialog.hasQuery}
-          mode={dialog.mode}
-          pages={dialog.pages}
-          onSelectPage={dialog.onSelectAndClose}
-        />
-
-        <ActionResultsGroup
-          hasQuery={dialog.hasQuery}
-          mode={dialog.mode}
-          actions={dialog.actions}
-          onRunAction={dialog.handleRunAction}
-        />
-
-        <PageResultsGroup
-          hasQuery={dialog.hasQuery}
-          mode={dialog.mode}
-          pages={dialog.pages}
-          onSelectPage={dialog.onSelectAndClose}
-        />
-
-        <PatientResultsGroup
-          hasQuery={dialog.hasQuery}
-          serverEnabled={dialog.serverEnabled}
-          serverQueryReady={dialog.serverQueryReady}
-          mode={dialog.mode}
-          effectiveQuery={dialog.effectiveQuery}
-          patientPickerItems={dialog.patientPickerItems}
-          patientAction={dialog.parsed.patientAction}
-          isLoading={dialog.isLoading}
-          patientNameCounts={dialog.patientNameCounts}
-          onSelectPatient={dialog.onSelectAndClose}
-          onConfirmPatient={dialog.handleConfirmPatient}
-        />
-
-        <AllModeServerGroups
-          hasQuery={dialog.hasQuery}
-          mode={dialog.mode}
-          serverEnabled={dialog.serverEnabled}
-          serverQueryReady={dialog.serverQueryReady}
-          groups={dialog.groups}
-          role={dialog.role}
-          isAdmin={dialog.isAdmin}
-          effectiveQuery={dialog.effectiveQuery}
-          isLoading={dialog.isLoading}
-          onSelectResult={dialog.onSelectAndClose}
-        />
-
-        <StaffModeGroup
-          hasQuery={dialog.hasQuery}
-          mode={dialog.mode}
-          parsed={dialog.parsed}
-          effectiveQuery={dialog.effectiveQuery}
-          staff={dialog.groups.staff}
-          isLoading={dialog.isLoading}
-          onSelectResult={dialog.onSelectAndClose}
-        />
-
-        <SearchStatusItems
-          isLoading={dialog.isLoading}
-          isError={dialog.isError}
-          hasQuery={dialog.hasQuery}
-        />
+        <CommandList ref={listRef} className="chronicle-scrollbar max-h-[min(28rem,calc(82dvh-7rem))] py-1">
+          {hasQuery && <PageResults heading={parsed.mode === 'pages' ? 'Pages' : 'Pages and actions'} pages={pages} onSelect={select} />}
+          {hasQuery && suggestions.length > 0 && <ScopeSuggestions scopes={suggestions} onChoose={chooseScope} />}
+          {groups.map(group => (
+            <RecordGroup key={group.id} group={group} action={parsed.patientAction} onSelect={select} onConfirm={confirm} />
+          ))}
+          {!hasQuery && <PageResults heading="Recent Pages" pages={pages} onSelect={select} />}
+          {!hasQuery && <ScopeSuggestions scopes={suggestions} onChoose={chooseScope} />}
+          <AiIntentPreviewGroup {...ai} />
+          {status && <div role="status" className="px-5 py-4 text-sm text-muted-foreground">{status}</div>}
+          {model.retry && (
+            <CommandItem value="retry" className={COMMAND_ITEM_CLASSNAME} onSelect={() => model.retry()}>
+              Retry search
+            </CommandItem>
+          )}
         </CommandList>
-
-        <OmniSearchFooter isAdmin={dialog.isAdmin} />
+        <SearchFooter parsed={parsed} scopes={scopes} onChoose={chooseScope} onShortcuts={toggleShortcuts} />
       </CommandDialog>
 
       <OmniSearchConfirmationDialog
-        open={dialog.confirmOpen}
-        pendingExecution={dialog.pendingExecution}
-        onOpenChange={dialog.handleConfirmationOpenChange}
-        onCancel={dialog.closeConfirmation}
-        onConfirm={dialog.handleConfirmExecution}
+        open={Boolean(pending)}
+        pendingExecution={pending}
+        onCloseAutoFocus={restoreFocus}
+        onOpenChange={next => { if (!next) setPending(null) }}
+        onCancel={() => setPending(null)}
+        onConfirm={() => select(pending.href)}
       />
     </>
   )

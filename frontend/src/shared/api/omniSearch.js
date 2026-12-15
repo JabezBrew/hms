@@ -197,6 +197,6 @@ export const omniSearchApi = {
     if (limit !== undefined && limit !== null) {
       params.limit = limit
     }
-    return apiClient.get('/search/omni/', { params })
+    return apiClient.get('/search/omni/', { params, signal })
   },
 }

@@ -11,14 +11,15 @@ function throwIfRustV2AiDeferred() {
 }
 
 export const aiAssistantApi = {
-  parseOmniIntent: async ({ text, context } = {}) => {
+  parseOmniIntent: async ({ text, context, signal } = {}) => {
     throwIfRustV2AiDeferred()
     try {
       return await apiClient.post('/ai/omni/parse/', {
         text,
         ...(context ? { context } : {}),
-      })
+      }, { signal })
     } catch (error) {
+      if (error?.name === 'AbortError') throw error
       throw new Error(handleApiError(error, 'Failed to parse AI intent'))
     }
   },

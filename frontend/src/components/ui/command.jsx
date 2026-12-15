@@ -30,6 +30,7 @@ const CommandDialog = forwardRef(({
   title = "Command Palette",
   description = "Search for a command to run...",
   commandProps = {},
+  contentProps = {},
   commandClassName,
   contentClassName,
   children,
@@ -37,11 +38,11 @@ const CommandDialog = forwardRef(({
 }, ref) => {
   return (
     <Dialog {...props} ref={ref}>
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
-      <DialogContent className={cn("overflow-hidden p-0", contentClassName)}>
+      <DialogContent {...contentProps} className={cn("overflow-hidden p-0", contentClassName)}>
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
         <Command
           {...commandProps}
           className={cn(

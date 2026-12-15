@@ -1,63 +1,45 @@
-import { ROLE_GROUPS, ROLES } from '@/shared/constants/roles'
+// Aliases enrich an existing, admitted destination. They never grant access or
+// create a second entry for the same route.
+export const pageAliases = new Map([
+  ['/', ['home', 'dashboard']],
+  ['/patients', ['patient registry', 'patient list', 'find patient', 'medical records', 'mrn']],
+  ['/patients/my-patients', ['my caseload', 'my charts']],
+  ['/patients/find-or-register', ['patient lookup', 'patient registration']],
+  ['/wards', ['beds', 'bed management', 'ward list']],
+  ['/ward-board', ['ward tasks', 'ward rounds', 'bed board', 'wardboard']],
+  ['/admissions/requests', ['admission queue', 'pending admissions']],
+  ['/care-areas/outpatient', ['opd', 'outpatients']],
+  ['/care-areas/inpatient', ['ipd', 'inpatients']],
+  ['/care-areas/emergency', ['er', 'ed', 'a&e', 'emergency department']],
+  ['/encounters', ['visits', 'consultations']],
+  ['/appointments', ['calendar', 'appointments', 'bookings', 'waiting list']],
+  ['/practitioner-availability', ['schedule slots', 'availability']],
+  ['/laboratory/results', ['lab reports', 'test results']],
+  ['/laboratory/orders', ['test orders', 'lab requests']],
+  ['/laboratory/catalog', ['lab tests', 'test catalogue']],
+  ['/pharmacy/dispensing', ['dispense', 'prescriptions', 'pharmacy queue', 'medications']],
+  ['/inventory/items', ['stock', 'stock levels', 'supplies']],
+  ['/inventory/locations', ['stores', 'stock locations']],
+  ['/inventory/suppliers', ['vendors']],
+  ['/inventory/grns', ['goods received', 'goods receipt']],
+  ['/billing/invoices', ['bills', 'patient bills']],
+  ['/billing/payments', ['receipts', 'cashier']],
+  ['/billing/claims', ['insurance claims']],
+  ['/settings/security', ['password', 'passkeys', 'mfa', 'two factor authentication']],
+  ['/settings/preferences', ['theme', 'dark mode']],
+  ['/settings/profile', ['my account']],
+  ['/staff', ['employees', 'staff directory']],
+  ['/admin/organization/duty-roster', ['rota', 'shifts']],
+  ['/referrals/inbox', ['incoming referrals']],
+  ['/referrals/sent', ['outgoing referrals']],
+])
 
-function roleAllowed(roles, role) {
-  if (!roles || roles.length === 0) return true
-  return roles.includes(role)
-}
-
-export function getOmniActionsForRole(role) {
-  const r = role || ''
-  return OMNI_ACTIONS.filter((action) => roleAllowed(action.roles, r))
-}
-
-const OMNI_ACTIONS = Object.freeze([
-  {
-    id: 'patients.register',
-    label: 'Register patient',
-    keywords: ['patients', 'new patient', 'registration', 'create patient'],
-    roles: [ROLES.ADMIN, ROLES.RECEPTIONIST],
-    run: ({ navigate }) => navigate('/patients/create'),
-  },
-  {
-    id: 'appointments.new',
-    label: 'New appointment',
-    keywords: ['schedule', 'appointments', 'book', 'create appointment'],
-    roles: ROLE_GROUPS.APPOINTMENTS,
-    run: ({ navigate }) => navigate('/appointments/create'),
-  },
-  {
-    id: 'encounters.new',
-    label: 'New encounter',
-    keywords: ['encounters', 'visit', 'create encounter'],
-    roles: ROLE_GROUPS.ENCOUNTERS,
-    run: ({ navigate }) => navigate('/encounters/new'),
-  },
-  {
-    id: 'admissions.new',
-    label: 'New admission',
-    keywords: ['admissions', 'admit', 'ward', 'create admission'],
-    roles: ROLE_GROUPS.ADMISSIONS,
-    run: ({ navigate }) => navigate('/admissions/new'),
-  },
-  {
-    id: 'inbox.open',
-    label: 'Inbox',
-    keywords: ['inbox', 'tasks', 'notifications'],
-    roles: [
-      ROLES.ADMIN,
-      ROLES.DOCTOR,
-      ROLES.NURSE,
-      ROLES.INPATIENT_DOCTOR,
-      ROLES.PRACTITIONER,
-      ROLES.PHYSICIAN,
-    ],
-    run: ({ navigate }) => navigate('/inbox'),
-  },
-  {
-    id: 'settings.open',
-    label: 'Settings',
-    keywords: ['settings', 'preferences', 'profile', 'security'],
-    roles: null,
-    run: ({ navigate }) => navigate('/settings'),
-  },
+export const pageActions = new Map([
+  ['/patients/create', { label: 'Register patient', keywords: ['new patient', 'patient registration', 'create patient', 'add patient'] }],
+  ['/appointments/create', { label: 'New appointment', keywords: ['schedule appointment', 'book appointment', 'create appointment'] }],
+  ['/encounters/new', { label: 'New encounter', keywords: ['new visit', 'start visit', 'create encounter'] }],
+  ['/admissions/new', { label: 'New admission', keywords: ['admit patient', 'create admission'] }],
+  ['/billing/invoices/new', { label: 'New invoice', keywords: ['create invoice', 'new bill'] }],
+  ['/inbox', { label: 'Inbox', keywords: ['tasks', 'notifications'] }],
+  ['/settings', { label: 'Settings', keywords: ['settings'] }],
 ])

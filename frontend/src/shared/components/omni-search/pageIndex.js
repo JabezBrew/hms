@@ -1,110 +1,64 @@
 import { featureRoutes } from '@/app/routes/featureRoutes'
+import { canManageAppointments, canReadAppointments, schedulingPaths } from '@/features/appointments/access'
+import { canOpenNoteTemplateCatalog, NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess'
+import { canReadCatalogAdministration } from '@/features/laboratory/administration/access'
+import { canReadCatalog } from '@/features/inventory/catalog/access'
+import { canReadCategories } from '@/features/inventory/categories/access'
+import { canReadSuppliers } from '@/features/inventory/suppliers/access'
+import { canReadProcurement } from '@/features/inventory/procurement/access'
+import { canReadLocations } from '@/features/inventory/locations/access'
+import { canReadTransferList } from '@/features/inventory/transfers/access'
+import { isOpsDashboardHost } from '@/features/ops/host'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import { userCanAccess } from '@/shared/lib/access'
+import { areFeaturesEnabled } from '@/shared/lib/features'
 
-function normalizeRole(role) {
-  return role ? String(role).trim() : ''
+const extraChecks = new Map([
+  [schedulingPaths.list, canReadAppointments],
+  [schedulingPaths.create, canManageAppointments],
+  ['/appointments/services', canReadAppointments],
+  [NOTE_TEMPLATE_CATALOG_PATH, canOpenNoteTemplateCatalog],
+  ['/laboratory/catalog-administration', canReadCatalogAdministration],
+  ['/inventory/catalog', canReadCatalog],
+  ['/inventory/categories', canReadCategories],
+  ['/inventory/locations', canReadLocations],
+  ['/inventory/suppliers', canReadSuppliers],
+  ['/inventory/procurement', canReadProcurement],
+  ['/inventory/transfers', canReadTransferList],
+])
+
+// Index concrete landing paths only. Never persist params, search strings or
+// labels from the current page (which may include a patient's identity).
+export const staticPages = new Map()
+for (const route of featureRoutes) {
+  const path = route.path.replace(/\/\*$/, '')
+  if (!path.startsWith('/') || /[:*?#]/.test(path) || path === schedulingPaths.createAlias) continue
+  const crumbs = (route.breadcrumbs || []).map(crumb => crumb.label).filter(Boolean)
+  const title = route.title?.split('|')[0].trim()
+  staticPages.set(path, {
+    path,
+    label: crumbs.at(-1) || title || path,
+    title,
+    keywords: [title, ...crumbs, path].filter(Boolean),
+    roles: route.roles,
+    capabilities: route.capabilities,
+    features: route.features,
+    rustV2Supported: route.rustV2Supported,
+  })
 }
 
-function normalizeTitle(title) {
-  if (!title) return null
-  const raw = String(title)
-  // Common pattern: "Foo | Hospital Management System"
-  const head = raw.split('|')[0]
-  return head.trim() || raw.trim()
-}
-
-function routeLabel(route) {
-  const crumbs = Array.isArray(route?.breadcrumbs) ? route.breadcrumbs : []
-  for (let i = crumbs.length - 1; i >= 0; i -= 1) {
-    const label = crumbs[i]?.label
-    if (label) return String(label)
+export function availablePages(user, features) {
+  const rust = isRustV2ApiMode()
+  const pages = []
+  for (const page of staticPages.values()) {
+    if (!userCanAccess(user, page) || !areFeaturesEnabled(page.features, features)) continue
+    if (page.path === '/system/ops' && !isOpsDashboardHost()) continue
+    if (rust) {
+      if (page.rustV2Supported === false) continue
+      const check = extraChecks.get(page.path)
+      if (check && !check(user, features)) continue
+    }
+    pages.push(page)
   }
-
-  const title = normalizeTitle(route?.title)
-  if (title) return title
-
-  return route?.path || ''
-}
-
-function toKeywords(route) {
-  const keywords = new Set()
-
-  const crumbs = Array.isArray(route?.breadcrumbs) ? route.breadcrumbs : []
-  for (const crumb of crumbs) {
-    if (crumb?.label) keywords.add(String(crumb.label).toLowerCase())
-  }
-
-  const title = normalizeTitle(route?.title)
-  if (title) keywords.add(title.toLowerCase())
-
-  const path = route?.path || ''
-  for (const token of String(path).split('/')) {
-    if (!token) continue
-    keywords.add(token.toLowerCase())
-  }
-
-  return Array.from(keywords)
-}
-
-function isStaticPath(path) {
-  return Boolean(path) && !String(path).includes(':')
-}
-
-function roleAllowsRoute(route, role) {
-  const roles = route?.roles
-  if (!roles || roles.length === 0) return true
-  return roles.includes(role)
-}
-
-const ALL_STATIC_PAGES = Object.freeze(
-  featureRoutes.reduce((pages, route) => {
-    if (!isStaticPath(route?.path)) return pages
-    pages.push({
-      id: route.path,
-      path: route.path,
-      label: routeLabel(route),
-      keywords: toKeywords(route),
-      roles: route.roles,
-    })
-    return pages
-  }, [])
-)
-
-const pagesByRoleCache = new Map()
-const pathSetByRoleCache = new Map()
-const pathLabelByRoleCache = new Map()
-
-export function getStaticPagesForRole(role) {
-  const normalizedRole = normalizeRole(role)
-  if (pagesByRoleCache.has(normalizedRole)) {
-    return pagesByRoleCache.get(normalizedRole)
-  }
-
-  const pages = ALL_STATIC_PAGES.filter((page) => roleAllowsRoute(page, normalizedRole))
-  pagesByRoleCache.set(normalizedRole, pages)
   return pages
-}
-
-export function getStaticPathSetForRole(role) {
-  const normalizedRole = normalizeRole(role)
-  if (pathSetByRoleCache.has(normalizedRole)) {
-    return pathSetByRoleCache.get(normalizedRole)
-  }
-
-  const set = new Set(getStaticPagesForRole(normalizedRole).map((page) => page.path))
-  pathSetByRoleCache.set(normalizedRole, set)
-  return set
-}
-
-export function getStaticPathLabelMapForRole(role) {
-  const normalizedRole = normalizeRole(role)
-  if (pathLabelByRoleCache.has(normalizedRole)) {
-    return pathLabelByRoleCache.get(normalizedRole)
-  }
-
-  const map = new Map()
-  for (const page of getStaticPagesForRole(normalizedRole)) {
-    map.set(page.path, page.label)
-  }
-  pathLabelByRoleCache.set(normalizedRole, map)
-  return map
 }
