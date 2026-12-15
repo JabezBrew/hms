@@ -2,7 +2,7 @@ import { ChronicleClinicalPermissionsContext, chronicleClinicalPermissions } fro
 import { NotePatientContext } from '@/features/clinical-notes/NotePatientContext';
 import { patientContext as notePatientContext } from '@/features/clinical-notes/model';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 
 import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
 import { ChronicleVitalsStrip } from './ChronicleVitalsStrip';
@@ -34,50 +34,6 @@ const ProblemListSidebar = lazy(() => import('@/features/problems').then((module
 })));
 const WardRoundMode = lazy(() => import('@/features/patients/chronicle/ward-round/WardRoundMode'));
 const EMPTY_PROBLEMS = [];
-
-function useMeasuredElementHeight() {
-  const [element, setElement] = useState(null);
-  const [height, setHeight] = useState(null);
-  const ref = useCallback((node) => {
-    setElement(node);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!element) {
-      return undefined;
-    }
-
-    function updateHeight() {
-      const nextHeight = Math.ceil(element.getBoundingClientRect().height);
-      if (nextHeight <= 0) {
-        return;
-      }
-
-      setHeight((previousHeight) => (
-        previousHeight === nextHeight ? previousHeight : nextHeight
-      ));
-    }
-
-    updateHeight();
-    window.addEventListener('resize', updateHeight);
-
-    if (typeof ResizeObserver === 'undefined') {
-      return () => {
-        window.removeEventListener('resize', updateHeight);
-      };
-    }
-
-    const observer = new ResizeObserver(updateHeight);
-    observer.observe(element);
-
-    return () => {
-      window.removeEventListener('resize', updateHeight);
-      observer.disconnect();
-    };
-  }, [element]);
-
-  return { height, ref };
-}
 
 function WardBoardQuickAction({ canOpenWardBoard, onOpenWardBoard }) {
   if (!canOpenWardBoard) {
@@ -134,7 +90,6 @@ function ChronicleDeferredBodyPlaceholder() {
 function ChronicleSidebar({
   activeEncounter,
   allergies,
-  contentHeight,
   showSummary,
   canViewNursingClinical,
   isAnySlideOverOpen,
@@ -148,42 +103,38 @@ function ChronicleSidebar({
   onViewFluidTrends,
   onViewVitalsTrends,
 }) {
-  const sidebarMaxHeight = contentHeight
-    ? `min(calc(100vh - 5rem), ${contentHeight}px)`
-    : 'calc(100vh - 5rem)';
-  const sidebarBoundaryStyle = { maxHeight: sidebarMaxHeight };
-
   return (
     <div
       className={cn(
-        'lg:sticky lg:top-16 lg:z-10 lg:min-h-0 lg:self-start lg:overflow-hidden',
+        // Size the column from the chart row. A long summary scrolls within it.
+        'lg:self-stretch lg:[contain:size]',
         rustV2Mode ? 'w-full shrink-0 flex-col lg:w-[clamp(13.5rem,20vw,18rem)]' : 'hidden lg:flex lg:w-80 lg:flex-col',
         rustV2Mode && (showSummary ? 'flex' : 'hidden lg:flex'),
         isAnySlideOverOpen && 'hidden lg:hidden',
       )}
-      style={sidebarBoundaryStyle}
     >
-      <Suspense fallback={<Skeleton className="h-80 w-full rounded-lg" />}>
-        {!rustV2Mode && (
-          <div className="w-80 border-r border-border bg-muted/20 p-6">
-            <ProblemListSidebar patientId={patientId} />
-          </div>
-        )}
-        <ClinicalSummarySidebar
-          patient={patient}
-          compact={rustV2Mode}
-          problems={rustV2Mode ? problems : EMPTY_PROBLEMS}
-          medications={medications}
-          allergies={allergies}
-          vitals={recentVitals}
-          labResults={labResults}
-          encounter={activeEncounter}
-          onViewVitalsTrends={onViewVitalsTrends}
-          onViewFluidTrends={onViewFluidTrends}
-          showFluidBalance={!rustV2Mode || canViewNursingClinical}
-          style={sidebarBoundaryStyle}
-        />
-      </Suspense>
+      <div className="chronicle-sticky-pane flex min-h-0 flex-col lg:sticky lg:z-10 lg:overflow-hidden">
+        <Suspense fallback={<Skeleton className="h-80 w-full rounded-lg" />}>
+          {!rustV2Mode && (
+            <div className="w-80 border-r border-border bg-muted/20 p-6">
+              <ProblemListSidebar patientId={patientId} />
+            </div>
+          )}
+          <ClinicalSummarySidebar
+            patient={patient}
+            compact={rustV2Mode}
+            problems={rustV2Mode ? problems : EMPTY_PROBLEMS}
+            medications={medications}
+            allergies={allergies}
+            vitals={recentVitals}
+            labResults={labResults}
+            encounter={activeEncounter}
+            onViewVitalsTrends={onViewVitalsTrends}
+            onViewFluidTrends={onViewFluidTrends}
+            showFluidBalance={!rustV2Mode || canViewNursingClinical}
+          />
+        </Suspense>
+      </div>
     </div>
   );
 }
@@ -326,7 +277,6 @@ export function PatientChroniclePageContent({
   const wardRoundAdmission = wardRoundAdmissionId ? { ...(String(currentAdmissionId) === String(wardRoundAdmissionId) ? chronicleActiveAdmission : {}), id: wardRoundAdmissionId, admission_id: wardRoundAdmissionId } : null;
   const notePatient = useMemo(() => ({ ...notePatientContext(patientForChronicle), id: patientLocalId || patientId, encounterId: rustV2Mode ? workspaceContext.selectedEncounterId || null : selectedEncounter?.id || activeEncounter?.id || null, encounterStatus: workspaceContext.selectedEncounter?.v2_status || workspaceContext.selectedEncounter?.status || null, admissionId: workspaceContext.selectedAdmissionId || null }), [patientForChronicle, patientLocalId, patientId, rustV2Mode, workspaceContext.selectedEncounterId, workspaceContext.selectedAdmissionId, workspaceContext.selectedEncounter?.v2_status, workspaceContext.selectedEncounter?.status, selectedEncounter?.id, activeEncounter?.id]);
   const nursing = !rustV2Mode || (userHasCapability(user, 'nursing.task.manage') && user?.accessContext?.features?.includes('nursing'));
-  const contentMeasure = useMeasuredElementHeight();
   const [showSummary, setShowSummary] = useState(false);
   const noteGuard = useRef(null);
   const beforeLeavingChart = () => noteGuard.current?.() ?? true;
@@ -349,7 +299,7 @@ export function PatientChroniclePageContent({
   });
 
   const chart = (
-      <div className={cn('min-w-0 flex-1 overflow-x-clip', rustV2Mode && 'chronicle-record')}>
+      <div className={cn('min-w-0 flex-1 overflow-x-clip', rustV2Mode && 'chronicle-record lg:flex lg:flex-col')}>
         {emergencyAccess && <div className="px-4 pt-4 sm:px-6"><ChronicleEmergencyAccess {...emergencyAccess} /></div>}
         {rustV2Mode && !fullClinical && <Alert className="mx-4 mt-4 w-auto sm:mx-6"><AlertDescription>Summary access: medication, vital and laboratory summaries remain available. Full clinical access is required for clinical notes, detailed records and clinical changes.</AlertDescription></Alert>}
         <div data-perf-ready="patient-chronicle">
@@ -414,7 +364,7 @@ export function PatientChroniclePageContent({
               </div>
             )}
             <div className={cn(
-              'flex min-w-0 max-w-full overflow-x-clip lg:items-start',
+              'flex min-w-0 max-w-full overflow-x-clip lg:grow',
               isCopilotSlideOverOpen
                 ? 'lg:mr-[34rem]'
                 : overlay && 'lg:mr-[50%]'
@@ -422,7 +372,6 @@ export function PatientChroniclePageContent({
               <ChronicleSidebar
                 activeEncounter={activeEncounter}
                 allergies={allergies}
-                contentHeight={showSummary ? null : contentMeasure.height}
                 canViewNursingClinical={fullClinical && nursing}
                 isAnySlideOverOpen={overlay}
                 showSummary={showSummary}
@@ -436,9 +385,9 @@ export function PatientChroniclePageContent({
                 onViewVitalsTrends={nursing ? () => handleViewTrends('vitals') : undefined}
                 onViewFluidTrends={fullClinical && nursing ? () => handleViewTrends('fluids') : undefined}
               />
-              <div className={cn('min-w-0 flex-1 p-3 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-4',
+              <div className={cn('min-w-0 flex-1',
                 showSummary && !overlay && 'hidden lg:block')}>
-                <div ref={contentMeasure.ref}>
+                <div className="p-3 max-sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-4">
                   {isWardRoundMode && fullClinical ? (
                     <WardRoundChronicleMode
                       activeEncounter={workspaceContext.selectedEncounter || null}
@@ -510,7 +459,7 @@ export function PatientChroniclePageContent({
     <ChronicleClinicalPermissionsContext.Provider value={clinicalPermissions}>
       <NotePatientContext.Provider value={notePatient}>
         {pageMeta}
-        <div className={cn('min-w-0', !isAnySlideOverOpen && 'lg:flex')}>
+        <div className={cn('chronicle-layout min-w-0 flex-1', !isAnySlideOverOpen && 'lg:flex', writing && 'md:flex md:flex-col')}>
           {wardList && showChronicleBody && (
             <Suspense fallback={null}>
               <ChronicleWardList
@@ -524,7 +473,7 @@ export function PatientChroniclePageContent({
               />
             </Suspense>
           )}
-          <div className={cn('min-w-0 max-w-full flex-1 overflow-x-clip bg-transparent', writing && 'md:flex md:items-start')}>
+          <div className={cn('min-w-0 max-w-full flex-1 overflow-x-clip bg-transparent', writing ? 'chronicle-split md:flex' : 'lg:flex lg:flex-col')}>
             {chart}
             {showChronicleBody && (
               <Suspense fallback={null}>

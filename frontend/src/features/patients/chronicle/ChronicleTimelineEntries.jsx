@@ -269,7 +269,7 @@ function TimelineEmptyState({
   }
 
   return (
-    <div className="py-12 text-center text-muted-foreground">
+    <div className="pt-4 text-center text-muted-foreground">
       <p className="font-mono text-sm">
         {searchInput
           ? 'No entries match your search'
@@ -312,7 +312,7 @@ function TimelinePaginationState({
     return (
       <div
         ref={loadMoreRef}
-        className="flex items-center justify-center py-8"
+        className="flex items-center justify-center"
       >
         {isFetchingNextPage ? (
           <div className="flex items-center gap-2 text-muted-foreground">
@@ -338,8 +338,8 @@ function TimelinePaginationState({
   }
 
   return (
-    <div className="py-8 text-center text-muted-foreground">
-      <div className="mx-auto mb-2 h-px w-12 bg-border" />
+    <div className="text-center text-muted-foreground">
+      <div className="mx-auto mb-1 h-px w-12 bg-border" />
       <p className="font-mono text-xs">End of timeline</p>
     </div>
   );

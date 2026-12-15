@@ -185,6 +185,13 @@ describe('WardBoardPage', () => {
     expect(await screen.findByRole('tab', { name: /Results/ })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('fills the space below the app header and keeps long lists scrollable', async () => {
+    renderPage('/ward-board');
+    const header = screen.getByText(/Ward Board · Live clinical task board/).closest('header');
+    expect(header.parentElement).toHaveClass('h-0', 'flex-auto', 'overflow-y-auto');
+    expect((await screen.findByRole('table')).parentElement).toHaveClass('overflow-auto');
+  });
+
   it('passes patient-scoped board query params into the ward board query', () => {
     renderPage('/ward-board?patient=patient-1');
 

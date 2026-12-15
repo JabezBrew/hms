@@ -485,26 +485,24 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(screen.getByTestId('receive-record-action')).toHaveTextContent(expected);
   });
 
-  it('keeps the clinical summary sticky without forcing it to fill the timeline height', async () => {
+  it('lets the summary use the remaining chart space without making short timelines taller', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
 
     renderPage()
 
     const summary = await screen.findByTestId('clinical-summary')
     const summaryBoundary = summary.parentElement
-    const chronicleRow = summaryBoundary?.parentElement
+    const summaryColumn = summaryBoundary?.parentElement
+    const chronicleRow = summaryColumn?.parentElement
     const chroniclePage = chronicleRow?.parentElement
 
-    expect(summaryBoundary).toHaveClass('lg:sticky')
-    expect(summaryBoundary).toHaveClass('lg:self-start')
-    expect(summaryBoundary).not.toHaveStyle({ height: 'calc(100vh - 5rem)' })
-    expect(chronicleRow).toHaveClass('overflow-x-clip')
+    expect(summaryBoundary).toHaveClass('lg:sticky', 'chronicle-sticky-pane')
+    expect(summaryColumn).toHaveClass('lg:self-stretch', 'lg:[contain:size]')
+    expect(chronicleRow).toHaveClass('lg:grow', 'overflow-x-clip')
     expect(chronicleRow).not.toHaveClass('overflow-x-hidden')
     expect(chroniclePage).toHaveClass('overflow-x-clip')
     expect(chroniclePage).not.toHaveClass('overflow-x-hidden')
-    expect(summarySidebarState.lastProps.style).toEqual({
-      maxHeight: 'calc(100vh - 5rem)',
-    })
+    expect(summarySidebarState.lastProps.style?.maxHeight).toBeUndefined()
   })
 
   it('allows Rust V2 clinical reads when the legacy access envelope is absent', () => {

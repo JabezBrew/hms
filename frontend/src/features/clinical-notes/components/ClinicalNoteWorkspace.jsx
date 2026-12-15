@@ -25,7 +25,7 @@ function ChartComposer({ close, busy, children }) {
     return (
       <Dialog open modal={false} onOpenChange={next => { if (!next) close(); }}>
         <DialogPrimitive.Content
-          className="print:hidden sticky top-16 flex max-h-[calc(100dvh-7rem)] min-w-0 w-[clamp(21rem,35vw,35rem)] shrink-0 flex-col gap-3 self-start border-l bg-card p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-32"
+          className="chronicle-sticky-pane print:hidden sticky flex min-w-0 w-[clamp(21rem,35vw,35rem)] shrink-0 flex-col gap-3 self-stretch border-l bg-card p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-32"
           onInteractOutside={event => event.preventDefault()}
           onOpenAutoFocus={event => {
             const title = event.currentTarget.querySelector('#clinical-note-title');
@@ -45,7 +45,7 @@ function ModalFrame({ close, busy, children, compact }) {
     <Dialog open onOpenChange={next => { if (!next) close(); }}>
       <DialogContent
         className={compact
-          ? 'flex max-h-[96dvh] min-w-0 flex-col gap-2 overflow-hidden p-4 sm:max-w-3xl'
+          ? 'flex h-[96dvh] min-w-0 flex-col gap-2 overflow-y-auto p-4 sm:max-w-3xl'
           : 'flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl'}
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
         onInteractOutside={event => { if (busy) event.preventDefault(); }}

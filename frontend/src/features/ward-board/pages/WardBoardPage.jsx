@@ -70,7 +70,7 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
   }
 
   return (
-    <div className="min-h-screen bg-[oklch(0.98_0.005_60)] px-6 py-8 text-foreground dark:bg-[oklch(0.14_0.01_50)]">
+    <div className="flex-1 bg-[oklch(0.98_0.005_60)] px-6 py-8 text-foreground dark:bg-[oklch(0.14_0.01_50)]">
       <div className="mx-auto flex max-w-5xl flex-col gap-5">
         <header>
           <h1 className="font-display text-3xl text-foreground">Ward Board</h1>
@@ -201,6 +201,7 @@ function WardBoardReadyBody({ board, actions }) {
   return (
     <>
       <BoardToolbar
+        className="relative shrink-0"
         view={board.view}
         searchValue={board.searchParam}
         patientValue={board.queryPatient}
@@ -225,7 +226,7 @@ function WardBoardReadyBody({ board, actions }) {
         onHandoverMode={actions.handleHandoverMode}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-48 flex-1 overflow-hidden">
         <WardBoardPatientsMain board={board} actions={actions} />
 
         <WatchlistPanel
@@ -279,8 +280,10 @@ function WardBoardDetailSheet({ board, actions }) {
 }
 
 function WardBoardReadyView({ pageMeta, board, actions }) {
+  // Grow from zero into the space below the app toolbar and breadcrumbs.
+  // On short screens the header can scroll away before the patient rows do.
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[oklch(0.98_0.005_60)] text-foreground dark:bg-[oklch(0.14_0.01_50)]">
+    <div className="flex h-0 flex-auto flex-col overflow-y-auto bg-[oklch(0.98_0.005_60)] text-foreground dark:bg-[oklch(0.14_0.01_50)]">
       {pageMeta}
 
       <WardBoardHeader

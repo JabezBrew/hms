@@ -1,3 +1,21 @@
+/* Match the clinical toolbar (3.5rem) and the sheet's padding and border.
+   Only reserve space for the ward switcher when it actually renders. */
+@media (min-width: 48rem) {
+  .chronicle-layout {
+    --sheet-inset: calc(.5rem + 1px);
+    --pane-top: calc(3.5rem + var(--sheet-inset));
+  }
+
+  .chronicle-ward-switch + .chronicle-split {
+    --pane-top: calc(3.5rem + var(--sheet-inset) + 2.5rem + 1px);
+  }
+
+  .chronicle-layout .chronicle-sticky-pane {
+    top: var(--pane-top);
+    max-height: calc(100dvh - var(--pane-top) - var(--sheet-inset));
+  }
+}
+
 /* The chart can sit beside either the ward list or the note editor.
    Fit observations to the space available inside the chart. */
 .chronicle-record {

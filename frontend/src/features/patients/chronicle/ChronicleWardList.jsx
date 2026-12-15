@@ -81,11 +81,13 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
   );
   return (
     <>
-      {!compact && <aside className="print:hidden sticky top-14 hidden max-h-[calc(100dvh-4rem)] w-[clamp(11.5rem,17vw,14rem)] shrink-0 flex-col gap-3 self-start overflow-y-auto border-r bg-sidebar pb-3 lg:flex">
-        {list}
-        {advance && <div className="px-3">{advance}</div>}
+      {!compact && <aside className="print:hidden hidden w-[clamp(11.5rem,17vw,14rem)] shrink-0 border-r bg-sidebar lg:block">
+        <div className="chronicle-sticky-pane sticky flex flex-col gap-3 overflow-y-auto pb-3">
+          {list}
+          {advance && <div className="px-3">{advance}</div>}
+        </div>
       </aside>}
-      <div className={cn('print:hidden flex items-center justify-between gap-2 border-b bg-sidebar px-3 py-1', !compact && 'lg:hidden')}>
+      <div className={cn('chronicle-ward-switch print:hidden flex items-center justify-between gap-2 border-b bg-sidebar px-3 py-1', compact ? 'md:sticky md:top-14 md:z-20' : 'lg:hidden')}>
         <Popover>
           <PopoverTrigger asChild>
             <Button type="button" variant="ghost" size="sm" className="min-w-0"><Users /><span className="truncate">{wardName || 'Ward patients'}</span></Button>
