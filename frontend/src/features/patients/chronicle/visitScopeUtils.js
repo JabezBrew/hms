@@ -89,6 +89,8 @@ export function buildChronicleSearch(search, { updates = {}, remove = [] } = {})
 
 export function stripTransientChronicleParams(search) {
   return buildChronicleSearch(search, {
-    remove: TRANSIENT_CHRONICLE_PARAMS,
+    remove: new URLSearchParams(search).get('mode') === 'ward-round'
+      ? [...TRANSIENT_CHRONICLE_PARAMS, 'mode']
+      : TRANSIENT_CHRONICLE_PARAMS,
   });
 }

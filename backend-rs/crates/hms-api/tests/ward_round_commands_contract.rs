@@ -72,49 +72,206 @@ fn draft(admission: Uuid) -> Value {
 async fn counts(app: &TestApp) -> (i64, i64, i64, i64) {
     sqlx::query_as("SELECT (SELECT count(*) FROM ward_rounds),(SELECT count(*) FROM ward_round_commands),(SELECT count(*) FROM nursing_tasks),(SELECT count(*) FROM audit_events)").fetch_one(&app.db_pool().await).await.unwrap()
 }
-async fn save(app: &TestApp, token: &str, patient: Uuid, input: Value) -> Value {
-    let r = send(
-        app.clone(),
-        token,
-        Method::POST,
-        format!("{}/draft", path(patient)),
-        Some(input),
+// Seed prior releases' immutable evidence through the repository, never through
+// the retired HTTP actions that these tests must reject.
+async fn historical_actor(
+    app: &TestApp,
+    token: &str,
+) -> hms_db::ward_rounds::governed::WardRoundActor {
+    let claims = access_claims(token);
+    hms_db::ward_rounds::governed::WardRoundActor {
+        facility_id: app.state().facility_id(),
+        user_id: claims.sub,
+        request_id: None,
+        authorization: hms_db::clinical::prescription_courses::PrescriptionAuthorization {
+            ordinary_reauth_required: false,
+            original_password_verified_at: None,
+            resolved_network_policy_version: Some(
+                hms_db::network::get_policy(&app.db_pool().await, app.state().facility_id())
+                    .await
+                    .unwrap()
+                    .version,
+            ),
+            session_id: claims.session_id,
+            session_version: claims.session_version,
+            permission_version: claims.permission_version,
+            active_profile: DeploymentProfile::Hospital,
+            valid_until: Utc::now() + Duration::minutes(15),
+        },
+        can_write: true,
+        can_prescribe: true,
+        can_order_labs: true,
+        can_create_nursing_task: true,
+        can_request_discharge: true,
+        can_view_all_wards: true,
+    }
+}
+
+async fn historical_draft(app: &TestApp, token: &str, patient: Uuid, input: Value) -> Value {
+    let saved = hms_db::ward_rounds::governed::save(
+        &app.db_pool().await,
+        historical_actor(app, token).await,
+        patient,
+        serde_json::from_value(input).unwrap(),
     )
-    .await;
-    assert_eq!(r.status(), StatusCode::OK);
-    json_body(r).await["data"].clone()
+    .await
+    .unwrap();
+    serde_json::to_value(saved).unwrap()
+}
+
+async fn historical_commit(
+    app: &TestApp,
+    token: &str,
+    patient: Uuid,
+    id: &str,
+    input: Value,
+) -> Value {
+    let saved = hms_db::ward_rounds::governed::commit(
+        &app.db_pool().await,
+        historical_actor(app, token).await,
+        patient,
+        Uuid::parse_str(id).unwrap(),
+        serde_json::from_value(input).unwrap(),
+    )
+    .await
+    .unwrap();
+    serde_json::to_value(saved).unwrap()
+}
+
+fn assert_read_only(p: &Value) {
+    assert_eq!(p["can_view"], true);
+    assert_eq!(p["read_only"], true);
+    for field in [
+        "can_edit_draft",
+        "can_commit",
+        "can_add_prescription",
+        "can_order_labs",
+        "can_create_nursing_task",
+        "can_request_discharge",
+    ] {
+        assert_eq!(p[field], false);
+    }
 }
 
 #[tokio::test]
-async fn actual_complete_draft_commit_receipt_and_selected_context_are_coherent() {
+async fn all_writes_including_replays_leave_saved_actions_and_receipts_unchanged() {
     let app = app().await;
     let (patient, admission, _) = fixture(&app).await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
-    let context = send(
+    let base = path(patient);
+    let input = draft(admission);
+    let saved = historical_draft(&app, &token, patient, input.clone()).await;
+    let id = saved["ward_round"]["id"].as_str().unwrap();
+    let action = saved["ward_round"]["actions"][0]["id"].as_str().unwrap();
+    let current_path = format!("{base}/current?admission_case_id={admission}");
+    let current = send(app.clone(), &token, Method::GET, current_path.clone(), None).await;
+    assert_eq!(current.status(), StatusCode::OK);
+    let current = json_body(current).await;
+    assert_read_only(&current["data"]["permissions"]);
+    assert_read_only(&current["data"]["ward_round"]["permissions"]);
+    assert_eq!(current["data"]["ward_round"]["status"], "draft");
+    let before = counts(&app).await;
+    let mut edit = input.clone();
+    edit["expected_version"] = json!(1);
+    edit["ward_round_id"] = json!(id);
+    edit["client_request_id"] = json!(Uuid::new_v4());
+    edit["actions"] = json!([]);
+    for (method, endpoint, payload) in [
+        (
+            Method::POST,
+            base.clone(),
+            Some(json!({"admission_case_id":admission})),
+        ),
+        (
+            Method::PATCH,
+            format!("{base}/{id}"),
+            Some(json!({"expected_version":1})),
+        ),
+        (
+            Method::POST,
+            format!("{base}/{id}/actions"),
+            Some(input["actions"][0].clone()),
+        ),
+        (
+            Method::PATCH,
+            format!("{base}/{id}/actions/{action}"),
+            Some(json!({"title":"Synthetic change"})),
+        ),
+        (
+            Method::DELETE,
+            format!("{base}/{id}/actions/{action}"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("{base}/draft"),
+            Some(draft(admission)),
+        ),
+        (Method::POST, format!("{base}/draft"), Some(edit)),
+        (Method::POST, format!("{base}/draft"), Some(input.clone())),
+        (
+            Method::POST,
+            format!("{base}/{id}/commit"),
+            Some(json!({"client_request_id":Uuid::new_v4(),"expected_version":1})),
+        ),
+    ] {
+        let response = send(app.clone(), &token, method, endpoint, payload).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = json_body(response).await;
+        assert_eq!(body["error"]["code"], "ward_round_retired");
+        assert!(!body.to_string().contains("Synthetic"));
+    }
+    assert_eq!(before, counts(&app).await);
+    let after = send(app.clone(), &token, Method::GET, current_path, None).await;
+    assert!(
+        current["data"] == json_body(after).await["data"],
+        "saved evidence changed"
+    );
+    let original = send(
         app.clone(),
         &token,
         Method::GET,
-        format!("{}/current?admission_case_id={admission}", path(patient)),
+        format!(
+            "{base}/requests/{}",
+            input["client_request_id"].as_str().unwrap()
+        ),
         None,
     )
     .await;
-    assert_eq!(context.status(), StatusCode::OK);
-    let context = json_body(context).await;
-    assert_eq!(context["data"]["admission_case_id"], admission.to_string());
-    assert!(context["data"]["ward_round"].is_null());
-    assert_eq!(context["data"]["permissions"]["can_edit_draft"], true);
-    let input = draft(admission);
-    let saved = save(&app, &token, patient, input.clone()).await;
-    let id = saved["ward_round"]["id"].as_str().unwrap();
+    assert_eq!(original.status(), StatusCode::OK);
+    let receipt = json_body(original).await;
+    assert_eq!(receipt["data"]["replayed"], true);
+    assert!(receipt["data"]["ward_round"] == saved["ward_round"]);
+    let invoice = send(app.clone(), &token, Method::POST, "/api/v2/billing/invoices".into(),
+        Some(json!({"patient_id":patient,"service_price_id":Uuid::new_v4(),"quantity":1,"source_type":"ward_round","source_id":id,"is_auto_generated":true}))).await;
+    assert_eq!(invoice.status(), StatusCode::NOT_FOUND);
     assert_eq!(
-        saved["ward_round"]["actions"][0]["payload"],
-        input["actions"][0]["payload"]
+        json_body(invoice).await["error"]["code"],
+        "source_not_found"
     );
-    assert_eq!(saved["ward_round"]["actions"][0]["position"], 0);
-    assert_eq!(saved["ward_round"]["permissions"]["read_only"], true);
-    let before = counts(&app).await;
+}
+
+#[tokio::test]
+async fn historical_completed_record_is_readable_but_commit_replay_is_retired() {
+    let app = app().await;
+    let (patient, admission, _) = fixture(&app).await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let saved = historical_draft(&app, &token, patient, draft(admission)).await;
+    let id = saved["ward_round"]["id"].as_str().unwrap();
     let command = json!({"client_request_id":Uuid::new_v4(),"expected_version":1});
-    let result = send(
+    let committed = historical_commit(&app, &token, patient, id, command.clone()).await;
+    let billing = hms_db::ward_rounds::committed_billing_context(
+        &app.db_pool().await,
+        app.state().facility_id(),
+        patient,
+        Uuid::parse_str(id).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(billing.admission_case_id == admission);
+    let before = counts(&app).await;
+    let replay = send(
         app.clone(),
         &token,
         Method::POST,
@@ -122,26 +279,25 @@ async fn actual_complete_draft_commit_receipt_and_selected_context_are_coherent(
         Some(command.clone()),
     )
     .await;
-    assert_eq!(result.status(), StatusCode::OK);
-    let result = json_body(result).await["data"].clone();
-    assert_eq!(result["operation"], "committed");
-    assert_eq!(result["created_artifacts"].as_array().unwrap().len(), 1);
-    assert!(result["ward_round"]["signed_at"].is_string());
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
     assert_eq!(
-        result["ward_round"]["signed_by_user_id"],
-        Uuid::from_u128(hms_db::provision::OWNER_USER_ID).to_string()
+        json_body(replay).await["error"]["code"],
+        "ward_round_retired"
     );
-    let replay = send(
+    let evidence = send(
         app.clone(),
         &token,
-        Method::POST,
-        format!("{}/{id}/commit", path(patient)),
-        Some(command),
+        Method::GET,
+        format!("{}/{id}", path(patient)),
+        None,
     )
     .await;
-    assert_eq!(replay.status(), StatusCode::OK);
-    assert_eq!(json_body(replay).await["data"]["replayed"], true);
-    assert_eq!(counts(&app).await.2, before.2 + 1);
+    assert_eq!(evidence.status(), StatusCode::OK);
+    let evidence = json_body(evidence).await;
+    assert_read_only(&evidence["data"]["permissions"]);
+    assert_eq!(evidence["data"]["status"], "committed");
+    assert!(evidence["data"]["signed_at"].is_string());
+    assert_eq!(evidence["data"]["artifacts"].as_array().unwrap().len(), 1);
     let original = send(
         app.clone(),
         &token,
@@ -149,37 +305,37 @@ async fn actual_complete_draft_commit_receipt_and_selected_context_are_coherent(
         format!(
             "{}/requests/{}",
             path(patient),
-            input["client_request_id"].as_str().unwrap()
+            command["client_request_id"].as_str().unwrap()
         ),
         None,
     )
     .await;
     assert_eq!(original.status(), StatusCode::OK);
-    let original = json_body(original).await;
-    assert_eq!(original["data"]["ward_round"]["status"], "draft");
-    assert_eq!(
-        original["data"]["ward_round"]["rendered_note"],
-        input["rendered_note"]
-    );
-    let before = counts(&app).await;
-    let retired = send(
+    assert!(json_body(original).await["data"]["ward_round"] == committed["ward_round"]);
+    assert_eq!(before, counts(&app).await);
+    limited(&app, patient, true).await;
+    let (other, _, _) = login(app.clone(), "limited@hms.local").await;
+    let foreign = send(
         app.clone(),
-        &token,
-        Method::POST,
-        path(patient),
-        Some(json!({"admission_case_id":admission,"rendered_note":"Must not overwrite"})),
+        &other,
+        Method::GET,
+        format!(
+            "{}/requests/{}",
+            path(patient),
+            command["client_request_id"].as_str().unwrap()
+        ),
+        None,
     )
     .await;
-    assert_eq!(retired.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        json_body(retired).await["error"]["code"],
-        "ward_round_atomic_draft_required"
-    );
-    assert_eq!(counts(&app).await, before);
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    assert!(!json_body(foreign)
+        .await
+        .to_string()
+        .contains("Synthetic protected"));
 }
 
 #[tokio::test]
-async fn full_visibility_actual_ward_and_active_assignee_precede_persistence() {
+async fn full_visibility_required_before_read_or_retired_response() {
     let app = app().await;
     let (patient, admission, _) = fixture(&app).await;
     limited(&app, patient, false).await;
@@ -204,42 +360,6 @@ async fn full_visibility_actual_ward_and_active_assignee_precede_persistence() {
             .to_string()
             .contains("Synthetic protected"));
     }
-    assert_eq!(counts(&app).await, before);
-    limited(&app, patient, true).await;
-    let (token, _, _) = login(app.clone(), "limited@hms.local").await;
-    let before = counts(&app).await;
-    let denied = send(
-        app.clone(),
-        &token,
-        Method::POST,
-        format!("{}/draft", path(patient)),
-        Some(draft(admission)),
-    )
-    .await;
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-    assert_eq!(
-        json_body(denied).await["error"]["code"],
-        "nursing_ward_access_denied"
-    );
-    assert_eq!(counts(&app).await, before);
-    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
-    let before = counts(&app).await;
-    let mut assigned = draft(admission);
-    assigned["actions"][0]["payload"]["assigned_to_user_id"] =
-        json!(Uuid::from_u128(hms_db::provision::LIMITED_USER_ID));
-    let denied = send(
-        app.clone(),
-        &owner,
-        Method::POST,
-        format!("{}/draft", path(patient)),
-        Some(assigned),
-    )
-    .await;
-    assert_eq!(denied.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        json_body(denied).await["error"]["code"],
-        "nursing_assignee_changed"
-    );
     assert_eq!(counts(&app).await, before);
 }
 
@@ -281,10 +401,7 @@ async fn strict_supported_commands_reject_ignored_fields_and_prn_defaults_withou
     )
     .await;
     assert_eq!(r.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        json_body(r).await["error"]["code"],
-        "ward_round_prescribing_panel_required"
-    );
+    assert_eq!(json_body(r).await["error"]["code"], "ward_round_retired");
     assert_eq!(counts(&app).await, before);
 }
 
@@ -293,7 +410,7 @@ async fn imported_wrong_patient_child_is_rejected_without_foreign_narrative_or_s
     let app = app().await;
     let (patient, admission, _) = fixture(&app).await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
-    let saved = save(&app, &token, patient, draft(admission)).await;
+    let saved = historical_draft(&app, &token, patient, draft(admission)).await;
     let id = saved["ward_round"]["id"].as_str().unwrap();
     let pool = app.db_pool().await;
     let foreign: Uuid =
@@ -313,10 +430,18 @@ async fn imported_wrong_patient_child_is_rejected_without_foreign_narrative_or_s
             Some(json!({"client_request_id":Uuid::new_v4(),"expected_version":1})),
         ),
     ] {
+        let is_read = method == Method::GET;
         let r = send(app.clone(), &token, method, p, body).await;
         assert_eq!(r.status(), StatusCode::CONFLICT);
         let body = json_body(r).await;
-        assert_eq!(body["error"]["code"], "ward_round_draft_review_required");
+        assert_eq!(
+            body["error"]["code"],
+            if is_read {
+                "ward_round_draft_review_required"
+            } else {
+                "ward_round_retired"
+            }
+        );
         assert!(!body.to_string().contains("SYNTHETIC-FOREIGN-NARRATIVE"));
     }
     assert_eq!(counts(&app).await, before);
@@ -325,36 +450,20 @@ async fn imported_wrong_patient_child_is_rejected_without_foreign_narrative_or_s
 async fn wait_for_block(pool: &hms_db::PgPool, pid: i32) {
     tokio::time::timeout(std::time::Duration::from_secs(3),async {loop {let n:i64=sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(pool).await.unwrap();if n>0 {break;}tokio::time::sleep(std::time::Duration::from_millis(10)).await;}}).await.expect("real Ward Round request waits on source row");
 }
-async fn waiting_proof(read: bool, expire: bool, nursing: bool) {
+async fn waiting_proof(expire: bool) {
     let app = app().await;
     let (patient, admission, _) = fixture(&app).await;
     let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
     let mut initial = draft(admission);
-    if !nursing {
-        initial["actions"] = json!([]);
-    }
-    let saved = save(&app, &owner, patient, initial).await;
+    initial["actions"] = json!([]);
+    let saved = historical_draft(&app, &owner, patient, initial).await;
     let id = saved["ward_round"]["id"].as_str().unwrap().to_owned();
     limited(&app, patient, true).await;
-    if nursing {
-        grant_test_permission(
-            &app,
-            Uuid::from_u128(hms_db::provision::LIMITED_USER_ID),
-            PermissionCode::WardBoardViewAll,
-        )
-        .await;
-    }
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();
     let timed_assignment = if expire {
-        let permission = if nursing {
-            PermissionCode::NursingTaskManage
-        } else if read {
-            PermissionCode::ClinicalDocumentationView
-        } else {
-            PermissionCode::ClinicalDocumentationManage
-        };
+        let permission = PermissionCode::ClinicalDocumentationView;
         let permission_text = serde_json::to_value(permission)
             .unwrap()
             .as_str()
@@ -424,26 +533,9 @@ async fn waiting_proof(read: bool, expire: bool, nursing: bool) {
         .await
         .unwrap();
     let before = counts(&app).await;
-    let target = if read {
-        format!("{}/{id}", path(patient))
-    } else {
-        format!("{}/{id}/commit", path(patient))
-    };
+    let target = format!("{}/{id}", path(patient));
     let copy = app.clone();
-    let pending = tokio::spawn(async move {
-        send(
-            copy,
-            &token,
-            if read { Method::GET } else { Method::POST },
-            target,
-            if read {
-                None
-            } else {
-                Some(json!({"client_request_id":Uuid::new_v4(),"expected_version":1}))
-            },
-        )
-        .await
-    });
+    let pending = tokio::spawn(async move { send(copy, &token, Method::GET, target, None).await });
     wait_for_block(&pool, pid).await;
     if let Some(end) = end {
         let remaining:i64=sqlx::query_scalar("SELECT GREATEST(0,CEIL(EXTRACT(EPOCH FROM($1::timestamptz-clock_timestamp()))*1000))::bigint").bind(end).fetch_one(&pool).await.unwrap();
@@ -465,25 +557,12 @@ async fn waiting_proof(read: bool, expire: bool, nursing: bool) {
     assert_eq!(counts(&app).await, before);
 }
 #[tokio::test]
-async fn waiting_commit_rechecks_actual_revoked_session() {
-    waiting_proof(false, false, false).await;
-}
-#[tokio::test]
-async fn waiting_commit_rechecks_natural_managed_clinical_authority_expiry() {
-    waiting_proof(false, true, false).await;
-}
-#[tokio::test]
 async fn waiting_full_narrative_read_rechecks_actual_revoked_session() {
-    waiting_proof(true, false, false).await;
+    waiting_proof(false).await;
 }
 #[tokio::test]
 async fn waiting_full_narrative_read_rechecks_natural_managed_authority_expiry() {
-    waiting_proof(true, true, false).await;
-}
-
-#[tokio::test]
-async fn waiting_task_commit_rechecks_natural_managed_nursing_authority_expiry() {
-    waiting_proof(false, true, true).await;
+    waiting_proof(true).await;
 }
 
 #[tokio::test]
@@ -510,19 +589,17 @@ async fn ward_round_panel_order_retains_provenance_on_the_exact_laboratory_detai
         "action_type":"lab_order",
         "payload":{"panel_ids":[panel],"test_ids":[],"priority":"routine"}
     }]);
-    let saved = save(&app, &token, patient, input).await;
+    let saved = historical_draft(&app, &token, patient, input).await;
     let round = saved["ward_round"]["id"].as_str().unwrap();
-    let response = send(
-        app.clone(),
+    let historical = historical_commit(
+        &app,
         &token,
-        Method::POST,
-        format!("{}/{round}/commit", path(patient)),
-        Some(json!({"client_request_id":Uuid::new_v4(),"expected_version":1})),
+        patient,
+        round,
+        json!({"client_request_id":Uuid::new_v4(),"expected_version":1}),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
-    let artifact = &body["data"]["created_artifacts"][0];
+    let artifact = &historical["created_artifacts"][0];
     assert_eq!(artifact["resource_type"], "lab_order");
     let order = artifact["resource_id"].as_str().unwrap();
     let response = send(

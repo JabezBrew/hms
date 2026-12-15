@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useStageNoteDraft } from "@/features/clinical-notes/noteDraftSession";
+import { useChronicleNoteOrder } from "./useChronicleNoteOrder";
 
 import {
   CHRONICLE_ALL_VISITS,
@@ -13,6 +15,26 @@ const PRINT_TYPE_MAPPING = {
   medication: 'prescriptions',
   lab_result: 'labs',
 };
+
+function useSourceDraft({ patientId, encounterId, admissionId, wardId, allowed, openChronicleWorkspace }) {
+  const stage = useStageNoteDraft();
+  // A collapsed preview needs a protected detail request. Its callback may
+  // arrive after a change of patient, destination, permission or workspace.
+  const destination = useMemo(() => allowed && patientId ? {
+    patientId, encounterId: encounterId || null, admissionId: admissionId || null, wardId,
+  } : null, [allowed, patientId, encounterId, admissionId, wardId]);
+  const current = useRef(null);
+  useLayoutEffect(() => {
+    current.current = destination;
+    return () => { current.current = null; };
+  }, [destination]);
+  return useCallback((source, intent) => {
+    if (!destination || destination !== current.current || source?.patient_id !== destination.patientId
+      || (intent === 'amend' && source.can_amend !== true)) return;
+    const requestId = stage({ source, intent, ...destination });
+    if (requestId) openChronicleWorkspace('note', { noteDraft: { requestId } });
+  }, [destination, openChronicleWorkspace, stage]);
+}
 
 export function useChronicleWorkspaceActions({
   activeEncounter,
@@ -47,10 +69,16 @@ export function useChronicleWorkspaceActions({
   setRequestedTreatmentSheetAdmissionId,
   slideOvers,
   workspaceOptions,
+  writableEncounter = chartContextEncounter,
+  writableAdmissionId = chartContextAdmissionId,
 }) {
   const [copyForwardData, setCopyForwardData] = useState(null);
   const [editNoteData, setEditNoteData] = useState(null);
   const [trendReviewTab, setTrendReviewTab] = useState('vitals');
+  const patientId = patientForChronicle?.local_data?.id || patientForChronicle?.id;
+  const writableWardId = writableEncounter?.admission?.ward_id ?? writableEncounter?.ward_id
+    ?? (writableAdmissionId && writableAdmissionId === rustV2ActiveAdmissionId ? patientForChronicle?.current_ward_id : null) ?? null;
+  const writing = rustV2Mode && slideOvers?.activeSlideOver === 'note' && !workspaceOptions?.noteDraft?.medicalSummaryCase;
   const handleViewPatientHandover = useCallback(() => openChronicleWorkspace('handover'), [openChronicleWorkspace]);
   const handleViewConfiguredCharts = useCallback(() => openChronicleWorkspace('configuredCharts'), [openChronicleWorkspace]);
   const handleViewAdmissionFollowUp = useCallback(() => openChronicleWorkspace('admissionAdvisory'), [openChronicleWorkspace]);
@@ -107,9 +135,15 @@ export function useChronicleWorkspaceActions({
     openChronicleWorkspace('prescription');
   }, [clinicalPermissions?.can_prescribe, openChronicleWorkspace, rustV2Mode]);
 
+  const { noteOrder, openNoteOrder } = useChronicleNoteOrder({
+    writing, patientId, encounterId: writableEncounter?.id, admissionId: writableAdmissionId,
+    wardId: writableWardId, clinicalPermissions, refreshData,
+  });
   const handleOrderLabs = useCallback(() => {
-    openChronicleWorkspace('labs');
-  }, [openChronicleWorkspace]);
+    if (rustV2Mode && (clinicalPermissions?.can_view_full_clinical !== true || clinicalPermissions?.can_order_labs !== true)) return;
+    if (writing) openNoteOrder();
+    else openChronicleWorkspace('labs');
+  }, [clinicalPermissions, openChronicleWorkspace, openNoteOrder, rustV2Mode, writing]);
 
   const handleRequestConsult = useCallback(() => {
     openChronicleWorkspace('referral');
@@ -169,8 +203,15 @@ export function useChronicleWorkspaceActions({
     setEditNoteData(null);
   }, [refreshData, slideOvers]);
 
+  const startFromNote = useSourceDraft({
+    patientId, encounterId: writableEncounter?.id, admissionId: writableAdmissionId, wardId: writableWardId,
+    allowed: rustV2Mode && !noteOrder && (writing || !slideOvers?.activeSlideOver)
+      && clinicalPermissions?.can_add_note === true && clinicalPermissions?.can_view_full_clinical === true,
+    openChronicleWorkspace,
+  });
+
   const handleCopyNote = useCallback((copyData) => {
-    if (rustV2Mode && clinicalPermissions?.can_add_note !== true) return;
+    if (rustV2Mode) return startFromNote(copyData, 'copy');
     if (!copyData.template) {
       toast.error("Cannot copy note", { description: "Template information is missing" });
       return;
@@ -186,10 +227,10 @@ export function useChronicleWorkspaceActions({
     toast.success("Note copied", {
       description: `${copyData.sectionsCopied?.length || 0} sections ready to edit`,
     });
-  }, [clinicalPermissions?.can_add_note, openChronicleWorkspace, rustV2Mode]);
+  }, [openChronicleWorkspace, rustV2Mode, startFromNote]);
 
   const handleEditNote = useCallback((editData) => {
-    if (rustV2Mode && clinicalPermissions?.can_add_note !== true) return;
+    if (rustV2Mode) return startFromNote(editData, 'amend');
     if (!editData.template) {
       toast.error("Cannot edit note", { description: "Template information is missing" });
       return;
@@ -202,7 +243,7 @@ export function useChronicleWorkspaceActions({
     });
     setCopyForwardData(null);
     openChronicleWorkspace('note');
-  }, [clinicalPermissions?.can_add_note, openChronicleWorkspace, rustV2Mode]);
+  }, [openChronicleWorkspace, rustV2Mode, startFromNote]);
 
   const closeAfterRefresh = useCallback(() => {
     refreshData();
@@ -284,6 +325,10 @@ export function useChronicleWorkspaceActions({
     clinicalPermissions,
     patient: patientForChronicle,
     activeEncounter,
+    writableEncounter: writableEncounter || null,
+    writableAdmissionId: writableAdmissionId || null,
+    writableWardId,
+    noteOrder,
     selectedEncounter: chartContextEncounter,
     selectedEncounterId: chartContextEncounter?.id || null,
     selectedAdmissionId: chartContextAdmissionId,
@@ -314,7 +359,6 @@ export function useChronicleWorkspaceActions({
     onLabOrderCreated: closeAfterRefresh,
     onReferralCreated: closeAfterRefresh,
     onFluidRecorded: refreshData,
-    onWardRoundCompleted: closeAfterRefresh,
     onConsultationCompleted: handleConsultationCompleted,
     onConsultationResponse: handleConsultationResponse,
     onDischargeCompleted: handleDischargeCompleted,
@@ -324,6 +368,10 @@ export function useChronicleWorkspaceActions({
     clinicalPermissions,
     patientForChronicle,
     activeEncounter,
+    writableEncounter,
+    writableAdmissionId,
+    writableWardId,
+    noteOrder,
     chartContextEncounter,
     chartContextAdmissionId,
     isAllVisitsScope,

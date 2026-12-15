@@ -2,7 +2,7 @@
 
 Status: active
 Owner: Frontend Clinical Workflow Engineering
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-15
 Scope: patient Chronicle page orchestration, timeline data, workspace routing, break-glass, and visit scope.
 
 ## Purpose
@@ -29,7 +29,28 @@ states.
 | `useChronicleWorkspaceActions.js`, `useChronicleWorkspaceRouting.js`, `workspaceRegistry.js` | slide-over/workspace registry and URL-driven workspace behavior. |
 | `useChronicleOnboardingEvents.js` | onboarding event integration for Chronicle. |
 | `chronicleEncounterUtils.js` | encounter-specific Chronicle helpers. |
-| `ward-round/` | ward-round mode inside Patient Chronicle. |
+| `chronicleWriteTarget.js` | Current writable context, independent of the visit being read. |
+| `ChronicleNoteOrderPanel.jsx` | Independent order form beside a mounted note editor. |
+| `ward-round/` | read-only completed rounds in Patient Chronicle. |
+
+## Reading and documenting
+
+The active encounter opens first. Other visits expand in place. All history
+uses the server cursor across visits. Type and search apply independently to
+each range. The first visible note uses an authorized detail read. Earlier
+notes expand on demand. Amendment links load the exact version pair.
+
+Creating or copying a note uses the current patient and the open encounter
+confirmed by startup. An ambiguous or closed context cannot supply the target.
+Amendment always addresses the source note and its expected version.
+The authenticated note session retains drafts in memory only. Switching patients
+requires a new access decision before restoration. A hard reload loses text.
+Opaque write recovery remains separate from draft contents.
+
+The order form owns its submission and recovery. Returning to the draft
+restores the editor selection and scroll position. A note submission cannot
+dispatch an order. On narrow screens the chart and draft remain mounted while
+the clinician switches between them.
 
 ## Invariants
 

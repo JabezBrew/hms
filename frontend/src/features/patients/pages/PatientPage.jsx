@@ -19,7 +19,7 @@ const CLINICAL_PATIENT_ROLES = new Set([
  * - /patients/:id/profile for administrative patient identity/profile work
  * - /patients/:id/chronicle for clinical Chronicle access
  *
- * @param {string} defaultAction - Optional action to trigger on mount (e.g., 'ward_round')
+ * @param {string} defaultAction - Optional action to trigger on mount (e.g., 'add_note')
  */
 const PatientPage = ({ defaultAction }) => {
   const { id } = useParams();

@@ -4,11 +4,13 @@ import { captureWorkspaceReturnFocus, ownsModalContextDock } from '@/features/pa
 import { useMultipleSlideOvers } from "@/hooks/useSlideOver";
 import {
   chronicleWorkspaceIds,
+  isChronicleWorkspace,
   prefetchChronicleWorkspaceResources,
 } from "@/features/patients/chronicle/workspaceRegistry";
 import { stripTransientChronicleParams } from "@/features/patients/chronicle/visitScopeUtils";
 
 export function useChronicleWorkspaceRouting({
+  chronicleWardPage,
   id,
   navigate,
   patientLocalId,
@@ -34,15 +36,18 @@ export function useChronicleWorkspaceRouting({
   const clearQueryParams = useCallback(() => {
     const nextSearch = stripTransientChronicleParams(search);
     if (nextSearch !== search) {
-      navigate({ pathname, search: nextSearch }, { replace: true });
+      const state = Number.isSafeInteger(chronicleWardPage) && chronicleWardPage > 0
+        ? { chronicleWardPage } : undefined;
+      navigate({ pathname, search: nextSearch }, { replace: true, state });
     }
-  }, [navigate, pathname, search]);
+  }, [chronicleWardPage, navigate, pathname, search]);
 
   const prefetchWorkspaceForOpen = useCallback((workspaceId) => {
     prefetchChronicleWorkspaceResources(workspaceId, { patientLocalId, queryClient });
   }, [patientLocalId, queryClient]);
 
   const openChronicleWorkspace = useCallback((workspaceId, options = null) => {
+    if (!isChronicleWorkspace(workspaceId)) return;
     const lifetime = focusLifetime.current, cycle = ++lifetime.cycle;
     const workspaceReturnFocus = ownsModalContextDock(workspaceId)
       ? captureWorkspaceReturnFocus(() => lifetime.mounted && lifetime.cycle === cycle) : null;
@@ -62,19 +67,8 @@ export function useChronicleWorkspaceRouting({
     close: closeChronicleWorkspace,
   }), [closeChronicleWorkspace, rawSlideOvers]);
 
-  const openWardRoundMode = useCallback(() => {
-    const nextSearchParams = new URLSearchParams(search);
-    nextSearchParams.set('mode', 'ward-round');
-    nextSearchParams.delete('action');
-    nextSearchParams.delete('wardRound');
-    navigate({
-      pathname: `/patients/${id}/chronicle`,
-      search: `?${nextSearchParams.toString()}`,
-    });
-  }, [id, navigate, search]);
-
   const prefetchActionResources = useCallback((action) => {
-    if (!action) return;
+    if (!isChronicleWorkspace(action)) return;
 
     const actionToken = `${action}:${patientLocalId || 'none'}`;
     if (prefetchedActionsRef.current.has(actionToken)) {
@@ -87,7 +81,6 @@ export function useChronicleWorkspaceRouting({
   return {
     clearQueryParams,
     openChronicleWorkspace,
-    openWardRoundMode,
     prefetchActionResources,
     slideOvers,
     workspaceOptions,

@@ -6,10 +6,12 @@ import Users from 'lucide-react/dist/esm/icons/users.js';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useWardBoard, useWardBoardContext } from '@/features/ward-board/hooks';
+import { useWardDraftCounts } from '@/features/clinical-notes/noteDraftSession';
 import { cn } from '@/lib/utils';
 
 function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onOpenWardBoard, compact }) {
   const navigate = useNavigate();
+  const draftCount = useWardDraftCounts(wardId);
   const { state } = useLocation();
   const [page, setPage] = useState(() => {
     const requested = state?.chronicleWardPage;
@@ -31,6 +33,7 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
   function select(row) {
     if (row.patient_id === patientId || !onBeforeLeave()) return;
     const search = new URLSearchParams({ wardAdmission: row.admission_id });
+    if (draftCount(row)) search.set('action', 'note');
     navigate({
       pathname: `/patients/${encodeURIComponent(row.patient_id)}/chronicle`,
       search: search.toString(),
@@ -50,18 +53,20 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
       ) : !data ? <p className="p-2 text-sm text-muted-foreground" role="status">Loading ward…</p>
         : rows.length === 0 ? <p className="p-2 text-sm text-muted-foreground">No patients on this page.</p>
           : rows.map(row => {
+            const drafts = draftCount(row);
             const selected = row.patient_id === patientId && row.admission_id === admissionId;
             return (
               <button type="button" key={row.admission_id} aria-current={selected ? 'page' : undefined}
                 disabled={row.patient_id === patientId} onClick={() => select(row)}
                 className={cn('flex min-h-12 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
                   selected && 'bg-secondary text-primary')}>
-                <span className={cn('max-w-[38%] rounded-md px-1.5 py-1 font-mono text-xs [overflow-wrap:anywhere]',
+                <span className={cn('max-w-[38%] shrink-0 rounded-md px-1.5 py-1 font-mono text-xs [overflow-wrap:anywhere]',
                   selected ? 'bg-primary text-primary-foreground' : 'bg-muted')}>
                   {row.bed_label || 'No bed'}
                 </span>
                 <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
                   {row.patient_name}
+                  {drafts > 0 && <span className="block text-xs text-primary">Drafts ({drafts})</span>}
                   <span className="block font-mono text-xs font-normal text-muted-foreground">{row.medical_record_number}</span>
                 </span>
               </button>

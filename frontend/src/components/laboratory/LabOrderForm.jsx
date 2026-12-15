@@ -183,10 +183,10 @@ const getPatientDisplayName = (patient) => {
   return patient?.name || 'Patient';
 };
 
-function LabOrderHeader({ patientName, onClose, isSubmitting }) {
+function LabOrderHeader({ patientName, onClose, isSubmitting, besideDraft, encounterId }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
+    <header className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
         <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
           <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
         </div>
@@ -195,20 +195,20 @@ function LabOrderHeader({ patientName, onClose, isSubmitting }) {
             Order Labs
           </h2>
           <p className="font-mono text-xs text-muted-foreground mt-0.5">
-            {patientName}
+            {patientName}{besideDraft && (encounterId ? ' · Current encounter' : ' · No linked encounter')}
           </p>
         </div>
       </div>
 
       <Button
-        variant="destructive"
+        variant="outline"
         size="sm"
         onClick={onClose}
         disabled={isSubmitting}
-        className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
+        className="text-xs"
       >
         <X className="size-4 mr-1.5" aria-hidden="true" />
-        Close
+        {besideDraft ? 'Back to draft' : 'Close'}
       </Button>
     </header>
   );
@@ -242,10 +242,10 @@ function LabOrderFooter({
   onSubmit,
 }) {
   return (
-    <footer className="border-t border-border bg-card px-6 py-3">
-      <WorkflowKeyboardHints totalSteps={TOTAL_STEPS} className="mb-3" />
+    <footer className="border-t border-border bg-card px-4 py-3">
+      <WorkflowKeyboardHints totalSteps={TOTAL_STEPS} className="mb-3 hidden lg:flex" />
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {currentStep > 1 && !draftSaved && !isUnavailable && (
             <Button variant="outline" size="sm" onClick={onBack} disabled={isSubmitting} className="font-mono text-xs">
@@ -268,7 +268,7 @@ function LabOrderFooter({
               size="sm"
               onClick={onSubmit}
               disabled={isSubmitting || isUnavailable}
-              className="bg-sky-600 hover:bg-sky-700 font-mono text-xs"
+              className="font-mono text-xs"
             >
               {isSubmitting ? (
                 "Submitting..."
@@ -586,7 +586,7 @@ function LabOrderCatalogCard({
   return (
     <label
       className={cn(
-        "bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm cursor-pointer transition-colors",
+        "bg-card text-card-foreground flex flex-col gap-1 rounded-lg border py-3 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-ring",
         selected
           ? "border-amber-500 bg-amber-50 dark:bg-amber-900/20"
           : "hover:border-muted-foreground/50"
@@ -599,9 +599,9 @@ function LabOrderCatalogCard({
         aria-label={ariaLabel}
         className="peer sr-only"
       />
-      <CardHeader className="pb-3">
-        <div className="flex items-start justify-between">
-          <div className="flex items-start gap-3">
+      <CardHeader className="px-3 py-0">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-3 [overflow-wrap:anywhere]">
             <span
               aria-hidden="true"
               className={cn(
@@ -612,7 +612,7 @@ function LabOrderCatalogCard({
               {selected && <Check className="size-3.5" />}
             </span>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <CardTitle className="text-base">{item.name}</CardTitle>
                 {isPanel && showPanelBadge && (
                   <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 border-amber-200">
@@ -914,7 +914,7 @@ function LabOrderClinicalDetailsReview({ formData }) {
  * - Immediate submission workflow
  * - Chronicle design system styling
  */
-const LabOrderForm = ({ open, onClose, patient, encounter, onOrderCreated }) => {
+const LabOrderForm = ({ open, onClose, patient, encounter, onOrderCreated, besideDraft = false }) => {
   const scope = useObservationScope();
   // Get patient and encounter IDs
   const patientId = patient?.local_data?.id || patient?.id;
@@ -932,6 +932,7 @@ const LabOrderForm = ({ open, onClose, patient, encounter, onOrderCreated }) => 
       patientId={patientId}
       encounterId={encounterId}
       onOrderCreated={onOrderCreated}
+      besideDraft={besideDraft}
       rust={scope.rust}
     />
   );
@@ -944,13 +945,15 @@ const LabOrderFormContent = ({
   patientId,
   encounterId,
   onOrderCreated,
+  besideDraft,
   rust,
 }) => {
   const [state, dispatch] = useReducer(labOrderFormReducer, INITIAL_FORM_STATE);
-  const [unknown, setUnknown] = useState(false);
+  const [placementIssue, setPlacementIssue] = useState(null);
   const [savedDraft, setSavedDraft] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitting = useRef(false);
+  const panelRef = useRef(null);
   const capture = useScopedNotifications('laboratory-order-entry');
   const { currentStep, formData, searchQuery, activeCategory, errors } = state;
 
@@ -1071,7 +1074,7 @@ const LabOrderFormContent = ({
   }, [currentStep]);
 
   const handleSubmit = useCallback(async () => {
-    if (unknown || submitting.current || !patientId) return;
+    if (placementIssue || submitting.current || !patientId) return;
     if (!savedDraft && (!validateStep(1) || !validateStep(2))) return;
     const publisher = capture();
     if (!publisher.isCurrent()) return;
@@ -1103,7 +1106,7 @@ const LabOrderFormContent = ({
         if (!publisher.isCurrent()) return;
         if (!order?.id || (rust && (order.patient_id !== patientId
           || (order.encounter_id ?? null) !== (encounterId ?? null) || order.v2_status !== 'ordered'))) {
-          setUnknown(true);
+          setPlacementIssue('unknown');
           return;
         }
       }
@@ -1117,9 +1120,13 @@ const LabOrderFormContent = ({
 
     } catch (error) {
       if (!publisher.isCurrent()) return;
-      if (rust && (/unconfirmed|write_uncertain/.test(observationErrorCode(error) || '')
+      const code = observationErrorCode(error) || '';
+      // A previous unresolved change can block a new POST before dispatch.
+      if (rust && code === 'write_review_required') {
+        setPlacementIssue('review');
+      } else if (rust && (/unconfirmed|write_uncertain/.test(code)
         || !(error?.status >= 400 && error.status < 500))) {
-        setUnknown(true);
+        setPlacementIssue('unknown');
       } else {
         toast.error(order ? 'Could not confirm order submission' : 'Could not create the lab order');
       }
@@ -1129,11 +1136,7 @@ const LabOrderFormContent = ({
       setIsSubmitting(false);
     }
 
-    emitOnboardingEvent('labs.order_created', {
-      success: true,
-      order_id: order.id,
-      patient_id: patientId,
-    });
+    emitOnboardingEvent('labs.order_created', { success: true });
     toast.success('Lab order submitted');
     onOrderCreated?.(order);
     onClose();
@@ -1152,16 +1155,17 @@ const LabOrderFormContent = ({
     rust,
     savedDraft,
     submitOrder,
-    unknown,
+    placementIssue,
     validateStep,
   ]);
 
-  const canEdit = !isSubmitting && !savedDraft && !unknown;
+  const canEdit = !isSubmitting && !savedDraft && !placementIssue;
   const closeIfIdle = () => { if (!submitting.current) onClose(); };
 
   // Keyboard navigation for workflow
   useWorkflowKeyboard({
     enabled: open && !isSubmitting,
+    scopeRef: besideDraft ? panelRef : undefined,
     currentStep,
     totalSteps: TOTAL_STEPS,
     onNextStep: canEdit ? handleNext : undefined,
@@ -1187,22 +1191,30 @@ const LabOrderFormContent = ({
 
   return (
     <dialog
+      ref={panelRef}
       open={open}
+      data-chronicle-note-order={besideDraft || undefined}
       aria-labelledby="lab-order-title"
-      className={cn(
+      className={besideDraft
+        ? 'chronicle-sticky-pane sticky inset-auto m-0 flex h-[calc(100dvh-7rem)] min-w-0 w-full max-w-none flex-1 flex-col overflow-hidden border-0 bg-background p-0 text-foreground [overflow-wrap:anywhere] print:hidden'
+        : cn(
         "fixed inset-y-0 left-auto right-0 z-[100] m-0 h-auto max-h-none w-full max-w-none p-0 lg:w-1/2 bg-background border-0 border-l border-border",
         "transform transition-transform duration-300 ease-in-out",
         "flex flex-col shadow-2xl",
         open ? "translate-x-0" : "translate-x-full"
       )}
     >
-      <LabOrderHeader patientName={patientName} onClose={closeIfIdle} isSubmitting={isSubmitting} />
-      {unknown && <Alert variant="destructive"><AlertDescription>Order placement could not be confirmed. Review Lab Orders before placing it again.</AlertDescription></Alert>}
+      <LabOrderHeader patientName={patientName} onClose={closeIfIdle} isSubmitting={isSubmitting} besideDraft={besideDraft} encounterId={encounterId} />
+      {placementIssue && <Alert variant="destructive"><AlertDescription>
+        {placementIssue === 'review'
+          ? 'Order blocked. Review the previous change in the recovery notice before submitting.'
+          : 'Order placement could not be confirmed. Review Lab Orders before placing it again.'}
+      </AlertDescription></Alert>}
       {savedDraft && !isSubmitting && <Alert><AlertDescription>The order was saved. Retry submission to check its current status.</AlertDescription></Alert>}
       <LabOrderProgress currentStep={currentStep} onStepClick={canEdit ? goToStep : undefined} />
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {currentStep === 1 && (
             <LabOrderTestSelectionStep
               activeCategory={activeCategory}
@@ -1246,7 +1258,7 @@ const LabOrderFormContent = ({
           currentStep={currentStep}
           draftSaved={Boolean(savedDraft)}
           isSubmitting={isSubmitting}
-          isUnavailable={unknown || !patientId}
+          isUnavailable={Boolean(placementIssue) || !patientId}
           onBack={handleBack}
           onClose={closeIfIdle}
           onNext={handleNext}

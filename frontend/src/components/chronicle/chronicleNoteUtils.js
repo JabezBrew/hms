@@ -48,75 +48,9 @@ export const isInlineExpandableNoteEntry = (entry) => (
   && hasEntryDetailContent(entry)
 );
 
-export const getInitialExpandedEncounterIds = ({
-  encounters = [],
-  unlinkedEntries = [],
-  activeEncounterId = null,
-}) => {
-  const expandedIds = new Set();
-  const normalizedActiveEncounterId = normalizeExpansionId(activeEncounterId);
-
-  if (encounters.length === 0) {
-    if (!normalizedActiveEncounterId && unlinkedEntries.length > 0) {
-      expandedIds.add('unlinked');
-    }
-    return expandedIds;
-  }
-
-  const activeEncounterGroup = normalizedActiveEncounterId
-    ? encounters.find(({ encounter }) => normalizeExpansionId(encounter?.id) === normalizedActiveEncounterId)
-    : null;
-
-  const encounterToExpand = activeEncounterGroup || encounters[0];
-  const normalizedEncounterId = normalizeExpansionId(encounterToExpand?.encounter?.id);
-
-  if (normalizedEncounterId) {
-    expandedIds.add(normalizedEncounterId);
-  }
-
-  return expandedIds;
-};
-
-export const shouldDeferEncounterExpansionSeed = ({
-  encounters = [],
-  activeEncounterId = null,
-  areEncountersLoading = false,
-  isTimelineLoading = false,
-  hasNextPage = false,
-} = {}) => {
-  const normalizedActiveEncounterId = normalizeExpansionId(activeEncounterId);
-  if (!normalizedActiveEncounterId) {
-    return false;
-  }
-
-  const hasActiveEncounterGroup = encounters.some(({ encounter }) => (
-    normalizeExpansionId(encounter?.id) === normalizedActiveEncounterId
-  ));
-
-  return !hasActiveEncounterGroup && (areEncountersLoading || isTimelineLoading || hasNextPage);
-};
-
-export const getInitialExpandedNoteIds = ({
-  entries = [],
-  activeFilter = 'all',
-}) => {
-  const expandedIds = new Set();
-  const autoExpandLimit = activeFilter === 'progress_note' ? 2 : 1;
-
-  for (const entry of entries) {
-    if (expandedIds.size >= autoExpandLimit) {
-      break;
-    }
-
-    const normalizedId = normalizeExpansionId(entry?.id);
-    if (!normalizedId || !isInlineExpandableNoteEntry(entry)) {
-      continue;
-    }
-
-    expandedIds.add(normalizedId);
-  }
-
-  return expandedIds;
+export const getInitialExpandedNoteIds = ({ entries = [] }) => {
+  const newest = entries.find(entry => entry.id != null && isInlineExpandableNoteEntry(entry));
+  return new Set(newest ? [String(newest.id)] : []);
 };
 
 export {

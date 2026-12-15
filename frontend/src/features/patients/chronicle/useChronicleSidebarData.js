@@ -1,3 +1,4 @@
+import { labSummaryTime } from './labSummaryTime';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useMemo } from "react";
 import { SCALAR_VITAL_LABELS } from './scalarVitals';
@@ -161,7 +162,8 @@ function normalizeLabResultsForSidebar(results) {
         verified_at: result.verified_at,
         observed_value: result.value,
       }),
-      timestamp: result.timestamp || result.entered_at || result.completed_at || result.ordered_at || result.created_at || null,
+      timestamp: isRustV2ApiMode() ? labSummaryTime(result)
+        : result.timestamp || result.entered_at || result.completed_at || result.ordered_at || result.created_at || null,
       is_abnormal: result.is_abnormal === true || ['low', 'high', 'abnormal', 'critical_low', 'critical_high'].includes(result.flag),
       abnormal_direction: result.abnormal_direction || result.flag || null,
     };

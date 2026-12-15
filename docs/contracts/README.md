@@ -783,3 +783,20 @@ cannot automatically rewrite the requested visit. The 18 route, 13 admission and
 nine initial-loading cases are subsets of the final 4,010-test full run. The Ward
 completion Alert layout repair changes CSS classes only; it grants no clinical
 authority or write/replay behavior.
+
+### Patient Chronicle, 15 December 2026
+
+Startup and timeline pages share a newest-first projection ordered by
+`(occurred_at, entry_id)`. Original notes use creation time. Each immutable
+amendment has its own version ID and time. Only full access can return shortened
+previews, authors and amendment reasons. Complete text and comparisons require
+protected detail and version reads.
+
+Verified or corrected results use the recorded verification time when present.
+Order, collection and entry times keep their distinct meanings. Tests without
+a result remain identifiable by order and test. Missing times remain absent.
+Encounter scope preserves patient-wide problems and allergies.
+
+Dedicated Ward Round writes now return `ward_round_retired` for authorized,
+well-formed requests. Historical reads and original receipts remain protected.
+See [retirement and deployment checks](../v2/ward-round-retirement.md).

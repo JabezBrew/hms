@@ -9,7 +9,7 @@ Scope: Patient Chronicle shared UI components and slide-over workflows.
 
 `src/components/chronicle/` contains reusable Patient Chronicle UI: identity,
 timeline entries, clinical sidebars, note and vitals slide-overs, medication
-dialogs, treatment/ward-round panels, and workflow steps. Feature-level route
+dialogs, treatment panels, and workflow steps. Feature-level route
 orchestration lives in `src/features/patients/chronicle/`.
 
 ## Component Map
@@ -21,7 +21,7 @@ orchestration lives in `src/features/patients/chronicle/`.
 | Notes and consultations | `AddNoteSlideOver*`, `EditNoteSlideOver`, `NoteDetailModal`, `NoteHistoryModal`, `CopyNoteModal`, `NoteTypeSelector`, `ConsultationSlideOver*`, `NoteWorkflowSteps`, `consultation-steps/*`. |
 | Vitals and trends | `AddVitalsSlideOver*`, `TrendReviewSlideOver*`, `ClinicalTrendLineChart`. |
 | Medications and treatment | `AddPrescriptionSlideOver*`, `PrescriptionActionsDialog*`, `MedicationHistorySlideOver`, `TreatmentSheetSlideOver`. |
-| Ward and discharge | `WardRoundSlideOver*`, `ward-round-steps/*`, `DischargeSlideOver`, `discharge-steps/*`. |
+| Discharge | `DischargeSlideOver`, `discharge-steps/*`. |
 | Billing/coverage inside Chronicle | `PatientInsuranceSlideOver*`. |
 | Access and workflow primitives | `BreakGlassDialog`, `DynamicWorkflowStep`, `useAddNoteSlideOverController.js`, `chronicleNoteUtils.js`. |
 

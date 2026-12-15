@@ -104,7 +104,7 @@ it.each(['django', 'rust-v2'])('preserves the existing doctor-role admission in 
   expect(screen.getByText('Chronicle route admitted')).toBeInTheDocument();
 });
 
-it.each(['/patients/:id/chronicle/print', '/patients/:id/ward-round', '/patients', '/patients/:id/edit'])('preserves the separate role admission for %s', async path => {
+it.each(['/patients/:id/chronicle/print', '/patients', '/patients/:id/edit'])('preserves the separate role admission for %s', async path => {
   const route = await routeFor('rust-v2', path);
   expect(route.capabilities).toBeUndefined(); expect(route.roles).not.toContain('lab_technician');
   mountGate(route, actualAdapterUser(mixedPermissions)); expect(screen.getByText('Route denied')).toBeInTheDocument();

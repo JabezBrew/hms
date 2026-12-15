@@ -24,20 +24,20 @@ function groupedVitalItems(vitals) {
 export const VitalsContent = ({ vitals }) => {
   if (!vitals) return null;
 
-  const label = SCALAR_VITAL_LABELS.get(vitals.entry_type);
+  const label = SCALAR_VITAL_LABELS.get(vitals.entry_type) || vitals.entry_type?.replaceAll('_', ' ');
   const items = label
     ? [{ label, value: vitals.value, unit: vitals.unit ? ` ${vitals.unit}` : '' }]
     : groupedVitalItems(vitals);
   const vitalItems = items.filter(item => item.value !== null && item.value !== undefined && String(item.value).trim() !== '');
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
       {vitalItems.map((item) => (
-        <div key={item.label} className="p-2 rounded-lg bg-background/50">
+        <div key={item.label} className="flex flex-wrap items-baseline gap-x-2">
           <div className="font-mono text-lg text-foreground">
             {item.value}{item.unit}
           </div>
-          <div className="font-mono text-[10px] text-muted-foreground uppercase">
+          <div className="-order-1 text-sm text-muted-foreground">
             {item.label}
           </div>
         </div>
@@ -46,39 +46,82 @@ export const VitalsContent = ({ vitals }) => {
   );
 };
 
+const clock = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const datedClock = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function LabTimes({ result }) {
+  const steps = [
+    ['Ordered', result.ordered_at],
+    ['Collected', result.collected_at],
+    ['Reported', result.reported_at],
+  ].flatMap(([label, instant]) => {
+    const date = instant && new Date(instant);
+    return date && Number.isFinite(date.getTime()) ? [{ label, instant, date }] : [];
+  });
+  if (!steps.length) return null;
+  const event = new Date(result.reported_at || result.entered_at || result.ordered_at);
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      {steps.map(({ label, instant, date }) => (
+        <span key={label}>
+          {label}{' '}
+          <time className="font-mono" dateTime={instant}>
+            {(event.toDateString() === date.toDateString() ? clock : datedClock).format(date)}
+          </time>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function LabFlags({ result }) {
+  return (
+    <>
+        {result.value != null && result.ordered_definition && (
+          <span className={result.is_critical ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+            {result.is_critical ? 'Critical' : 'Not assessed'}
+          </span>
+        )}
+        {result.is_abnormal && <span className="badge-chronicle-rose">{result.abnormal_flag || 'ABNORMAL'}</span>}
+    </>
+  );
+}
+
+function RecordedLabResult({ result }) {
+  const hasValue = result.value != null;
+  const pending = result.status === 'pending' || result.status === 'entered';
+  const status = pending ? (result.status === 'pending' ? 'Pending' : 'Awaiting verification') : result.status;
+  return (
+    <div className="min-w-0 space-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <h4 className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</h4>
+        {hasValue && (
+          <span className={cn('font-mono text-lg', (result.is_critical || result.is_abnormal) && 'text-destructive')}>
+            {result.value} {result.unit}
+          </span>
+        )}
+        {status && <span className="text-xs font-medium capitalize">{status.replaceAll('_', ' ')}</span>}
+        {result.specimen_type && <span className="text-xs text-muted-foreground">{result.specimen_type}</span>}
+        {result.reference_range && <span className="font-mono text-xs text-muted-foreground">Ref: {result.reference_range}</span>}
+        <LabFlags result={result} />
+      </div>
+      <LabTimes result={result} />
+      <div className="[&>details]:border-0 [&>details]:bg-transparent [&>details]:p-0">
+        <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
+      </div>
+    </div>
+  );
+}
+
 export const LabResultContent = ({ result }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   if (!result) return null;
 
   if ((result.ordered_definition || result.test_name) && !result.results) {
-    return (
-      <div className="space-y-2">
-        <h4 className="font-medium text-foreground/90">
-          {result.test_name === '' ? 'Blank text' : result.test_name}
-        </h4>
-        <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
-        {result.ordered_definition && <p className={result.is_critical ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{result.is_critical ? 'Critical' : 'Not assessed'}</p>}
-        <div className="flex items-baseline gap-3">
-          <span className={cn(
-            'font-mono text-2xl',
-            result.is_abnormal ? 'text-destructive' : 'text-foreground'
-          )}>
-            {result.value} {result.unit}
-          </span>
-          {result.reference_range && (
-            <span className="font-mono text-xs text-muted-foreground">
-              Ref: {result.reference_range}
-            </span>
-          )}
-          {result.is_abnormal && (
-            <span className="badge-chronicle-rose">
-              {result.abnormal_flag || 'ABNORMAL'}
-            </span>
-          )}
-        </div>
-      </div>
-    );
+    return <RecordedLabResult result={result} />;
   }
 
   const { results_summary: summary, results, order_number, priority_display } = result;

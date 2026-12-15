@@ -30,6 +30,12 @@ function RetainedWorkspace({ id, activeWorkspace, context }) {
     ? returnFocusRef => <MobileWorkspaceContextDock key={id} activeWorkspace={id} context={context.mobileContext} triggerPlacement="embedded" returnFocusRef={returnFocusRef} /> : null;
   return props ? <Component {...props} open={activeWorkspace === id} {...(modalContext ? { renderMobileContextDock, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle } : {})} /> : null;
 }
+function retainedKey(id, context) {
+  if (id === 'admissionMove') return id;
+  const ordinaryNote = id === 'note' && !context.noteDraft?.medicalSummaryCase;
+  const ward = ordinaryNote ? context.writableWardId : context.selectedWardId;
+  return `${id}:${ward || ''}`;
+}
 function DeniedWorkspace({ onClose, workspaceReturnFocus, workspaceFocusCycle, managedFocus }) {
   const focus = useWorkspaceDialogFocus(workspaceReturnFocus, true, workspaceFocusCycle);
   return <Dialog open onOpenChange={(next) => { if (!next) onClose?.(); }}>
@@ -45,7 +51,7 @@ const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
   if (!denied && !retained.length && !props) return null;
   return <Suspense fallback={null}>
     {denied && <DeniedWorkspace onClose={workspaceContext.onClose} workspaceReturnFocus={workspaceContext.workspaceReturnFocus} workspaceFocusCycle={workspaceContext.workspaceFocusCycle} managedFocus={ownsModalContextDock(activeWorkspace)} />}
-    {retained.map((id) => <RetainedWorkspace key={id === 'admissionMove' ? id : `${id}:${workspaceContext.selectedWardId || ''}`} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} />)}
+    {retained.map((id) => <RetainedWorkspace key={retainedKey(id, workspaceContext)} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} />)}
     {Component && props && <Component {...props} />}
     {activeWorkspace && !denied && !ownsModalContextDock(activeWorkspace) && !(activeWorkspace === 'note' && workspaceContext.noteChart) && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
   </Suspense>;

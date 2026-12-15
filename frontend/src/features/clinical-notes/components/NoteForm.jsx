@@ -12,7 +12,7 @@ import { TemplatePreview } from './TemplatePreview';
 import { TemplatePicker } from './TemplatePicker';
 import { NoteChartInserts } from './NoteChartInserts';
 
-export function NoteForm({ patient, encounterId, scope, controller, canWrite, draft, previewOnly = false, canPreviewTemplates = false, onPreviewDenied, medicalSummary = false, noteChart }) {
+export function NoteForm({ patient, encounterId, scope, controller, canWrite, draft, previewOnly = false, canPreviewTemplates = false, onPreviewDenied, medicalSummary = false, noteChart, sessionDraft = false }) {
   const { source, form, setForm, revision, setRevision, templatesOpen, setTemplatesOpen, reason, setReason, review, confirmed, setConfirmed, error, setError } = draft;
   const locked = controller.busy || controller.unknown || Boolean(controller.saved) || (!canWrite && !previewOnly);
   const change = (key, value) => { if (locked || review) return; setForm((old) => ({ ...old, [key]: value })); setError(null); };
@@ -28,7 +28,7 @@ export function NoteForm({ patient, encounterId, scope, controller, canWrite, dr
       {canPreviewTemplates && revision && !source && <TemplatePreview key={revision.id} {...{ patient, encounterId, revision, scope }} body={form.body} onDenied={onPreviewDenied} disabled={locked} onApply={(body) => setForm((old) => ({ ...old, body }))} onStartEmpty={() => setForm((old) => ({ ...old, body: '' }))} />}
       {templateSections(revision).some((item) => item.type && item.type !== 'text') && <Alert><AlertDescription>These sections record narrative documentation. Use the dedicated clinical panels for measured vital signs, fluid totals or medication administration.</AlertDescription></Alert>}
       {source && <div className="flex flex-col gap-2"><Label htmlFor="note-amendment-reason">Reason for amendment</Label><Textarea id="note-amendment-reason" maxLength={500} value={reason} disabled={locked} onChange={(event) => setReason(event.target.value)} /></div>}
-      <p className="text-sm text-muted-foreground">Unsaved text stays only in this workspace. Closing keeps this local draft while your patient and access remain unchanged; refreshing or leaving the Chronicle discards it.</p>
+      <p className="text-sm text-muted-foreground">{sessionDraft ? 'Unsaved text stays only in this tab. Switching patients keeps your drafts. Reloading, signing out or losing access clears them.' : 'Unsaved text stays only in this workspace. Refreshing or leaving the Chronicle discards it.'}</p>
     </>}
     {(error || controller.error) && <Alert variant="destructive"><AlertDescription>{error || controller.error}</AlertDescription></Alert>}
   </div>;

@@ -16,7 +16,6 @@ export const recordScopes = [
 export const patientCommands = [
   { id: 'add_note', label: 'Note', prefix: 'note' },
   { id: 'add_prescription', label: 'Rx', prefix: 'rx', aliases: ['prescribe'] },
-  { id: 'ward_round', label: 'Ward Round', prefix: 'wardround', aliases: ['ward round'] },
   { id: 'consultation', label: 'Consult', prefix: 'consult' },
   { id: 'vitals', label: 'Vitals', prefix: 'vitals' },
   { id: 'fluid_balance', label: 'Fluid balance', prefix: 'fluids' },
@@ -39,8 +38,8 @@ for (const command of patientCommands) {
 export function parseQuery(raw, { isAdmin, isClinical }) {
   const input = raw.trimStart()
   const prefix = input.match(/^[#@>?]|^[a-z]+:/i)?.[0]
-  const action = isClinical && input.match(/^(ward\s+round|[a-z]+)(?:\s+|:\s*)/i)
-  const command = action && byCommand.get(action[1].toLowerCase().replace(/\s+/, ' '))
+  const action = isClinical && input.match(/^([a-z]+)(?:\s+|:\s*)/i)
+  const command = action && byCommand.get(action[1].toLowerCase())
   const record = prefix && byPrefix.get(prefix.toLowerCase())
   const scope = command || record || all
   const length = command ? action[0].length : record ? prefix.length : 0

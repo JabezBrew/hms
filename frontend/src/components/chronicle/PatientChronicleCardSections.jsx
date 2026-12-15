@@ -168,7 +168,6 @@ export function PatientChronicleFooter({ card, actions }) {
     removeFromMyPatients,
     togglePin,
     viewRecord,
-    startRound,
     startConsultation,
   } = actions;
 
@@ -250,17 +249,6 @@ export function PatientChronicleFooter({ card, actions }) {
         >
           View Record
         </Button>
-        {startRound && isAdmitted && (
-          <Button
-            type="button"
-            size="sm"
-            className="font-mono text-[10px] sm:text-xs h-8 flex-1 sm:flex-none"
-            onClick={startRound}
-          >
-            Start Round
-            <ChevronRight className="size-3 ml-1" />
-          </Button>
-        )}
         {startConsultation && !isAdmitted && (
           <Button
             type="button"

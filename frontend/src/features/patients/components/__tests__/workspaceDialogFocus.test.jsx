@@ -58,6 +58,22 @@ it('preserves an eligible same-principal opener through a proof/transport bindin
   expect(restore()).toBe(true); expect(opener).toHaveFocus();
 });
 const route = (id = '88111111-0000-4000-8000-000000000003', pathname = '/synthetic-chronicle') => ({ id, pathname, search: '', navigate: f.sidebar });
+it('keeps the active workspace and return page when a retired launcher is encountered', () => {
+  const navigate = vi.fn();
+  const hook = renderHook(() => useChronicleWorkspaceRouting({
+    ...route(), navigate, search: '?action=note', chronicleWardPage: 3,
+  }));
+  button();
+  act(() => hook.result.current.openChronicleWorkspace('admissionMove'));
+  const current = hook.result.current.workspaceOptions.workspaceReturnFocus;
+  act(() => hook.result.current.openChronicleWorkspace('wardRound'));
+  expect(hook.result.current.slideOvers.activeSlideOver).toBe('admissionMove');
+  expect(current()).toBe(true);
+  act(() => hook.result.current.clearQueryParams());
+  expect(navigate).toHaveBeenCalledWith({ pathname: route().pathname, search: '' }, {
+    replace: true, state: { chronicleWardPage: 3 },
+  });
+});
 it('captures at real routing launch, permits ordinary close, then invalidates the old callback before a new workspace opens', () => {
   const opener = button(), hook = renderHook(() => useChronicleWorkspaceRouting(route()));
   act(() => hook.result.current.openChronicleWorkspace('admissionMove'));

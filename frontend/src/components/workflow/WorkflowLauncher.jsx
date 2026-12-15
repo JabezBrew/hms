@@ -10,29 +10,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import {
-  useWardRoundWorkflow,
-  useDischargeWorkflow,
-} from '@/features/workflows/hooks';
+import { useDischargeWorkflow } from '@/features/workflows/hooks';
 
 /**
  * WorkflowLauncher - Component to start clinical workflows
  *
  * @param {Object} props
- * @param {Object} props.patient - Patient data (required for ward-round and discharge)
- * @param {Object} props.admission - Admission data (required for ward-round and discharge)
- * @param {string} props.workflowType - Specific workflow type: 'ward-round', 'discharge'
+ * @param {Object} props.patient - Patient data (required for discharge)
+ * @param {Object} props.admission - Admission data (required for discharge)
+ * @param {string} props.workflowType - Specific workflow type 'discharge'
  * @param {string} props.variant - Button variant (default: 'default')
  * @param {string} props.size - Button size (default: 'default')
  * @param {Function} props.onWorkflowStart - Callback when workflow starts with workflow data
@@ -53,22 +43,13 @@ export default function WorkflowLauncher({
   const [isOpen, setIsOpen] = useState(false);
   const [selectedWorkflow, setSelectedWorkflow] = useState(workflowType || '');
 
-  const { startWardRound } = useWardRoundWorkflow();
   const { startDischarge } = useDischargeWorkflow();
 
-  if (rustV2Mode) {
+  if (rustV2Mode || (workflowType && workflowType !== 'discharge')) {
     return null;
   }
 
   const workflows = [
-    {
-      type: 'ward-round',
-      name: 'Ward Round',
-      description: 'Daily patient review with vitals, assessment, and plan',
-      icon: Stethoscope,
-      color: 'amber',
-      requiresAdmission: true,
-    },
     {
       type: 'discharge',
       name: 'Patient Discharge',
@@ -82,42 +63,17 @@ export default function WorkflowLauncher({
   const selectedWorkflowConfig = workflows.find((w) => w.type === selectedWorkflow);
 
   const handleStartWorkflow = async () => {
-    if (!selectedWorkflow) {
-      return;
-    }
+    if (selectedWorkflow !== 'discharge' || !patient?.id || !admission?.id || startDischarge.isPending) return;
 
     try {
-      let result;
-
-      switch (selectedWorkflow) {
-        case 'ward-round':
-          if (!patient?.id || !admission?.id) {
-            throw new Error('Patient and admission required for ward round');
-          }
-          result = await startWardRound.mutateAsync({
-            patientId: patient.id,
-            admissionId: admission.id,
-          });
-          break;
-
-        case 'discharge':
-          if (!patient?.id || !admission?.id) {
-            throw new Error('Patient and admission required for discharge');
-          }
-          result = await startDischarge.mutateAsync({
-            patientId: patient.id,
-            admissionId: admission.id,
-          });
-          break;
-
-        default:
-          throw new Error('Invalid workflow type');
-      }
-
+      const result = await startDischarge.mutateAsync({
+        patientId: patient.id,
+        admissionId: admission.id,
+      });
       setIsOpen(false);
       onWorkflowStart?.(result);
-    } catch (error) {
-      console.error('Failed to start workflow:', error);
+    } catch {
+      // The discharge mutation reports failures without logging the response.
     }
   };
 
@@ -132,10 +88,7 @@ export default function WorkflowLauncher({
         size={size}
         className={className}
         onClick={handleStartWorkflow}
-        disabled={
-          startWardRound.isPending ||
-          startDischarge.isPending
-        }
+        disabled={!patient?.id || !admission?.id || startDischarge.isPending}
       >
         <Icon className="size-4 mr-2" />
         Start {config.name}
@@ -229,17 +182,12 @@ export default function WorkflowLauncher({
             </Button>
             <Button
               onClick={handleStartWorkflow}
-              disabled={
-                !selectedWorkflow ||
-                startWardRound.isPending ||
-                startDischarge.isPending
-              }
+              disabled={!selectedWorkflow || startDischarge.isPending}
             >
               {selectedWorkflowConfig && (
                 <selectedWorkflowConfig.icon className="size-4 mr-2" />
               )}
-              {startWardRound.isPending ||
-              startDischarge.isPending
+              {startDischarge.isPending
                 ? 'Starting...'
                 : `Start ${selectedWorkflowConfig?.name || 'Workflow'}`}
             </Button>

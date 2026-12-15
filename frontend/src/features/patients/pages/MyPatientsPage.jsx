@@ -117,13 +117,6 @@ const MyPatientsPage = () => {
     togglePin(entryId);
   }, [togglePin]);
 
-  const handleStartRound = useCallback((patient) => {
-    const patientId = patient?.id || patient?.patient_profile;
-    if (patientId) {
-      navigate(`/patients/${patientId}/chronicle?wardRound=true`);
-    }
-  }, [navigate]);
-
   const handleStartConsultation = useCallback((patient) => {
     const patientId = patient?.id || patient?.patient_profile;
     if (patientId) {
@@ -138,7 +131,6 @@ const MyPatientsPage = () => {
   const myPatientColumns = useMyPatientColumns({
     handleRemoveFromMyPatients,
     handleStartConsultation,
-    handleStartRound,
     handleTogglePin,
     rustV2Mode,
   });
@@ -189,7 +181,6 @@ const MyPatientsPage = () => {
 function useMyPatientColumns({
   handleRemoveFromMyPatients,
   handleStartConsultation,
-  handleStartRound,
   handleTogglePin,
   rustV2Mode,
 }) {
@@ -277,7 +268,6 @@ function useMyPatientColumns({
           rustV2Mode={rustV2Mode}
           onRemove={handleRemoveFromMyPatients}
           onStartConsultation={handleStartConsultation}
-          onStartRound={handleStartRound}
         />
       ),
     });
@@ -286,7 +276,6 @@ function useMyPatientColumns({
   }, [
     handleRemoveFromMyPatients,
     handleStartConsultation,
-    handleStartRound,
     handleTogglePin,
     rustV2Mode,
   ]);
@@ -297,21 +286,9 @@ function MyPatientRowActions({
   rustV2Mode,
   onRemove,
   onStartConsultation,
-  onStartRound,
 }) {
   return (
     <div className="flex items-center justify-end gap-2">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-8 px-2 text-xs"
-        onClick={(event) => {
-          event.stopPropagation();
-          onStartRound(patient);
-        }}
-      >
-        Round
-      </Button>
       <Button
         variant="ghost"
         size="sm"
@@ -500,7 +477,7 @@ const EmptyState = ({ hasSearch, onClear }) => {
         No patients in your list
       </h3>
       <p className="text-muted-foreground text-sm mb-4 max-w-md">
-        Add patients to your personal list for quick access during ward rounds.
+        Add patients to your personal list for quick access.
       </p>
       <Button onClick={() => navigate('/patients')}>
         <Plus className="size-4 mr-2" />

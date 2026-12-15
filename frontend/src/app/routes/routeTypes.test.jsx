@@ -81,7 +81,6 @@ describe('featureRoutes', () => {
     expect(requiredFeaturesForRoute('/billing/nhis/mappings')).toEqual(
       expect.arrayContaining(['billing', 'insurance_claims'])
     )
-    expect(requiredFeaturesForRoute('/patients/:id/ward-round')).toEqual(['wards'])
     expect(requiredFeaturesForRoute('/ward-board')).toEqual(
       expect.arrayContaining([
         'ward_task_board',
@@ -214,9 +213,9 @@ describe('featureRoutes', () => {
         ])
       )
     }
-    expect(routesByPath.get('/workflows/ward-round')?.rustV2Supported).toBe(false)
+    expect(routesByPath.has('/workflows/ward-round')).toBe(false)
     expect(routesByPath.get('/workflows/discharge')?.rustV2Supported).toBe(false)
-    expect(routesByPath.get('/patients/:id/ward-round')?.rustV2Supported).toBeUndefined()
+    expect(routesByPath.has('/patients/:id/ward-round')).toBe(false)
   })
 
   it('validates capabilities metadata when present', () => {

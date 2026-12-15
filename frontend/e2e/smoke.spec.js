@@ -49,7 +49,7 @@ test('Rust V2 mode redirects unsupported standalone workflow routes', async ({ p
 
   await signInAsAdmin(page);
 
-  await page.goto('/workflows/ward-round');
+  await page.goto('/workflows/discharge');
 
   await page.waitForURL(/\/feature-unavailable$/);
   await expect(page.getByRole('heading', { name: 'Feature Unavailable' })).toBeVisible();

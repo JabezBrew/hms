@@ -29,6 +29,12 @@ function lazyApi(request) {
 
 export const v2Api = lazyApi(v2Request);
 
+// Bind the observer to this operation's local request config. It is never
+// part of a generated path, header, query string or payload.
+export function v2ApiWithReadDenial(onReadDenied) {
+  return lazyApi(request => v2Request({ ...request, onReadDenied }));
+}
+
 const validatedApis = new WeakMap();
 
 export function v2ApiWithResponseValidation(validateResponse) {

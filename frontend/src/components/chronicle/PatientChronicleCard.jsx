@@ -23,7 +23,6 @@ import {
 const PatientChronicleCard = ({
   patient,
   index = 0,
-  onStartRound,
   onStartConsultation,
   onAddToMyPatients,
   onRemoveFromMyPatients,
@@ -47,11 +46,6 @@ const PatientChronicleCard = ({
     if (card.patientId) {
       onPrefetchPatient?.(card.patientId, 'hover');
     }
-  };
-
-  const handleStartRound = (event) => {
-    event.stopPropagation();
-    onStartRound?.(patient);
   };
 
   const handleStartConsultation = (event) => {
@@ -120,7 +114,6 @@ const PatientChronicleCard = ({
             removeFromMyPatients: onRemoveFromMyPatients ? handleRemoveFromMyPatients : null,
             togglePin: onTogglePin ? handleTogglePin : null,
             viewRecord: handleViewRecord,
-            startRound: onStartRound ? handleStartRound : null,
             startConsultation: onStartConsultation ? handleStartConsultation : null,
           }}
         />

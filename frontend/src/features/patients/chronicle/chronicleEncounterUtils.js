@@ -27,9 +27,22 @@ export function mergeRustV2Encounters(chronicleContext) {
   return Array.from(encountersById.values());
 }
 
-export function findActiveChronicleEncounter(encounters) {
+export function findActiveChronicleEncounter(encounters, currentAdmission) {
   if (!encounters || encounters.length === 0) {
     return null;
+  }
+
+  // A more recent outpatient or emergency visit can coexist with an admission.
+  // Only the exact, unambiguous admission link may take precedence.
+  if (currentAdmission?.admission_id && currentAdmission.patient_id && currentAdmission.encounter_id) {
+    const admitted = encounters.find(encounter => (
+      encounter.id === currentAdmission.encounter_id
+      && encounter.patient_id === currentAdmission.patient_id
+      && encounter.admission_id === currentAdmission.admission_id
+      && !encounter.admission_link_ambiguous
+      && encounter.status === 'in-progress'
+    ));
+    if (admitted) return admitted;
   }
 
   const activeOutpatientVisitStatuses = new Set([

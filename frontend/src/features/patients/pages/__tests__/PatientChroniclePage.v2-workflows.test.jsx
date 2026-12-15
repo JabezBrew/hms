@@ -242,14 +242,6 @@ vi.mock('@/features/patients/components/ChronicleWorkspaceHost', () => ({
   },
 }))
 
-vi.mock('@/features/patients/chronicle/ward-round/WardRoundMode', () => ({
-  default: ({ admission }) => (
-    <div data-testid="ward-round-mode">
-      Ward Round Mode {admission ? 'with admission' : 'without admission'}
-    </div>
-  ),
-}))
-
 vi.mock('@/components/chronicle/ClinicalSummarySidebar', () => ({
   default: (props) => {
     summarySidebarState.lastProps = props
@@ -266,7 +258,7 @@ vi.mock('@/components/chronicle/ClinicalSummarySidebar', () => ({
 }))
 
 vi.mock('@/components/chronicle/TimelineEntry', () => ({
-  default: () => <div>Timeline entry</div>,
+  default: ({ entry }) => <div>Timeline entry<span>{entry.title}</span></div>,
 }))
 
 vi.mock('@/components/chronicle/BreakGlassDialog', () => ({
@@ -305,7 +297,7 @@ vi.mock('@/hooks/use-mobile', () => ({
   useIsMobile: () => false,
 }))
 
-function RouteCommandProbe() { const { search } = useLocation(); return <div data-testid="route-action-consumed">{new URLSearchParams(search).has('action') ? 'pending' : 'consumed'}</div>; }
+function RouteCommandProbe() { const { search } = useLocation(); return <div data-testid="route-action-consumed">{['action', 'wardRound', 'mode'].some(key => new URLSearchParams(search).has(key)) ? 'pending' : 'consumed'}</div>; }
 
 function renderPage(initialEntry = '/patients/patient-1/chronicle', harness) {
   const page = <SidebarProvider>
@@ -314,7 +306,6 @@ function renderPage(initialEntry = '/patients/patient-1/chronicle', harness) {
           <Routes>
             <Route path="/patients/:id" element={<PatientChroniclePage />} />
             <Route path="/patients/:id/chronicle" element={<PatientChroniclePage />} />
-            <Route path="/patients/:id/ward-round" element={<PatientChroniclePage defaultAction="ward_round" />} />
           </Routes>
         </MemoryRouter>
       </SidebarProvider>
@@ -427,6 +418,32 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(await screen.findByRole('navigation', { name: 'Ward patients' })).toBeInTheDocument()
   })
 
+  it('keeps the editor mounted and restores the mobile reference position on return', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    const events = userEvent.setup()
+    renderPage()
+    await events.click(await screen.findByRole('button', { name: 'Add Note' }))
+    const original = Object.getOwnPropertyDescriptor(document, 'scrollingElement')
+    const page = { scrollTop: 480 }
+    const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true })
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, value: page })
+    try {
+      act(() => workspaceHostState.lastProps.workspaceContext.noteChart.onViewChart())
+      const back = screen.getByRole('button', { name: 'Return to draft' })
+      expect(back.parentElement).toHaveTextContent(patientHookState.data.name)
+      await events.click(back)
+      expect(workspaceHostState.lastProps.activeWorkspace).toBe('note')
+      expect(screen.queryByRole('button', { name: 'Return to draft' })).toBeNull()
+      page.scrollTop = 0
+      act(() => workspaceHostState.lastProps.workspaceContext.noteChart.onViewChart())
+      expect(page.scrollTop).toBe(480)
+    } finally {
+      media.mockRestore()
+      if (original) Object.defineProperty(document, 'scrollingElement', original)
+      else delete document.scrollingElement
+    }
+  })
+
   it('avoids ward reads on summary-only access even if the clinician can view wards', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     authState.user.adminAccess.capabilities.push('ward.view', 'patient.demographics.view')
@@ -459,12 +476,12 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(workspaceHostState.lastProps).toBeNull()
   })
 
-  it('exposes Ward Round mode but not standalone discharge workflow actions in Rust V2 mode', () => {
+  it('withholds retired Ward Round and standalone discharge actions in Rust V2 mode', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
 
     renderPage()
 
-    expect(screen.getByTestId('ward-round-action')).toHaveTextContent('true')
+    expect(screen.getByTestId('ward-round-action')).toHaveTextContent('false')
     expect(screen.getByTestId('discharge-action')).toHaveTextContent('false')
   })
 
@@ -584,36 +601,18 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     )
   })
 
-  it('renders Ward Round as Chronicle mode from URL actions without opening the legacy slide-over', async () => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+  it.each(['action=ward_round', 'mode=ward-round', 'wardRound=true', 'mode=ward-round&action=add_note'])(
+    'ignores retired links without starting any workflow (%s)', async query => {
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
 
-    renderPage('/patients/patient-1/chronicle?action=ward_round')
+      renderPage('/patients/patient-1/chronicle?' + query)
 
-    await waitFor(() => {
-      expect(screen.getByTestId('ward-round-mode')).toHaveTextContent('Ward Round Mode')
+      await waitFor(() => expect(screen.getByTestId('route-action-consumed')).toHaveTextContent('consumed'))
+      expect(screen.getByTestId('ward-round-action')).toHaveTextContent('false')
+      expect(screen.getByTestId('note-action')).toHaveTextContent('true')
       expect(screen.getByTestId('active-workspace')).toHaveTextContent('none')
-    })
-  })
-
-  it('renders canonical Ward Round mode inside the Chronicle frame without the timeline', async () => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
-
-    renderPage('/patients/patient-1/chronicle?mode=ward-round')
-
-    expect(await screen.findByText('Clinical summary')).toBeInTheDocument()
-    expect(await screen.findByTestId('ward-round-mode')).toBeInTheDocument()
-    expect(screen.queryByText('Clinical Chronicle')).not.toBeInTheDocument()
-    expect(screen.getByTestId('active-workspace')).toHaveTextContent('none')
-  })
-
-  it('renders the legacy alias as the same Ward Round Chronicle mode in Rust V2 mode', async () => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
-
-    renderPage('/patients/patient-1/ward-round')
-
-    expect(await screen.findByTestId('ward-round-mode')).toHaveTextContent('with admission')
-    expect(screen.getByTestId('active-workspace')).toHaveTextContent('none')
-  })
+    },
+  )
 
   it('passes recent vitals and lab results as separate sidebar sections', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
@@ -744,17 +743,18 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(timelineHookState.calls.at(-1).options.initialPage.has_next).toBe(true)
     expect(timelineHookState.calls.at(-1).options.initialPage.next_cursor).toBe('cursor-2')
     const timelineHeading = screen.getByRole('heading', { name: 'Clinical Chronicle' })
-    expect(within(timelineHeading.parentElement).getByText('21 entries')).toBeInTheDocument()
+    expect(within(timelineHeading.parentElement).getByText('20 shown')).toBeInTheDocument()
     expect(realChronicleHarness.fetchMock.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/chronicle/timeline'))).toHaveLength(0)
   })
 
-  it.each([['encounter-2', 'encounter-2'], ['all', null]])('binds a Rust lab order to Chronicle scope %s', async (visit, encounterId) => {
+  it.each(['encounter-2', 'all'])('keeps new orders and notes on the current admission while reading %s', async (visit) => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     chronicleStartupState.data = {
       ...chronicleStartupState.data,
       permissions: { ...chronicleStartupState.data.permissions, can_order_labs: true },
+      active_admission: { ...chronicleStartupState.data.active_admission, patient_id: 'patient-1', encounter_id: 'encounter-1' },
       encounters: [
-        chronicleStartupState.data.active_encounter,
+        { ...chronicleStartupState.data.active_encounter, patient_id: 'patient-1' },
         { id: 'encounter-2', encounter_type: 'outpatient', status: 'completed', started_at: '2026-03-21T09:00:00Z' },
       ],
     }
@@ -766,7 +766,11 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     const { workspaceContext } = workspaceHostState.lastProps
     expect(workspaceContext.activeEncounter.id).toBe('encounter-1')
     const { encounter } = buildChronicleWorkspaceProps('labs', workspaceContext)
-    expect(encounter?.id ?? null).toBe(encounterId)
+    expect(encounter?.id).toBe('encounter-1')
+    const draft = buildChronicleWorkspaceProps('note', workspaceContext)
+    expect(draft.encounter.id).toBe('encounter-1')
+    expect(draft.admissionId).toBe('admission-1')
+    expect(draft.noteChart.visitLabel).toContain('Current visit')
   })
 
   it('uses the Rust startup encounter list for documented visit focus options', async () => {
@@ -804,7 +808,7 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(await screen.findByText(/Focused on Outpatient visit - Mar 21, 2026/)).toBeInTheDocument()
   })
 
-  it('uses entry timestamps for visit group dates when encounter metadata has no start time', async () => {
+  it('does not invent a visit start from the first event when no encounter date is recorded', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     timelineHookState.entries = [{
       id: 'note-1',
@@ -819,11 +823,11 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
 
     renderPage()
 
-    expect(await screen.findByText('May 12, 2026')).toBeInTheDocument()
-    expect(screen.queryByText('Unknown date')).not.toBeInTheDocument()
+    expect(await screen.findByText('Morning review')).toBeInTheDocument()
+    expect(screen.getByText('Unknown date')).toBeInTheDocument()
   })
 
-  it('orders all-history visit groups with the current visit first', async () => {
+  it('keeps all-history interleaved even when a different visit has the newest entry', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     chronicleStartupState.data = {
       permissions: { can_view_full_clinical: true, can_add_note: true, can_record_vitals: true, can_prescribe: true },
@@ -867,9 +871,12 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
 
     renderPage('/patients/patient-1/chronicle?visit=all')
 
-    await screen.findByText('Inpatient Admission')
-    const pageText = document.body.textContent
-    expect(pageText.indexOf('Inpatient Admission')).toBeLessThan(pageText.indexOf('Outpatient Visit'))
+    await screen.findByText('Older visit note')
+    expect(screen.getAllByText('Timeline entry').map(node => node.textContent)).toEqual([
+      'Timeline entryOlder visit note',
+      'Timeline entryCurrent visit note',
+    ])
+    expect(screen.queryByRole('heading', { name: 'Other visits' })).not.toBeInTheDocument()
   })
 
   it('requires the dedicated permission before exposing Rust emergency access', () => {
@@ -883,16 +890,16 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(screen.getByText(/Emergency access requires the dedicated break-glass permission/i)).toBeInTheDocument()
   })
 
-  it('uses Ward Round Chronicle mode outside Rust V2 mode instead of the legacy workflow slide-over', async () => {
+  it('keeps the old Ward Round link inert in legacy mode', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' }
 
     renderPage('/patients/patient-1/chronicle?action=ward_round')
 
     expect(screen.getByTestId('ask-chronicle-action')).toHaveTextContent('true')
-    expect(screen.getByTestId('ward-round-action')).toHaveTextContent('true')
+    expect(screen.getByTestId('ward-round-action')).toHaveTextContent('false')
     expect(screen.getByTestId('discharge-action')).toHaveTextContent('true')
     await waitFor(() => {
-      expect(screen.getByTestId('ward-round-mode')).toBeInTheDocument()
+      expect(screen.getByTestId('route-action-consumed')).toHaveTextContent('consumed')
       expect(screen.getByTestId('active-workspace')).toHaveTextContent('none')
     })
   })

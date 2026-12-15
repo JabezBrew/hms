@@ -1,3 +1,5 @@
+import { labSummaryTime } from '../chronicle/labSummaryTime'
+import { clearPatientNoteDrafts } from '@/features/clinical-notes/noteDraftSession'
 import { patientsApi as basePatientsApi } from '@/lib/api/patients'
 import { myPatientsApi } from '@/lib/api/my-patients'
 import { v2Request } from '@/lib/api/v2/client'
@@ -105,40 +107,60 @@ function adaptLabResult(value) {
   return {
     ...result,
     name: result.test_name,
-    timestamp: result.entered_at,
+    timestamp: labSummaryTime(result),
     is_abnormal: result.is_critical === true,
   }
 }
 
-function adaptTimelineEntry(entry) {
+function adaptTimelineEntry(entry, patientId, fullClinical) {
   if (!entry) {
     return entry
   }
-  const type = entry.type || entry.entry_type || 'doctor_note'
-  const lab = type === 'lab_result' ? observedLabResult(entry.data) : null
+  if ([entry.patient_id, entry.data?.patient_id].some(id => id && patientId && id !== patientId)) {
+    throw new Error('The timeline record does not belong to the selected patient.')
+  }
+  const type = entry.type || entry.entry_type
+  if (fullClinical !== true && (type === 'note' || type?.endsWith('_note') || type === 'note_amendment')) {
+    // Do not retain protected projections when a mounted chart loses its full
+    // read proof, even if a malformed or stale response still contains them.
+    return {
+      id: entry.id || entry.entry_id,
+      type,
+      entry_type: type,
+      timestamp: entry.occurred_at || entry.timestamp,
+      encounter_id: entry.encounter_id,
+      title: entry.title,
+      data: { status: entry.data?.status },
+    }
+  }
+  const lab = type === 'lab_result' || type === 'lab_order' ? observedLabResult(entry.data) : null
   return {
     ...entry,
     id: entry.id || entry.entry_id,
     type,
     entry_type: entry.entry_type || type,
-    timestamp: entry.timestamp || entry.occurred_at,
+    timestamp: entry.occurred_at || entry.timestamp,
+    patient_id: entry.patient_id || entry.data?.patient_id,
+    version: entry.version ?? entry.data?.version,
+    author: entry.author || entry.data?.author_display_name || entry.data?.author_name,
     content: lab?.ordered_definition.state === 'captured' ? lab.ordered_definition.name : entry.summary || entry.title || '',
     ...(lab ? { title: lab.test_name } : {}),
     data: lab || entry.data || {},
   }
 }
 
-function adaptChronicleListResponse(response) {
+function adaptChronicleListResponse(response, patientId, fullClinical) {
   const page = response?.page || {}
   const results = Array.isArray(response?.data)
-    ? response.data.map(adaptTimelineEntry)
+    ? response.data.map(entry => adaptTimelineEntry(entry, patientId, fullClinical))
     : Array.isArray(response?.results)
-      ? response.results.map(adaptTimelineEntry)
+      ? response.results.map(entry => adaptTimelineEntry(entry, patientId, fullClinical))
       : []
   const hasNext = Boolean(page.has_next || response?.has_next)
   return {
     results,
-    count: results.length + (hasNext ? 1 : 0),
+    fullClinical: fullClinical === true,
+    count: results.length,
     page: response?.page_number || 1,
     page_size: page.limit || response?.page_size || results.length,
     has_next: hasNext,
@@ -147,8 +169,11 @@ function adaptChronicleListResponse(response) {
   }
 }
 
-function adaptChronicleStartup(response) {
+function adaptChronicleStartup(response, patientId) {
   const data = response?.data || response || {}
+  if (!patientId || data.patient?.id !== patientId) {
+    throw new Error('The selected patient could not be confirmed.')
+  }
   const activeEncounter = adaptEncounter(data.active_context?.encounter || data.active_encounter)
   const activeAdmission = adaptAdmission(data.active_context?.admission || data.active_admission)
   const encounters = Array.isArray(data.encounters)
@@ -159,6 +184,9 @@ function adaptChronicleStartup(response) {
     : activeEncounter
       ? [activeEncounter]
       : []
+  if ([activeEncounter, activeAdmission, ...encounters].some(record => record?.patient_id && record.patient_id !== patientId)) {
+    throw new Error('The patient for the selected visit could not be confirmed.')
+  }
   const labs = Array.isArray(data.lab_results)
     ? data.lab_results.map(adaptLabResult)
     : Array.isArray(data.summaries?.labs)
@@ -181,13 +209,13 @@ function adaptChronicleStartup(response) {
     problems: data.problems || data.summaries?.problems || [],
     lab_results: labs,
     summaries: { ...(data.summaries || {}), labs },
-    timeline: adaptChronicleListResponse(data.timeline),
+    timeline: adaptChronicleListResponse(data.timeline, patientId, data.permissions?.can_view_full_clinical),
   }
 }
 
 function validateTimelineResponse(response) {
   if (!Array.isArray(response?.data)) throw observationUnavailable()
-  response.data.forEach(adaptTimelineEntry)
+  response.data.forEach(entry => adaptTimelineEntry(entry))
 }
 function validateStartupResponse(response) {
   const data = response?.data
@@ -203,11 +231,12 @@ async function getPatientChronicleStartup(id, params = {}, options = {}) {
       method: 'GET',
       path: '/api/v2/patients/{id}/chronicle',
       validateResponse: validateStartupResponse,
+      onReadDenied: () => clearPatientNoteDrafts(id),
       pathParams: { id },
       query: normalizeChronicleQuery(params),
       signal: options.signal,
     })
-    return adaptChronicleStartup(response)
+    return adaptChronicleStartup(response, id)
   } catch (error) {
     throwV2Error(error, 'Failed to fetch patient Chronicle')
   }
@@ -219,11 +248,12 @@ async function getPatientChronicleTimeline(id, params = {}, options = {}) {
       method: 'GET',
       path: '/api/v2/patients/{id}/chronicle/timeline',
       validateResponse: validateTimelineResponse,
+      onReadDenied: () => clearPatientNoteDrafts(id),
       pathParams: { id },
       query: normalizeChronicleQuery(params),
       signal: options.signal,
     })
-    return adaptChronicleListResponse(response)
+    return adaptChronicleListResponse(response, id, params.fullClinical)
   } catch (error) {
     throwV2Error(error, 'Failed to fetch patient Chronicle timeline')
   }

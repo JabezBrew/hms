@@ -116,20 +116,6 @@ export const patientRoutes = [
     ],
   },
   {
-    path: '/patients/:id/ward-round',
-    component: PatientChroniclePage,
-    roles: ROLE_GROUPS.CLINICAL,
-    features: ['wards'],
-    layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.PATIENT_WORKSPACE,
-    title: 'Ward Round | Hospital Management System',
-    breadcrumbs: [
-      { label: 'Patients', path: '/patients' },
-      { label: 'Ward Round', path: '/patients/:id/ward-round' },
-    ],
-    props: { defaultAction: 'ward_round' },
-  },
-  {
     path: '/patients/:id/edit',
     component: PatientEditPage,
     roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE],

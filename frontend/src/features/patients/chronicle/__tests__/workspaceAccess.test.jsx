@@ -28,6 +28,13 @@ it('keeps the lab workspace mounted only while current Rust clinical proof permi
   expect(canMountChronicleWorkspace('labs', {})).toBe(true);
 });
 
+it('does not grant the retired Ward Round mode under any clinical proof', () => {
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  expect(canMountChronicleWorkspace('wardRound', {
+    clinicalPermissions: { can_view_full_clinical: true, can_add_note: true, can_order_labs: true },
+  })).toBe(false);
+});
+
 it('allows preview under authoritative Full read proof without an Add note grant', () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; expect(canMountChronicleWorkspace('noteTemplatePreview', { clinicalPermissions: { can_view_full_clinical: true, can_add_note: false } })).toBe(true); });
 
 it.each(['crossFacility', 'receiveRecord'])('allows %s only on the legacy transport', (id) => {

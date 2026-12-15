@@ -59,3 +59,18 @@ it('preserves the legacy grouped vitals, units, and display flags', () => {
     { id: 'HR-synthetic-vitals', name: 'HR', value: 73, unit: 'bpm', timestamp: latest.recorded_at, is_abnormal: false, abnormal_direction: null },
   ]);
 });
+
+it('uses actual release times for verified and corrected rows and never reuses a pending timestamp for a release', () => {
+  vi.stubGlobal('__HMS_RUNTIME_CONFIG__', { apiMode: 'rust-v2' });
+  const entered = '2026-12-10T11:30:00Z';
+  const released = '2026-12-10T14:00:00Z';
+  const lab = { test_name: 'Synthetic lab', value: '12', unit: 'mg/L', timestamp: entered, entered_at: entered };
+  const chronicleContext = { lab_results: [
+    { ...lab, status: 'verified', verified_at: released },
+    { ...lab, status: 'corrected', verified_at: released },
+    { ...lab, status: 'verified', verified_at: null },
+    { ...lab, status: 'entered', verified_at: null },
+  ] };
+  const { result } = renderHook(() => useChronicleSidebarData({ chronicleContext }));
+  expect(result.current.labResults.map(row => row.timestamp)).toEqual([released, released, null, entered]);
+});

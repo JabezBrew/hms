@@ -3,7 +3,7 @@
 Status: active
 Owner: Frontend/Patient Workflow
 Last reviewed: 2026-06-06
-Scope: Patient Directory, patient forms, Patient Chronicle, print, ward round, break-glass UI.
+Scope: Patient Directory, patient forms, Patient Chronicle, print, historical rounds, break-glass UI.
 
 ## Routes
 
@@ -15,7 +15,6 @@ Scope: Patient Directory, patient forms, Patient Chronicle, print, ward round, b
 - `/patients/:id/profile`
 - `/patients/:id/chronicle`
 - `/patients/:id/chronicle/print`
-- `/patients/:id/ward-round`
 - `/patients/:id/edit`
 
 ## Internal Map
@@ -30,7 +29,7 @@ Scope: Patient Directory, patient forms, Patient Chronicle, print, ward round, b
 | `pages/PatientChroniclePage.jsx` | main Patient Chronicle route. |
 | `pages/PatientChroniclePrintPage.jsx` | print view for Chronicle. |
 | `pages/PatientCreatePage.jsx`, `pages/PatientEditPage.jsx`, `pages/PatientDemographicsPage.jsx`, `pages/PatientPage.jsx` | patient create/edit/demographic/detail shells. |
-| `chronicle/` | Patient Chronicle page internals, timeline data, workspace routing, break-glass, visit scope, ward-round mode. |
+| `chronicle/` | Patient Chronicle page internals, timeline data, workspace routing, break-glass, visit scope, read-only round history. |
 | `chronicle-list/` | directory header, search results, constants, and helper functions. |
 | `components/` | Chronicle workspace host, Copilot panel/slide-over, and mobile workspace context dock. |
 | `prefetch.js` | patient route prefetch behavior. |
@@ -47,7 +46,7 @@ Scope: Patient Directory, patient forms, Patient Chronicle, print, ward round, b
 - `/api/v2/patients/:id/chronicle`
 - `/api/v2/patients/:id/break-glass`
 - `/api/v2/patients/:id/break-glass/end`
-- ward-round endpoints under `/api/v2/patients/:patient_id/chronicle/ward-rounds`
+- historical records under `/api/v2/patients/:patient_id/chronicle/ward-rounds`
 
 ## Invariants
 
@@ -101,26 +100,8 @@ Scope: Patient Directory, patient forms, Patient Chronicle, print, ward round, b
   for OPD/Emergency encounter context and `admission=<admission_case_id>` for
   inpatient context. Do not pass a raw visit id as the Chronicle visit scope.
 
-## Governed Rust ward rounds
+## Historical rounds
 
-Rust ward-round mode uses the explicitly selected admission and a fresh protected
-workspace read before showing any copied clinical narrative. It saves the whole
-reviewed draft atomically, then separately commits that saved version. Legacy
-autosave/action-loop writers are not used in Rust mode. The compatibility drawer
-hands off to the same Chronicle workspace with the actual selected context.
-
-`chronicle/ward-round/commandModel.js` validates exact immutable receipts, human
-review targets and one corresponding resource for every committed action.
-`useRoundCommand.js` retains an uncertain UUID and reviewed body for explicit
-same-command recovery; it never automatically retries. A temporary read failure
-hides the clinical DOM while retaining unsaved controller state; a protected
-denial or scope change clears copied clinical state. A recovered receipt is
-evidence of that command, never authority for another action.
-
-Supported actions are explicit unlinked scheduled prescribing or current-source
-status decisions, selected laboratory tests/panels, nursing tasks with explicit
-instruction/due time, and normal discharge requests. PRN policy, stock-linked
-course creation and renewal remain in the prescribing workspace. Earlier
-structured notes are shown independently from the editable narrative; ward-round
-completion does not invent a separate clinical-note record or clear discharge
-blockers. Cancelled historical actions are retained and never recreated.
+[Ward Round records](chronicle/ward-round/README.md) remain available from the
+Chronicle timeline. Clinical notes, prescribing, laboratory orders, nursing tasks
+and discharge requests retain their own access checks and independent workflows.

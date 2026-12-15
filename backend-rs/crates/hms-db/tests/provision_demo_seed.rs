@@ -231,7 +231,10 @@ async fn smoke_demo_seed_covers_archetypes_and_refuses_to_replace_clinical_evide
         10,
         25,
         None,
-        hms_db::clinical::ChronicleTimelineFilters::default(),
+        hms_db::clinical::ChronicleTimelineFilters {
+            include_unverified_lab_values: true,
+            ..Default::default()
+        },
     )
     .await
     .expect("chronicle startup loads");
@@ -303,7 +306,10 @@ async fn smoke_demo_seed_covers_archetypes_and_refuses_to_replace_clinical_evide
         10,
         25,
         None,
-        hms_db::clinical::ChronicleTimelineFilters::default(),
+        hms_db::clinical::ChronicleTimelineFilters {
+            include_unverified_lab_values: true,
+            ..Default::default()
+        },
     )
     .await
     .expect("outpatient chronicle startup loads");

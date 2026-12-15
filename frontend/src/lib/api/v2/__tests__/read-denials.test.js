@@ -50,9 +50,21 @@ it('does not stamp an actual own-session POST403 or a synthetic preflight reject
 it('isolates owner observer failures from established binding and denial handling', async () => {
   const stop = subscribeNetworkOwner(() => { throw new Error('Synthetic observer failed'); }); try { expect(() => bind()).not.toThrow(); expect(isCurrentReadDenial(await errorFor())).toBe(true); } finally { stop(); }
 });
+it('revokes only local state before clock invalidation and isolates cleanup errors from denial handling', async () => {
+  const before = clockGeneration();
+  let observed;
+  const onReadDenied = vi.fn(() => { observed = clockGeneration(); throw new Error('Synthetic cleanup failed'); });
+  const error = await errorFor({ onReadDenied });
+  expect(observed).toBe(before);
+  expect(onReadDenied.mock.calls).toEqual([[]]);
+  expect(clockGeneration()).toBeGreaterThan(before);
+  expect(isCurrentReadDenial(error)).toBe(true);
+});
 it('never admits an old headers response after committed owner A→B→A before receipt', async () => {
-  let releaseHeaders; fetch.mockImplementation(() => new Promise(resolve => { releaseHeaders = resolve; })); const pending = errorFor(); await Promise.resolve();
+  const onReadDenied = vi.fn();
+  let releaseHeaders; fetch.mockImplementation(() => new Promise(resolve => { releaseHeaders = resolve; })); const pending = errorFor({ onReadDenied }); await Promise.resolve();
   token = 'synthetic-opaque-read-owner-B'; configure(); token = 'synthetic-opaque-read-owner-A'; configure(); releaseHeaders(denied()); expect(isCurrentReadDenial(await pending)).toBe(false);
+  expect(onReadDenied).not.toHaveBeenCalled();
 });
 
 function factOwner() { return { id: principal.id, facilityCode: 'HMS', adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view'] }, accessContext: { facility_id: principal.facility_id, active_profile: 'hospital', session_version: 1, permission_version: 1, features: ['appointments'], patient_visibility: ['demographics'], auth_security: { assurance_version: 1, factor_version: 1 } } }; }

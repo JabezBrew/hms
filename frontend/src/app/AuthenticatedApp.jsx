@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Layout } from '@/components/layout/layout'
+import { NoteDraftSessionProvider } from '@/features/clinical-notes/components/NoteDraftSessionProvider'
 import { NetworkAccessBoundary } from '@/features/settings/network/NetworkAccessBoundary'
 import { PageLoader } from '@/shared/components/page/PageState'
 import { OmniSearchProvider } from '@/shared/components/omni-search/OmniSearchProvider'
@@ -17,34 +18,36 @@ export default function AuthenticatedApp() {
   return (
     <ErrorBoundary>
       <NetworkAccessBoundary>
-        <OmniSearchProvider>
-          <Suspense fallback={<PageLoader />}>
-            <Routes>
-              <Route
-                path="/unauthorized"
-                element={
-                  <Layout>
-                    <UnauthorizedPage />
-                  </Layout>
-                }
-              />
-              <Route
-                path="/feature-unavailable"
-                element={
-                  <Layout>
-                    <FeatureUnavailablePage />
-                  </Layout>
-                }
-              />
-              {/* react-doctor-disable-next-line react-doctor/no-render-in-render -- Route element generation is a pure route-table projection, not a nested component definition. */}
-              {/* oxlint-disable-next-line react-doctor/no-render-in-render -- Route metadata is rendered by a pure router adapter, not an inline component with state or hooks. */}
-              {/* oxlint-disable-next-line react-doctor/no-render-in-render -- Route metadata is rendered by a pure router adapter, not an inline component with state or hooks. */}
-              {renderRoutes(featureRoutes)}
-              <Route path="*" element={<Navigate to="/" />} />
-            </Routes>
-          </Suspense>
-          <AppStartupServices />
-        </OmniSearchProvider>
+        <NoteDraftSessionProvider>
+          <OmniSearchProvider>
+            <Suspense fallback={<PageLoader />}>
+              <Routes>
+                <Route
+                  path="/unauthorized"
+                  element={
+                    <Layout>
+                      <UnauthorizedPage />
+                    </Layout>
+                  }
+                />
+                <Route
+                  path="/feature-unavailable"
+                  element={
+                    <Layout>
+                      <FeatureUnavailablePage />
+                    </Layout>
+                  }
+                />
+                {/* react-doctor-disable-next-line react-doctor/no-render-in-render -- Route element generation is a pure route-table projection, not a nested component definition. */}
+                {/* oxlint-disable-next-line react-doctor/no-render-in-render -- Route metadata is rendered by a pure router adapter, not an inline component with state or hooks. */}
+                {/* oxlint-disable-next-line react-doctor/no-render-in-render -- Route metadata is rendered by a pure router adapter, not an inline component with state or hooks. */}
+                {renderRoutes(featureRoutes)}
+                <Route path="*" element={<Navigate to="/" />} />
+              </Routes>
+            </Suspense>
+            <AppStartupServices />
+          </OmniSearchProvider>
+        </NoteDraftSessionProvider>
       </NetworkAccessBoundary>
     </ErrorBoundary>
   )

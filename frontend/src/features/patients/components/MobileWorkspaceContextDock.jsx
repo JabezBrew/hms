@@ -33,7 +33,6 @@ const WORKSPACE_LABELS = Object.freeze({
   fluids: 'Record fluids',
   trends: 'Review trends',
   insurance: 'Insurance',
-  wardRound: 'Ward round',
   consultation: 'Consultation',
   discharge: 'Discharge',
 });

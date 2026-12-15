@@ -1,40 +1,16 @@
-# Patient Chronicle Ward Round
+# Read-only Ward Round history
 
-Status: active
-Owner: Frontend Ward/Clinical Workflow Engineering
-Last reviewed: 2026-06-01
-Scope: ward-round mode inside Patient Chronicle.
+Completed rounds remain in Patient Chronicle. The history dialog requests the
+exact record under fresh patient and full clinical authorization. It validates
+the patient, round, signed status and read-only permissions before displaying
+the narrative, version and artifact links. Access loss hides the record.
 
-## Purpose
+There is no editable mode or registered workspace. Old action, mode and
+wardRound links return to the ordinary Chronicle. The former standalone and
+patient-specific route aliases no longer resolve to a workflow. Existing
+nursing task categories and historical note labels remain valid.
 
-`ward-round/` implements the ward-round workflow as a Patient Chronicle mode,
-not as a separate clinical page. It coordinates round review, actions, and API
-calls while keeping patient context anchored in Chronicle.
-
-## Module Map
-
-| Module | Owns |
-| --- | --- |
-| `WardRoundMode.jsx` | ward-round workspace mode. |
-| `WardRoundActions.jsx` | action controls for round workflow steps. |
-| `WardRoundReviewRail.jsx` | review rail and supporting context. |
-| `useWardRoundMode.js` | ward-round state orchestration. |
-| `api.js` | ward-round API adapter calls. |
-| `__tests__/WardRoundMode.test.jsx` | UI behavior coverage. |
-| `__tests__/api.test.js` | API adapter coverage. |
-
-## Invariants
-
-- Ward-round UI must be launched from Patient Chronicle context.
-- It must preserve patient/visit scope and avoid route-local clinical access
-  shortcuts.
-- It must not log note text, patient names, MRNs, or free-text plan content.
-
-## Verification
-
-Run from `frontend/`:
-
-```bash
-npm run test -- WardRoundMode
-npm run test -- ward-round/api
-```
+See the [retirement inventory](../../../../../../docs/v2/ward-round-retirement.md)
+for preserved draft evidence, original request receipts and release sequencing.
+Run `npm run test:run -- ward-round/history PatientChroniclePage.v2-workflows`
+from the frontend directory to check the history reader and stale entry points.

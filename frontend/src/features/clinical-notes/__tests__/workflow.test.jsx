@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { NoteDraftSessionProvider } from '../components/NoteDraftSessionProvider';
+import { clearPatientNoteDrafts, useStageNoteDraft, useWardDraftCounts } from '../noteDraftSession';
 import { webcrypto } from 'node:crypto';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -29,6 +32,7 @@ function serve(url, options = {}) {
   const parsed = new URL(url); const path = parsed.pathname;
   if (options.method === 'POST') {
     const payload = JSON.parse(options.body); writes.push({ path, payload });
+    if (mode === 'denied-write') return Promise.resolve(json({ error: { code: 'patient_access_denied' } }, 403));
     if (mode === 'conflict') return Promise.resolve(json({ error: { code: 'clinical_note_source_changed', message: 'Reload the current note before amending.' } }, 409));
     const kind = path.endsWith('/amendments') ? 'amend' : path.includes('/note-templates/') ? path.endsWith('/changes') ? 'templateChange' : 'templateRecord' : 'record';
     const original = { ...command(kind), payload, source: kind === 'amend' ? server : kind === 'templateChange' ? currentTemplate : null, patientId, actorId: user.id };
@@ -56,9 +60,33 @@ beforeEach(() => {
   server = structuredClone(detail); currentTemplate = structuredClone(template); mode = 'saved'; saved = null; writes = []; deny = false; denyHistory = false; denyVersion = false; pendingResolve = null; pendingReject = null; globalThis.fetch = vi.fn(serve); client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: 2 } } });
 });
 afterEach(() => { client.clear(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = originalRuntime; });
+function SessionHost({ context }) {
+  const stage = useStageNoteDraft();
+  const count = useWardDraftCounts(ids[21]);
+  const [requestId, setRequestId] = useState(null);
+  const start = (intent, source) => {
+    setRequestId(stage({
+      source, intent, patientId: context.patient.local_data.id, encounterId: context.encounter.id,
+      admissionId: context.admissionId, wardId: context.selectedWardId,
+    }));
+  };
+  return <>
+    <output data-testid="original-draft-count">{count({ patient_id: patientId, admission_id: admissionId })}</output>
+    <button type="button" onClick={() => start('copy', { ...detail, encounter_id: ids[14] })}>Copy protected source</button>
+    <button type="button" onClick={() => start('amend', server)}>Amend protected source</button>
+    <ChronicleWorkspaceHost activeWorkspace={context.open ? 'note' : null}
+      workspaceContext={{ ...context, noteChart: { recentVitals: [], medications: [], labResults: [], problemSummaries: [], ...context.noteChart }, noteDraft: requestId ? { requestId } : null }} />
+  </>;
+}
+
 function mount(kind = 'new', initial = {}) {
   let props = { open: true, patient, encounter: { id: encounterId, status: 'in-progress', v2_status: 'in_progress' }, admissionId, clinicalPermissions: proof, ...initial }; const close = vi.fn();
-  const tree = () => <MemoryRouter><HelmetProvider><BreadcrumbProvider><QueryClientProvider client={client}><AuthContext.Provider value={{ user }}><ReadOnlyModeProvider network={{ confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: false, policy_version: 1 } }}><ChronicleClinicalPermissionsContext.Provider value={props.clinicalPermissions}><NotePatientContext.Provider value={{ id: props.patient.local_data?.id || props.patient.id, name: props.patient.name, code: props.patient.local_data?.medical_record_number || 'SYNTHETIC-MRN', encounterId: props.encounter.id, encounterStatus: props.encounter.v2_status || props.encounter.status, admissionId: props.admissionId }}>{kind === 'catalog' ? <RustTemplateCatalogPage /> : kind === 'detail' ? <NoteDetailModal open={props.open} onOpenChange={(value) => { if (!value) close(); }} entry={{ id: noteId, patient_id: patientId, type: 'doctor_note', entry_type: 'note', title: 'Synthetic lean startup title' }} /> : kind === 'host' ? <ChronicleWorkspaceHost activeWorkspace={props.open ? 'note' : null} workspaceContext={{ ...props, patientId, activeEncounter: props.encounter, selectedEncounter: props.encounter, selectedEncounterId: props.encounter.id, selectedAdmissionId: props.admissionId, onClose: close }} /> : <AddNoteSlideOver {...props} onClose={close} />}</NotePatientContext.Provider></ChronicleClinicalPermissionsContext.Provider></ReadOnlyModeProvider></AuthContext.Provider></QueryClientProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter>;
+  const tree = () => <MemoryRouter><HelmetProvider><BreadcrumbProvider><QueryClientProvider client={client}><AuthContext.Provider value={{ user }}><ReadOnlyModeProvider network={{ confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: false, policy_version: 1 } }}><ChronicleClinicalPermissionsContext.Provider value={props.clinicalPermissions}><NotePatientContext.Provider value={{ id: props.patient.local_data?.id || props.patient.id, name: props.patient.name, code: props.patient.local_data?.medical_record_number || 'SYNTHETIC-MRN', encounterId: props.encounter.id, encounterStatus: props.encounter.v2_status || props.encounter.status, admissionId: props.admissionId }}>{kind === 'catalog' ? <RustTemplateCatalogPage /> : kind === 'detail' ? <NoteDetailModal open={props.open} onOpenChange={(value) => { if (!value) close(); }} entry={{ id: noteId, patient_id: patientId, type: 'doctor_note', entry_type: 'note', title: 'Synthetic lean startup title' }} /> : kind === 'session' ? (
+    <NoteDraftSessionProvider key={authorizationIdentity(user)}>
+      <SessionHost context={{ selectedWardId: ids[21], ...props, patientId: props.patient.local_data.id,
+        selectedEncounter: props.encounter, selectedEncounterId: props.encounter.id, selectedAdmissionId: props.admissionId, onClose: close }} />
+    </NoteDraftSessionProvider>
+  ) : kind === 'host' ? <ChronicleWorkspaceHost activeWorkspace={props.open ? 'note' : null} workspaceContext={{ ...props, patientId, activeEncounter: props.encounter, selectedEncounter: props.encounter, selectedEncounterId: props.encounter.id, selectedAdmissionId: props.admissionId, onClose: close }} /> : <AddNoteSlideOver {...props} onClose={close} />}</NotePatientContext.Provider></ChronicleClinicalPermissionsContext.Provider></ReadOnlyModeProvider></AuthContext.Provider></QueryClientProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter>;
   const view = render(tree()); return { close, unmount: view.unmount, update(next) { props = { ...props, ...next }; view.rerender(tree()); } };
 }
 async function reviewNew() { const events = userEvent.setup(); fireEvent.change(await screen.findByLabelText('Note title'), { target: { value: 'Synthetic reviewed note' } }); fireEvent.change(screen.getByLabelText('Note', { exact: true }), { target: { value: 'SYNTHETIC-PRIVATE-LOCAL-DRAFT' } }); await events.click(screen.getByRole('button', { name: 'Review note before saving' })); await events.click(screen.getByLabelText('I confirmed this patient and reviewed the complete note.')); return events; }
@@ -229,4 +257,195 @@ it('renders nontext historical starter metadata without coercion or a React chil
   currentTemplate.body_template = JSON.stringify({ description: { preserved: true }, sections: [{ section: 'Assessment', default_text: { text: 'Synthetic raw starter' }, type: 'custom' }] }); mount('catalog'); const events = userEvent.setup();
   await events.click(await screen.findByRole('button', { name: /Synthetic history template/ })); await screen.findByText(/Original starter content is retained/); await events.click(screen.getByRole('button', { name: 'Edit template and availability' }));
   expect(screen.getByText(/existing starter content is preserved/)).toBeInTheDocument(); expect(screen.getByText(/existing description is kept/)).toBeInTheDocument(); expect(screen.queryByDisplayValue('[object Object]')).not.toBeInTheDocument();
+});
+
+const otherPatient = { name: 'Different synthetic patient', local_data: { id: ids[18] } };
+const noteField = () => screen.getByLabelText('Note', { exact: true });
+const draftCount = () => screen.getByTestId('original-draft-count');
+const click = name => fireEvent.click(screen.getByRole('button', { name }));
+async function postDraft(name = 'Save reviewed note') {
+  click('Review note before saving');
+  expect(screen.getByRole('button', { name })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('I confirmed this patient and reviewed the complete note.'));
+  click(name);
+  await screen.findByText(/Note saved/);
+}
+
+it('switches between independent copies and patients without leaking, retargeting or co-submitting', async () => {
+  const noteGuard = { current: null };
+  const onShowDraft = vi.fn();
+  const panel = mount('session', { noteGuard, noteChart: { onShowDraft } });
+  fireEvent.change(await screen.findByLabelText('Note title'), { target: { value: 'Progress' } });
+  fireEvent.change(noteField(), { target: { value: 'Original local entry' } });
+  expect(draftCount()).toHaveTextContent('1');
+  expect(noteGuard.current?.() ?? true).toBe(true);
+  expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(false);
+  click('Copy protected source');
+  expect(noteField()).toHaveValue(detail.body);
+  expect(screen.getByText(/Copied from Synthetic clinician/)).toBeInTheDocument();
+  expect(onShowDraft).toHaveBeenCalledOnce();
+  expect(draftCount()).toHaveTextContent('2');
+  fireEvent.change(noteField(), { target: { value: 'Edited copy' } });
+  click('Draft 1');
+  expect(noteField()).toHaveValue('Original local entry');
+  panel.update({ patient: otherPatient });
+  expect(noteField()).toHaveValue('');
+  fireEvent.change(noteField(), { target: { value: 'Other patient only' } });
+  click('Copy protected source');
+  expect(noteField()).toHaveValue('Other patient only');
+  expect(draftCount()).toHaveTextContent('2');
+  panel.update({ patient, encounter: { id: ids[13], status: 'in-progress' } });
+  expect(noteField()).toHaveValue('');
+  panel.update({ encounter: { id: encounterId, status: 'in-progress' } });
+  expect(noteField()).toHaveValue('Original local entry');
+  click('Copy 2');
+  expect(noteField()).toHaveValue('Edited copy');
+  expect(writes).toHaveLength(0);
+  await postDraft();
+  expect(writes[0].payload).toMatchObject({ body: 'Edited copy', encounter_id: encounterId });
+  expect(writes[0].payload).not.toHaveProperty('expected_version');
+  expect(draftCount()).toHaveTextContent('1');
+  click('Draft 1');
+  expect(noteField()).toHaveValue('Original local entry');
+  await postDraft();
+  expect(writes).toHaveLength(2);
+  expect(writes[1].payload).toMatchObject({ body: 'Original local entry', encounter_id: encounterId });
+  expect(writes[1].payload.client_request_id).not.toEqual(writes[0].payload.client_request_id);
+  expect(draftCount()).toHaveTextContent('0');
+  expect(JSON.stringify([sessionStorage, localStorage, client.getQueryCache().getAll().map(query => query.queryKey)]))
+    .not.toMatch(/Original local entry|Edited copy|Other patient only/);
+});
+
+it('preserves an amendment reason and immutable source across switches and submits the exact observed version', async () => {
+  mount('session', { noteChart: {} });
+  await screen.findByLabelText('Note title');
+  server.can_amend = false;
+  click('Amend protected source');
+  expect(draftCount()).toHaveTextContent('0');
+  server.can_amend = true;
+  click('Amend protected source');
+  expect(screen.getByRole('dialog', { name: 'Amend clinical note' })).toBeInTheDocument();
+  fireEvent.change(noteField(), { target: { value: 'Updated observations' } });
+  fireEvent.change(screen.getByLabelText('Reason for amendment'), { target: { value: 'Previous value corrected' } });
+  click('New draft');
+  expect(noteField()).toHaveValue('');
+  click('Amendment 1');
+  expect(screen.getByLabelText('Reason for amendment')).toHaveValue('Previous value corrected');
+  expect(screen.getByText(body)).toBeInTheDocument();
+  await postDraft('Save reviewed amendment');
+  expect(writes[0].payload).toMatchObject({ expected_version: detail.version, body: 'Updated observations', reason: 'Previous value corrected' });
+  expect(writes[0].payload).not.toHaveProperty('encounter_id');
+});
+
+it('restores only the original recovery command after switching away from an unconfirmed note', async () => {
+  mode = 'lost';
+  const panel = mount('session', { noteChart: {} });
+  const events = await reviewNew();
+  await events.click(screen.getByRole('button', { name: 'Save reviewed note' }));
+  await screen.findByRole('button', { name: 'Check original saved result' });
+  panel.update({ patient: otherPatient });
+  expect(noteField()).toHaveValue('');
+  panel.update({ patient });
+  expect(screen.queryByLabelText('Note title')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Discard draft' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New draft' })).not.toBeInTheDocument();
+  click('Check original saved result');
+  await screen.findByText(/Note saved/);
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
+  expect(writes).toHaveLength(1);
+});
+
+it('scrubs all affected drafts and the mounted editor on patient denial without erasing another patient', async () => {
+  const panel = mount('session', { noteChart: {} });
+  fireEvent.change(await screen.findByLabelText('Note', { exact: true }), { target: { value: 'Withheld original' } });
+  click('Copy protected source');
+  panel.update({ patient: otherPatient });
+  fireEvent.change(noteField(), { target: { value: 'Other patient only' } });
+  panel.update({ patient });
+  act(() => clearPatientNoteDrafts(patientId));
+  expect(draftCount()).toHaveTextContent('0');
+  expect(screen.queryByLabelText('Note title')).not.toBeInTheDocument();
+  expect(screen.queryByDisplayValue(body)).not.toBeInTheDocument();
+  panel.update({ patient: otherPatient });
+  expect(noteField()).toHaveValue('Other patient only');
+  panel.update({ patient });
+  expect(noteField()).toHaveValue('');
+});
+
+it('clears session drafts on authority or ward loss, even after the original grant returns', async () => {
+  const panel = mount('session', { noteChart: {} });
+  fireEvent.change(await screen.findByLabelText('Note', { exact: true }), { target: { value: 'Old ward only' } });
+  panel.update({ selectedWardId: ids[22] });
+  expect(noteField()).toHaveValue('');
+  panel.update({ selectedWardId: ids[21] });
+  expect(noteField()).toHaveValue('');
+  fireEvent.change(noteField(), { target: { value: 'Original access only' } });
+  const original = user;
+  user = { ...user, accessContext: { ...user.accessContext, permission_version: 2 } };
+  panel.update({});
+  expect(noteField()).toHaveValue('');
+  user = original;
+  panel.update({});
+  expect(noteField()).toHaveValue('');
+  expect(draftCount()).toHaveTextContent('0');
+});
+
+it('keeps the live draft editable while a separate lab order is open and prevents premature note actions', async () => {
+  const onOrderLabs = vi.fn();
+  const panel = mount('session', { noteChart: { onOrderLabs } });
+  fireEvent.change(await screen.findByLabelText('Note', { exact: true }), { target: { value: 'Editing' } });
+  click('Order labs');
+  expect(onOrderLabs).toHaveBeenCalledOnce();
+  const field = noteField();
+  panel.update({ noteOrder: { onClose: vi.fn() } });
+  expect(noteField()).toBe(field);
+  fireEvent.change(field, { target: { value: 'Kept editing' } });
+  expect(field).toHaveValue('Kept editing');
+  for (const name of ['Close', 'Discard draft', 'Review note before saving', 'New draft']) {
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+  }
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(panel.close).not.toHaveBeenCalled();
+  panel.update({ noteOrder: null });
+  expect(noteField()).toBe(field);
+  expect(writes).toHaveLength(0);
+});
+
+it.each(['resolve', 'reject'])('keeps a pending note recoverable after switching while ignoring its late %s', async outcome => {
+  mode = 'pending';
+  const panel = mount('session');
+  const events = await reviewNew();
+  await events.click(screen.getByRole('button', { name: 'Save reviewed note' }));
+  await waitFor(() => expect(pendingResolve).toBeTypeOf('function'));
+  panel.update({ patient: otherPatient });
+  fireEvent.change(noteField(), { target: { value: 'A different chart' } });
+  await act(async () => { if (outcome === 'resolve') pendingResolve(); else pendingReject(); });
+  expect(noteField()).toHaveValue('A different chart');
+  expect(screen.queryByText(/Note saved/)).not.toBeInTheDocument();
+  panel.update({ patient });
+  expect(screen.queryByLabelText('Note title')).not.toBeInTheDocument();
+  click('Check original saved result');
+  await screen.findByText(/Note saved/);
+  expect(writes).toHaveLength(1);
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
+});
+
+it('blocks a late copy request during review and resumes the reviewed draft unchanged', async () => {
+  mount('session');
+  const lateCopy = screen.getByRole('button', { name: 'Copy protected source' });
+  await reviewNew();
+  fireEvent.click(lateCopy);
+  expect(draftCount()).toHaveTextContent('1');
+  expect(screen.getByRole('button', { name: 'Save reviewed note' })).toBeEnabled();
+  expect(writes).toHaveLength(0);
+});
+
+it('removes locally held copies when the server denies a note write', async () => {
+  mode = 'denied-write';
+  mount('session');
+  const events = await reviewNew();
+  await events.click(screen.getByRole('button', { name: 'Save reviewed note' }));
+  await waitFor(() => expect(draftCount()).toHaveTextContent('0'));
+  expect(screen.queryByText('SYNTHETIC-PRIVATE-LOCAL-DRAFT')).not.toBeInTheDocument();
+  expect(writes).toHaveLength(1);
 });

@@ -10,7 +10,7 @@ Scope: shared components, legacy product components, Chronicle components, and U
 | Area | Purpose |
 | --- | --- |
 | `ui/` | reusable shadcn-style primitives, virtualized lists/tables, slide-over, date/time inputs. |
-| `chronicle/` | Patient Chronicle hero, timeline, slide-overs, note/vitals/prescription/treatment/ward-round UI. |
+| `chronicle/` | Patient Chronicle hero, timeline, slide-overs, note/vitals/prescription/treatment UI. |
 | `layout/` | facility switcher, notification center, app layout, sidebar, breadcrumbs. |
 | `auth/` | login, MFA, forced password change, password reset, route guards. |
 | `admin/` | admin-facing audit and management UI. |

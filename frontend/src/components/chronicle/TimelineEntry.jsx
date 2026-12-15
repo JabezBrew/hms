@@ -1,5 +1,7 @@
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
-import { useEffect, useRef, useState } from 'react';
+import { NoteReaderContext } from '@/features/clinical-notes/NoteReaderContext';
+import TimelineEntryClinicalNote from './TimelineEntryClinicalNote';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 import {
@@ -51,9 +53,14 @@ const TimelineEntry = ({
   useEffect(() => { hasAnimatedRef.current = true; }, []);
 
   const config = getTimelineEntryConfig(entry.type);
-  const rustNote = isRustV2ApiMode() && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note'].includes(entry.type));
+  const reader = useContext(NoteReaderContext);
+  const v2 = isRustV2ApiMode();
+  const rustNote = v2 && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note', 'note_amendment'].includes(entry.type));
+  const inlineLab = v2 && (entry.type === 'lab_order' || (entry.type === 'lab_result' && entry.data?.ordered_definition));
   const entryTimestamp = getTimelineEntryTimestamp(entry);
-  const hasDetailContent = permissions.can_view_full_clinical && (rustNote || hasEntryDetailContent(entry));
+  const hasDetailContent = permissions.can_view_full_clinical && !inlineLab && (rustNote
+    ? !reader && entry.type !== 'note_amendment'
+    : hasEntryDetailContent(entry));
   const canInlineExpand = !rustNote && isInlineExpandableNoteEntry(entry);
   const noteBodyId = normalizeExpansionId(entry?.id)
     ? `chronicle-note-body-${normalizeExpansionId(entry.id)}`
@@ -78,7 +85,7 @@ const TimelineEntry = ({
   };
 
   const handleToggleNoteExpanded = () => {
-    if (!canInlineExpand) {
+    if (!canInlineExpand && !rustNote) {
       return;
     }
 
@@ -90,9 +97,9 @@ const TimelineEntry = ({
     setIsFallbackNoteExpanded((previous) => !previous);
   };
 
-  if (!permissions.can_view_full_clinical && !['vitals', 'lab_result', 'medication', 'prescription'].includes(entry.type)) {
-    const summary = { id: entry.id, type: entry.type, title: entry.title, author: entry.author, timestamp: entryTimestamp };
-    return <TimelineEntryFrame key="summary" capabilities={{ canCopyNote: false, canEditNote: false, canInlineExpand: false, hasDetailContent: false }} config={config} entry={summary} entryTimestamp={entryTimestamp} index={index} className={className} isRecent={isRecent} hasAnimated={hasAnimatedRef.current}><p className="font-medium">{entry.title || config.label}</p>{(entry.status || entry.data?.status) && <p className="text-sm text-muted-foreground">{entry.status || entry.data.status}</p>}<p className="text-sm text-muted-foreground">Full clinical access is required to read this record.</p></TimelineEntryFrame>;
+  if (!permissions.can_view_full_clinical && !['vitals', 'lab_result', 'lab_order', 'medication', 'prescription'].includes(entry.type)) {
+    const summary = { id: entry.id, type: entry.type, title: entry.title, author: entry.author, visitLabel: entry.visitLabel, timestamp: entryTimestamp };
+    return <TimelineEntryFrame key="summary" capabilities={{ canCopyNote: false, canEditNote: false, canInlineExpand: false, hasDetailContent: false }} config={config} entry={summary} entryTimestamp={entryTimestamp} index={index} className={className} isRecent={isRecent} hasAnimated={v2 || hasAnimatedRef.current}><p className="font-medium">{entry.title || config.label}</p>{(entry.status || entry.data?.status) && <p className="text-sm text-muted-foreground">{entry.status || entry.data.status}</p>}<p className="text-sm text-muted-foreground">Full clinical access is required to read this record.</p></TimelineEntryFrame>;
   }
 
   return (
@@ -105,7 +112,7 @@ const TimelineEntry = ({
       currentUserId={currentUserId}
       entry={entry}
       entryTimestamp={entryTimestamp}
-      hasAnimated={hasAnimatedRef.current}
+      hasAnimated={v2 || hasAnimatedRef.current}
       index={index}
       isRecent={isRecent}
       noteBodyId={noteBodyId}
@@ -117,10 +124,12 @@ const TimelineEntry = ({
       onToggleNoteExpanded={handleToggleNoteExpanded}
     >
       {rustNote ? (
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <p className="font-medium [overflow-wrap:anywhere]">{entry.title || config.label}</p>
-          <span className="text-xs text-muted-foreground">Version {entry.version || 1}</span>
-        </div>
+        <TimelineEntryClinicalNote
+          entry={entry}
+          reader={reader}
+          expanded={noteExpanded}
+          onToggle={handleToggleNoteExpanded}
+        />
       ) : <TimelineEntryContent
         canInlineExpand={canInlineExpand}
         entry={entry}

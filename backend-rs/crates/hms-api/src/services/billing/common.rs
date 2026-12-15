@@ -325,41 +325,26 @@ pub(super) async fn validate_billing_source(
                     )
                 })
         }
-        BillingSourceType::WardRound => {
-            let source = hms_db::ward_rounds::get_ward_round(
-                state.db_pool(),
-                state.facility_id(),
+        BillingSourceType::WardRound => hms_db::ward_rounds::committed_billing_context(
+            state.db_pool(),
+            state.facility_id(),
+            patient_id,
+            source_id,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict("source_load_failed", "Billing source could not be loaded.")
+        })?
+        .map(|source| {
+            (
                 patient_id,
-                source_id,
+                BillingCareContext {
+                    encounter_id: source.encounter_id,
+                    visit_id: source.visit_id,
+                    admission_case_id: Some(source.admission_case_id),
+                },
             )
-            .await
-            .map_err(|_| {
-                ApiError::conflict("source_load_failed", "Billing source could not be loaded.")
-            })?;
-            if let Some(source) = source {
-                let admission = hms_db::ward::get_admission_context(
-                    state.db_pool(),
-                    state.facility_id(),
-                    source.admission_case_id,
-                )
-                .await
-                .map_err(|_| {
-                    ApiError::conflict("source_load_failed", "Billing source could not be loaded.")
-                })?;
-                admission.map(|admission| {
-                    (
-                        source.patient_id,
-                        BillingCareContext {
-                            encounter_id: admission.encounter_id,
-                            visit_id: admission.visit_id,
-                            admission_case_id: Some(source.admission_case_id),
-                        },
-                    )
-                })
-            } else {
-                None
-            }
-        }
+        }),
         BillingSourceType::NursingTask => {
             let source =
                 hms_db::ward::get_nursing_task(state.db_pool(), state.facility_id(), source_id)

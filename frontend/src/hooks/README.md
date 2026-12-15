@@ -21,7 +21,7 @@ span feature modules. New feature-specific hooks should live under
 | `useAppointmentQueries.js`, `useVisitQueries.js`, `useEncounterQueries.js` | care/scheduling query helpers. |
 | `usePatientQueries.js`, `useMyPatientsQueries.js`, `useChronicleContext.js`, `useTimelineQueries.js`, `useClinicalSummaryQueries.js` | patient registry and Patient Chronicle query helpers. |
 | `useClinicalNotesQueries.js`, `useChartQueries.js`, `usePrescriptionMutations.js`, `useDrugSafetyQueries.js`, `useNoteWorkflow.js` | clinical notes, charts, prescription, and medication-safety hooks. |
-| `useWardQueries.js`, `useNursingQueries.js`, `useWardRoundWorkflow.js`, `useDischargeWorkflow.js`, `nursing/*` | ward, nursing, ward-round, treatment, handoff, and discharge hooks. |
+| `useWardQueries.js`, `useNursingQueries.js`, `useDischargeWorkflow.js`, `nursing/*` | ward, nursing, treatment, handoff, and discharge hooks. |
 | `useInventoryQueries.js`, `useLabQueries.js`, `useBillingQueries.js`, `useReferralQueries.js` | fulfillment, inventory, lab, billing, and referral query hooks. |
 | `useDashboardQueries.js`, `useDashboardActions.js`, `useDoctorDashboard.js`, `useInboxQueries.js`, `useInboxCount.js`, `useConsultationWorkflow.js` | dashboard, inbox, role landing, and consultation workflow hooks. |
 | `useAuditLogs.js`, `useFacilityQueries.js`, `useOrganization.js`, `useStaffQueries.js`, `useSettingsQueries.js`, `useSystemQueries.js`, `useConsentQueries.js`, `useInteropQueries.js` | admin, settings, consent, and system hooks. |

@@ -10,7 +10,6 @@ import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
 import Droplets from 'lucide-react/dist/esm/icons/droplets.js';
 import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Download from 'lucide-react/dist/esm/icons/download.js';
-import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js';
 import Users from 'lucide-react/dist/esm/icons/users.js';
 import Sparkles from 'lucide-react/dist/esm/icons/sparkles.js';
@@ -241,11 +240,6 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
         </Button>
       )}
 
-      {compact && activeAdmission && actions.onStartWardRound && (
-        <Button type="button" variant="outline" size="sm" onClick={actions.onStartWardRound}>
-          <Stethoscope aria-hidden="true" /> Ward Round
-        </Button>
-      )}
       {compact && actions.onOpenCharts && (
         <Button type="button" variant="outline" size="sm" onClick={actions.onOpenCharts}>
           Monitoring charts
@@ -280,7 +274,7 @@ function AdmissionMenuActions({ actions }) {
   </>;
 }
 
-function MoreActionsMenu({ actions, activeAdmission, prefetchAction, compact }) {
+function MoreActionsMenu({ actions, prefetchAction }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -354,19 +348,6 @@ function MoreActionsMenu({ actions, activeAdmission, prefetchAction, compact }) 
         {actions.onOpenBoard && <DropdownMenuItem onClick={actions.onOpenBoard}>Open Ward Board</DropdownMenuItem>}
         <TemplatePreviewMenuAction onClick={actions.onPreviewNoteTemplate} />
         <AdmissionMenuActions actions={actions} />
-        {!compact && activeAdmission && actions.onStartWardRound && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={actions.onStartWardRound}
-              onPointerEnter={() => prefetchAction('wardRound')}
-              onFocus={() => prefetchAction('wardRound')}
-            >
-              <Stethoscope className="size-4 mr-2" />
-              Ward Round
-            </DropdownMenuItem>
-          </>
-        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={actions.onPrintSummary || (() => window.print())}>Print Summary</DropdownMenuItem>
         {actions.onPatientConsent && (
@@ -411,9 +392,7 @@ function PatientActions({ actions, activeAdmission, prefetchAction, compact }) {
       />
 
       <MoreActionsMenu
-        compact={compact}
         actions={actions}
-        activeAdmission={activeAdmission}
         prefetchAction={prefetchAction}
       />
     </div>

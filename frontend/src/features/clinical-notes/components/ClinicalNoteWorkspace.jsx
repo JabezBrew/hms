@@ -1,13 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useNoteAccess } from '../hooks/useNoteAccess';
 import { useNoteCommand } from '../hooks/useNoteCommand';
 import { patientContext } from '../model';
 import { NoteForm, NoteFormActions } from './NoteForm';
-import { useNoteDraft } from '../hooks/useNoteDraft';
+import { useNoteDraft, useRetainNoteDraft } from '../hooks/useNoteDraft';
+import { clearPatientNoteDrafts, NoteDraftSession, useNoteDraftRevocation } from '../noteDraftSession';
+import { useDraftSlots } from '../hooks/useDraftSlots';
+import { NoteDraftControls } from './NoteDraftControls';
 import { NoteCommandResult, NoteCommandActions } from './NoteCommandResult';
 import { NoteUnavailable } from './NoteUnavailable';
 import { MedicalSummarySubmission } from './MedicalSummarySubmission';
@@ -20,33 +22,29 @@ function NoteFrame({ inline, ...props }) {
 }
 
 function ChartComposer({ close, busy, children }) {
-  const mobile = useIsMobile();
-  if (!mobile) {
-    return (
-      <Dialog open modal={false} onOpenChange={next => { if (!next) close(); }}>
-        <DialogPrimitive.Content
-          className="chronicle-sticky-pane print:hidden sticky flex min-w-0 w-[clamp(21rem,35vw,35rem)] shrink-0 flex-col gap-3 self-stretch border-l bg-card p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-32"
-          onInteractOutside={event => event.preventDefault()}
-          onOpenAutoFocus={event => {
-            const title = event.currentTarget.querySelector('#clinical-note-title');
-            if (title) { event.preventDefault(); title.focus({ preventScroll: true }); }
-          }}
-        >
-          {children}
-        </DialogPrimitive.Content>
-      </Dialog>
-    );
-  }
-  return <ModalFrame compact close={close} busy={busy}>{children}</ModalFrame>;
+  return (
+    <Dialog open modal={false} onOpenChange={next => { if (!next) close(); }}>
+      <DialogPrimitive.Content
+        data-chronicle-draft=""
+        onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
+        className="chronicle-sticky-pane print:hidden fixed inset-0 z-[100] flex h-dvh max-md:overflow-y-auto min-w-0 shrink-0 flex-col gap-2 self-stretch border-l bg-card p-3 md:sticky md:inset-auto md:z-auto md:h-auto md:w-[clamp(21rem,35vw,35rem)] md:gap-3 md:p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-32"
+        onInteractOutside={event => event.preventDefault()}
+        onOpenAutoFocus={event => {
+          const title = event.currentTarget.querySelector('#clinical-note-title');
+          if (title) { event.preventDefault(); title.focus({ preventScroll: true }); }
+        }}
+      >
+        {children}
+      </DialogPrimitive.Content>
+    </Dialog>
+  );
 }
 
-function ModalFrame({ close, busy, children, compact }) {
+function ModalFrame({ close, busy, children }) {
   return (
     <Dialog open onOpenChange={next => { if (!next) close(); }}>
       <DialogContent
-        className={compact
-          ? 'flex h-[96dvh] min-w-0 flex-col gap-2 overflow-y-auto p-4 sm:max-w-3xl'
-          : 'flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl'}
+        className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl"
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
         onInteractOutside={event => { if (busy) event.preventDefault(); }}
       >
@@ -101,37 +99,51 @@ function useDraftGuard(guard, busy, dirty) {
   }, [guard, busy, dirty]);
 }
 
-function Workspace({ open, noteChart, noteGuard, renderMobileContextDock, onClose, patient, encounterId, scope, canWrite, onNoteCreated, noteDraftOverrides, user, canPreviewTemplates, onPreviewDenied, previewOnly = false }) {
+function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, onClose, patient, encounterId, scope, canWrite, onNoteCreated, noteDraftOverrides, user, canPreviewTemplates, onPreviewDenied, previewOnly = false }) {
   const headerRef = useRef(null);
   const draft = useNoteDraft({
     title: noteDraftOverrides?.title || '',
     note_type: noteDraftOverrides?.noteType || inferClinicalNoteTypeForRole(user?.role || user?.user_type),
     body: '',
-  });
-  const controller = useNoteCommand(scope, patient.id);
+  }, slot?.retained);
+  const controller = useNoteCommand(scope, patient.id, undefined, slot?.retained?.recovery);
   const medicalSummaryCase = noteDraftOverrides?.medicalSummaryCase;
   const [submissionBusy, setSubmissionBusy] = useState(false);
   const [pickingSavedSummary, setPickingSavedSummary] = useState(false);
   const [reviewedSummary, setReviewedSummary] = useState(null);
   const busy = controller.busy || submissionBusy;
-  const close = () => { if (!busy) onClose(); };
+  const locked = busy || noteChart?.orderOpen === true;
+  const dirty = useRetainNoteDraft(slot, draft, controller,
+    open && Boolean(locked || draft.review || controller.unknown || controller.saved));
+  const close = () => {
+    if (locked) return;
+    if (controller.saved) slot?.remove();
+    onClose();
+  };
   const recording = !pickingSavedSummary && !reviewedSummary;
   const savedNote = controller.saved?.note || reviewedSummary;
-  const dirty = !savedNote && Boolean(draft.form.title || draft.form.body || draft.revision);
-  useDraftGuard(medicalSummaryCase ? null : noteGuard, busy, dirty);
+  useDraftGuard(medicalSummaryCase ? null : noteGuard, locked, !slot && dirty);
   if (!open) return null;
 
   // Only composition shares the screen. Review, dispatch and receipt recovery
   // keep their modal focus and interaction lock.
   const inline = noteChart && !draft.review && !busy && !controller.unknown && !savedNote;
-  return <NoteFrame inline={inline} close={close} busy={busy}>
+  return <NoteFrame inline={inline} close={close} busy={locked}>
       <DialogHeader ref={headerRef} tabIndex={-1} className={noteChart ? 'gap-1 text-left [overflow-wrap:anywhere]' : undefined}>
-        <DialogTitle>{previewOnly ? 'Preview note template' : medicalSummaryCase ? 'Medical discharge summary' : 'New clinical note'}</DialogTitle>
+        <DialogTitle>{previewOnly ? 'Preview note template' : medicalSummaryCase ? 'Medical discharge summary' : draft.source ? 'Amend clinical note' : 'New clinical note'}</DialogTitle>
         <DialogDescription>{patient.name} · {patient.code}{previewOnly ? ' · Local unsaved preview. This panel saves nothing.' : ''}</DialogDescription>
-        {noteChart?.visitLabel && <p className="text-xs font-medium text-muted-foreground">{noteChart.visitLabel}</p>}
-        {renderMobileContextDock?.(headerRef)}
+        {noteChart?.visitLabel && <p className="text-xs font-medium text-muted-foreground">{draft.source ? 'Amendment to the original record' : noteChart.visitLabel}</p>}
+        {slot?.retained?.copiedFrom && <p className="text-xs text-muted-foreground">
+          Copied from {slot.retained.copiedFrom.author || 'unknown author'} · {new Date(slot.retained.copiedFrom.created).toLocaleString()}
+        </p>}
+        <div className="flex flex-wrap items-center gap-1">
+          {inline && noteChart.onViewChart && <Button type="button" size="sm" variant="outline" className="md:hidden" disabled={locked} onClick={noteChart.onViewChart}>View chart</Button>}
+          {inline && noteChart.onOrderLabs && <Button type="button" size="sm" variant="outline" disabled={locked} onClick={noteChart.onOrderLabs}>Order labs</Button>}
+          {renderMobileContextDock?.(headerRef)}
+        </div>
+        {slot && <NoteDraftControls slot={slot} locked={locked} saved={Boolean(savedNote)} unknown={controller.unknown} canDiscard={dirty && !controller.unknown} />}
       </DialogHeader>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto pr-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto pr-1 max-md:min-h-48">
         {medicalSummaryCase && recording && !savedNote && !controller.unknown && <Button
           type="button"
           variant="outline"
@@ -149,7 +161,7 @@ function Workspace({ open, noteChart, noteGuard, renderMobileContextDock, onClos
         {reviewedSummary && <NoteEvidence note={reviewedSummary} title="Reviewed medical discharge summary" />}
         {recording && (controller.saved || controller.unknown
           ? <NoteCommandResult {...{ controller, canWrite }} />
-          : <NoteForm {...{ noteChart, patient, encounterId, scope, controller, canWrite, draft, previewOnly, canPreviewTemplates, onPreviewDenied }} medicalSummary={Boolean(medicalSummaryCase)} />)}
+          : <NoteForm {...{ noteChart, patient, encounterId, scope, controller, canWrite, draft, previewOnly, canPreviewTemplates, onPreviewDenied }} medicalSummary={Boolean(medicalSummaryCase)} sessionDraft={Boolean(slot)} />)}
         {medicalSummaryCase && <MedicalSummarySubmission
           caseId={medicalSummaryCase}
           encounterId={encounterId}
@@ -163,18 +175,31 @@ function Workspace({ open, noteChart, noteGuard, renderMobileContextDock, onClos
         {controller.unknown ? <NoteCommandActions {...{ controller, canWrite }} />
           : recording && !previewOnly && !savedNote && <NoteFormActions
             {...{ patient, encounterId, controller, draft }}
-            canWrite={canWrite && !busy}
+            canWrite={canWrite && !locked}
             medicalSummary={Boolean(medicalSummaryCase)}
           />}
         {savedNote && <Button type="button" disabled={busy} onClick={() => { try { onNoteCreated?.(); } finally { close(); } }}>Return to Chronicle</Button>}
-        <Button type="button" variant="outline" disabled={busy} onClick={close}>Close</Button>
+        <Button type="button" variant="outline" disabled={locked} onClick={close}>Close</Button>
       </DialogFooter>
   </NoteFrame>;
 }
+function SessionWorkspace(props) {
+  const slot = useDraftSlots(props);
+  return <Workspace key={slot.id} {...props} slot={slot} />;
+}
+
 function AccessCheckedWorkspace(props) {
+  const session = useContext(NoteDraftSession);
   const [denied, setDenied] = useState(false);
+  useNoteDraftRevocation(patientId => { if (patientId === props.patient.id) setDenied(true); });
+  if (denied && !props.previewOnly) return (
+    <NoteUnavailable open={props.open} onClose={props.onClose} title="Note access unavailable">
+      Current access could not be confirmed. Local drafts for this patient have been cleared. Reopen the chart to check access.
+    </NoteUnavailable>
+  );
   if (denied) return <NoteUnavailable open={props.open} onClose={props.onClose} onRetry={() => setDenied(false)} retryLabel="Start a new empty preview" title="Template preview access unavailable">Current patient or template access could not be confirmed. Protected previews and local copies have been cleared. Start empty to choose a revision again. The next generated preview checks current patient access.</NoteUnavailable>;
-  return <Workspace {...props} onPreviewDenied={() => setDenied(true)} />;
+  const Editor = session && !props.previewOnly && !props.noteDraftOverrides?.medicalSummaryCase ? SessionWorkspace : Workspace;
+  return <Editor {...props} onPreviewDenied={() => clearPatientNoteDrafts(props.patient.id)} />;
 }
 export default function ClinicalNoteWorkspace(props) {
   const access = useNoteAccess(); const patient = patientContext(props.patient); const encounterId = props.encounter?.id || null;
@@ -182,5 +207,5 @@ export default function ClinicalNoteWorkspace(props) {
   if (props.noteDraftOverrides?.medicalSummaryCase && encounterId !== props.noteDraftOverrides.encounterId) return <NoteUnavailable open={props.open} onClose={props.onClose} title="Discharge encounter unavailable">Open the current discharge case to select this patient’s admission encounter.</NoteUnavailable>;
   const encounterStatus = props.encounter?.v2_status || props.encounter?.status;
   if (!props.previewOnly && encounterId && !['in_progress', 'in-progress'].includes(encounterStatus)) return <NoteUnavailable open={props.open} onClose={props.onClose} title="Selected encounter unavailable for new notes">Choose an active encounter in Chronicle before linking a new note. Earlier notes remain readable and can be amended when authorized.</NoteUnavailable>;
-  return <AccessCheckedWorkspace key={JSON.stringify([access.scope, patient.id, encounterId, encounterStatus, props.admissionId || null, props.noteDraftOverrides?.medicalSummaryCase || null, Boolean(props.previewOnly)])} {...props} {...access} patient={patient} encounterId={encounterId} />;
+  return <AccessCheckedWorkspace key={JSON.stringify([access.scope, patient.id, encounterId, encounterStatus, props.admissionId || null, props.wardId || null, props.noteDraftOverrides?.medicalSummaryCase || null, Boolean(props.previewOnly)])} {...props} {...access} patient={patient} encounterId={encounterId} />;
 }

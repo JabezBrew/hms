@@ -831,7 +831,10 @@ async fn patient_chronicle_summary_repository_is_bounded_and_facility_scoped() {
                 5,
                 21,
                 None,
-                hms_db::clinical::ChronicleTimelineFilters::default(),
+                hms_db::clinical::ChronicleTimelineFilters {
+                    include_unverified_lab_values: true,
+                    ..Default::default()
+                },
             )
             .await
         })
@@ -861,9 +864,8 @@ async fn patient_chronicle_summary_repository_is_bounded_and_facility_scoped() {
         None,
         21,
         hms_db::clinical::ChronicleTimelineFilters {
-            entry_type: None,
-            search: None,
             encounter_id: Some(encounter.id),
+            ..Default::default()
         },
     )
     .await

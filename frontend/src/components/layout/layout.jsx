@@ -22,8 +22,7 @@ function getSidebarDefaultOpen() {
 
 export function Layout({ children, sidebar }) {
   const chart = useMatch('/patients/:id/chronicle')
-  const round = useMatch('/patients/:id/ward-round')
-  const clinical = isRustV2ApiMode() && Boolean(chart || round)
+  const clinical = isRustV2ApiMode() && Boolean(chart)
   return (
     <SidebarProvider drawerOnly={clinical} defaultOpen={getSidebarDefaultOpen()}>
       <div className="hms-workspace-shell relative min-h-svh w-full">

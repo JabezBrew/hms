@@ -2,7 +2,7 @@
 // modeled network time. This is not native server authentication/clock evidence.
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { configureV2ApiClient, __resetV2ApiClientForTests, getV2ClientScopeKey, v2Request } from '@/lib/api/v2/client';
+import { configureV2ApiClient, __resetV2ApiClientForTests, getV2ClientScopeKey, v2Api, v2Request } from '@/lib/api/v2/client';
 import { bindModeledNetworkGuard } from '@/tests/networkClockModel';
 import { activateWriteUncertainty, getWriteUncertaintySnapshot } from '@/lib/api/v2/writeUncertainty';
 import { readWardRoundHistory, isHistoryObservationCurrent } from '../api';
@@ -26,6 +26,22 @@ beforeEach(async () => {
   globalThis.fetch = vi.fn();
 });
 afterEach(() => { binding?.release(); __resetV2ApiClientForTests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = runtime; });
+
+it.each([
+  'postPatientChronicleWardRounds',
+  'postPatientChronicleWardRoundDraft',
+  'postPatientChronicleWardRoundCommit',
+  'patchPatientChronicleWardRound',
+  'postPatientChronicleWardRoundActions',
+  'patchPatientChronicleWardRoundAction',
+  'deletePatientChronicleWardRoundAction',
+])('does not dispatch a stale generated mutation for %s', async operation => {
+  const target = { patient_id: patientId, round_id: roundId, action_id: ids[7] };
+  await expect(v2Api[operation](target, {})).rejects.toMatchObject({
+    status: 409, data: { error: { code: 'ward_round_retired' } },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it('uses the real generated exact GET and AbortSignal with no body or admission query', async () => {
   const signal = new AbortController().signal; fetch.mockResolvedValueOnce(json({ data: historicalRound() }));

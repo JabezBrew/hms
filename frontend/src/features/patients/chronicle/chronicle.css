@@ -1,5 +1,12 @@
 /* Match the clinical toolbar (3.5rem) and the sheet's padding and border.
    Only reserve space for the ward switcher when it actually renders. */
+@media (width < 48rem) {
+  .chronicle-split .chronicle-record {
+    /* The focused reader's controls sit below the mobile patient strip. */
+    --pane-top: 6.5rem;
+  }
+}
+
 @media (min-width: 48rem) {
   .chronicle-layout {
     --sheet-inset: calc(.5rem + 1px);
@@ -14,6 +21,17 @@
     top: var(--pane-top);
     max-height: calc(100dvh - var(--pane-top) - var(--sheet-inset));
   }
+
+  /* Keep incoming alerts visible without covering the editor or its actions. */
+  body:has(.chronicle-split) [data-sonner-toaster][data-x-position=right] {
+    right: auto;
+    left: var(--offset-left, 1rem);
+  }
+}
+
+/* Ward alerts can arrive while the order is open, including on touch screens. */
+body:has([data-chronicle-note-order]) [data-sonner-toaster][data-y-position=bottom] {
+  bottom: calc(6.5rem + env(safe-area-inset-bottom));
 }
 
 /* The chart can sit beside either the ward list or the note editor.

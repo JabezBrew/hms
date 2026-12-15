@@ -677,25 +677,31 @@ impl PatientsService {
         let page = chronicle_timeline_page_request(&query)?;
         let cacheable_startup = chronicle_startup_cacheable(&query);
         let (patient, decision) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
-        if cacheable_startup {
-            if let Some(mut response) = self
+        // Reuse a scoped projection, never the authorization decision that populated it.
+        // A less privileged request must not inherit a protected note preview.
+        let cached_startup = || {
+            let mut response = self
                 .state
-                .cached_patient_chronicle_startup(ctx, id, page.limit)
+                .cached_patient_chronicle_startup(ctx, id, page.limit)?;
+            let permissions = chronicle_permissions(ctx, self.facility_id(), &decision);
+            if response.data.permissions.can_view_full_clinical
+                != permissions.can_view_full_clinical
             {
-                response.data.access_source = decision.source;
+                return None;
+            }
+            response.data.access_source = decision.source;
+            response.data.permissions = permissions;
+            Some(response)
+        };
+        let _cache_guard = if cacheable_startup {
+            if let Some(response) = cached_startup() {
                 return Ok(response);
             }
-        }
-        let _cache_guard = if cacheable_startup {
             let lock = self
                 .state
                 .patient_chronicle_startup_cache_lock(ctx, id, page.limit);
             let guard = lock.lock_owned().await;
-            if let Some(mut response) = self
-                .state
-                .cached_patient_chronicle_startup(ctx, id, page.limit)
-            {
-                response.data.access_source = decision.source;
+            if let Some(response) = cached_startup() {
                 return Ok(response);
             }
             Some(guard)
@@ -703,7 +709,7 @@ impl PatientsService {
             None
         };
 
-        let filters = chronicle_timeline_filters(&query)?;
+        let filters = chronicle_timeline_filters(&query, ctx, self.facility_id())?;
         let startup = hms_db::clinical::patient_chronicle_startup_for_patient(
             self.pool(),
             &patient,
@@ -747,7 +753,7 @@ impl PatientsService {
         let (patient, _decision) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
         let page = chronicle_timeline_page_request(&query)?;
         let fetch_limit = page.fetch_limit();
-        let filters = chronicle_timeline_filters(&query)?;
+        let filters = chronicle_timeline_filters(&query, ctx, self.facility_id())?;
         let rows = hms_db::clinical::patient_chronicle_timeline(
             self.pool(),
             patient.facility_id,
@@ -1511,8 +1517,13 @@ fn chronicle_timeline_page_request(
 
 fn chronicle_timeline_filters(
     query: &ChronicleTimelineQuery,
+    ctx: &hms_access::RequestContext,
+    facility_id: Uuid,
 ) -> Result<hms_db::clinical::ChronicleTimelineFilters, ApiError> {
     Ok(hms_db::clinical::ChronicleTimelineFilters {
+        include_note_previews: chronicle_full_clinical(ctx, facility_id),
+        include_unverified_lab_values: hms_access::require_lab_list_access(ctx, facility_id)
+            .is_ok(),
         entry_type: normalize_chronicle_entry_filter(query.entry_type.as_deref())?,
         search: query
             .search
@@ -1542,12 +1553,12 @@ fn normalize_chronicle_entry_filter(value: Option<&str>) -> Result<Option<String
     };
     let normalized = match value {
         "all" => None,
-        "note" | "notes" | "doctor_note" | "nursing_note" | "allied_health_note"
-        | "progress_note" | "soap_note" | "admission_note" | "discharge_note" | "consult_note"
-        | "consultation_note" => Some("note"),
+        "note" | "notes" | "note_amendment" | "doctor_note" | "nursing_note"
+        | "allied_health_note" | "progress_note" | "soap_note" | "admission_note"
+        | "discharge_note" | "consult_note" | "consultation_note" => Some("note"),
         "vital" | "vitals" => Some("vitals"),
         "medication" | "medications" | "prescription" | "prescriptions" => Some("prescription"),
-        "lab" | "labs" | "lab_result" | "laboratory" => Some("lab_result"),
+        "lab" | "labs" | "lab_order" | "lab_result" | "laboratory" => Some("lab_result"),
         "problem" | "problems" => Some("problem"),
         "allergy" | "allergies" => Some("allergy"),
         "ward_round" | "ward_rounds" => Some("ward_round"),
@@ -1725,6 +1736,11 @@ fn patient_chronicle_timeline_entry_from_read(
     }
 }
 
+fn chronicle_full_clinical(ctx: &hms_access::RequestContext, facility_id: Uuid) -> bool {
+    ctx.has_patient_visibility(hms_domain::auth::PatientDataVisibility::FullClinical)
+        && hms_access::require_clinical_list_access(ctx, facility_id).is_ok()
+}
+
 fn chronicle_permissions(
     ctx: &hms_access::RequestContext,
     facility_id: Uuid,
@@ -1747,8 +1763,7 @@ fn chronicle_permissions(
 
     PatientChronicleActionAvailability {
         can_view_chronicle: true,
-        can_view_full_clinical: full_visibility
-            && hms_access::require_clinical_list_access(ctx, facility_id).is_ok(),
+        can_view_full_clinical: chronicle_full_clinical(ctx, facility_id),
         can_add_note: can_write_clinical,
         can_record_vitals,
         can_prescribe: can_write_clinical,

@@ -615,6 +615,7 @@ async fn worklists_both_chronicle_queries_and_normal_omni_rebuild_search_recorde
             orders.iter().any(|r| r.id == order.id) && results.iter().any(|r| r.id == result.id)
         );
         let filters = hms_db::clinical::ChronicleTimelineFilters {
+            include_unverified_lab_values: true,
             entry_type: Some("lab_result".into()),
             search: Some(search.into()),
             ..Default::default()

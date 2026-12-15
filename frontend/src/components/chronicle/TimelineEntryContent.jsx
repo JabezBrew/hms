@@ -28,6 +28,19 @@ export const TimelineEntryContent = ({ entry, canInlineExpand, noteExpanded, not
   switch (entry.type) {
     case 'vitals':
       return <VitalsContent vitals={entry.data} />;
+    case 'allergy':
+    case 'problem':
+      return (
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium">{entry.title}</span>
+          <span className="text-sm text-muted-foreground">
+            {[entry.data?.reaction, entry.data?.severity, entry.data?.status].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+      );
+    case 'ward_round':
+      return <p className="text-sm">{entry.summary || entry.data?.status || entry.title}</p>;
+    case 'lab_order':
     case 'lab_result':
       return <LabResultContent result={entry.data} />;
     case 'medication':

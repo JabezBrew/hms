@@ -4,10 +4,8 @@ import UserCheck from 'lucide-react/dist/esm/icons/user-check.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import Bed from 'lucide-react/dist/esm/icons/bed.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
-import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import Send from 'lucide-react/dist/esm/icons/send.js';
 import Inbox from 'lucide-react/dist/esm/icons/inbox.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
@@ -20,7 +18,6 @@ import {
   DashboardSection,
   DashboardGrid,
 } from '@/components/dashboard';
-import { WorkflowLauncher } from '@/components/workflow';
 import {
   useDashboardModuleGates,
   useInpatientDashboard,
@@ -71,9 +68,7 @@ export default function InpatientDoctorDashboard() {
   const generatedAtMs = useMemo(() => getDashboardNowMs(generatedAt), [generatedAt]);
   const canUseReferrals = moduleGate.referralsEnabled;
   const canUsePatientChronicle = moduleGate.patientChronicleEnabled;
-  const canUseWardRound = moduleGate.wardsEnabled && canUsePatientChronicle;
   const canUseDischarge = moduleGate.dischargeWorkflowsEnabled && canUsePatientChronicle;
-  const canShowWorkflowLauncher = moduleGate.wardsEnabled && moduleGate.dischargeWorkflowsEnabled;
   const canOpenWardBoard = moduleGate.canUse([
     'ward_task_board',
     'patient_chronicle',
@@ -88,7 +83,7 @@ export default function InpatientDoctorDashboard() {
         <PageShell>
           <PageHeader
             title="Inpatient Dashboard"
-            description="Manage ward patients, rounds, and discharges"
+            description="Manage ward patients and discharges"
             actions={canUseReferrals ? (
               <div className="flex items-center gap-2">
                 <Button
@@ -124,7 +119,7 @@ export default function InpatientDoctorDashboard() {
         <PageShell>
           <PageHeader
             title="Inpatient Dashboard"
-            description="Manage ward patients, rounds, and discharges"
+            description="Manage ward patients and discharges"
           />
           <PageState variant="loading" fullHeight={false} />
         </PageShell>
@@ -138,7 +133,7 @@ export default function InpatientDoctorDashboard() {
         <PageShell>
           <PageHeader
             title="Inpatient Dashboard"
-            description="Manage ward patients, rounds, and discharges"
+            description="Manage ward patients and discharges"
           />
           <PageState
             variant="error"
@@ -159,7 +154,7 @@ export default function InpatientDoctorDashboard() {
         <PageShell>
           <PageHeader
             title="Inpatient Dashboard"
-            description="Manage ward patients, rounds, and discharges"
+            description="Manage ward patients and discharges"
           />
           <PageState
             variant="empty"
@@ -179,7 +174,7 @@ export default function InpatientDoctorDashboard() {
         <PageShell>
           <PageHeader
             title="Inpatient Dashboard"
-            description="Manage ward patients, rounds, and discharges"
+            description="Manage ward patients and discharges"
             actions={canUseReferrals ? (
               <div className="flex items-center gap-2">
                 <Button
@@ -218,19 +213,12 @@ export default function InpatientDoctorDashboard() {
   const myPatients = dashboardData?.my_patients || [];
   const plannedDischarges = dashboardData?.planned_discharges || [];
   const pending = dashboardData?.pending || {};
-  const openWardRound = (patientId) => {
-    if (!patientId) {
-      return;
-    }
-    navigate(`/patients/${patientId}?action=ward_round`);
-  };
-
   return (
     <Layout>
       <PageShell>
         <PageHeader
           title="Inpatient Dashboard"
-          description="Manage ward patients, rounds, and discharges"
+          description="Manage ward patients and discharges"
           actions={(
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               {canUseReferrals ? (
@@ -252,18 +240,6 @@ export default function InpatientDoctorDashboard() {
                     Referral Inbox
                   </Button>
                 </>
-              ) : null}
-              {canShowWorkflowLauncher ? (
-                <WorkflowLauncher
-                  variant="default"
-                  size="sm"
-                  trigger={
-                    <Button variant="default" size="sm">
-                      <Stethoscope className="size-4 mr-2" />
-                      Start Workflow
-                    </Button>
-                  }
-                />
               ) : null}
               {canOpenWardBoard ? (
                 <Button
@@ -307,9 +283,7 @@ export default function InpatientDoctorDashboard() {
             isLoading={isLoading}
             admissions={newAdmissions}
             moduleGate={moduleGate}
-            canUseWardRound={canUseWardRound}
             canUsePatientChronicle={canUsePatientChronicle}
-            onOpenWardRound={openWardRound}
             onViewPatient={(patientId) => navigate(`/patients/${patientId}`)}
           />
 
@@ -319,9 +293,7 @@ export default function InpatientDoctorDashboard() {
             patients={myPatients}
             moduleGate={moduleGate}
             nowMs={generatedAtMs}
-            canUseWardRound={canUseWardRound}
             canUsePatientChronicle={canUsePatientChronicle}
-            onOpenWardRound={openWardRound}
             onViewAll={() => navigate('/patients')}
             onViewPatient={(patientId) => navigate(`/patients/${patientId}`)}
           />
@@ -411,9 +383,7 @@ function NewAdmissionsSection({
   isLoading,
   admissions,
   moduleGate,
-  canUseWardRound,
   canUsePatientChronicle,
-  onOpenWardRound,
   onViewPatient,
 }) {
   return (
@@ -445,9 +415,7 @@ function NewAdmissionsSection({
               metadata={buildAdmissionMetadata(admission, moduleGate)}
               actions={buildAdmissionActions(
                 admission,
-                canUseWardRound,
                 canUsePatientChronicle,
-                onOpenWardRound,
                 onViewPatient,
               )}
               onClick={canUsePatientChronicle ? () => onViewPatient(admission.patient_id) : undefined}
@@ -483,17 +451,10 @@ function buildAdmissionMetadata(admission, moduleGate) {
 
 function buildAdmissionActions(
   admission,
-  canUseWardRound,
   canUsePatientChronicle,
-  onOpenWardRound,
   onViewPatient,
 ) {
   return [
-    canUseWardRound && {
-      label: 'Start Ward Round',
-      variant: 'default',
-      onClick: () => onOpenWardRound(admission.patient_id),
-    },
     canUsePatientChronicle && {
       label: 'View Details',
       variant: 'outline',
@@ -507,9 +468,7 @@ function MyPatientsSection({
   patients,
   moduleGate,
   nowMs,
-  canUseWardRound,
   canUsePatientChronicle,
-  onOpenWardRound,
   onViewAll,
   onViewPatient,
 }) {
@@ -551,9 +510,7 @@ function MyPatientsSection({
               metadata={buildPatientMetadata(patient, moduleGate)}
               actions={buildPatientActions(
                 patient,
-                canUseWardRound,
                 canUsePatientChronicle,
-                onOpenWardRound,
                 onViewPatient,
               )}
               onClick={canUsePatientChronicle ? () => onViewPatient(patient.patient_id) : undefined}
@@ -590,29 +547,15 @@ function buildPatientMetadata(patient, moduleGate) {
       value: `${patient.length_of_stay} ${patient.length_of_stay === 1 ? 'day' : 'days'}`,
       icon: Calendar,
     },
-    moduleGate.wardsEnabled && patient.last_round_date && {
-      label: 'Last Round',
-      value: formatDistanceToNow(new Date(patient.last_round_date), {
-        addSuffix: true,
-      }),
-      icon: Activity,
-    },
   ].filter(Boolean);
 }
 
 function buildPatientActions(
   patient,
-  canUseWardRound,
   canUsePatientChronicle,
-  onOpenWardRound,
   onViewPatient,
 ) {
   return [
-    canUseWardRound && {
-      label: 'Ward Round',
-      variant: 'default',
-      onClick: () => onOpenWardRound(patient.patient_id),
-    },
     canUsePatientChronicle && {
       label: 'View Chart',
       variant: 'outline',

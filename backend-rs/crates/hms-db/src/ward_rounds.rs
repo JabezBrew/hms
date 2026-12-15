@@ -142,6 +142,38 @@ pub async fn get_current_ward_round(
     row.map(detail_from_row).transpose()
 }
 
+#[derive(FromRow)]
+pub struct WardRoundBillingContext {
+    pub admission_case_id: Uuid,
+    pub encounter_id: Option<Uuid>,
+    pub visit_id: Option<Uuid>,
+}
+
+/// A preserved draft is unfinished work. Only the matching committed round
+/// supplies billing context, without fetching its protected narrative or actions.
+pub async fn committed_billing_context(
+    pool: &PgPool,
+    facility_id: Uuid,
+    patient_id: Uuid,
+    ward_round_id: Uuid,
+) -> anyhow::Result<Option<WardRoundBillingContext>> {
+    Ok(observe_db_query(
+        "ward_rounds.billing_context.get",
+        sqlx::query_as::<_, WardRoundBillingContext>(
+            "SELECT r.admission_case_id, a.encounter_id, a.visit_id
+             FROM ward_rounds r
+             JOIN admission_cases a ON a.id=r.admission_case_id
+               AND a.facility_id=r.facility_id AND a.patient_id=r.patient_id
+             WHERE r.facility_id=$1 AND r.patient_id=$2 AND r.id=$3 AND r.status='committed'",
+        )
+        .bind(facility_id)
+        .bind(patient_id)
+        .bind(ward_round_id)
+        .fetch_optional(pool),
+    )
+    .await?)
+}
+
 pub async fn get_ward_round(
     pool: &PgPool,
     facility_id: Uuid,

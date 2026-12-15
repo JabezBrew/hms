@@ -268,6 +268,7 @@ impl Fixture {
             .expect("CONTROL_DB_PATIENT_READ")
             .expect("CONTROL_DB_PATIENT_PRESENT");
         let filter = || clinical::ChronicleTimelineFilters {
+            include_unverified_lab_values: true,
             entry_type: Some("lab_result".into()),
             ..Default::default()
         };

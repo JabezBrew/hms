@@ -11,7 +11,6 @@ function handleChronicleRouteAction({
   referralIdParam,
   defaultAction,
   openChronicleWorkspace,
-  openWardRoundMode,
   noteTitleParam,
   noteTypeParam,
   medicalSummaryCase,
@@ -19,8 +18,13 @@ function handleChronicleRouteAction({
   patient,
   setRequestedDischargeAdmissionId,
   setRequestedTreatmentSheetAdmissionId,
-  wardRoundParam,
+  retiredRoundLink,
 }) {
+  // Drop obsolete deep links without handing their parameters to any writable panel.
+  if (retiredRoundLink) {
+    clearQueryParams();
+    return;
+  }
   const action = actionParam || defaultAction;
   if (action === 'medical_discharge_summary') {
     if (medicalSummaryCase && visitParam) {
@@ -59,10 +63,6 @@ function handleChronicleRouteAction({
   } else if (action === 'medication_history' || action === 'mar') {
     openChronicleWorkspace('medicationHistory');
     if (actionParam) clearQueryParams();
-  } else if (action === 'ward_round' || wardRoundParam === 'true') {
-    if (actionParam || wardRoundParam) {
-      openWardRoundMode();
-    }
   } else if (action === 'consultation' || consultationParam === 'true') {
     openChronicleWorkspace('consultation', { referralId: referralIdParam || null, explicitConsultationEntry: actionParam === 'consultation' });
     if (actionParam || consultationParam || referralIdParam) clearQueryParams();

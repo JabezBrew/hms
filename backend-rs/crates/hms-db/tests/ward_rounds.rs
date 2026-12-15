@@ -453,8 +453,7 @@ async fn ward_round_commit_links_outputs_and_adds_safe_chronicle_parent_entry() 
         10,
         hms_db::clinical::ChronicleTimelineFilters {
             entry_type: Some("ward_round".to_owned()),
-            search: None,
-            encounter_id: None,
+            ..Default::default()
         },
     )
     .await

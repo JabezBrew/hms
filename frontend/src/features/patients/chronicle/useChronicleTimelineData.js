@@ -11,13 +11,7 @@ import {
   usePatientTimeline,
 } from "@/hooks/useTimelineQueries";
 
-const CHRONICLE_TYPE_MAPPING = {
-  all: 'all',
-  progress_note: 'notes',
-  vitals: 'vitals',
-  medication: 'prescriptions',
-  lab_result: 'labs',
-};
+import { timelineParams } from './timelineFilters';
 
 function hasSeedableTimelinePage(page) {
   return Array.isArray(page?.results) && page.results.length > 0;
@@ -43,7 +37,6 @@ export function useChronicleTimelineData({
   canFetchClinical,
   chronicleContext,
   debouncedSearch,
-  isWardRoundMode,
   patientId,
   resolvedVisitScope,
   rustV2Mode,
@@ -54,19 +47,19 @@ export function useChronicleTimelineData({
   const loadMoreRef = useRef(null);
   const appliedTimelineSeedRef = useRef(null);
 
-  const chronicleTimelineParams = useMemo(() => ({
-    type: CHRONICLE_TYPE_MAPPING[activeFilter] || 'all',
-    search: debouncedSearch,
-    limit: 20,
-    encounterId: selectedEncounterId || undefined,
-  }), [activeFilter, debouncedSearch, selectedEncounterId]);
+  const fullClinical = chronicleContext?.permissions?.can_view_full_clinical === true;
+  const chronicleTimelineParams = useMemo(
+    () => timelineParams(activeFilter, debouncedSearch, selectedEncounterId, fullClinical),
+    [activeFilter, debouncedSearch, selectedEncounterId, fullClinical],
+  );
 
-  const canDisplayRustTimeline = Boolean(!isWardRoundMode && rustV2Mode && canFetchClinical && resolvedVisitScope && chronicleContext && patientId);
+  const canDisplayRustTimeline = Boolean(rustV2Mode && canFetchClinical && resolvedVisitScope && chronicleContext && patientId);
   const canSeedRustTimeline = canDisplayRustTimeline
     && chronicleTimelineParams.type === 'all'
     && !chronicleTimelineParams.search
     && !chronicleTimelineParams.encounterId
     && hasSeedableTimelinePage(chronicleContext?.timeline)
+    && chronicleContext.timeline.fullClinical === fullClinical
     && observationAdmitted(chronicleContext.timeline);
 
   const rustTimelineQuery = usePatientChronicleTimeline(patientId, chronicleTimelineParams, {
@@ -76,10 +69,10 @@ export function useChronicleTimelineData({
   });
   const legacyTimelineQuery = usePatientTimeline(patientId, {
     type: chronicleTimelineParams.type,
-    search: chronicleTimelineParams.search,
+    search: rustV2Mode ? undefined : chronicleTimelineParams.search,
     pageSize: chronicleTimelineParams.limit,
     encounterId: chronicleTimelineParams.encounterId,
-    enabled: !isWardRoundMode && !rustV2Mode && canFetchClinical && !!resolvedVisitScope,
+    enabled: !rustV2Mode && canFetchClinical && !!resolvedVisitScope,
   });
   const activeTimelineQuery = rustV2Mode ? rustTimelineQuery : legacyTimelineQuery;
   const {
@@ -137,6 +130,8 @@ export function useChronicleTimelineData({
   }, [chronicleTimelineParams, patientId, queryClient, refetchTimeline, seededRustTimelineData, timelineSeedGeneration, timelineSeedAdmission, rustTimelineQuery.observationQueryKey, rustTimelineQuery.initialPageAdmitted]);
 
   useEffect(() => {
+    // Do not push collapsed visits out of reach as the reader scrolls to them.
+    if (selectedEncounterId || !hasNextPage || isFetchingNextPage) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage) {
@@ -152,7 +147,7 @@ export function useChronicleTimelineData({
     }
 
     return () => observer.disconnect();
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage, selectedEncounterId]);
 
   return {
     fetchNextPage,

@@ -130,14 +130,12 @@ Focused tests are `scheduled_stock_basis`, `medication_lifecycle`, `prn_doses`,
 `mar_outcomes`, and `prescription_courses`; inventory/standing suites cover shared
 stock writers.
 
-## Reviewed Ward Round commands
+## Historical Ward Round evidence
 
-Public Ward Round reads and writes use `ward_rounds/governed.rs`, its mandatory
-live authority proof and current admission/action checks. Migration019 retains
-immutable original command results and human-readable reviewed source snapshots.
-Legacy plain helpers remain trusted fixture/import compatibility. See the
-[command scope](../../../docs/v2/2026-10-16-ward-round-command-scope.md) and focused
-`ward_round_commands`, `ward_rounds` and `medication_lifecycle` tests.
+Protected historical reads use `ward_rounds/governed.rs`. All HTTP writes
+are retired. Keep earlier repository writers only for historical fixtures.
+Migration019 preserves immutable command results and reviewed source snapshots.
+See the [retirement checks](../../../docs/v2/ward-round-retirement.md).
 
 ## Admission follow-up
 
@@ -156,6 +154,29 @@ Migration017 preserves unknown legacy authors and owners instead of inferring
 provenance. Public API writers use these proof-bearing repositories; older plain
 helpers are limited to trusted fixture/provisioning compatibility. See the
 [note evidence scope](../../../docs/v2/2026-10-16-clinical-note-evidence-scope.md).
+
+## Patient Chronicle timeline
+
+Startup and subsequent pages use the same SQL in `clinical.rs`, with a
+descending `(occurred_at, entry_id)` cursor. An explicit encounter link takes
+precedence over a visit link. Patient-wide allergies and problems remain
+visible in a focused encounter. The startup picker retains up to 50 encounters
+including the linked active admission. Unfiltered history pages cover older
+encounters as well.
+
+- Original notes use their creation time and note ID. Each amendment uses
+  the immutable version's creation time and ID. Follow `data.note_id` to
+  the source. The Notes filter includes both. Only full clinical readers get
+  excerpts, amendment reasons and predecessor links. Read full text through
+  the authorized note or exact version endpoint.
+- The Labs filter includes a pending row for each ordered test without a
+  result on an open order. Each result keeps its own specimen and test IDs.
+  Use the verified timestamp when reported and the entry timestamp otherwise.
+  Collection time comes only from the matching specimen. Access to preliminary
+  values requires laboratory list permission, including for search.
+
+The API derives projection flags from the caller's authorization. Both flags
+default to false for direct repository callers.
 
 ## Laboratory catalog epoch 033
 
@@ -189,9 +210,7 @@ nonoverlapping count, not a single suite. Fresh native17/timing and 326 catalog/
 Ward browser checks pass; selected visuals were inspected and exact owned cleanup
 conserves all 63 unrelated database inventory entries.
 
-Completed Ward Round originals retain their original shape/digest. New commits
-require current server-known positive versions; an old draft needs explicit
-same-body save with a new UUID/current round version before completion. Baseline
+Completed Ward Round originals retain their original shape/digest. Earlier drafts are now read-only. Baseline
 provisioning preserves configured sources. In the retained upgrade fixture, its
 known first 033 change is one bootstrap-owner `laboratory.catalog.manage`
 permission grant; native attempt 17 records that delta separately, then proves

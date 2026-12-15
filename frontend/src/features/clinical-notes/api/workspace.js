@@ -1,4 +1,5 @@
-import { v2Api } from '@/lib/api/v2/client';
+import { v2Api, v2ApiWithReadDenial } from '@/lib/api/v2/client';
+import { clearPatientNoteDrafts } from '../noteDraftSession';
 import { acknowledgeWriteResponse, assertWriteRecoveryReadCurrent, copyWriteResponseMetadata, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
 import { NOTE_TYPES, validDate, validId } from '../model';
 import { reviewReceipt, templateReview } from './templateReview';
@@ -62,10 +63,13 @@ function receipt(value, command) {
   return value;
 }
 export class ClinicalNoteUnconfirmedError extends Error { constructor() { super('This note or template change may already be saved. Keep the reviewed request unchanged and check its original saved result.'); this.name = 'ClinicalNoteUnconfirmedError'; } }
+function noteReadClient(patientId) {
+  return patientId ? v2ApiWithReadDenial(() => clearPatientNoteDrafts(patientId)) : v2Api;
+}
 export const noteWorkspaceApi = {
-  async detail(id, patientId, { signal } = {}) { return noteDetail((await v2Api.getClinicalNoteById({ note_id: id }, { signal }))?.data, { id, patientId }); },
-  async history(id, query, { signal } = {}) { return page(await v2Api.getClinicalNoteHistory({ note_id: id }, { query, signal }), query, (row) => version(row, id)); },
-  async version(id, versionId, { signal } = {}) { const value = version((await v2Api.getClinicalNoteVersion({ note_id: id, version_id: versionId }, { signal }))?.data, id, versionId); if (typeof value.body !== 'string') throw unavailable(); return value; },
+  async detail(id, patientId, { signal } = {}) { return noteDetail((await noteReadClient(patientId).getClinicalNoteById({ note_id: id }, { signal }))?.data, { id, patientId }); },
+  async history(id, query, { signal, patientId } = {}) { return page(await noteReadClient(patientId).getClinicalNoteHistory({ note_id: id }, { query, signal }), query, (row) => version(row, id)); },
+  async version(id, versionId, { signal, patientId } = {}) { const value = version((await noteReadClient(patientId).getClinicalNoteVersion({ note_id: id, version_id: versionId }, { signal }))?.data, id, versionId); if (typeof value.body !== 'string') throw unavailable(); return value; },
   async templates(query, { signal } = {}) { return page(await v2Api.getClinicalNoteTemplates({ query, signal }), query, (row) => { templateSummary(row); if (query.activity === 'active' && !row.is_active) throw unavailable(); return row; }); },
   async template(id, { signal } = {}) { return templateDetail((await v2Api.getClinicalNoteTemplateById({ id }, { signal }))?.data, { id }); },
   async review(id, { signal } = {}) { return templateReview((await v2Api.getClinicalNoteTemplateReview({ id }, { signal }))?.data, id); },

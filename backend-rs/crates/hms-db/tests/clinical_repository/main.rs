@@ -5,6 +5,7 @@ mod admission_advisories;
 mod admission_moves;
 mod care;
 mod chronicle_medications;
+mod chronicle_timeline;
 mod clinical_context;
 mod clinical_notes;
 mod consent;

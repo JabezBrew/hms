@@ -60,7 +60,7 @@ pub async fn current(
     params(("patient_id" = Uuid, Path, description = "Patient id")),
     request_body = CreateWardRoundRequest,
     responses(
-        (status = 409, description = "Retired individual mutation; use the complete draft command", body = ApiErrorResponse),
+        (status = 409, description = "Ward Round writes are retired. Saved records are read-only.", body = ApiErrorResponse),
         (status = 400, description = "Invalid Ward Round request", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Patient access denied", body = ApiErrorResponse)
@@ -70,14 +70,10 @@ pub async fn create(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Path(patient_id): Path<Uuid>,
-    Json(payload): Json<CreateWardRoundRequest>,
-) -> Result<Json<ObjectResponse<WardRoundDetail>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .create(&user, patient_id, payload)
-            .await?,
-    ))
+    payload: Result<Json<CreateWardRoundRequest>, JsonRejection>,
+) -> Result<(), ApiError> {
+    let Json(_) = payload.map_err(|_| invalid_request())?;
+    state.ward_rounds_service().retired(&user, patient_id).await
 }
 
 #[utoipa::path(
@@ -131,21 +127,17 @@ pub async fn get(
         (status = 400, description = "Invalid Ward Round request", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Patient access denied", body = ApiErrorResponse),
-        (status = 409, description = "Retired individual mutation; use the complete draft command", body = ApiErrorResponse)
+        (status = 409, description = "Ward Round writes are retired. Saved records are read-only.", body = ApiErrorResponse)
     )
 )]
 pub async fn update(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Path((patient_id, round_id)): Path<(Uuid, Uuid)>,
-    Json(payload): Json<UpdateWardRoundRequest>,
-) -> Result<Json<ObjectResponse<WardRoundDetail>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .update(&user, patient_id, round_id, payload)
-            .await?,
-    ))
+    Path((patient_id, _round_id)): Path<(Uuid, Uuid)>,
+    payload: Result<Json<UpdateWardRoundRequest>, JsonRejection>,
+) -> Result<(), ApiError> {
+    let Json(_) = payload.map_err(|_| invalid_request())?;
+    state.ward_rounds_service().retired(&user, patient_id).await
 }
 
 #[utoipa::path(
@@ -160,7 +152,7 @@ pub async fn update(
     ),
     request_body = CreateWardRoundActionRequest,
     responses(
-        (status = 409, description = "Retired individual mutation; use the complete draft command", body = ApiErrorResponse),
+        (status = 409, description = "Ward Round writes are retired. Saved records are read-only.", body = ApiErrorResponse),
         (status = 400, description = "Invalid Ward Round action", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse)
@@ -169,15 +161,11 @@ pub async fn update(
 pub async fn create_action(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Path((patient_id, round_id)): Path<(Uuid, Uuid)>,
-    Json(payload): Json<CreateWardRoundActionRequest>,
-) -> Result<Json<ObjectResponse<WardRoundDetail>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .create_action(&user, patient_id, round_id, payload)
-            .await?,
-    ))
+    Path((patient_id, _round_id)): Path<(Uuid, Uuid)>,
+    payload: Result<Json<CreateWardRoundActionRequest>, JsonRejection>,
+) -> Result<(), ApiError> {
+    let Json(_) = payload.map_err(|_| invalid_request())?;
+    state.ward_rounds_service().retired(&user, patient_id).await
 }
 
 #[utoipa::path(
@@ -193,7 +181,7 @@ pub async fn create_action(
     ),
     request_body = UpdateWardRoundActionRequest,
     responses(
-        (status = 409, description = "Retired individual mutation; use the complete draft command", body = ApiErrorResponse),
+        (status = 409, description = "Ward Round writes are retired. Saved records are read-only.", body = ApiErrorResponse),
         (status = 400, description = "Invalid Ward Round action", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse)
@@ -202,15 +190,11 @@ pub async fn create_action(
 pub async fn update_action(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Path((patient_id, round_id, action_id)): Path<(Uuid, Uuid, Uuid)>,
-    Json(payload): Json<UpdateWardRoundActionRequest>,
-) -> Result<Json<ObjectResponse<WardRoundDetail>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .update_action(&user, patient_id, round_id, action_id, payload)
-            .await?,
-    ))
+    Path((patient_id, _round_id, _action_id)): Path<(Uuid, Uuid, Uuid)>,
+    payload: Result<Json<UpdateWardRoundActionRequest>, JsonRejection>,
+) -> Result<(), ApiError> {
+    let Json(_) = payload.map_err(|_| invalid_request())?;
+    state.ward_rounds_service().retired(&user, patient_id).await
 }
 
 #[utoipa::path(
@@ -225,7 +209,7 @@ pub async fn update_action(
         ("action_id" = Uuid, Path, description = "Ward Round action id")
     ),
     responses(
-        (status = 409, description = "Retired individual mutation; use the complete draft command", body = ApiErrorResponse),
+        (status = 409, description = "Ward Round writes are retired. Saved records are read-only.", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse),
         (status = 404, description = "Ward Round action not found", body = ApiErrorResponse)
@@ -234,14 +218,9 @@ pub async fn update_action(
 pub async fn delete_action(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-    Path((patient_id, round_id, action_id)): Path<(Uuid, Uuid, Uuid)>,
-) -> Result<Json<ObjectResponse<WardRoundDetail>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .delete_action(&user, patient_id, round_id, action_id)
-            .await?,
-    ))
+    Path((patient_id, _round_id, _action_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<(), ApiError> {
+    state.ward_rounds_service().retired(&user, patient_id).await
 }
 
 #[utoipa::path(
@@ -256,60 +235,44 @@ pub async fn delete_action(
     ),
     request_body = CommitWardRoundRequest,
     responses(
-        (status = 200, description = "Immutable original Ward Round commit receipt", body = ObjectResponse<WardRoundCommandReceipt>),
         (status = 400, description = "Invalid Ward Round commit", body = ApiErrorResponse),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse),
-        (status = 409, description = "Ward Round version conflict", body = ApiErrorResponse)
+        (status = 409, description = "Ward Round writes are retired. Saved records are read-only.", body = ApiErrorResponse)
     )
 )]
 pub async fn commit(
     State(state): State<AppState>,
     proof: NetworkContext,
-    Path((patient_id, round_id)): Path<(Uuid, Uuid)>,
+    Path((patient_id, _round_id)): Path<(Uuid, Uuid)>,
     payload: Result<Json<CommitWardRoundRequest>, JsonRejection>,
-) -> Result<Json<ObjectResponse<WardRoundCommandReceipt>>, ApiError> {
-    let Json(payload) = payload.map_err(|_| invalid_request())?;
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .commit(
-                &proof.context,
-                patient_id,
-                round_id,
-                payload,
-                proof.authorization_deadline,
-            )
-            .await?,
-    ))
+) -> Result<(), ApiError> {
+    let Json(_) = payload.map_err(|_| invalid_request())?;
+    state
+        .ward_rounds_service()
+        .retired(&proof.context, patient_id)
+        .await
 }
 
 #[utoipa::path(
     post,path="/api/v2/patients/{patient_id}/chronicle/ward-rounds/draft",
     operation_id="postPatientChronicleWardRoundDraft",tag="clinical",security(("bearerAuth"=[])),
     params(("patient_id"=Uuid,Path,description="Patient id")),request_body=SaveWardRoundDraftRequest,
-    responses((status=200,description="Immutable original complete-draft receipt",body=ObjectResponse<WardRoundCommandReceipt>),
+    responses(
         (status=400,description="Invalid supported draft",body=ApiErrorResponse),(status=401,description="Authentication required",body=ApiErrorResponse),
-        (status=403,description="Current clinical/action authority required",body=ApiErrorResponse),(status=409,description="Source conflict or explicitly unconfirmed command",body=ApiErrorResponse))
+        (status=403,description="Current clinical/action authority required",body=ApiErrorResponse),(status=409,description="Ward Round writes are retired. Saved records are read-only.",body=ApiErrorResponse))
 )]
 pub async fn save_draft(
     State(state): State<AppState>,
     proof: NetworkContext,
     Path(patient): Path<Uuid>,
     payload: Result<Json<SaveWardRoundDraftRequest>, JsonRejection>,
-) -> Result<Json<ObjectResponse<WardRoundCommandReceipt>>, ApiError> {
-    let Json(payload) = payload.map_err(|_| invalid_request())?;
-    Ok(Json(
-        state
-            .ward_rounds_service()
-            .save(
-                &proof.context,
-                patient,
-                payload,
-                proof.authorization_deadline,
-            )
-            .await?,
-    ))
+) -> Result<(), ApiError> {
+    let Json(_) = payload.map_err(|_| invalid_request())?;
+    state
+        .ward_rounds_service()
+        .retired(&proof.context, patient)
+        .await
 }
 
 #[utoipa::path(
@@ -335,6 +298,6 @@ pub async fn receipt(
 fn invalid_request() -> ApiError {
     ApiError::bad_request(
         "invalid_ward_round",
-        "Use only the supported fields and valid identifiers for the reviewed Ward Round command.",
+        "Invalid request for a read-only Ward Round record.",
     )
 }

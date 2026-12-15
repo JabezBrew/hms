@@ -458,3 +458,68 @@ async fn patient_visibility_is_not_required_to_manage_nonpatient_template_config
     let response=call(&app,&token,Method::POST,format!("/api/v2/clinical/note-templates/{id}/changes"),json!({"client_request_id":Uuid::new_v4(),"expected_version":2,"title":"Synthetic reviewed configuration","note_type":"doctor_note","body_template":"Synthetic configurable template","is_active":false,"change_summary":"Synthetic retirement"})).await;
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn chronicle_amendment_links_cross_pages_and_withhold_text_after_scope_loss() {
+    let f = fixture().await;
+    let token = set_visibility(&f.app, Some(PatientDataVisibility::FullClinical)).await;
+    for version in 1..=2 {
+        saved(&f.app,&token,format!("/api/v2/clinical/notes/{}/amendments",f.note),
+            json!({"client_request_id":Uuid::new_v4(),"expected_version":version,"reason":"Synthetic protected reason","body":format!("Synthetic protected narrative {version}")})).await;
+    }
+    let base = format!("/api/v2/patients/{}/chronicle", f.patient);
+    let mut next = format!("{base}?type=notes&limit=1");
+    let mut expected_id = None;
+    for version in [3, 2, 1] {
+        let response = call(&f.app, &token, Method::GET, &next, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let page = if version == 3 {
+            &body["data"]["timeline"]
+        } else {
+            &body
+        };
+        let row = &page["data"][0];
+        assert_eq!(row["data"]["note_id"], json!(f.note));
+        assert!(row["data"].get("body").is_none());
+        if version > 1 {
+            assert_eq!(row["type"], "note_amendment");
+            assert_eq!(row["data"]["version"], version);
+            assert_eq!(row["data"]["edit_reason"], "Synthetic protected reason");
+            if let Some(id) = expected_id {
+                assert_eq!(row["id"], id);
+            }
+            expected_id = Some(row["data"]["previous_version_id"].clone());
+            let cursor = page["page"]["next_cursor"].as_str().unwrap();
+            next = format!("{base}/timeline?type=notes&limit=1&cursor={cursor}");
+        } else {
+            assert_eq!(row["id"], json!(f.note));
+            assert!(row["data"]["preview"].is_string());
+            assert!(!row.to_string().contains("Synthetic protected narrative 2"));
+        }
+    }
+
+    let summary = set_visibility(&f.app, Some(PatientDataVisibility::ClinicalSummary)).await;
+    for path in [base.clone(), format!("{base}/timeline")] {
+        let response = call(&f.app, &summary, Method::GET, path, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await.to_string();
+        for protected in [
+            "Synthetic protected",
+            "edit_reason",
+            "previous_version_id",
+            "preview",
+        ] {
+            assert!(!body.contains(protected));
+        }
+    }
+    let denied_token = set_visibility(&f.app, None).await;
+    denied(
+        &f.app,
+        &denied_token,
+        Method::GET,
+        format!("{base}/timeline"),
+        Value::Null,
+    )
+    .await;
+}

@@ -89,6 +89,11 @@ describe('Omni record targeting', () => {
     expect(parsed.effectiveQuery).toBe('Ab-20')
   })
 
+  it.each(['ward round Ab', 'wardround: Ab', 'Ward   Round Ab'])('keeps the retired shortcut as ordinary search text (%s)', query => {
+    expect(parseQuery(query, clinical)).toMatchObject({ mode: 'all', effectiveQuery: query, patientAction: undefined })
+    expect(searchScopes(clinical).some(scope => scope.id === 'ward_round')).toBe(false)
+  })
+
   it('keeps general searches intact and respects restricted commands', () => {
     expect(parseQuery('lab results', clinical).mode).toBe('all')
     expect(parseQuery('unrecognized: Ab', clinical).effectiveQuery).toBe('unrecognized: Ab')
@@ -98,7 +103,7 @@ describe('Omni record targeting', () => {
   })
 
   it.each([
-    ['vitals', 'vitals'], ['ward round', 'ward_round'], ['fluids', 'fluid_balance'],
+    ['vitals', 'vitals'], ['fluids', 'fluid_balance'],
     ['mar', 'mar'], ['note', 'add_note'], ['rx', 'add_prescription'], ['consult', 'consultation'],
   ])('targets the existing patient workspace for %s', (prefix, action) => {
     const parsed = parseQuery(prefix + ' Ab-20', clinical)

@@ -378,6 +378,7 @@ async fn current_chronicle_and_normal_omni_rebuild_exclude_inconsistent_patient_
             .unwrap()
             .unwrap();
         let filters = hms_db::clinical::ChronicleTimelineFilters {
+            include_unverified_lab_values: true,
             entry_type: Some("lab_result".into()),
             ..Default::default()
         };
@@ -605,4 +606,112 @@ async fn foreign_facility_selected_children_refuse_atomically_without_widening_v
                 .unwrap();
         assert_eq!(foreign_before, foreign_after);
     }
+}
+
+#[tokio::test]
+async fn chronicle_reported_result_keeps_specimen_order_and_distinct_pending_tests() {
+    use chrono::{DateTime, Utc};
+    use hms_db::clinical::{
+        patient_chronicle_startup_for_patient, patient_chronicle_timeline, ChronicleTimelineFilters,
+    };
+    let f = Fixture::new().await;
+    let order = f.order(&f.tests).await;
+    let result = f.result(order, f.tests[0], f.entrant()).await;
+    let preliminary = f.result(order, f.tests[0], f.entrant()).await;
+    let patient = hms_db::patients::get_patient(f.db.pool(), f.db.facility_id(), f.patient)
+        .await
+        .unwrap()
+        .unwrap();
+    let noon = Uuid::new_v4();
+    sqlx::query("INSERT INTO clinical_notes(id,facility_id,patient_id,note_type,title,body,status,created_at) VALUES
+        ($1,$2,$3,'doctor_note','Synthetic midday note','Synthetic midday narrative','signed','2026-12-15 12:00Z')")
+        .bind(noon).bind(f.db.facility_id()).bind(f.patient).execute(f.db.pool()).await.unwrap();
+    sqlx::query("UPDATE lab_orders SET ordered_at='2026-12-15 08:00Z' WHERE id=$1")
+        .bind(order)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE lab_specimens SET collected_at=CASE WHEN id=(SELECT specimen_id FROM lab_results WHERE id=$1) THEN '2026-12-15 09:00Z'::timestamptz ELSE '2026-12-15 09:30Z'::timestamptz END WHERE order_id=$2")
+        .bind(result).bind(order).execute(f.db.pool()).await.unwrap();
+    sqlx::query("UPDATE lab_results SET entered_at='2026-12-15 10:00Z',status='verified',verified_at='2026-12-15 14:00Z',verified_by_user_id=$2 WHERE id=$1")
+        .bind(result).bind(f.verifier()).execute(f.db.pool()).await.unwrap();
+    sqlx::query("UPDATE lab_results SET entered_at='2026-12-15 11:00Z',value='Synthetic unreleased value' WHERE id=$1")
+        .bind(preliminary).execute(f.db.pool()).await.unwrap();
+    let startup = patient_chronicle_startup_for_patient(
+        f.db.pool(),
+        &patient,
+        5,
+        20,
+        None,
+        ChronicleTimelineFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(startup.lab_results.len(), 1);
+    assert_eq!(startup.lab_results[0].id, result);
+    let timeline = patient_chronicle_timeline(
+        f.db.pool(),
+        f.db.facility_id(),
+        f.patient,
+        None,
+        20,
+        ChronicleTimelineFilters::default(),
+    )
+    .await
+    .unwrap();
+    let stamp = |value: &str| value.parse::<DateTime<Utc>>().unwrap();
+    for rows in [&startup.timeline_entries, &timeline] {
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].entry_id, result);
+        assert_eq!(rows[0].occurred_at, stamp("2026-12-15T14:00:00Z"));
+        assert_eq!(
+            stamp(rows[0].data["ordered_at"].as_str().unwrap()),
+            stamp("2026-12-15T08:00:00Z")
+        );
+        assert_eq!(
+            stamp(rows[0].data["collected_at"].as_str().unwrap()),
+            stamp("2026-12-15T09:00:00Z")
+        );
+        assert_eq!(rows[0].data["reported_at"], rows[0].data["verified_at"]);
+        assert_eq!(rows[0].data["unit"], "entered-unit");
+        assert_eq!(rows[0].data["specimen_type"], "blood");
+        assert_eq!(rows[1].entry_id, noon);
+        assert_eq!(rows[2].entry_id, preliminary);
+        assert_ne!(rows[0].data["specimen_id"], rows[2].data["specimen_id"]);
+        assert!(rows[2].data["reported_at"].is_null() && rows[2].data.get("value").is_none());
+        assert!(rows[3..].iter().all(|r| r.entry_type == "lab_order"));
+        assert_ne!(rows[3].entry_id, rows[4].entry_id);
+        assert_ne!(rows[3].data["test_id"], rows[4].data["test_id"]);
+    }
+    let search = ChronicleTimelineFilters {
+        entry_type: Some("lab_result".to_owned()),
+        search: Some("unreleased".to_owned()),
+        ..Default::default()
+    };
+    assert!(patient_chronicle_timeline(
+        f.db.pool(),
+        f.db.facility_id(),
+        f.patient,
+        None,
+        20,
+        search.clone()
+    )
+    .await
+    .unwrap()
+    .is_empty());
+    let privileged = patient_chronicle_timeline(
+        f.db.pool(),
+        f.db.facility_id(),
+        f.patient,
+        None,
+        20,
+        ChronicleTimelineFilters {
+            include_unverified_lab_values: true,
+            ..search
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(privileged.len(), 1);
+    assert_eq!(privileged[0].entry_id, preliminary);
 }

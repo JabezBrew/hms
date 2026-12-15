@@ -17,6 +17,5 @@ export { default as MedicationHistorySlideOver } from './MedicationHistorySlideO
 export { default as EditNoteSlideOver } from './EditNoteSlideOver';
 export { default as PatientInsuranceSlideOver } from './PatientInsuranceSlideOver';
 export { default as BreakGlassDialog } from './BreakGlassDialog';
-export { default as WardRoundSlideOver } from './WardRoundSlideOver';
 export { default as ConsultationSlideOver } from './ConsultationSlideOver';
 export { PatientCareTeamCard, PatientCareTeamCompact } from './PatientCareTeamCard';

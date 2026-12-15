@@ -547,7 +547,8 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
               <div className="min-w-0 text-sm text-foreground/80">
                 <p className="break-words [overflow-wrap:anywhere]">{result.name === '' ? 'Blank text' : result.name}</p>
                 {result.status && <p className="text-xs font-medium">
-                  {result.verified_at && result.status === 'verified' ? 'Verified' : 'Unverified'} · {formatSidebarTimestamp(result.timestamp)}
+                  {result.verified_at && result.status === 'corrected' ? 'Corrected'
+                    : result.verified_at && result.status === 'verified' ? 'Verified' : 'Unverified'} · {formatSidebarTimestamp(result.timestamp)}
                 </p>}
                 <OrderedDefinitionStatus definition={result.ordered_definition} currentLabel={result.name} />
               </div>

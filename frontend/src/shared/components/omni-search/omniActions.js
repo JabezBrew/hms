@@ -6,7 +6,7 @@ export const pageAliases = new Map([
   ['/patients/my-patients', ['my caseload', 'my charts']],
   ['/patients/find-or-register', ['patient lookup', 'patient registration']],
   ['/wards', ['beds', 'bed management', 'ward list']],
-  ['/ward-board', ['ward tasks', 'ward rounds', 'bed board', 'wardboard']],
+  ['/ward-board', ['ward tasks', 'bed board', 'wardboard']],
   ['/admissions/requests', ['admission queue', 'pending admissions']],
   ['/care-areas/outpatient', ['opd', 'outpatients']],
   ['/care-areas/inpatient', ['ipd', 'inpatients']],

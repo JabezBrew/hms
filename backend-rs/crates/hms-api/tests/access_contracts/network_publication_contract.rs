@@ -1223,26 +1223,11 @@ async fn target_user_publication_ordered(kind: TargetUserCommand, publisher_firs
             None,
         ),
         TargetUserCommand::RoundSave => (format!("{round_base}/draft"), round_input, None),
-        TargetUserCommand::RoundCommit => {
-            let saved = checked(
-                send(
-                    &f.app,
-                    &f.token,
-                    Method::POST,
-                    format!("{round_base}/draft"),
-                    Some(round_input),
-                )
-                .await,
-                StatusCode::OK,
-            )
-            .await;
-            let root = id(&saved["data"]["ward_round"], "id");
-            (
-                format!("{round_base}/{root}/commit"),
-                json!({"client_request_id":Uuid::new_v4(),"expected_version":1}),
-                None,
-            )
-        }
+        TargetUserCommand::RoundCommit => (
+            format!("{round_base}/{}/commit", Uuid::new_v4()),
+            json!({"client_request_id":Uuid::new_v4(),"expected_version":1}),
+            None,
+        ),
         TargetUserCommand::MarWitness => {
             let saved = checked(send(&f.app, &f.token, Method::POST, "/api/v2/nursing/medication-administrations".into(), Some(json!({"admission_case_id":f.admission,"medication_name":"Synthetic unlinked manual medication","dose":"Explicit reviewed dose","route":"oral","frequency":"daily","scheduled_at":Utc::now()-chrono::Duration::hours(1)}))).await, StatusCode::OK).await;
             let child = id(&saved["data"], "id");
@@ -1259,6 +1244,40 @@ async fn target_user_publication_ordered(kind: TargetUserCommand, publisher_firs
     );
     let publisher_input = json!({"client_request_id":Uuid::new_v4(),"expected_version":policy.version,"onsite_cidrs":policy.onsite_cidrs,"offsite_mode":"fresh_reauth","reason":"Synthetic two-user publication ordering"});
     let deadlocks_before = isolated_deadlocks(&pool).await;
+    if matches!(
+        kind,
+        TargetUserCommand::RoundSave | TargetUserCommand::RoundCommit
+    ) {
+        // The retired commands no longer acquire any nursing, admission or
+        // publication locks. Verify both policy orderings without relying on
+        // the removed writer to reach a row lock.
+        let before = target_clinical_evidence(&f).await;
+        let publisher = send(
+            &f.app,
+            &publisher_token,
+            Method::PUT,
+            "/api/v2/admin/network-policy".into(),
+            Some(publisher_input),
+        );
+        let command = send(&f.app, &f.token, Method::POST, path, Some(input));
+        let (publication, rejection) = if publisher_first {
+            let published = publisher.await;
+            (published, command.await)
+        } else {
+            let rejected = command.await;
+            (publisher.await, rejected)
+        };
+        let publication = checked(publication, StatusCode::OK).await;
+        assert_eq!(publication["data"]["policy"]["version"], policy.version + 1);
+        let rejection = checked(rejection, StatusCode::CONFLICT).await;
+        assert_eq!(rejection["error"]["code"], "ward_round_retired");
+        assert!(
+            before == target_clinical_evidence(&f).await,
+            "retirement leaves clinical evidence unchanged"
+        );
+        assert_eq!(isolated_deadlocks(&pool).await, deadlocks_before);
+        return;
+    }
     if publisher_first {
         let before = target_clinical_evidence(&f).await;
         let mut held = must(pool.begin().await, "publisher-first policy barrier begins");
@@ -1444,11 +1463,11 @@ async fn target_user_task_create_and_authenticated_policy_writer_complete_withou
     target_user_publication_order(TargetUserCommand::NursingTask).await;
 }
 #[tokio::test]
-async fn target_user_round_save_and_authenticated_policy_writer_complete_without_cycle() {
+async fn retired_round_save_before_policy_publication_has_no_effects() {
     target_user_publication_order(TargetUserCommand::RoundSave).await;
 }
 #[tokio::test]
-async fn target_user_round_commit_and_authenticated_policy_writer_complete_without_cycle() {
+async fn retired_round_commit_before_policy_publication_has_no_effects() {
     target_user_publication_order(TargetUserCommand::RoundCommit).await;
 }
 #[tokio::test]
@@ -1473,12 +1492,12 @@ async fn publisher_first_target_user_task_create_rejects_stale_business_proof_wi
 }
 
 #[tokio::test]
-async fn publisher_first_target_user_round_save_rejects_stale_business_proof_without_effects() {
+async fn retired_round_save_after_policy_publication_has_no_effects() {
     target_user_publication_ordered(TargetUserCommand::RoundSave, true).await;
 }
 
 #[tokio::test]
-async fn publisher_first_target_user_round_commit_rejects_stale_business_proof_without_effects() {
+async fn retired_round_commit_after_policy_publication_has_no_effects() {
     target_user_publication_ordered(TargetUserCommand::RoundCommit, true).await;
 }
 

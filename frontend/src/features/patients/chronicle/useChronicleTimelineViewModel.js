@@ -1,8 +1,7 @@
 import { useMemo } from "react";
 
-import { normalizeExpansionId } from "@/components/chronicle/chronicleNoteUtils";
 import { getEncounterKind } from "@/features/patients/chronicle/chronicleEncounterUtils";
-import { flattenTimelinePages, getTimelineTotalCount } from "@/hooks/useTimelineQueries";
+import { flattenTimelinePages } from "@/hooks/useTimelineQueries";
 
 function hasDisplayValue(value) {
   return value !== null && value !== undefined && String(value).trim() !== '';
@@ -30,14 +29,6 @@ function toTimestampMs(value) {
 
   const timestamp = new Date(value).getTime();
   return Number.isFinite(timestamp) ? timestamp : null;
-}
-
-function sortEntriesByTimestampDesc(entries = []) {
-  return entries.toSorted((a, b) => {
-    const timestampA = toTimestampMs(getEntryTimestamp(a)) || 0;
-    const timestampB = toTimestampMs(getEntryTimestamp(b)) || 0;
-    return timestampB - timestampA;
-  });
 }
 
 function firstValidTimestamp(...values) {
@@ -73,10 +64,11 @@ export function formatEncounterDateRange(encounter, fallbackTimestamp = null) {
     ? new Date(endTimestamp).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
+        year: 'numeric',
       })
     : null;
 
-  return end && end !== start ? `${start} - ${end}` : start;
+  return end && end !== start ? `${start} – ${end}` : start;
 }
 
 export function getEncounterTitle(encounter) {
@@ -184,10 +176,41 @@ export function useChronicleTimelineState({
   }), [hasNextPage, isFetchingNextPage, isTimelineLoading, isVisitScopePending]);
 }
 
+// Keep the server's cursor order, including timestamp ties. Multiple revisions,
+// specimens and tests have independent event ids even if their source is shared.
+export function timelineRows(data, visitLabels, earlierVisit = false) {
+  const rows = [];
+  const seen = new Set();
+  for (const entry of flattenTimelinePages(data)) {
+    // The focused feed already carries patient-wide safety facts. Repeating
+    // them under each earlier visit would imply a visit association.
+    if (earlierVisit && (entry.type === 'problem' || entry.type === 'allergy')) continue;
+    const identity = `${entry.entry_type || entry.type}:${entry.id}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const row = { ...entry, timestamp: getEntryTimestamp(entry) };
+    if (visitLabels && entry.encounter_id) row.visitLabel = visitLabels.get(String(entry.encounter_id));
+    if (entry.entry_type === 'prescription' && entry.data) {
+      const medication = entry.data;
+      row.type = 'medication';
+      row.data = {
+        ...medication,
+        name: medication.medication_name || medication.name,
+        dose: medication.dosage ?? medication.dose,
+        route: medication.route_display || medication.route,
+        frequency: medication.frequency_display || medication.frequency,
+        notes: medication.instructions || medication.notes,
+      };
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 export function useChronicleTimelineViewModel({
   activeEncounter,
-  activeFilter,
   chartContextEncounter,
+  debouncedSearch,
   encounters,
   isAllVisitsScope,
   labResults,
@@ -196,154 +219,25 @@ export function useChronicleTimelineViewModel({
   recentVitals,
   timelineDisplayData,
 }) {
-  const timelineEntries = useMemo(() => {
-    if (!timelineDisplayData) return [];
+  const visitLabels = useMemo(() => {
+    if (!isAllVisitsScope) return null;
+    return new Map((encounters || []).map(encounter => [
+      String(encounter.id),
+      `${getEncounterTitle(encounter)} · ${formatEncounterDateRange(encounter)}`,
+    ]));
+  }, [encounters, isAllVisitsScope]);
 
-    const flatEntries = flattenTimelinePages(timelineDisplayData);
-
-    return flatEntries.map(entry => {
-      let displayType = entry.type;
-      const normalizedTimestamp = getEntryTimestamp(entry);
-
-      if (entry.entry_type === 'prescription') {
-        displayType = 'medication';
-      }
-
-      if (entry.entry_type === 'vitals' && entry.data) {
-        return {
-          ...entry,
-          type: 'vitals',
-          timestamp: normalizedTimestamp,
-          data: {
-            temperature: entry.data.temperature,
-            blood_pressure: entry.data.blood_pressure,
-            heart_rate: entry.data.heart_rate,
-            spo2: entry.data.spo2 || entry.data.oxygen_saturation,
-            oxygen_saturation: entry.data.oxygen_saturation || entry.data.spo2,
-            respiratory_rate: entry.data.respiratory_rate,
-            pain_level: entry.data.pain_level,
-          }
-        };
-      }
-
-      if (entry.entry_type === 'prescription' && entry.data) {
-        return {
-          ...entry,
-          type: 'medication',
-          timestamp: normalizedTimestamp,
-          data: {
-            ...entry.data,
-            name: entry.data.medication_name,
-            dose: entry.data.dosage,
-            route: entry.data.route_display,
-            frequency: entry.data.frequency_display,
-            notes: entry.data.instructions,
-          }
-        };
-      }
-
-      return {
-        ...entry,
-        type: displayType,
-        timestamp: normalizedTimestamp,
-      };
-    });
-  }, [timelineDisplayData]);
-
-  const filteredEntries = useMemo(() => {
-    if (activeFilter === 'progress_note') {
-      return timelineEntries.filter(entry =>
-        entry.type === 'progress_note' ||
-        entry.type === 'doctor_note' ||
-        entry.type === 'soap_note' ||
-        entry.type === 'admission_note' ||
-        entry.type === 'discharge_note' ||
-        entry.type === 'consult_note' ||
-        entry.type === 'nursing_note' ||
-        entry.type === 'allied_health_note'
-      );
-    }
-    return timelineEntries;
-  }, [timelineEntries, activeFilter]);
-
-  const groupedByEncounter = useMemo(() => {
-    const encounterMap = new Map();
-    if (encounters) {
-      encounters.forEach(enc => {
-        if (enc?.id !== null && enc?.id !== undefined) {
-          encounterMap.set(String(enc.id), enc);
-        }
-      });
-    }
-
-    const groups = {
-      encounters: [],
-      unlinked: []
-    };
-
-    const encounterEntries = new Map();
-
-    filteredEntries.forEach(entry => {
-      const encounterId = normalizeExpansionId(
-        entry.encounter_id
-          || entry.encounter?.id
-          || entry.data?.encounter_id
-          || entry.data?.encounter?.id
-      );
-
-      if (encounterId) {
-        if (!encounterEntries.has(encounterId)) {
-          encounterEntries.set(encounterId, []);
-        }
-        encounterEntries.get(encounterId).push(entry);
-      } else {
-        groups.unlinked.push(entry);
-      }
-    });
-
-    encounterEntries.forEach((entries, encounterId) => {
-      const sortedEntries = sortEntriesByTimestampDesc(entries);
-      const fallbackTimestamp = getEntryTimestamp(sortedEntries[0]);
-      const sourceEncounter = encounterMap.get(encounterId)
-        || sortedEntries[0]?.encounter
-        || {};
-      const encounter = {
-        ...sourceEncounter,
-        id: sourceEncounter.id || encounterId,
-        start_time: getEncounterDisplayStart(sourceEncounter, fallbackTimestamp),
-        end_time: getEncounterDisplayEnd(sourceEncounter),
-      };
-
-      groups.encounters.push({
-        encounter,
-        entries: sortedEntries
-      });
-    });
-
-    const normalizedActiveEncounterId = normalizeExpansionId(activeEncounter?.id);
-    groups.encounters.sort((a, b) => {
-      const aIsActive = normalizeExpansionId(a.encounter?.id) === normalizedActiveEncounterId;
-      const bIsActive = normalizeExpansionId(b.encounter?.id) === normalizedActiveEncounterId;
-      if (aIsActive !== bIsActive) {
-        return aIsActive ? -1 : 1;
-      }
-
-      const dateA = toTimestampMs(a.encounter.start_time || getEntryTimestamp(a.entries[0])) || 0;
-      const dateB = toTimestampMs(b.encounter.start_time || getEntryTimestamp(b.entries[0])) || 0;
-      return dateB - dateA;
-    });
-
-    groups.unlinked = sortEntriesByTimestampDesc(groups.unlinked);
-
-    return groups;
-  }, [activeEncounter?.id, filteredEntries, encounters]);
-
-  const totalCount = useMemo(() => getTimelineTotalCount(timelineDisplayData), [timelineDisplayData]);
+  const timelineEntries = useMemo(() => timelineRows(timelineDisplayData, visitLabels), [timelineDisplayData, visitLabels]);
+  const groupedByEncounter = useMemo(() => ({
+    encounters: isAllVisitsScope ? [] : (encounters || []).filter(encounter =>
+      String(encounter.id) !== String(chartContextEncounter?.id)),
+    debouncedSearch,
+  }), [chartContextEncounter?.id, debouncedSearch, encounters, isAllVisitsScope]);
+  const totalCount = timelineEntries.length;
 
   const mobileWorkspaceContext = useMemo(() => {
-    const sortedTimelineEntries = sortEntriesByTimestampDesc(timelineEntries);
     const contextEncounter = chartContextEncounter || activeEncounter || null;
-    const recentNotes = sortedTimelineEntries
+    const recentNotes = timelineEntries
       .filter(isNoteTimelineEntry)
       .slice(0, 3)
       .map((entry, index) => ({
@@ -380,7 +274,7 @@ export function useChronicleTimelineViewModel({
         flag: lab.abnormal_direction || (lab.is_abnormal ? 'abnormal' : null),
       })),
       recentNotes,
-      lastUpdated: sortedTimelineEntries[0] ? getEntryTimestamp(sortedTimelineEntries[0]) : null,
+      lastUpdated: timelineEntries[0] ? getEntryTimestamp(timelineEntries[0]) : null,
     };
   }, [
     activeEncounter,
@@ -395,7 +289,7 @@ export function useChronicleTimelineViewModel({
   ]);
 
   return {
-    filteredEntries,
+    filteredEntries: timelineEntries,
     groupedByEncounter,
     mobileWorkspaceContext,
     totalCount,

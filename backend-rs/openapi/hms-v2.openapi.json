@@ -33961,6 +33961,12 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "billing_revision": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "currencies": {
                 "items": {
                   "$ref": "#/components/schemas/AdmissionBillingCurrencyBalance"
@@ -33970,12 +33976,16 @@
               "discharge_case_id": {
                 "format": "uuid",
                 "type": "string"
+              },
+              "exception_approved": {
+                "type": "boolean"
               }
             },
             "required": [
               "discharge_case_id",
               "admission_case_id",
-              "currencies"
+              "currencies",
+              "exception_approved"
             ],
             "type": "object"
           },
@@ -112326,7 +112336,7 @@
                 }
               }
             },
-            "description": "Retired individual mutation; use the complete draft command"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [
@@ -112461,16 +112471,6 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_WardRoundCommandReceipt"
-                }
-              }
-            },
-            "description": "Immutable original complete-draft receipt"
-          },
           "400": {
             "content": {
               "application/json": {
@@ -112509,7 +112509,7 @@
                 }
               }
             },
-            "description": "Source conflict or explicitly unconfirmed command"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [
@@ -112768,7 +112768,7 @@
                 }
               }
             },
-            "description": "Retired individual mutation; use the complete draft command"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [
@@ -112855,7 +112855,7 @@
                 }
               }
             },
-            "description": "Retired individual mutation; use the complete draft command"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [
@@ -112942,7 +112942,7 @@
                 }
               }
             },
-            "description": "Retired individual mutation; use the complete draft command"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [
@@ -113037,7 +113037,7 @@
                 }
               }
             },
-            "description": "Retired individual mutation; use the complete draft command"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [
@@ -113086,16 +113086,6 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_WardRoundCommandReceipt"
-                }
-              }
-            },
-            "description": "Immutable original Ward Round commit receipt"
-          },
           "400": {
             "content": {
               "application/json": {
@@ -113134,7 +113124,7 @@
                 }
               }
             },
-            "description": "Ward Round version conflict"
+            "description": "Ward Round writes are retired. Saved records are read-only."
           }
         },
         "security": [

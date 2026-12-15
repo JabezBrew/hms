@@ -29,6 +29,8 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { authorizationScope } from '@/shared/lib/authorizationScope';
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
 import { useRestrictedConsultationEntry } from '@/features/referrals/consultations/hooks/useRestrictedConsultationEntry';
+import { clearPatientNoteDrafts } from '@/features/clinical-notes/noteDraftSession';
+import { chronicleWriteTarget } from '../chronicle/chronicleWriteTarget';
 import { chronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 
 const ChronicleConsultationPreparation = lazy(() => import('@/features/referrals/consultations/components/ChronicleConsultationPreparation'));
@@ -157,11 +159,11 @@ function usePatientChroniclePageModel(defaultAction) {
   const {
     clearQueryParams,
     openChronicleWorkspace,
-    openWardRoundMode,
     prefetchActionResources,
     slideOvers,
     workspaceOptions,
   } = useChronicleWorkspaceRouting({
+    chronicleWardPage: state?.chronicleWardPage,
     id,
     navigate,
     patientLocalId,
@@ -171,7 +173,6 @@ function usePatientChroniclePageModel(defaultAction) {
   });
 
   const {
-    isWardRoundMode,
     referralIdParam,
     requestedDischargeAdmissionId,
     requestedTreatmentSheetAdmissionId,
@@ -184,7 +185,6 @@ function usePatientChroniclePageModel(defaultAction) {
     defaultAction,
     id,
     openChronicleWorkspace,
-    openWardRoundMode,
     patient,
     search,
   });
@@ -232,6 +232,7 @@ function usePatientChroniclePageModel(defaultAction) {
     visitScopeRedirectSearch,
     visitScopeOptions,
   } = useChronicleVisitScope({
+    navigationState: state,
     activeEncounter,
     activeEncounterId: chronicleContext?.active_encounter?.id,
     areEncountersLoading,
@@ -257,7 +258,7 @@ function usePatientChroniclePageModel(defaultAction) {
       return;
     }
 
-    navigate({ pathname, search: visitScopeRedirectSearch }, { replace: true });
+    navigate({ pathname, search: visitScopeRedirectSearch }, { replace: true, state });
   }, [navigate, pathname, search, state, visitScopeRedirectSearch, wardAdmission, wardVisit]);
 
   useChronicleOnboardingEvents({
@@ -270,7 +271,6 @@ function usePatientChroniclePageModel(defaultAction) {
     allergies,
     copilotPatientName,
     labResults,
-    latestVitals,
     medications,
     problemSummaries,
     recentVitals,
@@ -291,7 +291,6 @@ function usePatientChroniclePageModel(defaultAction) {
     canFetchClinical,
     chronicleContext,
     debouncedSearch,
-    isWardRoundMode,
     patientId: id,
     resolvedVisitScope,
     rustV2Mode,
@@ -304,6 +303,7 @@ function usePatientChroniclePageModel(defaultAction) {
     mobileWorkspaceContext,
     totalCount,
   } = useChronicleTimelineViewModel({
+    debouncedSearch,
     activeEncounter,
     activeFilter,
     chartContextEncounter,
@@ -317,22 +317,25 @@ function usePatientChroniclePageModel(defaultAction) {
   });
 
   const timelineExpansion = useChronicleTimelineExpansion({
-    activeEncounterId: activeEncounter?.id,
     activeFilter,
-    areEncountersLoading,
     debouncedSearch,
     filteredEntries,
-    groupedByEncounter,
-    hasNextPage,
-    isTimelineLoading,
     patientId: id,
     resolvedVisitScope,
   });
 
-  const handleStartWardRound = useCallback(() => {
-    openWardRoundMode();
-  }, [openWardRoundMode]);
+  const writableEncounter = rustV2Mode
+    ? chronicleWriteTarget(patientLocalId, activeEncounter, chronicleContext?.active_admission)
+    : chartContextEncounter;
+  const writableAdmissionId = rustV2Mode ? writableEncounter?.admission_id ?? null : chartContextAdmissionId;
+  const onNoteAccessDenied = useCallback(() => {
+    clearPatientNoteDrafts(patientLocalId);
+    void refetchStartup();
+  }, [patientLocalId, refetchStartup]);
+
   const workspaceActions = useChronicleWorkspaceActions({
+    writableEncounter,
+    writableAdmissionId,
     activeEncounter,
     activeFilter,
     canUseAiAssistant,
@@ -346,7 +349,6 @@ function usePatientChroniclePageModel(defaultAction) {
     mobileWorkspaceContext,
     navigate,
     openChronicleWorkspace,
-    openWardRoundMode,
     patient,
     patientForChronicle,
     patientIdentityId,
@@ -423,6 +425,16 @@ function usePatientChroniclePageModel(defaultAction) {
     accessSource: chronicleContext?.access_source,
   });
 
+  const deniedDraftAccess = rustV2Mode && (
+    accessDenied
+    || [401, 403].includes(startupError?.status)
+    || [401, 403].includes(timelineError?.status)
+    || (chronicleContext && (!hasClinicalAccess || !clinicalPermissions.can_add_note))
+  );
+  useEffect(() => {
+    if (deniedDraftAccess) clearPatientNoteDrafts(patientLocalId);
+  }, [deniedDraftAccess, patientLocalId]);
+
   const consultationPreparationEnabled = useRestrictedConsultationEntry({ accessDenied, rustV2Mode, activeWorkspace: slideOvers.activeSlideOver, workspaceOptions });
   return {
     accessDenied,
@@ -479,19 +491,17 @@ function usePatientChroniclePageModel(defaultAction) {
       chronicleContext,
       chronicleTimelineState,
       dischargeState: { canViewDischargeCase, dischargeCaseAdmissionId },
-      encounters,
+      onNoteAccessDenied,
       fetchNextPage,
       filteredEntries,
       groupedByEncounter,
       handleClearTimelineSearch,
       handleOpenWardBoard,
-      handleStartWardRound,
       handleViewAllHistory,
       handleViewCurrentVisit,
       handleVisitScopeChange,
       isAnySlideOverOpen,
       labResults,
-      latestVitals,
       loadMoreRef,
       medications,
       modeState: {
@@ -499,7 +509,6 @@ function usePatientChroniclePageModel(defaultAction) {
         canUseAiAssistant,
         canUseStandaloneClinicalWorkflows,
         isCopilotSlideOverOpen,
-        isWardRoundMode,
         rustV2Mode,
       },
       pageMeta,
@@ -540,7 +549,7 @@ function usePatientChroniclePageModel(defaultAction) {
 /**
  * PatientChroniclePage - Magazine-style patient health record view
  *
- * @param {string} defaultAction - Optional action to trigger on mount (e.g., 'ward_round')
+ * @param {string} defaultAction - Optional action to trigger on mount
  */
 const PatientChroniclePageBody = ({ defaultAction }) => {
   const {

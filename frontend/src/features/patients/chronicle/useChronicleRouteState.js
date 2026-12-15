@@ -9,7 +9,6 @@ export function useChronicleRouteState({
   defaultAction,
   id,
   openChronicleWorkspace,
-  openWardRoundMode,
   patient,
   search,
 }) {
@@ -22,10 +21,9 @@ export function useChronicleRouteState({
   const noteTitleParam = searchParams.get('title');
   const visitParam = searchParams.get(CHRONICLE_VISIT_PARAM);
   const medicalSummaryCase = searchParams.get('summary_case');
-  const chronicleModeParam = searchParams.get('mode');
-  const wardRoundParam = searchParams.get('wardRound');
+  const retiredRoundLink = searchParams.get('mode') === 'ward-round'
+    || searchParams.get('wardRound') === 'true' || actionParam === 'ward_round';
   const consultationParam = searchParams.get('consultation');
-  const isWardRoundMode = chronicleModeParam === 'ward-round' || defaultAction === 'ward_round';
   const [requestedDischargeAdmission, setRequestedDischargeAdmission] = useState(null);
   const [requestedTreatmentSheetAdmissionId, setRequestedTreatmentSheetAdmissionId] = useState(null);
   const requestedDischargeAdmissionId = requestedDischargeAdmission?.patientId === id
@@ -47,7 +45,6 @@ export function useChronicleRouteState({
     referralIdParam,
     defaultAction,
     openChronicleWorkspace,
-    openWardRoundMode,
     noteTitleParam,
     noteTypeParam,
     medicalSummaryCase,
@@ -55,7 +52,7 @@ export function useChronicleRouteState({
     patient,
     setRequestedDischargeAdmissionId,
     setRequestedTreatmentSheetAdmissionId,
-    wardRoundParam,
+    retiredRoundLink,
   }), [
     actionParam,
     admissionParam,
@@ -66,7 +63,6 @@ export function useChronicleRouteState({
     referralIdParam,
     defaultAction,
     openChronicleWorkspace,
-    openWardRoundMode,
     noteTitleParam,
     noteTypeParam,
     medicalSummaryCase,
@@ -74,12 +70,11 @@ export function useChronicleRouteState({
     patient,
     setRequestedDischargeAdmissionId,
     setRequestedTreatmentSheetAdmissionId,
-    wardRoundParam,
+    retiredRoundLink,
   ]);
   useChronicleRouteActions(routeAction);
 
   return {
-    isWardRoundMode,
     referralIdParam,
     requestedDischargeAdmissionId,
     requestedTreatmentSheetAdmissionId,

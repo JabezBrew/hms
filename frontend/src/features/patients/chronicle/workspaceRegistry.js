@@ -27,7 +27,6 @@ export const chronicleWorkspaceIds = Object.freeze([
   'admissionMove',
   'trends',
   'insurance',
-  'wardRound',
   'consultation',
   'discharge',
 ]);
@@ -54,7 +53,6 @@ export const chronicleWorkspaceLoaders = Object.freeze({
   admissionMove: () => import('@/features/admissions/moves/AdmissionMovePanel'),
   trends: () => import('@/components/chronicle/TrendReviewSlideOver'),
   insurance: () => import('@/components/chronicle/PatientInsuranceSlideOver'),
-  wardRound: () => import('@/components/chronicle/WardRoundSlideOver'),
   consultation: () => import('@/components/chronicle/ConsultationSlideOver'),
   discharge: () => import('@/components/chronicle/DischargeSlideOver'),
 });
@@ -76,6 +74,7 @@ export function prefetchChronicleWorkspaceResources(
   workspaceId,
   { patientLocalId, queryClient, loaders = chronicleWorkspaceLoaders } = {},
 ) {
+  if (!isChronicleWorkspace(workspaceId)) return;
   const loadWorkspace = loaders?.[workspaceId];
   if (typeof loadWorkspace === 'function') {
     loadWorkspace();
@@ -124,6 +123,9 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
     activeEncounter,
     selectedEncounterId,
     selectedAdmissionId,
+    writableEncounter = context.selectedEncounter,
+    writableAdmissionId = selectedAdmissionId,
+    writableWardId = context.selectedWardId,
     chronicleAllHistory,
     initialTrendTab,
     patientIdentityId,
@@ -141,7 +143,6 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
     onLabOrderCreated,
     onReferralCreated,
     onFluidRecorded,
-    onWardRoundCompleted,
     onConsultationCompleted,
     onDischargeCompleted,
   } = context;
@@ -163,21 +164,24 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
       return { open: true, onClose, patient, requestedReferralId: context.requestedReferralId || null };
     case 'noteTemplatePreview':
       return { open: true, onClose, patient, admissionId: selectedAdmissionId || null, encounter: context.selectedEncounter || null };
-    case 'note':
+    case 'note': {
+      const ordinary = isRustV2ApiMode() && !noteDraft?.medicalSummaryCase;
       return {
         open: true,
-        admissionId: selectedAdmissionId || null,
+        admissionId: (ordinary ? writableAdmissionId : selectedAdmissionId) || null,
+        wardId: (ordinary ? writableWardId : context.selectedWardId) || null,
         onClose,
         patient,
-        encounter: isRustV2ApiMode() ? context.selectedEncounter || null : activeEncounter,
+        encounter: isRustV2ApiMode() ? (ordinary ? writableEncounter : context.selectedEncounter) || null : activeEncounter,
         onNoteCreated,
         initialTemplate: editNoteData?.template || copyForwardData?.template,
         initialData: editNoteData?.data || copyForwardData?.data,
         noteDraftOverrides: noteDraft,
-        noteChart: context.noteChart,
+        noteChart: context.noteChart && { ...context.noteChart, orderOpen: Boolean(context.noteOrder) },
         noteGuard: context.noteGuard,
         editNoteId: editNoteData?.noteId,
       };
+    }
     case 'vitals':
       return {
         open: true,
@@ -200,7 +204,7 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         open: true,
         onClose,
         patient,
-        encounter: isRustV2ApiMode() ? context.selectedEncounter || null : activeEncounter,
+        encounter: isRustV2ApiMode() ? writableEncounter || null : activeEncounter,
         onOrderCreated: onLabOrderCreated,
       };
     case 'referral':
@@ -292,15 +296,6 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         onClose,
         patient,
       };
-    case 'wardRound':
-      return {
-        open: true,
-        onClose,
-        patient,
-        admission: isRustV2ApiMode() ? (context.chronicleAllHistory || !selectedAdmissionId ? null : { id: selectedAdmissionId }) : getChronicleAdmissionReference(patient),
-        selectedEncounterId: context.selectedEncounterId || null,
-        onComplete: onWardRoundCompleted,
-      };
     case 'consultation':
       return {
         open: true,
@@ -330,6 +325,7 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
 
 const actionPermissions = { note: 'can_add_note', vitals: 'can_record_vitals', prescription: 'can_prescribe', labs: 'can_order_labs' };
 export function canMountChronicleWorkspace(workspaceId, context) {
+  if (!isChronicleWorkspace(workspaceId)) return false;
   if (workspaceId === 'patientConsent') return isRustV2ApiMode() && context?.canUsePatientConsent === true;
   if (workspaceId === 'configuredCharts' && !isRustV2ApiMode()) return false;
   if (!isRustV2ApiMode() || workspaceId === 'insurance') return true;

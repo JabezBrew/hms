@@ -24,18 +24,18 @@ async fn wait_for_case_requests(
     tokio::time::timeout(std::time::Duration::from_secs(3),async {loop {
         let blocked:i64=sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND state='active' AND cardinality(pg_blocking_pids(pid))>0 AND query ILIKE '%discharge_cases%' AND query NOT ILIKE '%pg_stat_activity%'").fetch_one(pool).await.unwrap();
         if blocked>=count {break;}
-        assert!(commands.iter().all(|command| !command.is_finished()),"both real clinical commands reach the held discharge source");
+        assert!(commands.iter().all(|command| !command.is_finished()),"clinical command reaches the held discharge source");
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }}).await.expect("real clinical requests wait on the discharge parent");
 }
 
 #[tokio::test]
-async fn same_actor_round_and_privileged_override_share_live_proof_without_a_parent_lock_cycle() {
+async fn retired_commit_never_joins_a_privileged_discharge_override_lock_queue() {
     discharge_lock_queue(false).await;
 }
 
 #[tokio::test]
-async fn queued_key_withdrawal_does_not_create_a_round_override_proof_cycle() {
+async fn queued_key_withdrawal_and_discharge_override_remain_independent_of_retired_commit() {
     discharge_lock_queue(true).await;
 }
 
@@ -81,16 +81,28 @@ async fn discharge_lock_queue(queue_key_withdrawal: bool) {
         token = step_up_test_session(app, &token, None).await;
     }
     let root = format!("/api/v2/patients/{patient}/chronicle/ward-rounds");
-    let saved=ok(fixture_json_post(app,Some(&token),&format!("{root}/draft"),json!({"client_request_id":Uuid::new_v4(),"expected_version":0,"ward_round_id":null,"admission_case_id":admission,"note_sections":{"interval_history":null,"examination":null,"assessment":null,"plan":null,"clinical_readiness_blockers":[]},"rendered_note":"Synthetic reviewed round","actions":[{"action_type":"discharge_request","payload":{}}]})).await).await;
-    let round = saved["ward_round"]["id"].as_str().unwrap().to_owned();
+    let round: Uuid = sqlx::query_scalar(
+        "INSERT INTO ward_rounds(id,facility_id,patient_id,admission_case_id,status)
+         VALUES(gen_random_uuid(),$1,$2,$3,'draft')
+         ON CONFLICT (facility_id,admission_case_id) WHERE status='draft'
+         DO UPDATE SET status='draft' RETURNING id",
+    )
+    .bind(app.state().facility_id())
+    .bind(patient)
+    .bind(admission)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO ward_round_actions(id,facility_id,ward_round_id,patient_id,admission_case_id,action_type,status)
+        VALUES(gen_random_uuid(),$1,$2,$3,$4,'discharge_request','draft')")
+        .bind(app.state().facility_id()).bind(round).bind(patient).bind(admission).execute(&pool).await.unwrap();
     let mut blocker = pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM discharge_cases WHERE id=$1 FOR UPDATE")
         .bind(matrix.discharge)
         .fetch_one(&mut *blocker)
         .await
         .unwrap();
-    // Queue the parent-first override first. The round then retains its current
-    // actor/session SHARE proof while joining the same parent queue behind it.
+    // An obsolete tab must never join the ordinary discharge writer's queue.
     let operation = matrix
         .operations
         .iter()
@@ -113,23 +125,23 @@ async fn discharge_lock_queue(queue_key_withdrawal: bool) {
         )
         .await
     });
-    wait_for_case_requests(&pool, 2, &[&overriding, &committing]).await;
-    let mut probe = pool.begin().await.unwrap();
-    let held = sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE NOWAIT")
-        .bind(owner)
-        .fetch_one(&mut *probe)
+    let response = tokio::time::timeout(std::time::Duration::from_secs(3), committing)
         .await
-        .expect_err("the queued round retains its live actor read proof");
+        .expect("retirement does not wait for the discharge parent")
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
-        held.as_database_error()
-            .and_then(|error| error.code())
-            .as_deref(),
-        Some("55P03")
+        json_body(response).await["error"]["code"],
+        "ward_round_retired"
     );
-    probe.rollback().await.unwrap();
-    // A real key-management request takes its strong identity lock after the
-    // round's existing SHARE proof. Measure the compatible reader's behavior
-    // with that stronger waiter queued, rather than assuming queue fairness.
+    // Exercise the existing identity lock ordering with an explicit reader.
+    // The retired operation itself no longer retains an actor lock.
+    let mut proof = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR SHARE")
+        .bind(owner)
+        .fetch_one(&mut *proof)
+        .await
+        .unwrap();
     let withdrawing = if queue_key_withdrawal {
         let pending_app = app.clone();
         let management_token = token.clone();
@@ -151,20 +163,13 @@ async fn discharge_lock_queue(queue_key_withdrawal: bool) {
         None
     };
     blocker.commit().await.unwrap();
-    let (overridden, committed) = tokio::time::timeout(std::time::Duration::from_secs(4), async {
-        tokio::join!(overriding, committing)
-    })
-    .await
-    .expect("compatible actor/session proof does not deadlock the clinical parent queue");
+    let overridden = tokio::time::timeout(std::time::Duration::from_secs(4), overriding)
+        .await
+        .expect("compatible proof does not deadlock the ordinary discharge override");
     ok(overridden.unwrap()).await;
-    let result = ok(committed.unwrap()).await;
-    assert_eq!(result["operation"], "committed");
-    assert_eq!(
-        result["created_artifacts"][0]["resource_type"],
-        "discharge_case"
-    );
+    proof.commit().await.unwrap();
     let evidence:(i64,i64,String)=sqlx::query_as("SELECT (SELECT count(*) FROM discharge_blocker_overrides WHERE discharge_case_id=$1),(SELECT count(*) FROM ward_round_commands WHERE command_type='committed'),(SELECT status FROM discharge_cases WHERE id=$1)").bind(matrix.discharge).fetch_one(&pool).await.unwrap();
-    assert_eq!(evidence, (1, 1, "requested".into()));
+    assert_eq!(evidence, (1, 0, "requested".into()));
     if let Some(withdrawing) = withdrawing {
         let result = tokio::time::timeout(std::time::Duration::from_secs(4), withdrawing)
             .await

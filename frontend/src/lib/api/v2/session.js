@@ -178,11 +178,17 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     signal,
     headers: requestHeaders,
     validateResponse,
+    onReadDenied,
     skipAuthRefresh = false,
     includeCsrf = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS',
   } = requestConfig;
 
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  // Older generated operations may still be bound. Never dispatch or replay
+  // their writes, including after token refresh. Historical GETs stay protected.
+  if (method !== 'GET' && /\/chronicle\/ward-rounds(?:\/|$)/.test(path)) {
+    throw apiErrorFromEnvelope(409, { error: { code: 'ward_round_retired', message: 'Ward Round records are read-only.' } });
+  }
   const assertSessionReady = () => { if (!canUseSession() && !isOwnSessionRequest(method, path)) throw apiErrorFromEnvelope(403, { error: { code: 'session_confirmation_pending', message: 'Current session access is being checked. Wait for confirmation before continuing.' } }); };
   assertSessionReady();
   const originAuthority = currentNetworkAuthorityScope();
@@ -274,7 +280,14 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const currentRequestScope = () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport;
   const admittedReadDenial = forbidden && (method === 'GET' || isLaboratoryPanelMembershipPreview(method, resolvedPath)) && !tracked
     && admittedReadOwner === observeReadOwner() && sameReadOwner();
-  if (forbidden && !chronicleStartupDenied && currentRequestScope()) invalidateServerClockReads(true);
+  const invalidateReadClock = forbidden && !chronicleStartupDenied && currentRequestScope();
+  // Invalidation can tear down the query observer before its error reaches
+  // React. Revoke only this still-current request's local state first. No
+  // request, response or authority is exposed to the caller.
+  if (admittedReadDenial && method === 'GET' && typeof onReadDenied === 'function') {
+    try { onReadDenied(); } catch { /* Local cleanup cannot interrupt denial handling. */ }
+  }
+  if (invalidateReadClock) invalidateServerClockReads(true);
   // Capture the actual committed owner after the existing invalidation; no
   // observation-clock budget is extended and no epoch arithmetic predicts it.
   const deniedReadOwner = admittedReadDenial ? observeReadOwner() : null;

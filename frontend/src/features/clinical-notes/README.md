@@ -40,19 +40,25 @@ the Chronicle for review.
 
 `api/workspace.js`, `hooks/useNoteCommand.js`, and `components/` own the active
 Rust workflow. The compatibility adapter and old workflow hook remain for legacy
-consumers. Rust startup notes are lean metadata: opening a note requires a new
-protected detail read before any body, amendment or copy action. History is a
-cursor page of metadata; selecting one version loads that exact immutable body.
-Fresh denials hide previously loaded content.
+consumers. The V2 timeline can include a truncated preview with current full
+clinical and documentation access. Expanding, focusing or copying a collapsed
+note requires a fresh protected detail read for the same patient. Only that
+detail can supply the body and amendment permission. Timeline amendments link
+to the exact immutable version and its predecessor. Opening history reads a
+bounded metadata page, compares the selected recorded version to the previous
+one, and permits individual reads of every recorded version. A denial clears
+the protected reader and patient drafts. The timeline remains mounted while
+the reader is focused so that the scroll position and open visits survive.
 
 New notes support free text or an explicitly selected, freshly read template
 revision. Structured sections retain JSON values and enforce the captured required
 sections. Choosing a template preserves entered text and does not apply starter
 content automatically. A separate patient-aware preview can propose defaults;
 unresolved double-brace placeholders must still be completed before saving.
-The selected encounter is explicit, including null for all-history. A closed
-encounter cannot receive a new linked note; authorized historical amendments stay
-available according to the server's current `can_amend` fact.
+Reading another visit leaves the writable destination unchanged. The composer
+shows the authorized active encounter or explicitly identifies an unlinked
+patient note. A closed encounter cannot receive a new linked note. An amendment
+keeps the original record and requires current server `can_amend` evidence.
 
 Every record/amend/template command has a stable UUID, explicit review, strict
 saved-receipt validation, and actor-bound immutable recovery. Amendments include
@@ -62,12 +68,19 @@ the retained opaque original attempt metadata. Confirmed receipts remain visible
 if a later refresh fails. Write feedback uses the existing scoped publication
 lease; old actor, transport, permission or workspace results cannot publish.
 
-Unsaved text is local memory, with no server-draft or autosave claim. The visited
-Chronicle panel retains its controller across close while its DOM and queries are
-absent. Patient, encounter, admission, transport or authorization changes discard
-copied text. Reloading loses local drafts; the central opaque uncertainty ledger
-still protects an unconfirmed dispatched write. Clinical text is never persisted
-in that ledger or in query keys.
+Ordinary drafts live in this tab's authenticated, network-authorized React tree.
+`noteDraftSession.js` keeps separate entries for each patient, encounter,
+admission and ward. A ward row shows only a count for its patient and admission.
+Returning to a chart requires fresh startup authorization before any draft
+renders. Copies and amendments start separate drafts. Switching drafts resets
+review confirmation. Only an explicit review and save can post a note.
+
+Reloading, signing out or losing authority clears the affected drafts. The
+opaque recovery ledger still protects an unconfirmed dispatched write. Within
+the same authorized session, reopening that draft permits checking the original
+receipt or retrying the unchanged request. Clinical text never enters route
+state, browser storage, the recovery ledger or query keys. Preview-only and
+medical discharge summary workspaces keep their separate lifecycle.
 
 Templates remain shared with authorized staff in the facility. Ordinary saves
 create effective immutable revisions; previous notes retain their selected

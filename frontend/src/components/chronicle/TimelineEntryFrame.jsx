@@ -30,6 +30,7 @@ const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
           <Icon className="size-3 mr-1 inline" />
           {config.label}
         </span>
+        {entry.visitLabel && <span className="text-xs text-muted-foreground">{entry.visitLabel}</span>}
         {entry.has_edits && (
           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400">
             <Pencil className="size-2.5" />
@@ -195,7 +196,7 @@ const TimelineEntryFrame = ({
         !hasAnimated && "animate-chronicle-enter",
         className
       )}
-      style={!hasAnimated ? { animationDelay: `${index * 50}ms` } : undefined}
+      style={!hasAnimated ? { animationDelay: `${Math.min(index, 4) * 50}ms` } : undefined}
     >
       <div className="timeline-spine" />
       <div className={cn(

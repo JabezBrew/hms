@@ -43,9 +43,7 @@ describe('dashboard module gates', () => {
       expect.arrayContaining(['outpatient_encounters', 'emergency_encounters'])
     )
     expect(getHrefFeatureRequirements('/encounters?tab=outpatient')).toEqual(['outpatient_encounters'])
-    expect(getHrefFeatureRequirements('/patients/123?action=ward_round')).toEqual(
-      expect.arrayContaining(['patient_chronicle', 'wards'])
-    )
+    expect(getHrefFeatureRequirements('/patients/123?action=ward_round')).toEqual(['patient_chronicle'])
     expect(getHrefFeatureRequirements('/workflows/discharge')).toEqual(['discharge_workflows'])
   })
 

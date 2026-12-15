@@ -188,6 +188,7 @@ const WorkflowKeyboardHints = ({ totalSteps, className }) => {
  */
 const useWorkflowKeyboard = ({
   enabled = true,
+  scopeRef,
   currentStep,
   totalSteps,
   onNextStep,
@@ -248,10 +249,13 @@ const useWorkflowKeyboard = ({
       }
     };
 
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    // A split workspace must never respond to keys in the adjoining editor.
+    const target = scopeRef ? scopeRef.current : document;
+    target?.addEventListener("keydown", handleKeyDown);
+    return () => target?.removeEventListener("keydown", handleKeyDown);
   }, [
     enabled,
+    scopeRef,
     currentStep,
     totalSteps,
     onNextStep,

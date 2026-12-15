@@ -1,4 +1,4 @@
-//! Production Ward Round commands. Trusted legacy repository helpers are not HTTP write interfaces.
+//! Protected historical Ward Round evidence. Writers remain for historical fixtures only.
 mod access;
 mod artifacts;
 mod validate;

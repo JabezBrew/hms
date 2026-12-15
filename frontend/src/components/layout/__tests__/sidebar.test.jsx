@@ -229,7 +229,7 @@ describe('dynamic sidebar', () => {
 
     expect(screen.getByRole('link', { name: /Chronicle/i })).toHaveAttribute('href', '/patients/pat-123')
     expect(screen.getByRole('link', { name: /Edit Demographics/i })).toHaveAttribute('href', '/patients/pat-123/edit')
-    expect(screen.getByRole('link', { name: /Ward Round/i })).toHaveAttribute('href', '/patients/pat-123/ward-round')
+    expect(screen.queryByRole('link', { name: /Ward Round/i })).not.toBeInTheDocument()
 
     expect(screen.queryByRole('link', { name: /Vitals/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Medications/i })).not.toBeInTheDocument()

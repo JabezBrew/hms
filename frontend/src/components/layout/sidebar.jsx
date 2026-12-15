@@ -544,15 +544,6 @@ const patientWorkspaceSections = [
       features: ['patient_chronicle', 'patient_registration'],
       exact: true,
     }),
-    item({
-      key: 'ward-round',
-      label: 'Ward Round',
-      href: ({ params }) => params.id ? `/patients/${params.id}/ward-round` : null,
-      icon: ClipboardList,
-      roles: ROLE_GROUPS.CLINICAL,
-      features: ['patient_chronicle', 'wards'],
-      exact: true,
-    }),
   ]),
 ]
 

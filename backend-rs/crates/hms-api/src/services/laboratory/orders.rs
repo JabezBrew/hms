@@ -215,6 +215,7 @@ impl LabOrdersService {
             )
         })?;
 
+        self.state.invalidate_patient_chronicle_cache();
         Ok(object(order))
     }
 
@@ -335,6 +336,7 @@ impl LabOrdersService {
         })?
         .ok_or_else(|| ApiError::not_found("lab_order_not_found", "Lab order was not found."))?;
 
+        self.state.invalidate_patient_chronicle_cache();
         Ok(object(order))
     }
 }

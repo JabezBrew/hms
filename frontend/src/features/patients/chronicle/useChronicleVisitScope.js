@@ -15,13 +15,14 @@ export function useChronicleVisitScope({
   encounters,
   formatEncounterScopeLabel,
   navigate,
+  navigationState,
   pathname,
   search,
   visitParam,
 }) {
   const resolvedVisitScope = useMemo(() => resolveChronicleVisitScope({
     requestedVisit: visitParam,
-    activeEncounterId: activeEncounterId || activeEncounter?.id,
+    activeEncounterId: activeEncounter?.id || activeEncounterId,
     encounters,
     areEncountersLoading,
   }), [
@@ -86,8 +87,11 @@ export function useChronicleVisitScope({
       },
     });
 
-    navigate({ pathname, search: nextSearch }, { replace: true });
-  }, [navigate, pathname, search]);
+    const chronicleWardPage = navigationState?.chronicleWardPage;
+    const state = Number.isSafeInteger(chronicleWardPage) && chronicleWardPage > 0
+      ? { chronicleWardPage } : undefined;
+    navigate({ pathname, search: nextSearch }, { replace: true, state });
+  }, [navigate, navigationState, pathname, search]);
 
   const handleViewAllHistory = useCallback(() => {
     handleVisitScopeChange(CHRONICLE_ALL_VISITS);

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useWardBoard, useWardBoardContext } from '@/features/ward-board/hooks';
+import { createNoteDraftSession, NoteDraftSession } from '@/features/clinical-notes/noteDraftSession';
 import ChronicleWardList from '../ChronicleWardList';
 import { ChronicleVitalsStrip } from '../ChronicleVitalsStrip';
 
@@ -63,4 +64,29 @@ it('keeps distinct observation times visible beside values from different measur
   expect(screen.getByText('Time unavailable')).toBeInTheDocument();
   expect(screen.getByText('bpm')).toBeInTheDocument();
   expect(screen.getByText(/30/)).toBeInTheDocument();
+});
+
+it('shows counts for matching ward admissions only and reopens those drafts through the authorized chart', () => {
+  const session = createNoteDraftSession();
+  const target = { patientId: 'two', encounterId: 'active', admissionId: 'stay-two', wardId: 'unit' };
+  session.retain({ ...target, admissionId: 'old' }, 'earlier', { form: { body: 'Other admission' } });
+  session.retain({ ...target, wardId: 'other' }, 'outside', { form: { body: 'Other ward' } });
+  render(<MemoryRouter>
+    <NoteDraftSession.Provider value={session}>
+      <ChronicleWardList wardId="unit" patientId="one" admissionId="stay-one" onBeforeLeave={() => true} />
+      <Destination />
+    </NoteDraftSession.Provider>
+  </MemoryRouter>);
+  expect(screen.queryByText(/Drafts/)).not.toBeInTheDocument();
+  act(() => {
+    session.retain(target, 'first', { form: { body: 'First private text' } });
+    session.retain(target, 'second', { form: { body: 'Second private text' } });
+  });
+  expect(screen.getByRole('button', { name: /Synthetic two/ })).toHaveTextContent('Drafts (2)');
+  expect(screen.getByRole('button', { name: /Synthetic one/ })).not.toHaveTextContent('Drafts');
+  expect(screen.queryByText(/private text/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Synthetic two/ }));
+  expect(screen.getByRole('status')).toHaveTextContent('/patients/two/chronicle?wardAdmission=stay-two&action=note page 1');
+  act(() => session.clearPatient('two'));
+  expect(screen.queryByText(/Drafts/)).not.toBeInTheDocument();
 });

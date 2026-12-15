@@ -1,385 +1,206 @@
-import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import Pill from 'lucide-react/dist/esm/icons/pill.js';
-import TestTube from 'lucide-react/dist/esm/icons/test-tube.js';
-import Activity from 'lucide-react/dist/esm/icons/activity.js';
-import Filter from 'lucide-react/dist/esm/icons/funnel.js';
+import { useCallback, useContext, useState } from 'react';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Input } from "@/components/ui/input";
+import { NotePatientContext } from '@/features/clinical-notes/NotePatientContext';
+import TimelineNoteReader from '@/components/chronicle/TimelineNoteReader';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  formatEncounterScopeLabel,
-} from "@/features/patients/chronicle/useChronicleTimelineViewModel";
-import ChronicleTimelineEntries from "@/features/patients/chronicle/ChronicleTimelineEntries";
-import { CHRONICLE_ALL_VISITS } from "@/features/patients/chronicle/visitScopeUtils";
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
+import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
+import { cn } from '@/lib/utils';
+import ChronicleTimelineEntries from './ChronicleTimelineEntries';
+import { formatEncounterScopeLabel, getEncounterTitle } from './useChronicleTimelineViewModel';
+import { CHRONICLE_ALL_VISITS } from './visitScopeUtils';
 
-const CHRONICLE_FILTER_OPTIONS = [
-  { key: 'all', label: 'All', icon: null, onboardingId: 'chronicle-filter-all' },
-  { key: 'progress_note', label: 'Notes', icon: FileText, onboardingId: 'chronicle-filter-notes' },
-  { key: 'vitals', label: 'Vitals', icon: Activity },
-  { key: 'medication', label: 'Meds', icon: Pill },
-  { key: 'lab_result', label: 'Labs', icon: TestTube },
+const FILTERS = [
+  { key: 'all', label: 'All', onboardingId: 'chronicle-filter-all' },
+  { key: 'progress_note', label: 'Notes', onboardingId: 'chronicle-filter-notes' },
+  { key: 'lab_result', label: 'Labs' },
+  { key: 'vitals', label: 'Vitals' },
+  { key: 'medication', label: 'Meds' },
+];
+const OTHER_FILTERS = [
+  { key: 'problem', label: 'Problems' },
+  { key: 'allergy', label: 'Allergies' },
+  { key: 'ward_round', label: 'Past rounds' },
 ];
 
-function ChronicleTimelineTitle({
-  activeEncounterId,
-  documentedEncounterCount,
-  encounterCount,
-  isAllVisitsScope,
-  isTimelineLoading,
-  selectedEncounter,
-  totalCount,
-  onRefresh,
-}) {
-  return (
-    <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0 space-y-0.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Clock className="size-5 text-muted-foreground" />
-          <h2 className="font-display text-xl text-foreground sm:text-2xl">
-            Clinical Chronicle
-          </h2>
-          {totalCount > 0 && (
-            <span className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
-              {totalCount} {totalCount === 1 ? 'entry' : 'entries'}
-            </span>
-          )}
-        </div>
-        <div className="min-w-0 space-y-1">
-          {selectedEncounter && !isAllVisitsScope && (
-            <p className="sr-only">
-              Focused on {formatEncounterScopeLabel(selectedEncounter, activeEncounterId)}
-            </p>
-          )}
-          {isAllVisitsScope && encounterCount > 0 && encounterCount > documentedEncounterCount && (
-            <p className="font-mono text-xs text-muted-foreground/70" title="Some encounters have no clinical documentation">
-              {encounterCount} encounters ({documentedEncounterCount} documented)
-            </p>
-          )}
-        </div>
-      </div>
-
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onRefresh}
-        aria-label="Refresh timeline"
-        className="size-9 shrink-0 p-0" title="Refresh timeline"
-      >
-        {isTimelineLoading ? (
-          <LoadingSpinner className="h-3.5 w-7 sm:mr-1.5" />
-        ) : (
-          <RefreshCw className="size-3.5" />
-        )}
-        <span className="sr-only">Refresh</span>
-      </Button>
-    </div>
-  );
-}
-
 function VisitScopeSelector({
-  activeEncounterId,
-  isAllVisitsScope,
-  resolvedVisitScope,
-  selectedEncounterId,
-  visitScopeOptions,
-  onViewAllHistory,
-  onViewCurrentVisit,
-  onVisitScopeChange,
+  activeEncounter, selectedEncounter, visitState, visitScopeOptions,
+  onViewAllHistory, onViewCurrentVisit, onVisitScopeChange,
 }) {
+  const { isAllVisitsScope, resolvedVisitScope, selectedEncounterId } = visitState;
+  const isCurrent = activeEncounter?.id && String(activeEncounter.id) === selectedEncounterId;
+  const currentLabel = activeEncounter?.admission_id ? 'Current admission' : 'Current visit';
+  const label = isAllVisitsScope ? 'All history' : isCurrent ? currentLabel : getEncounterTitle(selectedEncounter);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1">
-      <div className="sr-only">
-        <Calendar className="size-4 text-muted-foreground" />
-        <span className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
-          Visit focus
-        </span>
-      </div>
-      <Select
-        value={resolvedVisitScope || CHRONICLE_ALL_VISITS}
-        onValueChange={onVisitScopeChange}
-      >
-        <SelectTrigger aria-label="Visit focus" className="min-w-0 max-w-full flex-1 text-sm [&>span]:truncate">
-          <SelectValue placeholder="Select visit" />
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+      <Select value={resolvedVisitScope || CHRONICLE_ALL_VISITS} onValueChange={onVisitScopeChange}>
+        <SelectTrigger aria-label="Visit focus" size="sm" className="max-w-full px-2 text-sm">
+          <SelectValue>{label}</SelectValue>
         </SelectTrigger>
         <SelectContent className="z-[200] max-w-[calc(100vw-2rem)]">
-          {visitScopeOptions.map((option) => (
-            <SelectItem
-              key={option.value}
-              value={option.value}
-              className="font-mono text-xs"
-            >
-              {option.label}
-            </SelectItem>
+          {visitScopeOptions.map(option => (
+            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
           ))}
         </SelectContent>
       </Select>
       {!isAllVisitsScope && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onViewAllHistory}
-          className="h-8 self-start px-2 font-mono text-xs"
-        >
+        <Button variant="ghost" size="sm" onClick={onViewAllHistory} className="px-2">
           All history
         </Button>
       )}
-      {activeEncounterId && selectedEncounterId !== String(activeEncounterId) && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onViewCurrentVisit}
-          className="h-8 self-start px-2 font-mono text-xs"
-        >
-          Current visit
+      {activeEncounter?.id && !isCurrent && (
+        <Button variant="ghost" size="sm" onClick={onViewCurrentVisit} className="px-2">
+          {currentLabel}
         </Button>
       )}
-    </div>
-  );
-}
-
-function ChronicleFilterTabs({ activeFilter, onFilterChange }) {
-  return (
-    <div className="flex min-w-0 max-w-full items-center gap-1">
-      <Filter className="sr-only" />
-      <div className="flex min-w-0 max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1" data-onboarding="chronicle-filter-group">
-        {CHRONICLE_FILTER_OPTIONS.map((filter) => {
-          const FilterIcon = filter.icon;
-
-          return (
-            <button
-              type="button"
-              key={filter.key}
-              aria-pressed={activeFilter === filter.key}
-              onClick={() => onFilterChange(filter.key)}
-              data-onboarding={filter.onboardingId}
-              className={cn(
-                "shrink-0 rounded-md px-2 py-1.5 text-[13px] font-medium transition-colors",
-                "flex items-center gap-1 sm:gap-1.5",
-                activeFilter === filter.key
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {FilterIcon && <FilterIcon className="hidden size-3 xl:block" />}
-              {filter.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function ChronicleSearchAndFilters({
-  activeFilter,
-  isAllVisitsScope,
-  searchInput,
-  onCollapseAll,
-  onExpandAll,
-  onFilterChange,
-  onSearchInputChange,
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative min-w-0 flex-[1_1_12rem]">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-        <Input
-          type="text"
-          aria-label="Search timeline"
-          placeholder="Search notes, prescriptions..."
-          value={searchInput}
-          onChange={(event) => onSearchInputChange(event.target.value)}
-          className="h-9 pl-9 text-sm"
-        />
-      </div>
-
-      <ChronicleFilterTabs
-        activeFilter={activeFilter}
-        onFilterChange={onFilterChange}
-      />
-
-      {isAllVisitsScope && (
-        <div className="flex flex-wrap items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onExpandAll}
-            className="h-8 px-2 font-mono text-xs"
-          >
-            Expand visits
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onCollapseAll}
-            className="h-8 px-2 font-mono text-xs"
-          >
-            Collapse visits
-          </Button>
-        </div>
+      {selectedEncounter && !isAllVisitsScope && (
+        <span className="sr-only">Focused on {formatEncounterScopeLabel(selectedEncounter, activeEncounter?.id)}</span>
       )}
     </div>
   );
 }
 
-function ChronicleTimelineHeader({
-  activeEncounterId,
-  activeFilter,
-  documentedEncounterCount,
-  encounterCount,
-  isAllVisitsScope,
-  isTimelineLoading,
-  resolvedVisitScope,
-  searchInput,
-  selectedEncounter,
-  selectedEncounterId,
-  totalCount,
-  visitScopeOptions,
-  onCollapseAll,
-  onExpandAll,
-  onFilterChange,
-  onRefresh,
-  onSearchInputChange,
-  onViewAllHistory,
-  onViewCurrentVisit,
-  onVisitScopeChange,
-}) {
+function ChronicleFilterTabs({ activeFilter, onFilterChange, rustV2Mode }) {
+  const other = OTHER_FILTERS.find(option => option.key === activeFilter);
   return (
-    <div className="mb-3 space-y-2">
-      <ChronicleTimelineTitle
-        activeEncounterId={activeEncounterId}
-        documentedEncounterCount={documentedEncounterCount}
-        encounterCount={encounterCount}
-        isAllVisitsScope={isAllVisitsScope}
-        isTimelineLoading={isTimelineLoading}
-        selectedEncounter={selectedEncounter}
-        totalCount={totalCount}
-        onRefresh={onRefresh}
-      />
-      <VisitScopeSelector
-        activeEncounterId={activeEncounterId}
-        isAllVisitsScope={isAllVisitsScope}
-        resolvedVisitScope={resolvedVisitScope}
-        selectedEncounterId={selectedEncounterId}
-        visitScopeOptions={visitScopeOptions}
-        onViewAllHistory={onViewAllHistory}
-        onViewCurrentVisit={onViewCurrentVisit}
-        onVisitScopeChange={onVisitScopeChange}
-      />
-      <ChronicleSearchAndFilters
-        activeFilter={activeFilter}
-        isAllVisitsScope={isAllVisitsScope}
-        searchInput={searchInput}
-        onCollapseAll={onCollapseAll}
-        onExpandAll={onExpandAll}
-        onFilterChange={onFilterChange}
-        onSearchInputChange={onSearchInputChange}
-      />
+    <div
+      role="group"
+      aria-label="Record type"
+      data-onboarding="chronicle-filter-group"
+      className="flex min-w-0 max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-1"
+    >
+      {FILTERS.map(filter => (
+        <button
+          type="button"
+          key={filter.key}
+          aria-pressed={activeFilter === filter.key}
+          onClick={() => onFilterChange(filter.key)}
+          data-onboarding={filter.onboardingId}
+          className={cn(
+            'min-h-8 rounded-md px-2 text-[13px] font-medium',
+            activeFilter === filter.key
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {filter.label}
+        </button>
+      ))}
+      {rustV2Mode && (
+        <Select value={other?.key || ''} onValueChange={onFilterChange}>
+          <SelectTrigger
+            aria-label="Other record types"
+            size="sm"
+            className={cn('gap-1 rounded-md border-0 px-2 text-[13px] font-medium',
+              !other && 'bg-transparent text-muted-foreground shadow-none')}
+          >
+            <SelectValue placeholder="More" />
+          </SelectTrigger>
+          <SelectContent className="z-[200]">
+            {OTHER_FILTERS.map(option => (
+              <SelectItem key={option.key} value={option.key}>{option.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </div>
   );
+}
+
+function ResultCount({ searchPending, totalCount, hasNextPage }) {
+  if (searchPending) return <span role="status" className="text-xs text-muted-foreground">Searching…</span>;
+  if (!totalCount) return null;
+  return (
+    <span className="font-mono text-xs text-muted-foreground" role="status">
+      {totalCount} {hasNextPage ? 'shown' : totalCount === 1 ? 'entry' : 'entries'}
+    </span>
+  );
+}
+
+function TimelineResults({ searchPending, error, onRefresh, children }) {
+  if (searchPending) return <Skeleton className="h-32 rounded-xl motion-reduce:animate-none" aria-hidden="true" />;
+  if (error) return <ObservationUnavailable onRetry={onRefresh} />;
+  return children;
 }
 
 export default function ChronicleTimelinePanel({
-  activeEncounter,
-  activeFilter,
-  encounterCount,
-  expandedEncounters,
-  expandedNoteIds,
-  filteredEntries,
-  groupedByEncounter,
-  loadMoreRef,
-  searchInput,
-  selectedEncounter,
-  timelineState,
-  timelineError,
-  totalCount,
-  userId,
-  visitState,
-  visitScopeOptions,
-  onClearSearch,
-  onCollapseAll,
-  onCopyNote,
-  onEditNote,
-  onExpandAll,
-  onFetchNextPage,
-  onFilterChange,
-  onNoteUpdated,
-  onRecordFluids,
-  onRefresh,
-  onSearchInputChange,
-  onToggleEncounter,
-  onToggleNoteExpanded,
-  onViewAllHistory,
-  onViewCurrentVisit,
-  onViewMedicationHistory,
-  onVisitScopeChange,
+  activeEncounter, activeFilter, expandedNoteIds, filteredEntries, groupedByEncounter,
+  loadMoreRef, patientId, rustV2Mode, searchInput, selectedEncounter, timelineState,
+  timelineError, totalCount, userId, visitState, visitScopeOptions,
+  onClearSearch, onCopyNote, onEditNote, onFetchNextPage, onFilterChange,
+  onNoteUpdated, onRefresh, onSearchInputChange, onToggleNoteExpanded, onViewAllHistory,
+  onViewCurrentVisit, onVisitScopeChange,
 }) {
-  const {
-    isAllVisitsScope,
-    resolvedVisitScope,
-    selectedEncounterId,
-  } = visitState;
-  const { isTimelineLoading } = timelineState;
+  const patient = useContext(NotePatientContext);
+  const [openVisits, setOpenVisits] = useState(null);
+  const [denied, setDenied] = useState(false);
+  const onVisitDenied = useCallback(() => {
+    setDenied(true);
+    patient?.onNoteAccessDenied?.();
+  }, [patient]);
+  if (denied || [401, 403].includes(timelineError?.status)) {
+    return <div role="alert" className="text-sm">Record access could not be confirmed.{' '}
+      <Button variant="link" size="sm" onClick={async () => {
+        const refreshed = await onRefresh();
+        if (refreshed?.isSuccess) setDenied(false);
+      }}>Refresh record</Button>
+    </div>;
+  }
 
+  // Read leases are renewed on each filter change. Keep the reader's
+  // selected visits above that transition, scoped to this patient and range.
+  const range = visitState.resolvedVisitScope;
+  const expandedVisits = openVisits && openVisits.patientId === patientId && openVisits.range === range ? openVisits.ids : [];
+  // The input changes before the debounced query. During that interval even
+  // a matching preview may belong to a different note than the first action.
+  const searchPending = rustV2Mode && (searchInput ?? '') !== (groupedByEncounter?.debouncedSearch ?? '');
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl">
-      <ChronicleTimelineHeader
-        activeEncounterId={activeEncounter?.id}
-        activeFilter={activeFilter}
-        documentedEncounterCount={groupedByEncounter.encounters.length}
-        encounterCount={encounterCount}
-        isAllVisitsScope={isAllVisitsScope}
-        isTimelineLoading={isTimelineLoading}
-        resolvedVisitScope={resolvedVisitScope}
-        searchInput={searchInput}
-        selectedEncounter={selectedEncounter}
-        selectedEncounterId={selectedEncounterId}
-        totalCount={totalCount}
-        visitScopeOptions={visitScopeOptions}
-        onCollapseAll={onCollapseAll}
-        onExpandAll={onExpandAll}
-        onFilterChange={onFilterChange}
-        onRefresh={onRefresh}
-        onSearchInputChange={onSearchInputChange}
-        onViewAllHistory={onViewAllHistory}
-        onViewCurrentVisit={onViewCurrentVisit}
-        onVisitScopeChange={onVisitScopeChange}
-      />
-      {timelineError ? <ObservationUnavailable onRetry={onRefresh} /> : (<ChronicleTimelineEntries
-        expandedEncounters={expandedEncounters}
-        expandedNoteIds={expandedNoteIds}
-        filteredEntries={filteredEntries}
-        groupedByEncounter={groupedByEncounter}
-        loadMoreRef={loadMoreRef}
-        searchInput={searchInput}
-        selectedEncounterId={selectedEncounterId}
-        timelineState={timelineState}
-        userId={userId}
-        onClearSearch={onClearSearch}
-        onCopyNote={onCopyNote}
-        onEditNote={onEditNote}
-        onFetchNextPage={onFetchNextPage}
-        onNoteUpdated={onNoteUpdated}
-        onRecordFluids={onRecordFluids}
-        onToggleEncounter={onToggleEncounter}
-        onToggleNoteExpanded={onToggleNoteExpanded}
-        onViewAllHistory={onViewAllHistory}
-        onViewMedicationHistory={onViewMedicationHistory}
-      />)}
-    </div>
+    <TimelineNoteReader onCopyNote={onCopyNote} onEditNote={onEditNote} onAccessDenied={onVisitDenied}>
+      <div className="mx-auto w-full min-w-0 max-w-5xl">
+        <h2 className="sr-only">Clinical Chronicle</h2>
+        <div className="mb-3 space-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <VisitScopeSelector {...{ activeEncounter, selectedEncounter, visitState, visitScopeOptions,
+              onViewAllHistory, onViewCurrentVisit, onVisitScopeChange }} />
+            <div className="relative min-w-0 flex-[1_1_10rem]">
+              <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label="Search timeline"
+                placeholder="Search record"
+                value={searchInput}
+                onChange={event => onSearchInputChange(event.target.value)}
+                className="h-8 pl-8 text-sm"
+              />
+            </div>
+            <Button variant="ghost" size="sm" onClick={onRefresh} aria-label="Refresh timeline" className="size-8 p-0">
+              {timelineState.isTimelineLoading ? <LoadingSpinner className="size-4" /> : <RefreshCw className="size-4" />}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <ChronicleFilterTabs {...{ activeFilter, onFilterChange, rustV2Mode }} />
+            <ResultCount searchPending={searchPending} totalCount={totalCount} hasNextPage={timelineState.hasNextPage} />
+          </div>
+        </div>
+        <TimelineResults searchPending={searchPending} error={timelineError} onRefresh={onRefresh}>
+          <ChronicleTimelineEntries
+            {...{ activeFilter, expandedNoteIds, filteredEntries, groupedByEncounter, loadMoreRef, patientId,
+              rustV2Mode, searchInput, selectedEncounter, timelineState, userId, onClearSearch, onCopyNote,
+              onEditNote, onFetchNextPage, onNoteUpdated, onToggleNoteExpanded, onViewAllHistory }}
+            expandedVisits={expandedVisits}
+            onChangeVisits={ids => setOpenVisits({ patientId, range, ids })}
+            onVisitDenied={onVisitDenied}
+            selectedEncounterId={visitState.selectedEncounterId}
+          />
+        </TimelineResults>
+      </div>
+    </TimelineNoteReader>
   );
 }

@@ -7,7 +7,9 @@ import { drugSafetyApi } from '@/shared/api/drugSafety';
 import { IMMUTABLE_METADATA_GC_TIME } from '@/lib/react-query';
 import {
   buildChronicleWorkspaceProps,
+  canMountChronicleWorkspace,
   chronicleWorkspaceIds,
+  chronicleWorkspaceLoaders,
   getChronicleAdmissionReference,
   prefetchChronicleWorkspaceResources,
 } from '@/features/patients/chronicle/workspaceRegistry';
@@ -36,10 +38,21 @@ describe('chronicle workspace registry', () => {
       'admissionMove',
       'trends',
       'insurance',
-      'wardRound',
       'consultation',
       'discharge',
     ]);
+  });
+
+  it('rejects retired and unknown workspaces before import even with full access', () => {
+    const loaders = { wardRound: vi.fn(), unknown: vi.fn() };
+    for (const id of Object.keys(loaders)) {
+      const context = { clinicalPermissions: { can_view_full_clinical: true } };
+      expect(canMountChronicleWorkspace(id, context)).toBe(false);
+      expect(buildChronicleWorkspaceProps(id, context)).toBeNull();
+      expect(chronicleWorkspaceLoaders[id]).toBeUndefined();
+      prefetchChronicleWorkspaceResources(id, { loaders });
+      expect(loaders[id]).not.toHaveBeenCalled();
+    }
   });
 
   it('builds note workspace props with edit data taking precedence over copy-forward data', () => {

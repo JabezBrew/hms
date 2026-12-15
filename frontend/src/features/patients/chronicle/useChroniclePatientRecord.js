@@ -144,8 +144,8 @@ export function useChroniclePatientRecord({ id, rustV2Mode }) {
   // Missing/denied startup is not an authoritative empty encounter list.
   const areEncountersLoading = rustV2Mode ? isLoading || !chronicleStartup : areLegacyEncountersLoading;
   const activeEncounter = useMemo(
-    () => findActiveChronicleEncounter(encounters),
-    [encounters],
+    () => findActiveChronicleEncounter(encounters, rustV2ActiveAdmission),
+    [encounters, rustV2ActiveAdmission],
   );
   const chronicleActiveAdmission = useMemo(() => (
     resolveChronicleActiveAdmission({ activeEncounter, rustV2ActiveAdmission })

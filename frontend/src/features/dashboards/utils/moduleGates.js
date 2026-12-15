@@ -62,7 +62,6 @@ const HREF_FEATURE_RULES = [
   { test: (path) => path.startsWith('/pharmacy'), features: DASHBOARD_FEATURES.pharmacy },
   { test: (path) => path.startsWith('/wards'), features: DASHBOARD_FEATURES.wards },
   { test: (path) => path.startsWith('/admissions'), features: DASHBOARD_FEATURES.inpatientAdmissions },
-  { test: (path) => path.startsWith('/workflows/ward-round'), features: DASHBOARD_FEATURES.wards },
   { test: (path) => path.startsWith('/workflows/discharge'), features: DASHBOARD_FEATURES.dischargeWorkflows },
   { test: (path) => path.startsWith('/clinical-notes'), features: DASHBOARD_FEATURES.clinicalNotes },
   { test: (path) => path.startsWith('/charts'), features: DASHBOARD_FEATURES.clinicalNotes },
@@ -104,11 +103,6 @@ export function getHrefFeatureRequirements(href) {
   const { pathname, searchParams } = url
   const patientAction = searchParams.get('action')
   const encounterTab = searchParams.get('tab')
-
-  if (patientAction === 'ward_round') {
-    DASHBOARD_FEATURES.patientChronicle.forEach((feature) => required.add(feature))
-    DASHBOARD_FEATURES.wards.forEach((feature) => required.add(feature))
-  }
 
   if (patientAction === 'discharge') {
     DASHBOARD_FEATURES.patientChronicle.forEach((feature) => required.add(feature))

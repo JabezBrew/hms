@@ -5,11 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useConsultationWorkflow } from '../useConsultationWorkflow';
 import { useDischargeWorkflow as useDischargeWorkflowState } from '../useDischargeWorkflow';
 import { useNoteWorkflow } from '../useNoteWorkflow';
-import { useWardRoundWorkflow as useWardRoundWorkflowState } from '../useWardRoundWorkflow';
 import { useDraftWorkflows, useWorkflow } from '../useWorkflow';
 import {
   useDischargeWorkflow,
-  useWardRoundWorkflow,
   useWorkflowDetail,
 } from '../useWorkflowQueries';
 import { __resetV2ApiClientForTests } from '@/lib/api/v2/client';
@@ -94,20 +92,6 @@ describe('Rust V2 workflow guards', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('fails closed for ward-round workflow API mutations in Rust mode', async () => {
-    const { result } = renderHook(() => useWardRoundWorkflow(), {
-      wrapper: createWrapper(),
-    });
-
-    const error = await captureMutationError(() => result.current.startWardRound.mutateAsync({
-      patientId: 'patient-1',
-      admissionId: 'admission-1',
-    }));
-
-    expect(error.message).toContain('no generated /api/v2 workflow contract');
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
-
   it('fails closed for discharge workflow API mutations in Rust mode', async () => {
     const { result } = renderHook(() => useDischargeWorkflow(), {
       wrapper: createWrapper(),
@@ -122,19 +106,16 @@ describe('Rust V2 workflow guards', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('fails closed for stateful ward-round, consultation, and discharge workflow starters', async () => {
+  it('fails closed for stateful consultation and discharge workflow starters', async () => {
     const wrapper = createWrapper();
-    const wardRound = renderHook(() => useWardRoundWorkflowState('patient-1', 'admission-1'), { wrapper });
     const consultation = renderHook(() => useConsultationWorkflow('patient-1'), { wrapper });
     const discharge = renderHook(() => useDischargeWorkflowState('patient-1', 'admission-1'), { wrapper });
 
     await act(async () => {
-      await expect(wardRound.result.current.startWorkflow()).resolves.toBeNull();
       await expect(consultation.result.current.startWorkflow()).resolves.toBeNull();
       await expect(discharge.result.current.startWorkflow()).resolves.toBeNull();
     });
 
-    await waitFor(() => expect(wardRound.result.current.error).toContain('no generated /api/v2 workflow contract'));
     await waitFor(() => expect(consultation.result.current.error).toContain('no generated /api/v2 workflow contract'));
     await waitFor(() => expect(discharge.result.current.error).toContain('no generated /api/v2 workflow contract'));
     expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -186,6 +167,15 @@ describe('workflow query cancellation outside Rust V2 mode', () => {
     __resetV2ApiClientForTests();
     globalThis.window.__HMS_RUNTIME_CONFIG__ = originalRuntimeConfig;
     globalThis.fetch = originalFetch;
+  });
+
+  it.each(['ward-round', 'ward_round'])('blocks all generic mutations for %s', async (type) => {
+    const { result } = renderHook(() => useWorkflow(type), { wrapper: createWrapper() });
+    for (const operation of ['startWorkflow', 'updateStep', 'completeWorkflow', 'saveDraft', 'cancelWorkflow']) {
+      const error = await captureMutationError(() => result.current[operation]({}));
+      expect(error.message).toContain('retired');
+    }
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it('threads React Query AbortSignal through generic workflow detail reads', async () => {

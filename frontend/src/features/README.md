@@ -32,7 +32,7 @@ domain-specific components. Shared primitives belong in `src/shared/` or
 | `nursing` | no standalone routes; used by OPD, triage, Ward Board, and Chronicle surfaces | `/api/v2/nursing/*` |
 | `onboarding` | onboarding support modules; no primary app route | deployment/setup APIs when enabled |
 | `ops` | `/system/ops` | `/api/v2/ops/*`, observability summaries |
-| `patients` | `/patients/*`, Chronicle, print, ward round | `/api/v2/patients/*`, Chronicle, break-glass |
+| `patients` | `/patients/*`, Chronicle, print | `/api/v2/patients/*`, Chronicle, break-glass |
 | `pharmacy` | `/pharmacy/dispensing` | `/api/v2/pharmacy/*`, inventory dispense APIs |
 | `problems` | problem support module; clinical placement is Chronicle | `/api/v2/clinical/problems/*` |
 | `referrals` | `/referrals/inbox`, `/referrals/sent` | `/api/v2/referrals/*` |
@@ -41,7 +41,7 @@ domain-specific components. Shared primitives belong in `src/shared/` or
 | `triage` | `/triage` | `/api/v2/triage/*` |
 | `ward-board` | `/ward-board`, `/wards/:wardId/board` | `/api/v2/wards/board`, nursing task APIs |
 | `wards` | `/wards/*` | `/api/v2/wards/*` |
-| `workflows` | `/workflows/ward-round`, `/workflows/discharge` are compatibility routes with `rustV2Supported: false` | use Patient Chronicle, ward, admission, nursing, and discharge feature APIs for active Rust V2 work |
+| `workflows` | `/workflows/discharge` is a compatibility route with `rustV2Supported: false` | use Patient Chronicle, ward, admission, nursing, and discharge feature APIs for active Rust V2 work |
 
 ## Feature Invariants
 

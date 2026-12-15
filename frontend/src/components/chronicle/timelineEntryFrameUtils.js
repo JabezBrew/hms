@@ -9,6 +9,36 @@ import TestTube from 'lucide-react/dist/esm/icons/test-tube.js';
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
 
 const ENTRY_CONFIG = {
+  note_amendment: {
+    icon: FileText,
+    label: 'Note amended',
+    color: 'amber',
+    nodeClass: 'timeline-node-amber',
+  },
+  lab_order: {
+    icon: TestTube,
+    label: 'Lab order',
+    color: 'sky',
+    nodeClass: 'timeline-node-sky',
+  },
+  allergy: {
+    icon: Activity,
+    label: 'Allergy',
+    color: 'rose',
+    nodeClass: 'timeline-node-rose',
+  },
+  problem: {
+    icon: Stethoscope,
+    label: 'Problem',
+    color: 'amber',
+    nodeClass: 'timeline-node-amber',
+  },
+  ward_round: {
+    icon: ClipboardList,
+    label: 'Historical round',
+    color: 'amber',
+    nodeClass: 'timeline-node-amber',
+  },
   doctor_note: {
     icon: FileText,
     label: 'Doctor Note',
@@ -191,22 +221,13 @@ export const isEditableTimelineNote = (entry, currentUserId) => (
   && String(currentUserId) === String(entry.author_id))
 );
 
+const eventTime = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
 export const formatTimelineTime = (timestamp) => {
-  if (!timestamp) return '';
-  try {
-    const date = new Date(timestamp);
-    return date.toLocaleString('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
-  } catch {
-    return '';
-  }
+  const date = timestamp && new Date(timestamp);
+  return date && Number.isFinite(date.getTime()) ? eventTime.format(date) : '';
 };
 
 export const formatRelativeTimelineTime = (timestamp) => {
