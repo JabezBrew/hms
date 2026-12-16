@@ -10,6 +10,7 @@ use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use chrono::{DateTime, Utc};
 use hms_db::auth::{NewAuthAuditEvent, NewRefreshSession, UserAccount, UserSessionRow};
 use hms_db::dashboard::DashboardProjectionRead;
+use hms_db::pool::TimeoutPoolAlias;
 use hms_db::provision::{generate_secret_token, hash_refresh_token, BaselineProvisioning};
 use hms_db::search::{OmniSearchFilters, OmniSearchResult};
 use hms_domain::auth::{
@@ -23,13 +24,15 @@ use hms_events::DomainEventKind;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex as TokioMutex, OwnedSemaphorePermit, Semaphore};
-use tokio::time::timeout;
+use tokio::sync::{Mutex as TokioMutex, OnceCell, OwnedSemaphorePermit, Semaphore};
+use tokio::time::{timeout, timeout_at};
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::auth::{issue_access_token, verify_access_token, AccessClaims};
-use crate::config::{AccountSetupDeliveryMode, Config, OpsAuthMode, OpsPrometheusConfig};
+use crate::config::{
+    AccountSetupDeliveryMode, Config, DatabasePoolMode, OpsAuthMode, OpsPrometheusConfig,
+};
 use crate::ops_auth::{CloudflareAccessError, CloudflareAccessIdentity, CloudflareAccessVerifier};
 use crate::passwords::hash_password;
 use crate::response::CachedJsonBytes;
@@ -45,6 +48,7 @@ const PATIENT_LIST_CACHE_TTL: Duration = Duration::from_secs(30);
 const PHARMACY_DISPENSE_CACHE_TTL: Duration = Duration::from_secs(30);
 const WARD_BOARD_CACHE_TTL: Duration = Duration::from_secs(30);
 const HOT_READ_QUERY_SHAPE_WARMUP_TIMEOUT: Duration = Duration::from_secs(2);
+const READINESS_TIMEOUT: Duration = Duration::from_millis(500);
 const AUTH_CACHE_MAX_TTL: Duration = Duration::from_secs(30);
 const PASSWORD_RESET_DELIVERY_MAX_CONCURRENCY: usize = 4;
 
@@ -70,6 +74,8 @@ struct AppStateInner {
     facility_id: Uuid,
     pool: hms_db::PgPool,
     auth_pool: hms_db::PgPool,
+    background_pool: hms_db::PgPool,
+    readiness_probe: Mutex<Weak<ReadinessProbe>>,
     realtime_hub: Arc<Hub>,
     auth_cache: AuthCache,
     hot_read_cache: HotReadCache,
@@ -837,6 +843,11 @@ pub struct ReadinessSnapshot {
     pub dependencies: Vec<DependencyReadiness>,
 }
 
+struct ReadinessProbe {
+    deadline: tokio::time::Instant,
+    snapshot: OnceCell<ReadinessSnapshot>,
+}
+
 impl AppState {
     pub async fn new(config: Config) -> Result<Self> {
         // Validate explicit migration configuration before opening any DB pool.
@@ -845,20 +856,46 @@ impl AppState {
         let auth_cache_max_entries = config.auth_cache_max_entries;
         let password_work_max_concurrency = config.password_work_max_concurrency;
         let (main_min, auth_min) = application_pool_min_connections(&config.environment);
-        let pool = hms_db::pool::connect_with_limits(
+        let transaction_pooling = config.database_pool_mode == DatabasePoolMode::Transaction;
+        let pool = hms_db::pool::connect_with_statement_timeout(
             &config.database_url,
             config.database_max_connections,
             main_min,
+            config.database_statement_timeout_ms,
+            transaction_pooling.then_some(TimeoutPoolAlias::Clinical),
         )
         .await
-        .context("failed to connect to Postgres")?;
-        let auth_pool = hms_db::pool::connect_with_limits(
+        .map_err(|_| anyhow::anyhow!("Clinical database pool is unavailable."))?;
+        let background_pool = hms_db::pool::connect_with_statement_timeout(
+            &config.database_url,
+            config.background_database_max_connections,
+            0,
+            config.background_database_statement_timeout_ms,
+            transaction_pooling.then_some(TimeoutPoolAlias::Background),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("Background database pool is unavailable."))?;
+        let auth_pool = hms_db::pool::connect_with_statement_timeout(
             &config.database_url,
             auth_pool_max_connections(config.database_max_connections),
             auth_min,
+            config.database_statement_timeout_ms,
+            transaction_pooling.then_some(TimeoutPoolAlias::Auth),
         )
         .await
-        .context("failed to connect to Postgres for auth")?;
+        .map_err(|_| anyhow::anyhow!("Authentication database pool is unavailable."))?;
+
+        // Keep startup maintenance on the original application route, free
+        // of request deadlines. Verify every proxy alias against this route
+        // before any migration, provisioning, or authenticated read.
+        let startup_pool = hms_db::pool::connect_with_max_connections(&config.database_url, 1)
+            .await
+            .map_err(|_| anyhow::anyhow!("Startup database connection is unavailable."))?;
+        if transaction_pooling {
+            for runtime_pool in [&pool, &auth_pool, &background_pool] {
+                hms_db::pool::require_same_database(&startup_pool, runtime_pool).await?;
+            }
+        }
 
         if let Some(endpoint) = migration_endpoint {
             // Never run migration ownership on the application PgBouncer pool.
@@ -878,13 +915,13 @@ impl AppState {
             migrated.context("failed to run database migrations")?;
         }
 
-        hms_db::schema_compatibility::require_runtime_schema(&pool)
+        hms_db::schema_compatibility::require_runtime_schema(&startup_pool)
             .await
             .context("required runtime schema is unavailable")?;
 
         if config.provision_baseline {
             hms_db::provision::provision_baseline(
-                &pool,
+                &startup_pool,
                 &BaselineProvisioning::hms_local_with_facility_code(
                     config.deployment_profile,
                     config.facility_code.clone(),
@@ -894,17 +931,21 @@ impl AppState {
             .context("failed to provision baseline HMS data")?;
         }
 
-        let facility_id = hms_db::facilities::facility_id_by_code(&pool, &config.facility_code)
-            .await?
-            .with_context(|| format!("facility {} is not provisioned", config.facility_code))?;
+        let facility_id =
+            hms_db::facilities::facility_id_by_code(&startup_pool, &config.facility_code)
+                .await?
+                .context("configured facility is not provisioned")?;
 
         if config.search_index_rebuild_on_start {
-            hms_db::search::rebuild_search_index_for_facility(&pool, facility_id)
+            hms_db::search::rebuild_search_index_for_facility(&startup_pool, facility_id)
                 .await
                 .context("failed to rebuild OmniSearch index")?;
         }
 
-        warm_hot_read_query_shapes(&pool, facility_id).await;
+        timeout(Duration::from_secs(8), close_pool(&startup_pool))
+            .await
+            .context("startup database connection cleanup could not be confirmed")?;
+        warm_hot_read_query_shapes(&pool, &background_pool, facility_id).await;
 
         let cloudflare_access = if config.ops_auth_mode.allows_cloudflare_access() {
             Some(CloudflareAccessVerifier::new(
@@ -921,6 +962,8 @@ impl AppState {
                 facility_id,
                 pool,
                 auth_pool,
+                background_pool,
+                readiness_probe: Mutex::default(),
                 realtime_hub: Arc::new(Hub::default()),
                 auth_cache: AuthCache::new(auth_cache_max_entries),
                 hot_read_cache: HotReadCache::new(HOT_READ_CACHE_MAX_ENTRIES),
@@ -964,6 +1007,37 @@ impl AppState {
         auth_pool_max_connections(self.inner.config.database_max_connections)
     }
 
+    pub fn background_postgres_pool_size(&self) -> u32 {
+        self.inner.background_pool.size()
+    }
+
+    pub fn background_postgres_pool_idle(&self) -> usize {
+        self.inner.background_pool.num_idle()
+    }
+
+    pub fn background_postgres_pool_max_connections(&self) -> u32 {
+        self.inner.config.background_database_max_connections
+    }
+
+    pub(crate) fn database_statement_timeout(&self) -> Duration {
+        Duration::from_millis(u64::from(self.inner.config.database_statement_timeout_ms))
+    }
+
+    pub(crate) fn background_database_statement_timeout(&self) -> Duration {
+        Duration::from_millis(u64::from(
+            self.inner.config.background_database_statement_timeout_ms,
+        ))
+    }
+
+    /// Stop all runtime checkouts, including those through cloned state.
+    pub async fn close_pools(&self) {
+        tokio::join!(
+            close_pool(&self.inner.pool),
+            close_pool(&self.inner.auth_pool),
+            close_pool(&self.inner.background_pool),
+        );
+    }
+
     pub fn rum_enabled(&self) -> bool {
         self.inner.config.rum_enabled
     }
@@ -993,27 +1067,57 @@ impl AppState {
     }
 
     pub async fn readiness_snapshot(&self) -> ReadinessSnapshot {
-        let mut dependencies = Vec::new();
-
-        let postgres_ready = sqlx::query("SELECT 1")
-            .fetch_one(&self.inner.pool)
+        let probe = self.readiness_probe();
+        probe
+            .snapshot
+            .get_or_init(|| self.check_dependencies(probe.deadline))
             .await
-            .is_ok();
-        dependencies.push(DependencyReadiness {
-            name: "postgres".to_owned(),
-            ready: postgres_ready,
-        });
+            .clone()
+    }
 
-        if let Some(redis_addr) = &self.inner.config.redis_addr {
+    // Health, metrics and Ops share only an in-flight probe. The last caller
+    // dropping its future cancels the check. A surviving caller that takes
+    // over initialization inherits the original deadline.
+    fn readiness_probe(&self) -> Arc<ReadinessProbe> {
+        let mut current = self
+            .inner
+            .readiness_probe
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(probe) = current
+            .upgrade()
+            .filter(|probe| !probe.snapshot.initialized())
+        {
+            return probe;
+        }
+        let probe = Arc::new(ReadinessProbe {
+            deadline: tokio::time::Instant::now() + READINESS_TIMEOUT,
+            snapshot: OnceCell::new(),
+        });
+        *current = Arc::downgrade(&probe);
+        probe
+    }
+
+    async fn check_dependencies(&self, deadline: tokio::time::Instant) -> ReadinessSnapshot {
+        let (clinical, auth, redis) = tokio::join!(
+            postgres_ready(self.db_pool(), deadline),
+            postgres_ready(self.auth_pool(), deadline),
+            redis_ready(self.inner.config.redis_addr.as_deref(), deadline),
+        );
+        let mut dependencies = vec![DependencyReadiness {
+            name: "postgres".to_owned(),
+            ready: clinical && auth,
+        }];
+
+        if let Some(ready) = redis {
             dependencies.push(DependencyReadiness {
                 name: "redis".to_owned(),
-                ready: redis_ready(redis_addr).await,
+                ready,
             });
         }
 
         let ready = dependencies.iter().all(|dependency| dependency.ready);
         record_readiness_metrics(ready, &dependencies);
-
         ReadinessSnapshot {
             ready,
             dependencies,
@@ -1022,6 +1126,14 @@ impl AppState {
 
     pub(crate) fn db_pool(&self) -> &hms_db::PgPool {
         &self.inner.pool
+    }
+
+    pub(crate) fn auth_pool(&self) -> &hms_db::PgPool {
+        &self.inner.auth_pool
+    }
+
+    pub(crate) fn background_pool(&self) -> &hms_db::PgPool {
+        &self.inner.background_pool
     }
 
     pub(crate) fn downgrade(&self) -> WeakAppState {
@@ -1264,7 +1376,7 @@ impl AppState {
         }
 
         let result = hms_db::search::omni_search(
-            &self.inner.pool,
+            self.background_pool(),
             OmniSearchFilters {
                 facility_id: self.inner.facility_id,
                 user_id: ctx.user_id,
@@ -1314,7 +1426,7 @@ impl AppState {
 
         let generation = self.hot_read_generation();
         let projection = hms_db::dashboard::read_dashboard_projection(
-            &self.inner.pool,
+            self.background_pool(),
             self.inner.facility_id,
             navigation(),
         )
@@ -2757,6 +2869,16 @@ fn deployment_profile_claim_value(profile: DeploymentProfile) -> Option<String> 
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
 }
 
+async fn close_pool(pool: &hms_db::PgPool) {
+    pool.close().await;
+    // SQLx 0.8 drains idle sockets before waiting for the last permit. An
+    // in-flight release ping can put one back while close waits. Once all
+    // permits are returned, a second drain can finish without new checkouts.
+    if pool.size() != 0 {
+        pool.close().await;
+    }
+}
+
 fn application_pool_min_connections(environment: &str) -> (u32, u32) {
     match environment {
         "staging" | "production" => (2, 1),
@@ -2770,7 +2892,11 @@ fn auth_pool_max_connections(database_max_connections: u32) -> u32 {
         .min(database_max_connections.max(1))
 }
 
-async fn warm_hot_read_query_shapes(pool: &hms_db::PgPool, facility_id: Uuid) {
+async fn warm_hot_read_query_shapes(
+    pool: &hms_db::PgPool,
+    background_pool: &hms_db::PgPool,
+    facility_id: Uuid,
+) {
     use hms_db::patients::{PatientListOrdering, PatientListSortField, SortDirection};
 
     let warmup = async {
@@ -2822,7 +2948,7 @@ async fn warm_hot_read_query_shapes(pool: &hms_db::PgPool, facility_id: Uuid) {
             }
         }
         hms_db::search::omni_search(
-            pool,
+            background_pool,
             OmniSearchFilters {
                 facility_id,
                 user_id: Uuid::nil(),
@@ -2855,8 +2981,8 @@ async fn warm_hot_read_query_shapes(pool: &hms_db::PgPool, facility_id: Uuid) {
 
     match timeout(HOT_READ_QUERY_SHAPE_WARMUP_TIMEOUT, warmup).await {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            warn!(error = %error, "hot read query shape warmup failed");
+        Ok(Err(_)) => {
+            warn!("hot read query shape warmup failed");
         }
         Err(_) => {
             warn!("hot read query shape warmup timed out");
@@ -2864,11 +2990,20 @@ async fn warm_hot_read_query_shapes(pool: &hms_db::PgPool, facility_id: Uuid) {
     }
 }
 
-async fn redis_ready(redis_addr: &str) -> bool {
-    timeout(Duration::from_millis(500), TcpStream::connect(redis_addr))
-        .await
-        .map(|result| result.is_ok())
-        .unwrap_or(false)
+async fn postgres_ready(pool: &hms_db::PgPool, deadline: tokio::time::Instant) -> bool {
+    // Bound checkout (including the transaction-state check) and SQL together.
+    // SQLx try_acquire would bypass the checkout hook.
+    matches!(
+        timeout_at(deadline, sqlx::query("SELECT 1").fetch_one(pool)).await,
+        Ok(Ok(_))
+    )
+}
+
+async fn redis_ready(redis_addr: Option<&str>, deadline: tokio::time::Instant) -> Option<bool> {
+    Some(matches!(
+        timeout_at(deadline, TcpStream::connect(redis_addr?)).await,
+        Ok(Ok(_))
+    ))
 }
 
 fn record_readiness_metrics(ready: bool, dependencies: &[DependencyReadiness]) {
@@ -2904,7 +3039,7 @@ pub(crate) fn csrf_compare_hash(token: &str) -> String {
 
 #[cfg(test)]
 mod pool_tests {
-    use super::application_pool_min_connections;
+    use super::{application_pool_min_connections, timeout, AppState, Config, Duration};
 
     #[test]
     fn only_staging_and_production_keep_main_and_auth_connections_warm() {
@@ -2913,6 +3048,80 @@ mod pool_tests {
         }
         for environment in ["development", "test", "unknown"] {
             assert_eq!(application_pool_min_connections(environment), (0, 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn runtime_pools_keep_independent_limits_readiness_and_shutdown() {
+        let database = hms_db::test_support::TestDatabase::create().unwrap();
+        let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+        config.database_max_connections = 1;
+        config.background_database_max_connections = 1;
+        config.database_statement_timeout_ms = 1_700;
+        config.background_database_statement_timeout_ms = 4_100;
+        let state = AppState::new(config).await.unwrap();
+        let clone = state.clone();
+        for (pool, expected_ms) in [
+            (state.db_pool(), 1_700),
+            (state.auth_pool(), 1_700),
+            (state.background_pool(), 4_100),
+        ] {
+            assert_eq!(pool.options().get_max_connections(), 1);
+            assert_eq!(pool.options().get_min_connections(), 0);
+            let actual_ms: i32 = sqlx::query_scalar(
+                "SELECT setting::integer FROM pg_catalog.pg_settings WHERE name = 'statement_timeout'",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            assert_eq!(actual_ms, expected_ms);
+        }
+
+        // A single occupied background slot cannot make a serving API unready.
+        let background = state.background_pool().acquire().await.unwrap();
+        assert_eq!(state.background_postgres_pool_idle(), 0);
+        assert!(
+            timeout(Duration::from_secs(2), clone.readiness_snapshot())
+                .await
+                .unwrap()
+                .ready
+        );
+        let clinical = state.db_pool().acquire().await.unwrap();
+        timeout(
+            Duration::from_secs(2),
+            hms_db::network::get_policy(state.auth_pool(), state.facility_id()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        drop(background);
+        // Saturation of the serving pool must be reported despite a healthy
+        // background pool. Overlapping callers share a check and its budget.
+        let pending = state.readiness_probe();
+        assert!(std::sync::Arc::ptr_eq(&pending, &clone.readiness_probe()));
+        let (first, second) = timeout(Duration::from_secs(2), async {
+            tokio::join!(state.readiness_snapshot(), clone.readiness_snapshot())
+        })
+        .await
+        .unwrap();
+        assert!(pending.snapshot.initialized());
+        for snapshot in [first, second] {
+            assert!(!snapshot.ready);
+            assert_eq!(snapshot.dependencies[0].name, "postgres");
+            assert!(!snapshot.dependencies[0].ready);
+        }
+        drop(clinical);
+        // Even if a caller retains the old probe, a new check observes recovery.
+        assert!(clone.readiness_snapshot().await.ready);
+        state.auth_pool().close().await;
+        assert!(!clone.readiness_snapshot().await.ready);
+
+        timeout(Duration::from_secs(5), state.close_pools())
+            .await
+            .unwrap();
+        for pool in [clone.db_pool(), clone.auth_pool(), clone.background_pool()] {
+            assert!(pool.is_closed());
+            assert_eq!(pool.size(), 0);
         }
     }
 }

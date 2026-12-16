@@ -663,7 +663,7 @@ impl OpsService {
         query: &OpsQueryParams,
     ) -> OpsSlowQueryFingerprintSnapshot {
         let pg_stat_statements =
-            hms_db::ops::pg_stat_statement_aggregates(self.state.db_pool()).await;
+            hms_db::ops::pg_stat_statement_aggregates(self.state.background_pool()).await;
         OpsSlowQueryFingerprintSnapshot {
             fingerprints: slow_query_fingerprints(&metrics.db_query_fingerprints, query),
             pg_stat_statements: pg_stat_statements_snapshot(pg_stat_statements, query.limit),
@@ -754,7 +754,7 @@ impl OpsService {
         if let OpsOperator::Hms(ctx) = operator {
             let actor = super::auth_factor::privileged_actor(ctx)?;
             hms_db::auth::assurance::confirm_family_privileged(
-                self.state.db_pool(),
+                self.state.background_pool(),
                 actor,
                 hms_domain::deployment::PermissionCode::SystemOpsView,
                 hms_domain::deployment::FeatureKey::Admin,
@@ -794,6 +794,12 @@ impl OpsService {
                     self.state.auth_postgres_pool_size(),
                     self.state.auth_postgres_pool_idle(),
                     self.state.auth_postgres_pool_max_connections(),
+                ),
+                pool_summary(
+                    "background",
+                    self.state.background_postgres_pool_size(),
+                    self.state.background_postgres_pool_idle(),
+                    self.state.background_postgres_pool_max_connections(),
                 ),
             ],
             pool_waits: if historical.available {

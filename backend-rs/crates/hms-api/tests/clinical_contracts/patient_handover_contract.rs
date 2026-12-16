@@ -414,7 +414,11 @@ async fn narrative_access_requires_feature_and_full_clinical_and_rejects_unsuppo
 }
 
 async fn waiting_handover_requires_live_authority(expire_grant: bool, read_only: bool) {
-    let app = app().await;
+    let app = if expire_grant {
+        app_with_expiry_wait().await
+    } else {
+        app().await
+    };
     let (patient, admission, ward) = fixture(&app).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();

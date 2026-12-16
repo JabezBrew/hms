@@ -326,7 +326,11 @@ async fn wait_for_block(pool: &hms_db::PgPool, pid: i32) {
     tokio::time::timeout(std::time::Duration::from_secs(3),async{loop{let n:i64=sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(pool).await.unwrap();if n>0{break;}tokio::time::sleep(std::time::Duration::from_millis(10)).await;}}).await.expect("actual HTTP nursing operation waits on held source");
 }
 async fn waiting_proof(read: bool, expire: bool) {
-    let app = app().await;
+    let app = if expire {
+        app_with_expiry_wait().await
+    } else {
+        app().await
+    };
     let (patient, admission, ward) = fixture(&app).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();

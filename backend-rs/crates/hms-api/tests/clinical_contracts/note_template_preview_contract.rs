@@ -101,7 +101,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(source: &str) -> Self {
-        let app = app().await;
+        Self::from_app(app().await, source).await
+    }
+
+    async fn from_app(app: TestApp, source: &str) -> Self {
         let pool = app.db_pool().await;
         let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         let facility = app.state().facility_id();
@@ -760,7 +763,7 @@ async fn preview_selected_encounter_closed_before_source_proof_never_falls_back(
 
 #[tokio::test]
 async fn preview_final_clock_rejects_session_expiry_during_real_template_root_wait() {
-    let f = Fixture::new(TOKENS).await;
+    let f = Fixture::from_app(app_with_expiry_wait().await, TOKENS).await;
     let reader = f.reader(true, true).await;
     let claims = access_claims(&reader);
     let end:chrono::DateTime<Utc>=must(sqlx::query_scalar("UPDATE refresh_sessions SET idle_expires_at=clock_timestamp()+interval '4 seconds' WHERE session_id=$1 RETURNING idle_expires_at").bind(claims.session_id).fetch_one(&f.pool).await,"bounded exact session deadline installs");
@@ -944,7 +947,7 @@ async fn registered_alive_patient_and_the_explicit_encounter_visit_are_current_p
 
 #[tokio::test]
 async fn timed_current_view_permission_cannot_publish_after_expiring_during_source_wait() {
-    let f = Fixture::new(TOKENS).await;
+    let f = Fixture::from_app(app_with_expiry_wait().await, TOKENS).await;
     let _initial_reader = f.reader(true, true).await;
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     must(sqlx::query("DELETE FROM user_permissions WHERE user_id=$1 AND permission_code='clinical_documentation.view'").bind(user).execute(&f.pool).await,"direct synthetic view permission withdraws");

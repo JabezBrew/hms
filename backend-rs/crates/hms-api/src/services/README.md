@@ -30,3 +30,21 @@ Scope: API-layer workflow services.
 Ward Round history retains current patient authorization, immutable actor-bound
 receipts and read-only detail. All seven mutation routes reject stale clients.
 See the [retirement inventory and rollout checks](../../../../../docs/v2/ward-round-retirement.md).
+
+## Database pool selection
+
+Use `AppState::background_pool()` for OmniSearch misses, dashboard snapshots
+and refresh enqueues, admin capacity, ward analytics (including the ward
+lookup), billing and inventory summaries, posted dispensing reports, the
+referral SLA dashboard and Ops snapshots. Keep the existing authorization
+checks on each path. Ops reports pressure for the primary, auth and background
+pools separately. For API status only, Ops shares the bounded readiness
+check with health and metrics. The check probes primary and authentication
+connections and any configured Redis endpoint. Overlapping requests share
+one check with a 500 ms deadline.
+
+Clinical list filters, Ward Board searches, order reads and the shared
+realtime sampler stay on the clinical pool. Moving an expensive read to the
+background pool also requires matching its method and route in
+`middleware/deadline.rs`. The operations contract tests hold actual PostgreSQL
+locks while exercising the HTTP routes in both directions.

@@ -294,6 +294,63 @@ is five minutes and maximum lifetime is 30 minutes. Keep the checkout
 health check enabled. A proxy can retire an idle client before SQLx
 does, causing the first operation on an unchecked connection to fail.
 
+#### API pool limits and deadlines
+
+The local API uses `HMS_DATABASE_POOL_MODE=transaction`. The pinned proxy
+configures three aliases for the same PostgreSQL database. Each alias owns
+a separate set of server connections with zero extra reserve. PgBouncer
+sets [connection defaults](https://www.pgbouncer.org/config.html#connect_query)
+on each physical connection. The API verifies the effective settings and
+database identity at startup. A session-level `SET` from a transaction-pooled
+client would affect whichever backend happened to serve that statement.
+
+| Workload | Default limit | Control | Default statement timeout |
+| --- | ---: | --- | --- |
+| Clinical | 10 | `HMS_DATABASE_MAX_CONNECTIONS` | `HMS_DATABASE_STATEMENT_TIMEOUT_MS=3000` |
+| Authentication | 5 | Half the clinical limit, rounded down and clamped to 2–8, capped at the clinical limit | Same as clinical |
+| Search and heavy reads | 3 | `HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS` | `HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS=8000` |
+
+Use integer milliseconds from 1 to 2147483647. The
+[statement timeout](https://www.postgresql.org/docs/16/runtime-config-client.html#GUC-STATEMENT-TIMEOUT)
+applies to each SQL statement. The three API aliases also request
+`client_connection_check_interval=100` ms. Cancellation timing depends on
+when PostgreSQL detects a closed connection. The original proxy route stays
+available for the worker, startup maintenance and health checks. Migrations
+and the optional realtime listener use direct connections.
+
+For this single-API, single-worker deployment, add the three API maxima
+to `PGBOUNCER_DEFAULT_POOL_SIZE` and `PGBOUNCER_RESERVE_POOL_SIZE`.
+The defaults allocate at most 38 proxy sessions (10 + 5 + 3 + 15 + 5).
+Keep this total at or below 52 of PostgreSQL's 60 slots to leave room for
+direct sessions, monitoring and administration. The default proxy pool
+must fit `HMS_WORKER_DATABASE_MAX_CONNECTIONS` plus two slots for startup
+and the health probe. `PGBOUNCER_MAX_CLIENT_CONN` must fit those clients
+and the three API pools, at least 22 with these defaults. The deployment
+checks the rendered limits before starting infrastructure. The proxy
+rechecks them before creating its aliases. Use a local database name of
+1–63 ASCII letters, digits, underscores or hyphens without a leading hyphen.
+The names `hms_clinical`, `hms_auth`, `hms_background` and `pgbouncer`
+are reserved regardless of case.
+
+Existing private files inherit the new limits. Keep both
+`pgbouncer-pools.sh` and `database_pools.py` with the reviewed release.
+Follow the maintenance steps below before upgrading or changing limits.
+Recreate the proxy and API together. Check the private `SHOW DATABASES`
+result for three independent server limits and zero alias reserves.
+Through each alias, inspect only the numeric `setting` values in
+`pg_settings` for `statement_timeout` and `client_connection_check_interval`.
+Verify synthetic search cancellation, an independent clinical request and
+API readiness before restoring traffic. Keep resolved configuration, raw
+database information and logs private. For rollback, restore the matching
+proxy, API and private settings together within the schema recovery rules.
+
+External PostgreSQL overlays must set `HMS_DATABASE_POOL_MODE: direct`
+on the API and provide a direct connection for the application pools.
+The Cloud SQL override sets this mode. The API uses PostgreSQL startup
+options on these connections. Budget for the three API maxima, worker,
+startup, migration and any listener on the external server separately.
+Do not route direct mode through a transaction pooler.
+
 #### Realtime database sessions
 
 Migration `202612160078` adds commit-time notification triggers. Deploy with

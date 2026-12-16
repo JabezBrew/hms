@@ -258,6 +258,19 @@ impl AdmissionCasesService {
         Ok(object(admission_case))
     }
 
+    fn admission_commit_error(&self, error: &anyhow::Error) -> Option<ApiError> {
+        if !error.is::<hms_db::transactions::CommitUnconfirmed>() {
+            return None;
+        }
+        self.state.invalidate_ward_board_cache();
+        self.state.invalidate_patient_list_cache();
+        self.state.invalidate_patient_chronicle_cache();
+        Some(ApiError::conflict(
+            "admission_case_write_unconfirmed",
+            "The admission change may already be saved. Review the current case and bed before another change.",
+        ))
+    }
+
     pub async fn reserve_admission_bed(
         &self,
         ctx: &hms_access::RequestContext,
@@ -278,11 +291,13 @@ impl AdmissionCasesService {
             ctx.user_id,
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "admission_case_reserve_failed",
-                "Admission bed could not be reserved.",
-            )
+        .map_err(|error| {
+            self.admission_commit_error(&error).unwrap_or_else(|| {
+                ApiError::conflict(
+                    "admission_case_reserve_failed",
+                    "Admission bed could not be reserved.",
+                )
+            })
         })?
         .ok_or_else(|| {
             ApiError::conflict(
@@ -315,11 +330,13 @@ impl AdmissionCasesService {
             ctx.user_id,
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "admission_case_activate_failed",
-                "Admission case could not be activated.",
-            )
+        .map_err(|error| {
+            self.admission_commit_error(&error).unwrap_or_else(|| {
+                ApiError::conflict(
+                    "admission_case_activate_failed",
+                    "Admission case could not be activated.",
+                )
+            })
         })?
         .ok_or_else(|| {
             ApiError::conflict(
@@ -352,7 +369,10 @@ impl AdmissionCasesService {
             id,
         )
         .await
-        .map_err(|e| super::admission_advisories::map_error(e, true))?
+        .map_err(|error| {
+            self.admission_commit_error(&error)
+                .unwrap_or_else(|| super::admission_advisories::map_error(error, true))
+        })?
         .ok_or_else(|| {
             ApiError::conflict(
                 "admission_case_cancel_failed",

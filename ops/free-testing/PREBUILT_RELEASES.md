@@ -111,6 +111,13 @@ prepare the model again after changing the private selection. Migration
 Review the [listener and recovery checks](../compose-v2/README.md#realtime-database-sessions)
 before upgrading.
 
+The verified source must include the PgBouncer entrypoint and pool validator.
+Preparation checks the read-only mount, local routes, matching API and proxy
+settings and [connection budget](../compose-v2/README.md#api-pool-limits-and-deadlines)
+before loading application images. Prepare a fresh model after changing a
+pool limit or timeout. Preserve the matching proxy settings and release tree
+for recovery.
+
 The private file selects Redis independently of the tunnel. Leave
 `HMS_REDIS_ADDR` empty to omit the service and its image pin. Existing
 `redis:6379` settings select `redis-scale` and require a verified local

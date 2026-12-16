@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import stat
 import subprocess
@@ -58,6 +59,7 @@ def test_realtime_listener_uses_only_the_local_database(tmp_path, profile, disab
     services = json.loads(result.stdout)['services']
     assert {name for name, service in services.items() if key in service.get('environment', {})} == {'hms-api'}
     api = services['hms-api']['environment']
+    assert api['HMS_DATABASE_POOL_MODE'] == ('direct' if profile == 'cloudsql' else 'transaction')
     if disabled or profile == 'cloudsql':
         if api[key] != '':
             pytest.fail('The sampler should have been selected')
@@ -70,6 +72,70 @@ def test_realtime_listener_uses_only_the_local_database(tmp_path, profile, disab
         for service in ('hms-api', 'hms-worker'):
             pooled = urlsplit(services[service]['environment']['HMS_DATABASE_URL'])
             assert (pooled.hostname, pooled.port) == ('pgbouncer', 6432)
+
+
+@pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
+@pytest.mark.parametrize('free_testing', [False, True])
+@pytest.mark.parametrize('configured', [False, True], ids=['legacy-file', 'custom-limits'])
+def test_compose_transaction_settings_are_synchronized(tmp_path, free_testing, configured):
+    base = ROOT / 'ops/compose-v2'
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    values = ENV_MODULE.read_env(path)
+    expected = {
+        'HMS_DATABASE_MAX_CONNECTIONS': '10', 'HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS': '3',
+        'HMS_DATABASE_STATEMENT_TIMEOUT_MS': '3000', 'HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS': '8000',
+    }
+    assert {key: values.pop(key) for key in expected} == expected
+    if configured:
+        expected.update(HMS_DATABASE_MAX_CONNECTIONS='9', HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS='4',
+                        HMS_DATABASE_STATEMENT_TIMEOUT_MS='2456', HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS='7654')
+        values.update(expected)
+    path.write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
+    command = ['docker', 'compose', '--env-file', str(path), '-f', str(base / 'compose.yml')]
+    if free_testing:
+        command.extend(['-f', str(KIT / 'compose.yml')])
+    env = {k: v for k, v in os.environ.items() if k not in values and not k.startswith(('HMS_', 'COMPOSE_'))}
+    result = subprocess.run([*command, 'config', '--format', 'json'], capture_output=True, text=True, env=env)
+    if result.returncode:
+        pytest.fail('Compose validation failed, private model withheld')
+    services = json.loads(result.stdout)['services']
+    runpy.run_path(str(base / 'database_pools.py'))['validate_database_pools'](services)
+    for service in ('pgbouncer', 'hms-api'):
+        assert {key: services[service]['environment'][key] for key in expected} == expected
+    for service in ('hms-migrator', 'hms-worker'):
+        assert not set(expected).difference({'HMS_DATABASE_MAX_CONNECTIONS'}).intersection(services[service]['environment'])
+
+
+@pytest.mark.parametrize('key,value,valid', [
+    ('HMS_DATABASE_STATEMENT_TIMEOUT_MS', '0', False),
+    ('HMS_DATABASE_STATEMENT_TIMEOUT_MS', '1; private-sentinel', False),
+    ('HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS', '2147483648', False),
+    ('HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS', '2147483647', True),
+    ('HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS', '0', False),
+    ('HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS', '17', True),
+    ('HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS', '18', False),
+    ('PGBOUNCER_RESERVE_POOL_SIZE', '0', True),
+    ('PGBOUNCER_DEFAULT_POOL_SIZE', '3', False),
+    ('PGBOUNCER_MAX_CLIENT_CONN', '21', False),
+    ('PGBOUNCER_MAX_CLIENT_CONN', '22', True),
+    ('PGBOUNCER_MAX_PREPARED_STATEMENTS', '0', False),
+    ('POSTGRESQL_DATABASE', 'hms_clinical', False),
+    ('POSTGRESQL_DATABASE', 'hMs_Auth', False),
+    ('POSTGRESQL_DATABASE', 'hms_background', False),
+    ('POSTGRESQL_DATABASE', 'private-sentinel host=other', False),
+])
+def test_transaction_guard_enforces_private_connection_budgets(key, value, valid):
+    base = ROOT / 'ops/compose-v2'
+    env = {k: v for k, v in ENV_MODULE.read_env(base / 'env.example').items()
+           if k.startswith(('HMS_DATABASE_', 'HMS_BACKGROUND_DATABASE_', 'HMS_WORKER_DATABASE_', 'PGBOUNCER_'))}
+    env['POSTGRESQL_DATABASE'] = 'synthetic'
+    env[key] = value
+    env['PGBOUNCER_DATABASE'] = env['POSTGRESQL_DATABASE']
+    result = subprocess.run(['/bin/sh', str(base / 'pgbouncer-pools.sh'), '--check'],
+                            capture_output=True, text=True, env=env)
+    assert (result.returncode == 0) is valid
+    assert not result.stdout and 'private-sentinel' not in result.stderr
 
 
 def test_private_listener_can_be_disabled_without_ambient_or_custom_urls(tmp_path, monkeypatch):

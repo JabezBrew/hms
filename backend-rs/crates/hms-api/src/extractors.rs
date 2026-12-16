@@ -187,7 +187,9 @@ pub(crate) async fn resolve_request(
     let context_facts = state
         .request_context_facts_for_claims(&claims, &route_pattern)
         .await
-        .map_err(|_| ApiError::unauthorized())?
+        .map_err(|error| {
+            ApiError::access_check_unavailable(&error).unwrap_or_else(ApiError::unauthorized)
+        })?
         .ok_or_else(ApiError::unauthorized)?;
     let facts_elapsed = facts_started_at.elapsed();
 
@@ -310,7 +312,9 @@ async fn resolve_authenticated_user(parts: &Parts, state: &AppState) -> Result<A
     let user = state
         .auth_user_for_claims(&claims)
         .await
-        .map_err(|_| ApiError::unauthorized())?
+        .map_err(|error| {
+            ApiError::access_check_unavailable(&error).unwrap_or_else(ApiError::unauthorized)
+        })?
         .ok_or_else(ApiError::unauthorized)?;
 
     reject_stale_claims(&user, &claims)?;

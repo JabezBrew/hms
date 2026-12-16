@@ -2,7 +2,7 @@ use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
 
-use crate::middleware::{request_id, telemetry};
+use crate::middleware::{deadline, request_id, telemetry};
 use crate::openapi::openapi_value;
 use crate::routes;
 use crate::state::AppState;
@@ -40,6 +40,10 @@ pub fn build_app(state: AppState) -> Router {
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::middleware::network::layer,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            deadline::ReadDeadlines::new(&state),
+            deadline::layer,
         ))
         .route_layer(middleware::from_fn(telemetry::layer))
         .layer(middleware::from_fn_with_state(

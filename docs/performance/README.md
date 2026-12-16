@@ -14,6 +14,7 @@ Scope: HMS performance budgets, measurement records, and frontend/backend latenc
 | [Challenged networks, Phase 1](2026-12-16-challenged-networks-phase-1.md) | Shell, transfer, PostgreSQL and socket measurements with remaining acceptance gaps. |
 | [Challenged networks, Phase 2](2026-12-16-challenged-networks-phase-2.md) | Conditional reads, session boot, Chronicle, transaction pooling and optional Redis measurements. |
 | [Challenged networks, Phase 3](2026-12-16-challenged-networks-phase-3.md) | Realtime, conditional navigation, catalog storage, adaptive polling and rendering measurements. |
+| [Challenged networks, Phase 4](2026-12-16-challenged-networks-phase-4.md) | Database isolation, overload protection, Hospital Edge and startup and load gates. |
 | `2026-05-25-performance-coverage.md` | performance coverage report. |
 | `2026-05-30-rust-v2-slow-sql-followup.md` | slow SQL follow-up evidence. |
 | `ops-dashboard.md` | ops dashboard performance signal map. |

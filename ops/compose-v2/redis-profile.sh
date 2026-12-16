@@ -59,7 +59,7 @@ hms_compose() {
 
 # Never print the resolved model. Check overrides and implicit Compose
 # profiles before changing any service, including on the restore path.
-hms_validate_redis_model() {
+hms_validate_service_model() {
   HMS_EXPECTED_REDIS_ADDR="$redis_addr" python3 -c '
 import json, os, sys
 try:
@@ -72,12 +72,20 @@ try:
             raise ValueError
 except (ValueError, KeyError, TypeError, AttributeError):
     sys.exit("Redis service or address differs from the private deployment settings.")
-' "$redis_bundled"
+try:
+    if "pgbouncer" in services:
+        import runpy
+        runpy.run_path(sys.argv[2])["validate_database_pools"](services)
+    elif services["hms-api"].get("environment", {}).get("HMS_DATABASE_POOL_MODE", "direct") != "direct":
+        raise ValueError
+except (ValueError, KeyError, TypeError, AttributeError, OSError):
+    sys.exit("Check the API pool mode, connection budgets and timeout settings before deployment.")
+' "$redis_bundled" "$ROOT_DIR/ops/compose-v2/database_pools.py"
 }
 
 # Capture the exit code separately. POSIX pipelines otherwise ignore a
 # renderer that exits unsuccessfully after emitting a complete model.
 hms_check_redis_profile() (
   resolved_model="$(hms_compose config --format json)" || exit 1
-  printf '%s' "$resolved_model" | hms_validate_redis_model
+  printf '%s' "$resolved_model" | hms_validate_service_model
 )

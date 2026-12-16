@@ -26,6 +26,7 @@ services:
     environment:
       # This profile has no local db service or verified LISTEN endpoint.
       HMS_DIRECT_DATABASE_URL: ""
+      HMS_DATABASE_POOL_MODE: direct
       HMS_REDIS_ADDR: ${HMS_REDIS_ADDR:-redis:6379}
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []

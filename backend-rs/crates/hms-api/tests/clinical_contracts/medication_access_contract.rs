@@ -521,7 +521,11 @@ async fn waiter_blocked_by(pool: &hms_db::PgPool, pid: i32) -> i32 {
     }).await.expect("actual medication operation reaches the held production lock")
 }
 async fn outcome_proof_wait(change: &str) {
-    let app = app().await;
+    let app = if change == "expiry" {
+        app_with_expiry_wait().await
+    } else {
+        app().await
+    };
     let (patient, _, ward, _, dose) = fixture(&app).await;
     let pool = app.db_pool().await;
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);

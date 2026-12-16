@@ -158,7 +158,10 @@ pub(super) struct MoveFixture {
 }
 impl MoveFixture {
     pub(super) async fn new() -> Self {
-        let app = app().await;
+        Self::from_app(app().await).await
+    }
+
+    async fn from_app(app: TestApp) -> Self {
         let pool = app.db_pool().await;
         let facility = app.state().facility_id();
         let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
@@ -645,7 +648,7 @@ async fn all_open_task_counts_are_complete_and_oversized_membership_never_silent
 
 #[tokio::test]
 async fn canonical_admission_rechecks_natural_authority_expiry_after_real_bed_wait() {
-    let f = MoveFixture::new().await;
+    let f = MoveFixture::from_app(app_with_expiry_wait().await).await;
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     let facility = f.app.state().facility_id();
     for k in [FeatureKey::Patients, FeatureKey::Admissions] {

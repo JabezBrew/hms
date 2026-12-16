@@ -58,6 +58,9 @@ handlers.
   a record. The metadata/audit/invoice lock changes are atomic; claim status is
   unchanged. Exported replay returns the stored checksum without rewriting
   timestamps or history, and submitted/remitted batches reject the transition.
+  The export list and the entire recording transaction use the background
+  pool. Its database route must support writes to the same primary. Recording
+  remains a write for request deadlines and retry handling.
   The existing export-list contract represents saved records (`recorded`, no
   expiry); it does not represent a worker job, artifact, or NHIS submission.
 

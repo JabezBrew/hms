@@ -497,8 +497,11 @@ pub async fn reserve_admission_bed(
     )
     .await?;
 
-    transaction.commit().await?;
-    optional_admission_case_by_id(pool, facility_id, case.id).await
+    let result = optional_admission_case_by_id(&mut *transaction, facility_id, case.id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    crate::transactions::commit(transaction).await?;
+    Ok(Some(result))
 }
 
 pub async fn activate_admission_case(
@@ -600,8 +603,11 @@ pub async fn activate_admission_case(
     .await?;
 
     super::admission_moves::open_activation_tx(&mut transaction, facility_id, case.id, at).await?;
-    transaction.commit().await?;
-    optional_admission_case_by_id(pool, facility_id, case.id).await
+    let result = optional_admission_case_by_id(&mut *transaction, facility_id, case.id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    crate::transactions::commit(transaction).await?;
+    Ok(Some(result))
 }
 
 pub async fn cancel_admission_case(
@@ -719,11 +725,14 @@ async fn cancel_admission_case_inner(
         hms_domain::admission_advisories::AdmissionAdvisorySystemReason::AdmissionCaseCancelled,
     )
     .await?;
+    let result = optional_admission_case_by_id(&mut *transaction, facility_id, case.id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     if let Some(actor) = actor.as_ref() {
         super::admission_advisories::closure_deadline(&mut transaction, actor).await?;
     }
-    transaction.commit().await?;
-    optional_admission_case_by_id(pool, facility_id, case.id).await
+    crate::transactions::commit(transaction).await?;
+    Ok(Some(result))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1552,8 +1561,8 @@ async fn ward_board_item_by_admission(
         .ok_or_else(|| anyhow::anyhow!("ward board admission was not found after write"))
 }
 
-async fn optional_admission_case_by_id(
-    pool: &PgPool,
+async fn optional_admission_case_by_id<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     facility_id: Uuid,
     admission_case_id: Uuid,
 ) -> anyhow::Result<Option<AdmissionCaseListItem>> {
@@ -1566,7 +1575,7 @@ async fn optional_admission_case_by_id(
         "ward.admission_cases.get",
         query
             .build_query_as::<AdmissionCaseRow>()
-            .fetch_optional(pool),
+            .fetch_optional(executor),
     )
     .await?;
     row.map(admission_case_from_row).transpose()

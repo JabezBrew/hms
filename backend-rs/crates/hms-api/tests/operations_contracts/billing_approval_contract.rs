@@ -32,7 +32,16 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let matrix = Matrix::new().await;
+        Self::from_matrix(Matrix::new().await).await
+    }
+
+    async fn with_expiry_wait() -> Self {
+        // Let the four-second reviewer grant expire before the lock releases.
+        let matrix = Matrix::from_app(app_with_expiry_wait().await).await;
+        Self::from_matrix(matrix).await
+    }
+
+    async fn from_matrix(matrix: Matrix) -> Self {
         let pool = matrix.app.db_pool().await;
         let facility = matrix.app.state().facility_id();
         let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
@@ -353,7 +362,7 @@ async fn explicit_direct_facility_assignment_and_delegation_reviewers_are_eligib
 #[tokio::test]
 async fn approver_target_lock_wait_uses_current_clock_not_transaction_start_permission_view() {
     for action in ACTIONS {
-        let f = Fixture::new().await;
+        let f = Fixture::with_expiry_wait().await;
         let assignment = f.expiring_assignment().await;
         let before = f.evidence().await;
         let mut gate = f.pool.begin().await.unwrap();
@@ -389,7 +398,7 @@ enum WaitPoint {
     Audit,
 }
 async fn wait_past_retained_deadline(action: FinancialAction, point: WaitPoint) {
-    let f = Fixture::new().await;
+    let f = Fixture::with_expiry_wait().await;
     let assignment = f.expiring_assignment().await;
     let before = f.evidence().await;
     if matches!(point, WaitPoint::Audit) {

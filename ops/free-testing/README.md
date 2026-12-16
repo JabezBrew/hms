@@ -117,6 +117,12 @@ the eventual browser URL is HTTPS through Cloudflare.
 
 ### Database and optional Linux tuning
 
+The local PgBouncer service reserves separate server capacity for clinical,
+authentication and background reads. Existing private files inherit limits
+of 10, 5 and 3 respectively and statement deadlines of 3, 3 and 8 seconds.
+Review the [connection budget, maintenance and rollback checks](../compose-v2/README.md#api-pool-limits-and-deadlines)
+before upgrading. Keep the proxy and API on the same release.
+
 The API uses one direct local PostgreSQL session for realtime events.
 Existing private files work without a new secret. Leave
 `HMS_DIRECT_DATABASE_URL` unset to listen, or add an empty

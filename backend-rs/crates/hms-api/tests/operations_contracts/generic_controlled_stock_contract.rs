@@ -245,6 +245,51 @@ async fn generic_receipt_cannot_bypass_either_controlled_classification() {
 }
 
 #[tokio::test]
+async fn supply_dispense_commit_error_requires_review_and_preserves_stock() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "deferred triggers require an isolated database"
+    );
+    let f = Fixture::from_app(app().await).await;
+    let pool = f.app.db_pool().await;
+    let item = f.item(false, "medication").await;
+    f.seed_stock(item, f.locations[0]).await;
+    let request: Uuid = sqlx::query_scalar(
+        "INSERT INTO stock_requisitions(id,facility_id,requesting_location_id,status,created_by_user_id)
+         VALUES(gen_random_uuid(),$1,$2,'approved',$3) RETURNING id",
+    )
+    .bind(f.app.state().facility_id())
+    .bind(f.locations[0])
+    .bind(f.user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION synthetic_dispense_timeout() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'synthetic timeout' USING ERRCODE = '57014'; END $$;
+         CREATE CONSTRAINT TRIGGER synthetic_dispense_timeout AFTER INSERT ON supply_request_dispenses
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION synthetic_dispense_timeout()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = f.evidence().await;
+    let result = f
+        .post(
+            &format!("/api/v2/inventory/requisitions/{request}/dispense"),
+            json!({"lines":[{"item_id":item,"location_id":f.locations[0],"quantity":2}]}),
+        )
+        .await;
+    let denied = response(result, StatusCode::CONFLICT).await;
+    assert_eq!(
+        denied["error"]["code"],
+        "supply_request_dispense_unconfirmed"
+    );
+    assert!(denied.get("data").is_none());
+    assert!(f.evidence().await == before);
+}
+
+#[tokio::test]
 async fn legacy_supply_cannot_deduct_controlled_stock_outside_its_register() {
     let f = Fixture::new().await;
     for (controlled, kind) in [

@@ -134,7 +134,7 @@ async fn a_network_epoch_wait_rejects_previously_resolved_authority_without_meta
 }
 #[tokio::test]
 async fn final_audit_wait_cannot_outlive_the_actual_credential_proof() {
-    let (app, token) = setup().await;
+    let (app, token) = setup_in(app_with_expiry_wait().await).await;
     let pool = app.db_pool().await;
     let mut claims = access_claims(&token);
     let at = Utc::now() - Duration::minutes(15) + Duration::seconds(3);
@@ -191,7 +191,7 @@ async fn final_audit_wait_cannot_outlive_the_actual_credential_proof() {
 }
 #[tokio::test]
 async fn temporary_facility_inventory_grant_expiry_is_retained_after_login_and_until_final_clock() {
-    let (app, _) = setup().await;
+    let (app, _) = setup_in(app_with_expiry_wait().await).await;
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     grant_test_feature(&app, user, FeatureKey::Inventory).await;
     grant_test_permission(&app, user, PermissionCode::PatientDemographicsView).await;

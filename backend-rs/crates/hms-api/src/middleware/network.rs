@@ -83,7 +83,7 @@ pub(crate) fn read_post(method: &Method, path: &str) -> bool {
         )
 }
 
-fn ops_read(method: &Method, path: &str) -> bool {
+pub(super) fn ops_read(method: &Method, path: &str) -> bool {
     matches!(*method, Method::GET | Method::HEAD)
         && matches!(
             path,

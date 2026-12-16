@@ -51,9 +51,7 @@ async fn begin<'a>(
         FeatureKey::Admin,
     )
     .await?;
-    sqlx::query("SET LOCAL statement_timeout = '750ms'")
-        .execute(&mut *tx)
-        .await?;
+    crate::pool::limit_transaction(&mut tx, 750, None, None).await?;
     Ok((tx, end))
 }
 
@@ -318,13 +316,7 @@ pub async fn download(
 /// Reclaim expired payloads without changing the original preparation evidence.
 pub async fn prune_expired_results(pool: &PgPool, limit: i64) -> anyhow::Result<u64> {
     let mut tx = pool.begin().await?;
-    sqlx::raw_sql(
-        "SET LOCAL statement_timeout = '1s';
-         SET LOCAL lock_timeout = '250ms';
-         SET LOCAL idle_in_transaction_session_timeout = '3s'",
-    )
-    .execute(&mut *tx)
-    .await?;
+    crate::pool::limit_transaction(&mut tx, 1000, Some(250), Some(3000)).await?;
     let removed = sqlx::query(
         "WITH expired AS (
             SELECT facility_id, actor_user_id, request_id

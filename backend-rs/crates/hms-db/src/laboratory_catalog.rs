@@ -109,8 +109,7 @@ fn kind_text(kind: LabCatalogKind) -> &'static str {
     }
 }
 pub(crate) async fn budget(tx: &mut Tx<'_>) -> anyhow::Result<()> {
-    sqlx::query("SELECT set_config('lock_timeout','100ms',true),set_config('statement_timeout','1000ms',true)")
-        .execute(&mut **tx).await?;
+    crate::pool::limit_transaction(tx, 1000, Some(100), None).await?;
     Ok(())
 }
 async fn authority(

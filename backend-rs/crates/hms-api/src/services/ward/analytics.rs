@@ -31,13 +31,14 @@ impl WardAnalyticsService {
             PermissionCode::WardView,
         )?;
 
+        let pool = self.state.background_pool();
         if let Some(ward_id) = query.ward_id {
-            let _ward = common::load_ward(&self.state, ward_id).await?;
+            common::load_ward_from_pool(pool, self.state.facility_id(), ward_id).await?;
         }
 
         let (start_at, end_at) = normalize_analytics_range(query.start_date, query.end_date)?;
         let analytics = hms_db::ward::ward_analytics(
-            self.state.db_pool(),
+            pool,
             self.state.facility_id(),
             query.ward_id,
             start_at,

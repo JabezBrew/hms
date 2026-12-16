@@ -48,7 +48,7 @@ def archive(path, members, comment=None):
                 stream.addfile(item, io.BytesIO(content))
 
 
-def model(tunnel=False, redis_enabled=False):
+def model(tunnel=False, redis_enabled=False, root=ROOT):
     services = {}
     for name in MODULE.APP_SERVICES:
         services[name] = {"image": "ordinary-image:tag", "build": {"context": "/source"},
@@ -65,6 +65,23 @@ def model(tunnel=False, redis_enabled=False):
     services["hms-migrator"]["environment"]["HMS_DATABASE_URL"] = "postgres://db:5432/synthetic"
     services["hms-api"]["environment"]["HMS_DIRECT_DATABASE_URL"] = "postgres://db:5432/synthetic"
     services["hms-api"]["environment"]["HMS_ACCOUNT_SETUP_DELIVERY_MODE"] = "disabled"
+    limits = dict(HMS_DATABASE_MAX_CONNECTIONS="10", HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS="3",
+                  HMS_DATABASE_STATEMENT_TIMEOUT_MS="3000", HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS="8000")
+    services["hms-api"]["environment"].update(limits, HMS_DATABASE_POOL_MODE="transaction")
+    services["hms-worker"]["environment"]["HMS_WORKER_DATABASE_MAX_CONNECTIONS"] = "2"
+    for name in ("hms-worker", "hms-api"):
+        services[name]["environment"]["HMS_DATABASE_URL"] = "postgres://synthetic:fixture@pgbouncer:6432/synthetic"
+    services["db"].update(command=["postgres", "-c", "max_connections=60"],
+                          environment=dict(POSTGRES_DB="synthetic", POSTGRES_USER="synthetic", POSTGRES_PASSWORD="fixture"))
+    target = "/opt/hms/pgbouncer-pools.sh"
+    services["pgbouncer"].update(
+        entrypoint=["/bin/sh", target], volumes=[{"type": "bind", "read_only": True,
+        "source": str(root / MODULE.POOL_ENTRYPOINT), "target": target}],
+        environment=dict(limits, HMS_WORKER_DATABASE_MAX_CONNECTIONS="2", PGBOUNCER_POOL_MODE="transaction",
+                         POSTGRESQL_HOST="db", POSTGRESQL_PORT="5432",
+                         POSTGRESQL_DATABASE="synthetic", PGBOUNCER_DATABASE="synthetic",
+                         PGBOUNCER_DEFAULT_POOL_SIZE="15", PGBOUNCER_RESERVE_POOL_SIZE="5",
+                         PGBOUNCER_MAX_CLIENT_CONN="200", PGBOUNCER_MAX_PREPARED_STATEMENTS="200"))
     services["frontend"]["environment"].update(HMS_API_MODE="rust-v2", V2_API_BASE_URL="/api/v2")
     if tunnel:
         services["cloudflared"] = {"image": "cloudflared:fixture"}
@@ -82,6 +99,8 @@ class Bundle:
                  "ops/free-testing/deploy.sh": b"# fixture\n", "ops/compose-v2/compose.yml": b"services: {}\n",
                  "ops/free-testing/compose.yml": b"services: {}\n", "backend-rs/Cargo.toml": b"# fixture\n",
                  "ops/compose-v2/redis-profile.sh": b"# fixture\n",
+                 MODULE.POOL_VALIDATOR: (ROOT / MODULE.POOL_VALIDATOR).read_bytes(),
+                 MODULE.POOL_ENTRYPOINT: (ROOT / MODULE.POOL_ENTRYPOINT).read_bytes(),
                  "ops/free-testing/redis-scale.defaults": b"REDIS_SCALE_POSTGRES_MEM_LIMIT=3072m\nREDIS_SCALE_POSTGRES_CPUS=1.0\n"}
         self.members = []
         for name, content in files.items():
@@ -138,7 +157,7 @@ def bundle(tmp_path, monkeypatch):
 class FakeDocker:
     def __init__(self, bundle, monkeypatch, tunnel=False, redis_enabled=False):
         self.bundle, self.commands = bundle, []
-        self.base_model = model(tunnel, redis_enabled)
+        self.base_model = model(tunnel, redis_enabled, bundle.root)
         self.images = {}
         self.containers = {}
         self.loaded = False
@@ -337,6 +356,41 @@ def test_realtime_listener_drift_fails_privately_before_image_load(bundle, monke
         services["hms-api"]["environment"][key] = proxy
     else:
         services[f"hms-{fault}"]["environment"][key] = proxy
+    with pytest.raises(MODULE.VerificationError) as exc:
+        MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+    assert "private-sentinel" not in str(exc.value)
+    assert not docker.loaded and not bundle.override.exists()
+
+
+@pytest.mark.parametrize("fault", ["unverified-entrypoint", "unverified-validator", "wrong-mount",
+                                   "direct", "drift", "worker", "deadline", "budget", "host", "override", "url"])
+def test_pool_configuration_fails_before_image_load(bundle, monkeypatch, fault):
+    docker = FakeDocker(bundle, monkeypatch)
+    proxy = docker.base_model["services"]["pgbouncer"]
+    api = docker.base_model["services"]["hms-api"]["environment"]
+    if fault.startswith("unverified-"):
+        missing = MODULE.POOL_VALIDATOR if fault.endswith("validator") else MODULE.POOL_ENTRYPOINT
+        archive(bundle.path / "source.tar.gz", [m for m in bundle.members if m[0] != missing], REVISION)
+        bundle.refresh()
+    elif fault == "wrong-mount":
+        proxy["volumes"][0]["source"] += ".unexpected"
+    elif fault == "direct":
+        api["HMS_DATABASE_POOL_MODE"] = "direct"
+    elif fault == "drift":
+        api["HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS"] = "5"
+    elif fault == "worker":
+        proxy["environment"]["HMS_WORKER_DATABASE_MAX_CONNECTIONS"] = "5"
+    elif fault == "deadline":
+        key = "HMS_DATABASE_STATEMENT_TIMEOUT_MS"
+        api[key] = proxy["environment"][key] = "1; private-sentinel"
+    elif fault == "host":
+        proxy["environment"]["POSTGRESQL_HOST"] = "private-sentinel"
+    elif fault == "url":
+        api["HMS_DATABASE_URL"] = "postgres://private-sentinel"
+    elif fault == "override":
+        docker.base_model["services"]["db"]["command"].append("--max-connections=10")
+    else:
+        proxy["environment"]["PGBOUNCER_RESERVE_POOL_SIZE"] = "20"
     with pytest.raises(MODULE.VerificationError) as exc:
         MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
     assert "private-sentinel" not in str(exc.value)
@@ -779,7 +833,7 @@ def test_real_process_cli_preparation_binds_model_without_build_pull_or_runtime_
         record = {'Id': identity, 'Size': 1000, 'Os': 'linux', 'Architecture': 'arm64'}
         images[name + ':fixture'] = images[identity] = record
         infra[name] = identity
-    state.write_text(json.dumps({'model': model(), 'images': images, 'root': str(bundle.root)}))
+    state.write_text(json.dumps({'model': model(root=bundle.root), 'images': images, 'root': str(bundle.root)}))
     fake = tool_dir / 'docker'
     fake.write_text('#!' + sys.executable + '\n' + '''import json,sys,os
 from pathlib import Path
@@ -820,7 +874,7 @@ raise SystemExit(module.main(sys.argv[1:]))
                              '--root', str(bundle.root), '--env-file', str(bundle.env),
                              '--override', str(bundle.override)], env=environment, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    final = MODULE.pinned_model(model(), bundle.value, infra)
+    final = MODULE.pinned_model(model(root=bundle.root), bundle.value, infra)
     bundle.config.write_text(json.dumps(final))
     bundle.config.chmod(0o600)
     result = subprocess.run([sys.executable, str(launcher), 'check-compose', '--bundle', str(bundle.path),

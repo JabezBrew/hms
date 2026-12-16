@@ -942,12 +942,13 @@ pub async fn dispense_supply_request(
         .await?;
 
     let dispense_id = Uuid::new_v4();
-    sqlx::query(
+    let row = sqlx::query_as::<_, SupplyDispenseRow>(
         r#"
         INSERT INTO supply_request_dispenses (
             id, facility_id, requisition_id, status, line_count, dispensed_by_user_id
         )
         VALUES ($1, $2, $3, 'dispensed', $4, $5)
+        RETURNING id, requisition_id, status, line_count, dispensed_at
         "#,
     )
     .bind(dispense_id)
@@ -955,12 +956,10 @@ pub async fn dispense_supply_request(
     .bind(requisition_id)
     .bind(lines.len() as i64)
     .bind(actor_user_id)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    tx.commit().await?;
-    fetch_supply_dispense_by_id(pool, facility_id, dispense_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("created supply dispense was not found"))
+    crate::transactions::commit(tx).await?;
+    Ok(supply_dispense_from_row(row))
 }
 
 pub async fn enqueue_stock_check(
@@ -1147,26 +1146,6 @@ async fn fetch_standing_order_by_id(
         .await?
         .map(standing_order_from_row)
         .transpose()
-}
-
-async fn fetch_supply_dispense_by_id(
-    pool: &PgPool,
-    facility_id: Uuid,
-    id: Uuid,
-) -> anyhow::Result<Option<SupplyRequestDispenseResult>> {
-    let row = sqlx::query_as::<_, SupplyDispenseRow>(
-        r#"
-        SELECT id, requisition_id, status, line_count, dispensed_at
-        FROM supply_request_dispenses
-        WHERE facility_id = $1 AND id = $2
-        LIMIT 1
-        "#,
-    )
-    .bind(facility_id)
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(supply_dispense_from_row))
 }
 
 async fn fetch_stock_check_by_id(

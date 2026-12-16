@@ -366,7 +366,7 @@ async fn await_real_row_wait(
 
 #[tokio::test]
 async fn actual_lab_source_wait_past_factor_deadline_rolls_back_verification_and_audit() {
-    let matrix = Matrix::new().await;
+    let matrix = Matrix::from_app(app_with_expiry_wait().await).await;
     let app = &matrix.app;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
@@ -487,7 +487,7 @@ async fn privileged_write_audit_failure_rolls_back_every_family_business_change(
 
 #[tokio::test]
 async fn actual_break_glass_audit_wait_cannot_borrow_newer_password_proof_for_old_signed_token() {
-    let matrix = Matrix::new().await;
+    let matrix = Matrix::from_app(app_with_expiry_wait().await).await;
     let app = &matrix.app;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let pool = app.db_pool().await;

@@ -28,7 +28,7 @@ async fn policy_evidence(pool: &hms_db::PgPool, facility: Uuid) -> Value {
 }
 
 async fn assert_authority_expiry_prevents_waiting_publication(kind: ManagedGrant) {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();
     let recipient: Uuid = sqlx::query_scalar(

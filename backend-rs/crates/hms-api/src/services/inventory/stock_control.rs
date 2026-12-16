@@ -601,6 +601,12 @@ impl StockControlService {
         )
         .await
         .map_err(|error| {
+            if error.is::<hms_db::transactions::CommitUnconfirmed>() {
+                return ApiError::conflict(
+                    "supply_request_dispense_unconfirmed",
+                    "The dispense may already be saved. Review the requisition and stock movements before another issue.",
+                );
+            }
             if let Some(error) = super::common::generic_stock_write_error(&error) {
                 return error;
             }

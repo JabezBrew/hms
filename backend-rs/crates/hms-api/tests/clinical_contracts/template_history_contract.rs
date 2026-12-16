@@ -77,7 +77,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let app = app().await;
+        Self::from_app(app().await).await
+    }
+
+    async fn from_app(app: TestApp) -> Self {
         let pool = app.db_pool().await;
         let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         must(sqlx::query("DELETE FROM user_patient_visibility WHERE user_id=$1 AND visibility='full_clinical'").bind(owner).execute(&pool).await, "fixture excludes patient Full clinical visibility");
@@ -777,7 +780,7 @@ async fn template_history_and_exact_revision_recheck_feature_after_real_facility
 
 #[tokio::test]
 async fn template_history_and_exact_revision_final_clock_rejects_expiry_during_root_wait() {
-    let f = Fixture::new().await;
+    let f = Fixture::from_app(app_with_expiry_wait().await).await;
     let reader = f.reader(false).await;
     let claims = access_claims(&reader);
     let end:chrono::DateTime<Utc>=must(sqlx::query_scalar("UPDATE refresh_sessions SET idle_expires_at=clock_timestamp()+interval '4 seconds' WHERE session_id=$1 RETURNING idle_expires_at").bind(claims.session_id).fetch_one(&f.pool).await,"exact test session receives bounded lifetime");

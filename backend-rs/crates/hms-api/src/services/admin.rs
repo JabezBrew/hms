@@ -1249,7 +1249,7 @@ impl AdminService {
             .map_err(|_| unavailable())?;
         match tokio::time::timeout(
             std::time::Duration::from_millis(175),
-            hms_db::admin::audit_event_statistics(self.pool(), self.facility_id()),
+            hms_db::admin::audit_event_statistics(self.state.background_pool(), self.facility_id()),
         )
         .await
         {
@@ -1308,7 +1308,7 @@ impl AdminService {
         })?;
         let fetch_limit = page.fetch_limit();
         let rows = hms_db::admin::list_audit_events(
-            self.pool(),
+            self.state.background_pool(),
             self.facility_id(),
             page.cursor,
             fetch_limit,

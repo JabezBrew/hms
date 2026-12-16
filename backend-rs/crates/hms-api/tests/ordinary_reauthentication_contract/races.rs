@@ -170,7 +170,7 @@ async fn actual_credential_timestamp_precedes_lock_release_instead_of_being_remi
 #[tokio::test]
 async fn final_same_transaction_clock_rejects_expired_session_and_rolls_back_timestamp_revision_and_audit(
 ) {
-    let (app, token, _, _) = ordinary().await;
+    let (app, token, _, _) = ordinary_in(app_with_expiry_wait().await).await;
     let pool = app.db_pool().await;
     let session = access_claims(&token).session_id;
     sqlx::raw_sql("CREATE FUNCTION wait_ordinary22_audit() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.event_type='auth.credential.reconfirmed' THEN PERFORM pg_advisory_xact_lock(17002201);END IF;RETURN NEW;END$$;CREATE TRIGGER wait_ordinary22_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION wait_ordinary22_audit();").execute(&pool).await.unwrap();

@@ -101,6 +101,18 @@ impl std::fmt::Debug for MigrationEndpointConfig {
     }
 }
 
+/// Transaction mode requires the reviewed PgBouncer aliases. A hostname or
+/// port alone cannot establish whether an endpoint preserves session state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DatabasePoolMode {
+    Direct,
+    Transaction,
+}
+
+const DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS: u32 = 3_000;
+const DEFAULT_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS: u32 = 8_000;
+const DEFAULT_BACKGROUND_DATABASE_MAX_CONNECTIONS: u32 = 3;
+
 #[derive(Clone)]
 pub struct Config {
     pub environment: String,
@@ -111,6 +123,10 @@ pub struct Config {
     pub direct_database_url: Option<String>,
     pub migration_database_url: Option<MigrationEndpointConfig>,
     pub database_max_connections: u32,
+    pub database_pool_mode: DatabasePoolMode,
+    pub database_statement_timeout_ms: u32,
+    pub background_database_statement_timeout_ms: u32,
+    pub background_database_max_connections: u32,
     pub redis_addr: Option<String>,
     pub facility_code: String,
     pub jwt_secret: String,
@@ -181,10 +197,7 @@ impl Config {
             .context("HMS_API_LISTEN_ADDR must be a socket address")?;
         let database_url = env::var("HMS_DATABASE_URL")
             .unwrap_or_else(|_| "postgres://postgres@127.0.0.1:5432/hms_v2".to_owned());
-        let database_max_connections = match env::var("HMS_DATABASE_MAX_CONNECTIONS") {
-            Ok(value) => parse_u32(&value, "HMS_DATABASE_MAX_CONNECTIONS")?,
-            Err(_) => 10,
-        };
+        let database_pools = DatabasePoolSettings::read(|name| env::var(name))?;
         let redis_addr = env::var("HMS_REDIS_ADDR")
             .ok()
             .map(|value| value.trim().to_owned())
@@ -303,7 +316,12 @@ impl Config {
             database_url,
             direct_database_url: env_optional("HMS_DIRECT_DATABASE_URL"),
             migration_database_url,
-            database_max_connections,
+            database_max_connections: database_pools.max_connections,
+            database_pool_mode: database_pools.mode,
+            database_statement_timeout_ms: database_pools.statement_timeout_ms,
+            background_database_statement_timeout_ms: database_pools
+                .background_statement_timeout_ms,
+            background_database_max_connections: database_pools.background_max_connections,
             redis_addr,
             facility_code,
             webauthn,
@@ -341,6 +359,11 @@ impl Config {
             direct_database_url: None,
             migration_database_url,
             database_max_connections: 10,
+            database_pool_mode: DatabasePoolMode::Direct,
+            database_statement_timeout_ms: DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS,
+            background_database_statement_timeout_ms:
+                DEFAULT_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS,
+            background_database_max_connections: DEFAULT_BACKGROUND_DATABASE_MAX_CONNECTIONS,
             redis_addr: None,
             facility_code: "HMS".to_owned(),
             jwt_secret: "test-only-hms-v2-jwt-secret".to_owned(),
@@ -367,6 +390,65 @@ impl Config {
             },
             trusted_proxy_cidrs: Default::default(),
         }
+    }
+}
+
+#[derive(Debug)]
+struct DatabasePoolSettings {
+    mode: DatabasePoolMode,
+    max_connections: u32,
+    statement_timeout_ms: u32,
+    background_statement_timeout_ms: u32,
+    background_max_connections: u32,
+}
+
+impl DatabasePoolSettings {
+    fn read(get: impl Fn(&str) -> Result<String, env::VarError>) -> anyhow::Result<Self> {
+        let optional = |name: &str| match get(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(env::VarError::NotUnicode(_)) => bail!("{name} must be valid Unicode"),
+        };
+        let limit = |name: &str, default: u32, max: u32| {
+            let Some(value) = optional(name)? else {
+                return Ok(default);
+            };
+            let parsed = parse_u32(&value, name)?;
+            if parsed > max {
+                bail!("{name} must be at most {max}");
+            }
+            Ok(parsed)
+        };
+        let mode = match optional("HMS_DATABASE_POOL_MODE")?
+            .as_deref()
+            .map(str::trim)
+        {
+            None | Some("direct") => DatabasePoolMode::Direct,
+            Some("transaction") => DatabasePoolMode::Transaction,
+            _ => bail!("HMS_DATABASE_POOL_MODE must be direct or transaction"),
+        };
+        Ok(Self {
+            mode,
+            // SQLx eagerly allocates the idle queue for each pool.
+            max_connections: limit("HMS_DATABASE_MAX_CONNECTIONS", 10, u16::MAX.into())?,
+            // PostgreSQL's statement_timeout accepts signed 32-bit milliseconds.
+            // Zero disables cancellation, so every configured limit is positive.
+            statement_timeout_ms: limit(
+                "HMS_DATABASE_STATEMENT_TIMEOUT_MS",
+                DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS,
+                i32::MAX as u32,
+            )?,
+            background_statement_timeout_ms: limit(
+                "HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS",
+                DEFAULT_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS,
+                i32::MAX as u32,
+            )?,
+            background_max_connections: limit(
+                "HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS",
+                DEFAULT_BACKGROUND_DATABASE_MAX_CONNECTIONS,
+                u16::MAX.into(),
+            )?,
+        })
     }
 }
 
@@ -655,6 +737,96 @@ mod webauthn_config_tests {
             "HMS".to_owned()
         )
         .is_ok());
+    }
+}
+
+#[cfg(test)]
+mod database_pool_tests {
+    use super::*;
+
+    fn settings(values: &[(&str, &str)]) -> anyhow::Result<DatabasePoolSettings> {
+        DatabasePoolSettings::read(|name| {
+            values
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+                .ok_or(env::VarError::NotPresent)
+        })
+    }
+
+    #[test]
+    fn default_limits_also_apply_to_isolated_databases() {
+        let defaults = settings(&[]).unwrap();
+        assert_eq!(defaults.mode, DatabasePoolMode::Direct);
+        assert_eq!(defaults.max_connections, 10);
+        assert_eq!(defaults.background_max_connections, 3);
+        assert_eq!(defaults.statement_timeout_ms, 3_000);
+        assert_eq!(defaults.background_statement_timeout_ms, 8_000);
+
+        let test = Config::for_tests_with_database_url("synthetic application route".into());
+        assert_eq!(test.database_pool_mode, defaults.mode);
+        assert_eq!(test.database_max_connections, defaults.max_connections);
+        assert_eq!(
+            test.background_database_max_connections,
+            defaults.background_max_connections
+        );
+        assert_eq!(
+            test.database_statement_timeout_ms,
+            defaults.statement_timeout_ms
+        );
+        assert_eq!(
+            test.background_database_statement_timeout_ms,
+            defaults.background_statement_timeout_ms
+        );
+    }
+
+    #[test]
+    fn independent_pool_limits_and_explicit_transaction_mode() {
+        let limits = settings(&[
+            ("HMS_DATABASE_POOL_MODE", "transaction"),
+            ("HMS_DATABASE_MAX_CONNECTIONS", "12"),
+            ("HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS", " 1 "),
+            ("HMS_DATABASE_STATEMENT_TIMEOUT_MS", "1"),
+            ("HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS", "2147483647"),
+        ])
+        .unwrap();
+        assert_eq!(limits.mode, DatabasePoolMode::Transaction);
+        assert_eq!(limits.max_connections, 12);
+        assert_eq!(limits.background_max_connections, 1);
+        assert_eq!(limits.statement_timeout_ms, 1);
+        assert_eq!(limits.background_statement_timeout_ms, i32::MAX as u32);
+    }
+
+    #[test]
+    fn both_connection_limits_accept_the_largest_supported_queue() {
+        let limits = settings(&[
+            ("HMS_DATABASE_MAX_CONNECTIONS", "65535"),
+            ("HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS", "65535"),
+        ])
+        .unwrap();
+        assert_eq!(limits.max_connections, u32::from(u16::MAX));
+        assert_eq!(limits.background_max_connections, u32::from(u16::MAX));
+    }
+
+    #[test]
+    fn invalid_limits_fail_without_echoing_environment_values() {
+        for (name, overflow) in [
+            ("HMS_DATABASE_STATEMENT_TIMEOUT_MS", "2147483648"),
+            ("HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS", "2147483648"),
+            ("HMS_DATABASE_MAX_CONNECTIONS", "65536"),
+            ("HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS", "65536"),
+            ("HMS_DATABASE_POOL_MODE", "unknown"),
+        ] {
+            for value in ["", "0", "-1", "synthetic invalid value", overflow] {
+                let error = settings(&[(name, value)]).unwrap_err().to_string();
+                assert!(error.contains(name));
+                assert!(!error.contains("synthetic"));
+            }
+        }
+        let error =
+            DatabasePoolSettings::read(|_| Err(env::VarError::NotUnicode("synthetic".into())))
+                .unwrap_err();
+        assert!(!format!("{error:#}").contains("synthetic"));
     }
 }
 

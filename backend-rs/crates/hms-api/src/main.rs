@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use anyhow::Context;
 use hms_api::app::build_app;
@@ -11,11 +12,20 @@ async fn main() -> anyhow::Result<()> {
     hms_api::middleware::tracing::init_tracing();
 
     let config = Config::from_env()?;
-    let state = AppState::new(config.clone())
+    let listen_addr = config.listen_addr;
+    let state = AppState::new(config)
         .await
         .context("failed to initialize application state")?;
+    let served = serve(state.clone(), listen_addr).await;
+    tokio::time::timeout(Duration::from_secs(10), state.close_pools())
+        .await
+        .context("database pool shutdown timed out")?;
+    served
+}
+
+async fn serve(state: AppState, listen_addr: SocketAddr) -> anyhow::Result<()> {
     let app = build_app(state);
-    let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
+    let listener = tokio::net::TcpListener::bind(listen_addr).await?;
     let addr: SocketAddr = listener.local_addr()?;
 
     info!(%addr, "hms-api listening");
@@ -31,5 +41,15 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn shutdown_signal() {
+    #[cfg(unix)]
+    if let Ok(mut terminate) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+        return;
+    }
     let _ = tokio::signal::ctrl_c().await;
 }

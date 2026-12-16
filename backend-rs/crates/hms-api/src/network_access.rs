@@ -47,9 +47,14 @@ pub(crate) async fn facts_with_clock(
     clock: Option<hms_domain::authorization_clock::AuthorizationClock>,
 ) -> Result<RequestNetworkFacts, ApiError> {
     let client = client_from_parts(parts, state);
-    let policy = hms_db::network::get_policy(state.db_pool(), state.facility_id())
+    // Keep policy evidence on the same isolated path as session checks.
+    // An operational request must never borrow a clinical connection here.
+    let policy = hms_db::network::get_policy(state.auth_pool(), state.facility_id())
         .await
-        .map_err(|_| {
+        .map_err(|error| {
+            if let Some(unavailable) = ApiError::access_check_unavailable(&error) {
+                return unavailable;
+            }
             ApiError::forbidden(
                 "network_policy_unavailable",
                 "Network access could not be verified. Try again after the policy is available.",

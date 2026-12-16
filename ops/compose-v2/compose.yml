@@ -1,5 +1,12 @@
 name: ${COMPOSE_PROJECT_NAME:-hms-v2-client}
 
+# Keep SQLx limits and PgBouncer's physical server pools in lockstep.
+x-api-pools: &api-pools
+  HMS_DATABASE_MAX_CONNECTIONS: ${HMS_DATABASE_MAX_CONNECTIONS:-10}
+  HMS_DATABASE_STATEMENT_TIMEOUT_MS: ${HMS_DATABASE_STATEMENT_TIMEOUT_MS:-3000}
+  HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS: ${HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS:-3}
+  HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS: ${HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS:-8000}
+
 x-rust-image: &rust-image
   image: hms-v2-rust-${CLIENT_SLUG:-client}:${VERSION:-latest}
   build:
@@ -9,7 +16,6 @@ x-rust-image: &rust-image
     HMS_ENV: ${HMS_ENV:-production}
     HMS_API_LISTEN_ADDR: 0.0.0.0:8080
     HMS_DATABASE_URL: postgres://${DB_USER:-hms}:${DB_PASSWORD:?set DB_PASSWORD in ops/compose-v2/.env}@pgbouncer:6432/${DB_NAME:-hms}
-    HMS_DATABASE_MAX_CONNECTIONS: ${HMS_DATABASE_MAX_CONNECTIONS:-10}
     HMS_PASSWORD_WORK_MAX_CONCURRENCY: ${HMS_PASSWORD_WORK_MAX_CONCURRENCY:-4}
     # Explicit proxy peers only. Empty means forwarded headers confer no trust.
     HMS_TRUSTED_PROXY_CIDRS: ${HMS_TRUSTED_PROXY_CIDRS:-}
@@ -126,7 +132,8 @@ services:
     <<: *rust-image
     command: ["hms-api"]
     environment:
-      <<: *rust-environment
+      <<: [*rust-environment, *api-pools]
+      HMS_DATABASE_POOL_MODE: transaction
       # LISTEN needs one session on the local PostgreSQL server. The unset-only
       # default lets a deliberately empty value select the sampler instead.
       HMS_DIRECT_DATABASE_URL: ${HMS_DIRECT_DATABASE_URL-postgres://${DB_USER:-hms}:${DB_PASSWORD:?set DB_PASSWORD in ops/compose-v2/.env}@db:5432/${DB_NAME:-hms}}
@@ -339,7 +346,12 @@ services:
 
   pgbouncer:
     image: bitnamilegacy/pgbouncer:1.24.1-debian-12-r10
+    entrypoint: ["/bin/sh", "/opt/hms/pgbouncer-pools.sh"]
+    volumes:
+      - ./pgbouncer-pools.sh:/opt/hms/pgbouncer-pools.sh:ro
     environment:
+      <<: *api-pools
+      HMS_WORKER_DATABASE_MAX_CONNECTIONS: ${HMS_WORKER_DATABASE_MAX_CONNECTIONS:-2}
       POSTGRESQL_HOST: db
       POSTGRESQL_PORT: "5432"
       POSTGRESQL_DATABASE: ${DB_NAME:-hms}

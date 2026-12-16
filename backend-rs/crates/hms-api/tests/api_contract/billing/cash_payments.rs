@@ -5,7 +5,8 @@ const PAYMENTS: &str = "/api/v2/billing/payments";
 
 #[tokio::test]
 async fn current_cash_sessions_and_payments_are_scoped_to_the_opening_actor() {
-    let app = app().await;
+    // The invoice lock below deliberately outlives a four-second delegation.
+    let app = app_with_expiry_wait().await;
     let pool = app.db_pool().await;
     let facility_id = app.state().facility_id();
     let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);

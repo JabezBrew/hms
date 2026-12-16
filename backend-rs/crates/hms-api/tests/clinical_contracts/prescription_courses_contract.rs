@@ -1,7 +1,10 @@
 use crate::support::*;
 
 async fn prescribing_app() -> TestApp {
-    let app = app().await;
+    configure_prescribing_app(app().await).await
+}
+
+async fn configure_prescribing_app(app: TestApp) -> TestApp {
     grant_test_patient_visibility(
         &app,
         Uuid::from_u128(hms_db::provision::OWNER_USER_ID),
@@ -376,7 +379,7 @@ enum WaitingWrite {
 }
 async fn assert_expiring_prescribing_grant_cannot_finish(kind: WaitingWrite) {
     use hms_db::admin::{create_permission_assignment, NewPermissionAssignment};
-    let app = prescribing_app().await;
+    let app = configure_prescribing_app(app_with_expiry_wait().await).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();
     let (owner, _, _) = login(app.clone(), "owner@hms.local").await;

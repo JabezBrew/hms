@@ -61,7 +61,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let app = app().await;
+        Self::from_app(app().await).await
+    }
+
+    async fn from_app(app: TestApp) -> Self {
         let pool = app.db_pool().await;
         let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         grant_test_patient_visibility(&app, owner, PatientDataVisibility::FullClinical).await;
@@ -1241,7 +1244,7 @@ async fn response_command_rechecks_live_permission_feature_visibility_and_sessio
 
 #[tokio::test]
 async fn timed_appointment_authority_expires_while_waiting_on_the_actual_booking_session() {
-    let f = Fixture::new().await;
+    let f = Fixture::from_app(app_with_expiry_wait().await).await;
     let id = f.accepted().await;
     let clinic: Uuid = must(
         sqlx::query_scalar(

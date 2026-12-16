@@ -19,14 +19,17 @@ pub async fn team_draft(
 ) -> anyhow::Result<RosterTeamDraft> {
     tokio::time::timeout(Duration::from_millis(1500), async {
         let mut tx = pool.begin().await?;
-        sqlx::query("SELECT set_config('lock_timeout','100ms',true),set_config('statement_timeout','1000ms',true)")
-            .execute(&mut *tx).await?;
+        crate::pool::limit_transaction(&mut tx, 1000, Some(100), None).await?;
         access::begin_read(&mut tx, &mut actor, Some(department), true).await?;
         let entries = draft_entries(&mut tx, actor.facility_id, department, team_shift).await?;
         access::finish_read(&mut tx, &actor, Some(department), true).await?;
         tx.commit().await?;
-        Ok(RosterTeamDraft { team_shift_id: team_shift, entries })
-    }).await?
+        Ok(RosterTeamDraft {
+            team_shift_id: team_shift,
+            entries,
+        })
+    })
+    .await?
 }
 
 pub async fn cancel_team_draft(

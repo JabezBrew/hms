@@ -335,6 +335,16 @@ async fn metrics_endpoint_is_phi_safe_prometheus_text() {
     let body = String::from_utf8(bytes.to_vec()).expect("metrics text is utf-8");
     assert!(body.contains("hms_api_up 1"));
     assert!(body.contains("hms_api_postgres_pool_size"));
+    for gauge in [
+        "hms_api_background_postgres_pool_size",
+        "hms_api_background_postgres_pool_idle",
+    ] {
+        assert!(body.lines().any(|line| {
+            line.strip_prefix(gauge)
+                .and_then(|suffix| suffix.strip_prefix(' '))
+                .is_some_and(|value| value.parse::<u32>().is_ok())
+        }));
+    }
     assert!(body.contains("hms_api_health_ready"));
     assert!(body.contains("hms_api_dependency_ready"));
     assert!(body.contains("hms_rum_enabled"));

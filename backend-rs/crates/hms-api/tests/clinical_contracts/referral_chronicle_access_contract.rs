@@ -18,7 +18,10 @@ struct F {
 }
 impl F {
     async fn new() -> Self {
-        let app = app().await;
+        Self::from_app(app().await).await
+    }
+
+    async fn from_app(app: TestApp) -> Self {
         let pool = app.db_pool().await;
         let user = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         let other_user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
@@ -54,7 +57,10 @@ impl F {
         }
     }
     async fn for_consultation(documentation: bool) -> Self {
-        let mut f = Self::new().await;
+        Self::new().await.with_consultation(documentation).await
+    }
+    async fn with_consultation(self, documentation: bool) -> Self {
+        let mut f = self;
         grant_test_permission(&f.app, f.user, PermissionCode::EncounterManage).await;
         if documentation {
             grant_test_permission(&f.app, f.user, PermissionCode::ClinicalDocumentationManage)
@@ -393,7 +399,10 @@ async fn original_saved_start_actor_retains_historical_read_after_terminal_and_p
 
 #[tokio::test]
 async fn actual_final_audit_wait_cannot_publish_a_start_after_its_retained_session_deadline() {
-    let f = F::for_consultation(false).await;
+    let f = F::from_app(app_with_expiry_wait().await)
+        .await
+        .with_consultation(false)
+        .await;
     let patient = f.patient().await;
     let referral = f.referral(patient, true, false).await;
     let path = format!("/api/v2/patients/{patient}/referrals/{referral}/consultation");

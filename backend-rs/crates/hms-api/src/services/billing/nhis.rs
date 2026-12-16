@@ -281,7 +281,7 @@ impl NhisService {
     ) -> Result<ObjectResponse<NhisBatchExport>, ApiError> {
         common::require_nhis_access(ctx, self.facility_id())?;
         let exported = hms_db::billing::export_nhis_batch(
-            self.pool(),
+            self.state.background_pool(),
             hms_db::billing::NhisBatchExportCommand {
                 facility_id: self.facility_id(),
                 batch_id: id,
@@ -309,7 +309,7 @@ impl NhisService {
         common::require_nhis_access(ctx, self.facility_id())?;
         let (cursor, page_size) = common::decode_page(query.cursor.as_deref(), query.limit)?;
         let rows = hms_db::billing::list_nhis_export_jobs(
-            self.pool(),
+            self.state.background_pool(),
             self.facility_id(),
             cursor,
             page_size as i64 + 1,

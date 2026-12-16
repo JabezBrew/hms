@@ -257,7 +257,11 @@ async fn wait_for_block(pool: &hms_db::PgPool, pid: i32) {
 }
 
 async fn waiting_fluid(read: bool, expire: bool) {
-    let app = app().await;
+    let app = if expire {
+        app_with_expiry_wait().await
+    } else {
+        app().await
+    };
     let (patient, admission, ward) = fixture(&app).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();

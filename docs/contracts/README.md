@@ -373,6 +373,23 @@ Acceptance requires either:
 - a before/after report from the maintained harness, or
 - a documented blocker that explains why evidence cannot be collected yet.
 
+### Request pools and deadlines
+
+After the ordinary session, network and access checks, [heavy reads](../../backend-rs/crates/hms-api/src/services/README.md#database-pool-selection)
+use three background connections per process by default. Clinical reads and
+writes retain ten and authentication retains five. Database CPU and locks
+are still shared. Use the [dedicated aliases](../../backend-rs/crates/hms-api/README.md#request-database-pools)
+when enabling transaction pooling. Never change an arbitrary pooled server
+session's settings on checkout.
+
+Clinical and authentication statements have a three-second default limit.
+Background statements have eight seconds. An [HTTP read deadline](../../backend-rs/crates/hms-api/src/middleware/README.md#read-deadlines)
+also bounds the elapsed access, checkout and handler time. Expiry returns
+an uncacheable 504. An unavailable access check returns 503 and does not
+prove that a session expired. Mutation handlers retain their existing
+receipt and reconciliation requirements. A missing commit acknowledgement
+must never trigger automatic replay.
+
 ### Static catalog previews
 
 Only the closed `STATIC_CATALOG` schema can persist a catalog preview.

@@ -129,6 +129,71 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn admission_case_commit_errors_require_review_but_unavailable_beds_are_definite() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "deferred triggers require an isolated database"
+    );
+    let f = Fixture::new().await;
+    let (patient, ward, _, bed) = f.placement().await;
+    let case = f.reserved_case(patient, ward, bed).await;
+    must(
+        sqlx::raw_sql(
+            "CREATE FUNCTION synthetic_case_timeout() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN RAISE EXCEPTION 'synthetic timeout' USING ERRCODE = '57014'; END $$;
+             CREATE CONSTRAINT TRIGGER synthetic_case_timeout AFTER UPDATE ON admission_cases
+                 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION synthetic_case_timeout()",
+        )
+        .execute(&f.pool)
+        .await,
+        "synthetic commit error installs",
+    );
+    let path = format!("/api/v2/admissions/cases/{case}");
+    let (status, body) = request(
+        &f.app,
+        &f.token,
+        Method::POST,
+        format!("{path}/reserve-bed"),
+        json!({"bed_id":Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "admission_case_reserve_failed");
+    for (action, input) in [
+        ("reserve-bed", Body::from(json!({"bed_id":bed}).to_string())),
+        ("activate", Body::empty()),
+        ("cancel", Body::empty()),
+    ] {
+        let result = f
+            .app
+            .clone()
+            .oneshot(
+                Request::post(format!("{path}/{action}"))
+                    .header(AUTHORIZATION, format!("Bearer {}", f.token))
+                    .header("content-type", "application/json")
+                    .body(input)
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status(), StatusCode::CONFLICT);
+        let body = json_body(result).await;
+        assert_eq!(body["error"]["code"], "admission_case_write_unconfirmed");
+        assert!(body.get("data").is_none());
+    }
+    let unchanged: bool = sqlx::query_scalar(
+        "SELECT a.status='ready_for_activation' AND b.status='reserved' AND b.id=$2
+         FROM admission_cases a JOIN beds b ON b.id=a.bed_id WHERE a.id=$1",
+    )
+    .bind(case)
+    .bind(bed)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(unchanged);
+}
+
+#[tokio::test]
 async fn direct_admission_cannot_use_a_section_disabled_during_its_exact_bed_wait() {
     let f = Fixture::new().await;
     let (control_patient, control_ward, _, control_bed) = f.placement().await;

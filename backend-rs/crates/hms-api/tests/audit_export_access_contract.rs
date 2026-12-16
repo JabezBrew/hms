@@ -27,6 +27,63 @@ async fn download(app: &TestApp, actor: &Actor, request_id: Uuid) -> Response {
 }
 
 #[tokio::test]
+async fn blocked_export_and_audit_reads_leave_the_clinical_connection_available() {
+    use std::time::Duration;
+
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "table locks require an isolated database"
+    );
+    let (mut config, database) = hospital_app_database();
+    config.database_max_connections = 1;
+    config.background_database_max_connections = 1;
+    let app = app_with_config(config, database).await;
+    let pool = app.db_pool().await;
+    enroll_owner_test_passkey(&app).await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+
+    for (lock, path) in [
+        (
+            "LOCK TABLE nhis_batches IN ACCESS EXCLUSIVE MODE",
+            "/api/v2/nhis/exports?limit=1",
+        ),
+        (
+            "LOCK TABLE audit_events IN ACCESS EXCLUSIVE MODE",
+            "/api/v2/admin/audit-events?limit=1",
+        ),
+    ] {
+        let mut blocker = pool.begin().await.unwrap();
+        sqlx::query(lock).execute(&mut *blocker).await.unwrap();
+        let probe = async {
+            // Confirm this fixture is blocking the report before probing triage.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+                         AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                     )",
+                )
+                .fetch_one(&mut *blocker)
+                .await
+                .unwrap()
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("report reaches the held relation");
+            assert_eq!(app.state().background_postgres_pool_size(), 1);
+            assert_eq!(app.state().background_postgres_pool_idle(), 0);
+            let triage = api_get(app.clone(), &owner, "/api/v2/triage?limit=1").await;
+            assert_eq!(triage.status(), StatusCode::OK);
+            blocker.rollback().await.unwrap();
+        };
+        let (report, ()) = tokio::join!(api_get(app.clone(), &owner, path), probe);
+        assert_eq!(report.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
 async fn audit_export_returns_a_minimal_snapshot_to_the_original_actor_only() {
     let app = app().await;
     let pool = app.db_pool().await;

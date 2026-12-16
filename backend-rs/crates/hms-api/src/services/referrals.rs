@@ -259,15 +259,18 @@ impl ReferralsService {
         ctx: &hms_access::RequestContext,
     ) -> Result<ObjectResponse<ReferralSlaDashboard>, ApiError> {
         require_patient_workflow_access(ctx, self.facility_id())?;
-        let dashboard =
-            hms_db::referrals::referral_sla_dashboard(self.pool(), self.facility_id(), ctx.user_id)
-                .await
-                .map_err(|_| {
-                    ApiError::conflict(
-                        "referral_sla_dashboard_failed",
-                        "Referral SLA dashboard could not be loaded.",
-                    )
-                })?;
+        let dashboard = hms_db::referrals::referral_sla_dashboard(
+            self.state.background_pool(),
+            self.facility_id(),
+            ctx.user_id,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "referral_sla_dashboard_failed",
+                "Referral SLA dashboard could not be loaded.",
+            )
+        })?;
 
         Ok(object(dashboard))
     }

@@ -613,7 +613,7 @@ fi
 
 if [ -n "$HMS_PREBUILT_BUNDLE" ]; then
   compose config --format json > "$HMS_PREBUILT_OVERRIDE.compose.json"
-  hms_validate_redis_model < "$HMS_PREBUILT_OVERRIDE.compose.json"
+  hms_validate_service_model < "$HMS_PREBUILT_OVERRIDE.compose.json"
   set -- check-compose --bundle "$HMS_PREBUILT_BUNDLE" --config "$HMS_PREBUILT_OVERRIDE.compose.json" --override "$HMS_PREBUILT_OVERRIDE"
   if [ "${HMS_PREBUILT_TUNNEL:-false}" = true ]; then set -- "$@" --tunnel; fi
   python3 "$prebuilt_helper" "$@"

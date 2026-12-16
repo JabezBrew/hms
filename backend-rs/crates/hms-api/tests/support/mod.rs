@@ -248,6 +248,14 @@ pub(crate) async fn app() -> TestApp {
     app_with_config(config, database).await
 }
 
+/// Only for tests deliberately holding a lock through a deliberate authority
+/// expiry. The ordinary three-second SQL limit would preempt the final proof.
+pub(crate) async fn app_with_expiry_wait() -> TestApp {
+    let (mut config, database) = hospital_app_database();
+    config.database_statement_timeout_ms = 8_000;
+    app_with_config(config, database).await
+}
+
 /// Fresh migrated/provisioned instance with no facility network policy at all.
 pub(crate) async fn app_without_network_policy() -> TestApp {
     let (config, database) = hospital_app_database();

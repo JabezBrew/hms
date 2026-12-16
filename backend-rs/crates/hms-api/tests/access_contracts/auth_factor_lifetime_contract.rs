@@ -160,7 +160,7 @@ async fn actual_controlled_proof_wait_rechecks_inventory_feature_disabled_by_win
 
 #[tokio::test]
 async fn actual_lab_source_wait_cannot_refresh_aged_durable_password_proof() {
-    let matrix = Matrix::new().await;
+    let matrix = Matrix::from_app(app_with_expiry_wait().await).await;
     let app = &matrix.app;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
@@ -237,7 +237,7 @@ async fn actual_nhis_proof_wait_rechecks_secondary_billing_feature() {
 
 #[tokio::test]
 async fn actual_lab_source_wait_cannot_outlive_its_only_managed_verification_permission() {
-    let matrix = Matrix::new().await;
+    let matrix = Matrix::from_app(app_with_expiry_wait().await).await;
     let app = &matrix.app;
     let pool = app.db_pool().await;
     let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);

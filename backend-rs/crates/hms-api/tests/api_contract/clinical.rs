@@ -125,7 +125,7 @@ async fn assert_chart_receipt_expires_while_waiting(
 
 #[tokio::test]
 async fn configured_admission_chart_requires_the_current_ward_for_critical_publication() {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();
     let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);

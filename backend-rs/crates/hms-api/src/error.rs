@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use axum::http::{header::CACHE_CONTROL, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 use utoipa::ToSchema;
 
 use crate::middleware::request_id::current_request_id;
+
+const ACCESS_CHECK_UNAVAILABLE: &str = "access_check_unavailable";
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct ApiErrorBody {
@@ -29,6 +31,26 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    /// An unavailable proof store cannot grant access or establish that the
+    /// caller's credentials were revoked. Never send driver messages to clients.
+    pub(crate) fn access_check_unavailable(error: &anyhow::Error) -> Option<Self> {
+        match error.downcast_ref::<sqlx::Error>()? {
+            sqlx::Error::PoolTimedOut
+            | sqlx::Error::PoolClosed
+            | sqlx::Error::Io(_)
+            | sqlx::Error::Tls(_) => {}
+            sqlx::Error::Database(db)
+                if matches!(db.code().as_deref(), Some("57014" | "55P03")) => {}
+            _ => return None,
+        }
+        Some(Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: ACCESS_CHECK_UNAVAILABLE,
+            message: "Access could not be verified at this time.",
+            details: json!({}),
+        })
+    }
+
     /// A failed retained network proof is a definite denial before publication,
     /// rather than an unknown write outcome that could invite a duplicate.
     pub fn network_publication(error: &anyhow::Error) -> Option<Self> {
@@ -162,6 +184,12 @@ impl IntoResponse for ApiError {
             request_id: current_request_id(),
         };
 
-        (self.status, Json(body)).into_response()
+        let mut response = (self.status, Json(body)).into_response();
+        if self.code == ACCESS_CHECK_UNAVAILABLE {
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        response
     }
 }

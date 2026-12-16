@@ -150,13 +150,14 @@ impl DashboardService {
     }
 
     fn enqueue_dashboard_projection_refresh(&self, profile: DeploymentProfile) {
-        let pool = self.pool().clone();
+        let pool = self.state.background_pool().clone();
         let facility_id = self.facility_id();
         tokio::spawn(async move {
-            if let Err(error) =
-                dashboard::queue_dashboard_projection_refresh(&pool, facility_id, profile).await
+            if dashboard::queue_dashboard_projection_refresh(&pool, facility_id, profile)
+                .await
+                .is_err()
             {
-                tracing::warn!(%error, "dashboard projection refresh enqueue failed");
+                tracing::warn!("dashboard projection refresh enqueue failed");
             }
         });
     }
@@ -177,14 +178,18 @@ impl DashboardService {
             .limit
             .unwrap_or(DEFAULT_CAPACITY_LIMIT)
             .clamp(1, MAX_CAPACITY_LIMIT) as i64;
-        let summary = dashboard::admin_capacity_summary(self.pool(), self.facility_id(), limit)
-            .await
-            .map_err(|_| {
-                ApiError::conflict(
-                    "admin_capacity_summary_failed",
-                    "Admin capacity summary could not be loaded.",
-                )
-            })?;
+        let summary = dashboard::admin_capacity_summary(
+            self.state.background_pool(),
+            self.facility_id(),
+            limit,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "admin_capacity_summary_failed",
+                "Admin capacity summary could not be loaded.",
+            )
+        })?;
 
         Ok(object(summary))
     }

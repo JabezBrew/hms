@@ -395,7 +395,11 @@ async fn summary_visibility_cannot_read_record_or_amend_full_note_evidence() {
 }
 
 async fn waiting_note_requires_live_authority(expire: bool) {
-    let app = app().await;
+    let app = if expire {
+        app_with_expiry_wait().await
+    } else {
+        app().await
+    };
     let patient = fixture(&app).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();

@@ -174,7 +174,7 @@ async fn own_password_change_cannot_use_a_session_revoked_during_parent_wait() {
 
 #[tokio::test]
 async fn password_reset_token_expiring_during_parent_wait_preserves_password_and_evidence() {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
     let pool = app.db_pool().await;
@@ -241,7 +241,7 @@ async fn password_reset_token_expiring_during_parent_wait_preserves_password_and
 
 #[tokio::test]
 async fn own_password_final_session_expiry_rolls_back_user_history_and_retirements() {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
     let pool = app.db_pool().await;
@@ -295,7 +295,7 @@ async fn own_password_final_session_expiry_rolls_back_user_history_and_retiremen
 
 #[tokio::test]
 async fn password_reset_final_token_expiry_rolls_back_password_token_history_and_sessions() {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
     let pool = app.db_pool().await;

@@ -104,7 +104,7 @@ impl InventoryCatalogService {
         require_catalog_access(ctx, self.facility_id())?;
         let expiring_within_days = query.expiring_within_days.unwrap_or(30).clamp(1, 365) as i32;
         let summary = hms_db::inventory::inventory_dashboard_summary(
-            self.pool(),
+            self.state.background_pool(),
             self.facility_id(),
             expiring_within_days,
         )

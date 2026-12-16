@@ -65,12 +65,7 @@ impl From<ContactDetailsRow> for PatientContactDetails {
 
 async fn bounded_transaction(pool: &PgPool) -> anyhow::Result<Tx<'_>> {
     let mut tx = pool.begin().await?;
-    sqlx::query(
-        "SELECT set_config('lock_timeout', '100ms', true),
-                set_config('statement_timeout', '750ms', true)",
-    )
-    .execute(&mut *tx)
-    .await?;
+    crate::pool::limit_transaction(&mut tx, 750, Some(100), None).await?;
     Ok(tx)
 }
 

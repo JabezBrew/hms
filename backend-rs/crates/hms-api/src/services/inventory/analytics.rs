@@ -36,7 +36,7 @@ pub(crate) async fn posted_dispensing(
         authorization: authorization(context, network.authorization_deadline),
     };
     let rows = analytics::posted_dispensing(
-        state.db_pool(),
+        state.background_pool(),
         actor,
         query.start_at,
         query.end_at,

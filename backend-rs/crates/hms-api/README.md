@@ -67,6 +67,46 @@ Service interfaces are the main API-layer seam. New complex workflows belong
 under `src/services/<domain>/` when they coordinate access, domain policy,
 repository calls, events, and response shape.
 
+## Request database pools
+
+Each API instance has three SQLx pools. Session checks, request-context
+hydration and network policy checks use the authentication pool for every
+request that needs them. A slow report can still wait on authentication.
+After authorization, the [designated heavy reads](src/services/README.md#database-pool-selection)
+use the background pool without borrowing clinical connections.
+All three pools share PostgreSQL CPU, storage and locks.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `HMS_DATABASE_MAX_CONNECTIONS` | 10 | Clinical slots. Authentication gets half this many, rounded down and clamped to 2–8, with a ceiling of the clinical limit. |
+| `HMS_BACKGROUND_DATABASE_MAX_CONNECTIONS` | 3 | Independent slots for heavy work. |
+| `HMS_DATABASE_STATEMENT_TIMEOUT_MS` | 3000 | PostgreSQL statement limit for clinical and authentication queries. |
+| `HMS_BACKGROUND_DATABASE_STATEMENT_TIMEOUT_MS` | 8000 | PostgreSQL statement limit for background queries. |
+| `HMS_DATABASE_POOL_MODE` | `direct` | Use `direct` with direct PostgreSQL and `transaction` with the configured PgBouncer aliases. |
+
+Both connection limits accept 1–65,535. Deployment budgets can be smaller.
+Timeouts accept 1–2,147,483,647 milliseconds. The same limits set the
+[HTTP read budgets](src/middleware/README.md#read-deadlines). A transaction
+can have a more specific local timeout. Database work may continue until
+PostgreSQL detects the disconnect or its statement limit expires.
+
+In transaction mode the [Compose kit](../../../ops/compose-v2/README.md)
+configures separate `hms_clinical`, `hms_auth` and `hms_background` server
+pools. Each must reach the same database and role as `HMS_DATABASE_URL`.
+Startup checks the aliases against the original route and refuses a
+mismatch. Runtime connections verify the expected timeout and a 100 ms
+`client_connection_check_interval`. A single startup connection on the
+original route handles schema checks, baseline provisioning and search
+index rebuilds, then closes before serving. Budget it separately from
+the optional migration and realtime connections.
+
+Serving readiness requires both the clinical and authentication pools
+and Redis when configured. Ops, health and metrics share a check while
+it runs. The probes run in parallel with a 500 ms budget that includes
+pool checkout. The next check after completion takes a new sample.
+Background saturation alone leaves readiness intact. Inspect the size and
+idle gauges on `/api/v2/metrics` for pressure on each pool.
+
 ## Realtime PostgreSQL connection
 
 Apply the [realtime migration](../../migrations/202612160078_realtime_projection_notifications.sql)

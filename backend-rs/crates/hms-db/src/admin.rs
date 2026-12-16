@@ -2766,9 +2766,7 @@ pub async fn audit_event_statistics(
     let mut tx = pool.begin().await?;
     // Historical counts can scan a facility's full audit index. Give this
     // report a server-side deadline so cancellation also bounds database work.
-    sqlx::query("SET LOCAL statement_timeout = '125ms'")
-        .execute(&mut *tx)
-        .await?;
+    crate::pool::limit_transaction(&mut tx, 125, None, None).await?;
     let (as_of, total_logs, logs_today_utc, logs_last_7_days, active_users) =
         sqlx::query_as::<_, (DateTime<Utc>, i64, i64, i64, i64)>(
             "WITH bounds AS (

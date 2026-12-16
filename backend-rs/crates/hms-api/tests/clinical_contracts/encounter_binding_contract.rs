@@ -35,7 +35,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let app = app().await;
+        Self::from_app(app().await).await
+    }
+
+    async fn from_app(app: TestApp) -> Self {
         let pool = app.db_pool().await;
         let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         grant_test_patient_visibility(&app, owner, PatientDataVisibility::FullClinical).await;
@@ -569,7 +572,7 @@ async fn admission_publisher_rechecks_exact_encounter_tuple_after_real_gate_wait
 }
 
 async fn natural_expiry_during_encounter_wait(terminal: bool) {
-    let mut f = Fixture::new().await;
+    let mut f = Fixture::from_app(app_with_expiry_wait().await).await;
     let patient = f.patient().await;
     let visit = f.visit(patient).await;
     let alternate = f.visit(patient).await;

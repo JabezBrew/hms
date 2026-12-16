@@ -62,7 +62,8 @@ impl AdminService {
         input: PrepareAuditExport,
     ) -> Result<ObjectResponse<AuditExportReceipt>, ApiError> {
         let actor = self.audit_export_actor(ctx)?;
-        audit_exports::prepare(self.pool(), actor, input, &ctx.request_id)
+        // Keep the source scan, retained authority and audit writes on one connection.
+        audit_exports::prepare(self.state.background_pool(), actor, input, &ctx.request_id)
             .await
             .map(object)
             .map_err(map_error)
@@ -74,7 +75,7 @@ impl AdminService {
         request_id: Uuid,
     ) -> Result<ObjectResponse<AuditExportReceipt>, ApiError> {
         let actor = self.audit_export_actor(ctx)?;
-        audit_exports::own_receipt(self.pool(), actor, request_id)
+        audit_exports::own_receipt(self.state.background_pool(), actor, request_id)
             .await
             .map(object)
             .map_err(map_error)
@@ -86,10 +87,14 @@ impl AdminService {
         request_id: Uuid,
     ) -> Result<ObjectResponse<AuditExportDownload>, ApiError> {
         let actor = self.audit_export_actor(ctx)?;
-        let (download, expires_at) =
-            audit_exports::download(self.pool(), actor, request_id, &ctx.request_id)
-                .await
-                .map_err(map_error)?;
+        let (download, expires_at) = audit_exports::download(
+            self.state.background_pool(),
+            actor,
+            request_id,
+            &ctx.request_id,
+        )
+        .await
+        .map_err(map_error)?;
         if ctx.authorization_now().is_none_or(|now| now >= expires_at) {
             return Err(map_error(AuditExportError::Missing.into()));
         }

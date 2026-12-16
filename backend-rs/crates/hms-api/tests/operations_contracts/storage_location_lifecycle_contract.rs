@@ -27,7 +27,9 @@ async fn request(
     )
 }
 async fn setup() -> (TestApp, String) {
-    let app = app().await;
+    setup_in(app().await).await
+}
+async fn setup_in(app: TestApp) -> (TestApp, String) {
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     (app, token)
 }

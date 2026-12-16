@@ -489,3 +489,63 @@ async fn future_password_absent_at_hydration_cannot_mature_on_real_cache_hit() {
         "fresh probe must not mature previously missing cached password evidence"
     );
 }
+
+#[tokio::test]
+async fn access_store_timeouts_fail_closed_without_revoking_current_credentials() {
+    use axum::http::header::{CACHE_CONTROL, RETRY_AFTER, WWW_AUTHENTICATE};
+
+    async fn unavailable(response: axum::response::Response) {
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        assert!(!response.headers().contains_key(WWW_AUTHENTICATE));
+        assert!(!response.headers().contains_key(RETRY_AFTER));
+        let body = json_body(response).await;
+        assert!(body["error"]["code"] == "access_check_unavailable");
+        assert!(body["error"]["details"] == json!({}));
+        assert!(body.get("data").is_none());
+    }
+
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "table locks require an isolated fixture"
+    );
+    let (mut config, database) = hospital_app_database();
+    config.database_statement_timeout_ms = 700;
+    config.background_database_statement_timeout_ms = 5_000;
+    let app = app_with_config(config, database).await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let route = "/api/v2/dashboards/admin-v2/capacity";
+    let pool = app.db_pool().await;
+    assert_eq!(
+        api_get(app.clone(), &owner, route).await.status(),
+        StatusCode::OK
+    );
+    for lock in [
+        "LOCK TABLE users IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE facility_network_policies IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let mut blocker = pool.begin().await.unwrap();
+        sqlx::query(lock).execute(&mut *blocker).await.unwrap();
+        let response = api_get(app.clone(), &owner, route).await;
+        blocker.rollback().await.unwrap();
+        unavailable(response).await;
+        assert_eq!(
+            api_get(app.clone(), &owner, route).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    // The own-user extractor also runs a version check, even for a cache hit.
+    let own = "/api/v2/auth/me";
+    assert_eq!(
+        api_get(app.clone(), &owner, own).await.status(),
+        StatusCode::OK
+    );
+    app.state().close_pools().await;
+    unavailable(api_get(app.clone(), &owner, own).await).await;
+    let missing = app
+        .oneshot(Request::get(own).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+}

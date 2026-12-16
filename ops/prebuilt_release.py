@@ -18,6 +18,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
+import runpy
 import stat
 import subprocess
 import sys
@@ -41,6 +42,8 @@ INFRA = ("caddy", "db", "pgbouncer")
 REDIS_ADDR = "redis:6379"
 REDIS_DEFAULTS = "ops/free-testing/redis-scale.defaults"
 REDIS_PROFILE = "ops/compose-v2/redis-profile.sh"
+POOL_VALIDATOR = "ops/compose-v2/database_pools.py"
+POOL_ENTRYPOINT = "ops/compose-v2/pgbouncer-pools.sh"
 _LEASE_MODULE = None
 _LEASE_DESCRIPTOR = None
 
@@ -845,11 +848,16 @@ def prepare(bundle, root, env_file, override, tunnel=False):
     # Require archive ownership of the controls used by this deployment,
     # while allowing retention checks on older releases that predate them.
     controls = (REDIS_PROFILE, REDIS_DEFAULTS) if redis_enabled else (REDIS_PROFILE,)
+    controls += (POOL_VALIDATOR, POOL_ENTRYPOINT)
     expanded = verify_source(bundle, value, root, extra_controls=controls)
     verify_image_archive(bundle, value)
     verify_environment(root, values, value)
     base_model = compose_model(root, env_file, tunnel, redis_enabled=redis_enabled)
     services = model_contract(base_model, tunnel, redis_enabled=redis_enabled)
+    try:
+        runpy.run_path(str(root / POOL_VALIDATOR))["validate_database_pools"](services)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError):
+        raise VerificationError("Invalid transaction pool configuration or connection budget.") from None
     # One direct session, bound to the same local database as migrations.
     # Keep its secret out of the generated override and receipt.
     listener = services["hms-api"]["environment"].get("HMS_DIRECT_DATABASE_URL")

@@ -334,7 +334,7 @@ async fn a_prior_authority_change_denies_all_three_waiting_reads_without_categor
 #[tokio::test]
 async fn session_and_delegation_deadlines_are_rechecked_after_the_actual_projection_wait() {
     for kind in ["session", "delegation"] {
-        let (app, mut token) = ordinary().await;
+        let (app, mut token) = ordinary_in(app_with_expiry_wait().await).await;
         let receipt = category(&app, &token).await;
         let pool = app.db_pool().await;
         let facility = app.state().facility_id();

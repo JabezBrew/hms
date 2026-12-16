@@ -112,7 +112,7 @@ async fn lifecycle_first_publication_is_bounded_and_cannot_insert_against_retire
 }
 #[tokio::test]
 async fn final_audit_wait_cannot_outlive_session_deadline_and_rolls_back_every_effect() {
-    let (app, token) = setup().await;
+    let (app, token) = setup_in(app_with_expiry_wait().await).await;
     let pool = app.db_pool().await;
     let claims = access_claims(&token);
     sqlx::raw_sql("CREATE FUNCTION wait_storage21_deadline()RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.event_type='inventory.storage_location.create' THEN PERFORM pg_advisory_xact_lock(17002803);END IF;RETURN NEW;END$$;CREATE TRIGGER wait_storage21_deadline BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION wait_storage21_deadline();").execute(&pool).await.unwrap();

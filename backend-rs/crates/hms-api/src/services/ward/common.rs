@@ -90,7 +90,15 @@ pub(super) async fn load_admission_case_for_access(
 }
 
 pub(super) async fn load_ward(state: &AppState, ward_id: Uuid) -> Result<WardListItem, ApiError> {
-    hms_db::ward::get_ward(state.db_pool(), state.facility_id(), ward_id)
+    load_ward_from_pool(state.db_pool(), state.facility_id(), ward_id).await
+}
+
+pub(super) async fn load_ward_from_pool(
+    pool: &hms_db::PgPool,
+    facility_id: Uuid,
+    ward_id: Uuid,
+) -> Result<WardListItem, ApiError> {
+    hms_db::ward::get_ward(pool, facility_id, ward_id)
         .await
         .map_err(|_| ApiError::conflict("ward_load_failed", "Ward could not be loaded."))?
         .ok_or_else(|| ApiError::not_found("ward_not_found", "Ward was not found."))

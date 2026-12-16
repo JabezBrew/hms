@@ -89,7 +89,7 @@ class Host:
         monkeypatch.setattr(MODULE.prebuilt, "run", self.docker.run)
         monkeypatch.setattr(MODULE.prebuilt, "headroom", lambda *_args: [])
         monkeypatch.setattr(MODULE.prebuilt, "compose_model",
-                            lambda _root, _env, tunnel=False, redis_enabled=False: model(tunnel, redis_enabled))
+                            lambda root, _env, tunnel=False, redis_enabled=False: model(tunnel, redis_enabled, root))
         self.fd = None
 
     def release(self, letter, epoch=EPOCH, nonce=""):
@@ -106,6 +106,8 @@ class Host:
             self.fd = lease.acquire_fd()
             self.monkeypatch.setenv("HMS_DEPLOY_LEASE_FD", str(self.fd))
         files = {"ops/compose-v2/runtime-schema-epoch": epoch + "\n",
+                 MODULE.prebuilt.POOL_VALIDATOR: (ROOT / MODULE.prebuilt.POOL_VALIDATOR).read_text(),
+                 MODULE.prebuilt.POOL_ENTRYPOINT: (ROOT / MODULE.prebuilt.POOL_ENTRYPOINT).read_text(),
                  "ops/compose-v2/redis-profile.sh": "# fixture\n",
                  "ops/compose-v2/deploy.sh": "# fixture\n", "ops/free-testing/deploy.sh": "# fixture\n",
                  "ops/compose-v2/compose.yml": "services: {}\n", "ops/free-testing/compose.yml": "services: {}\n"}
@@ -151,7 +153,7 @@ class Host:
         MODULE.prebuilt.prepare(bundle, root, env, override)
         sidecar = MODULE.prebuilt.json_file(Path(str(override) + ".verification.json"))
         config = self.directory / f"config-{number}.json"
-        pinned = MODULE.prebuilt.pinned_model(model(), value, sidecar["infra_ids"], sidecar["image_ids"])
+        pinned = MODULE.prebuilt.pinned_model(model(root=root), value, sidecar["infra_ids"], sidecar["image_ids"])
         config.write_text(json.dumps(pinned))
         config.chmod(0o600)
         info = self.directory / f"build-info-{number}.json"

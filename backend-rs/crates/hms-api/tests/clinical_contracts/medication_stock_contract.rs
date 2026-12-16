@@ -30,7 +30,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let app = app().await;
+        Self::from_app(app().await).await
+    }
+
+    async fn from_app(app: TestApp) -> Self {
         let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         grant_test_patient_visibility(&app, owner_id, PatientDataVisibility::FullClinical).await;
         let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
@@ -572,7 +575,7 @@ async fn actual_given_wait_cannot_use_revoked_session() {
 }
 async fn assert_item_wait_expiry(action: Action) {
     use hms_db::admin::{create_permission_assignment, NewPermissionAssignment};
-    let f = Fixture::new().await;
+    let f = Fixture::from_app(app_with_expiry_wait().await).await;
     let (path, body) = target(&f, action).await;
     let pool = f.app.db_pool().await;
     let facility = f.app.state().facility_id();
@@ -691,7 +694,7 @@ async fn actual_given_item_wait_cannot_outlive_managed_authority() {
 }
 async fn inventory_item_wait_expiry(catalog: bool, mismatched_unit: bool) {
     use hms_db::admin::{create_permission_assignment, NewPermissionAssignment};
-    let f = Fixture::new().await;
+    let f = Fixture::from_app(app_with_expiry_wait().await).await;
     let pool = f.app.db_pool().await;
     let facility = f.app.state().facility_id();
     let limited: Uuid = sqlx::query_scalar(
