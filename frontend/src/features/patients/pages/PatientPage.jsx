@@ -1,16 +1,6 @@
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
-
-const CLINICAL_PATIENT_ROLES = new Set([
-  'admin',
-  'doctor',
-  'nurse',
-  'head_nurse',
-  'nurse_practitioner',
-  'inpatient_doctor',
-  'practitioner',
-  'physician',
-]);
+import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess';
 
 /**
  * PatientPage - Role-aware compatibility redirect.
@@ -25,7 +15,7 @@ const PatientPage = ({ defaultAction }) => {
   const { id } = useParams();
   const location = useLocation();
   const { user } = useAuth();
-  const target = CLINICAL_PATIENT_ROLES.has(user?.role)
+  const target = patientAliasOpensChronicle(user)
     ? `/patients/${id}/chronicle${location.search}`
     : `/patients/${id}/profile${location.search}`;
 

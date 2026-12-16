@@ -12,7 +12,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ChronicleIntentLink } from '@/features/patients/components/ChronicleIntentLink';
 import { cn } from '@/lib/utils';
+import { useIntentPrefetch } from '@/shared/hooks/useIntentPrefetch';
 
 const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour: '2-digit',
@@ -61,16 +63,19 @@ function patientCode(item) {
   return item?.patient_code || item?.patient_mrn || item?.patient_identifier || null;
 }
 
-function chronicleHrefForWorkItem(item, options = {}) {
-  const patientId = item?.patient_id || item?.patient || item?.id;
-  if (!patientId) return '/patients';
-  const params = new URLSearchParams();
-  const encounterId = options.encounterId || item?.encounter_id || item?.encounter;
-  const admissionId = options.admissionId || item?.admission_id || item?.admission_case_id;
-  if (encounterId) params.set('visit', String(encounterId));
-  if (admissionId) params.set('admission', String(admissionId));
-  const query = params.toString();
-  return `/patients/${patientId}${query ? `?${query}` : ''}`;
+function workItemTarget(item) {
+  return {
+    patientId: item.patient_id || item.patient,
+    encounterId: item.encounter_id || item.visit_encounter_id || item.encounter,
+    admissionId: item.admission_id || item.admission_case_id,
+  };
+}
+
+function AssignedWardLink({ wardId, ...props }) {
+  const routePath = `/wards/${wardId}/board`;
+  // The mounted board must resolve current assignment and filter scope.
+  const intent = useIntentPrefetch({ routePath: wardId ? routePath : null });
+  return <Link {...props} {...intent} to={routePath} />;
 }
 
 export function CareAreaSection({ title, description, action, children, className }) {
@@ -135,10 +140,10 @@ export function OutpatientVisitTable({
             <TableCell>
               <div className="flex items-center gap-2">
                 <Button asChild size="sm" variant="outline" className="font-mono text-xs">
-                  <Link to={chronicleHrefForWorkItem(visit)}>
+                  <ChronicleIntentLink {...workItemTarget(visit)}>
                     Chronicle
                     <ExternalLink className="ml-2 size-3.5" aria-hidden="true" />
-                  </Link>
+                  </ChronicleIntentLink>
                 </Button>
                 {waitingRoomHref ? (
                   <Button asChild size="sm" variant="ghost" className="font-mono text-xs">
@@ -187,10 +192,10 @@ export function EmergencyQueueTable({ entries, emptyLabel = 'No emergency queue 
             <TableCell>{humanize(entry.disposition, 'Pending')}</TableCell>
             <TableCell>
               <Button asChild size="sm" variant="outline" className="font-mono text-xs">
-                <Link to={chronicleHrefForWorkItem(entry, { encounterId: entry.encounter_id || entry.visit_encounter_id })}>
+                <ChronicleIntentLink {...workItemTarget(entry)}>
                   Chronicle
                   <ArrowRight className="ml-2 size-3.5" aria-hidden="true" />
-                </Link>
+                </ChronicleIntentLink>
               </Button>
             </TableCell>
           </TableRow>
@@ -208,21 +213,22 @@ export function MyWorkPreviewList({ items, type }) {
   return (
     <div className="divide-y divide-border">
       {items.map((item) => {
-        const href = type === 'ward'
-          ? `/wards/${item.ward_id}/board`
-          : chronicleHrefForWorkItem(item);
+        const PreviewLink = type === 'ward' ? AssignedWardLink : ChronicleIntentLink;
+        const target = type === 'ward'
+          ? { wardId: item.ward_id }
+          : type === 'context' ? { patientId: item.id } : workItemTarget(item);
         const title = type === 'ward' ? item.ward_name : patientLabel(item);
         const meta = type === 'ward'
           ? [item.role_name, item.is_primary ? 'Primary' : null].filter(Boolean).join(' / ')
           : [patientCode(item), item.context_kind ? humanize(item.context_kind) : null].filter(Boolean).join(' / ');
         return (
-          <Link key={item.assignment_id || item.id || title} to={href} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40">
+          <PreviewLink key={item.assignment_id || item.id || item.ward_id || item.patient_id} {...target} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40">
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-foreground">{title}</span>
               {meta ? <span className="block truncate font-mono text-[10px] text-muted-foreground">{meta}</span> : null}
             </span>
             <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          </Link>
+          </PreviewLink>
         );
       })}
     </div>

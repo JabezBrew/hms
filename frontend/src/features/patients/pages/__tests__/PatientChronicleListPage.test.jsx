@@ -450,6 +450,25 @@ describe('PatientChronicleListPage PHI prefetch gating', () => {
     })
   })
 
+  it('marks previous rows as updating and blocks opening a chart until the new page arrives', () => {
+    mockUsePatientSearch.mockReturnValue({
+      data: createSearchResponse(1, createRegistryRows(1)),
+      isPlaceholderData: true,
+      isFetching: true,
+      isLoading: false,
+      refetch: vi.fn(),
+    })
+    renderPage()
+    const row = screen.getByRole('row', { name: /Patient 1/i })
+    expect(row.closest('[aria-busy="true"]')).toHaveAttribute('inert')
+    expect(screen.getByText(/Updating patient list/)).toBeInTheDocument()
+    fireEvent.pointerDown(row)
+    fireEvent.keyDown(row, { key: 'Enter' })
+    fireEvent.click(row)
+    expect(mockPrefetchPatientChronicleData).not.toHaveBeenCalled()
+    expect(row).toBeInTheDocument()
+  })
+
   it('does not prefetch patient detail route or PHI data on mouseenter', async () => {
     const user = userEvent.setup()
     renderPage()

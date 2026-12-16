@@ -6,6 +6,7 @@ import { activeTokenClock, clockGeneration, clockNow, invalidateServerClockReads
 import { CHRONICLE_STARTUP, createConditionalReads, supportsRevalidation } from './conditionalReads';
 import { apiErrorFromEnvelope } from './errors';
 import { attachReadDenial } from './readDenials';
+import { isSpeculativeRead } from './speculativeRead';
 import { appendV2QueryParams, buildV2ApiUrl } from './runtime';
 import { assertNetworkRequestAllowed, currentConfirmedNetworkDecision, currentNetworkAuthorityScope, currentNetworkPrincipal, currentNetworkReadOwnerValue, isLaboratoryPanelMembershipPreview, isNetworkWorkflowWrite, isOwnSessionRequest, networkClockCurrent, resetNetworkAccessGuardForTests, subscribeNetworkOwner, waitForNetworkRequestAccess } from './networkAccessGuard';
 import { assertWriteAttemptDispatchAllowed, attachWriteResponseMetadata, beginWriteAttempt, captureWriteRecoveryRead, confirmWriteAttempt, markWriteAttemptUncertain, recordWriteRecoveryRead, rejectWriteAttempt, resetWriteUncertaintyForTests } from './writeUncertainty';
@@ -29,6 +30,7 @@ export function subscribeV2ClientScope(subscriber) { scopeSubscribers.add(subscr
 // owner only in private RAM: query-key hashes are not identity attestations.
 // Witnesses retain only the epoch, so every actual A -> B -> A remains obsolete.
 let readOwner = null; let readOwnerEpoch = 0;
+export const getV2ReadOwnerEpoch = () => readOwnerEpoch;
 function observeReadOwner() {
   let owner = null;
   try { const principal = currentNetworkPrincipal(); owner = [getAccessToken(), getFacilityCode(), currentNetworkAuthorityScope(), currentNetworkReadOwnerValue(), principal?.id, principal?.facility_id, principal?.active_profile, principal?.session_version, principal?.permission_version]; } catch { /* Unknown owner invalidates existing denial witnesses. */ }
@@ -261,6 +263,11 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const originalNetwork = currentConfirmedNetworkDecision(originTransport, originAuthority);
   const originalNetworkCurrent = () => !originalNetwork || networkClockCurrent(originalNetwork);
   const requestPrincipal = currentNetworkPrincipal();
+  const speculative = isSpeculativeRead(signal);
+  if (speculative && (method !== 'GET' || isOwnSessionRequest(method, path)
+    || !requestPrincipal?.id || !originReadOwnerValue || !originAuthority || !originalNetwork || !getAccessToken())) {
+    throw new DOMException('Intent requires an authorized read.', 'AbortError');
+  }
   const originPrincipal = requestPrincipal ? { ...requestPrincipal } : null;
   assertNetworkRequestAllowed({ method, path, transportScope: originTransport });
 
@@ -293,7 +300,9 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     && !(method === 'POST' && resolvedPath.startsWith('/api/v2/admin/audit-exports/')
       && (await import('./auditExportWriteScope')).isAuditExportDownload(method, resolvedPath));
   const attempt = tracked && originPrincipal?.id ? await beginWriteAttempt({ method, path, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot, unsupportedBody: body instanceof FormData }, { principal: originPrincipal, authority: originAuthority, transport: originTransport }) : null;
-  const readEvidence = !tracked && originPrincipal?.id ? captureWriteRecoveryRead() : [];
+  // A hover never counts as the user's review of an uncertain write. Denials
+  // still invalidate any prior evidence, even on a speculative transport.
+  const readEvidence = !tracked && !speculative && originPrincipal?.id ? captureWriteRecoveryRead() : [];
   try {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (currentNetworkAuthorityScope() !== originAuthority || getV2ClientScopeKey() !== originTransport) throw apiErrorFromEnvelope(403, { error: { code: 'request_scope_changed', message: 'The request context changed. Review this workflow before submitting it again.' } });
@@ -427,8 +436,12 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
       conditional.accept(response, data);
     }
     confirmWriteAttempt(attempt, data);
-    if (!tracked) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: currentRead }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
+    if (!tracked && !speculative) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: currentRead }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
     if (!tracked && signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (speculative) {
+      if (!currentRead() || !sameReadOwner() || admittedReadOwner !== observeReadOwner()) throw new DOMException('The response context changed.', 'AbortError');
+      return data;
+    }
     if (conditional) {
       if (!currentRead()) throw new DOMException('The response context changed.', 'AbortError');
       // Bind the actual GET transport time only. A cached envelope never
@@ -445,7 +458,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   if (
     response.status === 401
     && retryWithRefresh
-    && !skipAuthRefresh
+    && !skipAuthRefresh && !speculative
     && resolvedPath !== '/api/v2/auth/logout'
   ) {
     const assertOrigin = () => { if (currentNetworkAuthorityScope() !== originAuthority) throw apiErrorFromEnvelope(403, { error: { code: 'request_scope_changed', message: 'The signed-in account or access scope changed. Review this workflow before submitting it again.' } }); };
@@ -469,7 +482,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
 
   // A late response from another account or authority cannot prompt the current
   // user. The UI receives only its existing opaque authorization-scope hash.
-  if (response.status === 403 && FACTOR_REQUIRED_CODES.has(data?.error?.code)
+  if (!speculative && response.status === 403 && FACTOR_REQUIRED_CODES.has(data?.error?.code)
     && !signal?.aborted && originPrincipal?.id && originAuthority
     && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport
     && ['id', 'facility_id', 'active_profile'].every((key) => currentNetworkPrincipal()?.[key] === originPrincipal[key])) {

@@ -837,9 +837,20 @@ permissions and access source retain their separate meanings.
 
 Both timeline endpoints expose `id`, `type` and `occurred_at` on the entry.
 Nested clinical data keeps its own field names. Cursor ordering is unchanged.
-The UI derives legacy view fields in memory. Its mounted reader requires
-fresh patient access evidence, so directory navigation may warm route code
-but must leave the startup read to that reader.
+The UI derives legacy view fields in memory. On a ready, authorized connection,
+an explicit Chronicle link can warm route code and the private startup
+validator after 65 ms of pointer or keyboard intent. The prefetch uses
+the scoped startup transport key and abortable adapter. Its only retained
+query value is a short-lived completion flag. Drafts or unsettled writes
+block speculative data reads. A denial still revokes affected access.
+
+The mounted reader adds its own observation identity and always makes
+a fresh authorized request. A speculative response cannot admit a patient,
+set server time, acknowledge a write, or count as recovery evidence. A
+conditional match still requires current patient access. Paginated worklists
+can retain an inert prior page only with the same mounted access proof and
+compatible filters. Never carry these rows across logout, a denial, profile
+or facility changes, or an unconfirmed network decision.
 
 Roll out the compatible frontend first and refresh older open tabs before
 switching the API. Older clients require a redundant lab list. The updated

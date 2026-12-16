@@ -3,11 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey, v2Api, v2Request,
 } from '@/lib/api/v2/client';
+import { markSpeculativeRead } from '@/lib/api/v2/speculativeRead';
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
 import {
   acknowledgeWriteReview, activateWriteUncertainty, assertExactWriteRecoveryReviewCurrent,
   assertWriteRecoveryReadCurrent, getWriteUncertaintySnapshot,
 } from '@/lib/api/v2/writeUncertainty';
+import { subscribeFactorRequirement } from '@/shared/lib/factorRequiredSignal';
 import { serverClock, serverClockSource } from '@/shared/lib/serverClock';
 import { bindModeledNetworkGuard } from '@/tests/networkClockModel';
 
@@ -346,4 +348,63 @@ it('a replaced 304 cannot publish an old recovery review after asynchronous book
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   expect(() => assertExactWriteRecoveryReviewCurrent(latest, id)).not.toThrow();
   await acknowledgeWriteReview(id, principal);
+});
+
+it.each([200, 304])('intent %i warms validators without publishing time or unknown-write review', async status => {
+  activateWriteUncertainty(principal, { authority, transport: getV2ClientScopeKey() });
+  if (status === 304) await read();
+  const id = await loseWrite();
+  const { signal } = new AbortController();
+  markSpeculativeRead(signal);
+  fetch.mockResolvedValueOnce(status === 304 ? unchanged() : ok());
+  const speculative = await read({ signal });
+  expect(serverClockSource(speculative)).toBeNull();
+  expect(() => assertWriteRecoveryReadCurrent(speculative)).toThrow();
+  expect(getWriteUncertaintySnapshot().entries).toMatchObject([{ id, reviewed: false }]);
+  fetch.mockResolvedValueOnce(unchanged());
+  const mounted = await read();
+  expect(condition()).toBe(etag);
+  expect(() => assertExactWriteRecoveryReviewCurrent(mounted, id)).not.toThrow();
+  await acknowledgeWriteReview(id, principal);
+});
+
+it('a speculative denial still revokes earlier evidence', async () => {
+  activateWriteUncertainty(principal, { authority, transport: getV2ClientScopeKey() });
+  const id = await loseWrite();
+  const prior = await read();
+  expect(() => assertExactWriteRecoveryReviewCurrent(prior, id)).not.toThrow();
+  const { signal } = new AbortController();
+  markSpeculativeRead(signal);
+  fetch.mockResolvedValueOnce(Response.json({ error: { code: 'permission_denied' } }, { status: 403 }));
+  await expect(read({ signal })).rejects.toMatchObject({ status: 403 });
+  expect(() => assertExactWriteRecoveryReviewCurrent(prior, id)).toThrow();
+  expect(getWriteUncertaintySnapshot().entries).toMatchObject([{ id, reviewed: false }]);
+});
+
+it('never uses a speculative signal for writes, authentication, or unconfirmed access', async () => {
+  const { signal } = new AbortController();
+  markSpeculativeRead(signal);
+  await expect(read({ method: 'POST', signal })).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(read({ path: '/api/v2/auth/me', signal })).rejects.toMatchObject({ name: 'AbortError' });
+  binding.update({ confirmed: false });
+  await expect(read({ signal })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([401, 403])('a speculative %i cannot trigger token refresh or a credential prompt', async status => {
+  const canRefreshSession = vi.fn(() => true);
+  configureV2ApiClient({ canRefreshSession });
+  const prompt = vi.fn();
+  const unsubscribe = subscribeFactorRequirement(prompt);
+  try {
+    const { signal } = new AbortController();
+    markSpeculativeRead(signal);
+    fetch.mockResolvedValueOnce(Response.json({ error: { code: 'reauth_required' } }, { status }));
+    await expect(read({ signal })).rejects.toMatchObject({ status });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(canRefreshSession).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    unsubscribe();
+  }
 });

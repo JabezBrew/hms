@@ -4,7 +4,7 @@ const PRELOADERS = [
     load: () => import('@/features/patients/pages/PatientChronicleListPage'),
   },
   {
-    test: (pathname) => /^\/patients\/[^/]+\/?$/.test(pathname),
+    test: (pathname) => /^\/patients\/[^/]+(?:\/chronicle)?\/?$/.test(pathname),
     load: () => Promise.all([
       import('@/features/patients/pages/PatientPage'),
       import('@/features/patients/pages/PatientChroniclePage'),
@@ -15,7 +15,7 @@ const PRELOADERS = [
     ]),
   },
   {
-    test: (pathname) => pathname === '/ward-board',
+    test: (pathname) => pathname === '/ward-board' || /^\/wards\/[^/]+\/board\/?$/.test(pathname),
     load: () => import('@/features/ward-board/pages/WardBoardPage'),
   },
   {
@@ -39,7 +39,7 @@ function normalizePathname(pathname) {
   if (!pathname || typeof pathname !== 'string') {
     return '/'
   }
-  return pathname.split('?')[0] || '/'
+  return pathname.split(/[?#]/, 1)[0] || '/'
 }
 
 export function preloadCriticalRouteForPath(pathname) {

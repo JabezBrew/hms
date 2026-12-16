@@ -2,6 +2,7 @@ import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
+import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import { cn } from '@/lib/utils';
 import {
   formatTime,
@@ -144,7 +145,9 @@ function ResultCell({ patient }) {
   );
 }
 
-export function PatientRow({ patient, selected, onOpenDetail }) {
+export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = false }) {
+  // The row opens a task drawer. Only its dedicated link goes to Chronicle.
+  const chronicleIntent = useChronicleIntent(patient?.patient_id, !isPreviousPage, { patientAlias: true });
   const name = getPatientName(patient);
   const mrn = getPatientMrn(patient);
   const bed = getPatientBed(patient);
@@ -154,6 +157,7 @@ export function PatientRow({ patient, selected, onOpenDetail }) {
   const lastObs = patient?.last_vitals_recorded_at ?? patient?.last_obs_at;
   const isCritical = ['critical', 'urgent', 'high'].includes(urgency);
   const handleKeyDown = (event) => {
+    if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onOpenDetail?.();
@@ -227,10 +231,10 @@ export function PatientRow({ patient, selected, onOpenDetail }) {
             {lastEvent ? formatTimestamp(lastEvent) : '—'}
           </span>
           <Link
+            {...chronicleIntent}
             to={patientChronicleHref(patient)}
             onClick={(e) => e.stopPropagation()}
-            className="ml-1 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-            tabIndex={-1}
+            className="ml-1 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
             aria-label={`Open Chronicle for ${name}`}
           >
             <ExternalLink className="size-3 text-muted-foreground hover:text-amber-700" />

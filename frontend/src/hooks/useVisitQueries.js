@@ -2,6 +2,7 @@
  * React Query hooks for outpatient visit lifecycle and triage queue management.
  */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useListPageRead } from '@/shared/hooks/useListPageRead';
 import { visitsApi, triageApi } from '@/features/triage/api';
 import { appointmentKeys } from '@/features/appointments/hooks/useAppointmentQueries';
 import { useAuthScope } from '@/features/auth/useAuthScope';
@@ -228,9 +229,15 @@ export function useTriageQueue(filters = {}, options = {}) {
   const { facilityCode, user } = useAuth();
   const scope = useAuthScope(user);
 
+  const page = useListPageRead({
+    user,
+    enabled: Boolean(facilityCode) && (options.enabled ?? true) && Boolean(filters.page),
+    selection: [facilityCode, filters.view, filters.status],
+    read: ({ signal }) => triageApi.list({ ...filters, signal }),
+  });
   return useQuery({
     queryKey: triageKeys.list(filters, scope),
-    queryFn: ({ signal }) => triageApi.list({ ...filters, signal }),
+    ...page,
     refetchInterval: 15000, // Poll every 15 seconds
     refetchIntervalInBackground: false,
     staleTime: 10000,

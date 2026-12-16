@@ -21,6 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 
+import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import { TABLE_COLUMNS } from './registryConstants';
 import {
   deduplicatePatients,
@@ -28,6 +29,7 @@ import {
   formatDateLabel,
   formatGender,
   getPatientAge,
+  getPatientId,
   getPatientLocationDisplay,
   getPatientRowKey,
 } from './registryHelpers';
@@ -68,6 +70,8 @@ export function SearchResultsSection({
   onPageChange,
   onOpenPatient,
   onPointerDownPatient,
+  canOpenChronicle,
+  isPreviousPage = false,
 }) {
   const uniquePatients = deduplicatePatients(patients);
 
@@ -80,6 +84,7 @@ export function SearchResultsSection({
       onPageChange={onPageChange}
       onOpenPatient={onOpenPatient}
       onPointerDownPatient={onPointerDownPatient}
+      canOpenChronicle={canOpenChronicle && !isPreviousPage}
       isLoading={isLoading}
       searchQuery={searchQuery}
       hasActiveFilters={hasActiveFilters}
@@ -133,6 +138,7 @@ function SearchResultsTable({
   onPageChange,
   onOpenPatient,
   onPointerDownPatient,
+  canOpenChronicle,
   isLoading,
   searchQuery,
   hasActiveFilters,
@@ -194,6 +200,7 @@ function SearchResultsTable({
               isFirstRow={patient === patients[0]}
               onOpenPatient={onOpenPatient}
               onPointerDownPatient={onPointerDownPatient}
+              canOpenChronicle={canOpenChronicle}
             />
           ))}
         </TableBody>
@@ -221,7 +228,9 @@ function PatientSearchResultRow({
   isFirstRow,
   onOpenPatient,
   onPointerDownPatient,
+  canOpenChronicle,
 }) {
+  const intent = useChronicleIntent(getPatientId(patient), canOpenChronicle);
   const age = getPatientAge(patient?.date_of_birth);
   const dobLabel = formatDateLabel(patient?.date_of_birth);
   const dobWithAge = age === null ? dobLabel : `${dobLabel} · ${age}y`;
@@ -231,6 +240,7 @@ function PatientSearchResultRow({
 
   return (
     <TableRow
+      {...intent}
       className="cursor-pointer"
       data-onboarding={isFirstRow ? 'patient-list-row' : undefined}
       onPointerDown={() => onPointerDownPatient(patient)}

@@ -89,11 +89,12 @@ function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorit
 
   const { queue, entries, nextCursor } = useTriageQueuePage({ isRustV2, priority, view, cursors });
   const { cancelEntry } = useTriageActions();
-  const selectedEntry = selection ? entries.find((entry) => entry.id === selection.id) : null;
+  const selectedEntry = selection && !queue.isPlaceholderData ? entries.find((entry) => entry.id === selection.id) : null;
   const selectedEntryIsEligible = entryAllowsAction(selectedEntry, selection?.action, isRustV2, canBookHandoff);
   if (selection && !selectedEntryIsEligible) setSelection(null);
 
   const onAction = (action, entry, trigger) => {
+    if (queue.isPlaceholderData) return;
     const currentEntry = entries.find((row) => row.id === entry.id);
     if (!entryAllowsAction(currentEntry, action, isRustV2, canBookHandoff)) return;
     if (action === 'cancel') {
@@ -107,6 +108,7 @@ function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorit
 
   const closeDialog = () => setSelection(null);
   const changePage = (nextCursors) => {
+    if (queue.isPlaceholderData) return;
     closeDialog();
     setCursors(nextCursors);
   };
@@ -134,9 +136,9 @@ function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorit
         <TriageQueueContent isRustV2={isRustV2} queue={queue} entries={entries} onAction={onAction} cancelPending={cancelEntry.isPending} canBookHandoff={canBookHandoff} />
         {isRustV2 && (cursors.length > 1 || nextCursor) && (
           <nav aria-label="Triage queue pages" className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={queue.isFetching || cursors.length === 1} onClick={() => changePage(cursors.slice(0, -1))}>Previous</Button>
-            <span className="text-sm text-muted-foreground">Page {cursors.length}</span>
-            <Button type="button" variant="outline" size="sm" disabled={queue.isFetching || !nextCursor} onClick={() => changePage([...cursors, nextCursor])}>Next</Button>
+            <Button type="button" variant="outline" size="sm" disabled={queue.isFetching || queue.isPlaceholderData || cursors.length === 1} onClick={() => changePage(cursors.slice(0, -1))}>Previous</Button>
+            <span className="text-sm text-muted-foreground">{queue.isPlaceholderData ? 'Loading…' : `Page ${cursors.length}`}</span>
+            <Button type="button" variant="outline" size="sm" disabled={queue.isFetching || queue.isPlaceholderData || !nextCursor} onClick={() => changePage([...cursors, nextCursor])}>Next</Button>
           </nav>
         )}
       </div>
@@ -178,8 +180,16 @@ function TriageQueueContent({ isRustV2, queue, entries, onAction, cancelPending,
   if (queue.error) return <PageState variant="error" title="Triage queue could not be loaded" action={() => queue.refetch()} fullHeight={false} />;
 
   if (isRustV2) {
-    return entries.length ? <TriageWorkTable {...{ entries, onAction, cancelPending, canBookHandoff }} /> : (
-      <PageState variant="empty" title="No triage entries" fullHeight={false} />
+    const isPreviousPage = Boolean(queue.isPlaceholderData);
+    return (
+      <>
+        {isPreviousPage && <p role="status" className="text-sm text-muted-foreground">Updating triage queue…</p>}
+        <div aria-busy={isPreviousPage} inert={isPreviousPage ? '' : undefined} className={isPreviousPage ? 'opacity-60' : undefined}>
+          {entries.length ? <TriageWorkTable {...{ entries, onAction, cancelPending, canBookHandoff, isPreviousPage }} /> : (
+            <PageState variant="empty" title="No triage entries" fullHeight={false} />
+          )}
+        </div>
+      </>
     );
   }
 

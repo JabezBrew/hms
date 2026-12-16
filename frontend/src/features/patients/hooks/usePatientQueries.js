@@ -1,31 +1,15 @@
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
+import { useListPageRead } from '@/shared/hooks/useListPageRead';
+import { useAuth } from '@/lib/auth';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 import { patientsApi } from '@/features/patients/api';
+import { patientKeys } from '../patientKeys';
+import { chronicleTransport } from './chronicleIntentTransport';
 import { useSearchQuery } from '@/hooks/useSearchQuery';
 import { immutableMetadataQueryOptions } from '@/lib/react-query';
-import { createKeyFactory } from '@/shared/lib/queryKeys';
 import { useObservationQuery, useObservationScope, observationKey, readObservation } from '@/features/laboratory/ordered-definition/readScope';
-import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
-// Query keys
-const baseKeys = createKeyFactory('patients');
-
-export const patientKeys = {
-  ...baseKeys,
-  history: (id) => [...patientKeys.all, 'history', id],
-  recent: () => [...patientKeys.all, 'recent'],
-  validation: () => [...patientKeys.all, 'validation'],
-  context: (params) => [...patientKeys.all, 'context', params],
-  identityLookup: (lookupId) => [...patientKeys.all, 'identity-lookup', lookupId],
-  currentContexts: (id) => [...patientKeys.detail(id), 'current-contexts'],
-  chronicle: (id) => [...patientKeys.detail(id), 'chronicle'],
-  chronicleStartup: (id, params = {}) => [...patientKeys.chronicle(id), 'startup', chronicleKeyParams(params)],
-  chronicleTimeline: (id, params = {}) => [...patientKeys.chronicle(id), 'timeline', chronicleKeyParams(params)],
-};
-
-function chronicleKeyParams(params) {
-  const { search, ...rest } = params;
-  return search ? { ...rest, search_hash: hashQueryValue(search) } : rest;
-}
+export { patientKeys };
 
 const patientSearchKeySalt = (() => {
   const bytes = new Uint32Array(2);
@@ -130,10 +114,22 @@ function chronicleObservationOwner(id, params) {
 
 export function usePatientChronicleStartup(id, params = {}, options = {}) {
   const { enabled = true, staleTime = 30 * 1000, refetchOnMount } = options;
+  const client = useQueryClient();
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const { queryKey, queryFn } = chronicleTransport(id, params, scope);
   return useObservationQuery({
-    queryKey: patientKeys.chronicleStartup(id, params),
+    queryKey,
     readOwner: chronicleObservationOwner(id, params),
-    read: (signal) => patientsApi.getPatientChronicleStartup(id, params, { signal }),
+    read: (signal) => {
+      // Even a response arriving after mount may have been authorized before
+      // it. Cancel any pending warm-up and require a new protected decision.
+      const intent = client.getQueryState(queryKey);
+      if (intent && intent.fetchStatus !== 'idle') {
+        void client.cancelQueries({ queryKey, exact: true, type: 'inactive' });
+      }
+      return queryFn({ signal });
+    },
     enabled: !!id && enabled,
     staleTime,
     refetchOnWindowFocus: false,
@@ -342,10 +338,20 @@ export function useSearchPatients(options = {}) {
  * @returns {Object} Query result
  */
 export function usePatientSearch(params = {}, options = {}) {
-  const { enabled = true, staleTime = 60 * 1000 } = options;
+  const { enabled = true, staleTime = 60 * 1000, directory = false } = options;
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const page = useListPageRead({
+    user,
+    enabled: directory && enabled,
+    // Keep paging, sorting and non-identity filter transitions within one
+    // selection. Never carry matches across a change of patient search.
+    selection: [params.query, params.search, params.patient, params.patient_id, params.ward, params.ward_id, params.attending_id],
+    read: ({ signal }) => patientsApi.searchPatientsWithMeta(params, { signal }),
+  });
   return useQuery({
-    queryKey: [...patientKeys.lists(), 'search', sanitizePatientSearchKeyParams(params)],
-    queryFn: ({ signal }) => patientsApi.searchPatientsWithMeta(params, { signal }),
+    queryKey: [...patientKeys.lists(), directory ? 'directory' : 'search', scope, sanitizePatientSearchKeyParams(params)],
+    ...page,
     enabled,
     staleTime,
   });

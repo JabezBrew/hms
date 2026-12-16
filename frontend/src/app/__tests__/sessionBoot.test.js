@@ -66,3 +66,11 @@ it('shares one speculative import across all patient detail links', () => {
   expect(first).toBeInstanceOf(Promise)
   expect(preloadCriticalRouteForPath('/patients/synthetic-b')).toBe(first)
 })
+
+it('also recognizes nested Chronicle and assigned ward links without caching their targets', () => {
+  const patient = preloadCriticalRouteForPath('/patients/synthetic-a')
+  const ward = preloadCriticalRouteForPath('/ward-board')
+  expect(preloadCriticalRouteForPath('/patients/synthetic-b/chronicle?tab=timeline')).toBe(patient)
+  expect(preloadCriticalRouteForPath('/wards/assigned/board#queue')).toBe(ward)
+  expect(preloadCriticalRouteForPath('/patients/synthetic-b/chronicle/print')).toBeNull()
+})

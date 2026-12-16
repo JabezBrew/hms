@@ -344,6 +344,35 @@ describe('WardBoardPage', () => {
     expect(screen.getAllByText('3')).not.toHaveLength(0);
   });
 
+  it.each(['scope=all', 'scope=all&ward=ward-1'])('ignores a cached all-ward grant after a refresh error (%s)', (query) => {
+    mockIsRustV2ApiMode.mockReturnValue(true);
+    mockUseWardBoardContext.mockReturnValue({
+      data: { can_view_all_wards: true },
+      isError: true,
+      refetch: vi.fn(),
+    });
+    renderPage(`/ward-board?${query}`);
+    expect(screen.getByText('All-ward board unavailable')).toBeInTheDocument();
+    expect(mockUseWardBoard).toHaveBeenLastCalledWith(expect.anything(), { enabled: false });
+    expect(screen.queryByLabelText(/Open ward-board details/)).not.toBeInTheDocument();
+  });
+
+  it('keeps a previous page inert with no drawer or live updates', async () => {
+    mockIsRustV2ApiMode.mockReturnValue(true);
+    mockUseWardBoard.mockReturnValue({
+      data: boardResponse(),
+      isPlaceholderData: true,
+      isFetching: true,
+      refetch: vi.fn(),
+    });
+    renderPage('/ward-board?ward=ward-1&page=2');
+    const [row] = await screen.findAllByLabelText(/Open ward-board details/);
+    expect(row.closest('[aria-busy="true"]')).toHaveAttribute('inert');
+    fireEvent.click(row);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockUseWardBoardLiveUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+  });
+
   it('opens patient work in a side drawer from a stable patient row', async () => {
     renderPage('/ward-board');
 

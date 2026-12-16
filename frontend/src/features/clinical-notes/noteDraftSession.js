@@ -27,6 +27,7 @@ function wardRow({ patientId, admissionId, wardId }) {
 
 export function createNoteDraftSession() {
   const groups = new Map();
+  const patientsWithDrafts = new Set();
   const subscribers = new Set();
   const locked = new Set();
   let counts = new Map();
@@ -35,7 +36,9 @@ export function createNoteDraftSession() {
   // counts and never receive the clinical content.
   function publish() {
     counts = new Map();
+    patientsWithDrafts.clear();
     for (const group of groups.values()) {
+      patientsWithDrafts.add(group.patientId);
       const key = wardRow(group);
       counts.set(key, (counts.get(key) || 0) + group.items.size);
     }
@@ -79,6 +82,7 @@ export function createNoteDraftSession() {
     },
     canStage: context => !locked.has(draftDestination(context)),
     read: key => groups.get(key),
+    hasPatientDraft: patientId => patientsWithDrafts.has(patientId),
     clearPatient: patientId => forget(group => group.patientId === patientId),
     counts: () => counts,
     subscribe: notify => { subscribers.add(notify); return () => subscribers.delete(notify); },

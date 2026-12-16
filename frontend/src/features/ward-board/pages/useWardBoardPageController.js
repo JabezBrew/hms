@@ -197,13 +197,8 @@ export function useWardBoardPageController() {
     page_size: pageSize,
   }), [allWardScope, debouncedSearch, effectiveWard, page, pageSize, queryPatient, view]);
 
-  const canLoadAllWardBoard = !rustV2Mode || Boolean(boardContext?.can_view_all_wards);
-  const shouldLoadBoard = Boolean(
-    fixedWard
-    || effectiveWard
-    || !rustV2Mode
-    || (allWardScope && canLoadAllWardBoard)
-  );
+  const canLoadAllWardBoard = !rustV2Mode || (!isContextError && Boolean(boardContext?.can_view_all_wards));
+  const shouldLoadBoard = !rustV2Mode || (allWardScope ? canLoadAllWardBoard : Boolean(effectiveWard));
 
   const {
     data: boardReadData,
@@ -217,7 +212,8 @@ export function useWardBoardPageController() {
     enabled: shouldLoadBoard,
   });
 
-  const boardData = rustV2Mode && isError ? undefined : boardReadData;
+  const boardData = !shouldLoadBoard || (rustV2Mode && isError) ? undefined : boardReadData;
+  const isPreviousPage = Boolean(isPlaceholderData || searchParam !== debouncedSearch);
   const patients = useMemo(() => getBoardPatients(boardData), [boardData]);
   const summary = useMemo(() => getBoardSummary(boardData, patients), [boardData, patients]);
   const assignedWards = useMemo(
@@ -232,11 +228,11 @@ export function useWardBoardPageController() {
     ? 'All inpatient wards'
     : assignedWardName(assignedWards, effectiveWard) || firstPatientWardName || (effectiveWard ? `Ward ${effectiveWard}` : 'Ward Board');
   const selectedPatient = useMemo(() => {
-    if (selectedPatientId == null) {
+    if (isPreviousPage || selectedPatientId == null) {
       return null;
     }
     return patients.find((patient, index) => rowPatientKey(patient, index) === selectedPatientId) ?? null;
-  }, [patients, selectedPatientId]);
+  }, [patients, selectedPatientId, isPreviousPage]);
   const selectedPatientContext = selectedPatient
     ? [getPatientBed(selectedPatient), getPatientWardName(selectedPatient), getPatientMrn(selectedPatient)]
         .filter(Boolean)
@@ -246,10 +242,10 @@ export function useWardBoardPageController() {
   const resolvedPage = Number(boardData?.page || page);
 
   useEffect(() => {
-    if (boardData?.cursor_missing && resolvedPage !== page) {
+    if (!isPreviousPage && boardData?.cursor_missing && resolvedPage !== page) {
       updateParams({ page: resolvedPage }, { resetPage: false });
     }
-  }, [boardData?.cursor_missing, page, resolvedPage, updateParams]);
+  }, [boardData?.cursor_missing, page, resolvedPage, updateParams, isPreviousPage]);
 
   const showBoardBody = useAfterInitialPaint({
     enabled: Boolean(boardData && !isLoading),
@@ -267,7 +263,7 @@ export function useWardBoardPageController() {
   });
 
   const handleTaskAction = useCallback(({ taskId, action, patientId, admissionId }) => {
-    if (taskRequest.current?.context === taskContext) return;
+    if (isPreviousPage || taskRequest.current?.context === taskContext) return;
     const origin = { context: taskContext };
     taskRequest.current = origin;
     const notifications = captureTaskNotifications();
@@ -288,7 +284,7 @@ export function useWardBoardPageController() {
         },
       }
     );
-  }, [taskMutation, taskContext, captureTaskNotifications]);
+  }, [taskMutation, taskContext, captureTaskNotifications, isPreviousPage]);
 
   const handleSearchChange = useCallback((nextSearch) => {
     setPrivateFilters((current) => ({
@@ -301,11 +297,11 @@ export function useWardBoardPageController() {
   }, [page, setPrivateFilters, updateParams]);
 
   const handleOpenPatientDetail = useCallback((patientId) => {
-    if (patientId == null) {
+    if (isPreviousPage || patientId == null) {
       return;
     }
     setSelectedPatientId(patientId);
-  }, []);
+  }, [isPreviousPage]);
 
   const handleClearFilters = useCallback(() => {
     setPrivateFilters((current) => ({
@@ -329,16 +325,16 @@ export function useWardBoardPageController() {
   }, [updateParams]);
 
   const handlePageChange = useCallback((nextPage) => {
-    updateParams({ page: nextPage }, { resetPage: false });
-  }, [updateParams]);
+    if (!isPreviousPage) updateParams({ page: nextPage }, { resetPage: false });
+  }, [isPreviousPage, updateParams]);
 
   const handleRefresh = useCallback(() => {
     refetch();
   }, [refetch]);
 
   const handleOpenSummary = useCallback(() => {
-    setSummaryOpen((value) => !value);
-  }, []);
+    if (!isPreviousPage) setSummaryOpen((value) => !value);
+  }, [isPreviousPage]);
 
   const handleHandoverMode = useCallback(() => {
     updateParams({ view: 'by-urgency' }, { resetPage: true });
@@ -437,6 +433,7 @@ export function useWardBoardPageController() {
       isError,
       isFetching,
       isLiveConnected,
+      isPreviousPage,
       orderedPatients: patients,
       pageSize,
       pendingAction: pendingAction?.context === taskContext ? pendingAction : null,
@@ -449,7 +446,7 @@ export function useWardBoardPageController() {
       selectedPatientId,
       showBoardBody,
       summary,
-      summaryOpen,
+      summaryOpen: !isPreviousPage && summaryOpen,
       totalCount,
       view,
     },

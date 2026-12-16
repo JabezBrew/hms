@@ -111,9 +111,9 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
   );
 }
 
-function WardBoardHeader({ title, isFetching, isLiveConnected, summary }) {
+function WardBoardHeader({ title, isFetching, isPreviousPage, isLiveConnected, summary }) {
   return (
-    <header data-perf-ready="ward-board" className="shrink-0 border-b border-border bg-card/80 px-6 py-4">
+    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="shrink-0 border-b border-border bg-card/80 px-6 py-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl text-foreground">{title}</h1>
@@ -126,7 +126,7 @@ function WardBoardHeader({ title, isFetching, isLiveConnected, summary }) {
             {isLiveConnected
               ? <Wifi className="size-3.5 text-emerald-500" aria-hidden="true" />
               : <WifiOff className="size-3.5 text-muted-foreground" aria-hidden="true" />}
-            <span>{isFetching ? 'Refreshing...' : isLiveConnected ? 'Live' : 'Fallback'}</span>
+            <span role="status">{isPreviousPage ? 'Updating patient list…' : isFetching ? 'Refreshing...' : isLiveConnected ? 'Live' : 'Fallback'}</span>
           </div>
         </div>
       </div>
@@ -173,6 +173,7 @@ function WardBoardPatientsMain({ board, actions }) {
               <PatientRow
                 key={patientId}
                 patient={patient}
+                isPreviousPage={board.isPreviousPage}
                 selected={selectedPatientId === patientId}
                 onOpenDetail={() => actions.handleOpenPatientDetail(patientId)}
               />
@@ -226,7 +227,11 @@ function WardBoardReadyBody({ board, actions }) {
         onHandoverMode={actions.handleHandoverMode}
       />
 
-      <div className="flex min-h-48 flex-1 overflow-hidden">
+      <div
+        className={`flex min-h-48 flex-1 overflow-hidden${board.isPreviousPage ? ' opacity-60' : ''}`}
+        aria-busy={board.isPreviousPage}
+        inert={board.isPreviousPage ? '' : undefined}
+      >
         <WardBoardPatientsMain board={board} actions={actions} />
 
         <WatchlistPanel
@@ -289,6 +294,7 @@ function WardBoardReadyView({ pageMeta, board, actions }) {
       <WardBoardHeader
         title={board.currentWardLabel}
         isFetching={board.isFetching}
+        isPreviousPage={board.isPreviousPage}
         isLiveConnected={board.isLiveConnected}
         summary={board.summary}
       />

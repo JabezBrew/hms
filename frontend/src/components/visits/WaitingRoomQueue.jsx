@@ -6,10 +6,35 @@ import formatDistanceToNow from 'date-fns/formatDistanceToNow';
 import { ActionCard } from '@/components/dashboard';
 import { useWaitingRoom, useVisitActions } from '@/hooks/useVisitQueries';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import CheckoutDialog from './CheckoutDialog';
 
 function getVisitPatientId(visit) {
   return visit?.patient_id || visit?.patientId || null;
+}
+
+function VisitPatientButton({ visit, onPatientClick }) {
+  const navigate = useNavigate();
+  const target = getVisitPatientId(visit) || visit.patient;
+  const patientId = typeof target === 'string' && target ? target : null;
+  const intent = useChronicleIntent(patientId, Boolean(patientId && !onPatientClick), { patientAlias: true });
+  const open = () => {
+    if (onPatientClick) return onPatientClick(visit);
+    if (!patientId) return;
+    const query = visit.encounter_id ? `?${new URLSearchParams({ visit: visit.encounter_id })}` : '';
+    navigate(`/patients/${encodeURIComponent(patientId)}${query}`);
+  };
+
+  return (
+    <button
+      type="button"
+      className="cursor-pointer bg-transparent p-0 text-left hover:underline"
+      onClick={open}
+      {...intent}
+    >
+      #{visit.queue_number} {visit.patient_name}
+    </button>
+  );
 }
 
 function getVisitActionId(visit) {
@@ -56,21 +81,6 @@ export function WaitingRoomQueue({
       readyCheckout: queue.filter((v) => v.visit_status === 'ready_checkout'),
     };
   }, [queue]);
-
-  const handlePatientClick = (visit) => {
-    const patientId = getVisitPatientId(visit);
-    if (onPatientClick) {
-      onPatientClick(visit);
-    } else {
-      // Default: navigate to patient chronicle
-      const params = new URLSearchParams();
-      if (visit.encounter_id) {
-        params.set('visit', String(visit.encounter_id));
-      }
-      const query = params.toString();
-      navigate(`/patients/${patientId}${query ? `?${query}` : ''}`);
-    }
-  };
 
   const getClinicalActions = (visit) => {
     const vitalsPath = patientChronicleActionPath(visit, 'vitals');
@@ -198,15 +208,7 @@ export function WaitingRoomQueue({
                   key={getVisitActionId(visit)}
                   role="article"
                   aria-label={visit.patient_name}
-                  title={
-                    <button
-                      type="button"
-                      className="cursor-pointer bg-transparent p-0 text-left hover:underline"
-                      onClick={() => handlePatientClick(visit)}
-                    >
-                      #{visit.queue_number} {visit.patient_name}
-                    </button>
-                  }
+                  title={<VisitPatientButton visit={visit} onPatientClick={onPatientClick} />}
                   status="stable"
                   className={targetVisitClassName(visit)}
                   data-omni-target={isTargetVisit(visit) ? 'true' : undefined}
@@ -246,15 +248,7 @@ export function WaitingRoomQueue({
                   key={getVisitActionId(visit)}
                   role="article"
                   aria-label={visit.patient_name}
-                  title={
-                    <button
-                      type="button"
-                      className="cursor-pointer bg-transparent p-0 text-left hover:underline"
-                      onClick={() => handlePatientClick(visit)}
-                    >
-                      #{visit.queue_number} {visit.patient_name}
-                    </button>
-                  }
+                  title={<VisitPatientButton visit={visit} onPatientClick={onPatientClick} />}
                   status="warning"
                   className={targetVisitClassName(visit)}
                   data-omni-target={isTargetVisit(visit) ? 'true' : undefined}
@@ -294,15 +288,7 @@ export function WaitingRoomQueue({
                   key={getVisitActionId(visit)}
                   role="article"
                   aria-label={visit.patient_name}
-                  title={
-                    <button
-                      type="button"
-                      className="cursor-pointer bg-transparent p-0 text-left hover:underline"
-                      onClick={() => handlePatientClick(visit)}
-                    >
-                      #{visit.queue_number} {visit.patient_name}
-                    </button>
-                  }
+                  title={<VisitPatientButton visit={visit} onPatientClick={onPatientClick} />}
                   status="info"
                   className={targetVisitClassName(visit)}
                   data-omni-target={isTargetVisit(visit) ? 'true' : undefined}

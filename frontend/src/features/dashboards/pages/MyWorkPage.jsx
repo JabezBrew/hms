@@ -211,7 +211,7 @@ function getAreaPreview(key, myWork) {
     return {
       items: myWork.patient_context?.recent_patients || [],
       hasMore: Boolean(myWork.patient_context?.has_more_recent_patients),
-      type: 'patient',
+      type: 'context',
     };
   }
 

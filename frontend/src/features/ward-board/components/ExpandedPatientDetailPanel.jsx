@@ -8,6 +8,7 @@ import { AuthContext } from '@/lib/auth/AuthContext';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { userHasCapability } from '@/shared/lib/access';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
+import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -248,6 +249,9 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
     : null;
   const { data, isLoading, isError, error } = useWardBoardPatient(patientId, { admissionId, enabled: canReadTasks });
   const detail = canReadTasks && !isError && data && typeof data === 'object' ? { ...patient, ...data } : patient;
+  const canWarm = !isError && !isLoading && detail?.patient_id === patient?.patient_id;
+  const chronicleIntent = useChronicleIntent(patient?.patient_id, canWarm, { patientAlias: true });
+  const releaseIntent = useChronicleIntent(patient?.patient_id, canWarm && Boolean(nursingRelease));
   const tasks = canReadTasks && !isError ? getPatientTasks(detail) : [];
 
   return (
@@ -275,6 +279,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
                   Patient Work
                 </h3>
                 <Link
+                  {...chronicleIntent}
                   to={patientChronicleHref(detail)}
                   className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-amber-700"
                 >
@@ -284,13 +289,14 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
               </div>
               <div className="mb-3 flex flex-wrap gap-2">
                 {nursingRelease && <Button asChild size="sm" variant="outline">
-                  <Link to={`/patients/${encodeURIComponent(patientId)}/chronicle#nursing-release`} state={{ nursingRelease }}>
+                  <Link {...releaseIntent} to={`/patients/${encodeURIComponent(patientId)}/chronicle#nursing-release`} state={{ nursingRelease }}>
                     Review nursing release
                   </Link>
                 </Button>}
                 {PATIENT_CHRONICLE_QUICK_ACTIONS.map((item) => (
                   <Link
                     key={item.action}
+                    {...chronicleIntent}
                     to={patientChronicleActionHref(detail, item.action)}
                     className="rounded-md border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-amber-300 hover:text-amber-700"
                   >

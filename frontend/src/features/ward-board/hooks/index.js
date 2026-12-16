@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useListPageRead } from '@/shared/hooks/useListPageRead';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
 import { useAuthScope } from '@/features/auth/useAuthScope';
@@ -369,6 +370,7 @@ function useWardSelection(filters) {
   const scope = useAuthScope(user);
   const detailScope = authorizationScope(user, getV2ClientScopeKey());
   return {
+    user,
     boardKey: wardBoardKeys.board(filters, isRustV2ApiMode() ? scope : null),
     detailKey: (row) => wardBoardKeys.patientScoped(row.patient_id, row.admission_id, detailScope),
     facility: user?.accessContext?.facility_id,
@@ -380,10 +382,12 @@ function useWardSelection(filters) {
 export function useWardBoard(filters = {}, options = {}) {
   const queryClient = useQueryClient();
   const rust = isRustV2ApiMode();
-  const { boardKey: queryKey, detailKey } = useWardSelection(filters);
-  return useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
+  const { user, boardKey: queryKey, detailKey } = useWardSelection(filters);
+  const readOptions = useListPageRead({
+    user,
+    enabled: rust && options.enabled !== false && !Object.hasOwn(options, 'placeholderData'),
+    selection: [filters.ward, filters.ward_id, filters.scope, filters.patient, filters.patient_id, filters.search],
+    read: async ({ signal }) => {
       const board = await wardBoardApi.getBoard(filters, { signal });
       if (!rust) return board;
       const page = supportsQueuePatch(filters) ? await withAdmissionKeys(board) : board;
@@ -391,20 +395,15 @@ export function useWardBoard(filters = {}, options = {}) {
       reconcileWardDrawers(queryClient, queryKey, detailKey, page);
       return page;
     },
+  });
+  return useQuery({
+    queryKey,
+    ...readOptions,
     staleTime: 15 * 1000,
     // Realtime covers placement and task summaries. The rest of the board
     // still needs a periodic authorized read.
     refetchInterval: rust ? wardSnapshotInterval(BOARD_REFRESH_INTERVAL) : false,
-    ...(rust ? { retry: false } : {}),
-    placeholderData: (previousData, previousQuery) => {
-      if (!rust) return previousData;
-      const current = queryKey.at(-1);
-      const previous = previousQuery?.queryKey.at(-1);
-      const sameSelection = ['ward', 'ward_id', 'scope', 'patient', 'search'].every(
-        (key) => previous?.filters?.[key] === current.filters[key],
-      );
-      return previous?.scope === current.scope && sameSelection ? previousData : undefined;
-    },
+    ...(rust ? { retry: false } : { placeholderData: keepPreviousData }),
     ...options,
   });
 }

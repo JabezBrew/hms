@@ -21,6 +21,7 @@ import {
   createEmptyFilters,
   getPatientId,
 } from '@/features/patients/chronicle-list/registryHelpers';
+import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess';
 import { prefetchPatientChronicleData } from '@/features/patients/prefetch';
 import { usePatientSearch } from '@/features/patients/hooks/usePatientQueries';
 import { useDebounce } from '@/hooks/use-debounce';
@@ -31,16 +32,6 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
 const REGISTRY_HISTORY_STATE_KEY = 'patientRegistryState';
-const CLINICAL_DIRECTORY_ROLES = new Set([
-  'admin',
-  'doctor',
-  'nurse',
-  'head_nurse',
-  'nurse_practitioner',
-  'inpatient_doctor',
-  'practitioner',
-  'physician',
-]);
 
 function serializeFilterDate(value) {
   if (!value) return null;
@@ -134,7 +125,7 @@ const PatientChronicleListPage = () => {
   } = location;
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canOpenChronicle = CLINICAL_DIRECTORY_ROLES.has(user?.role);
+  const canOpenChronicle = patientAliasOpensChronicle(user);
   const [initialRegistryState] = useState(() => hydrateRegistryState(routeState));
   const [searchQuery, setSearchQuery] = useState(initialRegistryState.searchQuery);
   const [searchOrdering, setSearchOrdering] = useState(initialRegistryState.searchOrdering);
@@ -200,11 +191,14 @@ const PatientChronicleListPage = () => {
   const {
     data: searchResults,
     isLoading: isSearchLoading,
+    isPlaceholderData,
+    error: searchError,
     refetch: refetchSearch,
-  } = usePatientSearch(searchParams, { enabled: true });
+  } = usePatientSearch(searchParams, { enabled: true, directory: true });
+  const isPreviousPage = Boolean(isPlaceholderData || searchQuery !== debouncedSearchQuery);
 
   const hasSearchQuery = searchQuery.length > 0;
-  const searchPatients = useMemo(() => normalizeApiResults(searchResults), [searchResults]);
+  const searchPatients = useMemo(() => searchError ? [] : normalizeApiResults(searchResults), [searchError, searchResults]);
   const searchMeta = useMemo(() => buildSearchResultMeta({
     searchResults,
     searchPage,
@@ -261,6 +255,7 @@ const PatientChronicleListPage = () => {
   };
 
   const handleOpenPatient = (patient) => {
+    if (isPreviousPage) return;
     const patientId = getPatientId(patient);
     if (patientId) {
       if (canOpenChronicle) {
@@ -278,6 +273,7 @@ const PatientChronicleListPage = () => {
   };
 
   const handlePointerDownPatient = (patient) => {
+    if (isPreviousPage) return;
     const patientId = getPatientId(patient);
     if (patientId && canOpenChronicle) {
       prefetchPatientChronicleData(queryClient, patientId, { mode: 'navigation' });
@@ -294,7 +290,7 @@ const PatientChronicleListPage = () => {
   };
 
   const handleSearchPageChange = (nextPage) => {
-    if (!Number.isFinite(nextPage)) return;
+    if (isPreviousPage || !Number.isFinite(nextPage)) return;
     const maxPage = searchMeta.pagination.totalResultsExact
       ? searchMeta.pagination.totalPages
       : (searchMeta.pagination.hasNextPage ? searchMeta.currentPage + 1 : searchMeta.currentPage);
@@ -330,7 +326,7 @@ const PatientChronicleListPage = () => {
           appliedFilters,
           hasActiveFilters,
           hasSearchSignal,
-          searchSummary: searchMeta.summary,
+          searchSummary: isPreviousPage || searchError ? '' : searchMeta.summary,
         }}
         handlers={{
           onAddPatient: () => navigate('/patients/create'),
@@ -346,33 +342,39 @@ const PatientChronicleListPage = () => {
       />
 
       <div
-        data-perf-ready={isSearchLoading ? undefined : 'patient-registry'}
+        data-perf-ready={isSearchLoading || isPreviousPage || searchError ? undefined : 'patient-registry'}
         className="p-4 sm:p-6 space-y-8"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-muted-foreground">
             <Search className="size-4" aria-hidden="true" />
             <h2 className="font-heading text-sm font-medium text-foreground">
-              {listHeaderLabel}
+              {isPreviousPage ? 'Updating patient list…' : listHeaderLabel}
             </h2>
-            {searchMeta.totalLabel ? (
+            {!isPreviousPage && !searchError && searchMeta.totalLabel ? (
               <span className="text-xs">({searchMeta.totalLabel})</span>
             ) : null}
           </div>
           <PatientListRefreshButton onRefresh={refetchSearch} />
         </div>
-        <SearchResultsSection
-          patients={searchPatients}
-          isLoading={isSearchLoading}
-          searchQuery={effectiveSearchQuery}
-          hasActiveFilters={hasActiveFilters}
-          ordering={searchOrdering}
-          onOrderingChange={handleSearchOrderingChange}
-          pagination={searchMeta.pagination}
-          onPageChange={handleSearchPageChange}
-          onOpenPatient={handleOpenPatient}
-          onPointerDownPatient={handlePointerDownPatient}
-        />
+        {searchError ? <p role="alert">Patient list unavailable. Refresh to try again.</p> : (
+          <div aria-busy={isPreviousPage} inert={isPreviousPage ? '' : undefined} className={isPreviousPage ? 'opacity-60' : undefined}>
+            <SearchResultsSection
+              patients={searchPatients}
+              canOpenChronicle={canOpenChronicle}
+              isPreviousPage={isPreviousPage}
+              isLoading={isSearchLoading}
+              searchQuery={effectiveSearchQuery}
+              hasActiveFilters={hasActiveFilters}
+              ordering={searchOrdering}
+              onOrderingChange={handleSearchOrderingChange}
+              pagination={searchMeta.pagination}
+              onPageChange={handleSearchPageChange}
+              onOpenPatient={handleOpenPatient}
+              onPointerDownPatient={handlePointerDownPatient}
+            />
+          </div>
+        )}
       </div>
     </PageShell>
   );
