@@ -47,7 +47,7 @@ function shellAssets(html, bundle) {
   const auth = Object.values(bundle).find(file =>
     file.facadeModuleId?.endsWith('/src/lib/auth/AuthSessionProvider.jsx'))
   if (auth) add('/' + auth.fileName)
-  return { entry, assets: [...assets] }
+  return { entry, assets }
 }
 
 export function swPrecache({ commit, builtAt }) {
@@ -76,10 +76,10 @@ export function swPrecache({ commit, builtAt }) {
         // Lazy caching is limited to files Vite actually emitted. A path that
         // happens to look hashed is insufficient evidence that it is public.
         const chunks = Object.keys(bundle).map(name => '/' + name)
-          .filter(url => HASHED_OUTPUT.test(url) && !assets.includes(url))
-        const manifest = { version, entry, assets, chunks, commit, builtAt }
+          .filter(url => HASHED_OUTPUT.test(url) && !assets.has(url))
+        const manifest = { version, entry, assets: [...assets], chunks, commit, builtAt }
         writeFileSync(workerPath, `self.__HMS_PRECACHE__ = ${JSON.stringify(manifest)};\n${worker}`)
-        this.info(`HMS shell precache: ${assets.length} assets, ${bytes} bytes including HTML (gzip + raw fonts)`)
+        this.info(`HMS shell precache: ${assets.size} assets, ${bytes} bytes including HTML (gzip + raw fonts)`)
       },
     },
   }
