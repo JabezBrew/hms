@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/auth';
-import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
+import { clinicalResumeOptions, retryPreviewRead, useClinicalPollInterval } from '@/shared/hooks/useClinicalPollInterval';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
@@ -33,7 +33,7 @@ import {
   useMarkNotificationRead,
 } from '@/features/referrals/hooks';
 import { useNotificationWebSocket } from '@/hooks/useWebSocket';
-import { useShellRealtimeRefresh } from '@/hooks/websocket/useShellRealtimeRefresh';
+import { referralPreviewParams, useShellRealtimeRefresh } from '@/hooks/websocket/useShellRealtimeRefresh';
 import { referralsApi } from '@/features/referrals/api';
 import { referralKeys } from '@/hooks/useReferralQueries';
 
@@ -94,7 +94,7 @@ const NotificationCenter = () => {
   const hasAppointmentAccess = appointmentRole && (!rust || reads.appointmentPreview);
   const hasReferralAccess = isDoctor && (!rust || reads.notifications);
   useShellRealtimeRefresh({ user, facilityCode, scope, visible: isPageActive, referralPreview: hasReferralAccess });
-  const referralPollInterval = useFallbackPollInterval(
+  const referralPollInterval = useClinicalPollInterval(
     rust && hasReferralAccess && open && isPageActive ? REFERRAL_POLL_INTERVAL : false,
   );
 
@@ -110,7 +110,7 @@ const NotificationCenter = () => {
 
   // Referral notifications (only for doctors)
   const referralQuery = useReferralNotifications(
-    { page_size: 20, ...(rust ? { authorizationScope: scope } : {}) },
+    referralPreviewParams(rust ? scope : null),
     { enabled: hasReferralAccess && isPageActive, refetchInterval: referralPollInterval }
   );
   const legacyReferralCount = useReferralNotificationCount({ enabled: !rust && hasReferralAccess && isPageActive });
@@ -120,7 +120,8 @@ const NotificationCenter = () => {
     queryFn: async ({ signal }) => (await referralsApi.getNotifications({ status: 'unread', page_size: 100 }, { signal })).length,
     staleTime: 5 * 60 * 1000,
     refetchInterval: referralPollInterval,
-    refetchIntervalInBackground: false,
+    ...clinicalResumeOptions,
+    retry: retryPreviewRead,
     enabled: rust && hasReferralAccess && isPageActive,
   });
   const referralCountQuery = rust ? rustReferralCount : legacyReferralCount;

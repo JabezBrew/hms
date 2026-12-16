@@ -2,16 +2,6 @@ import { notifyManager } from '@tanstack/react-query';
 import { UUID, validRealtimePatch } from '@/hooks/websocket/realtimeDelta';
 import { taskRoutingKnown } from '@/features/nursing/records/taskRouting';
 
-// setQueriesData restarts the polling timer. Repeated queue patches must
-// not postpone the next full check of alerts, placements and medications.
-export function wardSnapshotInterval(interval) {
-  if (typeof interval !== 'number' || interval <= 0) return interval;
-  return ({ state }) => {
-    if (!state.data?.queue_last_updated || state.fetchStatus !== 'idle' || state.status !== 'success') return interval;
-    return Math.min(interval, Math.max(1, state.dataUpdatedAt + interval - Date.now()));
-  };
-}
-
 // Resolve the opaque row aliases on the bounded HTTP page. Delivery stays
 // synchronous, with no opportunity for a scope switch during a cache patch.
 export async function withAdmissionKeys(board) {

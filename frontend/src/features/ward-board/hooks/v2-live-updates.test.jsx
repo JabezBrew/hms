@@ -101,7 +101,9 @@ describe('useWardBoardLiveUpdates in Rust V2 mode', () => {
     await waitFor(() => expect(result.current.board.isSuccess).toBe(true));
     expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', true, expect.any(Function), wardId, expect.any(Function));
     const [query] = queryClient.getQueryCache().getAll();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(query.state.dataUpdatedAt);
     expect(query.options.refetchInterval(query)).toBe(30_000);
+    clock.mockRestore();
     expect(JSON.stringify(query.queryKey)).not.toContain(filters.patient);
     act(() => useRustRealtime.mock.lastCall[2]());
     expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: query.queryKey, exact: true, type: 'active' });

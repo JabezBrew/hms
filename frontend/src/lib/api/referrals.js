@@ -2,7 +2,7 @@
  * Referrals API service
  */
 import { apiClient, handleApiError } from '../api-client';
-import { handleV2ApiError } from './v2/errors';
+import { clinicalReadError, handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
 import { v2Api } from './v2/client';
 
@@ -686,7 +686,7 @@ export const referralsApi = {
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
-        throw new Error(handleV2ApiError(error, 'Failed to fetch referral notifications'));
+        throw clinicalReadError(error, 'Failed to fetch referral notifications');
       }
       throw new Error(handleApiError(error, 'Failed to fetch referral notifications'));
     }

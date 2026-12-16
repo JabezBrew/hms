@@ -18,9 +18,11 @@ import {
 import { MyWorkPreviewList } from '@/features/care-areas/components/CareAreaWorkTables';
 import { useCareAreaMyWork } from '@/features/care-areas/hooks/useCareAreaQueries';
 import { useDashboardModuleGates } from '@/features/dashboards/hooks';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
+import { clinicalResumeOptions, retryPreviewRead, useClinicalPollInterval } from '@/shared/hooks/useClinicalPollInterval';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
 const WORK_AREAS = [
@@ -68,14 +70,22 @@ const WORK_AREAS = [
 
 export default function MyWorkPage() {
   const moduleGate = useDashboardModuleGates();
+  const visibleAreas = WORK_AREAS.filter((area) => moduleGate.canUse(area.features));
+  const hasPreview = visibleAreas.some((area) => area.key !== 'directory');
+  const refetchInterval = useClinicalPollInterval();
   const myWorkQuery = useCareAreaMyWork({
     enabled: moduleGate.hasFeatureMap,
+    ...(isRustV2ApiMode() && { retry: retryPreviewRead }),
+    // Empty previews can gain a triage assignment without a dashboard event.
+    ...(isRustV2ApiMode() && hasPreview && !moduleGate.isError && !moduleGate.admissionDenied && {
+      ...clinicalResumeOptions,
+      refetchInterval,
+    }),
   });
   const pageMeta = usePageMeta({
     title: 'My Work | Hospital Management System',
     breadcrumbs: [{ label: 'My Work', path: '/my-work' }],
   });
-  const visibleAreas = WORK_AREAS.filter((area) => moduleGate.canUse(area.features));
 
   return (
     <PageShell>

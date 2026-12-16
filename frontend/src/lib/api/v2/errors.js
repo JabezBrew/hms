@@ -28,3 +28,15 @@ export function handleV2ApiError(error, defaultMessage = 'An error occurred') {
   }
   return error?.message || defaultMessage;
 }
+
+// Polling needs to distinguish an access denial from a transient network
+// failure. Keep the response envelope out of the observer's error state.
+export function clinicalReadError(error, message) {
+  if (error?.name === 'AbortError') return error;
+  const failure = new Error(handleV2ApiError(error, message));
+  if ((error?.status === 401 || error?.status === 403)
+    && !['session_confirmation_pending', 'network_access_unconfirmed'].includes(error?.data?.error?.code ?? error?.code)) {
+    failure.status = error.status;
+  }
+  return failure;
+}

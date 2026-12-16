@@ -2,8 +2,10 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { dashboardKeys, useAdminDashboardV2Summary } from '@/hooks/useDashboardQueries';
 import { AuthContext } from '@/lib/auth/AuthContext';
-import { __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey, preloadV2Client } from '@/lib/api/v2/client';
+import { queryClient } from '@/lib/react-query';
 import { authorizationIdentity } from '@/shared/lib/authorizationScope';
 import { bindModeledNetworkGuard, ModeledReadOnlyModeProvider } from '@/tests/networkClockModel';
 import { useRustRealtime } from './useRustRealtime';
@@ -219,8 +221,7 @@ it('connects both active shell channels and invalidates only their current query
   expect(refresh.mock.calls).toEqual([
     [{ queryKey: ['doctor-dashboard', 'opaque-scope'], type: 'active', exact: true }, { cancelRefetch: true }],
     [{ queryKey: ['inbox'], type: 'active' }, { cancelRefetch: false }],
-    [{ queryKey: ['referralNotifications', { authorizationScope: 'opaque-scope' }], type: 'active' }, { cancelRefetch: false }],
-    [{ queryKey: ['referralNotificationCount', 'opaque-scope'], type: 'active' }, { cancelRefetch: false }],
+    // No mounted preview queries to invalidate.
   ]);
 });
 
@@ -233,6 +234,130 @@ const dashboardHint = {
 const dashboardUpdate = {
   ...dashboardHint, previous_version: 45, version: 79, patch: { generated_at: at },
 };
+
+it('drops a queued Ward burst while hidden and accepts only the new subscription on return', () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  const hidden = vi.spyOn(document, 'hidden', 'get');
+  function show(visible) {
+    visibility.mockReturnValue(visible ? 'visible' : 'hidden');
+    hidden.mockReturnValue(!visible);
+    act(() => { document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); });
+  }
+  const board = version => scopedHint('ward_board', 'ward_board.projection_freshness',
+    'ward_board_projection', 'placement_revision', { version });
+  const { result } = renderHook(() => useRustRealtime('ward_board', true, invalidate, targetId, () => false),
+    { wrapper: Wrapper });
+  const [first] = Socket.connections;
+  const delayed = first.onmessage;
+  act(() => {
+    for (let i = 1; i <= 100; i++) first.onmessage(board(i));
+  });
+  // One subscription baseline and one leading refresh for the burst.
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  expect(result.current).toBe(true);
+  show(false);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(result.current).toBe(false);
+  act(() => {
+    delayed(board(101));
+    vi.advanceTimersByTime(120_000);
+  });
+  expect(Socket.connections).toHaveLength(1);
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  show(true);
+  expect(Socket.connections).toHaveLength(2);
+  const second = Socket.connections[1];
+  act(() => {
+    second.onopen();
+    delayed(board(102));
+  });
+  expect(result.current).toBe(false);
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  act(() => {
+    second.onmessage(board(1));
+    delayed(board(103));
+    vi.advanceTimersByTime(5_000);
+  });
+  expect(result.current).toBe(true);
+  expect(invalidate).toHaveBeenCalledTimes(3);
+});
+
+const snapshot = value => Response.json({
+  data: { deployment_profile: 'hospital', generated_at: at, metrics: [{ key: 'waiting_visits', value }] },
+});
+const tick = ms => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+async function mountDashboard(read) {
+  await preloadV2Client();
+  vi.stubGlobal('fetch', read);
+  const client = new QueryClient({ defaultOptions: queryClient.getDefaultOptions() });
+  const scope = 'opaque-scope';
+  const filters = { window: 'today' };
+  const queryKey = [...dashboardKeys.adminV2Root(filters), scope];
+  auth = { ...auth, facilityCode: user.facilityCode };
+  function DashboardWrapper({ children }) {
+    return <Wrapper><MemoryRouter initialEntries={['/dashboards/admin']}><QueryClientProvider client={client}>
+      {children}
+    </QueryClientProvider></MemoryRouter></Wrapper>;
+  }
+  renderHook(() => {
+    useShellRealtimeRefresh({ user, facilityCode: user.facilityCode, scope, visible: true });
+    return useAdminDashboardV2Summary(filters, { queryKey });
+  }, { wrapper: DashboardWrapper });
+  await tick(0);
+  const [first] = Socket.connections;
+  act(() => first.onmessage(hint(dashboardHint)));
+  await tick(0);
+  return { first, value: () => client.getQueryData(queryKey).metrics[0].value };
+}
+
+it('supersedes a dashboard reconnect read once when the socket rejoins and ignores the late response', async () => {
+  const pending = Promise.withResolvers();
+  const read = vi.fn().mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce(snapshot(2))
+    .mockReturnValueOnce(pending.promise).mockImplementation(() => Promise.resolve(snapshot(4)));
+  const { first, value } = await mountDashboard(read);
+  const delayed = first.onmessage;
+  await tick(11_000);
+  expect(value()).toBe(2);
+  act(() => {
+    window.dispatchEvent(new Event('offline'));
+    first.onclose({ code: 1006 });
+    window.dispatchEvent(new Event('online'));
+  });
+  await tick(1_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  const { signal } = read.mock.lastCall[1];
+  expect(signal.aborted).toBe(false);
+  const second = Socket.connections.at(-1);
+  act(() => {
+    second.onmessage(hint(dashboardUpdate));
+    delayed(hint(dashboardUpdate));
+  });
+  await tick(0);
+  expect(signal.aborted).toBe(true);
+  expect(value()).toBe(4);
+  pending.resolve(snapshot(3));
+  await tick(5_000);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(value()).toBe(4);
+});
+
+it('continues dashboard polling when a reconnect stays silent after the opening deadline', async () => {
+  const read = vi.fn().mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce(snapshot(2))
+    .mockImplementation(() => Promise.resolve(snapshot(3)));
+  const { first, value } = await mountDashboard(read);
+  act(() => first.onclose({ code: 1006 }));
+  await tick(1_000);
+  const second = Socket.connections.at(-1);
+  act(() => second.onopen());
+  await tick(28_999);
+  expect(second.close).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(value()).toBe(2);
+  await tick(1);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(value()).toBe(3);
+});
 
 it('opts in only with a patch handler and applies ordered frames immediately using the current callback', () => {
   const original = vi.fn();

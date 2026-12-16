@@ -4,6 +4,7 @@ import { referralsApi } from '@/features/referrals/api';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 import { AuthContext } from '@/lib/auth/AuthContext';
+import { clinicalResumeOptions, retryPreviewRead } from '@/shared/hooks/useClinicalPollInterval';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 
 // Query keys
@@ -237,6 +238,7 @@ export function useReferralNotifications(params = {}, options = {}) {
   return useQuery({
     queryKey: [...referralKeys.notifications(), params],
     queryFn: ({ signal }) => referralsApi.getNotifications(params, { signal }),
+    ...(params.authorizationScope && { ...clinicalResumeOptions, retry: retryPreviewRead }),
     staleTime: 30 * 1000, // 30 seconds
     refetchInterval,
     refetchIntervalInBackground: false,

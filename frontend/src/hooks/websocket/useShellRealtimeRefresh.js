@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
+import { canResumeClinicalRead } from '@/shared/hooks/useClinicalPollInterval';
 import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
 import { buildMyWorkScope, careAreaKeys } from '@/features/care-areas/hooks/useCareAreaQueries';
 import { patchRustDashboardFreshness } from '@/features/dashboards/hooks/realtimePatchesLiveUpdates';
@@ -19,6 +20,34 @@ function refreshSnapshot(client, queryKey, onlyIfMounted = false) {
     void client.cancelQueries(filters);
   }
   void client.invalidateQueries(filters, { cancelRefetch: true });
+}
+
+export function referralPreviewParams(scope) {
+  return { page_size: 20, ...(scope ? { authorizationScope: scope } : {}) };
+}
+
+const pendingRefreshes = new WeakSet();
+
+function refreshPreview(client, queryKey) {
+  const filters = { queryKey, type: 'active', exact: true };
+  const query = client.getQueryCache().find(filters);
+  if (!query || !canResumeClinicalRead(query)) return;
+
+  // Replace a poll that predates a hint. If another hint arrives during
+  // that replacement, let the slow GET finish and run one trailing check.
+  // A continuous stream must not keep aborting all visible updates.
+  const pending = query.promise;
+  if (query.state.isInvalidated && query.state.fetchStatus === 'fetching' && pending) {
+    if (pendingRefreshes.has(pending)) return;
+    pendingRefreshes.add(pending);
+    void pending.then(() => {
+      if (query.promise !== pending || query.state.fetchStatus !== 'idle'
+        || client.getQueryCache().find(filters) !== query || !canResumeClinicalRead(query)) return;
+      refreshSnapshot(client, queryKey, true);
+    }, () => {}); // No automatic retry of a failed or cancelled reconciliation.
+    return;
+  }
+  refreshSnapshot(client, queryKey, true);
 }
 
 export function useShellRealtimeRefresh({ user, facilityCode, scope, visible, referralPreview }) {
@@ -46,8 +75,11 @@ export function useShellRealtimeRefresh({ user, facilityCode, scope, visible, re
       refreshCapacity();
       return;
     }
+    if (pathname === '/my-work') {
+      refreshPreview(client, careAreaKeys.myWork(buildMyWorkScope(user, facilityCode)));
+      return;
+    }
     refresh(dashboardKeys.all);
-    if (pathname === '/my-work') refresh(careAreaKeys.myWork(buildMyWorkScope(user, facilityCode)));
   }, undefined, snapshotKey ? delta => {
     if (!patchRustDashboardFreshness(client, snapshotKey, delta, user?.accessContext)) return false;
     refreshCapacity();
@@ -55,9 +87,9 @@ export function useShellRealtimeRefresh({ user, facilityCode, scope, visible, re
   } : undefined);
   useRustRealtime('notifications', visible && access.notifications, () => {
     refresh(inboxKeys.all);
-    if (referralPreview) {
-      refresh([...referralKeys.notifications(), { authorizationScope: scope }]);
-      refresh([...referralKeys.notificationCount(), scope]);
+    if (referralPreview && scope) {
+      refreshPreview(client, [...referralKeys.notifications(), referralPreviewParams(scope)]);
+      refreshPreview(client, [...referralKeys.notificationCount(), scope]);
     }
   });
 }

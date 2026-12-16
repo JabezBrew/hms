@@ -6,7 +6,7 @@ import {
   cacheCursorForNextPage as cacheScopedCursorForNextPage,
   resolveCursorPage as resolveScopedCursorPage,
 } from '@/lib/api/v2/cursorCache';
-import { handleV2ApiError } from '@/lib/api/v2/errors';
+import { clinicalReadError, handleV2ApiError } from '@/lib/api/v2/errors';
 import { copyWriteResponseMetadata } from '@/lib/api/v2/writeUncertainty';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
@@ -310,7 +310,7 @@ export const wardBoardApi = {
             });
         return normalizeV2BoardResponse(response, params);
       } catch (error) {
-        wrapV2ApiError(error, 'Failed to fetch ward board');
+        throw clinicalReadError(error, 'Failed to fetch ward board');
       }
     }
 
@@ -330,7 +330,7 @@ export const wardBoardApi = {
       try {
         return await getV2PatientBoardDetail(patientId, options);
       } catch (error) {
-        wrapV2ApiError(error, 'Failed to fetch ward board patient details');
+        throw clinicalReadError(error, 'Failed to fetch ward board patient details');
       }
     }
 
