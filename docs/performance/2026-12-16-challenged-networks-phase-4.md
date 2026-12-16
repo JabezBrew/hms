@@ -97,3 +97,65 @@ frontend passed 5,426 tests, lint, build, budgets, client generation
 check and both privacy tests. Initial JS and CSS changed from 175,610
 to 175,765 gzip bytes, with Brotli unchanged at 151,008 bytes. All
 948 ops tests and the three Compose configurations passed.
+
+## 4C. Hospital Edge transport and recovery
+
+Each comparison shows direct Compose at `e344b792a` → the integrated
+[Hospital Edge overlay](../../ops/hospital-edge/README.md). Both profiles
+ran six services, including Caddy 2.11.3, on isolated Docker networks
+without published host ports. Both used the same cached Linux ARM64
+application images (`63479cebf`, schema 076).
+After 15 warm-ups, each endpoint and protocol had 200 sequential requests
+per profile on a reused connection. Times use nearest-rank percentiles.
+
+| Measurement | p95 ms | p99 ms |
+| --- | ---: | ---: |
+| HTTP/1.1 shell | 0.779 → 2.216 | 0.900 → 3.382 |
+| HTTP/1.1 readiness | 9.083 → 2.411 | 38.886 → 4.456 |
+| HTTP/2 shell | 3.415 → 2.072 | 7.003 → 3.579 |
+| HTTP/2 readiness | 3.736 → 1.530 | 4.458 → 1.726 |
+| HTTP/3 shell | 2.678 → 1.886 | 4.063 → 4.091 |
+| HTTP/3 readiness | 4.065 → 1.227 | 8.646 → 1.908 |
+| Bridge ICMP RTT | 0.194 → 0.129 | 0.269 → 0.284 |
+
+All 2,400 timed requests returned 200 with verified TLS. Uncompressed body
+sizes stayed at 4,481 bytes for shell HTML and 171 bytes for readiness.
+All 200 pings per profile returned. Readiness p99 fell on all three
+protocols, while HTTP/1.1 shell p99 rose. Two earlier comparisons showed
+opposite directions for HTTP/1.1 shell p99. These timings cannot establish
+a consistent speedup or measure clinical latency, query counts or pool waits.
+
+Offsite shell requests with forged forwarding headers changed from 200 to
+403 on all three protocols. Both profiles rejected untrusted roots,
+preserved the CA across proxy recreation, replayed the policy command,
+returned 401 for anonymous account access and hid three private routes.
+PostgreSQL shared buffers changed from 256 MB to 2 GB. Redis stayed off.
+
+**Isolated recovery.** Two [backup drills](../../ops/hospital-edge/BACKUPS.md)
+used PostgreSQL 16 on tmpfs with networking disabled. Each dump was 247,126
+bytes. With age 1.4.0, hybrid post-quantum encryption produced 248,833 bytes
+and X25519 produced 247,374. Both runs refused an inactive facility and
+a wrong key, retained ciphertext when the repository was unavailable,
+retried successfully and skipped duplicate sync. A local restic 0.20.0
+repository passed full data checks and returned byte-identical ciphertext.
+Both single-transaction restores into empty databases matched all 4,096
+synthetic rows exactly.
+
+**Limits.** The cached images predate the frontend LAN checks, edge
+provisioner and new API pools. Startup SQL correctly rejected the old
+baseline without the edge audit marker. The password check reached setup
+only. An earlier schema request failed on both layouts with those images
+and the direct API exited after a stack overflow. It was outside the timed
+sample. End-to-end verification still requires a matched offline bundle,
+startup and recovery of the full HMS database, real passkeys and delivery,
+clinical workflows during WAN loss, and physical hardware with local DNS,
+firewall and a 1–5 ms facility LAN. Neither R2 nor S3 was exercised.
+
+**Verification.** All 232 guarded Rust checks passed, including tests of
+the current migrator on empty and existing databases. All 1,064 ops tests
+passed including isolated TLS and proxy checks. The base, local, tunnel
+and four Edge configurations passed Compose validation at 8 and 16 GiB
+with Redis both disabled and enabled for Edge. Frontend verification
+passed 5,434 tests, two proxy tests, lint, React Doctor, build, budgets
+and generated client checks. Initial JS and CSS rose from 175,765 to
+176,329 gzip bytes and 151,008 to 151,497 Brotli bytes.

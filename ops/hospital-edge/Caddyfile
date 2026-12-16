@@ -1,0 +1,62 @@
+{
+	admin 127.0.0.1:2019
+	auto_https disable_redirects
+	skip_install_trust
+	servers {
+		protocols h1 h2 h3
+		strict_sni_host on
+		# Complete QUIC peer verification before applying the LAN policy.
+		0rtt off
+	}
+	# Keep proxy failure status and timing without clinical URLs or headers.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
+https://{$CLIENT_DOMAIN} {
+	tls internal
+	encode zstd gzip
+	header {
+		defer
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Strict-Transport-Security "max-age=31536000"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Direct LAN clients only. reverse_proxy reconstructs X-Forwarded-For
+	# from the connection peer. No inbound proxy chain is trusted.
+	request_header -X-Forwarded-*
+	request_header -Forwarded
+	request_header -X-Real-IP
+	request_header -X-HMS-Offsite
+	request_header -CF-*
+
+	route {
+		@outside not remote_ip {$HMS_EDGE_CADDY_CIDRS}
+		respond @outside 403
+
+		@private path /api/v2/metrics /api/v2/metrics/* /metrics /metrics/* /prometheus /prometheus/* /api/v2/ops /api/v2/ops/* /system/ops /system/ops/*
+		respond @private 404
+
+		@api path /api/v2/*
+		reverse_proxy @api hms-api:8080
+
+		@unsupported path /api /api/*
+		respond @unsupported 404
+
+		reverse_proxy frontend:80 {
+			header_up -Authorization
+			header_up -Cookie
+		}
+	}
+}

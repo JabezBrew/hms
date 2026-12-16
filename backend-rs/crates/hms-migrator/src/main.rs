@@ -18,6 +18,11 @@ async fn main() -> anyhow::Result<()> {
         match command {
             "check-db" => return check_database_connectivity().await,
             "schema-compatibility" => return schema_compatibility::run().await,
+            "provision-edge" => {
+                return provision_edge().await.map_err(|_| {
+                    anyhow::anyhow!("Hospital edge provisioning could not be confirmed.")
+                })
+            }
             "auth-readiness" | "bootstrap-factor" | "retire-factor" => {
                 return auth_factor::run(command, env::args().skip(2)).await
             }
@@ -91,6 +96,29 @@ async fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+async fn provision_edge() -> anyhow::Result<()> {
+    // This explicit command must never fall through to the ordinary baseline.
+    // Validate all seed controls before connecting, including the legacy demo
+    // toggle even when an explicit, disabled profile takes precedence over it.
+    if env::args_os().len() != 2
+        || env::var("HMS_ENV")? != "production"
+        || env::var("HMS_PROVISION_BASELINE")? != "true"
+        || env::var("HMS_DEPLOYMENT_PROFILE")? != "hospital"
+        || env::var("HMS_FACILITY_CODE")?.trim().is_empty()
+        || env::var("HMS_FACILITY_NAME")?.trim().is_empty()
+        || performance_seed_scale_from_env()?.is_some()
+        || demo_seed_profile_from_env()?.is_some()
+        || (env::var_os("HMS_SEED_DEMO_DATA").is_some()
+            && parse_bool(&env::var("HMS_SEED_DEMO_DATA")?, "HMS_SEED_DEMO_DATA")?)
+    {
+        bail!("Invalid hospital edge provisioning settings");
+    }
+    let baseline = baseline_from_env(DeploymentProfile::Hospital)?;
+    let (url, max) = database_settings_from_env()?;
+    let pool = hms_db::pool::connect_with_max_connections(&url, max).await?;
+    hms_db::provision::provision_empty_hospital_edge(&pool, &baseline).await
 }
 
 fn database_settings_from_env() -> anyhow::Result<(String, u32)> {

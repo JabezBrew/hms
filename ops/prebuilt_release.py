@@ -198,13 +198,27 @@ def verify_image_archive(bundle, value):
     return _verify_image_archive(bundle, value, measuring=False)
 
 
-def _verify_image_archive(bundle, value, measuring):
+def verify_edge_archive(bundle, value, *, measuring, architecture, redis):
+    """Edge transport additionally carries the Linux node's infrastructure.
+
+    Keep this selection explicit and independent of the archive. Oracle's
+    verifier still requires exactly two ARM64 application images.
+    """
+    require(architecture in ("arm64", "amd64"), "Unsupported edge architecture.")
+    infrastructure = (*INFRA, "redis") if redis else INFRA
+    return _verify_image_archive(bundle, value, measuring, architecture=architecture,
+                                 infrastructure=infrastructure)
+
+
+def _verify_image_archive(bundle, value, measuring, *, architecture="arm64", infrastructure=()):
     """Bound docker-save expansion and prove its config blobs before loading.
 
     Docker Size differs across image stores. Bound the transferred archive by
     the larger reported/expanded size plus metadata, then independently stream
     every layer's expansion and compare its config's uncompressed digest.
     """
+    components = {"rust", "frontend", *infrastructure}
+    keys(value["images"], components, "Image set differs from the selected profile.")
     maximum = sum(max(item["size"], item.get("unpacked_size", 0)) for item in value["images"].values()) + 16 * 1024 * 1024
     total, names, configs, saved_manifest = 0, set(), {}, None
     blobs, metadata, top_index, layout, repositories = {}, {}, None, None, None
@@ -257,11 +271,11 @@ def _verify_image_archive(bundle, value, measuring):
                                     metadata[digest] = candidate
                         if digest in {item["config_id"] for item in value["images"].values()}:
                             configs[name] = (digest, strict_json(raw))
-        require(isinstance(saved_manifest, list) and len(saved_manifest) == 2, "Docker-save archive must contain exactly two images.")
+        require(isinstance(saved_manifest, list) and len(saved_manifest) == len(components), "Unexpected docker-save image count.")
         found, saved_layers = set(), {}
         for saved in saved_manifest:
             require(isinstance(saved, dict) and isinstance(saved.get("Config"), str), "Invalid docker-save manifest.")
-            require(saved["Config"] in configs, "Saved image config does not match either manifest image digest.")
+            require(saved["Config"] in configs, "Saved image config does not match a manifest image digest.")
             digest, config = configs[saved["Config"]]
             require(isinstance(config, dict) and isinstance(config.get("config"), dict),
                     "Saved image configuration has an invalid shape.")
@@ -272,16 +286,20 @@ def _verify_image_archive(bundle, value, measuring):
             require(isinstance(saved.get("Layers"), list) and all(isinstance(layer, str) and layer in names for layer in saved["Layers"]),
                     "Saved image layer is absent from the archive.")
             saved_layers[component] = saved["Layers"]
-            require(config.get("os") == "linux" and config.get("architecture") == "arm64", "Saved image config platform mismatch.")
+            require(config.get("os") == "linux" and config.get("architecture") == architecture,
+                    "Saved image config platform mismatch.")
+            if component in infrastructure:
+                continue
             labels = config.get("config", {}).get("Labels") or {}
             require(isinstance(labels, dict), "Saved image provenance labels have an invalid shape.")
             require(labels.get("org.opencontainers.image.revision") == value["revision"]
                     and labels.get("systems.thehms.component") == component, "Saved image provenance label mismatch.")
             if component == "rust":
                 require(labels.get("systems.thehms.schema-epoch") == value["schema_epoch"], "Saved image schema epoch mismatch.")
-        require(found == {"rust", "frontend"}, "Docker-save archive lacks an application image.")
+        require(found == components, "Docker-save archive lacks a required image.")
         if top_index is not None or layout is not None:
-            verify_oci_index(top_index, layout, metadata, blobs, saved_layers, value)
+            verify_oci_index(top_index, layout, metadata, blobs, saved_layers, value,
+                             architecture=architecture, image_count=len(components))
         else:
             require(all(image["id"] == image["config_id"] for image in value["images"].values()),
                     "Non-OCI image archives must use canonical config object IDs.")
@@ -294,7 +312,7 @@ def _verify_image_archive(bundle, value, measuring):
             require(repositories == expected_repositories, "Legacy image repository map contains unexpected tags.")
         layer_names = {name for layers in saved_layers.values() for name in layers}
         layer_facts = {}
-        maximum_expansion = (2 * MAX_EXPANDED_IMAGE if measuring else
+        maximum_expansion = (len(components) * MAX_EXPANDED_IMAGE if measuring else
                              sum(image["unpacked_size"] for image in value["images"].values()))
         expanded_total = 0
         with tarfile.open(bundle / "images.tar.gz", "r:gz") as archive:
@@ -337,16 +355,16 @@ def _verify_image_archive(bundle, value, measuring):
         raise VerificationError("Image archive could not be verified.") from None
 
 
-def verify_oci_index(index, layout, metadata, blobs, saved_layers, value):
+def verify_oci_index(index, layout, metadata, blobs, saved_layers, value, *, architecture="arm64", image_count=2):
     """Bind modern docker-save OCI graphs as well as its legacy manifest.
 
     Docker may preserve absent foreign-platform descriptors in a sparse index.
-    Present leaves must all be one of the exact two ARM64 application configs;
+    Present leaves must all match the selected release and native architecture;
     provenance attestations and extra tags/images are deliberately unsupported.
     """
     require(layout == {"imageLayoutVersion": "1.0.0"} and isinstance(index, dict)
             and index.get("schemaVersion") == 2 and isinstance(index.get("manifests"), list)
-            and len(index["manifests"]) == 2, "OCI archive must index exactly the two release images.")
+            and len(index["manifests"]) == image_count, "Unexpected OCI release image count.")
     reached, present_configs = set(), set()
     index_types = {"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json"}
     image_types = {"application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"}
@@ -366,7 +384,8 @@ def verify_oci_index(index, layout, metadata, blobs, saved_layers, value):
         platform_value = item.get("platform")
         if platform_value is not None:
             require(isinstance(platform_value, dict) and platform_value.get("os") == "linux"
-                    and platform_value.get("architecture") == "arm64" and platform_value.get("variant", "") in ("", "v8"),
+                    and platform_value.get("architecture") == architecture
+                    and platform_value.get("variant", "") in (("", "v8") if architecture == "arm64" else ("", "v1")),
                     "OCI archive contains an unsupported platform or attestation.")
         if item["mediaType"] in index_types:
             children = content.get("manifests")
@@ -380,7 +399,7 @@ def verify_oci_index(index, layout, metadata, blobs, saved_layers, value):
                 if child["digest"] not in blobs:
                     foreign = child.get("platform", {})
                     require(isinstance(foreign, dict) and foreign.get("os") and foreign.get("architecture")
-                            and (foreign["os"], foreign["architecture"]) != ("linux", "arm64"),
+                            and (foreign["os"], foreign["architecture"]) != ("linux", architecture),
                             "OCI index is missing the declared target platform.")
                     continue
                 found.update(descriptor(child, depth + 1))

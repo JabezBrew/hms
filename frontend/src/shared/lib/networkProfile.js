@@ -1,13 +1,17 @@
+import { onlineManager } from '@tanstack/react-query';
+import { isHospitalEdge } from '@/lib/hospital-edge';
+
 // Performance advice only. The network access guard remains authoritative.
 // The sole measurement retained in RAM is one moving average across all routes.
 const subscribers = new Set();
 let averageMs;
 let published;
 let connection;
+let unsubscribeEdge;
 
 export function getNetworkProfile() {
   const browser = globalThis.navigator;
-  if (browser?.onLine === false) return 'offline';
+  if (isHospitalEdge() ? !onlineManager.isOnline() : browser?.onLine === false) return 'offline';
   const link = browser?.connection;
   const type = link?.effectiveType;
   const rtt = Math.max(averageMs ?? 0, link?.rtt || 0);
@@ -45,14 +49,20 @@ export function subscribeNetworkProfile(notify) {
     published = getNetworkProfile();
     connection = globalThis.navigator?.connection;
     connection?.addEventListener?.('change', publish);
-    globalThis.window?.addEventListener('offline', resetLink);
-    globalThis.window?.addEventListener('online', resetLink);
+    if (isHospitalEdge()) {
+      unsubscribeEdge = onlineManager.subscribe(resetLink);
+    } else {
+      globalThis.window?.addEventListener('offline', resetLink);
+      globalThis.window?.addEventListener('online', resetLink);
+    }
   }
   subscribers.add(notify);
   return () => {
     if (!subscribers.delete(notify) || subscribers.size) return;
     connection?.removeEventListener?.('change', publish);
     connection = undefined;
+    unsubscribeEdge?.();
+    unsubscribeEdge = undefined;
     globalThis.window?.removeEventListener('offline', resetLink);
     globalThis.window?.removeEventListener('online', resetLink);
   };

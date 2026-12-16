@@ -1,0 +1,154 @@
+# Merge after ops/compose-v2/compose.yml using the validated hospital-edge
+# environment. Every active image must already be present on this host.
+name: hms-hospital-edge
+
+x-edge-rust: &edge-rust
+  image: hms-edge-rust:${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+  pull_policy: never
+
+# Docker can otherwise inject proxy settings from the operator's client
+# configuration, independently of the environment passed to Compose.
+x-no-proxy: &no-proxy
+  HTTP_PROXY: ""
+  HTTPS_PROXY: ""
+  ALL_PROXY: ""
+  NO_PROXY: "*"
+  http_proxy: ""
+  https_proxy: ""
+  all_proxy: ""
+  no_proxy: "*"
+
+services:
+  caddy:
+    image: hms-edge-caddy:${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+    pull_policy: never
+    environment: !override
+      <<: *no-proxy
+      CLIENT_DOMAIN: ${CLIENT_DOMAIN:?set CLIENT_DOMAIN}
+      HMS_EDGE_CADDY_CIDRS: ${HMS_EDGE_CADDY_CIDRS:?set HMS_EDGE_CADDY_CIDRS}
+    ports: !override
+      - "${HMS_EDGE_LAN_IP:?set HMS_EDGE_LAN_IP}:443:443/tcp"
+      - "${HMS_EDGE_LAN_IP:?set HMS_EDGE_LAN_IP}:443:443/udp"
+    volumes: !override
+      - ../hospital-edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Preserve the hospital CA across restarts and image changes.
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: !override
+      edge: {}
+      api_proxy:
+        ipv4_address: 172.30.241.2
+
+  frontend:
+    image: hms-edge-frontend:${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+    build: !reset null
+    pull_policy: never
+    environment:
+      <<: *no-proxy
+      HMS_HOSPITAL_EDGE: "true"
+      WS_URL: ""
+      MULTI_FACILITY_MODE: "false"
+      RUM_ENABLED: "false"
+    # Nginx can include request paths in error output even with access logs
+    # disabled. Keep readiness checks without retaining raw proxy traffic.
+    logging: !override
+      driver: none
+
+  hms-api:
+    <<: *edge-rust
+    build: !reset null
+    environment:
+      <<: *no-proxy
+      HMS_ENV: production
+      HMS_IMAGE_TAG: ${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+      # Trust only Caddy's API-side peer, never the LAN or bridge subnet.
+      HMS_TRUSTED_PROXY_CIDRS: 172.30.241.2/32
+      HMS_WEBAUTHN_RP_ID: ${CLIENT_DOMAIN:?set CLIENT_DOMAIN}
+      HMS_WEBAUTHN_RP_ORIGIN: https://${CLIENT_DOMAIN:?set CLIENT_DOMAIN}
+      HMS_PUBLIC_APP_URL: https://${CLIENT_DOMAIN:?set CLIENT_DOMAIN}
+      HMS_ACCOUNT_SETUP_DELIVERY_MODE: webhook
+      HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL: ${HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL:?configure the hospital HTTPS delivery service}
+      HMS_OPS_AUTH_MODE: hms_permission
+      HMS_OPS_PROMETHEUS_ENABLED: "false"
+      HMS_RUM_ENABLED: "false"
+    # Keep account delivery on the LAN with normal HTTPS name verification.
+    extra_hosts:
+      - "${HMS_EDGE_WEBHOOK_HOST:?set HMS_EDGE_WEBHOOK_HOST}=${HMS_EDGE_WEBHOOK_IP:?set HMS_EDGE_WEBHOOK_IP}"
+    networks: !override
+      api_proxy:
+        ipv4_address: 172.30.241.3
+      internal: {}
+
+  hms-worker:
+    <<: *edge-rust
+    build: !reset null
+    environment:
+      <<: *no-proxy
+      HMS_ENV: production
+      HMS_IMAGE_TAG: ${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+      HMS_JWT_SECRET: !reset null
+    networks: !override
+      internal: {}
+
+  hms-migrator:
+    <<: *edge-rust
+    build: !reset null
+    # An ordinary Compose restart cannot migrate or reprovision an existing
+    # installation. Only the explicit empty-host bootstrap changes the schema.
+    command: ["hms-migrator", "check-db"]
+    environment:
+      <<: *no-proxy
+      HMS_ENV: production
+      HMS_IMAGE_TAG: ${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+      HMS_JWT_SECRET: !reset null
+      HMS_OPS_OPERATOR_EMAILS: ""
+      HMS_PROVISION_BASELINE: "false"
+      HMS_SEED_DEMO_DATA: "false"
+      HMS_EDGE_ONSITE_CIDRS: ${HMS_EDGE_ONSITE_CIDRS:?set HMS_EDGE_ONSITE_CIDRS}
+
+  db:
+    image: hms-edge-db:${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+    environment: *no-proxy
+    pull_policy: never
+    # Inherit the base postgres command, including private logging and the
+    # POSTGRES_SHARED_BUFFERS and POSTGRES_EFFECTIVE_CACHE_SIZE values sized
+    # by edge_config.py at 25% and 50% of host RAM respectively.
+    mem_limit: ${POSTGRES_MEM_LIMIT:?set POSTGRES_MEM_LIMIT}
+
+  pgbouncer:
+    image: hms-edge-pgbouncer:${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+    environment: *no-proxy
+    pull_policy: never
+
+  redis:
+    # The base redis-scale profile stays disabled unless explicitly selected.
+    image: hms-edge-redis:${HMS_BUILD_SHA:?set HMS_BUILD_SHA}
+    environment: *no-proxy
+    pull_policy: never
+
+  prometheus:
+    profiles: [monitoring-disabled]
+    pull_policy: never
+
+  grafana:
+    profiles: [monitoring-disabled]
+    pull_policy: never
+
+networks:
+  # Dedicated to Caddy and the API. Neither the frontend nor the data tier
+  # shares the trusted proxy's address on this link.
+  api_proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.241.0/29
+  # Reserve the complete /27 in edge_config.py so Docker cannot auto-select
+  # a bridge subnet containing an approved client or the delivery host.
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.241.8/29
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.241.16/28

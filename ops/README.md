@@ -2,7 +2,7 @@
 
 Status: active
 Owner: Operations
-Last reviewed: 2026-10-15
+Last reviewed: 2026-12-16
 Scope: deployment, rollback, and operations tooling under `ops/`.
 
 ## Current Role
@@ -16,6 +16,12 @@ for routine offline Mac-built ARM64 releases and
 profile and generic client VPS shapes. `gcp-staging/` and Hetzner are inactive
 historical/reference kits; `hetzner-client-vps/` is legacy Django material.
 
+For a new single-facility LAN installation, follow the
+[Hospital Edge runbook](hospital-edge/README.md). It layers private HTTPS,
+offline image delivery and an explicit onsite policy over the base Compose kit.
+Use its own startup and recovery steps. Keep staging and hospital deployments
+on separate hosts.
+
 ## Map
 
 | Path | Role |
@@ -24,6 +30,7 @@ historical/reference kits; `hetzner-client-vps/` is legacy Django material.
 | `free-testing/PREBUILT_RELEASES.md` | Exact-commit local ARM64 images, offline transfer, source staging, disk admission and scoped retention. |
 | `../deploy` / `deploy.sh` | GCP staging deploy and edge-verification front door. |
 | `gcp-staging/README.md` | earlier GCP staging/perf-lab topology, dated smoke evidence, rollback anchors, cost guardrails. |
+| [`hospital-edge/`](hospital-edge/README.md) | Linux ARM64 or x86_64 LAN node, private CA enrollment, offline bootstrap, outage drills and encrypted backups. |
 | `compose-v2/` | reusable Rust V2 single-VM Docker Compose deployment kit and rollback reference. |
 | `hetzner-v2/` | deprecated compatibility shims that forward to `compose-v2/`. |
 | `hetzner-client-vps/` | legacy Django deployment kit; do not use for new Rust V2 deploys. |

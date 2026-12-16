@@ -187,8 +187,10 @@ describe('static asset service worker', () => {
   it('uses new runtime settings immediately and passes through gateway denials', async () => {
     const { dispatch, fetchApi } = await loadStaticServiceWorker()
     await dispatch('install')
-    const updated = shell.replace('<head>', '<head><!-- new -->')
+    const updated = shell.replace('apiBaseUrl:', 'hospitalEdge: "true", apiMode: "rust-v2", apiBaseUrl:')
     fetchApi.mockResolvedValueOnce(new Response(updated, { headers: { 'Content-Type': 'text/html' } }))
+    expect(await (await dispatch('fetch', navigation('/'))).text()).toBe(updated)
+    fetchApi.mockRejectedValueOnce(new TypeError('offline'))
     expect(await (await dispatch('fetch', navigation('/'))).text()).toBe(updated)
     fetchApi.mockResolvedValue(new Response(null, { status: 403 }))
     expect((await dispatch('fetch', navigation('/'))).status).toBe(403)

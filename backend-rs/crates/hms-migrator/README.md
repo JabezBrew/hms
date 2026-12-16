@@ -17,6 +17,16 @@ for local development, staging, demo data, and performance data.
 ## Commands
 
 - `hms-migrator`: apply migrations and optional provisioning/seed work.
+- `hms-migrator provision-edge`: first installation through the
+  [Hospital Edge wrapper](../../../ops/hospital-edge/README.md) only. Requires
+  an empty, quiescent database, two direct connections, `HMS_ENV=production`,
+  `HMS_DEPLOYMENT_PROFILE=hospital`, `HMS_PROVISION_BASELINE=true`, and the
+  generated facility and administrator settings. It omits fixture accounts,
+  rejects demo, performance and extra operator grants, and records
+  `hospital_edge.provisioned` in the audit log after search initialization.
+  The wrapper checks this marker before configuring network access. Preserve
+  it when restoring. A failed or interrupted installation requires private
+  review. Never run the ordinary baseline to resume an edge installation.
 - `hms-migrator check-db`: connect with `HMS_DATABASE_URL`, run `SELECT 1`, and
   print only a redacted target summary. Deploy scripts use this before
   migrations.
@@ -77,6 +87,7 @@ Run from `backend-rs/`:
 ```bash
 cargo test -p hms-db --test migrations
 cargo test -p hms-db --test provision_demo_seed
+cargo test -p hms-migrator --test provision_edge
 ```
 
 Laboratory epoch033 extends the explicit read-only epoch chain through

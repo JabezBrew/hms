@@ -1,4 +1,8 @@
 import { useState, useSyncExternalStore } from 'react';
+import { onlineManager } from '@tanstack/react-query';
+import { isHospitalEdge } from '@/lib/hospital-edge';
+
+const edge = isHospitalEdge();
 
 /**
  * Shared online status store using a singleton pattern.
@@ -9,14 +13,21 @@ const ONLINE_SERVER_SNAPSHOT = { isOnline: true, reconnectVersion: 0 };
 const onlineStatusStore = {
   listeners: new Set(),
   snapshot: {
-    isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    isOnline: edge ? onlineManager.isOnline() : globalThis.navigator?.onLine !== false,
     reconnectVersion: 0,
   },
   wasOffline: false,
 
   subscribe(callback) {
+    if (edge && !this.listeners.size) {
+      this.stop = onlineManager.subscribe((online) => this.setOnlineStatus(online));
+      this.setOnlineStatus(onlineManager.isOnline());
+    }
     this.listeners.add(callback);
-    return () => this.listeners.delete(callback);
+    return () => {
+      this.listeners.delete(callback);
+      if (!this.listeners.size) this.stop?.();
+    };
   },
 
   getSnapshot() {
@@ -49,7 +60,7 @@ const onlineStatusStore = {
 };
 
 // Set up global event listeners once
-if (typeof window !== 'undefined') {
+if (!edge && typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     onlineStatusStore.setOnlineStatus(true);
   });
@@ -58,6 +69,8 @@ if (typeof window !== 'undefined') {
     onlineStatusStore.setOnlineStatus(false);
   });
 }
+
+const subscribe = (callback) => onlineStatusStore.subscribe(callback);
 
 /**
  * useOnlineStatusWithReconnect - Hook that tracks online status and reconnection events
@@ -85,7 +98,7 @@ if (typeof window !== 'undefined') {
  */
 export function useOnlineStatusWithReconnect() {
   const snapshot = useSyncExternalStore(
-    (callback) => onlineStatusStore.subscribe(callback),
+    subscribe,
     () => onlineStatusStore.getSnapshot(),
     () => onlineStatusStore.getServerSnapshot()
   );

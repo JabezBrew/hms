@@ -407,6 +407,20 @@ proof of the facility. For writes, only the exact dispatch-bound denial
 can clear that attempt. Preserve earlier uncertainty and require explicit
 reconciliation before any retry of a possibly committed command.
 
+### Hospital Edge
+
+[Hospital Edge](../../ops/hospital-edge/README.md) serves a matched release
+directly on the clinical LAN. The fresh-install provisioner admits only an
+empty database and a single bootstrap owner. Require the edge provisioning
+marker and the explicit on-site policy before serving. Trust the facility
+CA only after independent verification. Local DNS, time, TLS, authorization
+and the database remain necessary when the ISP is down.
+
+On a pinned same-origin deployment, the anonymous liveness probe can keep
+the UI connected to the LAN when the browser reports a WAN outage. It
+never establishes on-site access or identity. Do not store clinical responses
+or queue commands for replay after reconnecting.
+
 ### Static catalog previews
 
 Only the closed `STATIC_CATALOG` schema can persist a catalog preview.

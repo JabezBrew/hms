@@ -1,0 +1,5 @@
+# Optional user crontab for the edge deployment account. Adjust both absolute
+# paths, provision private state and test each command before scheduling it.
+PATH=/usr/local/bin:/usr/bin:/bin
+17 2 * * * python3 /opt/hms/ops/hospital-edge/backup.py capture /var/lib/hms-edge-backup
+*/15 * * * * python3 /opt/hms/ops/hospital-edge/backup.py sync /var/lib/hms-edge-backup

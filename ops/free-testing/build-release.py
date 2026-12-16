@@ -205,7 +205,11 @@ def inspect_image(reference, revision, component, epoch):
             "component": component, "size": size}
 
 
-def verify_local_engine():
+def verify_local_engine(*, architecture="arm64"):
+    if architecture not in ("arm64", "amd64"):
+        raise ReleaseError("Unsupported native Linux builder architecture")
+    machines = ("arm64", "aarch64") if architecture == "arm64" else ("amd64", "x86_64")
+    platforms = {"linux/arm64", "linux/arm64/v8"} if architecture == "arm64" else {"linux/amd64", "linux/amd64/v1"}
     # A remote ARM64 context could silently compile on Oracle again. The
     # operator's selected local Unix context is allowed; endpoint overrides are
     # deliberately refused rather than guessed or changed by the producer.
@@ -222,8 +226,8 @@ def verify_local_engine():
             raise ReleaseError("Local Docker context identity could not be verified")
         engine = json.loads(command(["docker", "info", "--format", "{{json .}}"]));
         if (not isinstance(engine, dict) or engine.get("OSType") != "linux" or
-                engine.get("Architecture") not in ("aarch64", "arm64")):
-            raise ReleaseError("Producer requires a Linux ARM64 Docker engine")
+                engine.get("Architecture") not in machines):
+            raise ReleaseError(f"Producer requires a Linux {architecture.upper()} Docker engine")
         builders = [json.loads(row) for row in command(
             ["docker", "buildx", "ls", "--format", "{{json .}}"]
         ).decode().splitlines() if row.strip()]
@@ -236,8 +240,8 @@ def verify_local_engine():
                     not isinstance(nodes[0], dict) or nodes[0].get("Endpoint") not in (builder, endpoint) or
                     nodes[0].get("Status") != "running" or
                     not isinstance(nodes[0].get("Platforms"), list) or
-                    not {"linux/arm64", "linux/arm64/v8"}.intersection(nodes[0]["Platforms"])):
-                raise ReleaseError("Producer requires a verified local Docker-driver ARM64 builder")
+                    not platforms.intersection(nodes[0]["Platforms"])):
+                raise ReleaseError(f"Producer requires a verified local Docker-driver {architecture.upper()} builder")
         return builder
     except (ValueError, TypeError, AttributeError):
         raise ReleaseError("Local Docker engine platform could not be verified") from None

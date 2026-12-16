@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { isHospitalEdge } from '../src/lib/hospital-edge'
 
 const index = readFileSync('index.html', 'utf8')
 let root
@@ -55,11 +56,12 @@ function renderedConfig() {
 }
 
 describe('container runtime configuration', () => {
-  it('keeps all eight settings identical across the inline and compatibility scripts', () => {
+  it('keeps all settings identical across the inline and compatibility scripts', () => {
     const hostile = `</script><script>alert("x")</script>&'\\\n\r\t$API_BASE_URL`
     start({
       API_BASE_URL: '/custom',
       HMS_API_MODE: 'rust-v2',
+      HMS_HOSPITAL_EDGE: 'true',
       V2_API_BASE_URL: '/custom/v2',
       WS_URL: 'wss://example.test',
       DEFAULT_FACILITY_CODE: hostile,
@@ -71,6 +73,7 @@ describe('container runtime configuration', () => {
       apiBaseUrl: '/custom',
       apiMode: 'rust-v2',
       v2ApiBaseUrl: '/custom/v2',
+      hospitalEdge: 'true',
       wsUrl: 'wss://example.test',
       defaultFacilityCode: hostile,
       multiFacilityMode: 'true',
@@ -80,13 +83,23 @@ describe('container runtime configuration', () => {
   })
 
   it('renders fresh defaults on restart without retaining previous settings', () => {
-    start({ DEFAULT_FACILITY_CODE: 'OLD', RUM_ENABLED: 'true' })
-    expect(renderedConfig().defaultFacilityCode).toBe('OLD')
-    start()
+    start({ DEFAULT_FACILITY_CODE: 'OLD', RUM_ENABLED: 'true', HMS_HOSPITAL_EDGE: 'true' })
+    const previous = window.__HMS_RUNTIME_CONFIG__
+    try {
+      window.__HMS_RUNTIME_CONFIG__ = renderedConfig()
+      expect(window.__HMS_RUNTIME_CONFIG__.defaultFacilityCode).toBe('OLD')
+      expect(isHospitalEdge()).toBe(true)
+      start()
+      window.__HMS_RUNTIME_CONFIG__ = renderedConfig()
+      expect(isHospitalEdge()).toBe(false)
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = previous
+    }
     expect(renderedConfig()).toEqual({
       apiBaseUrl: '/api',
       apiMode: 'rust-v2',
       v2ApiBaseUrl: '/api/v2',
+      hospitalEdge: '',
       wsUrl: '',
       defaultFacilityCode: '',
       multiFacilityMode: 'false',

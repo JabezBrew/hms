@@ -863,6 +863,104 @@ pub async fn provision_baseline(
     pool: &PgPool,
     baseline: &BaselineProvisioning,
 ) -> anyhow::Result<()> {
+    seed_baseline(pool, baseline, BaselineMode::Standard).await
+}
+
+/// One-time setup on a quiescent, empty hospital database. Never replay the
+/// ordinary seed UPSERTs against an existing facility or an interrupted setup.
+pub async fn provision_empty_hospital_edge(
+    pool: &PgPool,
+    baseline: &BaselineProvisioning,
+) -> anyhow::Result<()> {
+    // Match the 24-byte, hex-encoded bootstrap secret from edge_config.py.
+    let password = &baseline.owner_password;
+    ensure!(
+        baseline.deployment_profile == DeploymentProfile::Hospital
+            && !baseline.seed_demo_patients
+            && baseline.ops_operator_emails.is_empty()
+            && baseline
+                .owner_email
+                .strip_prefix("admin@")
+                .is_some_and(|domain| !domain.is_empty())
+            && password.len() == 48
+            && password
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && password
+                .as_bytes()
+                .windows(2)
+                .any(|pair| pair[0] != pair[1]),
+        "Invalid hospital edge provisioning settings"
+    );
+    // The direct migrator pool has two slots. Reserve one disposable session
+    // across the empty check and migration to exclude a competing first start.
+    // Once SQLx creates history, every subsequent attempt must refuse.
+    ensure!(
+        pool.options().get_max_connections() >= 2,
+        "Two direct connections required"
+    );
+    let mut lease = pool.acquire().await?;
+    lease.close_on_drop();
+    let acquired: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext('hms.provision.edge'), 1)")
+            .fetch_one(&mut *lease)
+            .await?;
+    ensure!(
+        acquired,
+        "Hospital edge provisioning is already in progress"
+    );
+    let empty: bool = sqlx::query_scalar(
+        r#"
+        SELECT NOT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        )
+        "#,
+    )
+    .fetch_one(&mut *lease)
+    .await?;
+    ensure!(empty, "Hospital edge requires an empty database");
+    crate::migrate::run(pool).await?;
+    lease.close().await?;
+    crate::schema_compatibility::require_runtime_schema(pool).await?;
+    seed_baseline(pool, baseline, BaselineMode::HospitalEdge).await?;
+    crate::search::rebuild_search_index_for_facility(pool, baseline.facility_id).await?;
+
+    // Baseline steps commit independently. The wrapper requires this final
+    // indexed marker even on a network-only retry after a lost response.
+    let receipt = sqlx::query(
+        r#"
+        INSERT INTO audit_events (id, facility_id, request_id, event_type, resource_type, resource_id)
+        SELECT gen_random_uuid(), $1, 'hospital_edge.provisioned', 'hospital_edge.provisioned', 'facility', $1
+        WHERE (SELECT count(*) FROM facilities) = 1
+          AND (SELECT count(*) FROM users) = 1
+          AND EXISTS (SELECT 1 FROM users WHERE facility_id = $1 AND id = $2 AND is_active)
+          AND NOT EXISTS (SELECT 1 FROM patients)
+        "#,
+    )
+    .bind(baseline.facility_id)
+    .bind(Uuid::from_u128(OWNER_USER_ID))
+    .execute(pool)
+    .await?;
+    ensure!(
+        receipt.rows_affected() == 1,
+        "Incomplete hospital edge installation"
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum BaselineMode {
+    Standard,
+    HospitalEdge,
+}
+
+async fn seed_baseline(
+    pool: &PgPool,
+    baseline: &BaselineProvisioning,
+    mode: BaselineMode,
+) -> anyhow::Result<()> {
     let _guard = PROVISION_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -876,8 +974,11 @@ pub async fn provision_baseline(
     seed_lab_catalog(pool, baseline).await?;
     seed_inventory_baseline(pool, baseline).await?;
     seed_billing_baseline(pool, baseline).await?;
-    seed_users(pool, baseline).await?;
-    seed_ops_operator_permissions(pool, baseline).await?;
+    seed_owner(pool, baseline).await?;
+    if mode == BaselineMode::Standard {
+        seed_limited_user(pool, baseline).await?;
+        seed_ops_operator_permissions(pool, baseline).await?;
+    }
     seed_admin_authority_baseline(pool, baseline).await?;
     seed_notifications(pool, baseline).await?;
     seed_patient_validation_rules(pool, baseline).await?;
@@ -8161,7 +8262,7 @@ async fn seed_notifications(pool: &PgPool, baseline: &BaselineProvisioning) -> a
     Ok(())
 }
 
-async fn seed_users(pool: &PgPool, baseline: &BaselineProvisioning) -> anyhow::Result<()> {
+async fn seed_owner(pool: &PgPool, baseline: &BaselineProvisioning) -> anyhow::Result<()> {
     let owner_permissions = permissions_for_profile(baseline.deployment_profile);
     let owner_features = enabled_features_for_profile(baseline.deployment_profile);
     upsert_seed_user(
@@ -8178,8 +8279,10 @@ async fn seed_users(pool: &PgPool, baseline: &BaselineProvisioning) -> anyhow::R
             visibility: vec![PatientDataVisibility::Demographics],
         },
     )
-    .await?;
+    .await
+}
 
+async fn seed_limited_user(pool: &PgPool, baseline: &BaselineProvisioning) -> anyhow::Result<()> {
     upsert_seed_user(
         pool,
         SeedUser {

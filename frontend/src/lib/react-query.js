@@ -1,4 +1,11 @@
-import { QueryClient } from '@tanstack/react-query';
+import { onlineManager, QueryClient } from '@tanstack/react-query';
+import { isHospitalEdge, observeHospitalEdge } from './hospital-edge';
+
+// Use the LAN hint for reconnect notifications. A clinical action must still
+// run its normal guarded transport now or fail, never queue for a later link.
+const edge = isHospitalEdge();
+if (edge) onlineManager.setEventListener(observeHospitalEdge);
+const edgeTransport = edge ? { networkMode: 'always' } : {};
 
 export const IMMUTABLE_METADATA_GC_TIME = 24 * 60 * 60 * 1000;
 
@@ -46,6 +53,7 @@ export function hasMeaningfulQueryParams(params = {}) {
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      ...edgeTransport,
       // How long until data is considered stale (in milliseconds)
       // 5 minutes - good balance between freshness and performance
       staleTime: 5 * 60 * 1000,
@@ -71,6 +79,7 @@ export const queryClient = new QueryClient({
       refetchInterval: false,
     },
     mutations: {
+      ...edgeTransport,
       // A failed response may follow a committed change. Retry only when the
       // individual workflow has an explicit, reviewed idempotency protocol.
       retry: false,
