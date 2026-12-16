@@ -105,5 +105,5 @@ export function createConditionalReads() {
       },
     };
   }
-  return { clear, observeNetwork, prepare };
+  return { clear, observeNetwork, prepare, generation: () => generation };
 }

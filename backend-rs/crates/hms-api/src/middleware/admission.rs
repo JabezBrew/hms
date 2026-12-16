@@ -1,6 +1,8 @@
 //! Process-local admission before any access resolution or handler work.
 //! Routers built from the same app state share the same reservations.
 
+#[cfg(test)]
+mod burst;
 mod classify;
 mod idle_body;
 

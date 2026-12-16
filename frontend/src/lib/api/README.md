@@ -49,7 +49,55 @@ Rust V2 mode through generated `/api/v2` helpers.
   `admission_rejected` or `access_check_unavailable` response. If a proxy
   changes the response or a caller supplies its own ID, retain uncertainty.
   A refused retry leaves the earlier attempt unresolved. Neither response
-  triggers automatic replay.
+  triggers automatic replay of a write.
+
+## Interrupted workflow writes
+
+Clinical mutations run session and network checks at submission, even
+when the browser reports an offline connection. The default query client
+does not hold mutations for reconnect. Tracked writes refuse redirects.
+A tracked write can enter the same-authority refresh flow only after an
+HTTP 401 from the requested URL with no redirect. The exact JSON
+`authentication_required` envelope and `X-Request-ID` response header
+must both carry the transport-issued ID. Missing, duplicate or
+contradictory fields leave the write pending for review.
+
+To review an interrupted triage booking, match the original actor, request,
+patient, visit and input digest to the receipt. Medication review requires
+the matching visible dose on a successfully loaded page or complete
+schedule. Staff explicitly acknowledge recovery.
+
+## OmniSearch overload recovery
+
+Only an active, nonblank OmniSearch term qualifies for overload recovery.
+Its exact POST operation is a read in both network guards. The dialog
+disables query retries, passes the cancellation signal and detaches obsolete
+terms before debouncing a replacement. Loading recent patients with an
+empty term does not opt in.
+
+The client verifies the request ID, URL, response body and headers for
+`503 admission_rejected` with `Retry-After: 1`. It waits 1,000–1,999 ms
+without holding a server slot. The tab allows four concurrent recovery
+reads and never queues for retry capacity. Hidden or offline tabs and
+waits exceeding 2,500 ms from the refusal keep the original failure.
+The user can still retry manually. Other clients have independent limits.
+
+One extra dispatch is shared with the normal 401 refresh path. Both
+dispatches use the same search input and signal. A retry requires a
+current session, unchanged network and original authorization scope.
+The client checks these conditions again before returning the result.
+The normal server read deadline still applies to each dispatch.
+
+The client model exercises one active term and a burst of 32 concurrent
+callers in one tab. It uses the actual adapter with synthetic service
+times and excludes browser, network and SQL latency. From `frontend/`, run
+
+```bash
+HMS_BURST_REPORT=candidate npm run test:run -- --reporter=default src/lib/api/__tests__/v2-overload-burst.test.js
+```
+
+To repeat the comparison, copy the same test into a separate checkout
+of `5f6024ec7` and set `HMS_BURST_REPORT=baseline`.
 
 ## Verification
 

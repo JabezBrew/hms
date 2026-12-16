@@ -245,7 +245,7 @@ function unconfirmedWrite(attempt, error) {
   return failure;
 }
 
-async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispatch = null) {
+async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispatch = null, searchRetry = null) {
   const {
     method = 'GET',
     path,
@@ -317,7 +317,16 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const attempt = tracked && originPrincipal?.id ? await beginWriteAttempt({ method, path, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot, unsupportedBody: body instanceof FormData }, { principal: originPrincipal, authority: originAuthority, transport: originTransport }) : null;
   // A hover never counts as the user's review of an uncertain write. Denials
   // still invalidate any prior evidence, even on a speculative transport.
-  const readEvidence = !tracked && !speculative && originPrincipal?.id ? captureWriteRecoveryRead() : [];
+  const readEvidence = searchRetry?.readEvidence ?? (!tracked && !speculative && originPrincipal?.id ? captureWriteRecoveryRead() : []);
+  // This exact POST is a read in both network guards and Rust's deadline
+  // middleware. Its sole UI query disables retries and aborts superseded terms.
+  const search = method === 'POST' && path === '/api/v2/search/omni'
+    && !tracked && !speculative && !observeDispatch && !onReadDenied && !validateResponse
+    && !requestHeaders && !pathParams && !query && !skipAuthRefresh && includeCsrf
+    && signal && typeof bodySnapshot?.q === 'string' && bodySnapshot.q.trim().length >= 2
+    && originalNetwork && originalSession
+    && originReadOwnerValue !== null && originAuthority && originPrincipal?.id;
+  if (searchRetry && (!search || !searchRetry.current())) throw new DOMException('Search cancelled.', 'AbortError');
   const headers = { ...headerSnapshot };
   let dispatchId;
   try {
@@ -328,7 +337,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     assertSessionReady();
     // Bind any pre-handler rejection to this dispatch, including an explicit
     // retry of an earlier command. A caller-provided ID cannot prove freshness.
-    if (attempt && typeof crypto?.randomUUID === 'function' && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
+    if ((attempt || search) && typeof globalThis.crypto?.randomUUID === 'function' && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
       dispatchId = crypto.randomUUID();
       headers['X-Request-ID'] = dispatchId;
     }
@@ -366,6 +375,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   let response;
   try { assertSessionReady(); assertWriteAttemptDispatchAllowed(attempt); } catch (error) { rejectWriteAttempt(attempt); throw error; }
   const clockStarted = clockNow(); const clockEpoch = clockGeneration(); const admittedReadOwner = observeReadOwner();
+  const searchGeneration = search && conditionalReads.generation();
   try {
     if (observeDispatch) { try { observeDispatch(); } catch { /* Observation cannot change established transport behavior. */ } }
     response = await fetch(url, {
@@ -374,7 +384,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
       credentials: 'include',
       // A browser can otherwise resend the body on 307/308 before we
       // receive a response or verify any renewed authority.
-      ...(tracked ? { redirect: 'error' } : {}),
+      ...(tracked || searchRetry ? { redirect: 'error' } : {}),
       ...(method === 'GET' ? { cache: 'no-store' } : {}),
       signal,
       body: serializedBody,
@@ -419,9 +429,11 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   // Authorization denial invalidates earlier review even if its body is malformed.
   if (forbidden && !signal?.aborted) { try { await recordWriteRecoveryRead({ method, resolvedPath }, null, { denied: true, readEvidence, isCurrentScope: currentRequestScope }); } catch { /* A denial must not depend on recovery bookkeeping. */ } }
   const currentRead = () => currentRequestScope() && originalSessionCurrent() && originalNetworkCurrent()
+    && (!searchRetry || searchRetry.current())
     && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority))
     && (!conditional || (admittedReadOwner === observeReadOwner() && conditional.current() && sameReadOwner()));
   const revalidated = method === 'GET' && response.status === 304;
+  const refusedAt = search && response.status === 503 && { monotonic: clockNow(), wall: Date.now() };
   let data;
   let rejectedBeforeHandler = false;
   try {
@@ -438,6 +450,24 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   } catch (error) {
     if (forbidden) data = { error: { code: 'request_denied', message: 'This request is not permitted in the current access context.' } };
     else throw attempt ? unconfirmedWrite(attempt, error) : error;
+  }
+  if (search && signal.aborted) throw new DOMException('Search cancelled.', 'AbortError');
+  if (refusedAt && retryWithRefresh && rejectedBeforeHandler && data.error.code === 'admission_rejected') {
+    // Keep the original owner, proof lifetime and review order through the
+    // wait and the entire response. A replacement proof cannot renew this read.
+    const current = () => admittedReadOwner === observeReadOwner() && sameReadOwner() && currentRead()
+      && clockEpoch === clockGeneration() && searchGeneration === conditionalReads.generation()
+      && activeTokenClock(token) === originalSession
+      && currentConfirmedNetworkDecision(originTransport, originAuthority) === originalNetwork
+      && (headers['X-HMS-CSRF'] ?? null) === readCookie('hms_v2_csrf') && buildV2ApiUrl(path) === url;
+    const { reserveOmniSearchRetry } = await import('./omniSearchAdmission');
+    const release = await reserveOmniSearchRetry(signal, current, refusedAt);
+    if (release) {
+      // Share the one extra dispatch with 401 recovery. Rebuild only from
+      // captured values, re-running admission, auth, CSRF and network checks.
+      try { return await rawV2Request({ method, path, signal, body: bodySnapshot }, false, null, { current, readEvidence }); }
+      finally { release(); }
+    }
   }
   // Chronicle's typed patient denial still conceals the record and revokes
   // recovery evidence. The current network proof lets the patient access screen
@@ -472,7 +502,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     }
     confirmWriteAttempt(attempt, data);
     if (!tracked && !speculative) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: currentRead }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
-    if (!tracked && signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if ((!tracked && signal?.aborted) || (searchRetry && !currentRead())) throw new DOMException('Aborted', 'AbortError');
     if (speculative) {
       if (!currentRead() || !sameReadOwner() || admittedReadOwner !== observeReadOwner()) throw new DOMException('The response context changed.', 'AbortError');
       return data;
