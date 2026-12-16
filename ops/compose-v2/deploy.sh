@@ -520,6 +520,12 @@ if [ -z "$client_domain" ]; then
   exit 1
 fi
 
+if [ -z "$HMS_PREBUILT_BUNDLE" ] && [ -n "$external_database_url" ]; then
+  # Older custom overlays only replace HMS_DATABASE_URL. Never let them
+  # inherit the local LISTEN endpoint or an unrelated shell credential.
+  export HMS_DIRECT_DATABASE_URL=""
+fi
+
 if [ "$DATABASE_MODE" = "external-postgres" ]; then
   if [ -z "$external_database_url" ]; then
     printf 'HMS_DATABASE_URL is required in the private env or shell when DATABASE_MODE=external-postgres.\n' >&2

@@ -294,6 +294,46 @@ is five minutes and maximum lifetime is 30 minutes. Keep the checkout
 health check enabled. A proxy can retire an idle client before SQLx
 does, causing the first operation on an unchecked connection to fail.
 
+#### Realtime database sessions
+
+Migration `202612160078` adds commit-time notification triggers. Deploy with
+writers drained and a verified backup. After this migration commits,
+artifacts targeting `202612110077` or earlier cannot resume service. Use a
+compatible forward artifact or a separately reviewed database restoration.
+Disabling the listener does not lower the required schema epoch.
+
+Keep `HMS_DIRECT_DATABASE_URL` **unset** for the local database. Existing
+private files without this key automatically give the API a direct route
+to `db:5432` using the same private settings as migrations. Reserve one
+additional database connection per API process. Normal API and worker
+queries still use PgBouncer. Transaction pooling cannot keep a PostgreSQL
+`LISTEN` subscription attached to a single session.
+
+To use the three-second sampler, add an empty `HMS_DIRECT_DATABASE_URL=`
+to the private file and recreate the API. Remove that line to re-enable
+the local listener. Clear any shell override first. The source deployment
+wrapper selects the sampler for an explicit `HMS_DATABASE_URL` in a custom
+or external database deployment. The Cloud SQL overlay does too. When
+using a custom external Compose override manually, set the API's
+`HMS_DIRECT_DATABASE_URL` to `""` in that override too.
+
+If the direct session cannot subscribe or loses its connection, the API
+samples active projections while it retries. API readiness alone cannot
+prove delivery. With an authorized synthetic subscription open, verify the
+count of listener sessions privately on the database. Expect one per
+connected API process. Avoid printing URLs, credentials or raw event data.
+
+```sql
+SELECT count(*) FROM pg_stat_activity
+WHERE datname = current_database() AND application_name = 'hms-realtime-v2';
+```
+
+With synthetic data, verify that a committed change refreshes the
+subscribed screen and a rolled-back change produces no update. Repeat
+with the listener disabled to check degraded operation.
+
+#### Database maintenance
+
 **Before a database settings change**, schedule a maintenance window, quiesce
 writers and verify a recoverable backup before invoking the deployment wrapper.
 Its infrastructure step can recreate Postgres before its own backup and

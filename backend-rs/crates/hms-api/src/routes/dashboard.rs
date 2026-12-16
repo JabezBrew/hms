@@ -1,10 +1,8 @@
-use std::sync::Arc;
-
 use axum::routing::get;
-use axum::{Extension, Router};
+use axum::Router;
 
 use crate::handlers::dashboard;
-use crate::services::dashboard::realtime::{Hub, ROUTE};
+use crate::services::dashboard::realtime::ROUTE;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -30,8 +28,5 @@ pub fn routes() -> Router<AppState> {
             "/api/v2/realtime/subscriptions",
             get(dashboard::list_realtime_subscriptions),
         )
-        .route(
-            ROUTE,
-            get(dashboard::realtime_ws).layer(Extension(Arc::new(Hub::default()))),
-        )
+        .route(ROUTE, get(dashboard::realtime_ws))
 }

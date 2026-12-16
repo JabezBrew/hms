@@ -96,3 +96,16 @@ rewritten. A scoped disposable result-document repair preserves UUID/unrelated
 metadata and refuses foreign ownership; normal rebuild also uses recorded labels.
 No previous migration/function body is replaced and no new metadata CRUD or
 public publisher is introduced. This guard is not a claim of DDL-owner immunity.
+
+## Realtime projection notifications, epoch 078
+
+`202612160078_realtime_projection_notifications.sql` adds six triggers and a
+single function. No stored rows change. The runtime checks the function body,
+trigger bindings and migration history. Quiesce writers and upgrade the API,
+worker and migrator together. Earlier runtimes reject the new history.
+
+PostgreSQL delivers identical `hms_realtime_v2` hints once per transaction,
+facility and projection kind after commit. The transaction number identifies
+the write and cannot order concurrent commits. The listener must reread the
+current scoped projection and authorize delivery. A hint alone cannot supply
+client data or authorize access.

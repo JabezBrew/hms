@@ -199,8 +199,10 @@ pub async fn realtime_notification_revisions(
     Ok(rows)
 }
 
-/// A bounded fingerprint of the current admission placement window for each
-/// selected ward. Clinical fields never enter the projected revision.
+/// Fingerprint the first 100 placements per active status and the next 100
+/// open tasks by due time in each service ward. Completion, cancellation,
+/// deletion and rerouting change membership. Later pages and time-only
+/// overdue changes still rely on HTTP refresh. Only the digest leaves SQL.
 pub async fn realtime_ward_placement_revisions(
     pool: &PgPool,
     facility_id: Uuid,
@@ -210,7 +212,7 @@ pub async fn realtime_ward_placement_revisions(
         "dashboard.realtime_ward_placement_revisions",
         sqlx::query_as::<_, (Uuid, String)>(
             r#"
-            SELECT ward.id, md5(coalesce((
+            SELECT ward.id, md5(concat((
                 SELECT string_agg(
                     placement.id::text || ':' || placement.placement_revision || ':' || status.value,
                     ',' ORDER BY status.value, placement.admitted_at DESC, placement.id DESC
@@ -224,7 +226,25 @@ pub async fn realtime_ward_placement_revisions(
                     ORDER BY a.admitted_at DESC, a.id DESC
                     LIMIT 100
                 ) placement
-            ), ''))
+            ), ';', (
+                SELECT string_agg(
+                    task.id::text || ':' || extract(epoch FROM task.due_at) ||
+                    ':' || extract(epoch FROM task.updated_at),
+                    ',' ORDER BY task.due_at, task.id
+                )
+                FROM (
+                    SELECT t.id, t.due_at, t.updated_at
+                    FROM nursing_tasks t
+                    JOIN admission_cases a ON a.facility_id = t.facility_id
+                        AND a.id = t.admission_case_id AND a.patient_id = t.patient_id
+                        AND a.ward_id = t.service_ward_id
+                    JOIN patients p ON p.facility_id = a.facility_id AND p.id = a.patient_id
+                    WHERE t.facility_id = $1 AND t.service_ward_id = ward.id
+                      AND t.status = 'open' AND a.status IN ('admitted', 'discharge_pending')
+                    ORDER BY t.due_at, t.id
+                    LIMIT 100
+                ) task
+            )))
             FROM unnest($2::uuid[]) AS target(id)
             JOIN wards ward ON ward.id = target.id AND ward.facility_id = $1
             "#,

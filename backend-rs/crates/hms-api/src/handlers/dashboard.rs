@@ -1,10 +1,8 @@
-use std::sync::Arc;
-
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json};
+use axum::Json;
 use hms_domain::dashboard::{
     AdminCapacityQuery, AdminCapacitySummary, DashboardSnapshot, MarkNotificationReadRequest,
     NotificationCounts, NotificationListItem, NotificationListQuery, RealtimeChannelKind,
@@ -16,7 +14,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::RequestContext;
 use crate::response::{ListResponse, ObjectResponse};
-use crate::services::dashboard::realtime::{self, AuthorizationReplay, Hub, Target, PROTOCOL};
+use crate::services::dashboard::realtime::{self, AuthorizationReplay, Target, PROTOCOL};
 use crate::state::AppState;
 
 #[utoipa::path(get, path = "/api/v2/dashboards/snapshot", operation_id = "getDashboardSnapshot", tag = "dashboards", security(("bearerAuth" = [])), responses((status = 200, body = ObjectResponse<DashboardSnapshot>), (status = 304, description = "Not Modified"), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
@@ -106,7 +104,6 @@ pub(crate) struct RealtimeUpgradeQuery {
 
 pub(crate) async fn realtime_ws(
     State(state): State<AppState>,
-    Extension(hub): Extension<Arc<Hub>>,
     RequestContext(user): RequestContext,
     replay: AuthorizationReplay,
     Query(query): Query<RealtimeUpgradeQuery>,
@@ -129,7 +126,7 @@ pub(crate) async fn realtime_ws(
             query.order_id,
         )
         .await?;
-        let lease = hub.join(state, &user, target)?;
+        let lease = state.realtime_hub().join(state.clone(), &user, target)?;
         return Ok(ws
             .max_message_size(256)
             .max_frame_size(256)
@@ -140,14 +137,24 @@ pub(crate) async fn realtime_ws(
             }));
     }
     Ok(ws.on_upgrade(move |mut socket| async move {
-        let subscription_id = dashboard
+        let Some(subscription_id) = dashboard
             .audit_realtime_open(stream.user_id, &stream.channel_name, stream.channel_kind)
-            .await;
-        if let Ok(serialized) = serde_json::to_string(&stream.message) {
-            let _ = socket.send(Message::Text(serialized)).await;
+            .await
+        else {
+            return;
+        };
+        // Even the legacy metadata-only response must recheck the bearer
+        // and network policy after the asynchronous upgrade and audit.
+        let remaining = replay
+            .authorize_snapshot(&state, stream.channel_kind)
+            .await
+            .ok()
+            .as_ref()
+            .and_then(realtime::authorization_remaining);
+        if let (Some(budget), Ok(serialized)) = (remaining, serde_json::to_string(&stream.message))
+        {
+            realtime::send(&mut socket, Message::Text(serialized), budget).await;
         }
-        if let Some(subscription_id) = subscription_id {
-            dashboard.audit_realtime_close(subscription_id).await;
-        }
+        dashboard.audit_realtime_close(subscription_id).await;
     }))
 }

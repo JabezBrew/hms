@@ -154,6 +154,67 @@ async fn workflow_rollout_recognizes_each_committed_fence_and_refuses_drift() {
 }
 
 #[tokio::test]
+async fn realtime_producers_require_the_committed_function_and_all_events() -> anyhow::Result<()> {
+    anyhow::ensure!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "schema drift checks require an isolated database"
+    );
+    let database = hms_db::test_support::TestDatabase::create()?;
+    let pool = hms_db::connect(database.database_url()).await?;
+    const NOOP: &str = r#"
+        CREATE OR REPLACE FUNCTION public.hms_realtime_notify_v2() RETURNS trigger
+        LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog
+        AS $$ BEGIN RETURN NULL; END; $$"#;
+
+    // A partial installation must not be mistaken for a pre-migration schema.
+    sqlx::query(NOOP).execute(&pool).await?;
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    assert!(hms_db::migrate::run(&pool).await.is_err());
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT to_regclass('public._sqlx_migrations') IS NULL")
+            .fetch_one(&pool)
+            .await?
+    );
+    sqlx::query("DROP FUNCTION public.hms_realtime_notify_v2()")
+        .execute(&pool)
+        .await?;
+    hms_db::migrate::run(&pool).await?;
+    require_runtime_schema(&pool).await?;
+
+    sqlx::query("ALTER TABLE nursing_tasks DISABLE TRIGGER hms_realtime_notify_v2")
+        .execute(&pool)
+        .await?;
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    sqlx::query("ALTER TABLE nursing_tasks ENABLE TRIGGER hms_realtime_notify_v2")
+        .execute(&pool)
+        .await?;
+
+    // Keep the name and function but silently omit updates.
+    let original: String = sqlx::query_scalar(
+        "SELECT pg_get_triggerdef(oid) FROM pg_trigger
+         WHERE tgrelid='public.lab_orders'::regclass AND tgname='hms_realtime_notify_v2'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let drop_trigger = "DROP TRIGGER hms_realtime_notify_v2 ON public.lab_orders";
+    sqlx::query(drop_trigger).execute(&pool).await?;
+    sqlx::query(
+        "CREATE TRIGGER hms_realtime_notify_v2 AFTER INSERT OR DELETE ON public.lab_orders
+         FOR EACH ROW EXECUTE FUNCTION public.hms_realtime_notify_v2()",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(require_runtime_schema(&pool).await.is_err());
+    sqlx::query(drop_trigger).execute(&pool).await?;
+    sqlx::query(&original).execute(&pool).await?;
+    require_runtime_schema(&pool).await?;
+
+    sqlx::query(NOOP).execute(&pool).await?;
+    assert!(require_runtime_schema(&pool).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn new_runtime_requires_laboratory_epoch_while_probe_preserves_historical_epochs() {
     let database = hms_db::test_support::TestDatabase::create().unwrap();
     let pool = hms_db::connect(database.database_url()).await.unwrap();

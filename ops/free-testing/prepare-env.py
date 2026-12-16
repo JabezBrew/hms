@@ -57,6 +57,13 @@ def validate(path: Path, require_tunnel: bool, public: bool = False) -> None:
         raise ValueError("Private env must be a regular file with mode 600")
     values = read_env(path)
     validate_proxy_links(values)
+    # Absent selects the local DB. An explicit blank disables LISTEN.
+    # A shell-only blank would silently change the verified deployment.
+    if values.get("HMS_DIRECT_DATABASE_URL") or (
+        "HMS_DIRECT_DATABASE_URL" in os.environ
+        and os.environ["HMS_DIRECT_DATABASE_URL"] != values.get("HMS_DIRECT_DATABASE_URL")
+    ):
+        raise ValueError("Omit HMS_DIRECT_DATABASE_URL or leave it empty in the private file and remove shell overrides")
     redis_addr = values.get("HMS_REDIS_ADDR", "")
     if redis_addr not in ("", "redis:6379") or os.environ.get("HMS_REDIS_ADDR", redis_addr) != redis_addr:
         raise ValueError("Use a blank HMS_REDIS_ADDR or redis:6379 in the private file and remove conflicting shell values")

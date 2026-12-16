@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Docker Compose CLI unavailable")
 @pytest.mark.parametrize("tunnel", [False, True])
 @pytest.mark.parametrize("redis_enabled", [False, True])
-def test_real_compose_removes_all_builds_and_matches_prepared_private_model(tmp_path, monkeypatch, tunnel, redis_enabled):
+@pytest.mark.parametrize("listener", [False, True])
+def test_real_compose_removes_all_builds_and_matches_prepared_private_model(tmp_path, monkeypatch, tunnel, redis_enabled, listener):
     """Real Compose merge; image I/O and disk/host admission are separate tests."""
     bundle = Bundle(tmp_path)
     env_file = tmp_path / "compose.env"
@@ -28,6 +29,8 @@ def test_real_compose_removes_all_builds_and_matches_prepared_private_model(tmp_
         "--output", str(env_file),
     ], capture_output=True, text=True)
     assert generated.returncode == 0
+    if not listener:
+        env_file.write_text(env_file.read_text() + "\nHMS_DIRECT_DATABASE_URL=\n")
     if redis_enabled:
         # Upgrading an existing bundled Redis deployment must retain the
         # earlier database limits, even with blank private overrides.
@@ -92,6 +95,12 @@ def test_real_compose_removes_all_builds_and_matches_prepared_private_model(tmp_
     assert ("cloudflared" in services) is tunnel
     assert ("redis" in services) is redis_enabled
     assert services["hms-api"]["environment"]["HMS_REDIS_ADDR"] == ("redis:6379" if redis_enabled else "")
+    direct = services["hms-migrator"]["environment"]["HMS_DATABASE_URL"] if listener else ""
+    if services["hms-api"]["environment"].get("HMS_DIRECT_DATABASE_URL") != direct:
+        pytest.fail("Verified listener differs from the selected private profile")
+    receipt = Path(str(bundle.override) + ".verification.json")
+    if values["DB_PASSWORD"] in bundle.override.read_text() + receipt.read_text():
+        pytest.fail("Generated image pins or receipt exposed database settings")
     assert int(services["db"]["mem_limit"]) == (3072 if redis_enabled else 3328) * 1024 ** 2
     assert float(services["db"]["cpus"]) == (1.0 if redis_enabled else 1.25)
     assert not {"prometheus", "grafana"}.intersection(services)

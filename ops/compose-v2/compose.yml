@@ -125,6 +125,11 @@ services:
   hms-api:
     <<: *rust-image
     command: ["hms-api"]
+    environment:
+      <<: *rust-environment
+      # LISTEN needs one session on the local PostgreSQL server. The unset-only
+      # default lets a deliberately empty value select the sampler instead.
+      HMS_DIRECT_DATABASE_URL: ${HMS_DIRECT_DATABASE_URL-postgres://${DB_USER:-hms}:${DB_PASSWORD:?set DB_PASSWORD in ops/compose-v2/.env}@db:5432/${DB_NAME:-hms}}
     expose:
       - "8080"
     depends_on:

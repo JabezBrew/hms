@@ -30,6 +30,7 @@ MIGRATIONS = [
     '202612100075_discharge_cancellation_evidence.sql',
     '202612100076_referral_destinations.sql',
     '202612110077_discharge_billing_review.sql',
+    '202612160078_realtime_projection_notifications.sql',
 ]
 LATEST_MIGRATION = MIGRATIONS[-1]
 LATEST_EPOCH = LATEST_MIGRATION[:12]
@@ -86,7 +87,27 @@ def test_checkout_runtime_declaration_matches_the_migration_fence():
     assert declared.returncode == 0, declared.stderr
     candidate = shell(REPO, 'hms_candidate_breaking_epoch "$1"')
     assert candidate.returncode == 0, candidate.stderr
-    assert declared.stdout == candidate.stdout
+    assert declared.stdout == candidate.stdout == LATEST_EPOCH + '\n'
+
+
+@pytest.mark.parametrize('runtime, database', [
+    (LATEST_MIGRATION, PREVIOUS_EPOCH),
+    (MIGRATIONS[-2], LATEST_EPOCH),
+])
+def test_skip_migrations_rejects_either_side_of_the_current_fence(tmp_path, runtime, database):
+    root = tmp_path / 'release'
+    release(root, EXCEPTIONS_EPOCH)
+    add_checkpoint_migrations(root, runtime)
+    env = environment(tmp_path)
+    env.update(PROBE_OUTPUT=database, HMS_ROLLBACK_SKIP_MIGRATIONS_ALLOWED='true')
+
+    result = deploy(root, env, '--skip-migrations')
+    log = calls(tmp_path)
+    assert result.returncode != 0
+    assert 'hms-migrator schema-compatibility' in log
+    assert 'stop --timeout' not in log
+    assert 'run --rm hms-migrator\n' not in log
+    assert 'up -d --no-deps hms-api' not in log
 
 
 def test_deploy_with_stale_runtime_declaration_preserves_running_writers(tmp_path):

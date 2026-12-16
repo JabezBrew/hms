@@ -101,11 +101,14 @@ impl std::fmt::Debug for MigrationEndpointConfig {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     pub environment: String,
     pub listen_addr: SocketAddr,
     pub database_url: String,
+    /// Dedicated PostgreSQL route for LISTEN, independent of both pooled
+    /// application traffic and the migration connection.
+    pub direct_database_url: Option<String>,
     pub migration_database_url: Option<MigrationEndpointConfig>,
     pub database_max_connections: u32,
     pub redis_addr: Option<String>,
@@ -131,7 +134,30 @@ pub struct Config {
     pub trusted_proxy_cidrs: hms_domain::network::NetworkRanges,
 }
 
+impl std::fmt::Debug for Config {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Connection strings may share credentials with the direct route.
+        formatter
+            .debug_struct("Config")
+            .field("database_max_connections", &self.database_max_connections)
+            .field(
+                "direct_database_configured",
+                &self.direct_database_url.is_some(),
+            )
+            .field("auto_migrate", &self.auto_migrate)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Config {
+    /// A missing or unsuitable listener route selects the degraded sampler.
+    /// Never infer session affinity from the application or migration URL.
+    pub(crate) fn realtime_endpoint(&self) -> Option<&str> {
+        self.direct_database_url
+            .as_deref()
+            .filter(|url| hms_db::realtime::is_direct_database_url(url))
+    }
+
     /// No application/auth-pool fallback is permitted for optional migration.
     pub(crate) fn migration_endpoint(&self) -> anyhow::Result<Option<&str>> {
         if !self.auto_migrate {
@@ -275,6 +301,7 @@ impl Config {
             environment,
             listen_addr,
             database_url,
+            direct_database_url: env_optional("HMS_DIRECT_DATABASE_URL"),
             migration_database_url,
             database_max_connections,
             redis_addr,
@@ -311,6 +338,7 @@ impl Config {
             environment: "test".to_owned(),
             listen_addr: "127.0.0.1:0".parse().expect("static test address parses"),
             database_url,
+            direct_database_url: None,
             migration_database_url,
             database_max_connections: 10,
             redis_addr: None,
@@ -627,6 +655,34 @@ mod webauthn_config_tests {
             "HMS".to_owned()
         )
         .is_ok());
+    }
+}
+
+#[cfg(test)]
+mod realtime_endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_direct_route_can_enable_the_listener() {
+        let mut config = Config::for_tests_with_database_url("postgres://db:5432/test".to_owned());
+        assert!(config.migration_endpoint().unwrap().is_some());
+        assert!(config.realtime_endpoint().is_none());
+        for value in ["", "not a URL", "postgres://pgbouncer:6432/test"] {
+            config.direct_database_url = Some(value.to_owned());
+            assert!(config.realtime_endpoint().is_none());
+        }
+        config.direct_database_url = Some(config.database_url.clone());
+        assert!(config.realtime_endpoint().is_some());
+    }
+
+    #[test]
+    fn debugging_configuration_omits_all_database_routes_and_secrets() {
+        let mut config =
+            Config::for_tests_with_database_url("synthetic application route".to_owned());
+        config.direct_database_url = Some("synthetic listener route".to_owned());
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("synthetic"));
+        assert!(!debug.contains(&config.jwt_secret));
     }
 }
 

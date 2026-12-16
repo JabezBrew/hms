@@ -556,3 +556,5 @@ async fn laboratory_stream_is_bound_to_exact_authorized_order() {
         assert!(!envelope.contains(&id.to_string()));
     }
 }
+
+mod direct;

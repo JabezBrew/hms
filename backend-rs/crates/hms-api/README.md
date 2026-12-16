@@ -67,6 +67,34 @@ Service interfaces are the main API-layer seam. New complex workflows belong
 under `src/services/<domain>/` when they coordinate access, domain policy,
 repository calls, events, and response shape.
 
+## Realtime PostgreSQL connection
+
+Apply the [realtime migration](../../migrations/202612160078_realtime_projection_notifications.sql)
+with matching migrator, API and worker binaries. The runtime schema check
+requires this migration even when notification delivery is disabled.
+
+Set `HMS_DIRECT_DATABASE_URL` only for a direct PostgreSQL connection to
+the same database that serves application queries. Budget one additional
+connection per API instance. Never use transaction pooling for `LISTEN`.
+The API never infers this setting from application or migration credentials.
+The [single-VM Compose kit](../../../ops/compose-v2/README.md) supplies a
+direct route to `db:5432` for its local database. An explicitly empty
+setting selects the three-second sampler. The external PostgreSQL deployment
+wrapper also selects the sampler.
+
+The API shares one listener across continuous subscriptions. It checks the
+notification schema and confirms delivery of a one-time probe sent from
+the application pool. These checks cannot establish session affinity
+through an arbitrary proxy. An absent, rejected or disconnected listener
+leaves active subscriptions on the shared three-second sampler. Check
+the connection and subscription path separately from API readiness.
+
+Committed notifications on `hms_realtime_v2` contain facility-scoped
+hints only. They trigger a new projection read. They cannot supply a
+WebSocket payload or grant access. Delivery still requires current session,
+network, channel and applicable resource authorization under the
+[realtime contract](../../../docs/contracts/README.md#realtime-contract-rules).
+
 ## Optional startup migrations
 
 `HMS_AUTO_MIGRATE` defaults to `false`. When explicitly enabled,

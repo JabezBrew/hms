@@ -21,6 +21,7 @@ pub mod patients;
 pub mod pharmacy;
 pub mod pool;
 pub mod provision;
+pub mod realtime;
 pub mod referral_consultations;
 pub mod referrals;
 pub mod roster;

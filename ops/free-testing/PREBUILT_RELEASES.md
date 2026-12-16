@@ -103,6 +103,14 @@ must already exist locally with the correct platform; preparing/updating those
 images is a separate reviewed operation. There is no implicit infrastructure
 pull during a prebuilt deployment.
 
+The verified model allows only the API to receive `HMS_DIRECT_DATABASE_URL`.
+Omit the key in the private file to use the same direct local database as
+the migrator. Set it empty to use the sampler. Remove shell overrides and
+prepare the model again after changing the private selection. Migration
+`202612160078` requires a compatible runtime even with the listener disabled.
+Review the [listener and recovery checks](../compose-v2/README.md#realtime-database-sessions)
+before upgrading.
+
 The private file selects Redis independently of the tunnel. Leave
 `HMS_REDIS_ADDR` empty to omit the service and its image pin. Existing
 `redis:6379` settings select `redis-scale` and require a verified local

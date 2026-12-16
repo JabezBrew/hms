@@ -198,10 +198,24 @@ headers containing credentials.
 
 The server checks current session, facility, profile, channel permission, and
 network policy before upgrade, delivery, and heartbeat. It caps concurrent
-connections and samples each socket's committed projection in a bounded,
-shared batch. The one retained signal per projection coalesces changes, so
-clients refetch with their current authorization and keep HTTP polling when
-the socket is unavailable. A server frame contains metadata only. Ward Board
+connections and reads committed projections in bounded, shared batches.
+One direct PostgreSQL listener per active API state receives facility-only
+wakeups on `hms_realtime_v2`. Never configure its direct URL through a
+transaction pool. Each wakeup carries a fixed event family, facility UUID
+in both identifier fields, transaction ID, one allowlisted field and the
+transaction timestamp. Transaction IDs may commit out of order. They
+are only for coalescing identical hints, never for ordering delivery.
+Channel data cannot establish authority or supply fields to a socket.
+
+The API reads immediately on subscription and after establishing LISTEN.
+An unavailable, misdirected or disconnected listener falls back to shared
+three-second samples until the direct connection can be verified again.
+Detection of a silent network failure depends on TCP. Heartbeat
+authorization continues every 15 seconds. Each projection retains one
+committed sample and coalesces bursts. The Ward Board digest includes the
+next 100 open tasks per service ward. Later pages and transitions caused
+only by time still require HTTP refresh. Clients keep their HTTP fallback.
+The default server frame contains metadata only. Ward Board
 rechecks current assignment or the exact existing all-ward capability for the
 requested ward. Laboratory rechecks current order and patient visibility and
 keeps the order's original patient bound to the connection. Facility-wide Ward

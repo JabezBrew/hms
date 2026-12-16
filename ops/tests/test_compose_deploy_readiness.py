@@ -87,6 +87,8 @@ elif tool == 'docker':
     elif args[0] == 'ps':
         pass  # No stale local containers for the external-database tests.
     elif args[0] == 'compose':
+        if os.environ.get('TEST_EXPECT_SAMPLER') == 'true' and os.environ.get('HMS_DIRECT_DATABASE_URL') != '':
+            sys.exit('External deployment inherited the local realtime listener')
         index = 1
         while args[index] in ('--env-file', '-f', '--profile'):
             index += 2
@@ -130,6 +132,7 @@ elif tool == 'docker':
             'DB_CONNECTIVITY_CHECK', 'EXTERNAL_DB_STOP_LOCAL_SERVICES',
             'HMS_SCHEMA_FENCE_FILE', 'HMS_DEPLOY_ATTEMPT_FILE',
             'HMS_REDIS_ADDR', 'COMPOSE_PROFILES', 'TEST_REDIS_ADDR', 'TEST_REDIS_ENABLED',
+            'HMS_DIRECT_DATABASE_URL', 'TEST_EXPECT_SAMPLER',
             'REDIS_SCALE_POSTGRES_MEM_LIMIT', 'REDIS_SCALE_POSTGRES_CPUS', 'TEST_MODEL_STATUS',
         ):
             self.env.pop(key, None)
@@ -359,8 +362,17 @@ def test_invalid_public_timeout_is_rejected_without_network_probe(deployment, ti
     assert not any(command[0] == 'curl' for command in deployment.commands())
 
 
+def test_old_custom_database_route_does_not_inherit_local_realtime_endpoint(deployment):
+    deployment.env['TEST_EXPECT_SAMPLER'] = 'true'
+    deployment.write_env(HMS_DATABASE_URL='postgres://synthetic:fixture@remote.example.test:5432/synthetic')
+    result = deployment.run()
+    assert result.returncode == 0, result.stderr
+
+
 def test_external_backup_confirmation_and_target_are_read_from_private_env(deployment):
     deployment.env['DATABASE_MODE'] = 'external-postgres'
+    deployment.env['TEST_EXPECT_SAMPLER'] = 'true'
+    deployment.env['HMS_DIRECT_DATABASE_URL'] = 'postgres://stale.example.test:5432/synthetic'
     deployment.write_env(
         HMS_ENV='production',
         HMS_DATABASE_URL='postgres://synthetic:fixture@remote.example.test:5432/synthetic',

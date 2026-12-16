@@ -117,6 +117,13 @@ the eventual browser URL is HTTPS through Cloudflare.
 
 ### Database and optional Linux tuning
 
+The API uses one direct local PostgreSQL session for realtime events.
+Existing private files work without a new secret. Leave
+`HMS_DIRECT_DATABASE_URL` unset to listen, or add an empty
+`HMS_DIRECT_DATABASE_URL=` to select the three-second sampler. Clear
+shell overrides. Before upgrading, review the [migration 078 recovery
+limits and listener checks](../compose-v2/README.md#realtime-database-sessions).
+
 New synthetic environments leave `HMS_REDIS_ADDR` empty. The wrapper honors
 existing `redis:6379` settings by adding the `redis-scale` profile alongside
 any tunnel and reserving 256m and 0.25 CPU for Redis. In that case Postgres

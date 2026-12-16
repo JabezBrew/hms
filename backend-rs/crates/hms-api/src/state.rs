@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -33,7 +33,7 @@ use crate::config::{AccountSetupDeliveryMode, Config, OpsAuthMode, OpsPrometheus
 use crate::ops_auth::{CloudflareAccessError, CloudflareAccessIdentity, CloudflareAccessVerifier};
 use crate::passwords::hash_password;
 use crate::response::CachedJsonBytes;
-use crate::services::dashboard::CachedDashboardProjection;
+use crate::services::dashboard::{realtime::Hub, CachedDashboardProjection};
 use crate::services::patients::CachedChronicleStartup;
 
 const HOT_READ_CACHE_MAX_ENTRIES: usize = 1024;
@@ -53,12 +53,24 @@ pub struct AppState {
     inner: Arc<AppStateInner>,
 }
 
+/// Background listeners may borrow the application for a sample without
+/// extending its lifetime across idle waits.
+#[derive(Clone)]
+pub(crate) struct WeakAppState(Weak<AppStateInner>);
+
+impl WeakAppState {
+    pub(crate) fn upgrade(&self) -> Option<AppState> {
+        self.0.upgrade().map(|inner| AppState { inner })
+    }
+}
+
 struct AppStateInner {
     config: Config,
     started_at: DateTime<Utc>,
     facility_id: Uuid,
     pool: hms_db::PgPool,
     auth_pool: hms_db::PgPool,
+    realtime_hub: Arc<Hub>,
     auth_cache: AuthCache,
     hot_read_cache: HotReadCache,
     password_work_limiter: Arc<Semaphore>,
@@ -909,6 +921,7 @@ impl AppState {
                 facility_id,
                 pool,
                 auth_pool,
+                realtime_hub: Arc::new(Hub::default()),
                 auth_cache: AuthCache::new(auth_cache_max_entries),
                 hot_read_cache: HotReadCache::new(HOT_READ_CACHE_MAX_ENTRIES),
                 password_work_limiter: Arc::new(Semaphore::new(password_work_max_concurrency)),
@@ -1009,6 +1022,18 @@ impl AppState {
 
     pub(crate) fn db_pool(&self) -> &hms_db::PgPool {
         &self.inner.pool
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakAppState {
+        WeakAppState(Arc::downgrade(&self.inner))
+    }
+
+    pub(crate) fn direct_database_url(&self) -> Option<&str> {
+        self.inner.config.realtime_endpoint()
+    }
+
+    pub(crate) fn realtime_hub(&self) -> &Arc<Hub> {
+        &self.inner.realtime_hub
     }
 
     pub fn facility_id(&self) -> Uuid {
@@ -1287,6 +1312,7 @@ impl AppState {
             return Ok(projection);
         }
 
+        let generation = self.hot_read_generation();
         let projection = hms_db::dashboard::read_dashboard_projection(
             &self.inner.pool,
             self.inner.facility_id,
@@ -1294,12 +1320,20 @@ impl AppState {
         )
         .await?;
         let projection = Arc::new(CachedDashboardProjection::new(projection));
-        self.inner.hot_read_cache.dashboard_projection.put(
-            cache_key,
-            projection.clone(),
-            DASHBOARD_PROJECTION_CACHE_TTL,
-        );
+        let cache = &self.inner.hot_read_cache;
+        cache.publish(generation, || {
+            cache.dashboard_projection.put(
+                cache_key,
+                projection.clone(),
+                DASHBOARD_PROJECTION_CACHE_TTL,
+            )
+        });
         Ok(projection)
+    }
+
+    pub(crate) fn invalidate_dashboard_projection_cache(&self) {
+        let cache = &self.inner.hot_read_cache;
+        cache.invalidate(|| cache.dashboard_projection.clear());
     }
 
     pub fn claim_dashboard_projection_refresh_enqueue(

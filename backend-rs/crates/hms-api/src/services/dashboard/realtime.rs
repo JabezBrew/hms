@@ -11,9 +11,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, Request};
 use chrono::{DateTime, Utc};
 use hms_access::RequestContext;
+use hms_db::realtime::{Listener, Wakeup};
 use hms_domain::dashboard::{RealtimeChannelKind, RealtimeMessage};
 use hms_domain::deployment::DeploymentProfile;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio::time::{self, Instant, MissedTickBehavior};
 use uuid::Uuid;
 
@@ -22,7 +23,7 @@ use crate::error::ApiError;
 use crate::extractors;
 use crate::middleware::request_id::RequestId;
 use crate::network_access;
-use crate::state::AppState;
+use crate::state::{AppState, WeakAppState};
 
 pub(crate) const ROUTE: &str = "/api/v2/realtime/ws";
 pub(crate) const PROTOCOL: &str = "hms.realtime.v2";
@@ -30,6 +31,8 @@ const MAX_TOKEN_BYTES: usize = 8 * 1024;
 const MAX_CONNECTIONS: usize = 128;
 const MAX_SESSION_CONNECTIONS: usize = 4;
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(3);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const COALESCE_WINDOW: Duration = Duration::from_millis(5);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const DB_TIMEOUT: Duration = Duration::from_secs(2);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -131,6 +134,21 @@ impl FromRequestParts<AppState> for AuthorizationReplay {
 }
 
 impl AuthorizationReplay {
+    pub(crate) async fn authorize_snapshot(
+        &self,
+        state: &AppState,
+        kind: RealtimeChannelKind,
+    ) -> Result<RequestContext, ApiError> {
+        time::timeout(DB_TIMEOUT, async {
+            let resolved = extractors::resolve_request(&self.0, state).await?;
+            network_access::enforce(&resolved.network.decision, &Method::GET)?;
+            require_realtime_access(&resolved.context, state.facility_id(), kind)?;
+            Ok(resolved.context)
+        })
+        .await
+        .map_err(|_| ApiError::unauthorized())?
+    }
+
     async fn authorize(
         &self,
         state: &AppState,
@@ -273,15 +291,89 @@ enum Sample {
     Unavailable,
 }
 
+/// One retained committed value per authorized projection. The broadcast
+/// carries no data. A slow subscriber always takes the latest value, even
+/// after overflowing the one-slot channel.
+struct Source {
+    sample: Mutex<Sample>,
+    updates: broadcast::Sender<()>,
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Self {
+            sample: Mutex::new(Sample::Pending),
+            updates: broadcast::channel(1).0,
+        }
+    }
+}
+
+impl Source {
+    fn snapshot(&self, receiver: &mut broadcast::Receiver<()>) -> Sample {
+        let sample = self.sample.lock().expect("realtime sample mutex");
+        // Publication uses the same lock, so a new revision cannot fall in
+        // the gap between observing the current value and joining the tail.
+        *receiver = receiver.resubscribe();
+        sample.clone()
+    }
+
+    fn pending(&self) -> bool {
+        matches!(
+            *self.sample.lock().expect("realtime sample mutex"),
+            Sample::Pending
+        )
+    }
+}
+
+// A watch channel retains one counter per family. Reading them before each
+// batch coalesces bursts without losing changes committed during that batch.
+#[derive(Clone, Copy, Default)]
+struct Changes {
+    connected: bool,
+    generation: u64,
+    dashboard: u64,
+    notifications: u64,
+    ward: u64,
+    laboratory: u64,
+}
+
+impl Changes {
+    fn connection(&mut self, connected: bool) {
+        self.connected = connected;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn wake(&mut self, hint: Wakeup) {
+        let counter = match hint {
+            Wakeup::Dashboard => &mut self.dashboard,
+            Wakeup::Notifications => &mut self.notifications,
+            Wakeup::Ward => &mut self.ward,
+            Wakeup::Laboratory => &mut self.laboratory,
+        };
+        *counter = counter.wrapping_add(1);
+    }
+
+    fn changed(&self, previous: &Self, scope: ProjectionScope) -> bool {
+        self.generation != previous.generation
+            || match scope {
+                ProjectionScope::Dashboard(_) => self.dashboard != previous.dashboard,
+                ProjectionScope::Notifications(_) => self.notifications != previous.notifications,
+                ProjectionScope::Ward(_) => self.ward != previous.ward,
+                ProjectionScope::Laboratory { .. } => self.laboratory != previous.laboratory,
+            }
+    }
+}
+
 #[derive(Default)]
 struct Registry {
     connections: usize,
     per_session: HashMap<Uuid, usize>,
-    sources: HashMap<ProjectionScope, watch::Sender<Sample>>,
+    sources: HashMap<ProjectionScope, Arc<Source>>,
 }
 
 pub(crate) struct Hub {
     registry: Mutex<Registry>,
+    membership: watch::Sender<usize>,
     start_sampler: Once,
 }
 
@@ -289,6 +381,7 @@ impl Default for Hub {
     fn default() -> Self {
         Self {
             registry: Mutex::default(),
+            membership: watch::channel(0).0,
             start_sampler: Once::new(),
         }
     }
@@ -298,7 +391,8 @@ pub(crate) struct StreamLease {
     hub: Arc<Hub>,
     session_id: Uuid,
     scope: ProjectionScope,
-    receiver: Option<watch::Receiver<Sample>>,
+    source: Arc<Source>,
+    receiver: Option<broadcast::Receiver<()>>,
 }
 
 impl Drop for StreamLease {
@@ -317,9 +411,12 @@ impl Drop for StreamLease {
         if registry
             .sources
             .get(&self.scope)
-            .is_some_and(|source| source.receiver_count() == 0)
+            .is_some_and(|source| source.updates.receiver_count() == 0)
         {
             registry.sources.remove(&self.scope);
+            if registry.sources.is_empty() {
+                self.hub.membership.send_replace(0);
+            }
         }
     }
 }
@@ -353,40 +450,102 @@ impl Hub {
         }
         registry.connections += 1;
         *registry.per_session.entry(ctx.session_id).or_default() += 1;
-        let receiver = registry
-            .sources
-            .entry(scope)
-            .or_insert_with(|| watch::channel(Sample::Pending).0)
-            .subscribe();
+        let first = !registry.sources.contains_key(&scope);
+        let source = registry.sources.entry(scope).or_default().clone();
+        let receiver = source.updates.subscribe();
+        if first {
+            self.membership.send_replace(registry.sources.len());
+        }
         drop(registry);
 
         self.start_sampler.call_once(|| {
-            let hub = Arc::downgrade(self);
-            tokio::spawn(async move {
-                let mut interval = time::interval(SAMPLE_INTERVAL);
-                interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                loop {
-                    interval.tick().await;
-                    let Some(hub) = hub.upgrade() else { break };
-                    hub.sample(&state).await;
-                }
-            });
+            tokio::spawn(Self::drive(state.downgrade(), self.membership.subscribe()));
         });
         Ok(StreamLease {
             hub: Arc::clone(self),
             session_id: ctx.session_id,
             scope,
+            source,
             receiver: Some(receiver),
         })
     }
 
-    async fn sample(&self, state: &AppState) {
+    // Only one driver per AppState. No strong state, listener, or DB pool
+    // survives the final disconnect while waiting for another subscription.
+    async fn drive(weak: WeakAppState, mut membership: watch::Receiver<usize>) {
+        loop {
+            if membership.wait_for(|count| *count > 0).await.is_err() {
+                return;
+            }
+            let Some(state) = weak.upgrade() else { return };
+            let (tx, rx) = watch::channel(Changes::default());
+            tokio::select! {
+                _ = Self::listen(&state, tx) => {},
+                _ = state.realtime_hub().sample_loop(&state, &mut membership, rx) => {},
+            }
+        }
+    }
+
+    async fn listen(state: &AppState, tx: watch::Sender<Changes>) {
+        let Some(url) = state.direct_database_url() else {
+            return std::future::pending().await;
+        };
+        loop {
+            let connect = Listener::connect(url, state.facility_id(), state.db_pool());
+            if let Ok(Ok(mut listener)) = time::timeout(CONNECT_TIMEOUT, connect).await {
+                // Re-read after LISTEN has committed to close any coverage gap.
+                tx.send_modify(|changes| changes.connection(true));
+                while let Ok(hint) = listener.recv().await {
+                    tx.send_modify(|changes| changes.wake(hint));
+                    tokio::task::yield_now().await;
+                }
+                tx.send_modify(|changes| changes.connection(false));
+            }
+            time::sleep(SAMPLE_INTERVAL).await;
+        }
+    }
+
+    async fn sample_loop(
+        &self,
+        state: &AppState,
+        membership: &mut watch::Receiver<usize>,
+        mut hints: watch::Receiver<Changes>,
+    ) {
+        let mut previous = Changes::default();
+        let mut deadline = Instant::now();
+        loop {
+            if *membership.borrow_and_update() == 0 {
+                return;
+            }
+            let current = *hints.borrow_and_update();
+            let fallback = !current.connected && Instant::now() >= deadline;
+            if fallback || previous.generation != current.generation {
+                deadline = Instant::now() + SAMPLE_INTERVAL;
+            }
+            self.sample(state, |scope, source| {
+                fallback || current.changed(&previous, scope) || source.pending()
+            })
+            .await;
+            previous = current;
+
+            tokio::select! {
+                _ = membership.changed() => {},
+                _ = time::sleep_until(deadline), if !current.connected => {},
+                _ = hints.changed() => time::sleep(COALESCE_WINDOW).await,
+            }
+        }
+    }
+
+    async fn sample(&self, state: &AppState, include: impl Fn(ProjectionScope, &Source) -> bool) {
         let sources = self
             .registry
             .lock()
             .expect("realtime registry mutex")
             .sources
-            .clone();
+            .iter()
+            .filter(|(scope, source)| include(**scope, source))
+            .map(|(scope, source)| (*scope, Arc::clone(source)))
+            .collect::<HashMap<_, _>>();
         let has_dashboard = sources
             .keys()
             .any(|scope| matches!(scope, ProjectionScope::Dashboard(_)));
@@ -493,6 +652,8 @@ impl Hub {
             },
         );
 
+        let mut invalidated_dashboard = false;
+        let mut invalidated_ward = false;
         for (scope, source) in sources {
             let revision = match scope {
                 ProjectionScope::Dashboard(profile) => dashboard.as_ref().map(|row| {
@@ -510,32 +671,44 @@ impl Hub {
                     laboratory.get(&(order, patient)).cloned()
                 }
             };
-            publish_sample(&source, revision);
+            // A worker or a different API instance can commit a newer
+            // revision while this instance still holds old conditional bytes.
+            publish_sample(&source, revision, || match scope {
+                ProjectionScope::Dashboard(_) if !invalidated_dashboard => {
+                    state.invalidate_dashboard_projection_cache();
+                    invalidated_dashboard = true;
+                }
+                ProjectionScope::Ward(_) if !invalidated_ward => {
+                    state.invalidate_ward_board_cache();
+                    invalidated_ward = true;
+                }
+                _ => {}
+            });
         }
     }
 }
 
-fn publish_sample(source: &watch::Sender<Sample>, revision: Option<Revision>) {
-    source.send_if_modified(|sample| match (sample, revision) {
-        (Sample::Ready { revision, .. }, Some(next)) if *revision == next => false,
-        (Sample::Unavailable, None) => false,
-        (sample, Some(revision)) => {
+fn publish_sample(source: &Source, revision: Option<Revision>, before_publish: impl FnOnce()) {
+    let mut sample = source.sample.lock().expect("realtime sample mutex");
+    let next = match (&*sample, revision) {
+        (Sample::Ready { revision, .. }, Some(next)) if *revision == next => return,
+        (Sample::Unavailable, None) => return,
+        (_, Some(revision)) => {
             let occurred_at = match revision {
                 Revision::Dashboard(Some(generated_at)) => generated_at,
                 Revision::Laboratory { updated_at, .. } => updated_at,
                 _ => Utc::now(),
             };
-            *sample = Sample::Ready {
+            Sample::Ready {
                 revision,
                 occurred_at,
-            };
-            true
+            }
         }
-        (sample, None) => {
-            *sample = Sample::Unavailable;
-            true
-        }
-    });
+        (_, None) => Sample::Unavailable,
+    };
+    before_publish();
+    *sample = next;
+    let _ = source.updates.send(());
 }
 
 pub(crate) async fn run_stream(
@@ -577,7 +750,7 @@ pub(crate) async fn run_stream(
     let mut outstanding_ping = None;
     let mut version: i64 = 0;
     let receiver = lease.receiver.as_mut().expect("active realtime receiver");
-    let mut next = Some(receiver.borrow_and_update().clone());
+    let mut next = Some(lease.source.snapshot(receiver));
 
     loop {
         if let Some(sample) = next.take() {
@@ -646,18 +819,18 @@ pub(crate) async fn run_stream(
                     }
                 }
             }
-            changed = receiver.changed() => {
-                if changed.is_err() {
+            changed = receiver.recv() => {
+                if matches!(changed, Err(broadcast::error::RecvError::Closed)) {
                     break;
                 }
-                next = Some(receiver.borrow_and_update().clone());
+                next = Some(lease.source.snapshot(receiver));
             }
         }
     }
     let _ = time::timeout(DB_TIMEOUT, service.audit_realtime_close(subscription)).await;
 }
 
-fn authorization_remaining(ctx: &RequestContext) -> Option<Duration> {
+pub(crate) fn authorization_remaining(ctx: &RequestContext) -> Option<Duration> {
     let now = ctx.authorization_now()?;
     let remaining = ctx
         .authorization_deadline?
@@ -691,7 +864,7 @@ fn live_delta(
         .map_err(|_| ApiError::conflict("realtime_delta_failed", "Realtime delta failed."))
 }
 
-async fn send(socket: &mut WebSocket, message: Message, remaining: Duration) -> bool {
+pub(crate) async fn send(socket: &mut WebSocket, message: Message, remaining: Duration) -> bool {
     !remaining.is_zero()
         && matches!(
             time::timeout(remaining.min(WRITE_TIMEOUT), socket.send(message)).await,
@@ -717,17 +890,93 @@ mod tests {
     use std::sync::Barrier;
 
     #[test]
+    fn coalesced_wakeups_survive_sampling_and_reconnects() {
+        let recipient = ProjectionScope::Notifications(Uuid::new_v4());
+        let ward = ProjectionScope::Ward(Uuid::new_v4());
+        let lab = ProjectionScope::Laboratory {
+            order: Uuid::new_v4(),
+            patient: Uuid::new_v4(),
+        };
+        let dashboard = ProjectionScope::Dashboard(DeploymentProfile::Hospital);
+        let (tx, mut rx) = watch::channel(Changes::default());
+        tx.send_modify(|c| c.connection(true));
+        let initial = *rx.borrow_and_update();
+        for _ in 0..200 {
+            tx.send_modify(|c| c.wake(Wakeup::Notifications));
+        }
+        tx.send_modify(|c| c.wake(Wakeup::Ward));
+        let in_flight = *rx.borrow_and_update();
+        assert!(in_flight.changed(&initial, recipient));
+        assert!(in_flight.changed(&initial, ward));
+        assert!(!in_flight.changed(&initial, lab));
+        assert!(!in_flight.changed(&initial, dashboard));
+
+        tx.send_modify(|c| c.wake(Wakeup::Ward));
+        assert!(rx.has_changed().unwrap());
+        assert!(rx.borrow().changed(&in_flight, ward));
+        assert!(!rx.borrow().changed(&in_flight, recipient));
+        tx.send_modify(|c| c.connection(false));
+        tx.send_modify(|c| c.connection(true));
+        let restored = *rx.borrow_and_update();
+        for scope in [recipient, ward, lab, dashboard] {
+            assert!(restored.changed(&in_flight, scope));
+            assert!(!restored.changed(&restored, scope));
+        }
+    }
+
+    #[test]
+    fn lagged_and_late_subscribers_take_the_latest_committed_revision() {
+        let source = Source::default();
+        let mut slow = source.updates.subscribe();
+        let mut fast = source.updates.subscribe();
+        assert!(source.pending());
+        let mut invalidations = 0;
+        let revision = |value: &str| Revision::Notifications(value.into());
+        for value in ["first", "second", "latest"] {
+            publish_sample(&source, Some(revision(value)), || invalidations += 1);
+            assert!(fast.try_recv().is_ok());
+            assert!(matches!(
+                source.snapshot(&mut fast),
+                Sample::Ready { revision: value_seen, .. } if value_seen == revision(value)
+            ));
+        }
+        assert_eq!(invalidations, 3);
+        assert!(!source.pending());
+        assert!(matches!(
+            slow.try_recv(),
+            Err(broadcast::error::TryRecvError::Lagged(_))
+        ));
+        let mut late = source.updates.subscribe();
+        for receiver in [&mut slow, &mut late] {
+            assert!(matches!(
+                source.snapshot(receiver),
+                Sample::Ready { revision: value_seen, .. } if value_seen == revision("latest")
+            ));
+        }
+        publish_sample(&source, Some(revision("latest")), || panic!("unchanged"));
+        assert!(matches!(
+            slow.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        publish_sample(&source, None, || invalidations += 1);
+        assert_eq!(invalidations, 4);
+        assert!(matches!(source.snapshot(&mut slow), Sample::Unavailable));
+    }
+
+    #[test]
     fn concurrent_final_disconnects_release_the_subscription_source() {
         let hub = Arc::new(Hub::default());
         let session_id = Uuid::new_v4();
         let scope = ProjectionScope::Notifications(Uuid::new_v4());
-        let (source, first) = watch::channel(Sample::Pending);
-        let second = source.subscribe();
+        let source = Arc::new(Source::default());
+        let first = source.updates.subscribe();
+        let second = source.updates.subscribe();
         {
             let mut registry = hub.registry.lock().unwrap();
             registry.connections = 2;
             registry.per_session.insert(session_id, 2);
-            registry.sources.insert(scope, source);
+            registry.sources.insert(scope, Arc::clone(&source));
+            hub.membership.send_replace(1);
         }
 
         let ready = Barrier::new(2);
@@ -737,6 +986,7 @@ mod tests {
                     hub: Arc::clone(&hub),
                     session_id,
                     scope,
+                    source: Arc::clone(&source),
                     receiver: Some(receiver),
                 };
                 let ready = &ready;
@@ -751,5 +1001,6 @@ mod tests {
         assert_eq!(registry.connections, 0);
         assert!(registry.per_session.is_empty());
         assert!(registry.sources.is_empty());
+        assert_eq!(*hub.membership.borrow(), 0);
     }
 }

@@ -32,6 +32,7 @@ mod organization_units;
 mod patient_workflow_layouts;
 mod payment_command_identity;
 mod published_team_roster_amendments;
+mod realtime_notifications;
 mod referral_consultations;
 mod service_price_versions;
 mod stock_transfer_custody;
@@ -103,7 +104,11 @@ pub const PAYMENT_COMMAND_IDENTITY_BREAKING_EPOCH: i64 = 202612100074;
 pub const DISCHARGE_CANCELLATION_EVIDENCE_BREAKING_EPOCH: i64 = 202612100075;
 pub const REFERRAL_DESTINATIONS_BREAKING_EPOCH: i64 = 202612100076;
 pub const DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH: i64 = 202612110077;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH;
+/// Notification-driven readers must not stop sampling with missing producers.
+pub const REALTIME_NOTIFICATIONS_BREAKING_EPOCH: i64 = 202612160078;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = REALTIME_NOTIFICATIONS_BREAKING_EPOCH;
+
+pub(crate) use realtime_notifications::require_realtime_layout;
 
 /// This once-per-process startup gate is separate from cheap health probes.
 pub async fn require_runtime_schema(pool: &PgPool) -> anyhow::Result<()> {
@@ -391,6 +396,10 @@ async fn committed_extended_epochs(
             )
             .fetch_one(&mut **tx)
             .await?,
+        ),
+        (
+            REALTIME_NOTIFICATIONS_BREAKING_EPOCH,
+            realtime_notifications::layout(tx).await?,
         ),
     ];
     let mut applied = applied.iter().peekable();

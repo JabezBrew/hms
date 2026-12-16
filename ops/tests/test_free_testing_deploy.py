@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 import pytest
 from deployment_fixtures import copy_lease_helper
@@ -25,6 +26,65 @@ def generate(path):
          '--admin-email', 'tester@example.test', '--output', str(path)],
         capture_output=True, text=True, check=False,
     )
+
+
+@pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
+@pytest.mark.parametrize('profile', ['direct', 'free', 'tunnel', 'cloudsql'])
+@pytest.mark.parametrize('disabled', [False, True])
+def test_realtime_listener_uses_only_the_local_database(tmp_path, profile, disabled):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    settings = ENV_MODULE.read_env(path)
+    key = 'HMS_DIRECT_DATABASE_URL'
+    assert key not in settings
+    settings.update(DB_USER='test_user', DB_NAME='test_db')
+    command = ['docker', 'compose', '--env-file', str(path), '-f', str(ROOT / 'ops/compose-v2/compose.yml')]
+    if disabled:
+        settings[key] = ''
+    if profile in ('free', 'tunnel'):
+        command.extend(['-f', str(KIT / 'compose.yml')])
+    if profile == 'tunnel':
+        command.extend(['--profile', 'tunnel'])
+    if profile == 'cloudsql':
+        command.extend(['-f', str(ROOT / 'ops/gcp-staging/compose.cloudsql.yml')])
+        settings['HMS_DATABASE_URL'] = 'postgres://external.example.test:5432/synthetic'
+        if not disabled:
+            settings[key] = 'postgres://stale.example.test:5432/synthetic'
+    path.write_text(''.join(f'{k}={v}\n' for k, v in settings.items()))
+    env = {k: v for k, v in os.environ.items() if k not in settings and not k.startswith(('HMS_', 'COMPOSE_'))}
+    result = subprocess.run([*command, 'config', '--format', 'json'], capture_output=True, text=True, env=env)
+    if result.returncode:
+        pytest.fail('Compose validation failed, private model withheld')
+    services = json.loads(result.stdout)['services']
+    assert {name for name, service in services.items() if key in service.get('environment', {})} == {'hms-api'}
+    api = services['hms-api']['environment']
+    if disabled or profile == 'cloudsql':
+        if api[key] != '':
+            pytest.fail('The sampler should have been selected')
+    else:
+        direct = urlsplit(api[key])
+        assert (direct.hostname, direct.port) == ('db', 5432)
+        if api[key] != services['hms-migrator']['environment']['HMS_DATABASE_URL']:
+            pytest.fail('Listener and local migrator differ')
+    if profile != 'cloudsql':
+        for service in ('hms-api', 'hms-worker'):
+            pooled = urlsplit(services[service]['environment']['HMS_DATABASE_URL'])
+            assert (pooled.hostname, pooled.port) == ('pgbouncer', 6432)
+
+
+def test_private_listener_can_be_disabled_without_ambient_or_custom_urls(tmp_path, monkeypatch):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    key = 'HMS_DIRECT_DATABASE_URL'
+    monkeypatch.setenv(key, '')
+    with pytest.raises(ValueError, match=key):
+        ENV_MODULE.validate(path, False)
+    path.write_text(path.read_text() + f'{key}=\n')
+    ENV_MODULE.validate(path, False)
+    monkeypatch.delenv(key)
+    path.write_text(path.read_text().replace(f'\n{key}=\n', f'\n{key}=postgres://pgbouncer:6432\n'))
+    with pytest.raises(ValueError, match=key):
+        ENV_MODULE.validate(path, False)
 
 
 @pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')

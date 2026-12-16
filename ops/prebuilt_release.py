@@ -560,6 +560,8 @@ def read_env(path):
         require(not any(char in value for char in "\x00\r\n"), "Private env contains invalid content.")
         values[key] = value
     seed_settings(values)
+    require(not values.get("HMS_DIRECT_DATABASE_URL"),
+            "The synthetic profile only supports local PostgreSQL or a disabled listener.")
     require(not values.get("COMPOSE_PROFILES"), "Private Compose profiles are forbidden for prebuilt deployment.")
     require(values.get("HMS_REDIS_ADDR", "") in ("", REDIS_ADDR),
             "The prebuilt Redis address must be blank or select the bundled service.")
@@ -571,6 +573,9 @@ def read_env(path):
 
 
 def verify_environment(root, values, value):
+    require("HMS_DIRECT_DATABASE_URL" not in os.environ
+            or os.environ["HMS_DIRECT_DATABASE_URL"] == values.get("HMS_DIRECT_DATABASE_URL"),
+            "Shell listener settings conflict with the verified private Compose configuration.")
     require(not os.environ.get("COMPOSE_PROFILES"), "Ambient Compose profiles are forbidden for prebuilt deployment.")
     require(not any(k.startswith("REDIS_SCALE_POSTGRES_") for k in os.environ),
             "Ambient Redis profile defaults are forbidden for prebuilt deployment.")
@@ -764,6 +769,8 @@ def model_contract(model, tunnel=False, value=None, infra_ids=None, image_ids=No
         require(isinstance(service, dict), "Invalid Compose service.")
         require(isinstance(service.get("ports", []), list)
                 and isinstance(service.get("environment", {}), dict), "Invalid Compose service settings.")
+        require(name == "hms-api" or "HMS_DIRECT_DATABASE_URL" not in service.get("environment", {}),
+                "Only the API may configure a realtime listener.")
         for port in service.get("ports", []):
             require(isinstance(port, dict) and name == "caddy" and port.get("host_ip") == "127.0.0.1",
                     "Prebuilt profile exposes an unexpected host port.")
@@ -843,6 +850,13 @@ def prepare(bundle, root, env_file, override, tunnel=False):
     verify_environment(root, values, value)
     base_model = compose_model(root, env_file, tunnel, redis_enabled=redis_enabled)
     services = model_contract(base_model, tunnel, redis_enabled=redis_enabled)
+    # One direct session, bound to the same local database as migrations.
+    # Keep its secret out of the generated override and receipt.
+    listener = services["hms-api"]["environment"].get("HMS_DIRECT_DATABASE_URL")
+    direct = services["hms-migrator"]["environment"].get("HMS_DATABASE_URL")
+    require(isinstance(direct, str) and bool(direct)
+            and listener == ("" if "HMS_DIRECT_DATABASE_URL" in values else direct),
+            "Compose listener differs from the verified database or private configuration.")
     require(seed_settings(services["hms-migrator"]["environment"]) == seed_settings(values),
             "Compose seed settings differ from the verified private profile.")
     facts = headroom(bundle, value, root, env_file, expanded)

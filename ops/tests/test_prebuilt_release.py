@@ -62,6 +62,8 @@ def model(tunnel=False, redis_enabled=False):
         services[name]["environment"]["HMS_REDIS_ADDR"] = "redis:6379" if redis_enabled else ""
     services["caddy"]["ports"] = [{"host_ip": "127.0.0.1", "published": "8088", "target": 80}]
     services["hms-migrator"]["environment"].update(HMS_SEED_DEMO_DATA="true", HMS_DEMO_SEED_PROFILE="smoke")
+    services["hms-migrator"]["environment"]["HMS_DATABASE_URL"] = "postgres://db:5432/synthetic"
+    services["hms-api"]["environment"]["HMS_DIRECT_DATABASE_URL"] = "postgres://db:5432/synthetic"
     services["hms-api"]["environment"]["HMS_ACCOUNT_SETUP_DELIVERY_MODE"] = "disabled"
     services["frontend"]["environment"].update(HMS_API_MODE="rust-v2", V2_API_BASE_URL="/api/v2")
     if tunnel:
@@ -317,6 +319,28 @@ def test_preparation_removes_all_builds_and_pins_every_service_without_pull(bund
     MODULE.verified_model(bundle.path, bundle.config, bundle.override, tunnel)
     assert (["docker", "image", "inspect", "redis:fixture"] in docker.commands) is redis_enabled
     assert not any("build" in command or "pull" in command for command in docker.commands)
+
+
+@pytest.mark.parametrize("fault", ["shell-blank", "private-url", "unexpected-blank", "pooled", "worker", "migrator"])
+def test_realtime_listener_drift_fails_privately_before_image_load(bundle, monkeypatch, fault):
+    docker = FakeDocker(bundle, monkeypatch)
+    key = "HMS_DIRECT_DATABASE_URL"
+    proxy = "postgres://test:private-sentinel@pgbouncer:6432/synthetic"
+    services = docker.base_model["services"]
+    if fault == "shell-blank":
+        monkeypatch.setenv(key, "")
+    elif fault == "private-url":
+        bundle.env.write_text(bundle.env.read_text() + f"{key}={proxy}\n")
+    elif fault == "unexpected-blank":
+        services["hms-api"]["environment"][key] = ""
+    elif fault == "pooled":
+        services["hms-api"]["environment"][key] = proxy
+    else:
+        services[f"hms-{fault}"]["environment"][key] = proxy
+    with pytest.raises(MODULE.VerificationError) as exc:
+        MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+    assert "private-sentinel" not in str(exc.value)
+    assert not docker.loaded and not bundle.override.exists()
 
 
 @pytest.mark.parametrize("fault", [
