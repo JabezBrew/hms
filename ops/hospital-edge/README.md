@@ -350,9 +350,16 @@ the acceptance checks before admitting staff.
 | Failure | Recovery |
 | --- | --- |
 | First setup interrupted before the provisioning audit event | Keep all evidence and volumes. Investigate the incomplete installation in isolation. Never manufacture the marker or run ordinary baseline provisioning to bypass the check. |
-| First setup interrupted while applying policy | Keep ingress closed. Confirm the original database volume, completed provisioning, one initial owner, no patients and the intended schema. Only for the same original policy operation, rerun the bootstrap command replacing `--bootstrap` with `--retry-network`. Retain the exact UUID, reason and options. Never guess a new expected version. |
+| First setup interrupted while applying policy | Keep ingress closed. Confirm the original database volume, completed provisioning, one initial owner, no patients and the intended schema. Only retry the original policy operation before any application or proxy has started. The signing authority volume must be absent or verified empty. Rerun the bootstrap command replacing `--bootstrap` with `--retry-network`. Retain the exact UUID, reason and options. Never guess a new expected version. |
 | Startup or trust check fails | Keep writers and ingress stopped. Preserve volumes, release, keys and change record. Resolve the mismatch, then use plain start only with a verified compatible configuration and release. |
 | Schema mismatch, incomplete migration or data damage | Do not downgrade binaries against a newer database. Stop and retain the failed state. Use a reviewed compatible forward release or restore a matched prior backup and release on an isolated replacement. Reconcile intervening writes, invalidate unsafe restored sessions and repeat acceptance before switching traffic. Never allow both copies to serve. |
+
+Before using `--retry-network`, confirm from the independent installation
+record that setup stopped during the original policy operation and that
+Caddy and the application services have never started. Removed containers
+and a lost or emptied CA volume can look like a first installation. The
+wrapper cannot distinguish those cases. If that history is uncertain, keep
+the node isolated and recover the original trust state under review.
 
 This wrapper does not perform in-place schema upgrades, automatic rollback
 or destructive restore. Never reset a live installation with `--bootstrap`
@@ -360,6 +367,25 @@ or `down -v`. Follow the [schema compatibility guidance](../compose-v2/README.md
 and require a separately reviewed change plan for migrations.
 
 ## Release checks
+
+For local source checks, use the [Rust test setup](../../backend-rs/TESTING.md)
+with the repository's Docker Compose PostgreSQL service. Set
+`HMS_CARGO_TARGET` to the existing absolute shared target. Run from the
+repository root on the development machine.
+
+```bash
+./test-dev hms-api/access_contracts edge_lan_contract::
+python3 scripts/test-rust.py --target-dir "${HMS_CARGO_TARGET:?}" -- \
+  -p hms-migrator --test provision_edge -- --include-ignored
+```
+
+The API test uses a synthetic trusted proxy and a software authenticator.
+It checks onsite access, offsite denials and a saved change after the API
+router restarts. The opt-in recovery test uses the local Docker socket and
+the `hms-postgres` container's own dump and restore tools. It transfers a
+newly provisioned synthetic installation through a private pipe between two
+disposable databases. The [encrypted backup drill](BACKUPS.md#isolated-recovery-drill)
+and [onsite outage drill](#acceptance-drill) remain separate release checks.
 
 During release preparation on a dedicated test machine with pytest, Docker,
 OpenSSL 3 and the reviewed `caddy:2-alpine` image already installed, run the

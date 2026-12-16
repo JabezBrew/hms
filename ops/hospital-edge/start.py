@@ -124,15 +124,17 @@ class Startup:
             raise Refused(f"{label} failed. Review the local installation privately.") from None
         return result.stdout.strip()
 
-    def check_quiesced(self, *, fresh=False):
+    def check_quiesced(self, *, fresh=False, retry_network=False):
         rows = self.call("Project inspection", ["docker", "ps", "--all", "--filter",
                          f"label=com.docker.compose.project={self.config['COMPOSE_PROJECT_NAME']}",
                          "--format", '{{.State}} {{.Label "com.docker.compose.service"}}'])
         require(not (fresh and rows), "Bootstrap requires a new project with no existing containers.")
         for row in rows.decode().splitlines():
             state, _, service = row.partition(" ")
-            require(state == "exited" or (state == "running" and service in self.infra),
+            require(service in self.images and (state == "exited" or (state == "running" and service in self.infra)),
                     "Quiesce application services and review unexpected project containers before starting.")
+            require(not (retry_network and service in (*APP, "caddy")),
+                    "Policy retry is restricted to initial setup before application or proxy startup.")
 
     def check_volumes(self, args):
         # Plain startup must not let Compose silently initialize a replacement
@@ -143,18 +145,32 @@ class Startup:
                 "docker", "volume", "ls", "--quiet", "--filter", f"name={project}_"])
             require(not prior, "Bootstrap requires a new project with no existing volumes.")
             return
-        for name in (("postgres_data",) if args.retry_network else ("postgres_data", "caddy_data")):
+        for name in ("postgres_data", "caddy_data"):
+            if name == "caddy_data" and args.retry_network:
+                volume = f"{project}_{name}"
+                found = self.call("Signing authority volume lookup", [
+                    "docker", "volume", "ls", "--quiet", "--filter", f"name={volume}"])
+                if not found:
+                    return
+                require(found == volume.encode(), "Signing authority volume could not be identified.")
             labels = self.call("Persistent volume inspection", [
                 "docker", "volume", "inspect", "--format",
                 '{{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}',
                 f"{project}_{name}"])
             require(labels == f"{project} {name}".encode(), "Persistent volume ownership could not be confirmed.")
 
-        if not args.retry_network:
-            self.retained_root = self.call("Retained signing authority inspection", [
-                "docker", "run", "--rm", "--pull=never", "--read-only", "--network", "none",
-                "--mount", f"type=volume,src={project}_caddy_data,dst=/data,readonly,volume-nocopy",
-                "--entrypoint", "/bin/sh", self.images["caddy"], "-ec",
+        probe = [
+            "docker", "run", "--rm", "--pull=never", "--read-only", "--network", "none",
+            "--mount", f"type=volume,src={project}_caddy_data,dst=/data,readonly,volume-nocopy",
+            "--entrypoint", "/bin/sh", self.images["caddy"], "-ec"]
+        if args.retry_network:
+            # Compose can create a volume before Caddy starts. Accept only a confirmed empty
+            # volume. The trailing dot preserves filenames consisting solely of newlines.
+            empty = self.call("Unused signing authority inspection", [*probe,
+                'entries=$(ls -A /data && printf .) && test "$entries" = . && printf empty'])
+            require(empty == b"empty", "Policy retry requires an unused signing authority volume.")
+        else:
+            self.retained_root = self.call("Retained signing authority inspection", [*probe,
                 "cd /data/caddy/pki/authorities/local && test -s root.key && test -s root.crt && cat root.crt"])
             require(self.retained_root, "Missing retained signing authority.")
 
@@ -236,7 +252,7 @@ class Startup:
             'test "$epoch" = "$(hms_candidate_breaking_epoch "$1")"; printf %s "$epoch"',
             "schema", str(OPS.parent)])
         require(re.fullmatch(rb"[1-9][0-9]{11}", epoch), "Missing or invalid release schema declaration.")
-        self.check_quiesced(fresh=args.bootstrap)
+        self.check_quiesced(fresh=args.bootstrap, retry_network=args.retry_network)
         self.check_volumes(args)
         self.up(*self.infra)
         self.database(args, reason, epoch)

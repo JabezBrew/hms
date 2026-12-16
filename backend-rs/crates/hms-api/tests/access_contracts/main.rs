@@ -18,6 +18,7 @@ mod auth_mutation_order_contract;
 mod auth_network_probe_contract;
 mod break_glass_contract;
 mod controlled_factor_context_contract;
+mod edge_lan_contract;
 mod facility_session_booking_contract;
 mod network_policy_contract;
 mod network_policy_expiry_contract;

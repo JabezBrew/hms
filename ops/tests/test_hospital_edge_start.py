@@ -31,6 +31,8 @@ class FakeHost:
             ("db", "pgbouncer", "hms-api", "hms-worker", "frontend", "hms-migrator", "caddy", "redis"))}
         self.events = []
         self.fail = None
+        self.containers = b""
+        self.ca_volume = False
 
     def verified(self, bundle, sha256, revision, redis):
         assert bundle == Path("reviewed") and sha256 == "b" * 64 and revision == "a" * 40
@@ -63,14 +65,23 @@ class FakeHost:
         elif command[:2] == ["docker", "ps"]:
             assert "label=com.docker.compose.project=hms-hospital-edge" in command
             self.events.append("quiesced")
+            output = self.containers
             if self.fail == "writer":
                 output = b"running hms-worker"
             elif self.fail == "stale-project":
                 output = b"exited caddy"
         elif command[:3] == ["docker", "volume", "ls"]:
-            assert "name=hms-hospital-edge_" in command
-            if self.fail == "orphan-volume":
-                output = b"hms-hospital-edge_caddy_data"
+            if "name=hms-hospital-edge_caddy_data" in command:
+                if self.fail == "lookup":
+                    raise subprocess.CalledProcessError(1, command)
+                if self.ca_volume:
+                    output = b"hms-hospital-edge_caddy_data"
+                if self.fail == "ambiguous":
+                    output += b"\nhms-hospital-edge_caddy_data_old"
+            else:
+                assert "name=hms-hospital-edge_" in command
+                if self.fail == "orphan-volume":
+                    output = b"hms-hospital-edge_caddy_data"
         elif command[:3] == ["docker", "volume", "inspect"]:
             name = command[-1].removeprefix("hms-hospital-edge_")
             assert name in ("postgres_data", "caddy_data")
@@ -80,7 +91,14 @@ class FakeHost:
             assert "--pull=never" in command and "--read-only" in command
             assert "readonly,volume-nocopy" in command[command.index("--mount") + 1]
             assert self.images["caddy"] in command and "cat root.key" not in command[-1]
-            output = b"root" if self.fail != "missing" else b""
+            if "ls -A /data" in command[-1]:
+                assert self.ca_volume
+                self.events.append("check-empty-ca")
+                if self.fail in ("retained", "unreadable"):
+                    raise subprocess.CalledProcessError(1, command)
+                output = b"empty" if self.fail != "unconfirmed" else b""
+            else:
+                output = b"root" if self.fail != "missing" else b""
         elif command[:2] == ["docker", "inspect"]:
             service = next(name for name, ref in self.ids.items() if command[-1] == ref)
             status = "unhealthy" if service == self.fail else "healthy"
@@ -238,3 +256,37 @@ def test_restart_rejects_unconfirmed_volumes_before_creating_services(host, volu
     host.fail = volume
     assert host.start() != 0
     assert host.events == ["quiesced"]
+
+
+@pytest.mark.parametrize("container", [b"exited orphan", b"exited ", b"running orphan"])
+def test_unrecognized_project_containers_refused_before_restart(host, container):
+    host.containers = container
+    assert host.start() != 0
+    assert host.events == ["quiesced"]
+
+
+@pytest.mark.parametrize("service", [b"hms-api", b"hms-worker", b"frontend", b"caddy"])
+def test_stopped_application_or_proxy_requires_plain_start(host, service):
+    host.containers = b"running db\nexited " + service
+    assert host.start("--retry-network", "--request-id", REQUEST) != 0
+    assert host.events == ["quiesced"]
+    assert host.start() == 0
+    assert "configure-network" not in host.events
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_initial_retry_allows_absent_or_confirmed_empty_ca_volume(host, present):
+    host.ca_volume = present
+    host.containers = b"running db\nexited pgbouncer"
+    assert host.start("--retry-network", "--request-id", REQUEST) == 0
+    assert ("check-empty-ca" in host.events) == present
+    assert host.events.count("configure-network") == 1
+    assert "provision-edge" not in host.events
+
+
+@pytest.mark.parametrize("failure", ["lookup", "ambiguous", "caddy_data", "retained", "unreadable", "unconfirmed"])
+def test_policy_retry_refuses_existing_or_unconfirmed_authority(host, failure):
+    host.ca_volume = True
+    host.fail = failure
+    assert host.start("--retry-network", "--request-id", REQUEST) != 0
+    assert "db" not in host.events and "configure-network" not in host.events

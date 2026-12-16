@@ -124,3 +124,106 @@ The macOS launch policy refused the required elevated browser command.
 The exact 400 ms RTT, 400 Kbps in each direction and 4× CPU slowdown
 measurement remains open. Node harness checks cannot establish that
 browser budget.
+
+## Hospital Edge follow-up
+
+A local comparison on an ARM64 Mac ran the same 40
+[startup cases](../../ops/tests/test_hospital_edge_start.py) twice, changing
+only [the startup wrapper](../../ops/hospital-edge/start.py). The tests used
+the real deployment lease in a temporary directory and simulated Docker
+and HTTPS responses. The wrapper at `d84134f08` passed 27 cases. The
+revised wrapper passed all 40.
+
+| Condition | Cases | Earlier wrapper | Revised wrapper |
+| --- | ---: | --- | --- |
+| Exited container with an unknown or missing service label | 2 | Started writers | Refused startup |
+| Policy retry with a stopped API, worker, frontend or proxy | 4 | Ran policy and started writers | Refused retry and accepted plain restart |
+| CA volume lookup failed, ambiguous match, wrong ownership, retained data, unreadable volume or missing proof | 6 | Ran policy and started writers | Refused retry |
+| Owned, empty CA volume at first policy retry | 1 | Continued without checking contents | Verified empty and continued |
+| Remaining controls, including an absent CA volume on first retry | 27 | Passed | Passed |
+
+The revised wrapper stopped all 12 unsafe simulations before calling the policy
+command or starting writers. The thirteenth difference was missing proof
+on a valid retry. A separate check ran the exact empty-volume probe under
+BusyBox in the cached Caddy image with networking disabled. It accepted
+an empty directory and refused five file names including hidden and
+newline-only entries, a directory, a broken symlink and a missing `ls`.
+Removed containers and a lost or emptied CA volume can still resemble
+first setup. Confirm the original interruption against the independent
+[installation record](../../ops/hospital-edge/README.md#maintenance-and-recovery)
+before retrying.
+
+**Local API and persistence.** The [trusted-proxy test](../../backend-rs/crates/hms-api/tests/access_contracts/edge_lan_contract.rs)
+logged in over the synthetic loopback fixture, then applied the facility
+policy. Onsite requests read the registry, Chronicle and Ward board.
+An onsite edit appeared on a warm read. Moving the same session offsite
+resulted in two 403 responses, one for a read and one for an attempted
+overwrite. The session refreshed through the onsite proxy after the test
+recreated the API router. The original edit was still present. The test
+did not restart a physical device or exercise a WAN outage.
+
+**Full-schema restore.** The [opt-in migrator test](../../backend-rs/crates/hms-migrator/tests/provision_edge.rs)
+provisioned one installation, configured a deny policy and registered a
+synthetic patient. It used the local PostgreSQL 15 container's dump and
+restore tools over a private pipe into a second isolated database. The
+restored database passed the runtime schema check. Owner credentials,
+the provisioning audit event, facility policy, registration and policy
+replay receipt survived. This test did not encrypt the stream. The two
+separate drills below exercised encryption.
+
+**Encrypted capture and recovery.** Two new runs exercised the current
+[backup command](../../ops/hospital-edge/backup.py) against separate
+PostgreSQL 16 Alpine fixtures on tmpfs with networking disabled and no
+published ports. Each had one facility and 4,096 synthetic rows. The
+harness directed Compose to its own temporary project and restic 0.20.0
+to a local repository. Both runs used age 1.4.0.
+
+| Recipient | Dump bytes | Ciphertext bytes | Rows restored exactly | Total drill time |
+| --- | ---: | ---: | ---: | ---: |
+| Hybrid post-quantum | 247,126 | 248,833 | 4,096 | 19.83 s |
+| X25519 | 247,126 | 247,374 | 4,096 | 12.30 s |
+
+Each run refused capture for an inactive facility. An unavailable repository
+left the ciphertext queued. Retry succeeded, a second sync skipped the
+completed file, and a full restic data check and independent retrieval
+confirmed byte-identical ciphertext. A wrong key, a changed final byte and
+a truncated archive each failed decryption. Each valid archive restored
+in one transaction into an empty database. No partial files remained.
+Times include setup and cleanup, with one run per key type. These small
+encrypted fixtures do not establish full HMS recovery time or R2/S3 behavior.
+
+**Transport and release scope.** All five opt-in
+[TLS checks](../../ops/tests/test_hospital_edge_tls.py) passed. A separate
+probe ran the current Caddyfile with a synthetic upstream in one
+network-isolated Caddy 2.11.3 container. Before and after a proxy process
+restart, HTTP/1.1, HTTP/2 and HTTP/3 each returned 200 with the enrolled
+CA, refused an untrusted root, returned 403 to an offsite source despite
+a forged forwarding header, hid all three private routes with 404 and
+rejected a mismatched Host with 421. The CA certificate remained identical.
+
+The source archive for `d84134f08` passed verification at schema 078, and
+all four cached Linux ARM64 infrastructure images passed layer checks.
+The cached application images reached only schema 076. No matched offline
+release ran. The [site drill](../../ops/hospital-edge/README.md#acceptance-drill)
+still requires an authenticated matching bundle, cold startup and encrypted
+full-database recovery, enrolled workstations and real authenticators,
+local delivery, DNS and firewall checks, UDP fallback, clinical and realtime
+workflows during a physical WAN outage, and facility LAN RTT under load.
+
+### Edge verification
+
+The focused guarded run passed 344 Rust checks, including the opt-in
+database restore. Formatting and test planning passed. The ops suite
+passed 1,079 tests with zero skips, including runtime TLS and proxy
+checks. All seven Compose configurations passed. These figures include
+15 additional startup cases.
+
+Other work changed the shared frontend and Compose inputs during testing.
+The independent verification used a source archive of `69de3bc0a` plus
+the Edge changes. All 2,244 frontend input fingerprints were stable.
+The archive passed the same 1,079 ops tests, seven Compose checks,
+5,453 Vitest tests, 30 Slow 3G harness tests and two proxy tests. Lint
+reported 69 warnings. The build, bundle limits and client check passed.
+The first shared frontend run had 12 failures across five files. A
+focused rerun after further edits passed all 76 tests in those files.
+The frozen result covers the Phase 4 changes only.
