@@ -373,6 +373,22 @@ Acceptance requires either:
 - a before/after report from the maintained harness, or
 - a documented blocker that explains why evidence cannot be collected yet.
 
+### Static catalog previews
+
+Only the closed `STATIC_CATALOG` schema can persist a catalog preview.
+It accepts first-page dimensions for ward and bed structure, appointment
+services, laboratory tests, formulary entries and note templates, plus a
+known deployment profile label. It rejects arbitrary text, identifiers,
+searches, cursor data, clinical values, permissions and options. An opaque
+scope digest binds the current owner and network decision to the deployed
+build. Validate ownership, generation, expiry and schema again on read.
+
+These values can initialize only a separate, noninteractive loading view.
+Never use them to populate actionable rows, select a service, confirm a
+write or grant access. Start the protected catalog read independently.
+Only a current in-memory validator can enable conditional reuse. No API
+body or validator is persisted for a subsequent browser session.
+
 ## Compatibility Policy
 
 - Rust V2 HTTP changes are breaking when they remove a field, rename a field,

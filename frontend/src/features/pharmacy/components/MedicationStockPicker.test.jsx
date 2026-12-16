@@ -28,6 +28,18 @@ describe('Facility medication stock picker', () => {
     expect(getCatalog.mock.calls[1][0]).toMatchObject({ cursor: 'opaque-next', signal: expect.any(AbortSignal) });
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(second);
   });
+  it('retires the earlier choices after a denied next-page read', async () => {
+    getCatalog.mockResolvedValueOnce({
+      data: [{ id: 'first', code: 'MED-A', name: 'Earlier product', unit: 'tablet' }],
+      page: { has_next: true, next_cursor: 'opaque-next' },
+    }).mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+    const { onSelect } = setup();
+    expect(await screen.findByRole('button', { name: /Earlier product/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more medication choices' }));
+    expect(await screen.findByRole('button', { name: 'Retry catalog' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Earlier product|Load more medication choices/ })).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
   it('offers a visible retry after a catalog failure', async () => {
     getCatalog.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce({ data: [], page: { has_next: false } });
     setup();

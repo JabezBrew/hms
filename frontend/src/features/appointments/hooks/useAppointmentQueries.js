@@ -1,9 +1,13 @@
+import { useContext } from 'react';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { canReadAppointments } from '@/features/appointments/access';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { appointmentsApi } from '@/features/appointments/api';
 import { immutableMetadataQueryOptions } from '@/lib/react-query';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
+import { useCatalogRequestScope, useStaticCatalogQuery } from '@/shared/hooks/useStaticCatalogQuery';
 
 // Query keys
 const baseKeys = createKeyFactory('appointments');
@@ -39,6 +43,7 @@ export const appointmentKeys = {
   ...baseKeys,
   list: (filters) => [...appointmentKeys.lists(), fingerprintQueryParams(filters)],
   types: () => [...appointmentKeys.all, 'types'],
+  activeTypes: scope => [...appointmentKeys.types(), 'active', scope],
   type: (id) => [...appointmentKeys.types(), id],
   availableSlots: (params) => [...appointmentKeys.all, 'availableSlots', fingerprintQueryParams(params)],
   scheduleSlots: (scheduleId, params) => [...appointmentKeys.all, 'scheduleSlots', scheduleId, fingerprintQueryParams(params)],
@@ -319,15 +324,26 @@ export function useDeleteBlockedTime() {
   });
 }
 
+function activeTypeGeometry(types) {
+  return Array.isArray(types) && types.length <= 100 ? { pageSize: 100, rows: types.length } : null;
+}
+
 /**
  * Get appointment types
  * @returns {Object} Query result
  */
 export function useAppointmentTypes() {
-  return useQuery({
-    queryKey: appointmentKeys.types(),
+  const scope = useCatalogRequestScope();
+  const auth = useContext(AuthContext);
+  return useStaticCatalogQuery({
+    queryKey: isRustV2ApiMode() ? appointmentKeys.activeTypes(scope) : appointmentKeys.types(),
     queryFn: ({ signal }) => appointmentsApi.getAppointmentTypes({ signal }),
     ...(isRustV2ApiMode() ? { staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: true, refetchOnReconnect: true } : immutableMetadataQueryOptions()),
+  }, {
+    catalog: 'services',
+    variant: 100,
+    eligible: Boolean(scope) && canReadAppointments(auth?.user),
+    project: activeTypeGeometry,
   });
 }
 

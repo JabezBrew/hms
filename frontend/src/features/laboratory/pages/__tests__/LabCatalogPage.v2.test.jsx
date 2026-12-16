@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LabCatalogPage from '../LabCatalogPage';
 
+const catalogRead = vi.hoisted(() => vi.fn());
+
 vi.mock('@/features/laboratory/hooks', () => ({
-  useLabTests: () => ({
+  useLabTests: (filters) => catalogRead(filters) ?? ({
     data: {
       count: 1,
       results: [
@@ -124,6 +126,7 @@ function renderLabCatalogPage(initialEntry = '/laboratory/catalog') {
 describe('LabCatalogPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    catalogRead.mockReset();
   });
 
   afterEach(() => {
@@ -142,6 +145,27 @@ describe('LabCatalogPage Rust V2 guards', () => {
     expect(
       screen.getByText(/lab catalog editing is not available in rust v2/i),
     ).toBeInTheDocument();
+  });
+
+  it('sizes just the test placeholder rows from verified page metadata', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    catalogRead.mockImplementation(({ page_size: limit }) => limit === 24
+      ? { isLoading: true, isFetching: true, catalogMetadata: { pageSize: 24, rows: 2 } }
+      : undefined);
+    renderLabCatalogPage();
+    // A table header and two inert rows. The separate summary response has no row authority.
+    expect(screen.getByRole('tabpanel').querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
+    expect(screen.queryByText('Full Blood Count')).toBeNull();
+    expect(screen.queryByText('No tests found')).toBeNull();
+  });
+
+  it('reports an unavailable test catalog instead of displaying retained or empty rows', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    catalogRead.mockImplementation(({ page_size: limit }) => limit === 24 ? { isError: true } : undefined);
+    renderLabCatalogPage();
+    expect(screen.getByText(/current test catalog could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByText('Full Blood Count')).toBeNull();
+    expect(screen.queryByText('No tests found')).toBeNull();
   });
 
   it('keeps lab catalog mutation controls available outside Rust V2 mode', () => {

@@ -7,6 +7,7 @@ import {
   __setCockpitCacheAdapterForTests,
   clearAllCockpitCaches,
   createCockpitCacheScope,
+  assertNonPhiCockpitCacheValue,
   estimateCockpitStorage,
   getCockpitCacheEntry,
   putCockpitCacheEntry,
@@ -128,13 +129,10 @@ describe('cockpit cache', () => {
 
     await expect(
       putCockpitCacheEntry(
-        scope,
+        { userId: 'a'.repeat(64) },
         COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG,
-        'departments',
-        {
-          nonPhi: true,
-          entries: [{ code: 'front-desk', label: 'Front desk' }],
-        },
+        'catalog:v1:services:25',
+        { nonPhi: true, metadata: { pageSize: 25, rows: 3 } },
         { nonPhi: true }
       )
     ).resolves.toBe(true)
@@ -215,5 +213,75 @@ describe('cockpit cache', () => {
     await expect(
       getCockpitCacheEntry(scope, COCKPIT_CACHE_CATEGORIES.FEATURE_METADATA, 'features')
     ).resolves.toBeNull()
+  })
+})
+
+const category = COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG
+const key = 'catalog:v1:services:25'
+const metadata = { pageSize: 25, rows: 3 }
+const entry = { nonPhi: true, metadata }
+const owner = { userId: 'c'.repeat(64) }
+const intent = { nonPhi: true }
+
+describe('bounded catalog storage', () => {
+  afterEach(__resetCockpitCacheForTests)
+
+  it.each([
+    { ...metadata, patient: '' }, { ...metadata, mrn: 'MRN-1000' },
+    { ...metadata, structuralId: '12345678-1234-7012-9999-123456789012' },
+    { ...metadata, label: 'unreviewed free text' }, { ...metadata, rows: -1 },
+    { ...metadata, rows: 26 }, { ...metadata, rows: 1.2 }, { ...metadata, rows: '2' },
+    { ...metadata, pageSize: 100 }, { ...metadata, rows: NaN }, { rows: 5 },
+  ])('rejects inadmissible catalog metadata before storage (%#)', (record) => {
+    expect(() => assertNonPhiCockpitCacheValue(category, key, { nonPhi: true, metadata: record }, intent))
+      .toThrow(CockpitCacheSecurityError)
+  })
+
+  it('rejects unrecognized keys and arbitrary labels even with a non-PHI marker', () => {
+    for (const descriptor of ['departments', 'catalog:v1:services:026', 'catalog:v1:patients:25', key + ':extra']) {
+      expect(() => assertNonPhiCockpitCacheValue(category, descriptor, entry, intent)).toThrow(CockpitCacheSecurityError)
+    }
+    const capability = 'catalog:v1:capabilities:1'
+    expect(() => assertNonPhiCockpitCacheValue(category, capability,
+      { nonPhi: true, metadata: { profileLabel: 'not an approved profile' } }, intent)).toThrow(CockpitCacheSecurityError)
+  })
+
+  it.each([
+    { userId: '12345678-1234-7012-9999-123456789012' }, { userId: 'MRN-1000' },
+    { ...owner, facilityCode: 'unreviewed' }, { ...owner, deploymentVersion: 'unreviewed' },
+  ])('does not permit raw values in persistent scope fields (%#)', async (unsafeScope) => {
+    __setCockpitCacheAdapterForTests(createMemoryAdapter())
+    await expect(putCockpitCacheEntry(unsafeScope, category, key, entry, intent)).rejects.toThrow(CockpitCacheSecurityError)
+  })
+
+  it('rejects unsupported UUID versions in generic values and JSON substitutions', async () => {
+    const preferences = COCKPIT_CACHE_CATEGORIES.UI_PREFERENCES
+    const opaque = '00000000-0000-0000-0000-000000000000'
+    for (const id of [opaque, '12345678-1234-7012-9999-123456789012']) {
+      for (const [name, data] of [[`prefs_${id}`, {}], ['ui', { nested: [{ text: id }] }], ['ui', { [id]: true }]]) {
+        expect(() => assertNonPhiCockpitCacheValue(preferences, name, data, intent)).toThrow(CockpitCacheSecurityError)
+      }
+    }
+    const value = { text: 'compact', toJSON: () => ({ text: opaque }) }
+    await expect(putCockpitCacheEntry(scope, preferences, 'ui', value, intent)).rejects.toThrow(CockpitCacheSecurityError)
+  })
+
+  it('validates the exact record owner, TTL and schema on read and never writes the snapshot back', async () => {
+    const adapter = createMemoryAdapter()
+    __setCockpitCacheAdapterForTests(adapter)
+    await putCockpitCacheEntry(owner, category, key, entry, intent)
+    const [stored] = await adapter.listRecords()
+    const put = vi.spyOn(adapter, 'putRecord')
+    await expect(getCockpitCacheEntry(owner, category, key)).resolves.toEqual(entry)
+    for (const change of [{ id: 'x' }, { key: 'other' }, { category: 'config_metadata' },
+      { scopeKey: 'other' }, { deploymentVersion: 'other' }, { userId: 'other' }, { facilityCode: 'other' },
+      { nonPhi: false }, { createdAt: null }, { expiresAt: NaN }, { expiresAt: Date.now() - 1 },
+      { expiresAt: Date.now() + 8 * 60 * 60 * 1000 }]) {
+      vi.spyOn(adapter, 'getRecord').mockResolvedValueOnce({ ...stored, ...change })
+      await expect(getCockpitCacheEntry(owner, category, key)).resolves.toBeNull()
+    }
+    vi.spyOn(adapter, 'getRecord').mockResolvedValueOnce({ ...stored, value: { ...entry, metadata: { ...metadata, patient: 'rejected' } } })
+    await expect(getCockpitCacheEntry(owner, category, key)).rejects.toThrow(CockpitCacheSecurityError)
+    expect(put).not.toHaveBeenCalled()
   })
 })

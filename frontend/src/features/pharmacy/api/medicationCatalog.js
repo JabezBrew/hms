@@ -4,7 +4,7 @@ import { createKeyFactory } from '@/shared/lib/queryKeys';
 const baseKeys = createKeyFactory('medication-catalog');
 export const medicationCatalogKeys = {
   ...baseKeys,
-  search: (requestScope) => [...baseKeys.all, getV2ClientScopeKey(), requestScope],
+  search: (nonce, scope) => [...baseKeys.all, scope ?? getV2ClientScopeKey(), nonce],
 };
 
 export async function getMedicationCatalog({ search, cursor, signal } = {}) {

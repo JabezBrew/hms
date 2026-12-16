@@ -5,16 +5,29 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { StaticCatalogLoading } from '@/shared/components/StaticCatalogLoading';
+import { useCatalogRequestScope, useStaticCatalogMetadata } from '@/shared/hooks/useStaticCatalogQuery';
 import { useDebounce } from '@/hooks/use-debounce';
 import { getMedicationCatalog, medicationCatalogKeys } from '../api/medicationCatalog';
 
+const FORMULARY_PAGE_SIZE = 25;
+
+function formularyGeometry(result) {
+  const page = result?.pages?.[0];
+  if (result?.pages?.length !== 1 || result.pageParams?.[0] != null
+    || !Array.isArray(page?.data) || page.data.length > FORMULARY_PAGE_SIZE
+    || typeof page.page?.has_next !== 'boolean') return null;
+  return { pageSize: FORMULARY_PAGE_SIZE, rows: page.data.length };
+}
+
 function CatalogResults({ onSelect, required, allowControlled }) {
   const inputId = useId();
+  const scope = useCatalogRequestScope();
   // Cache keys contain an opaque request nonce, never the entered clinical text.
   const [search, setSearch] = useState(() => ({ text: '', nonce: crypto.randomUUID() }));
   const debounced = useDebounce(search, 250);
   const query = useInfiniteQuery({
-    queryKey: medicationCatalogKeys.search(debounced.nonce),
+    queryKey: medicationCatalogKeys.search(debounced.nonce, scope),
     queryFn: ({ pageParam, signal }) => getMedicationCatalog({ search: debounced.text, cursor: pageParam, signal }),
     initialPageParam: undefined,
     getNextPageParam: (page) => page.page?.has_next ? page.page.next_cursor : undefined,
@@ -23,7 +36,14 @@ function CatalogResults({ onSelect, required, allowControlled }) {
     gcTime: 0,
   });
   const searching = search.nonce !== debounced.nonce;
-  const items = query.data?.pages.flatMap((page) => page.data || []) || [];
+  const metadata = useStaticCatalogMetadata(query, {
+    catalog: 'formulary',
+    variant: FORMULARY_PAGE_SIZE,
+    eligible: !searching && !debounced.text && !query.isFetchingNextPage && !query.data?.pages?.[1],
+    project: formularyGeometry,
+  });
+  // Infinite queries can retain earlier pages after a refused next page.
+  const items = query.isSuccess && !searching ? query.data.pages.flatMap((page) => page.data || []) : [];
 
   return (
     <div className="flex flex-col gap-3">
@@ -36,7 +56,11 @@ function CatalogResults({ onSelect, required, allowControlled }) {
         onChange={(event) => setSearch({ text: event.target.value, nonce: crypto.randomUUID() })}
       />
       <div aria-live="polite" aria-busy={query.isFetching || searching}>
-        {query.isPending || searching ? <p className="text-sm text-muted-foreground">Loading medication choices…</p> : null}
+        {query.isPending || searching ? (
+          <StaticCatalogLoading rows={Math.min(metadata?.rows ?? 0, 4)} className="grid gap-2" rowClassName="h-14">
+            <span className="text-sm text-muted-foreground">Loading medication choices…</span>
+          </StaticCatalogLoading>
+        ) : null}
         {query.isError ? (
           <Alert variant="destructive">
             <AlertDescription>
@@ -49,7 +73,7 @@ function CatalogResults({ onSelect, required, allowControlled }) {
           <p className="text-sm text-muted-foreground">{required ? 'No matching facility medications. Choose another catalog search to link the exact stock item.' : 'No matching facility medications. You can prescribe without linking stock.'}</p>
         ) : null}
       </div>
-      {!searching && items.length > 0 ? (
+      {items.length > 0 ? (
         <ul className="flex max-h-64 flex-col gap-2 overflow-y-auto" aria-label="Facility medication choices">
           {items.map((item) => (
             <li key={item.id}>
@@ -64,7 +88,7 @@ function CatalogResults({ onSelect, required, allowControlled }) {
           ))}
         </ul>
       ) : null}
-      {query.hasNextPage && !searching ? (
+      {query.isSuccess && query.hasNextPage && !searching ? (
         <Button type="button" variant="outline" disabled={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>
           {query.isFetchingNextPage ? 'Loading more…' : 'Load more medication choices'}
         </Button>

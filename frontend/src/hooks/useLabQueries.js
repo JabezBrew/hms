@@ -3,6 +3,7 @@ import { laboratoryApi } from '@/features/laboratory/api';
 import { aiAssistantApi } from '@/shared/api/aiAssistant';
 import { hasMeaningfulQueryParams, immutableMetadataQueryOptions } from '@/lib/react-query';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
+import { useCatalogRequestScope, useStaticCatalogQuery } from '@/shared/hooks/useStaticCatalogQuery';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useObservationQuery, copyObservationAdmission } from '@/features/laboratory/ordered-definition/readScope';
@@ -13,10 +14,10 @@ const labKeyFactory = createKeyFactory('laboratory');
 export const labKeys = {
   all: labKeyFactory.all,
   tests: () => keyWith('laboratory', 'tests'),
-  testsList: (filters) => keyWith('laboratory', 'tests', 'list', { filters }),
+  testsList: (filters, scope = null) => keyWith('laboratory', 'tests', 'list', { scope, filters: sanitizeLabListFilters(filters) }),
   test: (id) => keyWith('laboratory', 'tests', id),
   panels: () => keyWith('laboratory', 'panels'),
-  panelsList: (filters) => keyWith('laboratory', 'panels', 'list', { filters }),
+  panelsList: (filters) => keyWith('laboratory', 'panels', 'list', { filters: sanitizeLabListFilters(filters) }),
   panel: (id) => keyWith('laboratory', 'panels', id),
   orders: () => keyWith('laboratory', 'orders'),
   ordersList: (filters) => keyWith('laboratory', 'orders', 'list', { filters }),
@@ -180,20 +181,43 @@ export function patchLabOrderStatusSummary(queryClient, order) {
 
 // ========== Lab Tests ==========
 
+const TEST_CATALOG_PAGE_SIZE = 24;
+
+function testCatalogGeometry(page) {
+  if (page?.page !== 1 || page.page_size !== TEST_CATALOG_PAGE_SIZE || page.cursor_missing
+    || !Array.isArray(page.results) || page.results.length > TEST_CATALOG_PAGE_SIZE) return null;
+  return { pageSize: TEST_CATALOG_PAGE_SIZE, rows: page.results.length };
+}
+
 /**
  * Fetch lab tests with optional filters
  * @param {object} filters - Query filters
  * @param {boolean} filters.enabled - Enable/disable the query (for lazy loading)
  */
-export function useLabTests(filters = {}) {
+export function useLabTests(filters = {}, { allowMetadata = true } = {}) {
   const { enabled = true, ...queryFilters } = filters;
+  const scope = useCatalogRequestScope();
   const shouldUseImmutableCache = !hasMeaningfulQueryParams(queryFilters);
-  return useQuery({
-    queryKey: labKeys.testsList(queryFilters),
+  // Exclude patient ordering, summaries, searches, filters and subsequent pages.
+  const firstPage = queryFilters.page === 1 && queryFilters.page_size === TEST_CATALOG_PAGE_SIZE
+    && Object.keys(queryFilters).length === 2 && isRustV2ApiMode();
+  const query = useStaticCatalogQuery({
+    queryKey: labKeys.testsList(queryFilters, scope),
     queryFn: ({ signal }) => laboratoryApi.getLabTests(queryFilters, { signal }),
     enabled,
     ...(shouldUseImmutableCache ? immutableMetadataQueryOptions() : {}),
+    ...(firstPage ? { refetchOnMount: 'always', staleTime: 0 } : {}),
+  }, {
+    catalog: 'tests',
+    variant: TEST_CATALOG_PAGE_SIZE,
+    eligible: allowMetadata && enabled && firstPage,
+    project: testCatalogGeometry,
   });
+  // React Query can retain a previous response across a denied refresh.
+  if (enabled && firstPage && (query.isError || query.isFetchedAfterMount === false)) {
+    return { ...query, data: undefined, isLoading: !query.isError };
+  }
+  return query;
 }
 
 export function useLabTest(id) {

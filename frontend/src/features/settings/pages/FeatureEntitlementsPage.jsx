@@ -22,7 +22,7 @@ import {
   useCreateFeatureEntitlement,
   useDeleteFeatureEntitlement,
   useFeatureEntitlements,
-  useSystemCapabilities,
+  useDeploymentProfile,
   useUpdateFeatureEntitlement,
 } from '@/hooks/useSystemQueries'
 import { PageHeader } from '@/shared/components/page/PageHeader'
@@ -151,6 +151,8 @@ function FeatureToggleGrid({ features, columnsClassName, stateForFeature, toggle
 
 function ModuleTogglesPanel({
   capabilities,
+  pendingProfileLabel,
+  capabilitiesLoading,
   moduleFeatures,
   isLoading,
   toggleContext,
@@ -161,11 +163,12 @@ function ModuleTogglesPanel({
         <div>
           <h2 className="font-display text-xl text-foreground">Module Toggles</h2>
           <p className="text-sm text-muted-foreground">
-            Profile: {capabilities?.profile_label || capabilities?.deployment_profile || 'Unknown'}
+            Profile: {capabilities?.profile_label || capabilities?.deployment_profile || pendingProfileLabel || 'Unknown'}
+            {pendingProfileLabel && ' (verifying…)'}
           </p>
         </div>
         <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-          Current facility {capabilities?.facility_code || 'global'}
+          {capabilitiesLoading ? 'Verifying current facility…' : `Current facility ${capabilities?.facility_code || 'global'}`}
         </span>
       </div>
 
@@ -322,7 +325,7 @@ export default function FeatureEntitlementsPage() {
   const [facilityId, setFacilityId] = useState(NO_FACILITY)
   const [reason, setReason] = useState('')
 
-  const { data: capabilities, isLoading: capabilitiesLoading } = useSystemCapabilities()
+  const { data: capabilities, isLoading: capabilitiesLoading, catalogMetadata } = useDeploymentProfile()
   const { data: entitlements, isLoading: entitlementsLoading } = useFeatureEntitlements({ page_size: 200 })
   const { data: facilities = [] } = useFacilities({ includeInactive: true })
   const createOverride = useCreateFeatureEntitlement()
@@ -470,6 +473,8 @@ export default function FeatureEntitlementsPage() {
         <div className="max-w-6xl mx-auto grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-6">
           <ModuleTogglesPanel
             capabilities={capabilities}
+            pendingProfileLabel={capabilitiesLoading ? catalogMetadata?.profileLabel : undefined}
+            capabilitiesLoading={capabilitiesLoading}
             moduleFeatures={moduleFeatures}
             isLoading={isLoading}
             toggleContext={toggleContext}

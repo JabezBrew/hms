@@ -19,6 +19,7 @@ import VirtualizedTable from '@/components/ui/VirtualizedTable';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageState } from '@/shared/components/page/PageState';
+import { StaticCatalogLoading } from '@/shared/components/StaticCatalogLoading';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { useWards } from '@/features/wards/hooks/useWardQueries';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
@@ -164,21 +165,23 @@ const WARD_COLUMNS = [
   },
 ];
 
-function WardsLoadingState({ pageMeta }) {
+function WardsLoadingState({ pageMeta, metadata }) {
+  const rows = Math.min(metadata?.rows ?? 6, 8);
   return (
     <PageState variant="loading">
       {pageMeta}
       <div className="bg-card border-b border-border px-6 py-8">
         <Skeleton className="h-8 w-48 mb-4" />
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
-          {[1, 2, 3, 4].map((key) => <Skeleton key={key} className="h-24" />)}
+        <div aria-hidden="true" className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
+          {['wards', 'beds', 'available', 'occupancy'].map(key => (
+            <div key={key} className="grid gap-2 rounded-xl border p-4">
+              <Skeleton className={cn('h-7', key === 'beds' && metadata?.beds >= 100 ? 'w-16' : 'w-10')} />
+              <Skeleton className="h-4 w-20" />
+            </div>
+          ))}
         </div>
       </div>
-      <div className="p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3, 4, 5, 6].map((key) => <Skeleton key={key} className="h-48" />)}
-        </div>
-      </div>
+      <StaticCatalogLoading rows={rows} className="grid gap-2 p-6" rowClassName="h-16" />
     </PageState>
   );
 }
@@ -370,6 +373,7 @@ export default function WardsPage() {
 
   const {
     data: wards = [],
+    catalogMetadata,
     isLoading,
     isError,
     error,
@@ -397,7 +401,7 @@ export default function WardsPage() {
   const handleOpenWard = (ward) => navigate(`/wards/${ward.id}`);
 
   if (isLoading) {
-    return <WardsLoadingState pageMeta={pageMeta} />;
+    return <WardsLoadingState pageMeta={pageMeta} metadata={catalogMetadata} />;
   }
 
   if (isError) {

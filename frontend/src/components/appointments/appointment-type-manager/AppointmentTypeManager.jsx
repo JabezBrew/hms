@@ -2,6 +2,7 @@ import {
   useAppointmentTypes,
 } from '@/features/appointments/hooks/useAppointmentQueries';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { StaticCatalogLoading } from '@/shared/components/StaticCatalogLoading';
 
 import { AppointmentTypeDeleteDialog } from './AppointmentTypeDeleteDialog';
 import { AppointmentTypeDialog } from './AppointmentTypeDialog';
@@ -16,6 +17,7 @@ const AppointmentTypeManager = () => {
   const {
     data: appointmentTypes = [],
     isLoading: loading,
+    catalogMetadata,
   } = useAppointmentTypes();
 
   const controller = useAppointmentTypeManagerController();
@@ -35,7 +37,9 @@ const AppointmentTypeManager = () => {
       ) : null}
 
       {loading ? (
-        <div className="text-center py-4">Loading appointment types…</div>
+        <StaticCatalogLoading rows={catalogMetadata?.rows} className="grid gap-2" rowClassName="h-12">
+          Loading appointment types…
+        </StaticCatalogLoading>
       ) : appointmentTypes.length === 0 ? (
         <AppointmentTypeEmptyState
           canMutate={appointmentTypeMutationsAvailable}

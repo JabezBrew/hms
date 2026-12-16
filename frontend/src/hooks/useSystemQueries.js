@@ -8,6 +8,8 @@ import { userHasCapability } from '@/shared/lib/access'
 import { immutableMetadataQueryOptions } from '@/lib/react-query'
 import { systemApi } from '@/shared/api/system'
 import { keyWith } from '@/shared/lib/queryKeys'
+import { useStaticCatalogMetadata } from '@/shared/hooks/useStaticCatalogQuery'
+import { isCatalogProfileLabel } from '@/lib/staticCatalogMetadata'
 
 const systemKeys = {
   deploymentCapabilities: () => keyWith('system', 'deployment-capabilities'),
@@ -48,6 +50,29 @@ export function useSystemCapabilities(options = {}) {
   } : queryOptions)
   if (rust && !admitted) return { ...query, data: undefined, error: null, isError: false, isSuccess: false, admissionDenied: true }
   return { ...query, admissionDenied: false }
+}
+
+function profileMetadata(data) {
+  return isCatalogProfileLabel(data?.profile_label) ? { profileLabel: data.profile_label } : null
+}
+
+// The settings panel alone can preview the fixed profile label. Sidebar,
+// routing and entitlement decisions use the unmodified live query above.
+export function useDeploymentProfile() {
+  // The sidebar may have completed an immutable read before settings mounted.
+  // Revalidate in settings so only a just-observed result can populate storage.
+  const rust = isRustV2ApiMode()
+  const query = useSystemCapabilities(rust ? { staleTime: 0, refetchOnMount: 'always' } : {})
+  const catalogMetadata = useStaticCatalogMetadata(query, {
+    catalog: 'capabilities',
+    variant: 1,
+    eligible: rust && !query.admissionDenied,
+    project: profileMetadata,
+  })
+  if (rust && (!query.isFetchedAfterMount || query.isError)) {
+    return { ...query, data: undefined, isSuccess: false, isLoading: query.isFetching, catalogMetadata }
+  }
+  return { ...query, catalogMetadata }
 }
 
 export function useFeatureEntitlements(params = {}, options = {}) {

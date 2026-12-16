@@ -1,7 +1,13 @@
+import { useContext } from 'react';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { wardsApi } from '@/features/wards/api';
 import { useSearchQuery } from '@/hooks/useSearchQuery';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
+import { useCatalogRequestScope, useStaticCatalogQuery } from '@/shared/hooks/useStaticCatalogQuery';
 
 // Query keys
 const baseKeys = createKeyFactory('wards');
@@ -9,6 +15,7 @@ const wardBoardBaseKeys = createKeyFactory('ward-board');
 
 export const wardKeys = {
   ...baseKeys,
+  directory: (scope, filters) => [...wardKeys.lists(), scope, hashQueryValue(JSON.stringify(filters))],
   search: () => [...wardKeys.all, 'search'],
   beds: () => [...wardKeys.all, 'beds'],
   bedsList: (filters) => [...wardKeys.beds(), 'list', { filters }],
@@ -79,6 +86,18 @@ export function useWardsRoot() {
   });
 }
 
+// Size the directory placeholders without persisting names, bed identifiers,
+// assignments or live capacity. The bed map always comes from its own request.
+function wardStructure(wards) {
+  if (!Array.isArray(wards) || wards.length > 100) return null;
+  let beds = 0;
+  for (const ward of wards) {
+    if (!Number.isSafeInteger(ward?.total_beds) || ward.total_beds < 0) return null;
+    beds += ward.total_beds;
+  }
+  return beds <= 100000 ? { pageSize: 100, rows: wards.length, beds } : null;
+}
+
 /**
  * Get wards list with optional filtering
  * @param {Object} filters - Query parameters for filtering
@@ -86,10 +105,18 @@ export function useWardsRoot() {
  * @returns {Object} Query result
  */
 export function useWards(filters = {}, options = {}) {
-  return useQuery({
-    queryKey: wardKeys.list(filters),
+  const scope = useCatalogRequestScope();
+  const auth = useContext(AuthContext);
+  const firstPage = Object.keys(filters).every(key => key === 'search' && filters.search === undefined);
+  return useStaticCatalogQuery({
+    queryKey: isRustV2ApiMode() ? wardKeys.directory(scope, filters) : wardKeys.list(filters),
     queryFn: ({ signal }) => wardsApi.getWards({ ...filters, signal }),
     ...options,
+  }, {
+    catalog: 'wards',
+    variant: 100,
+    eligible: firstPage && Object.keys(options).length === 0 && Boolean(scope) && optionalReadAccess(auth?.user).wardWork,
+    project: wardStructure,
   });
 }
 

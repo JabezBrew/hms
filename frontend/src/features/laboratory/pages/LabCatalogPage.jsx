@@ -424,7 +424,9 @@ function LabCatalogView({
   statusFilter,
   tests,
   testsColumns,
+  testsError,
   testsLoading,
+  testsLoadingRows,
   targetItem,
   targetItemId,
   targetItemLabel,
@@ -476,7 +478,9 @@ function LabCatalogView({
             emptyIcon={TestTube2}
             emptyTitle="No tests found"
             hasActiveFilters={hasActiveFilters}
+            isError={testsError}
             isLoading={testsLoading}
+            loadingRows={testsLoadingRows}
             itemLabel="test"
             minWidthClass="min-w-[1260px]"
             onClearFilters={clearFilters}
@@ -743,8 +747,10 @@ function CatalogTableTab({
   emptyIcon,
   emptyTitle,
   hasActiveFilters,
+  isError,
   isLoading,
   itemLabel,
+  loadingRows,
   minWidthClass,
   onClearFilters,
   onCreate,
@@ -756,8 +762,12 @@ function CatalogTableTab({
 
   return (
     <TabsContent value={activeTab} className="m-0">
-      {isLoading ? (
-        <LabTableSkeleton />
+      {isError ? (
+        <Alert variant="destructive">
+          <AlertDescription>The current test catalog could not be loaded. Refresh to try again.</AlertDescription>
+        </Alert>
+      ) : isLoading ? (
+        <LabTableSkeleton rows={loadingRows} />
       ) : rows.length === 0 ? (
         <LabEmptyState
           icon={emptyIcon}
@@ -1010,10 +1020,15 @@ const LabCatalogPage = () => {
   // Data fetching
   const {
     data: testsData,
+    catalogMetadata: testsMetadata,
+    isError: testsError,
     isLoading: testsLoading,
     isFetching: testsFetching,
     refetch: refetchTests,
-  } = useLabTests({ ...catalogFilters, enabled: activeTab === "tests" });
+  } = useLabTests(
+    { ...catalogFilters, enabled: activeTab === "tests" },
+    { allowMetadata: !searchQuery && !targetTestId && !targetPanelId },
+  );
   const {
     data: panelsData,
     isLoading: panelsLoading,
@@ -1277,7 +1292,9 @@ const LabCatalogPage = () => {
       statusFilter={statusFilter}
       tests={tests}
       testsColumns={testsColumns}
+      testsError={testsError}
       testsLoading={testsLoading}
+      testsLoadingRows={testsMetadata?.rows}
       targetItem={targetItem}
       targetItemId={targetItemId}
       targetItemLabel={targetItemLabel}

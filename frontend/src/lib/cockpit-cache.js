@@ -1,4 +1,6 @@
+import { subscribeServerClockDenials } from '@/shared/lib/serverClock'
 import { getBuildInfo } from './build-info'
+import { validStaticCatalogEntry } from './staticCatalogMetadata'
 
 const DB_NAME = 'hms-cockpit-cache'
 const DB_VERSION = 1
@@ -19,7 +21,6 @@ export const COCKPIT_CACHE_CATEGORIES = Object.freeze({
 })
 
 const ALLOWED_CATEGORIES = new Set(Object.values(COCKPIT_CACHE_CATEGORIES))
-const TRUE_NON_PHI_MARKERS = new Set(['non-phi', 'non_phi', 'safe-static', 'safe_static'])
 const FORBIDDEN_FIELD_KEYS = new Set([
   'admission',
   'admissionid',
@@ -63,7 +64,7 @@ const FORBIDDEN_FIELD_KEYS = new Set([
 ])
 
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
-const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i
+const UUID_PATTERN = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
 const CLINICAL_IDENTIFIER_PATTERN = /\b(?:MRN|PAT|ENC|ADM|LAB|RX|INV)[-_ ]?[A-Z0-9]{4,}\b/i
 const API_CLINICAL_PATH_PATTERN = /\/api\/v?\d*\/(?:patients|encounters|admissions|clinical|charts|laboratory|pharmacy|nursing|wards)\b/i
 const FHIR_RESOURCE_TYPES = new Set([
@@ -76,6 +77,20 @@ const FHIR_RESOURCE_TYPES = new Set([
   'patient',
   'procedure',
 ])
+
+// Reject pending static catalog work across logout, even if IndexedDB is
+// still opening. A completed clear must never be followed by a stale write.
+let catalogGeneration = 0
+let catalogPurge = null
+export const cockpitCatalogGeneration = () => catalogGeneration
+
+// A transport denial can unmount a catalog before its query publishes an
+// error. Retire all display hints at the denial, even without an observer.
+subscribeServerClockDenials(() => {
+  catalogGeneration += 1
+  catalogPurge = deleteRecordsWhere(record => record.category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG)
+    .catch(() => false)
+})
 
 let dbPromise = null
 let testAdapter = null
@@ -137,6 +152,12 @@ export function createCockpitCacheScope({
 }
 
 function cacheEntryId(scope, category, key) {
+  if (category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG
+    && (!/^[a-f0-9]{64}$/.test(scope.userId) || scope.facilityCode !== '_UNKNOWN'
+      || scope.deploymentVersion !== currentDeploymentVersion()
+      || !/^(?:dev|[a-f0-9]{7,64}|\d+\.\d+\.\d+)$/.test(scope.deploymentVersion))) {
+    throw new CockpitCacheSecurityError('Static catalog cache requires an opaque, deployment-bound scope')
+  }
   return [
     scope.scopeKey,
     encodeScopePart(category),
@@ -162,15 +183,6 @@ function assertJsonSerializable(value) {
   } catch (error) {
     throw new CockpitCacheSecurityError(`Cockpit cache value must be JSON serializable: ${error.message}`)
   }
-}
-
-function isStaticCatalogMarkedNonPhi(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return false
-  }
-
-  const marker = value.nonPhi ?? value.non_phi ?? value?.metadata?.nonPhi ?? value?.metadata?.classification
-  return marker === true || TRUE_NON_PHI_MARKERS.has(String(marker).toLowerCase())
 }
 
 function findPhiRisk(value, path = '$', seen = new WeakSet()) {
@@ -219,6 +231,7 @@ function findPhiRisk(value, path = '$', seen = new WeakSet()) {
   }
 
   for (const [key, childValue] of Object.entries(value)) {
+    if (findPhiRisk(key, '$.field')) return 'A field name contains a sensitive identifier'
     const normalizedKey = normalizeFieldKey(key)
     const childPath = `${path}.${key}`
     if (FORBIDDEN_FIELD_KEYS.has(normalizedKey)) {
@@ -241,8 +254,8 @@ export function assertNonPhiCockpitCacheValue(category, key, value, { nonPhi = f
   if (nonPhi !== true) {
     throw new CockpitCacheSecurityError('Cockpit cache writes must be explicitly marked non-PHI')
   }
-  if (category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG && !isStaticCatalogMarkedNonPhi(value)) {
-    throw new CockpitCacheSecurityError('Static catalogs must carry an explicit non-PHI marker')
+  if (category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG && !validStaticCatalogEntry(key, value)) {
+    throw new CockpitCacheSecurityError('Static catalogs require an explicit non-PHI marker and approved metadata')
   }
 
   const keyRisk = findPhiRisk(String(key), '$.key')
@@ -262,8 +275,9 @@ function createIndexedDbAdapter() {
       const db = await openCockpitDb()
       return requestToPromise(db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id))
     },
-    async putRecord(record) {
+    async putRecord(record, current = () => true) {
       const db = await openCockpitDb()
+      if (!current()) return false
       await requestToPromise(db.transaction(STORE_NAME, 'readwrite').objectStore(STORE_NAME).put(record))
     },
     async deleteRecord(id) {
@@ -430,6 +444,9 @@ export async function putCockpitCacheEntry(scopeInput, category, key, value, opt
   assertNonPhiCockpitCacheValue(category, key, value, { nonPhi })
 
   const serialized = assertJsonSerializable(value)
+  const snapshot = JSON.parse(serialized)
+  // A getter or toJSON can change the value when it is serialized.
+  assertNonPhiCockpitCacheValue(category, key, snapshot, { nonPhi })
   const sizeBytes = byteLength(serialized) + byteLength(String(key)) + byteLength(category)
   const maxBytes = options.maxBytes || COCKPIT_CACHE_MAX_BYTES
 
@@ -442,6 +459,9 @@ export async function putCockpitCacheEntry(scopeInput, category, key, value, opt
     return false
   }
 
+  const generation = catalogGeneration
+  const catalog = category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG
+  const current = () => !catalog || (generation === catalogGeneration && (!options.current || options.current()))
   const now = Date.now()
   const ttlMs = Number.isFinite(options.ttlMs) ? Math.max(1, options.ttlMs) : COCKPIT_CACHE_DEFAULT_TTL_MS
   const record = {
@@ -452,15 +472,16 @@ export async function putCockpitCacheEntry(scopeInput, category, key, value, opt
     facilityCode: scope.facilityCode,
     category,
     key: String(key),
-    value: JSON.parse(serialized),
+    value: snapshot,
     createdAt: now,
     accessedAt: now,
-    expiresAt: now + ttlMs,
+    expiresAt: now + (catalog ? Math.min(ttlMs, COCKPIT_CACHE_DEFAULT_TTL_MS) : ttlMs),
     sizeBytes,
     nonPhi: true,
   }
 
-  await adapter.putRecord(record)
+  if (catalog && catalogPurge && !await catalogPurge) return false
+  if (!current() || await adapter.putRecord(record, current) === false) return false
   await enforceStorageBudget(adapter, maxBytes, now)
   void estimateCockpitStorage('write', scope)
   return true
@@ -478,12 +499,27 @@ export async function getCockpitCacheEntry(scopeInput, category, key) {
 
   const scope = createCockpitCacheScope(scopeInput)
   const id = cacheEntryId(scope, category, key)
+  const generation = catalogGeneration
+  if (category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG && catalogPurge && !await catalogPurge) return null
   const record = await adapter.getRecord(id)
   if (!record) {
     return null
   }
 
   const now = Date.now()
+  if (category === COCKPIT_CACHE_CATEGORIES.STATIC_CATALOG) {
+    // Never rewrite a disk snapshot on read. A concurrent clear, replacement
+    // or permission change may already have retired it.
+    if (generation !== catalogGeneration || record.id !== id || record.key !== key
+      || record.category !== category || record.scopeKey !== scope.scopeKey
+      || record.deploymentVersion !== scope.deploymentVersion || record.userId !== scope.userId
+      || record.facilityCode !== scope.facilityCode || record.nonPhi !== true
+      || !Number.isSafeInteger(record.createdAt) || record.createdAt > now
+      || !Number.isSafeInteger(record.expiresAt) || record.expiresAt <= now
+      || record.expiresAt - record.createdAt > COCKPIT_CACHE_DEFAULT_TTL_MS) return null
+    assertNonPhiCockpitCacheValue(category, key, record.value, { nonPhi: true })
+    return record.value
+  }
   if (record.expiresAt <= now) {
     await adapter.deleteRecord(id)
     return null
@@ -504,6 +540,7 @@ export async function deleteCockpitCacheEntry(scopeInput, category, key) {
 }
 
 export async function clearCockpitCacheScope(scopeInput) {
+  catalogGeneration += 1
   const scope = createCockpitCacheScope(scopeInput)
   const cleared = await deleteRecordsWhere((record) => record.scopeKey === scope.scopeKey)
   void estimateCockpitStorage('clear_scope', scope)
@@ -511,6 +548,7 @@ export async function clearCockpitCacheScope(scopeInput) {
 }
 
 export async function clearCockpitCacheForUser({ userId, facilityCode } = {}) {
+  catalogGeneration += 1
   const normalizedUserId = userId == null ? null : String(userId)
   const normalizedFacilityCode = facilityCode == null ? null : String(facilityCode).toUpperCase()
 
@@ -528,11 +566,16 @@ export async function clearCockpitCacheForUser({ userId, facilityCode } = {}) {
 }
 
 export async function clearAllCockpitCaches({ reason = 'clear_all' } = {}) {
+  catalogGeneration += 1
   const adapter = getActiveAdapter()
   if (!adapter) {
     return false
   }
-  await adapter.clearRecords()
+  // A new session can authenticate before an old IndexedDB clear finishes.
+  // Keep previews disabled if the underlying store rejected the clear.
+  const clearing = adapter.clearRecords()
+  catalogPurge = clearing.then(() => true, () => false)
+  await clearing
   void estimateCockpitStorage(reason)
   return true
 }
@@ -542,6 +585,8 @@ export function __setCockpitCacheAdapterForTests(adapter) {
 }
 
 export function __resetCockpitCacheForTests() {
+  catalogGeneration += 1
+  catalogPurge = null
   testAdapter = null
   telemetryHook = null
   dbPromise = null
