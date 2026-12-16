@@ -5,6 +5,7 @@ import { preloadCriticalRouteForPath } from '@/app/preloadCriticalRoute'
 import { __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey } from '@/lib/api/v2/client'
 import { isSpeculativeRead } from '@/lib/api/v2/speculativeRead'
 import { AuthContext } from '@/lib/auth/AuthContext'
+import { recordNetworkLatency, subscribeNetworkProfile } from '@/shared/lib/networkProfile'
 import { authorizationIdentity } from '@/shared/lib/authorizationScope'
 import { bindModeledNetworkGuard } from '@/tests/networkClockModel'
 import { useIntentPrefetch } from '../useIntentPrefetch'
@@ -129,9 +130,11 @@ it.each(['leave', 'blur', 'unmount', 'route', 'owner round trip', 'network', 'to
   },
 )
 
-it.each(['2g', 'slow-2g', 'saveData', 'offline', 'anonymous', 'pending', 'denied', 'expired', 'other actor'])(
+it.each(['2g', 'slow-2g', '3g', 'slow-rtt', 'low-bandwidth', 'saveData', 'offline', 'anonymous', 'pending', 'denied', 'expired', 'other actor'])(
   'refuses intent on %s', condition => {
     link.effectiveType = condition
+    if (condition === 'slow-rtt') link.rtt = 300
+    if (condition === 'low-bandwidth') link.downlink = 1
     if (condition === 'saveData') link.saveData = true
     if (condition === 'offline') vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     if (condition === 'anonymous') auth.isAuthenticated = false
@@ -145,6 +148,38 @@ it.each(['2g', 'slow-2g', 'saveData', 'offline', 'anonymous', 'pending', 'denied
     expect(preloadCriticalRouteForPath).not.toHaveBeenCalled()
   },
 )
+
+it('abandons a dwell on measured latency even when the browser still reports a fast link', () => {
+  const stop = subscribeNetworkProfile(() => {})
+  try {
+    const { result } = intent()
+    result.current.onPointerEnter()
+    vi.advanceTimersByTime(30)
+    recordNetworkLatency(650)
+    window.dispatchEvent(new Event('online'))
+    vi.advanceTimersByTime(35)
+    expect(options.queryFn).not.toHaveBeenCalled()
+    expect(preloadCriticalRouteForPath).not.toHaveBeenCalled()
+  } finally {
+    window.dispatchEvent(new Event('online'))
+    stop()
+  }
+})
+
+it('rechecks connection quality after dwell even without a connection event', () => {
+  const { result } = intent()
+  result.current.onPointerEnter()
+  vi.advanceTimersByTime(64)
+  link.effectiveType = '3g'
+  vi.advanceTimersByTime(1)
+  expect(options.queryFn).not.toHaveBeenCalled()
+  expect(preloadCriticalRouteForPath).not.toHaveBeenCalled()
+  result.current.onPointerLeave()
+  link.effectiveType = '4g'
+  result.current.onFocus()
+  vi.advanceTimersByTime(65)
+  expect(options.queryFn).toHaveBeenCalledOnce()
+})
 
 it('allows eligible route-only intent without manufacturing a query', () => {
   intent({ queryOptions: null }).result.current.onFocus()

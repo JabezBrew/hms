@@ -1,4 +1,4 @@
-import { useListPageRead } from '@/shared/hooks/useListPageRead';
+import { pendingListSearch, useListPageRead } from '@/shared/hooks/useListPageRead';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
@@ -6,6 +6,7 @@ import { useAuthScope } from '@/features/auth/useAuthScope';
 import { wardBoardApi } from '@/features/ward-board/api';
 import { useRustRealtime } from '@/hooks/websocket/useRustRealtime';
 import { useAuth } from '@/lib/auth';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { WardBoardWebSocket } from '@/lib/websocket';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
@@ -379,7 +380,7 @@ function useWardSelection(filters) {
   };
 }
 
-export function useWardBoard(filters = {}, options = {}) {
+export function useWardBoard(filters = {}, { searchPending, ...options } = {}) {
   const queryClient = useQueryClient();
   const rust = isRustV2ApiMode();
   const { user, boardKey: queryKey, detailKey } = useWardSelection(filters);
@@ -396,15 +397,21 @@ export function useWardBoard(filters = {}, options = {}) {
       return page;
     },
   });
+  // Keep active monitoring views (attention, results, due work) on their
+  // existing cadence. Only routine board polling can slow down.
+  const routine = !filters.monitoring_filter && (!filters.sort || filters.sort === 'admitted')
+    && (!filters.view || filters.view === 'by-patient');
+  const routineInterval = useFallbackPollInterval(BOARD_REFRESH_INTERVAL);
   return useQuery({
     queryKey,
     ...readOptions,
     staleTime: 15 * 1000,
     // Realtime covers placement and task summaries. The rest of the board
     // still needs a periodic authorized read.
-    refetchInterval: rust ? wardSnapshotInterval(BOARD_REFRESH_INTERVAL) : false,
+    refetchInterval: rust ? wardSnapshotInterval(routine ? routineInterval : BOARD_REFRESH_INTERVAL) : false,
     ...(rust ? { retry: false } : { placeholderData: keepPreviousData }),
     ...options,
+    ...pendingListSearch(queryKey, searchPending),
   });
 }
 

@@ -1,11 +1,19 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { keepPreviousData, replaceEqualDeep } from '@tanstack/react-query';
+import { keepPreviousData, replaceEqualDeep, skipToken } from '@tanstack/react-query';
 import { getV2ClientScopeKey, getV2ReadOwnerEpoch, subscribeV2ClientScope } from '@/lib/api/v2/session';
 import {
   currentConfirmedNetworkDecision, currentNetworkReadOwnerValue, subscribeNetworkOwner,
 } from '@/lib/api/v2/networkAccessGuard';
 import { clockDenialEpoch, subscribeServerClockDenials } from '@/shared/lib/serverClock';
 import { authorizationIdentity } from '@/shared/lib/authorizationScope';
+
+// Move this observer off the prior request immediately. TanStack cancels it
+// if nobody else needs it. Never fetch the old term at the newly reset page.
+export function pendingListSearch(queryKey, pending) {
+  return pending
+    ? { queryKey: ['pending-list-search', ...queryKey], enabled: false, queryFn: skipToken }
+    : {};
+}
 
 function subscribePageOwner(notify) {
   const offOwner = subscribeNetworkOwner(notify);

@@ -159,6 +159,19 @@ async function pendingRead(response = unchanged(), validator = etag) {
   return { result, controller, deliver };
 }
 
+it('skips speculative dispatch if the link slows during request preparation and still admits a deliberate read', async () => {
+  const connection = { effectiveType: '4g' };
+  vi.stubGlobal('navigator', { connection, onLine: true, userAgent: navigator.userAgent });
+  const { signal } = new AbortController();
+  markSpeculativeRead(signal);
+  const pending = read({ signal });
+  connection.effectiveType = '3g';
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetch).not.toHaveBeenCalled();
+  await read();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it('does not dispatch after a committed owner change while preparing the request key', async () => {
   await read();
   const result = read();

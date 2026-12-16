@@ -94,6 +94,7 @@ export function useWardBoardPageController() {
     patient: queryPatient || legacyPatientParam,
   }), [legacyPatientParam, legacySearchParam, queryPatient, searchParam]);
   const debouncedSearch = useDebounce(searchParam, 300);
+  const searchPending = searchParam !== debouncedSearch;
 
   const pageMeta = usePageMeta({
     title: 'Ward Board | Hospital Management System',
@@ -210,10 +211,11 @@ export function useWardBoardPageController() {
     refetch,
   } = useWardBoard(queryFilters, {
     enabled: shouldLoadBoard,
+    ...(searchPending ? { searchPending } : {}),
   });
 
   const boardData = !shouldLoadBoard || (rustV2Mode && isError) ? undefined : boardReadData;
-  const isPreviousPage = Boolean(isPlaceholderData || searchParam !== debouncedSearch);
+  const isPreviousPage = Boolean(isPlaceholderData || searchPending || isLoading);
   const patients = useMemo(() => getBoardPatients(boardData), [boardData]);
   const summary = useMemo(() => getBoardSummary(boardData, patients), [boardData, patients]);
   const assignedWards = useMemo(
@@ -248,7 +250,7 @@ export function useWardBoardPageController() {
   }, [boardData?.cursor_missing, page, resolvedPage, updateParams, isPreviousPage]);
 
   const showBoardBody = useAfterInitialPaint({
-    enabled: Boolean(boardData && !isLoading),
+    enabled: shouldLoadBoard,
     minimumDelayMs: 200,
     timeoutMs: 400,
   });
@@ -329,8 +331,8 @@ export function useWardBoardPageController() {
   }, [isPreviousPage, updateParams]);
 
   const handleRefresh = useCallback(() => {
-    refetch();
-  }, [refetch]);
+    if (!searchPending) refetch();
+  }, [refetch, searchPending]);
 
   const handleOpenSummary = useCallback(() => {
     if (!isPreviousPage) setSummaryOpen((value) => !value);
@@ -406,10 +408,6 @@ export function useWardBoardPageController() {
     };
   }
 
-  if (isLoading && !boardData) {
-    return { status: 'board-loading', pageMeta };
-  }
-
   if (isError && !boardData) {
     return {
       status: 'board-error',
@@ -431,7 +429,7 @@ export function useWardBoardPageController() {
       error,
       fixedWard,
       isError,
-      isFetching,
+      isFetching: isFetching || searchPending,
       isLiveConnected,
       isPreviousPage,
       orderedPatients: patients,
@@ -444,7 +442,7 @@ export function useWardBoardPageController() {
       selectedPatient,
       selectedPatientContext,
       selectedPatientId,
-      showBoardBody,
+      showBoardBody: showBoardBody && Boolean(boardData),
       summary,
       summaryOpen: !isPreviousPage && summaryOpen,
       totalCount,

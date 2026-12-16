@@ -19,6 +19,7 @@ import {
   useDoctorDashboardLiveUpdates,
 } from '@/features/dashboards/hooks';
 import { useAuth } from '@/lib/auth';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
 import { useNavigate } from 'react-router-dom';
 
@@ -35,8 +36,9 @@ export default function DoctorDashboard() {
     enabled: dashboardEnabled,
     stream: 'my-work',
   });
+  const refetchInterval = useFallbackPollInterval(isLiveConnected ? false : 30_000);
   const { data, loading, error, refetch, isFetching } = useDoctorDashboard({
-    refetchInterval: isLiveConnected ? false : 30000,
+    refetchInterval,
     enabled: dashboardEnabled,
   });
   const navigate = useNavigate();

@@ -264,6 +264,21 @@ describe('Rust V2 ward-board bridge', () => {
     );
   });
 
+  it('aborts a private search in flight without wrapping the cancellation or retrying', async () => {
+    const controller = new AbortController();
+    const started = new Promise((resolve) => {
+      globalThis.fetch.mockImplementationOnce((_url, { signal }) => new Promise((_done, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        resolve(signal);
+      }));
+    });
+    const pending = wardBoardApi.getBoard({ search: 'test', ward: 'ward-1' }, { signal: controller.signal });
+    expect(await started).toBe(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('preserves AbortError from Rust ward-board calls', async () => {
     const abortError = new DOMException('The operation was aborted.', 'AbortError');
     globalThis.fetch.mockRejectedValueOnce(abortError);

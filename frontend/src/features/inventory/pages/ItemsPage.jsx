@@ -312,10 +312,10 @@ function ItemsHeader({
   return (
     <PageHeader
       title="Inventory Items"
-      description={`${totalCount} item${totalCount !== 1 ? 's' : ''} in catalog`}
+      description={isLoading ? 'Loading items…' : `${totalCount} item${totalCount !== 1 ? 's' : ''} in catalog`}
       actions={(
         <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={onRefresh}>
+          <Button variant="outline" onClick={onRefresh} disabled={isLoading}>
             {isLoading ? (
               <LoadingSpinner className="mr-2 h-4 w-8" />
             ) : (
@@ -379,6 +379,7 @@ function ItemsFilters({
       <div className="relative flex-1 max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
+          aria-label="Search by name, SKU, or description"
           placeholder="Search by name, SKU, or description..."
           value={search}
           onChange={onSearchChange}
@@ -820,6 +821,7 @@ export default function ItemsPage() {
     sortBy,
     page,
     pageSize,
+    debouncedSearch,
     queryParams,
     hasActiveFilters,
     isCreateAction,
@@ -841,13 +843,14 @@ export default function ItemsPage() {
 
   const isCreateOpen = itemMutationsAvailable && isCreateAction;
 
-  // Fetch data
+  const searchPending = search !== debouncedSearch;
   const {
     data: itemsData,
-    isLoading,
+    isLoading: loadingItems,
     error,
     refetch,
-  } = useInventoryItems(queryParams);
+  } = useInventoryItems(searchPending ? null : queryParams);
+  const isLoading = loadingItems || searchPending;
 
   const { data: categoriesData } = useInventoryCategories();
   const { data: suppliersData } = useSuppliers();
@@ -868,8 +871,9 @@ export default function ItemsPage() {
 
   const categories = categoriesData?.results || categoriesData || [];
   const suppliers = suppliersData?.results || suppliersData || [];
+  // Defer the initial mount once. Keep the search field focused and usable
+  // while subsequent requests are pending so typing can cancel stale fetches.
   const showItemsBody = useAfterInitialPaint({
-    enabled: Boolean(itemsData && !isLoading),
     minimumDelayMs: 200,
     timeoutMs: 450,
   });
@@ -966,7 +970,7 @@ export default function ItemsPage() {
   };
 
   // Loading state (only show skeleton on initial load, not on refetches)
-  if (isLoading && !itemsData) {
+  if (isLoading && !itemsData && !showItemsBody) {
     return <ItemsLoadingState />;
   }
 
@@ -984,7 +988,7 @@ export default function ItemsPage() {
 
   return (
     <PageShell>
-      <div data-perf-ready="inventory-items">
+      <div data-perf-ready={itemsData && !searchPending ? 'inventory-items' : undefined}>
         <ItemsHeader
           totalCount={totalCount}
           isLoading={isLoading}
@@ -1016,37 +1020,46 @@ export default function ItemsPage() {
             onClearFilters={clearFilters}
           />
 
-          <ItemsBulkToolbar
-            items={items}
-            selectedItems={selectedItems}
-            selectAll={selectAll}
-            pageSize={pageSize}
-            onSelectAll={handleSelectAll}
-            onBulkReorder={handleBulkReorder}
-            onClearSelection={handleClearSelection}
-            onPageSizeChange={handlePageSizeChange}
-          />
+          {isLoading ? (
+            <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoadingSpinner />
+              Loading items…
+            </div>
+          ) : (
+            <>
+              <ItemsBulkToolbar
+                items={items}
+                selectedItems={selectedItems}
+                selectAll={selectAll}
+                pageSize={pageSize}
+                onSelectAll={handleSelectAll}
+                onBulkReorder={handleBulkReorder}
+                onClearSelection={handleClearSelection}
+                onPageSizeChange={handlePageSizeChange}
+              />
 
-          <ItemsDisplay
-            items={items}
-            itemColumns={itemColumns}
-            selectedItems={selectedItems}
-            hasActiveFilters={hasActiveFilters}
-            itemMutationsAvailable={itemMutationsAvailable}
-            onItemClick={handleItemClick}
-            onCreateItem={handleCreateItem}
-          />
+              <ItemsDisplay
+                items={items}
+                itemColumns={itemColumns}
+                selectedItems={selectedItems}
+                hasActiveFilters={hasActiveFilters}
+                itemMutationsAvailable={itemMutationsAvailable}
+                onItemClick={handleItemClick}
+                onCreateItem={handleCreateItem}
+              />
 
-          <ItemsPagination
-            canJumpToPage={!rustV2Mode}
-            countExact={countExact}
-            hasNextPage={hasNextPage}
-            page={resolvedPage}
-            pageSize={pageSize}
-            totalPages={totalPages}
-            totalCount={totalCount}
-            onPageChange={handlePageChange}
-          />
+              <ItemsPagination
+                canJumpToPage={!rustV2Mode}
+                countExact={countExact}
+                hasNextPage={hasNextPage}
+                page={resolvedPage}
+                pageSize={pageSize}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                onPageChange={handlePageChange}
+              />
+            </>
+          )}
 
           <CreateItemSheet
             isOpen={isCreateOpen}

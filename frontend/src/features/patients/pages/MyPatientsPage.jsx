@@ -5,7 +5,7 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import Star from 'lucide-react/dist/esm/icons/star.js';
 import Pin from 'lucide-react/dist/esm/icons/pin.js';
-import { useState, useMemo, useCallback } from "react";
+import { memo, useState, useMemo, useCallback } from "react";
 import { useNavigate, NavLink } from "react-router-dom";
 import {
   useMyPatients,
@@ -18,16 +18,23 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import VirtualizedTable from '@/components/ui/VirtualizedTable';
+import { useDebounce } from '@/hooks/use-debounce';
 import { PageShell } from "@/shared/components/page/PageShell";
 import { PageHeader } from "@/shared/components/page/PageHeader";
 import { usePageMeta } from "@/shared/hooks/usePageMeta";
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
-function buildMyPatientRows(myPatientsData, searchQuery) {
+const PatientTable = memo(VirtualizedTable);
+
+function patientRowKey(patient, index) {
+  return patient._listEntryId || patient.id || index;
+}
+
+function buildMyPatientRows(myPatientsData) {
   const entries = normalizeApiResults(myPatientsData);
   if (!entries.length) return [];
 
-  let patientList = entries.map(entry => ({
+  const patientList = entries.map(entry => ({
     ...entry.patient_details,
     _listEntryId: entry.id,
     _isPinned: entry.is_pinned,
@@ -41,16 +48,16 @@ function buildMyPatientRows(myPatientsData, searchQuery) {
     return new Date(b._addedAt) - new Date(a._addedAt);
   });
 
-  if (searchQuery.trim()) {
-    const query = searchQuery.toLowerCase();
-    patientList = patientList.filter((patient) => {
-      const name = getDisplayName(patient).toLowerCase();
-      const mrn = (patient.medical_record_number || '').toLowerCase();
-      return name.includes(query) || mrn.includes(query);
-    });
-  }
-
   return patientList;
+}
+
+function filterMyPatientRows(rows, query) {
+  if (!query) return rows;
+  return rows.filter((patient) => {
+    const name = getDisplayName(patient).toLowerCase();
+    const mrn = (patient.medical_record_number || '').toLowerCase();
+    return name.includes(query) || mrn.includes(query);
+  });
 }
 
 function buildMyPatientStats(myPatientsData) {
@@ -94,10 +101,12 @@ const MyPatientsPage = () => {
   const { mutate: removeFromMyPatients } = useRemoveFromMyPatients();
   const { mutate: togglePin } = useToggleMyPatientPin();
 
-  const patients = useMemo(
-    () => buildMyPatientRows(myPatientsData, searchQuery),
-    [myPatientsData, searchQuery]
-  );
+  const query = searchQuery.trim().toLowerCase();
+  const debouncedQuery = useDebounce(query, 250);
+  const appliedQuery = query ? debouncedQuery : '';
+  const isFiltering = query !== appliedQuery;
+  const rows = useMemo(() => buildMyPatientRows(myPatientsData), [myPatientsData]);
+  const patients = useMemo(() => filterMyPatientRows(rows, appliedQuery), [rows, appliedQuery]);
   const stats = useMemo(() => buildMyPatientStats(myPatientsData), [myPatientsData]);
 
   // Event handlers
@@ -124,6 +133,11 @@ const MyPatientsPage = () => {
     }
   }, [navigate]);
 
+  const handleOpenPatient = useCallback((patient) => {
+    const patientId = patient?.id || patient?.patient_profile || patient?.local_data?.id;
+    if (patientId) navigate(`/patients/${patientId}`);
+  }, [navigate]);
+
   const handleAddPatient = () => {
     navigate('/patients');
   };
@@ -132,6 +146,7 @@ const MyPatientsPage = () => {
     handleRemoveFromMyPatients,
     handleStartConsultation,
     handleTogglePin,
+    isFiltering,
     rustV2Mode,
   });
 
@@ -152,21 +167,22 @@ const MyPatientsPage = () => {
       <div className="p-4 sm:p-6">
         {isLoading ? (
           <LoadingSkeleton />
+        ) : patients.length === 0 && isFiltering ? (
+          <p role="status" className="text-sm text-muted-foreground">Filtering patients…</p>
         ) : patients.length === 0 ? (
-          <EmptyState hasSearch={!!searchQuery} onClear={handleClearSearch} />
+          <EmptyState hasSearch={!!appliedQuery} onClear={handleClearSearch} />
         ) : (
-          <div className="overflow-x-auto">
-            <VirtualizedTable
+          <div
+            className={cn("overflow-x-auto", isFiltering && "opacity-60")}
+            aria-busy={isFiltering}
+            inert={isFiltering ? '' : undefined}
+          >
+            <PatientTable
               rows={patients}
-              rowKey={(patient, index) => patient._listEntryId || patient.id || index}
+              rowKey={patientRowKey}
               rowHeight={68}
               columns={myPatientColumns}
-              onRowClick={(patient) => {
-                const patientId = patient?.id || patient?.patient_profile || patient?.local_data?.id;
-                if (patientId) {
-                  navigate(`/patients/${patientId}`);
-                }
-              }}
+              onRowClick={isFiltering ? undefined : handleOpenPatient}
               rowClassName="hover:bg-muted/30"
               className="min-w-[1140px]"
               headerClassName="bg-muted/50 border-b border-border"
@@ -182,6 +198,7 @@ function useMyPatientColumns({
   handleRemoveFromMyPatients,
   handleStartConsultation,
   handleTogglePin,
+  isFiltering,
   rustV2Mode,
 }) {
   return useMemo(() => {
@@ -195,6 +212,7 @@ function useMyPatientColumns({
         render: (patient) => (
           <button
             type="button"
+            disabled={isFiltering}
             className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
             onClick={(event) => {
               event.stopPropagation();
@@ -265,6 +283,7 @@ function useMyPatientColumns({
       render: (patient) => (
         <MyPatientRowActions
           patient={patient}
+          disabled={isFiltering}
           rustV2Mode={rustV2Mode}
           onRemove={handleRemoveFromMyPatients}
           onStartConsultation={handleStartConsultation}
@@ -277,12 +296,14 @@ function useMyPatientColumns({
     handleRemoveFromMyPatients,
     handleStartConsultation,
     handleTogglePin,
+    isFiltering,
     rustV2Mode,
   ]);
 }
 
 function MyPatientRowActions({
   patient,
+  disabled,
   rustV2Mode,
   onRemove,
   onStartConsultation,
@@ -292,6 +313,7 @@ function MyPatientRowActions({
       <Button
         variant="ghost"
         size="sm"
+        disabled={disabled}
         className="h-8 px-2 text-xs"
         onClick={(event) => {
           event.stopPropagation();
@@ -304,6 +326,7 @@ function MyPatientRowActions({
         <Button
           variant="ghost"
           size="sm"
+          disabled={disabled}
           className="h-8 px-2 text-xs text-destructive"
           onClick={(event) => {
             event.stopPropagation();

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { dashboardsApi } from '@/features/dashboards/api';
 import { useAuth } from '@/lib/auth';
 import { dashboardSnapshotInterval } from '@/features/dashboards/hooks/realtimePatchesLiveUpdates';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { useDoctorDashboardLiveUpdates } from '@/features/dashboards/hooks/useDoctorDashboardLiveUpdates';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 import { hasQueryPrefix, invalidateQueriesMatching } from '@/shared/lib/queryInvalidation';
@@ -184,7 +185,7 @@ export function useMyWorkDashboard(filters = {}, options = {}) {
     targetDate: filters?.date || null,
   });
   const hasCustomRefetchInterval = Object.prototype.hasOwnProperty.call(options, 'refetchInterval');
-  const fallbackRefetchInterval = isLiveConnected ? false : DEFAULT_REFETCH_INTERVAL;
+  const fallbackRefetchInterval = useFallbackPollInterval(isLiveConnected ? false : DEFAULT_REFETCH_INTERVAL);
   return useQuery({
     queryKey: dashboardKeys.myWork(filters),
     queryFn: ({ signal }) => dashboardsApi.getMyWorkDashboard({ ...filters, signal }),
@@ -211,7 +212,7 @@ export function useClinicSchedule(filters = {}, options = {}) {
     targetDate: filters?.date || null,
   });
   const hasCustomRefetchInterval = Object.prototype.hasOwnProperty.call(options, 'refetchInterval');
-  const fallbackRefetchInterval = isLiveConnected ? false : DEFAULT_REFETCH_INTERVAL;
+  const fallbackRefetchInterval = useFallbackPollInterval(isLiveConnected ? false : DEFAULT_REFETCH_INTERVAL);
   return useQuery({
     queryKey: dashboardKeys.clinic(filters),
     queryFn: ({ signal }) => dashboardsApi.getClinicSchedule({ ...filters, signal }),

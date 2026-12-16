@@ -5,6 +5,7 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { OfflineIndicator } from '@/components/OfflineIndicator';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePatient } from '@/features/patients/hooks/usePatientQueries';
@@ -676,11 +677,12 @@ export default function PatientChroniclePrintPage() {
         }
       `}</style>
       <div className="min-h-screen bg-neutral-100 py-6 text-neutral-950 print:bg-white print:py-0">
-        <div className="no-print mx-auto mb-4 flex max-w-5xl items-center justify-between px-4">
+        <div className="no-print @container mx-auto mb-4 flex max-w-5xl items-center justify-between px-4">
           <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="font-mono text-xs">
             <ArrowLeft className="mr-2 size-4" />
             Back
           </Button>
+          <OfflineIndicator />
           <Button size="sm" onClick={() => window.print()} disabled={isLoading || !!error} className="font-mono text-xs">
             <Printer className="mr-2 size-4" />
             Print

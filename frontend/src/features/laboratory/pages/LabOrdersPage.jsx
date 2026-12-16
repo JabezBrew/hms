@@ -430,7 +430,6 @@ export default function LabOrdersPage() {
   const { user } = useAuth();
   const userRole = user?.role || "";
   const [persistedOrdersState, setPersistedOrdersState] = useRouteTableState('laboratory:ordersTable', {
-    searchQuery: '',
     statusFilter: 'all',
     priorityFilter: 'all',
     selectedDoctorFilter: 'all',
@@ -442,15 +441,17 @@ export default function LabOrdersPage() {
   const isLabStaff = ["lab_technician", "lab_tech", "laboratory", "admin"].includes(userRole);
 
   // State
-  const [searchQuery, setSearchQuery] = useState(persistedOrdersState.searchQuery || "");
+  // Names and identifiers must stay out of browser history.
+  const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState(persistedOrdersState.statusFilter || "all");
   const [priorityFilter, setPriorityFilter] = useState(persistedOrdersState.priorityFilter || "all");
   const [selectedDoctorFilter, setSelectedDoctorFilter] = useState(
     persistedOrdersState.selectedDoctorFilter || "all"
   );
-  const [page, setPage] = useState(persistedOrdersState.page || 1);
+  const [page, setPage] = useState(persistedOrdersState.searchQuery ? 1 : persistedOrdersState.page || 1);
 
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const debouncedSearchQuery = useDebounce(searchQuery.trim(), 250);
+  const searchPending = searchQuery.trim() !== debouncedSearchQuery;
 
   // Slide-over state
   const [selectedOrderId, setSelectedOrderId] = useState(null);
@@ -478,8 +479,8 @@ export default function LabOrdersPage() {
       page_size: ORDERS_PAGE_SIZE,
     };
 
-    if (debouncedSearchQuery.trim()) {
-      filters.search = debouncedSearchQuery.trim();
+    if (debouncedSearchQuery) {
+      filters.search = debouncedSearchQuery;
     }
 
     if (statusFilter !== "all") {
@@ -519,7 +520,7 @@ export default function LabOrdersPage() {
     isLoading,
     isFetching,
     refetch,
-  } = usePaginatedLabOrders(queryFilters);
+  } = usePaginatedLabOrders(queryFilters, { searchPending });
 
   // Process orders data
   const orders = useMemo(() => {
@@ -532,24 +533,24 @@ export default function LabOrdersPage() {
   useEffect(() => {
     if (ordersData?.cursor_missing && resolvedPage !== page) {
       setPage(resolvedPage);
-      setPersistedOrdersState({ page: resolvedPage });
+      if (!debouncedSearchQuery) setPersistedOrdersState({ page: resolvedPage });
     }
-  }, [ordersData?.cursor_missing, page, resolvedPage, setPersistedOrdersState]);
+  }, [debouncedSearchQuery, ordersData?.cursor_missing, page, resolvedPage, setPersistedOrdersState]);
 
   const stats = useLabOrderStats(orders, totalCount);
   const metrics = useLabOrderMetrics(stats);
   const showOrdersBody = useAfterInitialPaint({
-    enabled: !isLoading,
     minimumDelayMs: 200,
     timeoutMs: 350,
   });
 
   // Event handlers
   const handleSearchChange = (event) => {
-    const nextSearch = event.target.value;
-    setSearchQuery(nextSearch);
+    setSearchQuery(event.target.value);
     setPage(1);
-    setPersistedOrdersState({ searchQuery: nextSearch, page: 1 });
+    if (persistedOrdersState.page !== 1 || persistedOrdersState.searchQuery) {
+      setPersistedOrdersState({ searchQuery: "", page: 1 });
+    }
   };
 
   const handleStatusFilterChange = (value) => {
@@ -587,7 +588,7 @@ export default function LabOrdersPage() {
 
   const handlePageChange = (nextPage) => {
     setPage(nextPage);
-    setPersistedOrdersState({ page: nextPage });
+    if (!debouncedSearchQuery) setPersistedOrdersState({ page: nextPage });
   };
 
   const handleOrderClick = (order) => {

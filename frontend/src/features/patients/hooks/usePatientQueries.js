@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
-import { useListPageRead } from '@/shared/hooks/useListPageRead';
+import { pendingListSearch, useListPageRead } from '@/shared/hooks/useListPageRead';
 import { useAuth } from '@/lib/auth';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { patientsApi } from '@/features/patients/api';
@@ -349,11 +349,13 @@ export function usePatientSearch(params = {}, options = {}) {
     selection: [params.query, params.search, params.patient, params.patient_id, params.ward, params.ward_id, params.attending_id],
     read: ({ signal }) => patientsApi.searchPatientsWithMeta(params, { signal }),
   });
+  const queryKey = [...patientKeys.lists(), directory ? 'directory' : 'search', scope, sanitizePatientSearchKeyParams(params)];
   return useQuery({
-    queryKey: [...patientKeys.lists(), directory ? 'directory' : 'search', scope, sanitizePatientSearchKeyParams(params)],
+    queryKey,
     ...page,
     enabled,
     staleTime,
+    ...pendingListSearch(queryKey, options.searchPending),
   });
 }
 

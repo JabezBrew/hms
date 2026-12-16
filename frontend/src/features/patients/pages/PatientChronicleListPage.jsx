@@ -141,6 +141,7 @@ const PatientChronicleListPage = () => {
   });
 
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const searchPending = searchQuery !== debouncedSearchQuery;
   const effectiveSearchQuery = debouncedSearchQuery.length >= 2 ? debouncedSearchQuery : '';
   const activeFilterCount = useMemo(() => countActiveFilters(appliedFilters), [appliedFilters]);
   const hasActiveFilters = activeFilterCount > 0;
@@ -194,8 +195,8 @@ const PatientChronicleListPage = () => {
     isPlaceholderData,
     error: searchError,
     refetch: refetchSearch,
-  } = usePatientSearch(searchParams, { enabled: true, directory: true });
-  const isPreviousPage = Boolean(isPlaceholderData || searchQuery !== debouncedSearchQuery);
+  } = usePatientSearch(searchParams, { directory: true, searchPending });
+  const isPreviousPage = Boolean(isPlaceholderData || searchPending);
 
   const hasSearchQuery = searchQuery.length > 0;
   const searchPatients = useMemo(() => searchError ? [] : normalizeApiResults(searchResults), [searchError, searchResults]);
@@ -355,7 +356,7 @@ const PatientChronicleListPage = () => {
               <span className="text-xs">({searchMeta.totalLabel})</span>
             ) : null}
           </div>
-          <PatientListRefreshButton onRefresh={refetchSearch} />
+          <PatientListRefreshButton onRefresh={searchPending ? undefined : refetchSearch} />
         </div>
         {searchError ? <p role="alert">Patient list unavailable. Refresh to try again.</p> : (
           <div aria-busy={isPreviousPage} inert={isPreviousPage ? '' : undefined} className={isPreviousPage ? 'opacity-60' : undefined}>
@@ -363,7 +364,7 @@ const PatientChronicleListPage = () => {
               patients={searchPatients}
               canOpenChronicle={canOpenChronicle}
               isPreviousPage={isPreviousPage}
-              isLoading={isSearchLoading}
+              isLoading={isSearchLoading || (searchPending && !searchResults)}
               searchQuery={effectiveSearchQuery}
               hasActiveFilters={hasActiveFilters}
               ordering={searchOrdering}

@@ -63,6 +63,56 @@ describe('real queue dispensing with named locations', () => {
   it('searches names/codes without putting search text in query keys', async () => {
     render(tree()); await open(); fireEvent.change(screen.getByLabelText('Search dispensing locations'), { target: { value: 'WARD' } }); await waitFor(() => expect(globalThis.fetch.mock.calls.some(([url]) => new URL(url).searchParams.get('search') === 'WARD')).toBe(true)); expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.queryKey))).not.toContain('WARD'); expect(issues()).toHaveLength(0);
   });
+  it('aborts the active cursor fetch when the queue is closed', async () => {
+    let pendingSignal;
+    globalThis.fetch.mockImplementation((url, { signal }) => {
+      if (!new URL(url).searchParams.has('cursor')) return Promise.resolve(json(page([row], 'queue-next')));
+      pendingSignal = signal;
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    });
+    const { unmount } = render(tree());
+    await waitFor(() => expect(pendingSignal?.aborted).toBe(false));
+    expect(screen.queryByRole('button', { name: 'Dispense' })).not.toBeInTheDocument();
+    unmount();
+    expect(pendingSignal.aborted).toBe(true);
+    expect(issues()).toHaveLength(0);
+  });
+  it('debounces location searches and aborts superseded fetches', async () => {
+    render(tree());
+    await open();
+    const input = screen.getByLabelText('Search dispensing locations');
+    const normal = globalThis.fetch.getMockImplementation();
+    const searches = [];
+    let pendingSignal;
+    globalThis.fetch.mockImplementation((url, options) => {
+      const search = new URL(url).searchParams.get('search');
+      if (search) searches.push(search);
+      if (search !== 'WAR') return normal(url, options);
+      pendingSignal = options.signal;
+      return new Promise((_, reject) => {
+        pendingSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(input, { target: { value: 'WA' } });
+      fireEvent.change(input, { target: { value: 'WAR' } });
+      await act(() => vi.advanceTimersByTimeAsync(199));
+      expect(searches).toEqual([]);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(searches).toEqual(['WAR']);
+      expect(pendingSignal.aborted).toBe(false);
+      fireEvent.change(input, { target: { value: 'WARD' } });
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(pendingSignal.aborted).toBe(true);
+      expect(searches).toEqual(['WAR', 'WARD']);
+      expect(issues()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('keeps uncertain stock issue locked without automatic retry', async () => {
     unknown = true; render(tree()); fireEvent.click(await open()); fireEvent.click(screen.getByRole('button', { name: 'Confirm Dispense' })); await screen.findByText('Supply status unknown'); expect(screen.getByRole('button', { name: 'Confirm Dispense' })).toBeDisabled(); expect(issues()).toHaveLength(1);
   });

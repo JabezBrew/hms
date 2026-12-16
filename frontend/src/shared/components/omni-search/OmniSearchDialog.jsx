@@ -54,6 +54,8 @@ import { recordResults } from './recordResults'
 import { PatientResults } from './PatientResults'
 
 const DRAFT_QUERY_TTL_MS = 10 * 60 * 1000
+const REMOTE_SEARCH_MIN_MS = 200
+const REMOTE_SEARCH_MAX_MS = 300
 const COMMAND_ITEM_CLASSNAME = 'cursor-pointer gap-3 px-3 py-2'
 const RECORD_ICONS = {
   wards: Building2, encounters: Stethoscope, appointments: CalendarClock, admissions: BedDouble,
@@ -573,12 +575,14 @@ export function OmniSearchDialog() {
   const ai = useSearchPreview({ scope, enabled: aiEnabled, serverQuery: parsed.effectiveQuery, onSelectAndClose: select, confirm })
 
   function changeQuery(value, previous = draft.previous) {
-    // Coalesce ordinary typing. Pasted, replaced and scanned terms need less delay.
+    // Only remote searches wait. Local commands still use the current draft.
     const typing = value.startsWith(raw) && value.length === raw.length + 1
     const ts = Date.now()
-    const cadence = Math.min(145, Math.max(60, ts - draft.ts + 24))
+    const delay = typing
+      ? Math.min(REMOTE_SEARCH_MAX_MS, Math.max(REMOTE_SEARCH_MIN_MS, ts - draft.ts + 24))
+      : REMOTE_SEARCH_MIN_MS
     setDraft({
-      raw: value, delay: typing ? cadence : 45, ts,
+      raw: value, delay, ts,
       previous: value.trimStart().startsWith('?') ? previous : undefined,
     })
     if (listRef.current) listRef.current.scrollTop = 0

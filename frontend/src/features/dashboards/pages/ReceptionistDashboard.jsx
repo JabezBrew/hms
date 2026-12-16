@@ -29,6 +29,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 import format from 'date-fns/format';
 import { useAuth } from '@/lib/auth';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
@@ -46,6 +47,7 @@ export default function ReceptionistDashboard() {
   const { isConnected: isLiveConnected } = useReceptionDashboardLiveUpdates({
     enabled: dashboardEnabled,
   });
+  const refetchInterval = useFallbackPollInterval(isLiveConnected ? false : 30_000);
 
   // Fetch dashboard data with websocket-triggered refresh, polling fallback.
   const {
@@ -55,7 +57,7 @@ export default function ReceptionistDashboard() {
     refetch,
     isFetching,
   } = useReceptionistDashboard({
-    refetchInterval: isLiveConnected ? false : 30000,
+    refetchInterval,
     enabled: dashboardEnabled,
   });
 

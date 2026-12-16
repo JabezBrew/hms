@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -9,8 +9,11 @@ import {
 } from '@/components/reports/WardOccupancyCharts';
 
 const chartMock = vi.hoisted(() => ({
+  profile: 'fast',
   instances: [],
 }));
+
+vi.mock('@/shared/hooks/useNetworkProfile', () => ({ useNetworkProfile: () => chartMock.profile }));
 
 vi.mock('@/shared/components/charts/HmsEChart', () => ({
   HmsEChart: (props) => {
@@ -75,6 +78,8 @@ const occupancyData = [
 ];
 
 afterEach(() => {
+  vi.useRealTimers();
+  chartMock.profile = 'fast';
   chartMock.instances = [];
 });
 
@@ -83,9 +88,11 @@ function resolveOption(instance) {
 }
 
 describe('WardOccupancyCharts', () => {
-  it('keeps unknown ward counts and LOS as chart gaps and never derives a net change from them', () => {
+  it('keeps unknown ward counts and LOS as chart gaps and never derives a net change from them', async () => {
     render(<LengthOfStayPanel analyticsMeta={{ mode: 'rust_v2_aggregates' }} lengthOfStayData={[{ range: 'Unknown', count: null, percentage: null }]} />);
     render(<AdmissionsPanel admissionsByWard={[{ ward: 'Historical ward', admissions: null, discharges: 2, transfers: 0 }]} analyticsMeta={{ mode: 'rust_v2_aggregates', placement_attribution: 'partial', partial_metrics: ['admissions_by_ward.admissions'] }} wards={[{ name: 'Historical ward', total_beds: 10 }]} />);
+    await screen.findByRole('img', { name: 'Length of stay distribution chart' });
+    await screen.findByRole('img', { name: 'Admissions discharges and transfers by ward chart' });
     const los = resolveOption(chartMock.instances.find(value => value.ariaLabel === 'Length of stay distribution chart'));
     const admissions = resolveOption(chartMock.instances.find(value => value.ariaLabel === 'Admissions discharges and transfers by ward chart'));
     expect(los.series.map(value => value.data)).toEqual([[null], [null]]);
@@ -95,7 +102,7 @@ describe('WardOccupancyCharts', () => {
     expect(within(row).queryByText('-2')).toBeNull();
   });
 
-  it('keeps line-only trend charts on axis hover for time/category comparison', () => {
+  it('keeps line-only trend charts on axis hover for time/category comparison', async () => {
     render(
       <OccupancyTrendsPanel
         analyticsMeta={{ mode: 'historical' }}
@@ -106,13 +113,14 @@ describe('WardOccupancyCharts', () => {
       />,
     );
 
+    await screen.findByRole('img');
     const option = resolveOption(chartMock.instances[0]);
 
     expect(option.series.every((series) => series.type === 'line')).toBe(true);
     expect(option.tooltip.trigger).toBe('axis');
   });
 
-  it('uses direct item hover for ward snapshot bars and formats the active bar value', () => {
+  it('uses direct item hover for ward snapshot bars and formats the active bar value', async () => {
     render(
       <OccupancyTrendsPanel
         analyticsMeta={{ mode: 'rust_v2_snapshot' }}
@@ -122,6 +130,7 @@ describe('WardOccupancyCharts', () => {
       />,
     );
 
+    await screen.findByRole('img');
     const option = resolveOption(chartMock.instances[0]);
     const barData = option.series[0].data[0];
 
@@ -140,7 +149,7 @@ describe('WardOccupancyCharts', () => {
     expect(axisPayloadHtml).toContain('75%');
   });
 
-  it('uses direct item hover for snapshot metric bars and keeps the metric value available', () => {
+  it('uses direct item hover for snapshot metric bars and keeps the metric value available', async () => {
     render(
       <UtilizationPanel
         analyticsMeta={{ mode: 'rust_v2_snapshot' }}
@@ -148,6 +157,7 @@ describe('WardOccupancyCharts', () => {
       />,
     );
 
+    await screen.findByRole('img', { name: 'Turnover rate by ward chart' });
     const turnoverChart = chartMock.instances.find(
       (instance) => instance.ariaLabel === 'Turnover rate by ward chart',
     );
@@ -165,7 +175,7 @@ describe('WardOccupancyCharts', () => {
     expect(hoverHtml).toContain('2.5');
   });
 
-  it('uses direct item hover for LOS distribution and admissions bar charts', () => {
+  it('uses direct item hover for LOS distribution and admissions bar charts', async () => {
     render(
       <LengthOfStayPanel
         analyticsMeta={{ mode: 'rust_v2_snapshot' }}
@@ -181,6 +191,8 @@ describe('WardOccupancyCharts', () => {
       />,
     );
 
+    await screen.findByRole('img', { name: 'Length of stay distribution chart' });
+    await screen.findByRole('img', { name: 'Admissions discharges and transfers by ward chart' });
     const losDistribution = chartMock.instances.find(
       (instance) => instance.ariaLabel === 'Length of stay distribution chart',
     );
@@ -199,5 +211,44 @@ describe('WardOccupancyCharts', () => {
       .toContain('4');
     expect(admissionsOption.tooltip.formatter({ color: '#123', seriesName: 'Admissions', value: 12, name: 'Medical Ward' }))
       .toContain('12');
+  });
+
+  it.each(['constrained', 'poor'])('makes figures available before graphs on a %s link', async (profile) => {
+    vi.useFakeTimers();
+    chartMock.profile = profile;
+    const panel = () => <OccupancyTrendsPanel utilizationData={utilizationData} selectedWard="all" />;
+    const view = render(panel());
+
+    expect(screen.getByText('22')).toBeVisible();
+    expect(screen.getByText('Medical Ward')).toBeVisible();
+    expect(screen.queryByRole('img')).toBeNull();
+    act(() => vi.advanceTimersByTime(599));
+    expect(chartMock.instances).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(1));
+    vi.useRealTimers();
+
+    const chart = await screen.findByRole('img');
+    chartMock.profile = 'offline';
+    view.rerender(panel());
+    expect(screen.getByRole('img')).toBe(chart);
+  });
+
+  it('pauses pending graphs offline and resumes after reconnection', async () => {
+    vi.useFakeTimers();
+    chartMock.profile = 'poor';
+    const panel = () => <OccupancyTrendsPanel utilizationData={utilizationData} selectedWard="all" />;
+    const view = render(panel());
+    chartMock.profile = 'offline';
+    view.rerender(panel());
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByText('Chart unavailable.')).toBeVisible();
+    expect(screen.getByText('Medical Ward')).toBeVisible();
+    expect(chartMock.instances).toHaveLength(0);
+
+    chartMock.profile = 'fast';
+    view.rerender(panel());
+    act(() => vi.advanceTimersByTime(0));
+    vi.useRealTimers();
+    expect(await screen.findByRole('img')).toBeVisible();
   });
 });

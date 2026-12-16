@@ -1,4 +1,5 @@
 import { getClientDeviceLabel } from '@/lib/device-label';
+import { getNetworkProfile, recordNetworkLatency } from '@/shared/lib/networkProfile';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { publishFactorRequirement } from '@/shared/lib/factorRequiredSignal';
 import { activeTokenClock, clockGeneration, clockNow, invalidateServerClockReads, recordServerClockResponse, setActiveTokenClock } from '@/shared/lib/serverClock';
@@ -338,6 +339,8 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     }
   }
 
+  // Link quality can change while Web Crypto prepares the conditional read.
+  if (speculative && getNetworkProfile() !== 'fast') throw new DOMException('Prefetch deferred.', 'AbortError');
   let response;
   try { assertSessionReady(); assertWriteAttemptDispatchAllowed(attempt); } catch (error) { rejectWriteAttempt(attempt); throw error; }
   const clockStarted = clockNow(); const clockEpoch = clockGeneration(); const admittedReadOwner = observeReadOwner();
@@ -356,6 +359,12 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     const failure = error?.name === 'AbortError' ? error : apiErrorFromEnvelope(0, { message: error?.message || 'Network error' });
     attachWriteResponseMetadata(failure, attempt);
     throw failure;
+  }
+
+  // Use only the dispatch-to-headers duration, before body parsing, retry or
+  // recovery work. A failed observation must never affect a clinical request.
+  if (!signal?.aborted) {
+    try { recordNetworkLatency(clockNow() - clockStarted); } catch { /* Optional timing. */ }
   }
 
   const sameReadOwner = () => !signal?.aborted && Boolean(originAuthority && originPrincipal?.id) && originReadOwnerValue !== null

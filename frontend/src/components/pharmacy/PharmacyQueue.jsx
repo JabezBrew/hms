@@ -8,7 +8,10 @@ import User from 'lucide-react/dist/esm/icons/user.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useDebounce } from '@/hooks/use-debounce';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
+import { VirtualizedList } from '@/components/ui/VirtualizedList';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
@@ -32,6 +35,9 @@ import {
   usePendingDispensingGrouped,
   useBulkDispense
 } from '@/features/nursing/hooks';
+
+const MAX_UNVIRTUALIZED_MEDICATIONS = 40;
+const MEDICATIONS_PER_SECTION = 6;
 
 const STAT_CARD_COLOR_STYLES = {
   amber: 'bg-primary/10 text-primary',
@@ -111,6 +117,56 @@ function groupMedicationsByPatient(medications) {
   }, {});
 }
 
+// Window by medication count, even if a single patient fills the queue.
+// Each section repeats the identity header and retains the complete patient
+// group for overdue status and patient-wide selection.
+function patientSections(groups, virtualize) {
+  const sections = [];
+  for (const [patientId, data] of Object.entries(groups)) {
+    const count = data.medications.length;
+    const size = virtualize ? MEDICATIONS_PER_SECTION : count;
+    const hasOverdue = data.medications.some((med) => med.is_overdue);
+    for (let start = 0; start < count; start += size) {
+      sections.push({
+        id: data.medications[start].id,
+        patientId,
+        data,
+        hasOverdue,
+        start,
+        medications: count > size ? data.medications.slice(start, start + size) : data.medications,
+      });
+    }
+  }
+  return sections;
+}
+
+function QueueWindow({ items, grouped = false, virtualize, renderItem }) {
+  if (!virtualize) {
+    return (
+      <ScrollArea className={grouped ? 'h-[600px]' : 'h-[550px]'}>
+        <div className={grouped ? 'space-y-4' : 'divide-y divide-border'}>
+          {items.map(renderItem)}
+        </div>
+      </ScrollArea>
+    );
+  }
+
+  return (
+    <VirtualizedList
+      items={items}
+      threshold={1}
+      height={grouped ? 600 : 550}
+      useWindow={false}
+      estimateSize={grouped ? 152 : 80}
+      overscan={2}
+      gap={grouped ? 16 : 0}
+      className={grouped ? undefined : 'divide-y divide-border'}
+      getItemKey={(item) => item.id}
+      renderItem={renderItem}
+    />
+  );
+}
+
 function getMedicationDispenseIds(medication) {
   return medication.mar_entry_ids?.length
     ? medication.mar_entry_ids
@@ -182,6 +238,7 @@ function PharmacyQueueControls({
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
+            aria-label="Search by patient name or medication"
             placeholder="Search by patient name or medication..."
             value={searchTerm}
             onChange={(event) => onSearchChange(event.target.value)}
@@ -280,8 +337,17 @@ function PharmacyQueueWorkspace({ scope }) {
   const bulkDispenseMutation = useBulkDispense();
   const dispenseMutation = bulkDispenseMutation;
 
-  const filteredMeds = filterPendingMedications(pendingMeds, searchTerm);
-  const groupedByPatient = groupMedicationsByPatient(filteredMeds);
+  // Queue searches are local. Never send patient names or medication text
+  // to the queue endpoint or store them in a query key.
+  const debouncedSearch = useDebounce(searchTerm, 250);
+  const searchPending = searchTerm !== debouncedSearch;
+  const filteredMeds = useMemo(
+    () => filterPendingMedications(pendingMeds, debouncedSearch),
+    [pendingMeds, debouncedSearch],
+  );
+  const groupedByPatient = useMemo(() => groupMedicationsByPatient(filteredMeds), [filteredMeds]);
+  const totalPatients = useMemo(() => Object.keys(groupedByPatient).length, [groupedByPatient]);
+  const searchKey = useMemo(() => hashQueryValue(debouncedSearch), [debouncedSearch]);
 
   // Toggle medication selection
   const toggleMedSelection = (medId) => {
@@ -377,7 +443,6 @@ function PharmacyQueueWorkspace({ scope }) {
   </div>;
 
   const totalPending = filteredMeds.length;
-  const totalPatients = Object.keys(groupedByPatient).length;
   const totalSelected = selectedMeds.length;
 
   return (
@@ -390,7 +455,7 @@ function PharmacyQueueWorkspace({ scope }) {
       {!error && <>
       <PharmacyQueueControls
         bulkActionsAvailable={bulkActionsAvailable}
-        bulkDispensePending={bulkDispenseMutation.isPending}
+        bulkDispensePending={bulkDispenseMutation.isPending || searchPending}
         onBulkDispense={handleBulkDispense}
         onRefresh={() => refetch()}
         onSearchChange={setSearchTerm}
@@ -402,40 +467,49 @@ function PharmacyQueueWorkspace({ scope }) {
         viewMode={viewMode}
       />
 
-      {/* Main Content */}
-      {viewMode === 'by-patient' ? (
-        <ByPatientView
-          groupedByPatient={groupedByPatient}
-          selectedMeds={selectedMeds}
-          toggleMedSelection={toggleMedSelection}
-          selectAllForPatient={selectAllForPatient}
-          openConfirmDialog={openConfirmDialog}
-          openPatientContext={openPatientContext}
-          dispenseMutation={dispenseMutation}
-          getPatientName={getQueuePatientName}
-          getPatientMRN={getQueuePatientMRN}
-          getPatientWard={getQueuePatientWard}
-          formatTime={formatQueueTime}
-          dispensingActionsAvailable={dispensingActionsAvailable}
-          selectionAvailable={bulkActionsAvailable}
-        />
-      ) : (
-        <AllMedicationsView
-          filteredMeds={filteredMeds}
-          selectedMeds={selectedMeds}
-          setSelectedMeds={setSelectedMeds}
-          toggleMedSelection={toggleMedSelection}
-          openConfirmDialog={openConfirmDialog}
-          openPatientContext={openPatientContext}
-          dispenseMutation={dispenseMutation}
-          getPatientName={getQueuePatientName}
-          getPatientMRN={getQueuePatientMRN}
-          getPrescriberName={getQueuePrescriberName}
-          formatDateTime={formatQueueDateTime}
-          dispensingActionsAvailable={dispensingActionsAvailable}
-          selectionAvailable={bulkActionsAvailable}
-        />
-      )}
+      {/* Block stale row actions while filtering and reset scroll on each settled search. */}
+      <fieldset
+        className="min-w-0"
+        key={searchKey}
+        aria-label="Pending medications"
+        aria-busy={searchPending}
+        disabled={searchPending}
+      >
+        {viewMode === 'by-patient' ? (
+          <ByPatientView
+            groupedByPatient={groupedByPatient}
+            virtualize={totalPending > MAX_UNVIRTUALIZED_MEDICATIONS}
+            selectedMeds={selectedMeds}
+            toggleMedSelection={toggleMedSelection}
+            selectAllForPatient={selectAllForPatient}
+            openConfirmDialog={openConfirmDialog}
+            openPatientContext={openPatientContext}
+            dispenseMutation={dispenseMutation}
+            getPatientName={getQueuePatientName}
+            getPatientMRN={getQueuePatientMRN}
+            getPatientWard={getQueuePatientWard}
+            formatTime={formatQueueTime}
+            dispensingActionsAvailable={dispensingActionsAvailable}
+            selectionAvailable={bulkActionsAvailable}
+          />
+        ) : (
+          <AllMedicationsView
+            filteredMeds={filteredMeds}
+            selectedMeds={selectedMeds}
+            setSelectedMeds={setSelectedMeds}
+            toggleMedSelection={toggleMedSelection}
+            openConfirmDialog={openConfirmDialog}
+            openPatientContext={openPatientContext}
+            dispenseMutation={dispenseMutation}
+            getPatientName={getQueuePatientName}
+            getPatientMRN={getQueuePatientMRN}
+            getPrescriberName={getQueuePrescriberName}
+            formatDateTime={formatQueueDateTime}
+            dispensingActionsAvailable={dispensingActionsAvailable}
+            selectionAvailable={bulkActionsAvailable}
+          />
+        )}
+      </fieldset>
       </>}
 
       {/* Confirm Dispense Dialog */}
@@ -564,6 +638,7 @@ const DetailRow = ({ label, value, mono, highlight }) => (
  */
 const ByPatientView = ({
   groupedByPatient,
+  virtualize,
   selectedMeds,
   toggleMedSelection,
   selectAllForPatient,
@@ -577,24 +652,26 @@ const ByPatientView = ({
   dispensingActionsAvailable,
   selectionAvailable,
 }) => {
-  const totalPatients = Object.keys(groupedByPatient).length;
+  const sections = useMemo(() => patientSections(groupedByPatient, virtualize), [groupedByPatient, virtualize]);
+  const selected = useMemo(() => new Set(selectedMeds), [selectedMeds]);
 
-  if (totalPatients === 0) {
+  if (!sections.length) {
     return <EmptyState />;
   }
 
   return (
-    <ScrollArea className="h-[600px]">
-      <div className="space-y-4">
-        {Object.entries(groupedByPatient).map(([patientId, data]) => {
-          const patientMedIds = data.medications.map(m => m.id);
-          const allSelected = patientMedIds.every(id => selectedMeds.includes(id));
-          const someSelected = patientMedIds.some(id => selectedMeds.includes(id));
-          const hasOverdue = data.medications.some(m => m.is_overdue);
+    <QueueWindow
+      grouped
+      virtualize={virtualize}
+      items={sections}
+      renderItem={
+        ({ id, patientId, data, medications, hasOverdue, start }) => {
+          const allSelected = selectionAvailable && data.medications.every((med) => selected.has(med.id));
+          const someSelected = selectionAvailable && data.medications.some((med) => selected.has(med.id));
 
           return (
             <article
-              key={patientId}
+              key={id}
               className={cn(
                 "bg-card/50 backdrop-blur border rounded-xl overflow-hidden",
                 hasOverdue ? "border-destructive/30" : "border-border"
@@ -615,7 +692,9 @@ const ByPatientView = ({
                       {getPatientName(data.firstMed)}
                     </h3>
                     <p className="font-mono text-xs text-muted-foreground">
-                      {getPatientMRN(data.firstMed)} · {data.medications.length} medication{data.medications.length !== 1 ? 's' : ''}
+                      {getPatientMRN(data.firstMed)} · {medications.length < data.medications.length && (
+                        <>{start + 1}–{start + medications.length} of </>
+                      )}{data.medications.length} medication{data.medications.length !== 1 ? 's' : ''}
                     </p>
                   </div>
                 </div>
@@ -636,7 +715,7 @@ const ByPatientView = ({
 
               {/* Medications List */}
               <div className="divide-y divide-border">
-                {data.medications.map(med => (
+                {medications.map(med => (
                   <div
                     key={med.id}
                     className={cn(
@@ -697,9 +776,9 @@ const ByPatientView = ({
               </div>
             </article>
           );
-        })}
-      </div>
-    </ScrollArea>
+        }
+      }
+    />
   );
 };
 
@@ -749,9 +828,11 @@ const AllMedicationsView = ({
       </header>
 
       {/* Medications List */}
-      <ScrollArea className="h-[550px]">
-        <div className="divide-y divide-border">
-          {filteredMeds.map(med => (
+      <QueueWindow
+        items={filteredMeds}
+        virtualize={filteredMeds.length > MAX_UNVIRTUALIZED_MEDICATIONS}
+        renderItem={
+          (med) => (
             <div
               key={med.id}
               className={cn(
@@ -826,9 +907,9 @@ const AllMedicationsView = ({
                 Patient
               </Button>
             </div>
-          ))}
-        </div>
-      </ScrollArea>
+          )
+        }
+      />
     </div>
   );
 };

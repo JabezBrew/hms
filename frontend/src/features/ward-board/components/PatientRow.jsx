@@ -145,7 +145,7 @@ function ResultCell({ patient }) {
   );
 }
 
-export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = false }) {
+export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = false, rowIndex, measureRow }) {
   // The row opens a task drawer. Only its dedicated link goes to Chronicle.
   const chronicleIntent = useChronicleIntent(patient?.patient_id, !isPreviousPage, { patientAlias: true });
   const name = getPatientName(patient);
@@ -166,6 +166,9 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
 
   return (
     <tr
+      ref={measureRow}
+      data-index={rowIndex}
+      aria-rowindex={rowIndex == null ? undefined : rowIndex + 2}
       className={cn(
         'group cursor-pointer border-b border-border transition-colors last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500',
         selected && 'bg-amber-50/50 dark:bg-amber-950/10',
@@ -249,9 +252,18 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
   );
 }
 
-export function PatientTable({ children }) {
+function RowSpacer({ height }) {
+  if (!(height > 0)) return null;
   return (
-    <table className="w-full min-w-[1080px] border-collapse text-left">
+    <tr aria-hidden="true">
+      <td colSpan={10} className="p-0" style={{ height }} />
+    </tr>
+  );
+}
+
+export function PatientTable({ children, rowCount, paddingTop, paddingBottom }) {
+  return (
+    <table aria-rowcount={rowCount + 1} className="w-full min-w-[1080px] shrink-0 border-collapse text-left">
       <colgroup>
         <col className="w-20" />
         <col className="w-56" />
@@ -278,7 +290,9 @@ export function PatientTable({ children }) {
         </tr>
       </thead>
       <tbody>
+        <RowSpacer height={paddingTop} />
         {children}
+        <RowSpacer height={paddingBottom} />
       </tbody>
     </table>
   );

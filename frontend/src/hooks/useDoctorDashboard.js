@@ -4,6 +4,7 @@ import { useAuth } from '@/lib/auth';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { dashboardSnapshotInterval } from '@/features/dashboards/hooks/realtimePatchesLiveUpdates';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { useDoctorDashboardLiveUpdates } from '@/features/dashboards/hooks/useDoctorDashboardLiveUpdates';
 import { keyWith } from '@/shared/lib/queryKeys';
 
@@ -53,7 +54,8 @@ export function useClinicSchedule(date, practitionerId, options = {}) {
     targetDate: date || null,
   });
   const hasCustomRefetchInterval = Object.prototype.hasOwnProperty.call(options, 'refetchInterval');
-  const { refetchInterval = 30000, ...queryOptions } = options;
+  const { refetchInterval = 30_000, ...queryOptions } = options;
+  const fallbackInterval = useFallbackPollInterval(isLiveConnected ? false : refetchInterval);
   return useQuery({
     queryKey: doctorDashboardKeys.clinicSchedule(date, practitionerId),
     queryFn: ({ signal }) => {
@@ -63,7 +65,7 @@ export function useClinicSchedule(date, practitionerId, options = {}) {
         signal,
       });
     },
-    refetchInterval: hasCustomRefetchInterval ? refetchInterval : (isLiveConnected ? false : refetchInterval),
+    refetchInterval: hasCustomRefetchInterval ? refetchInterval : fallbackInterval,
     enabled: Boolean(facilityCode) && (!!date || !!practitionerId) && (queryOptions.enabled ?? true),
     ...queryOptions,
   });

@@ -56,10 +56,13 @@ describe('Rust Admin dashboard evidence', () => {
   afterEach(() => {
     __resetV2ApiClientForTests();
     window.__HMS_RUNTIME_CONFIG__ = originalRuntime;
+    delete navigator.connection;
     vi.unstubAllGlobals();
   });
 
-  it('shows an admitted zero by its source label and opens real ward capacity', async () => {
+  it('shows an admitted zero and real ward capacity before decorative bars on a slow link', async () => {
+    const link = Object.assign(new EventTarget(), { effectiveType: '2g' });
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: link });
     fetch.mockResolvedValueOnce(snapshot([waiting]));
     fetch.mockResolvedValueOnce(reply({ data: {
       summary: { ward_count: 1, high_occupancy_wards: 0 },
@@ -80,6 +83,11 @@ describe('Rust Admin dashboard evidence', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand capacity' }));
     expect(await screen.findByText('Synthetic ward')).toBeVisible();
     expect(screen.getByText('0 of 1')).toBeVisible();
+    expect(screen.getByText('5/10 occupied, 5 available')).toBeVisible();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    link.effectiveType = '4g';
+    act(() => link.dispatchEvent(new Event('change')));
+    expect(await screen.findByRole('progressbar')).toBeVisible();
     expect(screen.queryByText('Wait time')).not.toBeInTheDocument();
     expect(fetch).toHaveBeenLastCalledWith('http://localhost:8080/api/v2/dashboards/admin-v2/capacity?limit=8', expect.any(Object));
   });

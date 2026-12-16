@@ -372,18 +372,20 @@ export function useDeleteLabPanel() {
 
 // ========== Lab Orders ==========
 
-export function useLabOrders(filters = {}) {
+export function useLabOrders(filters = {}, { searchPending } = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
   return useObservationQuery({
+    searchPending,
     queryKey: labKeys.ordersList(queryKeyFilters),
     readOwner: filters,
     read: (signal) => laboratoryApi.getLabOrders(filters, { signal }),
   });
 }
 
-export function usePaginatedLabOrders(filters = {}) {
+export function usePaginatedLabOrders(filters = {}, { searchPending } = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
   return useObservationQuery({
+    searchPending,
     queryKey: labKeys.ordersPaginatedList(queryKeyFilters),
     readOwner: filters,
     read: (signal) => laboratoryApi.getLabOrdersPaginated(filters, { signal }),
@@ -574,9 +576,10 @@ export function useLabResults(filters = {}) {
   });
 }
 
-export function usePaginatedLabResults(filters = {}) {
+export function usePaginatedLabResults(filters = {}, { searchPending } = {}) {
   const queryKeyFilters = sanitizeLabListFilters(filters);
   return useObservationQuery({
+    searchPending,
     queryKey: labKeys.resultsPaginatedList(queryKeyFilters),
     readOwner: filters,
     read: (signal) => laboratoryApi.getLabResultsPaginated(filters, { signal }),

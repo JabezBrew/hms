@@ -63,7 +63,7 @@ function WatchlistButton({ patientId, onOpenPatient, className, children }) {
       disabled={!interactive}
       onClick={() => onOpenPatient?.(patientId)}
       className={cn(
-        'group flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors',
+        '[content-visibility:auto] [contain-intrinsic-size:auto_120px] group flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors',
         interactive ? 'hover:bg-amber-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500' : 'cursor-default',
         className
       )}

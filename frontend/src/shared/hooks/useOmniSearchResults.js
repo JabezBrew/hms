@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { omniSearchApi } from '@/shared/api/omniSearch'
@@ -8,16 +8,18 @@ export function useOmniSearchResults({ enabled, scope, q, types, limit, delay })
   // Detach the previous observer immediately. Debounce only the new dispatch,
   // so Enter can never act on a row from the previous input.
   const client = useQueryClient()
+  // A → B → A must wait again when the first A was already aborted.
+  const term = useMemo(() => ({ q }), [q])
   const [settled, setSettled] = useState(null)
-  const ready = enabled && (!q || settled === q)
+  const ready = enabled && (!q || settled === term)
   useEffect(() => {
-    if (!enabled || !q) {
+    if (!enabled || !term.q) {
       setSettled(null)
       return
     }
-    const timer = window.setTimeout(() => setSettled(q), delay)
+    const timer = window.setTimeout(() => setSettled(term), delay)
     return () => window.clearTimeout(timer)
-  }, [q, enabled, delay])
+  }, [term, enabled, delay])
 
   const query = useQuery({
     queryKey: omniSearchKeys.results({ scope, q, types, limit, enabled: ready }),

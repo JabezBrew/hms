@@ -42,6 +42,14 @@ function change(input, value) {
   fireEvent.change(input, { target: { value } })
 }
 
+function startSearchClock() {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+}
+
+function advance(ms) {
+  return act(() => vi.advanceTimersByTimeAsync(ms))
+}
+
 function result(title, id = 'test') {
   return { id, title, route_path: '/inventory/items/' + id }
 }
@@ -64,6 +72,7 @@ describe('Omni keyboard workflow over the V2 client', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     window.__HMS_RUNTIME_CONFIG__ = config
   })
@@ -89,6 +98,76 @@ describe('Omni keyboard workflow over the V2 client', () => {
     expect(screen.getByText('synthetic-last')).toBeInTheDocument()
     expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.queryKey))).not.toContain('synthetic')
     expect(JSON.stringify(localStorage)).not.toContain('synthetic-last')
+  })
+
+  it('dispatches once after a typing burst, adapting the wait between 200 and 300 ms', async () => {
+    mount()
+    const field = await open()
+    await waitFor(() => expect(calls).toHaveLength(1))
+    startSearchClock()
+    for (const term of ['A', 'Ab', 'Abc', 'Abcd', 'Abcde']) {
+      change(field, term)
+      await advance(160)
+    }
+    await advance(39)
+    expect(calls.filter(call => call.q)).toHaveLength(0)
+    await advance(1)
+    expect(calls.filter(call => call.q)).toHaveLength(1)
+    expect(calls.at(-1).q).toBe('Abcde')
+
+    await advance(150)
+    change(field, 'Abcdef')
+    await advance(299)
+    expect(calls.filter(call => call.q)).toHaveLength(1)
+    await advance(1)
+    expect(calls.filter(call => call.q)).toHaveLength(2)
+    expect(calls.at(-1).q).toBe('Abcdef')
+  })
+
+  it('waits 200 ms after a paste or replacement and cancels immediately on a local command', async () => {
+    const held = Promise.withResolvers()
+    reply = () => held.promise
+    mount()
+    const field = await open()
+    await waitFor(() => expect(calls).toHaveLength(1))
+    startSearchClock()
+    change(field, 'synthetic-paste')
+    await advance(120)
+    change(field, 'synthetic-replacement')
+    await advance(199)
+    expect(calls.filter(call => call.q)).toHaveLength(0)
+    await advance(1)
+    expect(calls.filter(call => call.q)).toHaveLength(1)
+    const search = calls.at(-1)
+    expect(search.q).toBe('synthetic-replacement')
+    change(field, '> settings')
+    expect(search.signal.aborted).toBe(true)
+    expect(screen.getByText('/settings')).toBeInTheDocument()
+    await act(async () => held.resolve(response({ groups: {} })))
+    await advance(301)
+    expect(calls.filter(call => call.q)).toHaveLength(1)
+  })
+
+  it('debounces a return to the same term after its original request was aborted', async () => {
+    const held = Promise.withResolvers()
+    reply = () => held.promise
+    mount()
+    const field = await open()
+    await waitFor(() => expect(calls).toHaveLength(1))
+    startSearchClock()
+    change(field, 'alpha')
+    await advance(200)
+    expect(calls.filter(call => call.q)).toHaveLength(1)
+    change(field, 'beta')
+    expect(calls.at(-1).signal.aborted).toBe(true)
+    await advance(100)
+    change(field, 'alpha')
+    await advance(199)
+    expect(calls.filter(call => call.q)).toHaveLength(1)
+    await advance(1)
+    expect(calls.filter(call => call.q)).toHaveLength(2)
+    expect(calls.at(-1).q).toBe('alpha')
+    await act(async () => held.resolve(response({ groups: {} })))
   })
 
   it('coalesces rapid typing and narrows the existing term using the category picker', async () => {
@@ -165,8 +244,10 @@ describe('Omni keyboard workflow over the V2 client', () => {
     await screen.findByText(/No results found/)
     fireEvent.click(screen.getByRole('button', { name: /Shortcuts/ }))
     expect(field).toHaveValue('?')
+    startSearchClock()
     change(field, '?lab')
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 170)) })
+    await advance(301)
+    vi.useRealTimers()
     expect(calls.filter(call => call.q)).toHaveLength(1)
     fireEvent.keyDown(field, { key: 'Enter' })
     expect(field).toHaveValue('lab: Ab-20')
@@ -177,10 +258,12 @@ describe('Omni keyboard workflow over the V2 client', () => {
     mount()
     const field = await open()
     await waitFor(() => expect(calls).toHaveLength(1))
+    startSearchClock()
     for (const term of ['@ Ab', 'lab:', 'stock: A', '# ' + 'X'.repeat(121), '> setings']) {
       change(field, term)
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 160)) })
+      await advance(301)
     }
+    vi.useRealTimers()
     expect(calls).toHaveLength(1)
     expect(screen.getByText('/settings')).toBeInTheDocument()
     fireEvent.keyDown(field, { key: 'k', ctrlKey: true })

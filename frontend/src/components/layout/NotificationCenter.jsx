@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/auth';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
@@ -93,9 +94,9 @@ const NotificationCenter = () => {
   const hasAppointmentAccess = appointmentRole && (!rust || reads.appointmentPreview);
   const hasReferralAccess = isDoctor && (!rust || reads.notifications);
   useShellRealtimeRefresh({ user, facilityCode, scope, visible: isPageActive, referralPreview: hasReferralAccess });
-  const referralPollInterval = rust && hasReferralAccess && open && isPageActive
-    ? REFERRAL_POLL_INTERVAL
-    : false;
+  const referralPollInterval = useFallbackPollInterval(
+    rust && hasReferralAccess && open && isPageActive ? REFERRAL_POLL_INTERVAL : false,
+  );
 
   // Appointment notifications
   const appointmentQuery = useQuery({

@@ -2,67 +2,44 @@ import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js';
 import Wifi from 'lucide-react/dist/esm/icons/wifi.js';
 import { useEffect } from 'react';
 
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { cn } from '@/lib/utils';
 import { useOnlineStatusWithReconnect } from '@/hooks/useOnlineStatus';
+import { useNetworkProfile } from '@/shared/hooks/useNetworkProfile';
 
-/**
- * OfflineIndicator component
- * Displays a notification when the user loses internet connection
- * Critical for hospital environments where connectivity may be intermittent
- * Uses shared online status listener to avoid duplicate event handlers.
- */
+const labels = {
+  constrained: 'Limited connection',
+  poor: 'Slow connection',
+  offline: 'Offline',
+};
+
+// This describes link quality only. The network access notice owns read/write restrictions.
 export function OfflineIndicator() {
-  const { isOnline, showReconnected, clearReconnected } = useOnlineStatusWithReconnect();
-
-  // Hide reconnected message after 3 seconds
+  const profile = useNetworkProfile();
+  const { showReconnected, clearReconnected } = useOnlineStatusWithReconnect();
   useEffect(() => {
-    if (showReconnected) {
-      const timer = setTimeout(clearReconnected, 3000);
-      return () => clearTimeout(timer);
-    }
+    if (!showReconnected) return;
+    const timer = setTimeout(clearReconnected, 3000);
+    return () => clearTimeout(timer);
   }, [showReconnected, clearReconnected]);
 
-  const isOffline = !isOnline;
+  const recovered = profile === 'fast' && showReconnected;
+  const message = recovered ? 'Back online' : labels[profile];
+  const Icon = profile === 'offline' ? WifiOff : Wifi;
 
-  // Show reconnected message
-  if (showReconnected && !isOffline) {
-    return (
-      <Alert
-        className={cn(
-          "fixed bottom-4 right-4 w-auto max-w-sm z-50 border-green-500 bg-green-50 dark:bg-green-950",
-          "animate-in slide-in-from-bottom-5 fade-in duration-300"
-        )}
-      >
-        <Wifi className="size-4 text-green-600 dark:text-green-400" />
-        <AlertTitle className="text-green-800 dark:text-green-200">
-          Back Online
-        </AlertTitle>
-        <AlertDescription className="text-green-700 dark:text-green-300">
-          Your connection has been restored.
-        </AlertDescription>
-      </Alert>
-    );
-  }
-
-  // Show offline message
-  if (isOffline) {
-    return (
-      <Alert
-        variant="destructive"
-        className={cn(
-          "fixed bottom-4 right-4 w-auto max-w-sm z-50",
-          "animate-in slide-in-from-bottom-5 fade-in duration-300"
-        )}
-      >
-        <WifiOff className="size-4" />
-        <AlertTitle>You're Offline</AlertTitle>
-        <AlertDescription>
-          Check your internet connection. Some features may not work properly.
-        </AlertDescription>
-      </Alert>
-    );
-  }
-
-  return null;
+  return (
+    <span role="status" aria-atomic="true" title={message} className={message ? 'inline-flex shrink-0' : 'sr-only'}>
+      {message && (
+        <>
+          <Icon
+            aria-hidden="true"
+            className={`size-5 rounded-full p-0.5 @min-[4rem]:size-6 @xs:hidden ${recovered
+              ? 'bg-[var(--chronicle-emerald-bg)] text-[color:var(--chronicle-emerald-foreground)]'
+              : 'bg-[var(--chronicle-amber-bg)] text-[color:var(--chronicle-amber-foreground)]'}`}
+          />
+          <span className="sr-only @xs:not-sr-only">
+            <span className={recovered ? 'badge-chronicle-emerald' : 'badge-chronicle-amber'}>{message}</span>
+          </span>
+        </>
+      )}
+    </span>
+  );
 }

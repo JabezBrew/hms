@@ -42,12 +42,12 @@ const forbidden = (status = 403) => new Response(JSON.stringify({ error: { code:
 let harness;
 afterEach(() => { cleanup(); harness?.dispose(); });
 
-function Feed({ appliedSearch }) {
+function Feed({ appliedSearch, encounters: visitList = encounters }) {
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [visit, setVisit] = useState('');
   const range = useChronicleVisitScope({
-    activeEncounter: admitted, activeEncounterId: prior.id, encounters, canFetchClinical: true,
+    activeEncounter: admitted, activeEncounterId: prior.id, encounters: visitList, canFetchClinical: true,
     formatEncounterScopeLabel, visitParam: visit,
     navigate: target => setVisit(new URLSearchParams(target.search).get('visit')),
   });
@@ -55,7 +55,7 @@ function Feed({ appliedSearch }) {
   const params = { patientId, activeFilter: filter, debouncedSearch, resolvedVisitScope: range.resolvedVisitScope };
   const query = useChronicleTimelineData({ ...params, canFetchClinical: true, chronicleContext: {},
     rustV2Mode: true, selectedEncounterId: range.selectedEncounterId });
-  const model = useChronicleTimelineViewModel({ activeEncounter: admitted, debouncedSearch, encounters,
+  const model = useChronicleTimelineViewModel({ activeEncounter: admitted, debouncedSearch, encounters: visitList,
     chartContextEncounter: range.chartContextEncounter, isAllVisitsScope: range.isAllVisitsScope,
     medications: [], labResults: [], recentVitals: [], timelineDisplayData: query.timelineDisplayData });
   const expansion = useChronicleTimelineExpansion({ ...params, filteredEntries: model.filteredEntries });
@@ -339,3 +339,51 @@ it.each([[2, { chronicleWardPage: 2 }], [-1, undefined], ['3', undefined]])(
     expect(next).toEqual(expected);
   },
 );
+
+it('defers excess visit headings until requested and loads only open panels', async () => {
+  const history = Array.from({ length: 49 }, (_, index) => ({
+    ...prior,
+    id: `28282828-0000-4000-8000-${String(index + 20).padStart(12, '0')}`,
+    started_at: new Date(Date.UTC(2026, 10, 30 - index, 9)).toISOString(),
+  }));
+  const reads = [];
+  harness = await createClockHarness(url => {
+    const id = new URL(url).searchParams.get('encounter_id');
+    reads.push(id);
+    const visit = history.find(item => item.id === id) || admitted;
+    return page([vital('weight', visit === admitted ? '100' : '101', visit)]);
+  });
+  const visits = [admitted, ...history];
+  const view = render(<Feed encounters={visits} />, { wrapper: harness.Wrapper });
+  await screen.findByText('100 lb');
+  const list = screen.getByText('Other visits').closest('section');
+  const headings = () => list.querySelectorAll('[data-slot="accordion-trigger"]');
+  const user = userEvent.setup();
+  expect(headings()).toHaveLength(20);
+  expect(reads).toEqual([admitted.id]);
+  const first = headings()[0];
+  await user.click(first);
+  await screen.findByText('101 lb');
+  headings()[19].focus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Show 29 more visits' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(headings()).toHaveLength(49);
+  expect(headings()[20]).toHaveFocus();
+  expect(first).toHaveAttribute('aria-expanded', 'true');
+  expect(reads).toEqual([admitted.id, history[0].id]);
+  await user.keyboard('{ArrowDown}{Enter}');
+  await waitFor(() => expect(screen.getAllByText('101 lb')).toHaveLength(2));
+  expect(headings()[21]).toHaveAttribute('aria-expanded', 'true');
+  expect(reads).toEqual([admitted.id, history[0].id, history[21].id]);
+
+  view.rerender(<Feed encounters={visits} appliedSearch="pending" />);
+  expect(screen.queryByText('Other visits')).not.toBeInTheDocument();
+  view.rerender(<Feed encounters={visits} />);
+  await screen.findByText('Other visits');
+  const reopened = screen.getByText('Other visits').closest('section').querySelectorAll('[data-slot="accordion-trigger"]');
+  expect(reopened[21]).toHaveAttribute('aria-expanded', 'true');
+  await user.click(reopened[21]);
+  expect(reopened[21]).toHaveFocus();
+  expect(reopened[21]).toHaveAttribute('aria-expanded', 'false');
+});

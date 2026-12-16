@@ -1,3 +1,5 @@
+import { useCallback, useRef } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right.js';
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
@@ -33,24 +35,15 @@ import {
 
 function WardBoardBodyPlaceholder() {
   return (
-    <>
-      <div className="shrink-0 border-b border-border bg-card/60 px-4 py-3 sm:px-6">
-        <div className="flex flex-wrap gap-3">
-          <div className="h-10 w-44 rounded-lg bg-muted" />
-          <div className="h-10 min-w-56 flex-1 rounded-lg bg-muted" />
-          <div className="h-10 w-32 rounded-lg bg-muted" />
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-auto p-4">
+        <div className="space-y-3">
+          <div className="h-14 rounded-lg bg-muted" />
+          <div className="h-20 rounded-lg bg-muted" />
+          <div className="h-20 rounded-lg bg-muted" />
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-w-0 flex-1 flex-col overflow-auto p-4">
-          <div className="space-y-3">
-            <div className="h-14 rounded-lg bg-muted" />
-            <div className="h-20 rounded-lg bg-muted" />
-            <div className="h-20 rounded-lg bg-muted" />
-          </div>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -84,7 +77,7 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
                 key={assignment.assignment_id || assignment.ward_id}
                 type="button"
                 onClick={() => onOpenWard(assignment.ward_id)}
-                className="flex min-h-28 items-start justify-between gap-4 rounded-lg border border-border bg-card px-4 py-3 text-left shadow-xs transition-colors hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="[content-visibility:auto] [contain-intrinsic-size:auto_120px] flex min-h-28 items-start justify-between gap-4 rounded-lg border border-border bg-card px-4 py-3 text-left shadow-xs transition-colors hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="min-w-0">
                   <span className="block truncate font-display text-lg text-foreground">{assignment.ward_name || 'Ward'}</span>
@@ -131,7 +124,7 @@ function WardBoardHeader({ title, isFetching, isPreviousPage, isLiveConnected, s
         </div>
       </div>
 
-      <MetricStrip summary={summary} className="mt-4" />
+      {summary && <MetricStrip summary={summary} className="mt-4" />}
     </header>
   );
 }
@@ -147,9 +140,29 @@ function WardBoardPatientsMain({ board, actions }) {
     selectedPatientId,
     totalCount,
   } = board;
+  const scrollRef = useRef(null);
+  const getItemKey = useCallback(
+    (index) => rowPatientKey(orderedPatients[index], index),
+    [orderedPatients],
+  );
+  // The native table scrolls within the board, independently of the page.
+  // Keep measured rows in flow so its sticky header spans the full list.
+  const virtualizer = useVirtualizer({
+    enabled: orderedPatients.length > 40,
+    getScrollElement: () => scrollRef.current,
+    count: orderedPatients.length,
+    estimateSize: () => 72,
+    getItemKey,
+    overscan: 4,
+    initialRect: { width: 0, height: 480 },
+  });
+  const rows = virtualizer.getVirtualItems();
+  const first = rows[0];
+  const last = rows.at(-1);
+  const visiblePatients = first ? orderedPatients.slice(first.index, last.index + 1) : orderedPatients;
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-auto">
+    <div ref={scrollRef} className="flex min-w-0 flex-1 flex-col overflow-auto">
       {isError ? (
         <div className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {error?.message || 'Ward board refresh failed.'}
@@ -166,12 +179,19 @@ function WardBoardPatientsMain({ board, actions }) {
           className="m-4 min-h-[360px] rounded-lg border border-dashed border-border bg-card/50"
         />
       ) : (
-        <PatientTable>
-          {orderedPatients.map((patient, index) => {
+        <PatientTable
+          rowCount={orderedPatients.length}
+          paddingTop={first?.start ?? 0}
+          paddingBottom={last ? virtualizer.getTotalSize() - last.end : 0}
+        >
+          {visiblePatients.map((patient, offset) => {
+            const index = (first?.index ?? 0) + offset;
             const patientId = rowPatientKey(patient, index);
             return (
               <PatientRow
                 key={patientId}
+                rowIndex={index}
+                measureRow={first ? virtualizer.measureElement : undefined}
                 patient={patient}
                 isPreviousPage={board.isPreviousPage}
                 selected={selectedPatientId === patientId}
@@ -215,7 +235,7 @@ function WardBoardReadyBody({ board, actions }) {
         searchEnabled
         lockWardSelector={board.allWardScope}
         handoverActive={board.view === 'by-urgency'}
-        summary={board.summary}
+        summary={board.boardData ? board.summary : undefined}
         onViewChange={actions.handleViewChange}
         onSearchChange={actions.handleSearchChange}
         onWardChange={actions.handleWardChange}
@@ -226,7 +246,14 @@ function WardBoardReadyBody({ board, actions }) {
         onOpenSummary={actions.handleOpenSummary}
         onHandoverMode={actions.handleHandoverMode}
       />
+      {board.showBoardBody ? <WardBoardRows board={board} actions={actions} /> : <WardBoardBodyPlaceholder />}
+    </>
+  );
+}
 
+function WardBoardRows({ board, actions }) {
+  return (
+    <>
       <div
         className={`flex min-h-48 flex-1 overflow-hidden${board.isPreviousPage ? ' opacity-60' : ''}`}
         aria-busy={board.isPreviousPage}
@@ -296,14 +323,10 @@ function WardBoardReadyView({ pageMeta, board, actions }) {
         isFetching={board.isFetching}
         isPreviousPage={board.isPreviousPage}
         isLiveConnected={board.isLiveConnected}
-        summary={board.summary}
+        summary={board.boardData ? board.summary : undefined}
       />
 
-      {board.showBoardBody ? (
-        <WardBoardReadyBody board={board} actions={actions} />
-      ) : (
-        <WardBoardBodyPlaceholder />
-      )}
+      <WardBoardReadyBody board={board} actions={actions} />
     </div>
   );
 }
@@ -311,7 +334,7 @@ function WardBoardReadyView({ pageMeta, board, actions }) {
 export default function WardBoardPage() {
   const controller = useWardBoardPageController();
 
-  if (controller.status === 'context-loading' || controller.status === 'board-loading') {
+  if (controller.status === 'context-loading') {
     return (
       <PageState variant="loading">
         {controller.pageMeta}

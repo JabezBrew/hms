@@ -6,9 +6,6 @@ import RouteChunkWarmup from './RouteChunkWarmup'
 const CriticalAlertsMonitor = lazy(() => import('@/components/dashboard/CriticalAlertsMonitor'))
 const OnboardingRuntime = lazy(() => import('@/features/onboarding/components/OnboardingRuntime'))
 const LoginInboxToaster = lazy(() => import('@/features/inbox/components/LoginInboxToaster'))
-const OfflineIndicator = lazy(() =>
-  import('@/components/OfflineIndicator').then((module) => ({ default: module.OfflineIndicator }))
-)
 const SessionTimeoutWarning = lazy(() =>
   import('@/components/SessionTimeoutWarning').then((module) => ({
     default: module.SessionTimeoutWarning,
@@ -116,7 +113,6 @@ function useDelayedFlag(enabled, delayMs) {
 function FirstReadyServices() {
   return (
     <Suspense fallback={null}>
-      <OfflineIndicator />
       <SessionTimeoutWarning />
       <Toaster />
     </Suspense>

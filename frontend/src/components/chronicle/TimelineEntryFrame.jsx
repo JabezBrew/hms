@@ -175,6 +175,7 @@ const TimelineEntryFrame = ({
   entryTimestamp,
   hasAnimated,
   index,
+  virtualRow,
   isRecent,
   noteBodyId,
   noteExpanded,
@@ -191,12 +192,17 @@ const TimelineEntryFrame = ({
 
   return (
     <article
+      ref={virtualRow?.measure}
+      data-index={index}
+      aria-posinset={virtualRow ? index + 1 : undefined}
+      aria-setsize={virtualRow?.count}
       className={cn(
-        "relative min-w-0 max-w-full pl-5 pb-3 last:pb-0",
-        !hasAnimated && "animate-chronicle-enter",
+        "min-w-0 max-w-full pl-5 pb-3",
+        virtualRow ? "absolute inset-x-0 top-0" : "relative last:pb-0",
+        !virtualRow && !hasAnimated && "animate-chronicle-enter",
         className
       )}
-      style={!hasAnimated ? { animationDelay: `${Math.min(index, 4) * 50}ms` } : undefined}
+      style={virtualRow ? { transform: `translateY(${virtualRow.offset}px)` } : !hasAnimated ? { animationDelay: `${Math.min(index, 4) * 50}ms` } : undefined}
     >
       <div className="timeline-spine" />
       <div className={cn(
@@ -206,7 +212,7 @@ const TimelineEntryFrame = ({
       )} />
 
       <div className={cn(
-        "min-w-0 max-w-full overflow-hidden border-b border-border/70 pb-3 [overflow-wrap:anywhere]",
+        "chronicle-timeline-card min-w-0 max-w-full overflow-hidden border-b border-border/70 pb-3 [overflow-wrap:anywhere]",
         "hover:border-border transition-colors group"
       )}>
         <TimelineEntryMeta

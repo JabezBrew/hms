@@ -3,6 +3,7 @@ import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import UserCircle from 'lucide-react/dist/esm/icons/circle-user.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 
+import { OfflineIndicator } from '@/components/OfflineIndicator'
 import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { useAuth } from '@/lib/auth'
@@ -34,34 +35,35 @@ export function OmniBar({ clinical = false }) {
     }
 
     return (
-        <header className={cn("fixed inset-x-0 top-0 z-50 flex w-full items-center border-b border-border/70 px-2 sm:gap-3 sm:px-5", clinical
+        <header className={cn("fixed inset-x-0 top-0 z-50 flex w-full items-center border-b border-border/70 px-2 lg:gap-3 lg:px-5", clinical
             ? "h-14 gap-1 bg-[#153e35] text-white dark:bg-[#102f28] [&_button]:text-white [&_button:hover]:bg-white/15 [&_button:focus-visible]:ring-white [&_button_svg]:text-white"
             : "h-16 gap-2 bg-background/95 backdrop-blur-sm")}>
             <SidebarTrigger className={cn("rounded-[10px] hover:bg-accent hover:text-foreground", !clinical && 'text-muted-foreground')} />
             {clinical && <ChronicleNavigation />}
 
-            <div className="flex min-w-0 flex-1 items-center max-w-xl">
+            <div className="@container flex min-w-16 max-w-xl flex-1 items-center justify-center gap-1 lg:gap-2">
                 <Button
                     variant="outline"
-                    className={cn("h-10 w-full min-w-9 justify-start gap-2.5 rounded-[10px] border-input/80 bg-card px-3 text-sm font-normal shadow-[var(--shadow-control)] hover:bg-accent/70", clinical && "h-9 border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white [&_span]:text-white/90")}
+                    className={cn("h-10 min-w-9 flex-1 justify-start gap-2.5 @max-[8rem]:justify-center @max-[8rem]:gap-0 @max-[8rem]:px-1 rounded-[10px] border-input/80 bg-card px-3 text-sm font-normal shadow-[var(--shadow-control)] hover:bg-accent/70", clinical && "h-9 border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white [&_span]:text-white/90")}
                     onClick={openDialog}
                     aria-label="Search patients, pages, or actions"
                     aria-keyshortcuts="Meta+K Control+K"
                 >
                     <Search data-icon="inline-start" aria-hidden="true" className="text-muted-foreground" />
-                    <span className="hidden min-w-0 truncate text-muted-foreground lg:block">Search patients, pages, or actions…</span>
-                    <span className="min-w-0 truncate text-muted-foreground lg:hidden">Search…</span>
-                    <kbd aria-hidden="true" className={cn("pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded-md border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex", clinical && "border-white/20 bg-transparent text-white")}>
+                    <span className="hidden min-w-0 truncate text-muted-foreground @md:block">Search patients, pages, or actions…</span>
+                    <span className="min-w-0 truncate text-muted-foreground @max-[8rem]:hidden @md:hidden">Search…</span>
+                    <kbd aria-hidden="true" className={cn("pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded-md border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground @sm:flex", clinical && "border-white/20 bg-transparent text-white")}>
                         <span className="text-xs">⌘</span>K
                     </kbd>
                 </Button>
+                <OfflineIndicator />
             </div>
 
-            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 lg:gap-2">
                 {/* Unified notification center */}
                 <NotificationCenter />
 
-                <FacilitySwitcher />
+                <FacilitySwitcher triggerClassName={clinical ? "border-white/25 bg-white/10 hover:border-white/40 dark:bg-white/10 dark:hover:bg-white/15" : undefined} />
 
                 <ThemeToggle />
 

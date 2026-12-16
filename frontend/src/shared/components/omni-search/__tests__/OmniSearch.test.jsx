@@ -362,9 +362,9 @@ describe('Omni Search', () => {
       expect(screen.getByText('/settings')).toBeInTheDocument()
     })
 
-    // Allow microtasks to flush; should not trigger another fetch.
+    // Wait past the longest remote search debounce, including slow typing.
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 175))
+      await new Promise((r) => setTimeout(r, 301))
     })
     expect(urls.length).toBe(1)
   })

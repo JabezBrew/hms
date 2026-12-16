@@ -50,6 +50,7 @@ export function PatientListRefreshButton({ onRefresh }) {
         variant="ghost"
         size="icon"
         onClick={onRefresh}
+        disabled={!onRefresh}
         className="shrink-0 size-9"
         aria-label="Refresh patient list"
       >

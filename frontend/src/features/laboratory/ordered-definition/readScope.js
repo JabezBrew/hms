@@ -95,17 +95,17 @@ export function useObservationScope(admissionEnabled = true, readContext = null,
   const captureNotification = useScopedNotifications(context);
   const owner = snapshot?.owner ?? null, target = snapshot?.target ?? null, exactContext = snapshot?.context ?? null;
   const facts = exactValue([owner, target, exactContext, hasRelatedOwner, admissionEnabled, externallyReady]);
-  const [lifetime, setLifetime] = useState(() => ({ facts, projection: projectedLifetime,
+  const [lifetime, setLifetime] = useState(() => ({ facts, owner, projection: projectedLifetime,
     generation: 0, collision: 0, instance: crypto.randomUUID() }));
   const localCurrent = lifetime.facts === facts && lifetime.projection === projectedLifetime;
   // Conceal synchronously above the query; commit a new revocable generation
   // before enabling its replacement observer. No private fact enters its key.
   useLayoutEffect(() => {
     if (!localCurrent) setLifetime(previous => previous.facts === facts && previous.projection === projectedLifetime ? previous : {
-      ...previous, facts, projection: projectedLifetime, generation: previous.generation + 1,
+      ...previous, facts, owner, projection: projectedLifetime, generation: previous.generation + 1,
       collision: previous.projection === projectedLifetime ? previous.collision + 1 : 0,
     });
-  }, [facts, localCurrent, projectedLifetime]);
+  }, [facts, localCurrent, owner, projectedLifetime]);
   // Each mounted observer owns its partition, even when exact targets have
   // equal digests. Restoration keeps this instance; a collision still rotates
   // its local generation. No global registry or private fact enters the key.
@@ -128,7 +128,8 @@ export function useObservationScope(admissionEnabled = true, readContext = null,
     return Boolean(readReady && lease?.isCurrent() && lease.owner === owner && lease.target === target
       && (lease.context === exactContext || (related && hasRelatedOwner && lease.related)));
   };
-  return { rust, requestScope, lifetimeScope, capture, readReady, admits, snapshotValid: Boolean(snapshot) };
+  const rebinding = externallyReady && !localCurrent && owner === lifetime.owner;
+  return { rust, requestScope, lifetimeScope, capture, readReady, rebinding, admits, snapshotValid: Boolean(snapshot) };
 }
 export async function readObservation(scope, read, signal) {
   if (!scope.rust) return read(signal);
@@ -138,15 +139,32 @@ export async function readObservation(scope, read, signal) {
   if (signal?.aborted || !lease.isCurrent()) throw new DOMException('Aborted', 'AbortError');
   return admit(value, lease);
 }
-export function useObservationQuery({ queryKey, read, readOwner, enabled = true, ...options }) {
+export function useObservationQuery({ queryKey: baseKey, read, readOwner, enabled = true, searchPending, ...options }) {
+  // Detach from the superseded read immediately, including when paging back
+  // to page one. Never put a draft or an unconfirmed result in the cache.
+  const queryKey = searchPending ? [...baseKey, 'search-pending'] : baseKey;
   const scope = useObservationScope(enabled, queryKey, readOwner);
   const key = scope.rust ? observationKey(scope.snapshotValid ? queryKey : ['laboratory', 'observation-unavailable'], scope.requestScope, scope.lifetimeScope) : queryKey;
   const query = useQuery({ ...options, queryKey: key,
-    queryFn: ({ signal }) => readObservation(scope, read, signal),
-    enabled: enabled && scope.readReady,
+    queryFn: ({ signal }) => {
+      if (searchPending) throw new DOMException('Aborted', 'AbortError');
+      return readObservation(scope, read, signal);
+    },
+    enabled: enabled && !searchPending && scope.readReady,
     ...(scope.rust ? { retry: false, staleTime: 0, structuralSharing: false, refetchOnMount: 'always' } : {}),
   });
-  const unavailable = scope.rust && enabled && !scope.readReady ? new Error('Current laboratory access is being confirmed.') : null;
-  const current = !scope.rust || Boolean(enabled && scope.readReady && !query.error && scope.admits(query.data));
-  return { ...query, error: query.error || unavailable, data: current ? query.data : undefined, observationCurrent: current, observationQueryKey: key };
+  // Keep search controls mounted during the one-render scope handoff for
+  // this same owner. Read admission and actual failures still take priority.
+  const rebinding = searchPending !== undefined && scope.rust && scope.rebinding;
+  const waiting = searchPending || rebinding;
+  const unavailable = scope.rust && enabled && !scope.readReady && !rebinding ? new Error('Current laboratory access is being confirmed.') : null;
+  const current = !waiting && (!scope.rust || Boolean(enabled && scope.readReady && !query.error && scope.admits(query.data)));
+  return {
+    ...query,
+    error: query.error || unavailable,
+    data: current ? query.data : undefined,
+    observationCurrent: current,
+    observationQueryKey: key,
+    ...(waiting && { isLoading: true, isFetching: true }),
+  };
 }

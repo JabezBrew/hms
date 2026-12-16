@@ -92,3 +92,12 @@ body:has([data-chronicle-note-order]) [data-sonner-toaster][data-y-position=bott
   border-radius: 0;
   background: transparent;
 }
+
+/* Contain only the content. The decorative timeline node extends outside
+   its article, and focus targets must remain fully laid out. */
+@media screen {
+  .chronicle-timeline-card:not(:focus-within) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+  }
+}

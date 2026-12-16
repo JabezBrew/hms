@@ -114,7 +114,8 @@ it('runs authorized notification preview requests and does not turn a denied unr
   await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications unavailable' })).toBeInTheDocument());
   expect(client.getQueryCache().getAll().some(q => q.queryKey[0] === 'referralNotificationCount' && q.state.status === 'error')).toBe(true);
 });
-it('polls bounded Rust referral previews only while the authorized bell is open and the page is active', async () => {
+it.each([['4g', 30_000], ['3g', 60_000], ['2g', 120_000]])('polls bounded Rust referral previews on %s only while the authorized bell is open and active', async (effectiveType, interval) => {
+  vi.stubGlobal('navigator', { connection: { effectiveType }, onLine: true, userAgent: navigator.userAgent });
   grantNotifications();
   setAuthJSON('user', user);
   const requests = [];
@@ -131,23 +132,25 @@ it('polls bounded Rust referral previews only while the authorized bell is open 
 
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   try {
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    await act(async () => vi.advanceTimersByTimeAsync(interval));
     expect(requests).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    await act(async () => vi.advanceTimersByTimeAsync(interval - 1));
+    expect(requests).toHaveLength(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(requests).toHaveLength(4);
     expect(requests.slice(2)).toEqual(expect.arrayContaining([['20', false], ['100', true]]));
 
     isPageActive = false;
     view.rerender(tree(<NotificationCenter />));
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    await act(async () => vi.advanceTimersByTimeAsync(interval));
     expect(requests).toHaveLength(4);
 
     user = { ...user, adminAccess: { ...user.adminAccess, capabilities: ['patient.demographics.view'] } };
     isPageActive = true;
     view.rerender(tree(<NotificationCenter />));
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    await act(async () => vi.advanceTimersByTimeAsync(interval));
     expect(requests).toHaveLength(4);
   } finally {
     vi.useRealTimers();

@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import TimelineEntry from '@/components/chronicle/TimelineEntry';
+import TimelineEntryList from './TimelineEntryList';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -10,22 +10,6 @@ import { usePatientChronicleTimeline } from '@/features/patients/hooks/usePatien
 import { useChronicleClinicalPermissions } from './clinicalPermissions';
 import { timelineParams } from './timelineFilters';
 import { formatEncounterDateRange, getEncounterTitle, timelineRows } from './useChronicleTimelineViewModel';
-
-function TimelineEntryList({ entries, actions }) {
-  return entries.map((entry, index) => (
-    <TimelineEntry
-      key={`${entry.entry_type || entry.type}:${entry.id}`}
-      entry={entry}
-      index={index}
-      currentUserId={actions.userId}
-      isNoteExpanded={actions.expandedNoteIds.has(String(entry.id))}
-      onToggleNoteExpanded={actions.onToggleNoteExpanded}
-      onCopyNote={actions.onCopyNote}
-      onEditNote={actions.onEditNote}
-      onNoteUpdated={actions.onNoteUpdated}
-    />
-  ));
-}
 
 function Pagination({ query, loadMoreRef, onFetchNextPage }) {
   if (!query.hasNextPage) return null;
@@ -67,17 +51,45 @@ function VisitEntries({ encounterId, patientId, activeFilter, search, actions })
   );
 }
 
-function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, expandedVisits, onChangeVisits }) {
+const VISIT_PREVIEW = 20;
+const NO_EXPANDED_VISITS = [];
+
+function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, expandedVisits = NO_EXPANDED_VISITS, onChangeVisits }) {
   const { encounters, debouncedSearch } = groupedByEncounter;
+  // A filter refresh can remount this list with an older visit still open.
+  // Keep those protected reads mounted even if the chronology changes.
+  const expanded = new Set(expandedVisits);
+  const hasOlderPanel = expanded.size > 0 && encounters.some((visit, index) =>
+    index >= VISIT_PREVIEW && expanded.has(String(visit.id)));
+  const [showAll, setShowAll] = useState(false);
+  const focusRequested = useRef(false);
   if (!encounters.length || activeFilter === 'allergy' || activeFilter === 'problem') return null;
+  const preview = encounters.length > 40 && !showAll && !hasOlderPanel;
+
+  function changeVisits(ids) {
+    // Closing the oldest open panel must not remove its focused trigger.
+    if (hasOlderPanel) setShowAll(true);
+    onChangeVisits(ids);
+  }
+
+  function focusFirstNew(label) {
+    // Focus only after explicit disclosure, never on a filter refresh.
+    if (!label || !focusRequested.current) return;
+    focusRequested.current = false;
+    label.closest('button')?.focus();
+  }
+
   return (
     <section className="mt-3 border-t border-border">
       <h3 className="pt-3 text-sm font-semibold">Other visits</h3>
-      <Accordion type="multiple" value={expandedVisits} onValueChange={onChangeVisits}>
-        {encounters.map(encounter => (
+      <Accordion type="multiple" value={expandedVisits} onValueChange={changeVisits}>
+        {(preview ? encounters.slice(0, VISIT_PREVIEW) : encounters).map((encounter, index) => (
           <AccordionItem key={encounter.id} value={String(encounter.id)}>
             <AccordionTrigger className="min-w-0 items-center py-3 hover:no-underline hover:text-primary">
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span
+                ref={index === VISIT_PREVIEW ? focusFirstNew : undefined}
+                className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1"
+              >
                 {getEncounterTitle(encounter)}
                 <span className="font-mono text-xs text-muted-foreground">{formatEncounterDateRange(encounter)}</span>
               </span>
@@ -88,6 +100,14 @@ function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, exp
           </AccordionItem>
         ))}
       </Accordion>
+      {preview && (
+        <Button type="button" variant="ghost" size="sm" onClick={() => {
+          focusRequested.current = true;
+          setShowAll(true);
+        }}>
+          Show {encounters.length - VISIT_PREVIEW} more visits
+        </Button>
+      )}
     </section>
   );
 }
@@ -129,7 +149,10 @@ export default function ChronicleTimelineEntries({
       )}
       <Pagination query={timelineState} {...{ loadMoreRef, onFetchNextPage }} />
       {rustV2Mode && patientId && selectedEncounterId && (
-        <OtherVisits {...{ groupedByEncounter, patientId, activeFilter, actions, expandedVisits, onChangeVisits }} />
+        <OtherVisits
+          key={`${patientId}:${selectedEncounterId}`}
+          {...{ groupedByEncounter, patientId, activeFilter, actions, expandedVisits, onChangeVisits }}
+        />
       )}
     </div>
   );

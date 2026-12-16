@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useEffect } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import WardBoardPage from '../WardBoardPage';
 import { AuthContext } from '@/lib/auth/AuthContext';
@@ -30,10 +30,6 @@ vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: vi.fn() }));
 
 vi.mock('@/shared/hooks/usePageMeta', () => ({
   usePageMeta: () => null,
-}));
-
-vi.mock('@/hooks/use-debounce', () => ({
-  useDebounce: (value) => value,
 }));
 
 vi.mock('sonner', () => ({
@@ -190,6 +186,50 @@ describe('WardBoardPage', () => {
     const header = screen.getByText(/Ward Board · Live clinical task board/).closest('header');
     expect(header.parentElement).toHaveClass('h-0', 'flex-auto', 'overflow-y-auto');
     expect((await screen.findByRole('table')).parentElement).toHaveClass('overflow-auto');
+  });
+
+  it('windows long native tables and keeps keyboard selection aligned after scrolling', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function () {
+      return this.tagName === 'TR' ? 72 : 360;
+    });
+    const results = Array.from({ length: 50 }, (_, index) => ({
+      patient_id: `row-${index}`,
+      patient_name: `Test row ${index}`,
+      nursing_task_count: 1,
+    }));
+    mockUseWardBoard.mockReturnValue({
+      data: boardResponse({ count: results.length, results }),
+      isLoading: false, isFetching: false, isError: false,
+    });
+    renderPage('/ward-board?page_size=50');
+    const table = await screen.findByRole('table');
+    expect(table).toHaveAttribute('aria-rowcount', '51');
+    expect(table.querySelectorAll('tbody tr[tabindex]').length).toBeLessThan(20);
+    expect(screen.getByLabelText('Open ward-board details for Test row 0')).toHaveAttribute('aria-rowindex', '2');
+    expect(screen.queryByLabelText('Open ward-board details for Test row 49')).not.toBeInTheDocument();
+    fireEvent.scroll(table.parentElement, { target: { scrollTop: 45 * 72 } });
+    const finalRow = await screen.findByLabelText('Open ward-board details for Test row 49');
+    expect(finalRow).toHaveAttribute('aria-rowindex', '51');
+    expect(screen.queryByLabelText('Open ward-board details for Test row 0')).not.toBeInTheDocument();
+    fireEvent.keyDown(finalRow, { key: 'Enter' });
+    expect(await screen.findByRole('dialog', { name: 'Test row 49' })).toBeInTheDocument();
+  });
+
+  it('waits for 300 ms of quiet before submitting a changed search', async () => {
+    renderPage('/ward-board');
+    const input = await screen.findByRole('searchbox', { name: 'Search ward board' });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(input, { target: { value: 'te' } });
+      act(() => vi.advanceTimersByTime(100));
+      fireEvent.change(input, { target: { value: 'test' } });
+      act(() => vi.advanceTimersByTime(299));
+      expect(mockUseWardBoard.mock.calls.every(([filters]) => !filters.search)).toBe(true);
+      act(() => vi.advanceTimersByTime(1));
+      expect(mockUseWardBoard.mock.calls.at(-1)[0].search).toBe('test');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('passes patient-scoped board query params into the ward board query', () => {
@@ -416,7 +456,7 @@ describe('WardBoardPage', () => {
 
     renderPage('/wards/ward-a/board', '/wards/:wardId/board');
 
-    expect(await screen.findByText('Medical Ward')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Medical Ward' })).toBeInTheDocument();
     expect(await screen.findByLabelText('Assigned ward')).toBeInTheDocument();
     expect(screen.queryByText('All Wards')).not.toBeInTheDocument();
   });

@@ -3,11 +3,12 @@ import Bed from 'lucide-react/dist/esm/icons/bed.js';
 import CircleAlert from 'lucide-react/dist/esm/icons/circle-alert.js';
 import TrendingUp from 'lucide-react/dist/esm/icons/trending-up.js';
 import Users from 'lucide-react/dist/esm/icons/users.js';
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { HmsEChart } from '@/shared/components/charts/HmsEChart';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useDashboardChartState } from '@/shared/hooks/useDashboardChartState';
 import {
   createBaseChartOption,
   createItemTooltip,
@@ -17,6 +18,29 @@ import {
   getChartTooltipParams,
 } from '@/shared/components/charts/HmsEChartTheme';
 import { cn } from '@/lib/utils';
+
+// Keep ECharts out of the report's numeric summaries and tables. A failed
+// renderer download must leave those panels and the export action available.
+const HmsEChart = lazy(() => import('@/shared/components/charts/HmsEChart').then(
+  (module) => ({ default: module.HmsEChart }),
+  () => ({ default: ChartUnavailable }),
+));
+
+function ChartUnavailable({ height }) {
+  return (
+    <div className="grid place-items-center text-sm text-muted-foreground" style={{ height }}>
+      Chart unavailable.
+    </div>
+  );
+}
+
+function ReportChart(props) {
+  const state = useDashboardChartState();
+  if (state === 'offline') return <ChartUnavailable height={props.height} />;
+  const placeholder = <Skeleton aria-hidden="true" className="w-full motion-reduce:animate-none" style={{ height: props.height }} />;
+  if (state === 'deferred') return placeholder;
+  return <Suspense fallback={placeholder}><HmsEChart {...props} /></Suspense>;
+}
 
 const DEFAULT_EMPTY_ARRAY = [];
 const MAX_COMPARISON_LINES = 5;
@@ -400,7 +424,7 @@ export function OccupancyTrendsPanel({
             body="No aggregate ward capacity data is available for the current filters."
           />
         ) : (
-          <HmsEChart
+          <ReportChart
             ariaLabel={hasTrendData ? 'Ward occupancy trend chart' : 'Current ward occupancy snapshot chart'}
             height={360}
             option={chartOption}
@@ -512,7 +536,7 @@ export function LengthOfStayPanel({
           title="Length of Stay Distribution"
         >
           {hasDistribution ? (
-            <HmsEChart
+            <ReportChart
               ariaLabel="Length of stay distribution chart"
               height={320}
               option={buildLengthOfStayDistributionOption(lengthOfStayData)}
@@ -527,7 +551,7 @@ export function LengthOfStayPanel({
 
         <ChartCard title="Average Length of Stay by Ward">
           {hasWardLos ? (
-            <HmsEChart
+            <ReportChart
               ariaLabel="Average length of stay by ward chart"
               height={320}
               option={buildSnapshotMetricBarOption(snapshotRows, 'avgLos', 'Average LOS', 'days')}
@@ -630,7 +654,7 @@ export function UtilizationPanel({
           title="Occupancy by Ward"
         >
           {snapshotRows.length ? (
-            <HmsEChart
+            <ReportChart
               ariaLabel="Occupancy by ward chart"
               height={320}
               option={buildSnapshotBarOption(snapshotRows, 'Occupancy by ward')}
@@ -645,7 +669,7 @@ export function UtilizationPanel({
           title="Turnover Rate by Ward"
         >
           {hasTurnover ? (
-            <HmsEChart
+            <ReportChart
               ariaLabel="Turnover rate by ward chart"
               height={320}
               option={buildSnapshotMetricBarOption(snapshotRows, 'turnoverRate', 'Turnover Rate')}
@@ -787,7 +811,7 @@ export function AdmissionsPanel({
         <MetricTile icon={Users} label="Facility discharges" value={formatNumber(facilityEpisodeTotals.discharges)} meta={analyticsMeta?.partial_metrics?.includes('facility_episode_totals.discharges') ? 'Partial: recorded original episodes in the requested range' : 'Original episodes; independent of ward attribution'} />
       </div>}
       <ChartCard title="Admissions, Discharges, and Transfers by Ward">
-        <HmsEChart
+        <ReportChart
           ariaLabel="Admissions discharges and transfers by ward chart"
           height={360}
           option={buildAdmissionsOption(admissionsByWard, { showTransfers })}

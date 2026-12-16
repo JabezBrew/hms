@@ -8,6 +8,7 @@ import {
 } from '@/lib/api/v2/networkAccessGuard'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { markSpeculativeRead } from '@/lib/api/v2/speculativeRead'
+import { getNetworkProfile, subscribeNetworkProfile } from '@/shared/lib/networkProfile'
 import { authorizationIdentity } from '@/shared/lib/authorizationScope'
 
 // Fast traversal of many rows must not queue a backlog of clinical reads.
@@ -16,9 +17,7 @@ const speculativeRequests = new WeakMap()
 const MAX_INTENT_READS = 2
 
 function allowsPrefetch() {
-  const link = navigator.connection
-  return !document.hidden && navigator.onLine !== false && onlineManager.isOnline()
-    && !link?.saveData && link?.effectiveType !== '2g' && link?.effectiveType !== 'slow-2g'
+  return !document.hidden && onlineManager.isOnline() && getNetworkProfile() === 'fast'
 }
 
 // A row can outlive its rendered access scope. Check the live owner and clocks
@@ -99,21 +98,20 @@ function scheduleIntent(auth, client, routePath, queryOptions, delayMs) {
   const current = captureAccess(auth)
   if (!current) return
   let abandon
-  const link = navigator.connection
   const cancel = () => {
     clearTimeout(timer)
     offOwner()
     offClient()
     window.removeEventListener('offline', cancel)
     document.removeEventListener('visibilitychange', check)
-    link?.removeEventListener?.('change', check)
+    offProfile()
   }
   const check = () => { if (!allowsPrefetch() || !current()) cancel() }
   const offOwner = subscribeNetworkOwner(check)
   const offClient = subscribeV2ClientScope(cancel)
   window.addEventListener('offline', cancel)
   document.addEventListener('visibilitychange', check)
-  link?.addEventListener?.('change', check)
+  const offProfile = subscribeNetworkProfile(check)
   const timer = setTimeout(() => {
     cancel()
     if (!allowsPrefetch() || !current()) return

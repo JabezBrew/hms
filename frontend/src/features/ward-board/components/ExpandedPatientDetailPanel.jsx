@@ -169,7 +169,7 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
 function SignalCard({ label, value, meta, tone = 'info' }) {
   const toneClassName = URGENCY_STYLES[tone] ?? URGENCY_STYLES.info;
   return (
-    <div className="rounded-md border border-border/70 bg-card px-3 py-2">
+    <div className="[content-visibility:auto] [contain-intrinsic-size:auto_120px] rounded-md border border-border/70 bg-card px-3 py-2">
       <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">{value}</p>
       {meta ? (

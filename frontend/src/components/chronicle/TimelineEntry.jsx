@@ -37,6 +37,7 @@ import {
 const TimelineEntry = ({
   entry,
   index = 0,
+  virtualRow,
   isRecent = false,
   className,
   currentUserId,
@@ -99,11 +100,12 @@ const TimelineEntry = ({
 
   if (!permissions.can_view_full_clinical && !['vitals', 'lab_result', 'lab_order', 'medication', 'prescription'].includes(entry.type)) {
     const summary = { id: entry.id, type: entry.type, title: entry.title, author: entry.author, visitLabel: entry.visitLabel, timestamp: entryTimestamp };
-    return <TimelineEntryFrame key="summary" capabilities={{ canCopyNote: false, canEditNote: false, canInlineExpand: false, hasDetailContent: false }} config={config} entry={summary} entryTimestamp={entryTimestamp} index={index} className={className} isRecent={isRecent} hasAnimated={v2 || hasAnimatedRef.current}><p className="font-medium">{entry.title || config.label}</p>{(entry.status || entry.data?.status) && <p className="text-sm text-muted-foreground">{entry.status || entry.data.status}</p>}<p className="text-sm text-muted-foreground">Full clinical access is required to read this record.</p></TimelineEntryFrame>;
+    return <TimelineEntryFrame virtualRow={virtualRow} key="summary" capabilities={{ canCopyNote: false, canEditNote: false, canInlineExpand: false, hasDetailContent: false }} config={config} entry={summary} entryTimestamp={entryTimestamp} index={index} className={className} isRecent={isRecent} hasAnimated={v2 || hasAnimatedRef.current}><p className="font-medium">{entry.title || config.label}</p>{(entry.status || entry.data?.status) && <p className="text-sm text-muted-foreground">{entry.status || entry.data.status}</p>}<p className="text-sm text-muted-foreground">Full clinical access is required to read this record.</p></TimelineEntryFrame>;
   }
 
   return (
     <TimelineEntryFrame
+      virtualRow={virtualRow}
       key={permissions.can_view_full_clinical ? 'full' : 'summary'}
       capabilities={actionCapabilities}
       className={className}

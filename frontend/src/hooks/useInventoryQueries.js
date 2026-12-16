@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { useAuth } from '@/lib/auth';
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
@@ -43,7 +43,9 @@ export const inventoryKeys = {
 
   // Inventory Items
   items: () => [...inventoryKeys.all, 'items'],
-  itemList: (filters) => [...inventoryKeys.items(), 'list', { filters }],
+  itemList: (filters) => [...inventoryKeys.items(), 'list', {
+    filters: filters?.search ? { ...filters, search: hashQueryValue(filters.search) } : filters,
+  }],
   itemDetail: (id) => [...inventoryKeys.items(), 'detail', id],
   itemMovements: (id, params) => [...inventoryKeys.items(), 'movements', id, params],
   itemExpiryTrackers: (id) => [...inventoryKeys.items(), 'expiryTrackers', id],
@@ -397,13 +399,15 @@ export function useDeleteStorageLocation() {
 
 /**
  * Get inventory items list
- * @param {Object} filters - Query parameters
+ * @param {Object|null} filters - Query parameters, or null while debouncing.
+ * Switching to the idle key detaches the previous observer immediately so
+ * TanStack Query can abort an obsolete fetch before the next term settles.
  * @returns {Object} Query result
  */
 export function useInventoryItems(filters = {}) {
   return useQuery({
     queryKey: inventoryKeys.itemList(filters),
-    queryFn: ({ signal }) => inventoryApi.getInventoryItems(filters, { signal }),
+    queryFn: filters === null ? skipToken : ({ signal }) => inventoryApi.getInventoryItems(filters, { signal }),
     staleTime: 30 * 1000,
   });
 }

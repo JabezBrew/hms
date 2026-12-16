@@ -22,7 +22,7 @@ import { toast } from "sonner";
 
 const DEFAULT_FACILITY_CODE = getDefaultFacilityCode() || "";
 
-export function FacilitySwitcher() {
+export function FacilitySwitcher({ triggerClassName }) {
   const { data: deploymentCapabilities } = useSystemCapabilities();
   const featureSwitcherEnabled =
     deploymentCapabilities?.features?.facility_switcher ??
@@ -32,10 +32,10 @@ export function FacilitySwitcher() {
     return null;
   }
 
-  return <FacilitySwitcherMenu />;
+  return <FacilitySwitcherMenu triggerClassName={triggerClassName} />;
 }
 
-function FacilitySwitcherMenu() {
+function FacilitySwitcherMenu({ triggerClassName }) {
   const { facilityCode, setFacilityCode } = useAuth();
   const [draft, setDraft] = useState(facilityCode || DEFAULT_FACILITY_CODE);
   const [searchQuery, setSearchQuery] = useState("");
@@ -101,9 +101,9 @@ function FacilitySwitcherMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" aria-label={`Facility: ${facilityCode || DEFAULT_FACILITY_CODE || 'choose facility'}`}>
-          <Building2 data-icon="inline-start" aria-hidden="true" />
-          <span className="max-w-20 truncate sm:max-w-32">{facilityCode || DEFAULT_FACILITY_CODE || "Facility"}</span>
+        <Button variant="outline" size="sm" className={triggerClassName} aria-label={`Facility: ${facilityCode || DEFAULT_FACILITY_CODE || 'choose facility'}`}>
+          <Building2 className="max-[375px]:hidden" data-icon="inline-start" aria-hidden="true" />
+          <span className="max-w-20 truncate max-[375px]:max-w-16 max-[350px]:max-w-10 lg:max-w-32">{facilityCode || DEFAULT_FACILITY_CODE || "Facility"}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">

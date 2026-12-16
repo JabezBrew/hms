@@ -25,6 +25,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { useAuthScope } from '@/features/auth/useAuthScope';
+import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import {
   dashboardKeys,
@@ -43,6 +44,7 @@ import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { useAfterInitialPaint } from '@/shared/hooks/useAfterInitialPaint';
+import { useDashboardChartState } from '@/shared/hooks/useDashboardChartState';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
 const WINDOW_OPTIONS = [
@@ -230,11 +232,12 @@ export default function AdminDashboard() {
   const { isConnected: isLiveConnected } = useAdminDashboardLiveUpdates({
     enabled: dashboardSectionQueriesEnabled,
   });
+  const refetchInterval = useFallbackPollInterval(isLiveConnected ? false : 30_000);
 
   const summaryQuery = useAdminDashboardV2Summary(
     { window },
     {
-      refetchInterval: isLiveConnected ? false : 30000,
+      refetchInterval,
       enabled: summaryQueryEnabled,
       ...(scope && { queryKey: [...dashboardKeys.adminV2Root({ window }), scope] }),
     },
@@ -764,6 +767,7 @@ function AdminDetailSections({
 }
 
 function CapacitySectionDetails({ data, showWaitTime }) {
+  const chartState = useDashboardChartState();
   if (!data && !showWaitTime) {
     return <p role="status" className="text-sm text-muted-foreground">Ward capacity unavailable.</p>;
   }
@@ -794,7 +798,11 @@ function CapacitySectionDetails({ data, showWaitTime }) {
               <p className="text-sm font-medium text-foreground">{ward.ward_name}</p>
               <p className="text-xs text-muted-foreground">{formatPercent(ward.occupancy_pct)}</p>
             </div>
-            <Progress value={Number(ward.occupancy_pct || 0)} className="h-2" />
+            {chartState === 'ready' ? (
+              <Progress value={Number(ward.occupancy_pct || 0)} className="h-2" />
+            ) : (
+              <div aria-hidden="true" className="h-2" />
+            )}
             <p className="mt-2 text-xs text-muted-foreground">
               {ward.occupied_beds}/{ward.total_beds} occupied, {ward.available_beds} available
             </p>

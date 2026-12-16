@@ -389,6 +389,19 @@ write or grant access. Start the protected catalog read independently.
 Only a current in-memory validator can enable conditional reuse. No API
 body or validator is persisted for a subsequent browser session.
 
+### Browser link quality
+
+The browser uses online state, connection hints and an in-memory moving
+average of V2 request time to response headers. The average has no route,
+patient or request labels. It never changes network admission, server time,
+write permissions, or session validity.
+
+Clinical speculation runs only on a fast link. Routine polling intervals
+double on constrained connections, quadruple on poor connections and pause
+offline. Keep urgent monitoring, explicit refreshes, WebSocket authorization
+and reconnect checks independent of this adjustment. Numeric summaries and
+actions must remain available while optional charts wait to mount.
+
 ## Compatibility Policy
 
 - Rust V2 HTTP changes are breaking when they remove a field, rename a field,

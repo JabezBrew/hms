@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { VirtualizedList } from '@/components/ui/VirtualizedList';
 import { TablePagination } from '@/components/ui/table-pagination';
 import {
   Dialog,
@@ -641,9 +642,21 @@ function LabWorklistPanel({
   );
 }
 
+function WorklistCards({ items, renderItem }) {
+  if (items.length < 40) return items.map(renderItem);
+  return (
+    <VirtualizedList
+      items={items}
+      getItemKey={item => item.id}
+      estimateSize={230}
+      renderItem={item => renderItem(item, 0)}
+    />
+  );
+}
+
 function VerificationGroupList({ groups, bulkVerify, verifyingOrderId, onVerifyOrder }) {
   if (groups.length === 0) return <LabVerifyEmptyState />;
-  return groups.map((group, index) => (
+  const renderCard = (group, index) => (
     <VerificationGroupCard
       key={group.id}
       group={group}
@@ -652,12 +665,13 @@ function VerificationGroupList({ groups, bulkVerify, verifyingOrderId, onVerifyO
       verifyingOrderId={verifyingOrderId}
       onVerifyOrder={onVerifyOrder}
     />
-  ));
+  );
+  return <WorklistCards items={groups} renderItem={renderCard} />;
 }
 
 function LabOrderList({ orders, activeTab, onActionClick, onCollectClick, onEnterResults }) {
   if (orders.length === 0) return <LabOrdersEmptyState />;
-  return orders.map((order, index) => (
+  const renderCard = (order, index) => (
     <LabOrderCard
       key={order.id}
       order={order}
@@ -667,7 +681,8 @@ function LabOrderList({ orders, activeTab, onActionClick, onCollectClick, onEnte
       onCollectClick={onCollectClick}
       onEnterResults={onEnterResults}
     />
-  ));
+  );
+  return <WorklistCards items={orders} renderItem={renderCard} />;
 }
 
 function LabActionDialog({
@@ -813,7 +828,8 @@ const LabTechnicianDashboardContent = () => {
     defaultValue: 'ordered',
   });
   const [searchQuery, setSearchQuery] = useState("");
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const debouncedSearchQuery = useDebounce(searchQuery.trim(), 250);
+  const searchPending = searchQuery.trim() !== debouncedSearchQuery;
   const [orderedPage, setOrderedPage] = useState(1);
   const [collectedPage, setCollectedPage] = useState(1);
   const [processingPage, setProcessingPage] = useState(1);
@@ -862,16 +878,16 @@ const LabTechnicianDashboardContent = () => {
     page: processingPage,
     searchQuery: debouncedSearchQuery,
   });
-  const { data: orderedOrders, error: orderedError, refetch: orderedRefetch, isLoading: isOrderedLoading } = useLabOrders(orderedFilters);
-  const { data: collectedOrders, error: collectedError, refetch: collectedRefetch, isLoading: isCollectedLoading } = useLabOrders(collectedFilters);
-  const { data: processingOrders, error: processingError, refetch: processingRefetch, isLoading: isProcessingLoading } = useLabOrders(processingFilters);
+  const { data: orderedOrders, error: orderedError, refetch: orderedRefetch, isLoading: isOrderedLoading } = useLabOrders(orderedFilters, { searchPending });
+  const { data: collectedOrders, error: collectedError, refetch: collectedRefetch, isLoading: isCollectedLoading } = useLabOrders(collectedFilters, { searchPending });
+  const { data: processingOrders, error: processingError, refetch: processingRefetch, isLoading: isProcessingLoading } = useLabOrders(processingFilters, { searchPending });
 
   // Pending Verification: unverified results, grouped by order on the client.
   const verifyFilters = buildVerificationFilters({
     page: verifyPage,
     searchQuery: debouncedSearchQuery,
   });
-  const { data: unverifiedResults, error: verifyError, refetch: verifyRefetch, isLoading: isVerifyLoading } = usePaginatedLabResults(verifyFilters);
+  const { data: unverifiedResults, error: verifyError, refetch: verifyRefetch, isLoading: isVerifyLoading } = usePaginatedLabResults(verifyFilters, { searchPending });
 
   const verificationGroups = useMemo(() => {
     return buildVerificationGroups(unverifiedResults, currentStaffId);
