@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { parseEntryAssets } from './sw-precache.mjs'
 
 const DIST_DIR = path.resolve(process.cwd(), 'dist')
 const INDEX_HTML = path.join(DIST_DIR, 'index.html')
@@ -11,6 +12,8 @@ const KB = 1024
 const BUDGETS = {
   startupGzipKb: Number(process.env.BUDGET_STARTUP_GZIP_KB || 90),
   startupRawKb: Number(process.env.BUDGET_STARTUP_RAW_KB || 350),
+  initialGzipKb: Number(process.env.BUDGET_INITIAL_GZIP_KB || 175),
+  initialBrotliKb: Number(process.env.BUDGET_INITIAL_BROTLI_KB || 150),
   entryJsGzipKb: Number(process.env.BUDGET_ENTRY_JS_GZIP_KB || 40),
   entryCssGzipKb: Number(process.env.BUDGET_ENTRY_CSS_GZIP_KB || 45),
   largestChunkGzipKb: Number(process.env.BUDGET_LARGEST_CHUNK_GZIP_KB || 120),
@@ -20,42 +23,18 @@ function toKb(bytes) {
   return Number((bytes / KB).toFixed(2))
 }
 
-function getFileStats(filePath) {
-  const raw = fs.readFileSync(filePath)
+function getFileStats(asset) {
+  if (!/^\/assets\/[\w.-]+\.(?:js|css)$/.test(asset)) {
+    fail('Expected a local Vite entry asset.', [])
+  }
+  const raw = fs.readFileSync(path.join(DIST_DIR, asset))
   return {
     rawBytes: raw.length,
     gzipBytes: zlib.gzipSync(raw, { level: 9 }).length,
+    brotliBytes: zlib.brotliCompressSync(raw, {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+    }).length,
   }
-}
-
-function parseEntryAssets(indexHtml) {
-  const scriptRegex = /<script[^>]+type="module"[^>]+src="([^"]+)"/g
-  const modulePreloadRegex = /<link[^>]+rel="modulepreload"[^>]+href="([^"]+)"/g
-  const cssRegex = /<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g
-
-  const scripts = []
-  const modulePreloads = []
-  const styles = []
-
-  let match = null
-  while ((match = scriptRegex.exec(indexHtml)) !== null) {
-    scripts.push(match[1])
-  }
-
-  while ((match = modulePreloadRegex.exec(indexHtml)) !== null) {
-    modulePreloads.push(match[1])
-  }
-
-  while ((match = cssRegex.exec(indexHtml)) !== null) {
-    styles.push(match[1])
-  }
-
-  return { scripts, modulePreloads, styles }
-}
-
-function resolveDistAsset(assetPath) {
-  const sanitized = assetPath.replace(/^\//, '')
-  return path.join(DIST_DIR, sanitized)
 }
 
 function fail(message, errors) {
@@ -70,17 +49,18 @@ if (!fs.existsSync(INDEX_HTML)) {
 
 const indexHtml = fs.readFileSync(INDEX_HTML, 'utf8')
 const { scripts, modulePreloads, styles } = parseEntryAssets(indexHtml)
+if (!scripts.length) fail('No entry scripts found in dist/index.html.', [])
 
-const entryScriptStats = scripts
-  .map((asset) => ({ asset, ...getFileStats(resolveDistAsset(asset)) }))
-const entryStyleStats = styles
-  .map((asset) => ({ asset, ...getFileStats(resolveDistAsset(asset)) }))
+// A module may be both preloaded and referenced by a script. Count its bytes once.
+const entryAssets = new Set([...scripts, ...styles])
+const initialAssets = new Set([...entryAssets, ...modulePreloads])
+const stats = new Map([...initialAssets].map((asset) => [asset, getFileStats(asset)]))
 
-const totalEntryRaw = [...entryScriptStats, ...entryStyleStats].reduce((sum, item) => sum + item.rawBytes, 0)
-const totalEntryGzip = [...entryScriptStats, ...entryStyleStats].reduce((sum, item) => sum + item.gzipBytes, 0)
-
-const entryJsGzip = entryScriptStats.reduce((sum, item) => sum + item.gzipBytes, 0)
-const entryCssGzip = entryStyleStats.reduce((sum, item) => sum + item.gzipBytes, 0)
+function total(assets, field) {
+  let bytes = 0
+  for (const asset of assets) bytes += stats.get(asset)[field]
+  return bytes
+}
 
 const jsChunks = fs.existsSync(ASSETS_DIR)
   ? fs.readdirSync(ASSETS_DIR).filter((name) => name.endsWith('.js'))
@@ -88,36 +68,48 @@ const jsChunks = fs.existsSync(ASSETS_DIR)
 
 let largestJsChunk = { name: null, gzipBytes: 0 }
 for (const chunk of jsChunks) {
-  const stats = getFileStats(path.join(ASSETS_DIR, chunk))
-  if (stats.gzipBytes > largestJsChunk.gzipBytes) {
-    largestJsChunk = { name: chunk, gzipBytes: stats.gzipBytes }
+  // Keep Brotli work limited to startup files, even on builds with many lazy routes.
+  const gzipBytes = stats.get(`/assets/${chunk}`)?.gzipBytes
+    ?? zlib.gzipSync(fs.readFileSync(path.join(ASSETS_DIR, chunk)), { level: 9 }).length
+  if (gzipBytes > largestJsChunk.gzipBytes) {
+    largestJsChunk = { name: chunk, gzipBytes }
   }
 }
 
 const checks = [
   {
-    label: 'Startup transfer (gzip)',
-    actual: toKb(totalEntryGzip),
+    label: 'Entry JS + CSS (gzip)',
+    bytes: total(entryAssets, 'gzipBytes'),
     max: BUDGETS.startupGzipKb,
   },
   {
-    label: 'Startup transfer (raw)',
-    actual: toKb(totalEntryRaw),
+    label: 'Entry JS + CSS (raw)',
+    bytes: total(entryAssets, 'rawBytes'),
     max: BUDGETS.startupRawKb,
   },
   {
+    label: 'Total initial transfer including modulepreloads (gzip)',
+    bytes: total(initialAssets, 'gzipBytes'),
+    max: BUDGETS.initialGzipKb,
+  },
+  {
+    label: 'Total initial transfer including modulepreloads (brotli)',
+    bytes: total(initialAssets, 'brotliBytes'),
+    max: BUDGETS.initialBrotliKb,
+  },
+  {
     label: 'Entry JS (gzip)',
-    actual: toKb(entryJsGzip),
+    bytes: total(new Set(scripts), 'gzipBytes'),
     max: BUDGETS.entryJsGzipKb,
   },
   {
     label: 'Entry CSS (gzip)',
-    actual: toKb(entryCssGzip),
+    bytes: total(new Set(styles), 'gzipBytes'),
     max: BUDGETS.entryCssGzipKb,
   },
   {
     label: 'Largest JS chunk (gzip)',
-    actual: toKb(largestJsChunk.gzipBytes),
+    bytes: largestJsChunk.gzipBytes,
     max: BUDGETS.largestChunkGzipKb,
   },
 ]
@@ -125,7 +117,7 @@ const checks = [
 console.log('\n[perf-budget] Frontend bundle budget report')
 checks.forEach((check) => {
   console.log(
-    `  - ${check.label}: ${check.actual} KB (budget ${check.max} KB)`
+    `  - ${check.label}: ${toKb(check.bytes)} KiB (budget ${check.max} KiB)`
   )
 })
 
@@ -133,20 +125,20 @@ if (largestJsChunk.name) {
   console.log(`  - Largest JS chunk: ${largestJsChunk.name}`)
 }
 
-const initialJsAssets = [...scripts, ...modulePreloads]
+const initialJsAssets = [...new Set([...scripts, ...modulePreloads])]
 const forbiddenInitialChunks = [/\/vendor-echarts-[^/]+\.js$/, /\/vendor-zrender-[^/]+\.js$/]
 const forbiddenInitialAssets = initialJsAssets.filter((asset) =>
   forbiddenInitialChunks.some((pattern) => pattern.test(asset))
 )
 
-console.log(`  - Initial modulepreloads: ${modulePreloads.length}`)
+console.log(`  - Initial modulepreloads: ${new Set(modulePreloads).size}`)
 console.log(
   `  - Initial chart chunks: ${forbiddenInitialAssets.length === 0 ? 'none' : forbiddenInitialAssets.join(', ')}`
 )
 
 const failures = checks
-  .filter((check) => check.actual > check.max)
-  .map((check) => `${check.label} exceeded: ${check.actual} KB > ${check.max} KB`)
+  .filter((check) => !Number.isFinite(check.max) || check.bytes > check.max * KB)
+  .map((check) => `${check.label} exceeded: ${check.bytes} bytes vs ${check.max} KiB`)
 
 forbiddenInitialAssets.forEach((asset) => {
   failures.push(`Charting chunk must stay lazy, but ${asset} is in the initial script/preload set`)

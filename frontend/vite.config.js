@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 import { visualizer } from "rollup-plugin-visualizer"
+import { precompress } from "./scripts/precompress.mjs"
 import { swPrecache } from "./scripts/sw-precache.mjs"
 import { createPrivateProxyLogger } from "./scripts/private-proxy-logger.mjs"
 
@@ -53,6 +54,7 @@ export default defineConfig(({ mode }) => {
         },
       },
       swPrecache(buildInfo),
+      precompress(),
       react(),
       tailwindcss(),
       ...(analyze
@@ -70,17 +72,11 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         output: {
-          // Keep React + Radix in one chunk to prevent cross-chunk circular init issues
-          // while still splitting large optional dependencies for startup performance.
+          // Share the React runtime, and let Rollup place optional Radix
+          // primitives with the routes that actually import them.
           manualChunks(id) {
             if (!id.includes("node_modules")) return undefined
-            if (
-              id.includes("react-dom") ||
-              id.includes("react/") ||
-              id.includes("@radix-ui") ||
-              id.includes("@floating-ui") ||
-              id.includes("react-remove-scroll")
-            ) return "vendor-core"
+            if (/\/node_modules\/(react|react-dom|react-helmet-async|scheduler)\//.test(id)) return "vendor-core"
             if (id.includes("react-router")) return "vendor-router"
             if (id.includes("@tanstack/react-query") || id.includes("@tanstack/query-core")) return "vendor-query"
             if (
