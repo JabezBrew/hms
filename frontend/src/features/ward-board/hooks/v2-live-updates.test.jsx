@@ -81,7 +81,7 @@ describe('useWardBoardLiveUpdates in Rust V2 mode', () => {
       isConnected: false,
       connectionError: null,
     });
-    expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', false, expect.any(Function), undefined);
+    expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', false, expect.any(Function), undefined, expect.any(Function));
     expect(WardBoardWebSocket).not.toHaveBeenCalled();
     expect(websocketMocks.connect).not.toHaveBeenCalled();
   });
@@ -99,9 +99,9 @@ describe('useWardBoardLiveUpdates in Rust V2 mode', () => {
     }, { wrapper: createWrapper(queryClient) });
 
     await waitFor(() => expect(result.current.board.isSuccess).toBe(true));
-    expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', true, expect.any(Function), wardId);
+    expect(useRustRealtime).toHaveBeenLastCalledWith('ward_board', true, expect.any(Function), wardId, expect.any(Function));
     const [query] = queryClient.getQueryCache().getAll();
-    expect(query.options.refetchInterval).toBe(30_000);
+    expect(query.options.refetchInterval(query)).toBe(30_000);
     expect(JSON.stringify(query.queryKey)).not.toContain(filters.patient);
     act(() => useRustRealtime.mock.lastCall[2]());
     expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: query.queryKey, exact: true, type: 'active' });
@@ -124,6 +124,20 @@ describe('useWardBoardLiveUpdates in Rust V2 mode', () => {
 });
 
 describe('ward-board realtime cache patches', () => {
+  it('keeps legacy event patches out of authorization-scoped Rust queries', () => {
+    const client = createQueryClient();
+    const key = wardBoardKeys.board({ ward_id: 'ward-1' }, 'authorized-selection');
+    const page = { results: [{ tasks: [{ id: 'task-1', status: 'open' }] }] };
+    client.setQueryData(key, page);
+    expect(patchWardBoardTaskDelta(client, {
+      event_type: 'ward_board.task_state_changed', entity_id: 'task-1', patch: { status: 'completed' },
+    })).toBe(false);
+    expect(patchWardBoardQueueStatus(client, {
+      event_type: 'ward_board.queue_status_updated', patch: { open_tasks: 3 },
+    })).toBe(false);
+    expect(client.getQueryData(key)).toBe(page);
+  });
+
   it('patches task state without refetching the full board', () => {
     const queryClient = createQueryClient();
     const key = wardBoardKeys.board({ ward_id: 'ward-1' });

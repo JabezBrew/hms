@@ -1,4 +1,5 @@
 import { useReducer } from 'react';
+import { validRealtimePatch } from '@/hooks/websocket/realtimeDelta';
 
 const LIVE_UPDATE_CONNECTION_INITIAL_STATE = Object.freeze({
   isConnected: false,
@@ -110,4 +111,51 @@ export function patchDashboardProjectionFreshness(
     return next;
   });
   return patched;
+}
+
+const PENDING_SNAPSHOT_QUIET_MS = 1_000;
+
+// A dashboard event dates the server projection, not the metrics we read over
+// HTTP. Keep the snapshot's generated_at, stale flag and cache age intact.
+export function patchRustDashboardFreshness(client, queryKey, delta, context) {
+  const { facility_id: facility, active_profile: profile } = context ?? {};
+  if (!profile || !validRealtimePatch('dashboard', delta, facility)) return false;
+
+  const filters = { queryKey, exact: true, type: 'active' };
+  const query = client.getQueryCache().find(filters);
+  const state = query?.state;
+  const meta = state?.data?.meta;
+  if (state?.status !== 'success' || state.isInvalidated || state.fetchStatus !== 'idle'
+    || meta?.deployment_profile !== profile || !Array.isArray(state.data.metrics)
+    || !Number.isFinite(Date.parse(meta.generated_at))) return false;
+
+  if (Date.parse(delta.occurred_at) <= Date.parse(meta.projection_fresh_at ?? meta.generated_at)) return true;
+  // Already advertising a pending projection. Leave the last second of
+  // the in-progress polling window untouched, even if updates keep coming.
+  const interval = query.options.refetchInterval;
+  if (meta.realtime_freshness && typeof interval === 'function') {
+    const remaining = interval(query);
+    if (Number.isFinite(remaining) && remaining <= PENDING_SNAPSHOT_QUIET_MS) return true;
+  }
+
+  const { event_type, entity_type, version, occurred_at } = delta;
+  client.setQueriesData(filters, current => ({
+    ...current,
+    meta: {
+      ...current.meta,
+      projection_fresh_at: occurred_at,
+      realtime_freshness: { event_type, entity_type, version, occurred_at },
+    },
+  }), { updatedAt: state.dataUpdatedAt });
+  return true;
+}
+
+// TanStack restarts its interval on every cache update. A stream of metadata
+// must not postpone the next authorized read of the actual metrics.
+export function dashboardSnapshotInterval(interval) {
+  if (typeof interval !== 'number' || interval <= 0) return interval;
+  return ({ state }) => {
+    if (!state.data?.meta?.realtime_freshness || state.fetchStatus !== 'idle' || state.status !== 'success') return interval;
+    return Math.min(interval, Math.max(1, state.dataUpdatedAt + interval - Date.now()));
+  };
 }

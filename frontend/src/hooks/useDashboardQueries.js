@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { dashboardsApi } from '@/features/dashboards/api';
 import { useAuth } from '@/lib/auth';
+import { dashboardSnapshotInterval } from '@/features/dashboards/hooks/realtimePatchesLiveUpdates';
 import { useDoctorDashboardLiveUpdates } from '@/features/dashboards/hooks/useDoctorDashboardLiveUpdates';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 import { hasQueryPrefix, invalidateQueriesMatching } from '@/shared/lib/queryInvalidation';
@@ -109,10 +110,10 @@ export function useAdminDashboardV2Summary(filters = {}, options = {}) {
   return useQuery({
     queryKey: dashboardKeys.adminV2Root(normalizedFilters),
     queryFn: ({ signal }) => dashboardsApi.getAdminDashboardV2(normalizedFilters, { signal }),
-    refetchInterval: DEFAULT_REFETCH_INTERVAL,
     refetchIntervalInBackground: false,
     staleTime: 10000,
     ...options,
+    refetchInterval: dashboardSnapshotInterval(options.refetchInterval ?? DEFAULT_REFETCH_INTERVAL),
     enabled: (options.enabled ?? true) && Boolean(facilityCode),
   });
 }

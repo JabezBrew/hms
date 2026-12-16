@@ -100,6 +100,8 @@ pub(crate) struct RealtimeUpgradeQuery {
     order_id: Option<Uuid>,
     #[serde(default)]
     continuous: bool,
+    #[serde(default)]
+    patches: bool,
 }
 
 pub(crate) async fn realtime_ws(
@@ -133,7 +135,15 @@ pub(crate) async fn realtime_ws(
             .write_buffer_size(0)
             .max_write_buffer_size(4096)
             .on_upgrade(move |socket| {
-                realtime::run_stream(socket, dashboard, replay, lease, stream, target)
+                realtime::run_stream(
+                    socket,
+                    dashboard,
+                    replay,
+                    lease,
+                    stream,
+                    target,
+                    query.patches,
+                )
             }));
     }
     Ok(ws.on_upgrade(move |mut socket| async move {

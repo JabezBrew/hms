@@ -223,6 +223,15 @@ Board and laboratory worklists keep their ordinary HTTP refresh paths. Socket
 acceptance through the production proxy and capacity measurement are separate
 deployment checks.
 
+Continuous clients can request `patches=true`. The initial frame, legacy
+clients, notifications, gaps and ambiguous changes use the metadata frame.
+On an exact change the server can additionally send `previous_version`
+and a closed `patch` object. Ordering is local to this connection. After
+reconnect, refresh the authorized HTTP snapshot before patching again.
+The target comes from the authorized subscription. Never take a new ward
+or order identity from a frame. See the
+[realtime patch policy](../performance/realtime-delta-optimistic-ui-policy.md).
+
 ## Persistence Contract Rules
 
 Repository Interfaces should describe product intent. SQL details should remain

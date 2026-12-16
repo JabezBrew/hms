@@ -3,6 +3,8 @@ import { specimenRejectionAvailable } from '@/features/laboratory/specimens/reje
 import { observationAdmitted } from '@/features/laboratory/ordered-definition/readScope';
 import { useAuth } from '@/lib/auth';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { useQueryClient } from '@tanstack/react-query';
+import { applyLabOrderStatus } from '@/features/laboratory/hooks/applyLabOrderStatus';
 import { useRustRealtime } from '@/hooks/websocket/useRustRealtime';
 import { userHasCapability } from '@/shared/lib/access';
 import { OrderedPanelsDetails } from '@/features/laboratory/ordered-definition/components/OrderedPanelsDetails';
@@ -454,20 +456,26 @@ const LabOrderDetailSlideOver = ({
   onSpecimenCollected,
   onResultsEntered,
   onWorklistRefresh,
+  worklistKey,
 }) => {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [collectDialogOpen, setCollectDialogOpen] = useState(false);
   const [resultEntryOpen, setResultEntryOpen] = useState(false);
 
-  const { data: order, isLoading, error, refetch } = useLabOrder(open ? orderId : null);
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const { data: order, isLoading, error, refetch, observationQueryKey: detailKey } = useLabOrder(open ? orderId : null);
   const admitted = observationAdmitted(order);
   const realtimeOrderId = open && admitted && typeof orderId === 'string'
     && order.id === orderId.toLowerCase() ? order.id : null;
   useRustRealtime('laboratory', Boolean(realtimeOrderId), () => {
     if (!realtimeOrderId || !observationAdmitted(order)) return;
-    void refetch({ cancelRefetch: false });
-    void onWorklistRefresh?.({ cancelRefetch: false });
-  }, realtimeOrderId);
+    // An earlier HTTP request can have observed a state older than this hint.
+    void refetch({ cancelRefetch: true });
+    void onWorklistRefresh?.({ cancelRefetch: true });
+  }, realtimeOrderId, delta => applyLabOrderStatus(queryClient, {
+    detailKey, worklistKey, order, orderId: realtimeOrderId, facilityId: user?.accessContext?.facility_id,
+  }, delta));
 
   const canCancel = order && !["completed", "cancelled"].includes(order.status);
   const specimenForResults = order?.specimens?.find(specimen => specimen.status !== 'rejected');
@@ -475,7 +483,6 @@ const LabOrderDetailSlideOver = ({
     || (specimenRejectionAvailable() && !specimenForResults && order.specimens?.length > 0
       && ['collected', 'received', 'processing'].includes(order.status)));
   const canEnterResults = Boolean(specimenForResults && ['received', 'processing'].includes(order.status));
-  const { user } = useAuth();
   const network = useReadOnlyMode({ optional: true });
   const canReject = open && specimenRejectionAvailable() && admitted
     && network?.networkConfirmed === true && network?.isReadOnly === false

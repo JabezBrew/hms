@@ -25,6 +25,8 @@ use crate::middleware::request_id::RequestId;
 use crate::network_access;
 use crate::state::{AppState, WeakAppState};
 
+mod patches;
+
 pub(crate) const ROUTE: &str = "/api/v2/realtime/ws";
 pub(crate) const PROTOCOL: &str = "hms.realtime.v2";
 const MAX_TOKEN_BYTES: usize = 8 * 1024;
@@ -718,6 +720,7 @@ pub(crate) async fn run_stream(
     mut lease: StreamLease,
     initial: super::PreparedRealtimeStream,
     target: Target,
+    allow_patches: bool,
 ) {
     let authorized = replay.authorize(&service.state, target).await;
     let expiry = authorized
@@ -749,6 +752,7 @@ pub(crate) async fn run_stream(
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut outstanding_ping = None;
     let mut version: i64 = 0;
+    let mut cursor = patches::Cursor::default();
     let receiver = lease.receiver.as_mut().expect("active realtime receiver");
     let mut next = Some(lease.source.snapshot(receiver));
 
@@ -760,17 +764,41 @@ pub(crate) async fn run_stream(
                     close(&mut socket, 1013, "Realtime unavailable").await;
                     break;
                 }
-                Sample::Ready { occurred_at, .. } => {
+                Sample::Ready {
+                    occurred_at,
+                    revision,
+                } => {
                     let Ok(ctx) = replay.authorize(&service.state, target).await else {
                         close(&mut socket, 4003, "Authorization ended").await;
                         break;
                     };
+                    let mut update = if allow_patches {
+                        cursor
+                            .observe(&service.state, &ctx, target, revision, occurred_at)
+                            .await
+                    } else {
+                        None
+                    };
+                    if !receiver.is_empty() {
+                        // A newer commit arrived during authorization or projection.
+                        // Reconcile via HTTP and rebuild the comparison point.
+                        cursor = patches::Cursor::default();
+                        update = None;
+                    }
                     let Some(remaining) = authorization_remaining(&ctx) else {
                         close(&mut socket, 4003, "Authorization ended").await;
                         break;
                     };
+                    let previous_version = version;
                     version = (version + 1).max(Utc::now().timestamp_millis());
-                    let frame = live_delta(&ctx, &initial, version, occurred_at);
+                    let frame = live_delta(
+                        &ctx,
+                        &initial,
+                        previous_version,
+                        version,
+                        occurred_at,
+                        update,
+                    );
                     let Ok(text) = frame else { break };
                     let write_budget =
                         remaining.min(expiry.saturating_duration_since(Instant::now()));
@@ -820,8 +848,10 @@ pub(crate) async fn run_stream(
                 }
             }
             changed = receiver.recv() => {
-                if matches!(changed, Err(broadcast::error::RecvError::Closed)) {
-                    break;
+                match changed {
+                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Lagged(_)) => cursor = patches::Cursor::default(),
+                    Ok(()) => {}
                 }
                 next = Some(lease.source.snapshot(receiver));
             }
@@ -843,22 +873,28 @@ pub(crate) fn authorization_remaining(ctx: &RequestContext) -> Option<Duration> 
 fn live_delta(
     ctx: &RequestContext,
     initial: &super::PreparedRealtimeStream,
+    previous_version: i64,
     version: i64,
     occurred_at: DateTime<Utc>,
+    update: Option<patches::Patch>,
 ) -> Result<String, ApiError> {
-    let payload = initial_realtime_delta(
-        ctx.facility_id,
-        initial.channel_kind,
-        true,
-        version,
-        occurred_at,
-    )?;
+    let payload = if let Some(update) = update {
+        update.payload(ctx.facility_id, previous_version, version, occurred_at)?
+    } else {
+        serde_json::to_value(initial_realtime_delta(
+            ctx.facility_id,
+            initial.channel_kind,
+            true,
+            version,
+            occurred_at,
+        )?)
+        .map_err(|_| ApiError::conflict("realtime_delta_failed", "Realtime delta failed."))?
+    };
     let message = RealtimeMessage {
         message_type: "delta".to_owned(),
         channel_name: initial.channel_name.clone(),
         generated_at: Utc::now(),
-        payload: serde_json::to_value(payload)
-            .map_err(|_| ApiError::conflict("realtime_delta_failed", "Realtime delta failed."))?,
+        payload,
     };
     serde_json::to_string(&message)
         .map_err(|_| ApiError::conflict("realtime_delta_failed", "Realtime delta failed."))

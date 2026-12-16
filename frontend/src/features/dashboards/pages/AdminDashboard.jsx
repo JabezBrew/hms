@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
-import { getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import {
   dashboardKeys,
@@ -39,7 +39,6 @@ import {
   DASHBOARD_FEATURES,
   filterDashboardItemsByFeature,
 } from '@/features/dashboards/utils/moduleGates';
-import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
@@ -204,7 +203,8 @@ export default function AdminDashboard() {
   const navigate = useNavigate();
   const { facilityCode, user } = useAuth();
   const rustV2Mode = isRustV2ApiMode();
-  const scope = rustV2Mode ? requestAuthorizationScope(user, getV2ClientScopeKey()) : null;
+  const currentScope = useAuthScope(user);
+  const scope = rustV2Mode ? currentScope : null;
   const dashboardDescription = rustV2Mode ? undefined : 'Operational command center for capacity, workforce, and compliance';
   const [window, setWindow] = useState('today');
   const [expanded, setExpanded] = useState({
@@ -467,7 +467,7 @@ export default function AdminDashboard() {
             <OperationalPostureCard
               generatedAt={generatedAt}
               isLiveConnected={isLiveConnected}
-              isStale={Boolean(dashboardData?.meta?.stale)}
+              isStale={Boolean(dashboardData?.meta?.stale || (rustV2Mode && dashboardData?.meta?.projection_fresh_at))}
             />
             {rustV2Mode ? <NativeDashboardMetrics data={dashboardData} /> : <>
               <MetricCardsGrid loading={summaryQuery.isLoading} metricCards={metricCards} />

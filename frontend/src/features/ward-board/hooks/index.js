@@ -10,6 +10,9 @@ import { WardBoardWebSocket } from '@/lib/websocket';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 import { authorizationScope } from '@/shared/lib/authorizationScope';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
+import {
+  applyWardDelta, reconcileWardDrawers, refreshWard, supportsQueuePatch, wardSnapshotInterval, withAdmissionKeys,
+} from './wardRealtime';
 
 const baseKeys = createKeyFactory('ward-board');
 
@@ -30,6 +33,11 @@ export const wardBoardKeys = {
   patients: () => [...baseKeys.all, 'patients'],
   patientScoped: (patientId, admissionId, scope) => [...baseKeys.all, 'patients', scope, hashQueryValue(JSON.stringify([patientId, admissionId]))],
   patient: (patientId) => [...baseKeys.all, 'patients', hashQueryValue(patientId)],
+};
+
+const legacyBoardLists = {
+  queryKey: wardBoardKeys.lists(),
+  predicate: ({ queryKey }) => !queryKey.at(-1)?.scope,
 };
 
 const BOARD_REFRESH_INTERVAL = 30_000;
@@ -298,7 +306,7 @@ export function patchWardBoardTaskDelta(queryClient, event, options = {}) {
   }
 
   let patched = false;
-  queryClient.setQueriesData({ queryKey: wardBoardKeys.lists() }, (current) => {
+  queryClient.setQueriesData(legacyBoardLists, (current) => {
     const next = patchWardBoardData(current, delta, options);
     if (next !== current) {
       patched = true;
@@ -326,7 +334,7 @@ export function patchWardBoardQueueStatus(queryClient, event) {
   }
 
   let patched = false;
-  queryClient.setQueriesData({ queryKey: wardBoardKeys.lists() }, (current) => {
+  queryClient.setQueriesData(legacyBoardLists, (current) => {
     const next = patchWardBoardQueueData(current, delta);
     if (next !== current) {
       patched = true;
@@ -356,18 +364,37 @@ function buildTaskDeltaFromAction(data, variables, fallbackStatus = null) {
   };
 }
 
-export function useWardBoard(filters = {}, options = {}) {
+function useWardSelection(filters) {
   const { user } = useAuth();
   const scope = useAuthScope(user);
+  const detailScope = authorizationScope(user, getV2ClientScopeKey());
+  return {
+    boardKey: wardBoardKeys.board(filters, isRustV2ApiMode() ? scope : null),
+    detailKey: (row) => wardBoardKeys.patientScoped(row.patient_id, row.admission_id, detailScope),
+    facility: user?.accessContext?.facility_id,
+    ward: filters.scope === 'all' ? undefined : filters.ward_id ?? filters.ward,
+    filters,
+  };
+}
+
+export function useWardBoard(filters = {}, options = {}) {
+  const queryClient = useQueryClient();
   const rust = isRustV2ApiMode();
-  const queryKey = wardBoardKeys.board(filters, rust ? scope : null);
+  const { boardKey: queryKey, detailKey } = useWardSelection(filters);
   return useQuery({
     queryKey,
-    queryFn: ({ signal }) => wardBoardApi.getBoard(filters, { signal }),
+    queryFn: async ({ signal }) => {
+      const board = await wardBoardApi.getBoard(filters, { signal });
+      if (!rust) return board;
+      const page = supportsQueuePatch(filters) ? await withAdmissionKeys(board) : board;
+      signal?.throwIfAborted?.();
+      reconcileWardDrawers(queryClient, queryKey, detailKey, page);
+      return page;
+    },
     staleTime: 15 * 1000,
-    // The realtime projection covers placement. HTTP refresh also serves the
-    // rest of the board and stays available between socket connections.
-    refetchInterval: rust ? BOARD_REFRESH_INTERVAL : false,
+    // Realtime covers placement and task summaries. The rest of the board
+    // still needs a periodic authorized read.
+    refetchInterval: rust ? wardSnapshotInterval(BOARD_REFRESH_INTERVAL) : false,
     ...(rust ? { retry: false } : {}),
     placeholderData: (previousData, previousQuery) => {
       if (!rust) return previousData;
@@ -416,8 +443,8 @@ export function useWardBoardTaskAction() {
       if (isRustV2ApiMode() || variables?.action !== 'complete') {
         return null;
       }
-      await queryClient.cancelQueries({ queryKey: wardBoardKeys.lists() });
-      const previousBoardQueries = queryClient.getQueriesData({ queryKey: wardBoardKeys.lists() });
+      await queryClient.cancelQueries(legacyBoardLists);
+      const previousBoardQueries = queryClient.getQueriesData(legacyBoardLists);
       const previousPatient = variables.patientId
         ? queryClient.getQueryData(wardBoardKeys.patient(variables.patientId))
         : undefined;
@@ -451,7 +478,7 @@ export function useWardBoardTaskAction() {
         { patientId: variables?.patientId },
       );
       if (!patched) {
-        queryClient.invalidateQueries({ queryKey: wardBoardKeys.lists() });
+        queryClient.invalidateQueries(legacyBoardLists);
         if (variables?.patientId) {
           queryClient.invalidateQueries({
             queryKey: wardBoardKeys.patient(variables.patientId),
@@ -464,14 +491,10 @@ export function useWardBoardTaskAction() {
 
 function useRustWardBoardLiveUpdates(filters, enabled) {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const scope = useAuthScope(user);
-  const targetWard = filters.scope === 'all' ? undefined : filters.ward_id ?? filters.ward;
-  return useRustRealtime('ward_board', enabled && Boolean(targetWard), () => {
-    void queryClient.invalidateQueries({
-      queryKey: wardBoardKeys.board(filters, scope), exact: true, type: 'active',
-    });
-  }, targetWard);
+  const selection = useWardSelection(filters);
+  return useRustRealtime('ward_board', enabled && Boolean(selection.ward),
+    () => refreshWard(queryClient, selection), selection.ward,
+    (delta) => applyWardDelta(queryClient, selection, delta));
 }
 
 function useLegacyWardBoardLiveUpdates(wardScope, enabled) {
@@ -581,7 +604,7 @@ function useLegacyWardBoardLiveUpdates(wardScope, enabled) {
       if (patchWardBoardRealtimeDelta(queryClient, event)) {
         return;
       }
-      queryClient.invalidateQueries({ queryKey: wardBoardKeys.lists() });
+      queryClient.invalidateQueries(legacyBoardLists);
     };
 
     ws.on('connection.open', handleConnectionOpen);

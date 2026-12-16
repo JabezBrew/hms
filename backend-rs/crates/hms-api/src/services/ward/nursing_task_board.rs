@@ -19,6 +19,33 @@ impl NursingTaskBoardService {
     pub(super) fn new(state: AppState) -> Self {
         Self { state }
     }
+
+    /// Realtime already verified the selected board. Task identifiers require
+    /// the stronger nursing read grant and a fresh in-transaction ward proof.
+    pub(crate) async fn realtime_ward_tasks(
+        &self,
+        ctx: &hms_access::RequestContext,
+        ward_id: Uuid,
+        deadline: DateTime<Utc>,
+    ) -> Result<(String, Vec<hms_db::dashboard::RealtimeWardTasks>), ApiError> {
+        common::require_patient_workflow_access(
+            ctx,
+            self.state.facility_id(),
+            hms_domain::deployment::PermissionCode::WardView,
+        )?;
+        access::require(ctx, self.state.facility_id(), true)?;
+        let current = ctx
+            .authorization_deadline
+            .ok_or_else(ApiError::unauthorized)?;
+        hms_db::dashboard::realtime_ward_tasks(
+            self.state.db_pool(),
+            access::actor(ctx, deadline.min(current)),
+            ward_id,
+        )
+        .await
+        .map_err(|error| access::error(error, false))
+    }
+
     pub async fn list_nursing_tasks(
         &self,
         ctx: &hms_access::RequestContext,

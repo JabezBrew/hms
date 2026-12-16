@@ -29,6 +29,31 @@ Apply exact TanStack Query patches only when the delta contains enough non-PHI m
 
 Fall back to invalidation when the delta is incomplete or would require client-side reconstruction of clinical state.
 
+### Continuous Rust V2 sockets
+
+Clients opt in with `continuous=true&patches=true`. The server rechecks
+authorization on delivery. It compares successive committed projections and
+can add a patch and the preceding socket version to the envelope. The
+database notification only wakes the reader. Its transaction number never
+sets a socket version. Discard foreign scopes and replays. Gaps, unknown
+fields, unmatched active queries and overlapping HTTP reads require scoped
+reconciliation. A disconnect must not lose a queued refresh.
+
+- Ward patches require nursing access and the same placement revision. Match
+  the hashed admission against an authorized row in memory. A single
+  transition can include a task UUID, terminal status, counters, next due
+  time and queue timestamp. An insertion can update totals without creating
+  a task. Never advance handover freshness. An ambiguous change or a task
+  history exceeding 20 entries for an admission uses ordinary refresh.
+- Dashboard metadata can advertise a newer server snapshot. Keep totals,
+  the timestamp of the displayed figures and the HTTP polling deadline.
+- A lab status is valid only for the subscribed order and its current
+  visibility. Refresh any open detail, since a specimen or result change can
+  accompany the status. Never infer missing clinical fields from it.
+
+These values stay in authorized memory. Never persist a socket payload or
+include it in logs, traces or telemetry.
+
 ## Optimistic UI Categories
 
 Safe optimistic:

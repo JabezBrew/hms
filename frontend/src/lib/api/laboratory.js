@@ -49,7 +49,7 @@ function normalizeV2Limit(params = {}, fallback = 25) {
   return Math.min(parsed, 100);
 }
 
-function mapOrderStatusToV2(status) {
+export function mapOrderStatusToV2(status) {
   const normalized = String(status || '').toLowerCase();
   const aliases = {
     submitted: 'ordered',
@@ -66,7 +66,7 @@ function mapOrderStatusToV2(status) {
   return aliases[normalized] || undefined;
 }
 
-function mapOrderStatusFromV2(status) {
+export function mapOrderStatusFromV2(status) {
   const normalized = String(status || '').toLowerCase();
   const aliases = {
     ordered: 'ordered',

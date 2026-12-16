@@ -210,51 +210,62 @@ pub async fn realtime_ward_placement_revisions(
 ) -> anyhow::Result<Vec<(Uuid, String)>> {
     let rows = hms_observability::observe_db_query(
         "dashboard.realtime_ward_placement_revisions",
-        sqlx::query_as::<_, (Uuid, String)>(
-            r#"
-            SELECT ward.id, md5(concat((
-                SELECT string_agg(
-                    placement.id::text || ':' || placement.placement_revision || ':' || status.value,
-                    ',' ORDER BY status.value, placement.admitted_at DESC, placement.id DESC
-                )
-                FROM (VALUES ('admitted'), ('discharge_pending')) AS status(value)
-                CROSS JOIN LATERAL (
-                    SELECT a.id, a.placement_revision, a.admitted_at
-                    FROM admission_cases a
-                    JOIN patients p ON p.id = a.patient_id AND p.facility_id = a.facility_id
-                    WHERE a.facility_id = $1 AND a.ward_id = ward.id AND a.status = status.value
-                    ORDER BY a.admitted_at DESC, a.id DESC
-                    LIMIT 100
-                ) placement
-            ), ';', (
-                SELECT string_agg(
-                    task.id::text || ':' || extract(epoch FROM task.due_at) ||
-                    ':' || extract(epoch FROM task.updated_at),
-                    ',' ORDER BY task.due_at, task.id
-                )
-                FROM (
-                    SELECT t.id, t.due_at, t.updated_at
-                    FROM nursing_tasks t
-                    JOIN admission_cases a ON a.facility_id = t.facility_id
-                        AND a.id = t.admission_case_id AND a.patient_id = t.patient_id
-                        AND a.ward_id = t.service_ward_id
-                    JOIN patients p ON p.facility_id = a.facility_id AND p.id = a.patient_id
-                    WHERE t.facility_id = $1 AND t.service_ward_id = ward.id
-                      AND t.status = 'open' AND a.status IN ('admitted', 'discharge_pending')
-                    ORDER BY t.due_at, t.id
-                    LIMIT 100
-                ) task
-            )))
-            FROM unnest($2::uuid[]) AS target(id)
-            JOIN wards ward ON ward.id = target.id AND ward.facility_id = $1
-            "#,
-        )
+        sqlx::query_as::<_, (Uuid, String)>(concat!(
+            include_str!("dashboard/realtime_ward_revisions.sql"),
+            "SELECT ward_id, revision FROM revisions",
+        ))
         .bind(facility_id)
         .bind(wards)
         .fetch_all(pool),
     )
     .await?;
     Ok(rows)
+}
+
+/// Private input to the authorized per-socket comparison. Never serialize this
+/// snapshot onto a socket. Only an exact transition may produce a small patch.
+#[derive(Clone, Deserialize, Eq, PartialEq)]
+pub struct RealtimeWardTasks {
+    pub admission_id: Uuid,
+    pub admission_status: String,
+    pub placement_revision: i64,
+    pub open_tasks: i64,
+    pub overdue: i64,
+    pub next_nursing_task_due_at: Option<DateTime<Utc>>,
+    pub tasks: Vec<(Uuid, String, DateTime<Utc>)>,
+    /// Incomplete histories must fall back to an authorized HTTP read.
+    pub truncated: bool,
+}
+
+pub async fn realtime_ward_tasks(
+    pool: &PgPool,
+    mut actor: crate::ward::nursing_access::NursingActor,
+    ward_id: Uuid,
+) -> anyhow::Result<(String, Vec<RealtimeWardTasks>)> {
+    use crate::ward::nursing_access as access;
+    let mut tx = pool.begin().await?;
+    let wards = access::verify(&mut tx, &mut actor).await?;
+    access::ward(&wards, ward_id)?;
+    let (revision, sqlx::types::Json(mut rows)) = hms_observability::observe_db_query(
+        "dashboard.realtime_ward_tasks",
+        sqlx::query_as::<_, (String, sqlx::types::Json<Vec<RealtimeWardTasks>>)>(concat!(
+            include_str!("dashboard/realtime_ward_revisions.sql"),
+            include_str!("dashboard/realtime_ward_tasks.sql"),
+        ))
+        .bind(actor.facility_id)
+        .bind(&[ward_id][..])
+        .fetch_one(&mut *tx),
+    )
+    .await?;
+    access::deadline(&mut tx, &actor).await?;
+    tx.commit().await?;
+    for row in &mut rows {
+        if row.tasks.len() > 20 {
+            row.tasks.truncate(20);
+            row.truncated = true;
+        }
+    }
+    Ok((revision, rows))
 }
 
 /// Commit-backed order status revisions for exact authorized orders.

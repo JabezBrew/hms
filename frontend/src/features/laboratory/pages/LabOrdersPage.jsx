@@ -514,6 +514,7 @@ export default function LabOrdersPage() {
   // Fetch orders
   const {
     data: ordersData,
+    observationQueryKey: worklistKey,
     error: ordersError,
     isLoading,
     isFetching,
@@ -663,6 +664,7 @@ export default function LabOrdersPage() {
             orderId={selectedOrderId}
             onOrderCancelled={handleOrderCancelled}
             onWorklistRefresh={refetch}
+            worklistKey={worklistKey}
           />
         </>
       ) : (

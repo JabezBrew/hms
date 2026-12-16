@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetV2ApiClientForTests, configureV2ApiClient } from '@/lib/api/v2/client';
 import AdminDashboard from './AdminDashboard';
+import { dashboardKeys } from '@/hooks/useDashboardQueries';
 
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ facilityCode: 'HMS', user: { id: 'synthetic-admin' } }) }));
 vi.mock('@/components/layout/layout', () => ({ Layout: ({ children }) => children }));
@@ -41,6 +42,7 @@ function snapshot(metrics, meta = {}) {
 function openDashboard() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(<QueryClientProvider client={client}><MemoryRouter><AdminDashboard /></MemoryRouter></QueryClientProvider>);
+  return client;
 }
 
 describe('Rust Admin dashboard evidence', () => {
@@ -91,6 +93,23 @@ describe('Rust Admin dashboard evidence', () => {
     openDashboard();
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.queryByText('Waiting Visits')).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a newer projection from the timestamp and values of the last authorized read', async () => {
+    fetch.mockResolvedValueOnce(snapshot([waiting]));
+    const client = openDashboard();
+    const label = await screen.findByText('Waiting Visits');
+    const lastUpdate = screen.getByText(/^Last updated/).textContent;
+    const query = client.getQueryCache().find({ queryKey: dashboardKeys.adminV2Base(), exact: false, type: 'active' });
+    act(() => {
+      client.setQueryData(query.queryKey, value => ({
+        ...value, meta: { ...value.meta, projection_fresh_at: '2026-05-12T03:26:48Z' },
+      }));
+    });
+    expect(await screen.findByText('Refresh needed')).toBeVisible();
+    expect(screen.getByText(/^Last updated/).textContent).toBe(lastUpdate);
+    expect(within(label.parentElement).getByText('0')).toBeVisible();
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('drops previously admitted values after a refresh is denied', async () => {

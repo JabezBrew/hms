@@ -702,3 +702,181 @@ async fn persistence_rejects_new_empty_vitals_without_inventing_measurements() {
             .unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn realtime_ward_tasks_match_the_sample_and_bound_the_status_window() {
+    use hms_db::dashboard::{realtime_ward_placement_revisions, realtime_ward_tasks};
+
+    let f = Fixture::new().await;
+    let pool = f.db.pool();
+    let (user, _) = nurse(&f, f.ward, 0).await;
+    let mut scoped = actor(&f.db, user).await;
+    scoped.can_view_all_wards = false;
+    let (initial, cost) = hms_observability::with_request_query_counter(realtime_ward_tasks(
+        pool,
+        scoped.clone(),
+        f.ward,
+    ))
+    .await;
+    let (empty, rows) = initial.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].tasks.is_empty());
+    assert!(!rows[0].truncated);
+
+    let due = f.create().await;
+    let later = create_nursing_task_for_actor(
+        pool,
+        f.actor.clone(),
+        NewNursingTask {
+            due_at: Utc::now() + Duration::hours(1),
+            ..f.input()
+        },
+    )
+    .await
+    .unwrap();
+    let (revision, rows) = realtime_ward_tasks(pool, scoped.clone(), f.ward)
+        .await
+        .unwrap();
+    assert!(revision != empty);
+    let sampled = realtime_ward_placement_revisions(pool, f.actor.facility_id, &[f.ward])
+        .await
+        .unwrap();
+    assert!(sampled[0].1 == revision);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert!(row.admission_id == f.admission);
+    assert_eq!(row.admission_status, "admitted");
+    assert_eq!((row.open_tasks, row.overdue), (2, 1));
+    assert!(row.next_nursing_task_due_at == Some(due.due_at));
+    assert_eq!(row.tasks.len(), 2);
+    assert!(row.tasks.iter().all(|(_, status, _)| status == "open"));
+    assert!(!row.truncated);
+
+    decide_nursing_task_for_actor(pool, f.actor.clone(), due.id, NursingTaskStatus::Completed)
+        .await
+        .unwrap();
+    let (next, rows) = realtime_ward_tasks(pool, scoped.clone(), f.ward)
+        .await
+        .unwrap();
+    assert!(next != revision);
+    assert_eq!((rows[0].open_tasks, rows[0].overdue), (1, 0));
+    assert!(rows[0].next_nursing_task_due_at == Some(later.due_at));
+    assert!(rows[0]
+        .tasks
+        .iter()
+        .any(|(id, status, _)| *id == due.id && status == "completed"));
+
+    sqlx::query("INSERT INTO nursing_tasks(id,facility_id,admission_case_id,patient_id,ward_id,task_type,instruction,status,due_at) SELECT gen_random_uuid(),$1,$2,$3,$4,'observation','Synthetic','open',clock_timestamp()-interval '1 day' FROM generate_series(1,21)")
+        .bind(f.actor.facility_id).bind(f.admission).bind(f.patient).bind(f.ward)
+        .execute(pool).await.unwrap();
+    let (large, larger_cost) =
+        hms_observability::with_request_query_counter(realtime_ward_tasks(pool, scoped, f.ward))
+            .await;
+    let (_, rows) = large.unwrap();
+    assert_eq!(cost, larger_cost);
+    assert!(cost > 0 && cost <= 11);
+    assert_eq!((rows[0].open_tasks, rows[0].overdue), (22, 21));
+    assert_eq!(rows[0].tasks.len(), 20);
+    assert!(rows[0].truncated);
+}
+
+#[tokio::test]
+async fn realtime_ward_tasks_require_current_nursing_proof_and_assignment() {
+    use hms_db::dashboard::realtime_ward_tasks;
+
+    let f = Fixture::new().await;
+    let pool = f.db.pool();
+    f.create().await;
+    let (user, assignment) = nurse(&f, f.ward, 0).await;
+    let mut scoped = actor(&f.db, user).await;
+    scoped.can_view_all_wards = false;
+    assert!(realtime_ward_tasks(pool, scoped.clone(), f.ward)
+        .await
+        .is_ok());
+
+    let other =
+        f.db.scenario("realtime-other-ward")
+            .admission_case_with_available_bed()
+            .await
+            .unwrap();
+    let error = realtime_ward_tasks(pool, scoped.clone(), other.ward.id)
+        .await
+        .err()
+        .expect("unassigned target must fail closed");
+    assert_eq!(error.downcast_ref(), Some(&NursingError::WardDenied));
+
+    let mut expired = scoped.clone();
+    expired.valid_until = Utc::now() - Duration::seconds(1);
+    let error = realtime_ward_tasks(pool, expired, f.ward)
+        .await
+        .err()
+        .expect("expired proof must fail closed");
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&NursingError::AuthorizationExpired)
+    );
+
+    let mut stale = scoped.clone();
+    stale.permission_version += 1;
+    let error = realtime_ward_tasks(pool, stale, f.ward)
+        .await
+        .err()
+        .expect("stale permissions must fail closed");
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&NursingError::AuthorizationExpired)
+    );
+
+    sqlx::query("UPDATE ward_staff_assignments SET is_active=false WHERE id=$1")
+        .bind(assignment)
+        .execute(pool)
+        .await
+        .unwrap();
+    let error = realtime_ward_tasks(pool, scoped, f.ward)
+        .await
+        .err()
+        .expect("lost assignment must fail closed");
+    assert_eq!(error.downcast_ref(), Some(&NursingError::WardDenied));
+    feature_writer(&f, false).await;
+    let error = realtime_ward_tasks(pool, f.actor.clone(), f.ward)
+        .await
+        .err()
+        .expect("disabled nursing must fail closed");
+    assert_eq!(error.downcast_ref(), Some(&NursingError::FeatureDisabled));
+}
+
+#[tokio::test]
+async fn realtime_ward_tasks_exclude_malformed_tasks_and_follow_current_ward() {
+    use hms_db::dashboard::realtime_ward_tasks;
+    let f = Fixture::new().await;
+    let pool = f.db.pool();
+    let (user, _) = nurse(&f, f.ward, 0).await;
+    let mut scoped = actor(&f.db, user).await;
+    scoped.can_view_all_wards = false;
+    let other =
+        f.db.scenario("realtime-task-transfer")
+            .admission_case_with_available_bed()
+            .await
+            .unwrap();
+    let task = f.create().await;
+    hms_db::test_support::ward_lifecycle::move_admission(&f.db, f.admission, other.bed.id)
+        .await
+        .unwrap();
+    let (_, origin) = realtime_ward_tasks(pool, scoped, f.ward).await.unwrap();
+    assert!(origin.is_empty());
+    let (_, destination) = realtime_ward_tasks(pool, f.actor.clone(), other.ward.id)
+        .await
+        .unwrap();
+    assert_eq!(destination.len(), 1);
+    assert!(destination[0].tasks[0].0 == task.id);
+
+    sqlx::query("INSERT INTO nursing_tasks(id,facility_id,admission_case_id,patient_id,ward_id,task_type,instruction,status,due_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,'observation','Synthetic mismatch','open',clock_timestamp()-interval '1 day')")
+        .bind(f.actor.facility_id).bind(f.admission).bind(other.patient.id).bind(other.ward.id)
+        .execute(pool).await.unwrap();
+    let (_, incomplete) = realtime_ward_tasks(pool, f.actor.clone(), other.ward.id)
+        .await
+        .unwrap();
+    assert_eq!(incomplete[0].tasks.len(), 1);
+    assert!(incomplete[0].tasks[0].0 == task.id);
+    assert!(incomplete[0].truncated);
+}
