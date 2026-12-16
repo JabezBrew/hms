@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::response::IntoResponse;
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use hms_domain::dashboard::{
     AdminCapacityQuery, AdminCapacitySummary, DashboardSnapshot, MarkNotificationReadRequest,
@@ -18,14 +19,17 @@ use crate::response::{ListResponse, ObjectResponse};
 use crate::services::dashboard::realtime::{self, AuthorizationReplay, Hub, Target, PROTOCOL};
 use crate::state::AppState;
 
-#[utoipa::path(get, path = "/api/v2/dashboards/snapshot", operation_id = "getDashboardSnapshot", tag = "dashboards", security(("bearerAuth" = [])), responses((status = 200, body = ObjectResponse<DashboardSnapshot>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/dashboards/snapshot", operation_id = "getDashboardSnapshot", tag = "dashboards", security(("bearerAuth" = [])), responses((status = 200, body = ObjectResponse<DashboardSnapshot>), (status = 304, description = "Not Modified"), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
 pub async fn dashboard_snapshot(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
-) -> Result<Json<ObjectResponse<DashboardSnapshot>>, ApiError> {
-    Ok(Json(
-        state.dashboard_service().dashboard_snapshot(&user).await?,
-    ))
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    Ok(state
+        .dashboard_service()
+        .dashboard_snapshot_bytes(&user)
+        .await?
+        .into_response_for(&headers))
 }
 
 #[utoipa::path(get, path = "/api/v2/dashboards/admin-v2/capacity", operation_id = "getAdminDashboardV2Capacity", tag = "dashboards", security(("bearerAuth" = [])), params(AdminCapacityQuery), responses((status = 200, body = ObjectResponse<AdminCapacitySummary>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]

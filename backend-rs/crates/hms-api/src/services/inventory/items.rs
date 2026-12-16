@@ -55,11 +55,17 @@ impl InventoryItemService {
         input: InventoryItemReviewedInput,
     ) -> Result<ObjectResponse<InventoryItemCommandReceipt>, ApiError> {
         let actor = self.actor(ctx, deadline)?;
-        Ok(object(
-            db::command(self.state.db_pool(), actor, input)
-                .await
-                .map_err(|e| error(e, true))?,
-        ))
+        let receipt = db::command(self.state.db_pool(), actor, input)
+            .await
+            .map_err(|e| error(e, true))?;
+        if receipt
+            .correction_revision
+            .as_ref()
+            .is_some_and(|revision| revision.before.name != revision.after.name)
+        {
+            self.state.invalidate_pharmacy_dispense_cache();
+        }
+        Ok(object(receipt))
     }
     pub async fn receipt(
         &self,

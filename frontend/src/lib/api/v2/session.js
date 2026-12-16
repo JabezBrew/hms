@@ -3,6 +3,7 @@ import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { publishFactorRequirement } from '@/shared/lib/factorRequiredSignal';
 import { activeTokenClock, clockGeneration, clockNow, invalidateServerClockReads, recordServerClockResponse, setActiveTokenClock } from '@/shared/lib/serverClock';
 
+import { CHRONICLE_STARTUP, createConditionalReads, supportsRevalidation } from './conditionalReads';
 import { apiErrorFromEnvelope } from './errors';
 import { attachReadDenial } from './readDenials';
 import { appendV2QueryParams, buildV2ApiUrl } from './runtime';
@@ -19,7 +20,7 @@ let isRefreshing = false;
 let refreshPromise = null;
 const scopeSubscribers = new Set();
 const FACTOR_REQUIRED_CODES = new Set(['passkey_verification_required', 'password_confirmation_required', 'reauth_required']);
-const PATIENT_CHRONICLE_STARTUP_PATH = /^\/api\/v2\/patients\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/chronicle$/i;
+const conditionalReads = createConditionalReads();
 export function subscribeV2ClientScope(subscriber) { scopeSubscribers.add(subscriber); return () => scopeSubscribers.delete(subscriber); }
 // Denial currentness follows committed owner transitions, not observation-clock
 // invalidation or equivalent React reconfiguration. Compare the raw transport
@@ -29,10 +30,17 @@ let readOwner = null; let readOwnerEpoch = 0;
 function observeReadOwner() {
   let owner = null;
   try { const principal = currentNetworkPrincipal(); owner = [getAccessToken(), getFacilityCode(), currentNetworkAuthorityScope(), currentNetworkReadOwnerValue(), principal?.id, principal?.facility_id, principal?.active_profile, principal?.session_version, principal?.permission_version]; } catch { /* Unknown owner invalidates existing denial witnesses. */ }
-  if (!owner || !readOwner || owner.some((value, index) => !Object.is(value, readOwner[index]))) { readOwner = owner; readOwnerEpoch++; }
+  if (!owner || !readOwner || owner.some((value, index) => !Object.is(value, readOwner[index]))) {
+    readOwner = owner;
+    readOwnerEpoch++;
+    conditionalReads.clear();
+  }
   return readOwnerEpoch;
 }
-subscribeNetworkOwner(observeReadOwner);
+subscribeNetworkOwner(() => {
+  observeReadOwner();
+  conditionalReads.observeNetwork(currentConfirmedNetworkDecision(getV2ClientScopeKey(), currentNetworkAuthorityScope()));
+});
 const publishScopeChange = () => { observeReadOwner(); invalidateServerClockReads(); scopeSubscribers.forEach((subscriber) => subscriber()); };
 
 function hashScopeValue(value) {
@@ -86,6 +94,8 @@ export function __resetV2ApiClientForTests() {
   isRefreshing = false;
   refreshPromise = null;
   scopeSubscribers.clear();
+  observeReadOwner();
+  conditionalReads.clear();
 }
 
 export function hasV2RefreshSessionHint() {
@@ -210,7 +220,21 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const querySnapshot = {};
   new URL(url, globalThis.location?.href || 'http://localhost').searchParams.forEach((value, key) => { querySnapshot[key] = key in querySnapshot ? [...(Array.isArray(querySnapshot[key]) ? querySnapshot[key] : [querySnapshot[key]]), value] : value; });
   const pathSnapshot = pathParams ? Object.fromEntries(Object.entries(pathParams).map(([key, value]) => [key, String(value)])) : undefined;
-  const retryConfig = { ...requestConfig, body: bodySnapshot, query: querySnapshot, pathParams: pathSnapshot };
+  const headerSnapshot = { ...requestHeaders };
+  const retryConfig = { ...requestConfig, body: bodySnapshot, query: querySnapshot, pathParams: pathSnapshot, headers: headerSnapshot };
+  // The owner may change while Web Crypto computes the key. Check the raw
+  // owner before dispatch, after the response, and after recovery bookkeeping.
+  let conditional = null;
+  if (method === 'GET' && body === undefined && !includeCsrf && !Object.keys(headerSnapshot).length
+    && supportsRevalidation(resolvedPath) && getAccessToken() && originPrincipal?.id
+    && originReadOwnerValue !== null && originAuthority && originalNetwork) {
+    const owner = observeReadOwner();
+    conditional = await conditionalReads.prepare(url);
+    if (signal?.aborted || owner !== observeReadOwner() || (conditional && !conditional.current())
+      || !originalSessionCurrent() || !originalNetworkCurrent() || !currentConfirmedNetworkDecision(originTransport, originAuthority)) {
+      throw new DOMException('The response context changed.', 'AbortError');
+    }
+  }
   // A lost file response grants no data and creates no workflow mutation.
   // The POST still uses the same writable-network, CSRF, and server proof checks.
   const tracked = isNetworkWorkflowWrite(method, path)
@@ -224,7 +248,8 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     assertNetworkRequestAllowed({ method, path, transportScope: originTransport });
     assertSessionReady();
   } catch (error) { rejectWriteAttempt(attempt); throw error; }
-  const headers = { ...(requestHeaders || {}) };
+  const headers = { ...headerSnapshot };
+  if (conditional?.tag) headers['If-None-Match'] = conditional.tag;
 
   if (body !== undefined && !(body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
@@ -261,6 +286,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
       method,
       headers,
       credentials: 'include',
+      ...(method === 'GET' ? { cache: 'no-store' } : {}),
       signal,
       body: serializedBody,
     });
@@ -276,7 +302,8 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport
     && ['id', 'facility_id', 'active_profile', 'session_version', 'permission_version'].every((key) => currentNetworkPrincipal()?.[key] === originPrincipal[key]);
   const forbidden = response.status === 403;
-  const chronicleStartupDenied = forbidden && method === 'GET' && PATIENT_CHRONICLE_STARTUP_PATH.test(resolvedPath);
+  const chronicleStartupDenied = forbidden && method === 'GET' && CHRONICLE_STARTUP.test(resolvedPath);
+  if ((forbidden || response.status === 401) && admittedReadOwner === observeReadOwner()) conditionalReads.clear();
   const currentRequestScope = () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport;
   const admittedReadDenial = forbidden && (method === 'GET' || isLaboratoryPanelMembershipPreview(method, resolvedPath)) && !tracked
     && admittedReadOwner === observeReadOwner() && sameReadOwner();
@@ -294,8 +321,15 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const currentReadDenial = () => deniedReadOwner !== null && deniedReadOwner === observeReadOwner() && sameReadOwner();
   // Authorization denial invalidates earlier review even if its body is malformed.
   if (forbidden && !signal?.aborted) { try { await recordWriteRecoveryRead({ method, resolvedPath }, null, { denied: true, readEvidence, isCurrentScope: currentRequestScope }); } catch { /* A denial must not depend on recovery bookkeeping. */ } }
+  const currentRead = () => currentRequestScope() && originalSessionCurrent() && originalNetworkCurrent()
+    && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority))
+    && (!conditional || (admittedReadOwner === observeReadOwner() && conditional.current() && sameReadOwner()));
+  const revalidated = method === 'GET' && response.status === 304;
   let data;
-  try { data = await parseResponseBody(response); } catch (error) {
+  try {
+    if (revalidated && (!conditional || !currentRead())) throw new DOMException('The response context changed.', 'AbortError');
+    data = revalidated ? conditional.reuse(response) : await parseResponseBody(response);
+  } catch (error) {
     if (forbidden) data = { error: { code: 'request_denied', message: 'This request is not permitted in the current access context.' } };
     else { markWriteAttemptUncertain(attempt); attachWriteResponseMetadata(error, attempt); throw error; }
   }
@@ -304,7 +338,8 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   // offer its independently authorized emergency-access review.
   if (chronicleStartupDenied && data?.error?.code !== 'patient_access_denied'
     && currentRequestScope() && admittedReadOwner === observeReadOwner()) invalidateServerClockReads(true);
-  if (response.ok) {
+  if (response.ok || revalidated) {
+    if (conditional && !currentRead()) throw new DOMException('The response context changed.', 'AbortError');
     if (attempt && (!data || typeof data !== 'object' || !('data' in data))) {
       markWriteAttemptUncertain(attempt);
       const failure = apiErrorFromEnvelope(0, { error: { code: 'write_response_unconfirmed', message: 'The change may already be saved, but its response could not be confirmed. Review the affected workflow before making another change.' } });
@@ -314,8 +349,13 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     // Opt-in pure projection validation precedes both write confirmation and
     // recovery-read bookkeeping. Never acknowledge an unvalidated HTTP200.
     if (validateResponse !== undefined) {
-      try { if (typeof validateResponse !== 'function') throw new TypeError(); const validation = validateResponse(data); if (validation && typeof validation.then === 'function') throw new TypeError(); }
-      catch {
+      try {
+        if (typeof validateResponse !== 'function') throw new TypeError();
+        // Keep adapter-owned mutations out of both the server representation
+        // stored under its validator and the resulting recovery evidence.
+        const validation = validateResponse(conditional ? structuredClone(data) : data);
+        if (validation && typeof validation.then === 'function') throw new TypeError();
+      } catch {
         markWriteAttemptUncertain(attempt);
         const failure = apiErrorFromEnvelope(0, { error: { code: tracked ? 'write_response_unconfirmed' : 'laboratory_observation_unavailable', message: tracked
           ? 'The change may already be saved, but its response could not be confirmed. Review the affected workflow before making another change.'
@@ -324,10 +364,22 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
         throw failure;
       }
     }
+    // Pin the validated representation before any asynchronous recovery
+    // work. currentRead follows that revision through every review lease.
+    if (conditional) {
+      if (!currentRead()) throw new DOMException('The response context changed.', 'AbortError');
+      conditional.accept(response, data);
+    }
     confirmWriteAttempt(attempt, data);
-    if (!tracked) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport && originalSessionCurrent() && originalNetworkCurrent() && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority)) }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
+    if (!tracked) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: currentRead }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
     if (!tracked && signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    if (resolvedPath.startsWith('/api/v2/auth/') || resolvedPath === '/api/v2/admin/network-policy') recordServerClockResponse(data, { started: clockStarted, generation: clockEpoch, signal, token, method, path: resolvedPath, current: () => currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport });
+    if (conditional) {
+      if (!currentRead()) throw new DOMException('The response context changed.', 'AbortError');
+      // Bind the actual GET transport time only. A cached envelope never
+      // refreshes the auth or network clock budget.
+      recordServerClockResponse(data, { started: clockStarted, generation: clockEpoch, signal, method,
+        path: CHRONICLE_STARTUP.test(resolvedPath) ? '/api/v2/patients/{id}/chronicle' : resolvedPath, current: currentRead });
+    } else if (resolvedPath.startsWith('/api/v2/auth/') || resolvedPath === '/api/v2/admin/network-policy') recordServerClockResponse(data, { started: clockStarted, generation: clockEpoch, signal, token, method, path: resolvedPath, current: () => currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport });
     return data;
   }
 

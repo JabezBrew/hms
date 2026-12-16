@@ -1,5 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::header::{HeaderName, CACHE_CONTROL};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::Json;
 use hms_domain::care::CursorListQuery;
 use hms_domain::discharge_supply::DischargeListQuery;
@@ -30,7 +32,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::{NetworkContext, RequestContext};
-use crate::response::{ListResponse, ObjectResponse};
+use crate::response::{CachedJsonBytes, ListResponse, ObjectResponse};
 use crate::state::AppState;
 
 /// Bodyless nursing decisions reject silently discarded clinical fields.
@@ -98,6 +100,7 @@ impl axum::extract::FromRequest<AppState> for EmptyAdmissionClosureBody {
     params(WardListQuery),
     responses(
         (status = 200, description = "Wards list", body = ListResponse<WardListItem>),
+        (status = 304, description = "Not modified"),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse)
     )
@@ -105,15 +108,15 @@ impl axum::extract::FromRequest<AppState> for EmptyAdmissionClosureBody {
 pub async fn list_wards(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<WardListQuery>,
-) -> Result<Json<ListResponse<WardListItem>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_services()
-            .admin()
-            .list_wards(&user, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let response = state
+        .ward_services()
+        .admin()
+        .list_wards(&user, query)
+        .await?;
+    Ok(CachedJsonBytes::new(&response)?.into_response_for(&headers))
 }
 
 #[utoipa::path(
@@ -790,6 +793,7 @@ pub async fn create_bed(
     params(WardBoardGetQuery),
     responses(
         (status = 200, description = "Ward board", body = ListResponse<WardBoardItem>),
+        (status = 304, description = "Not modified"),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse)
     )
@@ -797,15 +801,15 @@ pub async fn create_bed(
 pub async fn ward_board(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<WardBoardGetQuery>,
-) -> Result<Json<ListResponse<WardBoardItem>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_services()
-            .admission_cases()
-            .ward_board(&user, query.into())
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let board = state
+        .ward_services()
+        .admission_cases()
+        .ward_board(&user, query.into())
+        .await?;
+    Ok(board.into_response_for(&headers))
 }
 
 #[utoipa::path(
@@ -825,14 +829,13 @@ pub async fn search_ward_board(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Json(query): Json<WardBoardQuery>,
-) -> Result<Json<ListResponse<WardBoardItem>>, ApiError> {
-    Ok(Json(
-        state
-            .ward_services()
-            .admission_cases()
-            .ward_board(&user, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let board = state
+        .ward_services()
+        .admission_cases()
+        .ward_board(&user, query)
+        .await?;
+    Ok(board.into_uncached_response())
 }
 
 #[utoipa::path(

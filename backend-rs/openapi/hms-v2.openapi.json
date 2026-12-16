@@ -81033,6 +81033,9 @@
             },
             "description": ""
           },
+          "304": {
+            "description": "Not modified"
+          },
           "400": {
             "content": {
               "application/json": {
@@ -81131,6 +81134,9 @@
               }
             },
             "description": "Clinical note templates"
+          },
+          "304": {
+            "description": "Not modified"
           },
           "401": {
             "content": {
@@ -84207,6 +84213,9 @@
               }
             },
             "description": ""
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "content": {
@@ -87850,6 +87859,9 @@
               }
             },
             "description": ""
+          },
+          "304": {
+            "description": "Not modified"
           },
           "401": {
             "content": {
@@ -98059,6 +98071,9 @@
             },
             "description": "Laboratory test catalog"
           },
+          "304": {
+            "description": "Not modified"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -108213,6 +108228,9 @@
             },
             "description": "Patient registry list"
           },
+          "304": {
+            "description": "Not modified"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -109127,6 +109145,9 @@
               }
             },
             "description": "Shaped Patient Chronicle startup"
+          },
+          "304": {
+            "description": "Not modified"
           },
           "401": {
             "content": {
@@ -117425,6 +117446,9 @@
             },
             "description": ""
           },
+          "304": {
+            "description": "Not modified"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -121881,6 +121905,9 @@
             },
             "description": "Deployment capabilities"
           },
+          "304": {
+            "description": "Not modified"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -123332,6 +123359,9 @@
             },
             "description": "Wards list"
           },
+          "304": {
+            "description": "Not modified"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -123767,6 +123797,9 @@
               }
             },
             "description": "Ward board"
+          },
+          "304": {
+            "description": "Not modified"
           },
           "401": {
             "content": {

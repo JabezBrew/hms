@@ -8,6 +8,8 @@ pub mod procurement_lifecycle;
 pub mod storage_locations;
 pub mod transfers;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::Json;
 use hms_domain::inventory::{
     ControlledDiscrepancyListItem, ControlledDiscrepancyListQuery, ControlledRegisterListQuery,
@@ -32,7 +34,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::RequestContext;
-use crate::response::{ListResponse, ObjectResponse};
+use crate::response::{CachedJsonBytes, ListResponse, ObjectResponse};
 use crate::state::AppState;
 
 #[utoipa::path(get,path="/api/v2/inventory/categories",operation_id="getInventoryCategories",tag="inventory",security(("bearerAuth"=[])),params(InventoryCategoriesQuery),responses((status=200,body=ListResponse<InventoryCategoryListItem>),(status=400,body=ApiErrorResponse),(status=401,body=ApiErrorResponse),(status=403,body=ApiErrorResponse)))]
@@ -56,19 +58,19 @@ pub async fn list_categories(
     ))
 }
 
-#[utoipa::path(get, path = "/api/v2/inventory/items", operation_id = "getInventoryItems", tag = "inventory", security(("bearerAuth" = [])), params(InventoryItemsQuery), responses((status = 200, body = ListResponse<InventoryItemListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/inventory/items", operation_id = "getInventoryItems", tag = "inventory", security(("bearerAuth" = [])), params(InventoryItemsQuery), responses((status = 200, body = ListResponse<InventoryItemListItem>), (status = 304, description = "Not modified"), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
 pub async fn list_items(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<InventoryItemsQuery>,
-) -> Result<Json<ListResponse<InventoryItemListItem>>, ApiError> {
-    Ok(Json(
-        state
-            .inventory_services()
-            .catalog()
-            .list_items(&user, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let response = state
+        .inventory_services()
+        .catalog()
+        .list_items(&user, query)
+        .await?;
+    Ok(CachedJsonBytes::new(&response)?.into_response_for(&headers))
 }
 
 #[utoipa::path(get, path = "/api/v2/inventory/dashboard-summary", operation_id = "getInventoryDashboardSummary", tag = "inventory", security(("bearerAuth" = [])), params(InventoryDashboardSummaryQuery), responses((status = 200, body = ObjectResponse<InventoryDashboardSummary>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
@@ -819,19 +821,19 @@ pub async fn create_controlled_movement(
     ))
 }
 
-#[utoipa::path(get, path = "/api/v2/pharmacy/dispenses", operation_id = "getPharmacyDispenses", tag = "pharmacy", security(("bearerAuth" = [])), params(InventoryListQuery), responses((status = 200, body = ListResponse<PharmacyDispenseListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
+#[utoipa::path(get, path = "/api/v2/pharmacy/dispenses", operation_id = "getPharmacyDispenses", tag = "pharmacy", security(("bearerAuth" = [])), params(InventoryListQuery), responses((status = 200, body = ListResponse<PharmacyDispenseListItem>), (status = 304, description = "Not modified"), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]
 pub async fn list_dispenses(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<InventoryListQuery>,
-) -> Result<Json<ListResponse<PharmacyDispenseListItem>>, ApiError> {
-    Ok(Json(
-        state
-            .inventory_services()
-            .pharmacy()
-            .list_dispenses(&user, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let dispenses = state
+        .inventory_services()
+        .pharmacy()
+        .list_dispenses(&user, query)
+        .await?;
+    Ok(dispenses.into_response_for(&headers))
 }
 
 #[utoipa::path(post, path = "/api/v2/pharmacy/dispenses", operation_id = "postPharmacyDispenses", tag = "pharmacy", security(("bearerAuth" = [])), request_body = CreatePharmacyDispenseRequest, responses((status = 200, body = ObjectResponse<PharmacyDispenseListItem>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]

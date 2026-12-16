@@ -1679,6 +1679,7 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
         .await
         .expect("assigned ward board succeeds");
     let assigned_board_status = assigned_board.status();
+    let assigned_board_tag = assigned_board.headers()["etag"].clone();
     let assigned_board_body = json_body(assigned_board).await;
     assert_eq!(
         assigned_board_status,
@@ -1686,6 +1687,35 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
         "{assigned_board_body}"
     );
     assert_eq!(assigned_board_body["data"].as_array().unwrap().len(), 1);
+
+    // Simulate another process removing just this assignment. The warm
+    // board and its validator must not outlive the actor's ward access.
+    hms_db::ward::deactivate_ward_staff_assignment(
+        &pool,
+        app.state().facility_id(),
+        Uuid::parse_str(primary_assignment_id).unwrap(),
+        owner_id,
+    )
+    .await
+    .unwrap()
+    .expect("assigned ward is removed");
+    let revoked_board = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/v2/wards/board?ward_id={ward_id}&limit=1"))
+                .header(AUTHORIZATION, format!("Bearer {assigned_scope_token}"))
+                .header("if-none-match", assigned_board_tag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked_board.status(), StatusCode::FORBIDDEN);
+    assert!(!revoked_board.headers().contains_key("etag"));
+    assert_eq!(
+        json_body(revoked_board).await["error"]["code"],
+        "ward_board_scope_denied"
+    );
 
     grant_test_permission(
         &app,

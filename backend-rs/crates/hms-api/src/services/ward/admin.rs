@@ -129,6 +129,7 @@ impl WardAdminService {
             ));
         }
 
+        let updating_name = name.is_some();
         let ward = hms_db::ward::update_ward(
             self.state.db_pool(),
             self.state.facility_id(),
@@ -143,6 +144,11 @@ impl WardAdminService {
         .map_err(|_| ApiError::conflict("ward_update_failed", "Ward could not be updated."))?
         .ok_or_else(|| ApiError::not_found("ward_not_found", "Ward was not found."))?;
 
+        if updating_name {
+            self.state.invalidate_ward_board_cache();
+            self.state.invalidate_patient_list_cache();
+            self.state.invalidate_patient_chronicle_cache();
+        }
         Ok(object(ward))
     }
 

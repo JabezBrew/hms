@@ -1,5 +1,7 @@
 use axum::extract::{rejection::JsonRejection, Path, Query, State};
 use axum::http::header::{HeaderName, CACHE_CONTROL};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::Json;
 use hms_domain::auth::{
     BreakGlassGrant, CurrentBreakGlassStatus, EndBreakGlassGrantsResponse,
@@ -96,6 +98,7 @@ pub async fn update_patient_contact_details(
     params(PatientListGetQuery),
     responses(
         (status = 200, description = "Patient registry list", body = ListResponse<PatientListItem>),
+        (status = 304, description = "Not modified"),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Patient access denied", body = ApiErrorResponse)
     )
@@ -103,14 +106,14 @@ pub async fn update_patient_contact_details(
 pub async fn list_patients(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<PatientListGetQuery>,
-) -> Result<Json<ListResponse<PatientListItem>>, ApiError> {
-    Ok(Json(
-        state
-            .patients_service()
-            .list_patients(&user, query.into())
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let patients = state
+        .patients_service()
+        .list_patients(&user, query.into())
+        .await?;
+    Ok(patients.into_response_for(&headers))
 }
 
 #[utoipa::path(
@@ -130,10 +133,9 @@ pub async fn search_patients(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
     Json(query): Json<PatientListQuery>,
-) -> Result<Json<ListResponse<PatientListItem>>, ApiError> {
-    Ok(Json(
-        state.patients_service().list_patients(&user, query).await?,
-    ))
+) -> Result<Response, ApiError> {
+    let patients = state.patients_service().list_patients(&user, query).await?;
+    Ok(patients.into_uncached_response())
 }
 
 #[utoipa::path(
@@ -351,6 +353,7 @@ pub async fn get_current_contexts(
     params(("id" = Uuid, Path, description = "Patient id"), ChronicleTimelineQuery),
     responses(
         (status = 200, description = "Shaped Patient Chronicle startup", body = ObjectResponse<PatientChronicleStartup>),
+        (status = 304, description = "Not modified"),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Patient access denied", body = ApiErrorResponse),
         (status = 404, description = "Patient not found", body = ApiErrorResponse)
@@ -359,15 +362,15 @@ pub async fn get_current_contexts(
 pub async fn get_patient_chronicle(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
     Query(query): Query<ChronicleTimelineQuery>,
-) -> Result<Json<ObjectResponse<PatientChronicleStartup>>, ApiError> {
-    Ok(Json(
-        state
-            .patients_service()
-            .get_patient_chronicle(&user, id, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let startup = state
+        .patients_service()
+        .get_patient_chronicle(&user, id, query)
+        .await?;
+    Ok(startup.response.into_response_for(&headers))
 }
 
 #[utoipa::path(

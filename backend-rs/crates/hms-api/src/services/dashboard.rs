@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use hms_db::dashboard::{self, NotificationCursor};
+use hms_db::dashboard::{self, DashboardProjectionRead, NotificationCursor};
 use hms_domain::capabilities::{deployment_capabilities_from_features, ALL_FEATURES};
 use hms_domain::dashboard::{
     AdminCapacityQuery, AdminCapacitySummary, DashboardSnapshot, MarkNotificationReadRequest,
@@ -13,11 +14,12 @@ use hms_domain::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
 use hms_events::RealtimeDeltaEnvelope;
 use serde_json::json;
 use sha2::Digest;
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::cursor_list;
 use crate::error::ApiError;
-use crate::response::{list, object, ListResponse, ObjectResponse, PageInfo};
+use crate::response::{list, object, CachedJsonBytes, ListResponse, ObjectResponse, PageInfo};
 use crate::state::AppState;
 
 pub(crate) mod realtime;
@@ -30,6 +32,47 @@ const MAX_CAPACITY_LIMIT: u8 = 25;
 #[derive(Clone)]
 pub struct DashboardService {
     state: AppState,
+}
+
+// The projection cache key includes user, session and permission versions,
+// profile, permissions and features. Both variants expire with that entry.
+pub(crate) struct CachedDashboardProjection {
+    pub(crate) projection: DashboardProjectionRead,
+    queued: OnceCell<CachedJsonBytes>,
+    unqueued: OnceCell<CachedJsonBytes>,
+}
+
+impl CachedDashboardProjection {
+    pub(crate) fn new(projection: DashboardProjectionRead) -> Self {
+        Self {
+            projection,
+            queued: OnceCell::new(),
+            unqueued: OnceCell::new(),
+        }
+    }
+
+    fn snapshot(
+        &self,
+        ctx: &hms_access::RequestContext,
+        refresh_queued: bool,
+    ) -> ObjectResponse<DashboardSnapshot> {
+        let mut snapshot = self
+            .projection
+            .snapshot
+            .clone()
+            .unwrap_or_else(|| empty_dashboard_snapshot(ctx));
+        snapshot.metrics = role_allowed_metrics(snapshot.metrics, ctx);
+
+        ObjectResponse {
+            data: snapshot,
+            meta: json!({
+                "generated_at": self.projection.generated_at,
+                "is_stale": self.projection.is_stale,
+                "refresh_queued": refresh_queued,
+                "ttl_seconds": dashboard::DASHBOARD_PROJECTION_TTL_SECONDS,
+            }),
+        }
+    }
 }
 
 pub struct PreparedRealtimeStream {
@@ -56,11 +99,38 @@ impl DashboardService {
         &self,
         ctx: &hms_access::RequestContext,
     ) -> Result<ObjectResponse<DashboardSnapshot>, ApiError> {
+        let (projection, refresh_queued) = self.snapshot_for_request(ctx).await?;
+        Ok(projection.snapshot(ctx, refresh_queued))
+    }
+
+    pub(crate) async fn dashboard_snapshot_bytes(
+        &self,
+        ctx: &hms_access::RequestContext,
+    ) -> Result<CachedJsonBytes, ApiError> {
+        let (projection, refresh_queued) = self.snapshot_for_request(ctx).await?;
+        let variant = if refresh_queued {
+            &projection.queued
+        } else {
+            &projection.unqueued
+        };
+        let bytes = variant
+            .get_or_try_init(|| async {
+                CachedJsonBytes::new(&projection.snapshot(ctx, refresh_queued))
+            })
+            .await?;
+        Ok(bytes.clone())
+    }
+
+    async fn snapshot_for_request(
+        &self,
+        ctx: &hms_access::RequestContext,
+    ) -> Result<(Arc<CachedDashboardProjection>, bool), ApiError> {
         require_dashboard_access(ctx, self.facility_id())?;
-        let capabilities = deployment_capabilities_for_context(ctx);
-        let projection = self
+        let cached = self
             .state
-            .dashboard_projection(ctx, capabilities.navigation)
+            .cached_dashboard_projection(ctx, || {
+                deployment_capabilities_for_context(ctx).navigation
+            })
             .await
             .map_err(|_| {
                 ApiError::conflict(
@@ -69,26 +139,14 @@ impl DashboardService {
                 )
             })?;
 
-        let refresh_queued =
-            projection.is_stale && self.state.claim_dashboard_projection_refresh_enqueue(ctx);
+        // A conditional read must still queue a refresh when the throttle permits.
+        let refresh_queued = cached.projection.is_stale
+            && self.state.claim_dashboard_projection_refresh_enqueue(ctx);
         if refresh_queued {
             self.enqueue_dashboard_projection_refresh(ctx.active_profile);
         }
 
-        let mut snapshot = projection
-            .snapshot
-            .unwrap_or_else(|| empty_dashboard_snapshot(ctx));
-        snapshot.metrics = role_allowed_metrics(snapshot.metrics, ctx);
-
-        Ok(ObjectResponse {
-            data: snapshot,
-            meta: json!({
-                "generated_at": projection.generated_at,
-                "is_stale": projection.is_stale,
-                "refresh_queued": refresh_queued,
-                "ttl_seconds": dashboard::DASHBOARD_PROJECTION_TTL_SECONDS,
-            }),
-        })
+        Ok((cached, refresh_queued))
     }
 
     fn enqueue_dashboard_projection_refresh(&self, profile: DeploymentProfile) {

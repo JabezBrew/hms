@@ -154,6 +154,7 @@ impl BedManagementService {
             }
         }
 
+        let updating_code = bed_code.is_some();
         let bed = hms_db::ward::update_bed(
             self.state.db_pool(),
             self.state.facility_id(),
@@ -168,6 +169,11 @@ impl BedManagementService {
         .map_err(|_| ApiError::conflict("bed_update_failed", "Bed could not be updated."))?
         .ok_or_else(|| ApiError::not_found("bed_not_found", "Bed was not found."))?;
 
+        if updating_code {
+            self.state.invalidate_ward_board_cache();
+            self.state.invalidate_patient_list_cache();
+            self.state.invalidate_patient_chronicle_cache();
+        }
         Ok(object(bed))
     }
 

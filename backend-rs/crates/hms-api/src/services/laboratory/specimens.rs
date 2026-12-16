@@ -96,6 +96,7 @@ impl LabSpecimensService {
             ApiError::conflict("specimen_create_failed", "Specimen could not be saved.")
         })?;
 
+        self.state.invalidate_ward_board_cache();
         Ok(object(specimen))
     }
 

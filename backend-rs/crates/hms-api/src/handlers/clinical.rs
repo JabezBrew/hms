@@ -1,4 +1,6 @@
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::Json;
 use hms_domain::care::CursorListQuery;
 use hms_domain::clinical::{
@@ -20,7 +22,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::RequestContext;
-use crate::response::{ListResponse, ObjectResponse};
+use crate::response::{CachedJsonBytes, ListResponse, ObjectResponse};
 use crate::state::AppState;
 
 #[utoipa::path(
@@ -32,6 +34,7 @@ use crate::state::AppState;
     params(hms_domain::clinical::MedicationCatalogQuery),
     responses(
         (status = 200, body = ListResponse<hms_domain::clinical::MedicationCatalogItem>),
+        (status = 304, description = "Not modified"),
         (status = 400, body = ApiErrorResponse),
         (status = 401, body = ApiErrorResponse),
         (status = 403, body = ApiErrorResponse)
@@ -40,14 +43,14 @@ use crate::state::AppState;
 pub async fn list_medication_catalog(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<hms_domain::clinical::MedicationCatalogQuery>,
-) -> Result<Json<ListResponse<hms_domain::clinical::MedicationCatalogItem>>, ApiError> {
-    Ok(Json(
-        state
-            .clinical_service()
-            .list_medication_catalog(&user, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let response = state
+        .clinical_service()
+        .list_medication_catalog(&user, query)
+        .await?;
+    Ok(CachedJsonBytes::new(&response)?.into_response_for(&headers))
 }
 
 #[utoipa::path(
@@ -59,6 +62,7 @@ pub async fn list_medication_catalog(
     params(GovernedNoteTemplateQuery),
     responses(
         (status = 200, description = "Clinical note templates", body = ListResponse<GovernedNoteTemplateItem>),
+        (status = 304, description = "Not modified"),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse)
     )
@@ -66,18 +70,18 @@ pub async fn list_medication_catalog(
 pub async fn list_note_templates(
     State(state): State<AppState>,
     network: crate::extractors::NetworkContext,
+    headers: HeaderMap,
     query: Result<Query<GovernedNoteTemplateQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<ListResponse<GovernedNoteTemplateItem>>, ApiError> {
-    Ok(Json(
-        state
-            .clinical_service()
-            .governed_templates(
-                &network.context,
-                super::clinical_notes::query(query)?,
-                network.authorization_deadline,
-            )
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let response = state
+        .clinical_service()
+        .governed_templates(
+            &network.context,
+            super::clinical_notes::query(query)?,
+            network.authorization_deadline,
+        )
+        .await?;
+    Ok(CachedJsonBytes::new(&response)?.into_response_for(&headers))
 }
 
 #[utoipa::path(

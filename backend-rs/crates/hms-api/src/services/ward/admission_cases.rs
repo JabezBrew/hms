@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::{common, staff_assignments};
 use crate::cursor_list::{self, CursorListError, CursorPage};
 use crate::error::ApiError;
-use crate::response::{object, ListResponse, ObjectResponse};
+use crate::response::{object, CachedJsonBytes, ListResponse, ObjectResponse};
 use crate::state::AppState;
 
 #[derive(Clone)]
@@ -28,7 +28,7 @@ impl AdmissionCasesService {
         &self,
         ctx: &hms_access::RequestContext,
         query: WardBoardQuery,
-    ) -> Result<ListResponse<WardBoardItem>, ApiError> {
+    ) -> Result<CachedJsonBytes, ApiError> {
         self.authorize_board_scope(ctx, query.ward_id).await?;
         let sort = query.sort.unwrap_or(WardBoardSort::Admitted);
         let page = ward_board_page_request(
@@ -59,6 +59,7 @@ impl AdmissionCasesService {
                 return Ok(response);
             }
         }
+        let generation = self.state.hot_read_generation();
         let rows = hms_db::ward::list_ward_board(
             self.state.db_pool(),
             self.state.facility_id(),
@@ -73,11 +74,17 @@ impl AdmissionCasesService {
         .await
         .map_err(|_| ApiError::conflict("ward_board_failed", "Ward board could not be loaded."))?;
 
-        let response =
-            common::page_response(rows, page_size, |item| ward_board_cursor_for(item, sort));
+        let response = CachedJsonBytes::new(&common::page_response(rows, page_size, |item| {
+            ward_board_cursor_for(item, sort)
+        }))?;
         if cacheable_hot_page && cache_utc_day == Utc::now().date_naive() {
-            self.state
-                .put_cached_ward_board(ctx, query.ward_id, page_size, response.clone());
+            self.state.put_cached_ward_board(
+                ctx,
+                query.ward_id,
+                page_size,
+                response.clone(),
+                generation,
+            );
         }
         Ok(response)
     }

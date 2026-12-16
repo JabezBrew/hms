@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::cursor_list;
 use crate::error::ApiError;
-use crate::response::{list, object, ListResponse, ObjectResponse, PageInfo};
+use crate::response::{list, object, CachedJsonBytes, ListResponse, ObjectResponse, PageInfo};
 use crate::state::AppState;
 
 mod contact_details;
@@ -179,7 +179,7 @@ pub struct PatientChronicleTimelineEntry {
     pub data: JsonValue,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 pub struct PatientChronicleActionAvailability {
     pub can_view_chronicle: bool,
     pub can_view_full_clinical: bool,
@@ -190,6 +190,15 @@ pub struct PatientChronicleActionAvailability {
     pub can_manage_admission: bool,
     pub can_request_break_glass: bool,
     pub read_only: bool,
+}
+
+#[derive(Clone)]
+pub struct CachedChronicleStartup {
+    pub(crate) response: CachedJsonBytes,
+    pub permissions: PatientChronicleActionAvailability,
+    access_source: ClinicalPatientAccessSource,
+    patient_updated_at: DateTime<Utc>,
+    include_unverified_lab_values: bool,
 }
 
 #[derive(Clone)]
@@ -214,7 +223,7 @@ impl PatientsService {
         &self,
         ctx: &hms_access::RequestContext,
         query: PatientListQuery,
-    ) -> Result<ListResponse<PatientListItem>, ApiError> {
+    ) -> Result<CachedJsonBytes, ApiError> {
         require_patient_registry_access(ctx, self.facility_id())?;
         let include_total = query.include_total.unwrap_or(false);
         let search = query
@@ -264,6 +273,7 @@ impl PatientsService {
         } else {
             None
         };
+        let generation = self.state.hot_read_generation();
         let fetch_limit = page.fetch_limit();
         let patients = hms_db::patients::list_patient_registry(
             self.pool(),
@@ -307,6 +317,7 @@ impl PatientsService {
                 "total_count": total_count,
             });
         }
+        let response = CachedJsonBytes::new(&response)?;
         if cacheable_hot_page {
             self.state.put_cached_patient_list(
                 ctx,
@@ -315,6 +326,7 @@ impl PatientsService {
                 ordering.cache_key(),
                 page_size,
                 response.clone(),
+                generation,
             );
         }
         Ok(response)
@@ -673,25 +685,25 @@ impl PatientsService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
         query: ChronicleTimelineQuery,
-    ) -> Result<ObjectResponse<PatientChronicleStartup>, ApiError> {
+    ) -> Result<CachedChronicleStartup, ApiError> {
         let page = chronicle_timeline_page_request(&query)?;
         let cacheable_startup = chronicle_startup_cacheable(&query);
+        let generation = self.state.hot_read_generation();
         let (patient, decision) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
-        // Reuse a scoped projection, never the authorization decision that populated it.
-        // A less privileged request must not inherit a protected note preview.
+        let permissions = chronicle_permissions(ctx, self.facility_id(), &decision);
+        let filters = chronicle_timeline_filters(&query, ctx, self.facility_id())?;
+        let include_unverified_lab_values = filters.include_unverified_lab_values;
+        // Audit and evaluate access on every request. Immutable bytes must match
+        // both the current projection and the authority reflected in the body.
         let cached_startup = || {
-            let mut response = self
-                .state
-                .cached_patient_chronicle_startup(ctx, id, page.limit)?;
-            let permissions = chronicle_permissions(ctx, self.facility_id(), &decision);
-            if response.data.permissions.can_view_full_clinical
-                != permissions.can_view_full_clinical
-            {
-                return None;
-            }
-            response.data.access_source = decision.source;
-            response.data.permissions = permissions;
-            Some(response)
+            self.state
+                .cached_patient_chronicle_startup(ctx, id, page.limit)
+                .filter(|cached| {
+                    cached.patient_updated_at == patient.updated_at
+                        && cached.access_source == decision.source
+                        && cached.permissions == permissions
+                        && cached.include_unverified_lab_values == include_unverified_lab_values
+                })
         };
         let _cache_guard = if cacheable_startup {
             if let Some(response) = cached_startup() {
@@ -709,7 +721,6 @@ impl PatientsService {
             None
         };
 
-        let filters = chronicle_timeline_filters(&query, ctx, self.facility_id())?;
         let startup = hms_db::clinical::patient_chronicle_startup_for_patient(
             self.pool(),
             &patient,
@@ -731,15 +742,25 @@ impl PatientsService {
             startup,
             page.limit,
             Utc::now(),
-            &decision,
-            ctx,
-            self.facility_id(),
+            decision.source,
+            permissions.clone(),
         );
 
-        let response = object(response);
+        let response = CachedChronicleStartup {
+            response: CachedJsonBytes::new(&object(response))?,
+            permissions,
+            access_source: decision.source,
+            patient_updated_at: patient.updated_at,
+            include_unverified_lab_values,
+        };
         if cacheable_startup {
-            self.state
-                .put_cached_patient_chronicle_startup(ctx, id, page.limit, response.clone());
+            self.state.put_cached_patient_chronicle_startup(
+                ctx,
+                id,
+                page.limit,
+                response.clone(),
+                generation,
+            );
         }
         Ok(response)
     }
@@ -982,6 +1003,7 @@ impl PatientsService {
 
         self.state.invalidate_patient_list_cache();
         self.state.invalidate_patient_chronicle_cache();
+        self.state.invalidate_ward_board_cache();
         hms_access::require_patient_demographics_access(ctx, &patient).map_err(|_| {
             ApiError::forbidden(
                 "patient_access_denied",
@@ -1578,9 +1600,8 @@ fn patient_chronicle_startup_from_read(
     read: hms_db::clinical::PatientChronicleStartupRead,
     timeline_page_size: u8,
     generated_at: DateTime<Utc>,
-    decision: &ClinicalPatientAccessDecision,
-    ctx: &hms_access::RequestContext,
-    facility_id: Uuid,
+    access_source: ClinicalPatientAccessSource,
+    permissions: PatientChronicleActionAvailability,
 ) -> PatientChronicleStartup {
     let patient_detail = PatientDetail::from(patient);
     let identity = PatientChronicleIdentitySummary {
@@ -1611,7 +1632,7 @@ fn patient_chronicle_startup_from_read(
     );
 
     PatientChronicleStartup {
-        access_source: decision.source,
+        access_source,
         patient: patient_detail,
         identity,
         generated_at,
@@ -1639,7 +1660,7 @@ fn patient_chronicle_startup_from_read(
             vitals: read.chart_entries.clone(),
         },
         timeline,
-        permissions: chronicle_permissions(ctx, facility_id, decision),
+        permissions,
         active_medications: read.active_medications,
         allergies: read.allergies.clone(),
         lab_results: labs,

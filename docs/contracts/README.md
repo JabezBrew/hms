@@ -151,6 +151,24 @@ names, raw URLs, or free-text clinical identifiers in keys. Never share cached
 patient, ward, dashboard, or search responses across users or facilities unless
 the response is proven identical for all authorized callers.
 
+### Conditional reads
+
+Only the eleven GET operations declaring 304 in the V2 schema support
+private revalidation. Session, permission, facility, network and resource
+checks precede validator matching. A matching weak ETag permits an empty
+304 for the current representation. Both 200 and 304 carry
+`Cache-Control: private, no-cache`, `Vary: Authorization, Accept-Encoding`
+and the validator. A 304 contributes zero bytes to the response histogram
+even if its Content-Length describes the matching 200. POST searches never
+use this path.
+
+The V2 transport uses a bounded memory-only cache and opts out of HTTP
+storage. Its keys digest the canonical request within the current read
+owner. Authority changes and denials invalidate cached representations.
+Only a current, explicitly revalidated response may supply fresh review
+evidence for an uncertain write. It cannot renew authentication or authorize
+a retry. Cached JSON never supplies session or network proof.
+
 ## Realtime Contract Rules
 
 WebSocket and realtime subscriptions must:

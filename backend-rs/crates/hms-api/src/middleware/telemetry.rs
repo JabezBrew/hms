@@ -99,6 +99,10 @@ fn facility_safe_from_headers(headers: &HeaderMap) -> String {
 }
 
 fn response_payload_bytes(response: &Response) -> Option<u64> {
+    // A 304 Content-Length describes the equivalent 200 representation.
+    if response.status() == axum::http::StatusCode::NOT_MODIFIED {
+        return Some(0);
+    }
     response
         .headers()
         .get(CONTENT_LENGTH)

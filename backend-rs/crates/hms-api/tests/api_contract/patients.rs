@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "patients/conditional_get.rs"]
+mod conditional_get;
 #[path = "patients/contact_details.rs"]
 mod contact_details;
 
@@ -1423,7 +1425,7 @@ async fn patient_chronicle_startup_hot_path_reuses_scoped_cache() {
         "offsite Chronicle startup must not reuse an onsite access-decision cache entry"
     );
     assert!(
-        offsite.data.permissions.read_only,
+        offsite.permissions.read_only,
         "offsite Chronicle startup should remain read-only"
     );
 }

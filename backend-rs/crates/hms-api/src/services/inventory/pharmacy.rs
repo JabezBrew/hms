@@ -10,7 +10,7 @@ use super::common::{
     require_pharmacy_dispense_list_access, require_positive,
 };
 use crate::error::ApiError;
-use crate::response::{object, ListResponse, ObjectResponse};
+use crate::response::{object, CachedJsonBytes, ObjectResponse};
 use crate::state::AppState;
 
 #[derive(Clone)]
@@ -35,7 +35,7 @@ impl PharmacyService {
         &self,
         ctx: &hms_access::RequestContext,
         query: InventoryListQuery,
-    ) -> Result<ListResponse<PharmacyDispenseListItem>, ApiError> {
+    ) -> Result<CachedJsonBytes, ApiError> {
         require_pharmacy_dispense_list_access(ctx, self.facility_id())?;
         let (cursor, page_size) = page_request(query)?;
         let cacheable_hot_page = cursor.is_none();
@@ -54,6 +54,7 @@ impl PharmacyService {
         } else {
             None
         };
+        let generation = self.state.hot_read_generation();
         let rows = hms_db::inventory::list_dispenses(
             self.pool(),
             self.facility_id(),
@@ -67,12 +68,12 @@ impl PharmacyService {
                 "Dispenses could not be loaded.",
             )
         })?;
-        let response = page_response(rows, page_size, |item| {
+        let response = CachedJsonBytes::new(&page_response(rows, page_size, |item| {
             encode_cursor(item.dispensed_at, item.id)
-        });
+        }))?;
         if cacheable_hot_page {
             self.state
-                .put_cached_pharmacy_dispenses(ctx, page_size, response.clone());
+                .put_cached_pharmacy_dispenses(ctx, page_size, response.clone(), generation);
         }
         Ok(response)
     }

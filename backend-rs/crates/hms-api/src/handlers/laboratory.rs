@@ -1,4 +1,6 @@
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::Json;
 use hms_domain::laboratory::{
     BulkCreateLabResultsRequest, BulkCreateLabResultsResponse, BulkVerifyLabResultsRequest,
@@ -13,7 +15,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiErrorResponse};
 use crate::extractors::RequestContext;
-use crate::response::{ListResponse, ObjectResponse};
+use crate::response::{CachedJsonBytes, ListResponse, ObjectResponse};
 use crate::state::AppState;
 
 #[utoipa::path(
@@ -25,6 +27,7 @@ use crate::state::AppState;
     params(LaboratoryCatalogQuery),
     responses(
         (status = 200, description = "Laboratory test catalog", body = ListResponse<LabTestCatalogItem>),
+        (status = 304, description = "Not modified"),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Permission denied", body = ApiErrorResponse)
     )
@@ -32,15 +35,15 @@ use crate::state::AppState;
 pub async fn list_test_catalog(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
+    headers: HeaderMap,
     Query(query): Query<LaboratoryCatalogQuery>,
-) -> Result<Json<ListResponse<LabTestCatalogItem>>, ApiError> {
-    Ok(Json(
-        state
-            .laboratory_services()
-            .catalog()
-            .list_test_catalog(&user, query)
-            .await?,
-    ))
+) -> Result<Response, ApiError> {
+    let response = state
+        .laboratory_services()
+        .catalog()
+        .list_test_catalog(&user, query)
+        .await?;
+    Ok(CachedJsonBytes::new(&response)?.into_response_for(&headers))
 }
 
 #[utoipa::path(

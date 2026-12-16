@@ -17,10 +17,8 @@ use hms_domain::auth::{
 };
 use hms_domain::capabilities::{deployment_capabilities_from_features, DeploymentCapabilities};
 use hms_domain::deployment::{DeploymentProfile, FeatureKey, NavigationManifest, PermissionCode};
-use hms_domain::inventory::PharmacyDispenseListItem;
-use hms_domain::patients::{PatientAdministrativeStatus, PatientListItem};
+use hms_domain::patients::PatientAdministrativeStatus;
 use hms_domain::search::SearchResourceType;
-use hms_domain::ward::WardBoardItem;
 use hms_events::DomainEventKind;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -34,8 +32,9 @@ use crate::auth::{issue_access_token, verify_access_token, AccessClaims};
 use crate::config::{AccountSetupDeliveryMode, Config, OpsAuthMode, OpsPrometheusConfig};
 use crate::ops_auth::{CloudflareAccessError, CloudflareAccessIdentity, CloudflareAccessVerifier};
 use crate::passwords::hash_password;
-use crate::response::{ListResponse, ObjectResponse};
-use crate::services::patients::PatientChronicleStartup;
+use crate::response::CachedJsonBytes;
+use crate::services::dashboard::CachedDashboardProjection;
+use crate::services::patients::CachedChronicleStartup;
 
 const HOT_READ_CACHE_MAX_ENTRIES: usize = 1024;
 const OMNI_SEARCH_CACHE_TTL: Duration = Duration::from_secs(30);
@@ -247,19 +246,22 @@ impl AuthCache {
 }
 
 struct HotReadCache {
+    // Serialize invalidation against publication only, never against DB work.
+    generation: RwLock<u64>,
     omni_search: TimedLruCache<OmniSearchCacheKey, OmniSearchResult>,
-    dashboard_projection: TimedLruCache<DashboardProjectionCacheKey, DashboardProjectionRead>,
+    dashboard_projection:
+        TimedLruCache<DashboardProjectionCacheKey, Arc<CachedDashboardProjection>>,
     patient_chronicle_startup:
-        TimedLruCache<PatientChronicleStartupCacheKey, ObjectResponse<PatientChronicleStartup>>,
-    patient_list: TimedLruCache<PatientListCacheKey, ListResponse<PatientListItem>>,
-    pharmacy_dispenses:
-        TimedLruCache<PharmacyDispenseCacheKey, ListResponse<PharmacyDispenseListItem>>,
-    ward_board: TimedLruCache<WardBoardCacheKey, ListResponse<WardBoardItem>>,
+        TimedLruCache<PatientChronicleStartupCacheKey, CachedChronicleStartup>,
+    patient_list: TimedLruCache<PatientListCacheKey, CachedJsonBytes>,
+    pharmacy_dispenses: TimedLruCache<PharmacyDispenseCacheKey, CachedJsonBytes>,
+    ward_board: TimedLruCache<WardBoardCacheKey, CachedJsonBytes>,
 }
 
 impl HotReadCache {
     fn new(max_entries: usize) -> Self {
         Self {
+            generation: RwLock::new(0),
             omni_search: TimedLruCache::new(max_entries),
             dashboard_projection: TimedLruCache::new(max_entries),
             patient_chronicle_startup: TimedLruCache::new(max_entries),
@@ -267,6 +269,24 @@ impl HotReadCache {
             pharmacy_dispenses: TimedLruCache::new(max_entries),
             ward_board: TimedLruCache::new(max_entries),
         }
+    }
+
+    fn publish(&self, observed: u64, put: impl FnOnce()) {
+        // A mutation may have completed while a miss was being hydrated.
+        if let Ok(current) = self.generation.read() {
+            if *current == observed {
+                put();
+            }
+        }
+    }
+
+    fn invalidate(&self, clear: impl FnOnce()) {
+        let mut generation = self
+            .generation
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        *generation = generation.wrapping_add(1);
+        clear();
     }
 }
 
@@ -1242,6 +1262,18 @@ impl AppState {
         ctx: &hms_access::RequestContext,
         navigation: NavigationManifest,
     ) -> Result<DashboardProjectionRead> {
+        Ok(self
+            .cached_dashboard_projection(ctx, || navigation)
+            .await?
+            .projection
+            .clone())
+    }
+
+    pub(crate) async fn cached_dashboard_projection(
+        &self,
+        ctx: &hms_access::RequestContext,
+        navigation: impl FnOnce() -> NavigationManifest,
+    ) -> Result<Arc<CachedDashboardProjection>> {
         let cache_key = DashboardProjectionCacheKey::from_context(self.inner.facility_id, ctx);
         if let Some(projection) = self
             .inner
@@ -1255,9 +1287,10 @@ impl AppState {
         let projection = hms_db::dashboard::read_dashboard_projection(
             &self.inner.pool,
             self.inner.facility_id,
-            navigation,
+            navigation(),
         )
         .await?;
+        let projection = Arc::new(CachedDashboardProjection::new(projection));
         self.inner.hot_read_cache.dashboard_projection.put(
             cache_key,
             projection.clone(),
@@ -1279,12 +1312,21 @@ impl AppState {
         )
     }
 
+    pub(crate) fn hot_read_generation(&self) -> u64 {
+        *self
+            .inner
+            .hot_read_cache
+            .generation
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+    }
+
     pub(crate) fn cached_ward_board(
         &self,
         ctx: &hms_access::RequestContext,
         ward_id: Option<Uuid>,
         page_size: u8,
-    ) -> Option<ListResponse<WardBoardItem>> {
+    ) -> Option<CachedJsonBytes> {
         let cache_key = WardBoardCacheKey::new(self.inner.facility_id, ctx, ward_id, page_size);
         self.inner.hot_read_cache.ward_board.get(&cache_key)
     }
@@ -1294,17 +1336,21 @@ impl AppState {
         ctx: &hms_access::RequestContext,
         ward_id: Option<Uuid>,
         page_size: u8,
-        response: ListResponse<WardBoardItem>,
+        response: CachedJsonBytes,
+        generation: u64,
     ) {
         let cache_key = WardBoardCacheKey::new(self.inner.facility_id, ctx, ward_id, page_size);
-        self.inner
-            .hot_read_cache
-            .ward_board
-            .put(cache_key, response, WARD_BOARD_CACHE_TTL);
+        let cache = &self.inner.hot_read_cache;
+        cache.publish(generation, || {
+            cache
+                .ward_board
+                .put(cache_key, response, WARD_BOARD_CACHE_TTL)
+        });
     }
 
     pub(crate) fn invalidate_ward_board_cache(&self) {
-        self.inner.hot_read_cache.ward_board.clear();
+        let cache = &self.inner.hot_read_cache;
+        cache.invalidate(|| cache.ward_board.clear());
     }
 
     pub(crate) fn cached_patient_list(
@@ -1314,7 +1360,7 @@ impl AppState {
         status: &Option<PatientAdministrativeStatus>,
         ordering: &str,
         page_size: u8,
-    ) -> Option<ListResponse<PatientListItem>> {
+    ) -> Option<CachedJsonBytes> {
         let cache_key = PatientListCacheKey::new(
             self.inner.facility_id,
             ctx,
@@ -1333,7 +1379,8 @@ impl AppState {
         status: &Option<PatientAdministrativeStatus>,
         ordering: &str,
         page_size: u8,
-        response: ListResponse<PatientListItem>,
+        response: CachedJsonBytes,
+        generation: u64,
     ) {
         let cache_key = PatientListCacheKey::new(
             self.inner.facility_id,
@@ -1343,10 +1390,12 @@ impl AppState {
             ordering,
             page_size,
         );
-        self.inner
-            .hot_read_cache
-            .patient_list
-            .put(cache_key, response, PATIENT_LIST_CACHE_TTL);
+        let cache = &self.inner.hot_read_cache;
+        cache.publish(generation, || {
+            cache
+                .patient_list
+                .put(cache_key, response, PATIENT_LIST_CACHE_TTL)
+        });
     }
 
     pub(crate) fn patient_list_cache_lock(
@@ -1372,7 +1421,8 @@ impl AppState {
     }
 
     pub(crate) fn invalidate_patient_list_cache(&self) {
-        self.inner.hot_read_cache.patient_list.clear();
+        let cache = &self.inner.hot_read_cache;
+        cache.invalidate(|| cache.patient_list.clear());
     }
 
     pub(crate) fn cached_patient_chronicle_startup(
@@ -1380,7 +1430,7 @@ impl AppState {
         ctx: &hms_access::RequestContext,
         patient_id: Uuid,
         page_size: u8,
-    ) -> Option<ObjectResponse<PatientChronicleStartup>> {
+    ) -> Option<CachedChronicleStartup> {
         let cache_key = PatientChronicleStartupCacheKey::new(
             self.inner.facility_id,
             ctx,
@@ -1398,7 +1448,8 @@ impl AppState {
         ctx: &hms_access::RequestContext,
         patient_id: Uuid,
         page_size: u8,
-        response: ObjectResponse<PatientChronicleStartup>,
+        response: CachedChronicleStartup,
+        generation: u64,
     ) {
         let cache_key = PatientChronicleStartupCacheKey::new(
             self.inner.facility_id,
@@ -1406,11 +1457,14 @@ impl AppState {
             patient_id,
             page_size,
         );
-        self.inner.hot_read_cache.patient_chronicle_startup.put(
-            cache_key,
-            response,
-            PATIENT_CHRONICLE_STARTUP_CACHE_TTL,
-        );
+        let cache = &self.inner.hot_read_cache;
+        cache.publish(generation, || {
+            cache.patient_chronicle_startup.put(
+                cache_key,
+                response,
+                PATIENT_CHRONICLE_STARTUP_CACHE_TTL,
+            )
+        });
     }
 
     pub(crate) fn patient_chronicle_startup_cache_lock(
@@ -1432,14 +1486,15 @@ impl AppState {
     }
 
     pub(crate) fn invalidate_patient_chronicle_cache(&self) {
-        self.inner.hot_read_cache.patient_chronicle_startup.clear();
+        let cache = &self.inner.hot_read_cache;
+        cache.invalidate(|| cache.patient_chronicle_startup.clear());
     }
 
     pub(crate) fn cached_pharmacy_dispenses(
         &self,
         ctx: &hms_access::RequestContext,
         page_size: u8,
-    ) -> Option<ListResponse<PharmacyDispenseListItem>> {
+    ) -> Option<CachedJsonBytes> {
         let cache_key = PharmacyDispenseCacheKey::new(self.inner.facility_id, ctx, page_size);
         self.inner.hot_read_cache.pharmacy_dispenses.get(&cache_key)
     }
@@ -1448,14 +1503,16 @@ impl AppState {
         &self,
         ctx: &hms_access::RequestContext,
         page_size: u8,
-        response: ListResponse<PharmacyDispenseListItem>,
+        response: CachedJsonBytes,
+        generation: u64,
     ) {
         let cache_key = PharmacyDispenseCacheKey::new(self.inner.facility_id, ctx, page_size);
-        self.inner.hot_read_cache.pharmacy_dispenses.put(
-            cache_key,
-            response,
-            PHARMACY_DISPENSE_CACHE_TTL,
-        );
+        let cache = &self.inner.hot_read_cache;
+        cache.publish(generation, || {
+            cache
+                .pharmacy_dispenses
+                .put(cache_key, response, PHARMACY_DISPENSE_CACHE_TTL)
+        });
     }
 
     pub(crate) fn pharmacy_dispenses_cache_lock(
@@ -1471,7 +1528,8 @@ impl AppState {
     }
 
     pub(crate) fn invalidate_pharmacy_dispense_cache(&self) {
-        self.inner.hot_read_cache.pharmacy_dispenses.clear();
+        let cache = &self.inner.hot_read_cache;
+        cache.invalidate(|| cache.pharmacy_dispenses.clear());
     }
 
     pub fn verify_access_token(
@@ -2858,6 +2916,18 @@ fn refresh_security_clock(
 mod clock_cache_tests {
     use super::*;
     use hms_domain::authorization_clock::AuthorizationClock;
+    #[test]
+    fn invalidation_rejects_an_older_in_flight_publication() {
+        let cache = super::HotReadCache::new(1);
+        let observed = *cache.generation.read().unwrap();
+        cache.invalidate(|| cache.patient_list.clear());
+        cache.publish(observed, || panic!("stale read published"));
+        let current = *cache.generation.read().unwrap();
+        let mut published = false;
+        cache.publish(current, || published = true);
+        assert!(published);
+    }
+
     #[test]
     fn returned_cache_clone_keeps_stored_monotonic_expiry_and_observation() {
         let original_started = Instant::now();
