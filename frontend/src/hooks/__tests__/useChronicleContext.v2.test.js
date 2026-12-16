@@ -45,6 +45,10 @@ describe('Rust V2 Chronicle context bridge', () => {
             },
             generated_at: '2026-05-12T09:00:00Z',
             notes: [],
+            summaries: { labs: [] },
+            lab_results: [],
+            timeline: { data: [] },
+            active_medications: [{ id: 'rx-1', medication_name: 'Amlodipine', status: 'active' }],
             problems: [
               {
                 id: 'problem-1',
@@ -139,6 +143,45 @@ describe('Rust V2 Chronicle context bridge', () => {
         }),
       }),
     );
+  });
+
+  it.each([[], [{ id: 'older', status: 'active' }]].map(medications => ({ medications })))(
+    'uses the independent active list from a compact startup and keeps print patient-wide ($medications.length active)',
+    async ({ medications }) => {
+      const data = {
+        patient: { id: 'synthetic' },
+        active_context: { encounter: { id: 'visit' }, admission: null },
+        notes: [{ id: 'note' }],
+        prescriptions: [{ id: 'recent', status: 'active' }],
+        summaries: {
+          medications,
+          labs: [],
+          problems: [{ label: 'Synthetic problem', status: 'active' }],
+          allergies: [{ substance: 'Synthetic allergen', status: 'active' }],
+          vitals: [{ entry_type: 'pulse', measured_at: '2026-05-12T08:00:00Z', value: '70' }],
+        },
+        timeline: { data: [] },
+      };
+      fetch.mockResolvedValueOnce(Response.json({ data }));
+      const context = await fetchChronicleContext('synthetic');
+      expect(context).toMatchObject({
+        active_encounter: null,
+        active_problems: [{ name: 'Synthetic problem' }],
+        allergies: [{ allergen: 'Synthetic allergen' }],
+        latest_vitals: { heart_rate: '70' },
+        chart_entries: data.summaries.vitals,
+        notes: data.notes,
+        prescriptions: data.prescriptions,
+      });
+      expect(context.active_medications.map(item => item.id)).toEqual(medications.map(item => item.id));
+    },
+  );
+
+  it('refuses malformed recorded labs before the print adapter can use the response', async () => {
+    fetch.mockResolvedValueOnce(Response.json({ data: {
+      patient: { id: 'synthetic' }, summaries: { labs: [{}] }, timeline: { data: [] },
+    } }));
+    await expect(fetchChronicleContext('synthetic')).rejects.toThrow();
   });
 
   it('preserves AbortError from Rust Chronicle context calls', async () => {

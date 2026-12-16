@@ -357,13 +357,17 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const chronicleStartupDenied = forbidden && method === 'GET' && CHRONICLE_STARTUP.test(resolvedPath);
   if ((forbidden || response.status === 401) && admittedReadOwner === observeReadOwner()) conditionalReads.clear();
   const currentRequestScope = () => !signal?.aborted && currentNetworkAuthorityScope() === originAuthority && getV2ClientScopeKey() === originTransport;
-  const admittedReadDenial = forbidden && (method === 'GET' || isLaboratoryPanelMembershipPreview(method, resolvedPath)) && !tracked
-    && admittedReadOwner === observeReadOwner() && sameReadOwner();
+  const deniedCurrentRead = forbidden && !tracked && admittedReadOwner === observeReadOwner() && sameReadOwner();
+  const admittedReadDenial = deniedCurrentRead && (method === 'GET' || isLaboratoryPanelMembershipPreview(method, resolvedPath));
+  // Invoice search may silence its optional observer, but it gets no GET
+  // denial witness and still invalidates network evidence like every other POST.
+  const notifyReadDenial = deniedCurrentRead && (method === 'GET'
+    || (method === 'POST' && resolvedPath === '/api/v2/billing/invoices/search'));
   const invalidateReadClock = forbidden && !chronicleStartupDenied && currentRequestScope();
   // Invalidation can tear down the query observer before its error reaches
   // React. Revoke only this still-current request's local state first. No
   // request, response or authority is exposed to the caller.
-  if (admittedReadDenial && method === 'GET' && typeof onReadDenied === 'function') {
+  if (notifyReadDenial && typeof onReadDenied === 'function') {
     try { onReadDenied(); } catch { /* Local cleanup cannot interrupt denial handling. */ }
   }
   if (invalidateReadClock) invalidateServerClockReads(true);

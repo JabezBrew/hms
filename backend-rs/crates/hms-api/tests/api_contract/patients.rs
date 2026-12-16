@@ -1490,21 +1490,51 @@ async fn patient_chronicle_startup_is_shaped_bounded_and_query_budgeted() {
     );
     let body: Value = serde_json::from_slice(&bytes).expect("response body is json");
 
-    assert_eq!(body["data"]["identity"]["id"], patient_id);
-    assert!(body["data"]["active_context"].is_object());
-    assert!(body["data"]["care_team"].is_array());
-    assert!(body["data"]["summaries"]["problems"].is_array());
-    assert!(body["data"]["summaries"]["allergies"].is_array());
-    assert!(body["data"]["summaries"]["medications"].is_array());
-    assert!(body["data"]["summaries"]["labs"].is_array());
-    assert!(body["data"]["encounters"].is_array());
-    let encounter_ids = body["data"]["encounters"]
+    let startup = &body["data"];
+    assert!(startup["patient"]["id"] == patient_id);
+    for field in ["patient_code", "display_name", "date_of_birth", "sex"] {
+        assert!(
+            startup["patient"][field].is_string(),
+            "missing patient.{field}"
+        );
+    }
+    for field in ["encounter", "admission"] {
+        assert!(startup["active_context"].get(field).is_some());
+    }
+    for field in ["problems", "allergies", "medications", "labs", "vitals"] {
+        assert!(
+            startup["summaries"][field].is_array(),
+            "missing summaries.{field}"
+        );
+    }
+    for field in ["care_team", "notes", "prescriptions"] {
+        assert!(startup[field].is_array(), "missing {field}");
+    }
+    for alias in [
+        "identity",
+        "active_encounter",
+        "active_admission",
+        "active_medications",
+        "allergies",
+        "lab_results",
+        "latest_vitals",
+        "problems",
+        "chart_entries",
+    ] {
+        assert!(
+            startup.get(alias).is_none(),
+            "redundant startup field {alias}"
+        );
+    }
+    assert!(startup["generated_at"].is_string());
+    assert!(startup["access_source"].is_string());
+    let encounter_ids = startup["encounters"]
         .as_array()
         .expect("encounters is an array")
         .iter()
         .filter_map(|encounter| encounter["id"].as_str())
         .collect::<std::collections::HashSet<_>>();
-    for entry in body["data"]["timeline"]["data"]
+    for entry in startup["timeline"]["data"]
         .as_array()
         .expect("timeline data is an array")
         .iter()
@@ -1512,14 +1542,13 @@ async fn patient_chronicle_startup_is_shaped_bounded_and_query_budgeted() {
         if let Some(encounter_id) = entry["encounter_id"].as_str() {
             assert!(
                 encounter_ids.contains(encounter_id),
-                "encounter-linked timeline entry {encounter_id} must be present in Chronicle visit focus options"
+                "encounter-linked timeline entry must be present in Chronicle visit focus options"
             );
         }
     }
-    assert!(body["data"]["timeline"]["results"].is_null());
-    assert!(body["data"]["timeline"]["data"].is_array());
-    assert_eq!(body["data"]["timeline"]["page"]["limit"], 20);
-    assert_eq!(body["data"]["permissions"]["can_view_chronicle"], true);
+    assert!(startup["timeline"].get("results").is_none());
+    assert_eq!(startup["timeline"]["page"]["limit"], 20);
+    assert_eq!(startup["permissions"]["can_view_chronicle"], true);
 }
 
 #[tokio::test]

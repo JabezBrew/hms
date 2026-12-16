@@ -1,3 +1,4 @@
+import { projectChronicleStartup, validateStartupResponse, validateTimelineResponse } from './chronicleStartup'
 import { labSummaryTime } from '../chronicle/labSummaryTime'
 import { clearPatientNoteDrafts } from '@/features/clinical-notes/noteDraftSession'
 import { patientsApi as basePatientsApi } from '@/lib/api/patients'
@@ -5,7 +6,7 @@ import { myPatientsApi } from '@/lib/api/my-patients'
 import { v2Request } from '@/lib/api/v2/client'
 import { handleV2ApiError } from '@/lib/api/v2/errors'
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials'
-import { observedLabResult, observationUnavailable, observationErrorCode } from '@/features/laboratory/ordered-definition/model'
+import { observedLabResult, observationErrorCode } from '@/features/laboratory/ordered-definition/model'
 
 function rethrowAbortError(error) {
   if (error?.name === 'AbortError') {
@@ -170,12 +171,12 @@ function adaptChronicleListResponse(response, patientId, fullClinical) {
 }
 
 function adaptChronicleStartup(response, patientId) {
-  const data = response?.data || response || {}
+  const data = projectChronicleStartup(response.data)
   if (!patientId || data.patient?.id !== patientId) {
     throw new Error('The selected patient could not be confirmed.')
   }
-  const activeEncounter = adaptEncounter(data.active_context?.encounter || data.active_encounter)
-  const activeAdmission = adaptAdmission(data.active_context?.admission || data.active_admission)
+  const activeEncounter = adaptEncounter(data.active_encounter)
+  const activeAdmission = adaptAdmission(data.active_admission)
   const encounters = Array.isArray(data.encounters)
     ? data.encounters.flatMap((encounter) => {
       const adaptedEncounter = adaptEncounter(encounter)
@@ -187,11 +188,7 @@ function adaptChronicleStartup(response, patientId) {
   if ([activeEncounter, activeAdmission, ...encounters].some(record => record?.patient_id && record.patient_id !== patientId)) {
     throw new Error('The patient for the selected visit could not be confirmed.')
   }
-  const labs = Array.isArray(data.lab_results)
-    ? data.lab_results.map(adaptLabResult)
-    : Array.isArray(data.summaries?.labs)
-      ? data.summaries.labs.map(adaptLabResult)
-      : []
+  const labs = data.lab_results.map(adaptLabResult)
 
   return {
     ...data,
@@ -204,25 +201,10 @@ function adaptChronicleStartup(response, patientId) {
     active_encounter: activeEncounter,
     active_admission: activeAdmission,
     encounters,
-    active_medications: data.active_medications || data.summaries?.medications || [],
-    allergies: data.allergies || data.summaries?.allergies || [],
-    problems: data.problems || data.summaries?.problems || [],
     lab_results: labs,
     summaries: { ...(data.summaries || {}), labs },
     timeline: adaptChronicleListResponse(data.timeline, patientId, data.permissions?.can_view_full_clinical),
   }
-}
-
-function validateTimelineResponse(response) {
-  if (!Array.isArray(response?.data)) throw observationUnavailable()
-  response.data.forEach(entry => adaptTimelineEntry(entry))
-}
-function validateStartupResponse(response) {
-  const data = response?.data
-  if (!data || !Array.isArray(data.lab_results) || !Array.isArray(data.summaries?.labs)) throw observationUnavailable()
-  data.lab_results.forEach(observedLabResult)
-  data.summaries.labs.forEach(observedLabResult)
-  validateTimelineResponse(data.timeline)
 }
 
 async function getPatientChronicleStartup(id, params = {}, options = {}) {

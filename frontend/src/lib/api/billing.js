@@ -833,6 +833,7 @@ export const billingApi = {
         const response = await v2Request({
           method: 'POST',
           path: '/api/v2/billing/invoices/search',
+          onReadDenied: options.onReadDenied,
           body: {
             limit: normalizeLimit(params),
             cursor: params.cursor || params.next_cursor,

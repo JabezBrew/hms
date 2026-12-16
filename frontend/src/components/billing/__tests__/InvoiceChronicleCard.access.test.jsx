@@ -4,9 +4,13 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { HelmetProvider } from 'react-helmet-async';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InvoiceChronicleCard from '../InvoiceChronicleCard';
 import { AuthContext } from '@/lib/auth/AuthContext';
+import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
+import { failure, json, networkDecision, token as sessionToken } from '@/features/auth/__tests__/fixtures';
+import { NetworkAccessBoundary } from '@/features/settings/network/NetworkAccessBoundary';
 import { ModeledReadOnlyModeProvider } from '@/tests/networkClockModel';
 import { adaptV2AuthTokenResponse } from '@/lib/api/auth';
 import { providerUser } from '@/features/auth/providerUser';
@@ -172,6 +176,60 @@ it('keeps a fresh server denial authoritative instead of showing an earlier cach
   render(tree()); assertNoInvoice();
   await waitFor(() => expect(client.getQueryCache().getAll().some(query => query.state.status === 'error')).toBe(true));
   assertNoInvoice(); expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['invalidate', 'expiry', 'session', 'patient'])('stops the invoice denial loop across actual network rechecks and recovers on %s', async recovery => {
+  let now = performance.now();
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  token = sessionToken(null, { id: actorId, facility_id: facilityId }).access_token;
+  let networks = 0, searches = 0, permitted = false;
+  globalThis.fetch.mockImplementation(async (url, request) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v2/auth/network-access') {
+      networks += 1;
+      return json(networkDecision(token));
+    }
+    if (path !== '/api/v2/billing/invoices/search') throw new Error('Unexpected operation');
+    searches += 1;
+    // Bound the negative control even if the regression returns.
+    return permitted ? response('SYNTHETIC-NEW', JSON.parse(request.body).patient_id)
+      : failure('permission_denied', searches <= 3 ? 403 : 503);
+  });
+  const mount = (target = patientId) => render(
+    <QueryClientProvider client={client}><AuthContext.Provider value={auth()}>
+      <MemoryRouter><HelmetProvider><BreadcrumbProvider><NetworkAccessBoundary>
+        <InvoiceChronicleCard patientId={target} />
+      </NetworkAccessBoundary></BreadcrumbProvider></HelmetProvider></MemoryRouter>
+    </AuthContext.Provider></QueryClientProvider>,
+  );
+  const denied = () => client.getQueryCache().findAll({ queryKey: billingKeys.invoices(), type: 'active' })
+    .some(query => query.state.error?.message === 'The billing summary is unavailable.');
+  const first = mount();
+  await waitFor(() => expect(denied()).toBe(true));
+  expect(networks).toBe(2);
+  expect(searches).toBe(1);
+  assertNoInvoice();
+  first.unmount();
+  const next = mount();
+  await waitFor(() => expect(denied()).toBe(true));
+  expect(searches).toBe(1);
+  assertNoInvoice();
+  const marker = JSON.stringify(client.getQueryData(billingKeys.chronicleInvoiceDenial()));
+  for (const value of [token, patientId, actorId, facilityId]) expect(marker).not.toContain(value);
+  permitted = true;
+  if (recovery === 'invalidate') {
+    await act(async () => client.invalidateQueries({ queryKey: billingKeys.invoices() }));
+  } else {
+    next.unmount();
+    if (recovery === 'expiry') now += 15_001;
+    if (recovery === 'session') {
+      token = sessionToken(null, { id: actorId, facility_id: facilityId, session_version: 2 }).access_token;
+      configureV2ApiClient({ getAccessToken: () => token });
+    }
+    mount(recovery === 'patient' ? '28282828-0000-4000-8000-000000000007' : patientId);
+  }
+  await screen.findByText('SYNTHETIC-NEW');
+  expect(searches).toBe(2);
 });
 
 it('preserves the legacy hook call without requiring Rust-only authority metadata', async () => {

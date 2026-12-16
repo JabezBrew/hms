@@ -91,6 +91,17 @@ export function prefetchPatientChronicleData(queryClient, patientId, options = {
   const mode = options.mode === PREFETCH_MODE.NAVIGATION
     ? PREFETCH_MODE.NAVIGATION
     : PREFETCH_MODE.HOVER
+  if (mode === PREFETCH_MODE.NAVIGATION && typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+    return
+  }
+
+  // The Rust Chronicle observer must obtain fresh authorization on mount.
+  // A speculative startup GET cannot satisfy its per-mount observation lease.
+  if (isRustV2ApiMode()) {
+    prefetchPatientDetailRoute()
+    return
+  }
+
   const prefetchState = getPrefetchState(patientId)
 
   if (mode === PREFETCH_MODE.HOVER) {
@@ -108,22 +119,7 @@ export function prefetchPatientChronicleData(queryClient, patientId, options = {
   prefetchState.hoverPrefetched = true
   prefetchState.navigationPrefetched = true
 
-  if (
-    typeof document !== 'undefined' && document.visibilityState !== 'visible'
-  ) {
-    return
-  }
-
   prefetchPatientDetailRoute()
-
-  if (isRustV2ApiMode()) {
-    void queryClient.prefetchQuery({
-      queryKey: patientKeys.chronicleStartup(patientId, {}),
-      queryFn: ({ signal }) => patientsApi.getPatientChronicleStartup(patientId, {}, { signal }),
-      staleTime: 30 * 1000,
-    })
-    return
-  }
 
   void queryClient.prefetchQuery({
     queryKey: patientKeys.detail(patientId),

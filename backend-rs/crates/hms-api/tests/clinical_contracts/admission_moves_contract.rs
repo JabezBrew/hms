@@ -756,7 +756,7 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
         exact["admission"]["admission_id"] == json!(f.case)
             && exact["admission"]["placement_revision"] == 1
             && exact["admission_link_ambiguous"] == false
-            && before["active_admission"]["encounter_id"] == json!(encounter),
+            && before["active_context"]["admission"]["encounter_id"] == json!(encounter),
         "actual startup projects a single scoped case association and explicit encounter identity"
     );
     for bed in [f.beds[1], f.beds[2]] {
@@ -773,7 +773,15 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
             .iter()
             .find(|v| v["id"] == json!(encounter))
             .unwrap();
-        assert!(selected["admission"]["admission_id"]==json!(f.case)&&selected["admission"]["placement_revision"]==saved["movement"]["placement_revision"]&&selected["admission"]["bed_id"]==json!(bed)&&current["active_admission"]["placement_revision"]==saved["movement"]["placement_revision"],"both crossward and sameward actual moves refresh authoritative selected case placement without changing episode binding");
+        assert!(
+            selected["admission"]["admission_id"] == json!(f.case)
+                && selected["admission"]["placement_revision"]
+                    == saved["movement"]["placement_revision"]
+                && selected["admission"]["bed_id"] == json!(bed)
+                && current["active_context"]["admission"]["placement_revision"]
+                    == saved["movement"]["placement_revision"],
+            "cross-ward and same-ward moves refresh placement while preserving the episode binding"
+        );
     }
     must(sqlx::query("INSERT INTO admission_cases(id,facility_id,patient_id,ward_id,encounter_id,visit_id,status) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,'cancelled')").bind(facility).bind(f.patient).bind(f.source).bind(encounter).bind(visit).execute(&f.pool).await,"historical second exact binding inserts without active-patient conflict");
     let ambiguous = good(read().await);
@@ -786,7 +794,7 @@ async fn actual_chronicle_encounter_links_exact_case_and_revisions_without_lates
     assert!(
         selected["admission"].is_null()
             && selected["admission_link_ambiguous"] == true
-            && ambiguous["active_admission"]["admission_id"] == json!(f.case),
+            && ambiguous["active_context"]["admission"]["admission_id"] == json!(f.case),
         "multiple actual case bindings never select latest or borrow the separate active admission"
     );
     let patient = synthetic_patient(&f.pool, facility).await;
@@ -902,8 +910,9 @@ async fn legacy_foreign_episode_binding_is_neither_disclosed_nor_republished_by_
         )
         .await,
     );
-    assert_eq!(chronicle["active_admission"]["admission_id"], json!(f.case));
-    assert!(chronicle["active_admission"]["encounter_id"].is_null());
+    let active = &chronicle["active_context"]["admission"];
+    assert!(active["admission_id"] == json!(f.case));
+    assert!(active["encounter_id"].is_null());
 
     let placement = good(f.get("/placement").await);
     assert!(placement["encounter_id"].is_null());

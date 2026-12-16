@@ -16,6 +16,9 @@ const runtimeState = vi.hoisted(() => ({
   rustV2: false,
 }))
 
+vi.mock('@/features/patients/pages/PatientPage', () => ({}))
+vi.mock('@/features/patients/pages/PatientChroniclePage', () => ({}))
+
 vi.mock('@/features/patients/api', () => ({
   patientsApi: {
     getPatient: vi.fn(),
@@ -118,20 +121,23 @@ describe('prefetchPatientChronicleData hover mode', () => {
     expect(encountersApi.getEncountersForPatient).toHaveBeenCalledWith('patient-5', { signal })
   })
 
-  it('prefetches only the shaped Chronicle startup read on Rust V2 navigation', async () => {
+  it('warms route code without a duplicate clinical read on Rust V2 pointerdown and click', async () => {
     runtimeState.rustV2 = true
-    const signal = new AbortController().signal
+    const loadPatient = vi.fn(() => ({}))
+    const loadChronicle = vi.fn(() => ({}))
+    vi.doMock('@/features/patients/pages/PatientPage', loadPatient)
+    vi.doMock('@/features/patients/pages/PatientChroniclePage', loadChronicle)
+    vi.resetModules()
+    const { prefetchPatientChronicleData: prefetch } = await import('../prefetch')
+    prefetch(queryClient, 'patient-6', { mode: 'navigation' })
+    prefetch(queryClient, 'patient-6', { mode: 'navigation' })
+    await vi.dynamicImportSettled()
 
-    prefetchPatientChronicleData(queryClient, 'patient-6', { mode: 'navigation' })
-
-    const startupCall = mockPrefetchQuery.mock.calls.find((c) =>
-      Array.isArray(c[0]?.queryKey) && c[0].queryKey.includes('chronicle')
-    )
-    expect(startupCall).toBeDefined()
-
-    await startupCall[0].queryFn({ signal })
-
-    expect(patientsApi.getPatientChronicleStartup).toHaveBeenCalledWith('patient-6', {}, { signal })
+    expect(loadPatient).toHaveBeenCalledOnce()
+    expect(loadChronicle).toHaveBeenCalledOnce()
+    expect(mockPrefetchQuery).not.toHaveBeenCalled()
+    expect(mockPrefetchInfiniteQuery).not.toHaveBeenCalled()
+    expect(patientsApi.getPatientChronicleStartup).not.toHaveBeenCalled()
     expect(patientsApi.getPatient).not.toHaveBeenCalled()
     expect(fetchChronicleContext).not.toHaveBeenCalled()
     expect(encountersApi.getEncountersForPatient).not.toHaveBeenCalled()

@@ -25985,13 +25985,6 @@
                     "null"
                   ]
                 },
-                "entry_id": {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                "entry_type": {
-                  "type": "string"
-                },
                 "id": {
                   "format": "uuid",
                   "type": "string"
@@ -26006,10 +25999,6 @@
                     "null"
                   ]
                 },
-                "timestamp": {
-                  "format": "date-time",
-                  "type": "string"
-                },
                 "title": {
                   "type": "string"
                 },
@@ -26019,11 +26008,8 @@
               },
               "required": [
                 "id",
-                "entry_id",
-                "entry_type",
                 "type",
                 "occurred_at",
-                "timestamp",
                 "title",
                 "data"
               ],
@@ -43105,50 +43091,12 @@
               "access_source": {
                 "$ref": "#/components/schemas/ClinicalPatientAccessSource"
               },
-              "active_admission": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/PatientChronicleAdmissionSummary"
-                  }
-                ]
-              },
               "active_context": {
                 "$ref": "#/components/schemas/PatientChronicleActiveContext"
-              },
-              "active_encounter": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/PatientChronicleEncounterSummary"
-                  }
-                ]
-              },
-              "active_medications": {
-                "items": {
-                  "$ref": "#/components/schemas/PrescriptionListItem"
-                },
-                "type": "array"
-              },
-              "allergies": {
-                "items": {
-                  "$ref": "#/components/schemas/AllergyListItem"
-                },
-                "type": "array"
               },
               "care_team": {
                 "items": {
                   "$ref": "#/components/schemas/PatientChronicleCareTeamMember"
-                },
-                "type": "array"
-              },
-              "chart_entries": {
-                "items": {
-                  "$ref": "#/components/schemas/ChartEntryListItem"
                 },
                 "type": "array"
               },
@@ -43161,25 +43109,6 @@
               "generated_at": {
                 "format": "date-time",
                 "type": "string"
-              },
-              "identity": {
-                "$ref": "#/components/schemas/PatientChronicleIdentitySummary"
-              },
-              "lab_results": {
-                "items": {
-                  "$ref": "#/components/schemas/PatientChronicleLabSummary"
-                },
-                "type": "array"
-              },
-              "latest_vitals": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/ChartEntryListItem"
-                  }
-                ]
               },
               "notes": {
                 "items": {
@@ -43199,12 +43128,6 @@
                 },
                 "type": "array"
               },
-              "problems": {
-                "items": {
-                  "$ref": "#/components/schemas/ProblemListItem"
-                },
-                "type": "array"
-              },
               "summaries": {
                 "$ref": "#/components/schemas/PatientChronicleSummarySlices"
               },
@@ -43215,7 +43138,6 @@
             "required": [
               "access_source",
               "patient",
-              "identity",
               "generated_at",
               "active_context",
               "encounters",
@@ -43223,13 +43145,8 @@
               "summaries",
               "timeline",
               "permissions",
-              "active_medications",
-              "allergies",
-              "lab_results",
               "notes",
-              "problems",
-              "prescriptions",
-              "chart_entries"
+              "prescriptions"
             ],
             "type": "object"
           },
@@ -50671,35 +50588,6 @@
         ],
         "type": "object"
       },
-      "PatientChronicleIdentitySummary": {
-        "properties": {
-          "date_of_birth": {
-            "format": "date",
-            "type": "string"
-          },
-          "display_name": {
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "patient_code": {
-            "type": "string"
-          },
-          "sex": {
-            "$ref": "#/components/schemas/Sex"
-          }
-        },
-        "required": [
-          "id",
-          "patient_code",
-          "display_name",
-          "date_of_birth",
-          "sex"
-        ],
-        "type": "object"
-      },
       "PatientChronicleLabSummary": {
         "properties": {
           "entered_at": {
@@ -50775,50 +50663,12 @@
           "access_source": {
             "$ref": "#/components/schemas/ClinicalPatientAccessSource"
           },
-          "active_admission": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PatientChronicleAdmissionSummary"
-              }
-            ]
-          },
           "active_context": {
             "$ref": "#/components/schemas/PatientChronicleActiveContext"
-          },
-          "active_encounter": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PatientChronicleEncounterSummary"
-              }
-            ]
-          },
-          "active_medications": {
-            "items": {
-              "$ref": "#/components/schemas/PrescriptionListItem"
-            },
-            "type": "array"
-          },
-          "allergies": {
-            "items": {
-              "$ref": "#/components/schemas/AllergyListItem"
-            },
-            "type": "array"
           },
           "care_team": {
             "items": {
               "$ref": "#/components/schemas/PatientChronicleCareTeamMember"
-            },
-            "type": "array"
-          },
-          "chart_entries": {
-            "items": {
-              "$ref": "#/components/schemas/ChartEntryListItem"
             },
             "type": "array"
           },
@@ -50831,25 +50681,6 @@
           "generated_at": {
             "format": "date-time",
             "type": "string"
-          },
-          "identity": {
-            "$ref": "#/components/schemas/PatientChronicleIdentitySummary"
-          },
-          "lab_results": {
-            "items": {
-              "$ref": "#/components/schemas/PatientChronicleLabSummary"
-            },
-            "type": "array"
-          },
-          "latest_vitals": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ChartEntryListItem"
-              }
-            ]
           },
           "notes": {
             "items": {
@@ -50869,12 +50700,6 @@
             },
             "type": "array"
           },
-          "problems": {
-            "items": {
-              "$ref": "#/components/schemas/ProblemListItem"
-            },
-            "type": "array"
-          },
           "summaries": {
             "$ref": "#/components/schemas/PatientChronicleSummarySlices"
           },
@@ -50885,7 +50710,6 @@
         "required": [
           "access_source",
           "patient",
-          "identity",
           "generated_at",
           "active_context",
           "encounters",
@@ -50893,13 +50717,8 @@
           "summaries",
           "timeline",
           "permissions",
-          "active_medications",
-          "allergies",
-          "lab_results",
           "notes",
-          "problems",
-          "prescriptions",
-          "chart_entries"
+          "prescriptions"
         ],
         "type": "object"
       },
@@ -51008,13 +50827,6 @@
               "null"
             ]
           },
-          "entry_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "entry_type": {
-            "type": "string"
-          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -51029,10 +50841,6 @@
               "null"
             ]
           },
-          "timestamp": {
-            "format": "date-time",
-            "type": "string"
-          },
           "title": {
             "type": "string"
           },
@@ -51042,11 +50850,8 @@
         },
         "required": [
           "id",
-          "entry_id",
-          "entry_type",
           "type",
           "occurred_at",
-          "timestamp",
           "title",
           "data"
         ],

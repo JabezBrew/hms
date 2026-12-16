@@ -1420,16 +1420,15 @@ async fn prescription_mar_generation_creates_interval_doses_and_pharmacy_queue()
             .unwrap();
         assert_eq!(startup.status(), StatusCode::OK);
         let startup = json_body(startup).await;
-        let active = startup["data"]["active_medications"].as_array().unwrap();
+        let active = startup["data"]["summaries"]["medications"]
+            .as_array()
+            .unwrap();
         assert_eq!(
             active.iter().any(|rx| rx["id"] == prescription_id),
             is_active
         );
         assert!(active.iter().all(|rx| rx["status"] == "active"));
-        assert_eq!(
-            startup["data"]["summaries"]["medications"],
-            startup["data"]["active_medications"]
-        );
+        assert!(startup["data"].get("active_medications").is_none());
         assert!(startup["data"]["prescriptions"]
             .as_array()
             .unwrap()
@@ -2187,37 +2186,61 @@ async fn clinical_documentation_stays_patient_scoped_and_chronicle_ready() {
         assert_eq!(body["page"]["limit"], 1);
     }
 
-    for path in [
-        format!("/api/v2/patients/{patient_id}/chronicle"),
-        format!("/api/v2/patients/{patient_id}/chronicle/print"),
-    ] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::GET)
-                    .uri(path)
-                    .header(AUTHORIZATION, auth_header.clone())
-                    .body(Body::empty())
-                    .expect("request builds"),
-            )
-            .await
-            .expect("chronicle summary succeeds");
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = json_body(response).await;
-        assert_eq!(body["data"]["patient"]["id"], patient_id);
-        assert_eq!(body["data"]["notes"][0]["title"], "Review note");
-        assert_eq!(
-            body["data"]["problems"][0]["label"],
-            "Essential hypertension"
-        );
-        assert_eq!(body["data"]["allergies"][0]["substance"], "Penicillin");
-        assert_eq!(
-            body["data"]["prescriptions"][0]["medication_name"],
-            "Amlodipine"
-        );
-        assert_eq!(body["data"]["chart_entries"][0]["value"], "130/82");
+    let chronicle = |suffix: &str| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v2/patients/{patient_id}/chronicle{suffix}"))
+                .header(AUTHORIZATION, auth_header.clone())
+                .body(Body::empty())
+                .expect("Chronicle request builds"),
+        )
+    };
+    let startup = chronicle("?limit=1").await.expect("startup succeeds");
+    let print = chronicle("/print").await.expect("print succeeds");
+    assert_eq!(startup.status(), StatusCode::OK);
+    assert_eq!(print.status(), StatusCode::OK);
+    let startup = json_body(startup).await;
+    let print = json_body(print).await;
+    let startup = &startup["data"];
+    let print = &print["data"];
+    for data in [startup, print] {
+        assert!(data["patient"]["id"] == patient_id);
+        assert!(data["notes"][0]["title"] == "Review note");
+        assert!(data["prescriptions"][0]["medication_name"] == "Amlodipine");
     }
+    for summary in [&startup["summaries"], print] {
+        assert!(summary["problems"][0]["label"] == "Essential hypertension");
+        assert!(summary["allergies"][0]["substance"] == "Penicillin");
+    }
+    assert!(startup["summaries"]["vitals"][0]["value"] == "130/82");
+    assert!(print["chart_entries"][0]["value"] == "130/82");
+
+    // The first embedded page must continue on the standalone timeline.
+    let timeline = &startup["timeline"];
+    assert_eq!(timeline["page"]["has_next"], true);
+    let cursor = timeline["page"]["next_cursor"]
+        .as_str()
+        .expect("next cursor");
+    let next = chronicle(&format!("/timeline?limit=1&cursor={cursor}"))
+        .await
+        .expect("timeline continuation succeeds");
+    assert_eq!(next.status(), StatusCode::OK);
+    let next = json_body(next).await;
+    for page in [timeline, &next] {
+        assert_eq!(page["page"]["limit"], 1);
+        assert_eq!(page["data"].as_array().unwrap().len(), 1);
+        let entry = &page["data"][0];
+        assert!(entry["id"].is_string() && entry["type"].is_string());
+        assert!(entry["occurred_at"].is_string() && entry["data"].is_object());
+        for alias in ["entry_id", "entry_type", "timestamp"] {
+            assert!(
+                entry.get(alias).is_none(),
+                "redundant timeline field {alias}"
+            );
+        }
+    }
+    assert!(timeline["data"][0]["id"] != next["data"][0]["id"]);
 
     let mut vitals = vec![(
         chart_entry_body["data"]["id"].clone(),
@@ -2281,7 +2304,9 @@ async fn clinical_documentation_stays_patient_scoped_and_chronicle_ready() {
         let body = json_body(response).await;
         let entries = body.pointer(timeline_pointer).unwrap().as_array().unwrap();
         for (id, entry_type, field, value, unit) in &vitals {
-            let data = &entries.iter().find(|entry| &entry["id"] == id).unwrap()["data"];
+            let entry = entries.iter().find(|entry| &entry["id"] == id).unwrap();
+            assert!(entry["type"] == "vitals" && entry.get("entry_type").is_none());
+            let data = &entry["data"];
             assert_eq!(data["entry_type"], *entry_type);
             assert_eq!(data["value"], *value);
             assert_eq!(data.get("unit"), Some(unit));

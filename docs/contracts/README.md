@@ -802,7 +802,26 @@ nine initial-loading cases are subsets of the final 4,010-test full run. The War
 completion Alert layout repair changes CSS classes only; it grants no clinical
 authority or write/replay behavior.
 
-### Patient Chronicle, 15 December 2026
+### Patient Chronicle, 16 December 2026
+
+The startup response carries identity on `patient` and current visit details
+on `active_context.encounter` and `active_context.admission`. The canonical
+lists are `summaries.problems`, `summaries.allergies`, `summaries.medications`,
+`summaries.labs` and `summaries.vitals`. The first vital is the most recent
+measurement. An empty active medication list remains empty even when the
+separate prescription history contains records. Notes, encounters, care team,
+permissions and access source retain their separate meanings.
+
+Both timeline endpoints expose `id`, `type` and `occurred_at` on the entry.
+Nested clinical data keeps its own field names. Cursor ordering is unchanged.
+The UI derives legacy view fields in memory. Its mounted reader requires
+fresh patient access evidence, so directory navigation may warm route code
+but must leave the startup read to that reader.
+
+Roll out the compatible frontend first and refresh older open tabs before
+switching the API. Older clients require a redundant lab list. The updated
+reader accepts both releases and validates every supplied ordered lab
+definition before admitting the response. Roll back the API first if needed.
 
 Startup and timeline pages share a newest-first projection ordered by
 `(occurred_at, entry_id)`. Original notes use creation time. Each immutable

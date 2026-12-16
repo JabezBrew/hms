@@ -65,33 +65,15 @@ pub struct ChronicleTimelineQuery {
 pub struct PatientChronicleStartup {
     pub access_source: ClinicalPatientAccessSource,
     pub patient: PatientDetail,
-    pub identity: PatientChronicleIdentitySummary,
     pub generated_at: DateTime<Utc>,
     pub active_context: PatientChronicleActiveContext,
-    pub active_encounter: Option<PatientChronicleEncounterSummary>,
-    pub active_admission: Option<PatientChronicleAdmissionSummary>,
     pub encounters: Vec<PatientChronicleEncounterSummary>,
     pub care_team: Vec<PatientChronicleCareTeamMember>,
     pub summaries: PatientChronicleSummarySlices,
     pub timeline: ListResponse<PatientChronicleTimelineEntry>,
     pub permissions: PatientChronicleActionAvailability,
-    pub active_medications: Vec<hms_domain::clinical::PrescriptionListItem>,
-    pub allergies: Vec<hms_domain::clinical::AllergyListItem>,
-    pub lab_results: Vec<PatientChronicleLabSummary>,
-    pub latest_vitals: Option<hms_domain::clinical::ChartEntryListItem>,
     pub notes: Vec<hms_domain::clinical::ClinicalNoteListItem>,
-    pub problems: Vec<hms_domain::clinical::ProblemListItem>,
     pub prescriptions: Vec<hms_domain::clinical::PrescriptionListItem>,
-    pub chart_entries: Vec<hms_domain::clinical::ChartEntryListItem>,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct PatientChronicleIdentitySummary {
-    pub id: Uuid,
-    pub patient_code: String,
-    pub display_name: String,
-    pub date_of_birth: NaiveDate,
-    pub sex: Sex,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -168,11 +150,8 @@ pub struct PatientChronicleSummarySlices {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PatientChronicleTimelineEntry {
     pub id: Uuid,
-    pub entry_id: Uuid,
-    pub entry_type: String,
     pub r#type: String,
     pub occurred_at: DateTime<Utc>,
-    pub timestamp: DateTime<Utc>,
     pub encounter_id: Option<Uuid>,
     pub title: String,
     pub summary: Option<String>,
@@ -1603,25 +1582,12 @@ fn patient_chronicle_startup_from_read(
     access_source: ClinicalPatientAccessSource,
     permissions: PatientChronicleActionAvailability,
 ) -> PatientChronicleStartup {
-    let patient_detail = PatientDetail::from(patient);
-    let identity = PatientChronicleIdentitySummary {
-        id: patient.id,
-        patient_code: patient.patient_code.clone(),
-        display_name: patient.display_name(),
-        date_of_birth: patient.date_of_birth,
-        sex: patient.sex.clone(),
-    };
     let encounter = read
         .active_encounter
         .map(patient_chronicle_encounter_from_read);
     let admission = read
         .active_admission
         .map(patient_chronicle_admission_from_read);
-    let labs = read
-        .lab_results
-        .into_iter()
-        .map(patient_chronicle_lab_from_read)
-        .collect::<Vec<_>>();
     let timeline = cursor_list::page_response(
         read.timeline_entries
             .into_iter()
@@ -1633,15 +1599,12 @@ fn patient_chronicle_startup_from_read(
 
     PatientChronicleStartup {
         access_source,
-        patient: patient_detail,
-        identity,
+        patient: PatientDetail::from(patient),
         generated_at,
         active_context: PatientChronicleActiveContext {
-            encounter: encounter.clone(),
-            admission: admission.clone(),
+            encounter,
+            admission,
         },
-        active_encounter: encounter,
-        active_admission: admission,
         encounters: read
             .encounters
             .into_iter()
@@ -1653,22 +1616,20 @@ fn patient_chronicle_startup_from_read(
             .map(patient_chronicle_care_team_from_read)
             .collect(),
         summaries: PatientChronicleSummarySlices {
-            problems: read.problems.clone(),
-            allergies: read.allergies.clone(),
-            medications: read.active_medications.clone(),
-            labs: labs.clone(),
-            vitals: read.chart_entries.clone(),
+            problems: read.problems,
+            allergies: read.allergies,
+            medications: read.active_medications,
+            labs: read
+                .lab_results
+                .into_iter()
+                .map(patient_chronicle_lab_from_read)
+                .collect(),
+            vitals: read.chart_entries,
         },
         timeline,
         permissions,
-        active_medications: read.active_medications,
-        allergies: read.allergies.clone(),
-        lab_results: labs,
-        latest_vitals: read.chart_entries.first().cloned(),
         notes: read.notes,
-        problems: read.problems,
         prescriptions: read.prescriptions,
-        chart_entries: read.chart_entries,
     }
 }
 
@@ -1745,11 +1706,8 @@ fn patient_chronicle_timeline_entry_from_read(
 ) -> PatientChronicleTimelineEntry {
     PatientChronicleTimelineEntry {
         id: read.entry_id,
-        entry_id: read.entry_id,
-        r#type: read.entry_type.clone(),
-        entry_type: read.entry_type,
+        r#type: read.entry_type,
         occurred_at: read.occurred_at,
-        timestamp: read.occurred_at,
         encounter_id: read.encounter_id,
         title: read.title,
         summary: read.summary,

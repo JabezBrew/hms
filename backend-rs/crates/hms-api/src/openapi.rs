@@ -803,7 +803,6 @@ use strict_consultations::StrictConsultationSchemas;
         crate::services::patients::PatientChronicleAdmissionSummary,
         crate::services::patients::PatientChronicleCareTeamMember,
         crate::services::patients::PatientChronicleEncounterSummary,
-        crate::services::patients::PatientChronicleIdentitySummary,
         crate::services::patients::PatientChronicleLabSummary,
         crate::services::patients::PatientChronicleStartup,
         crate::services::patients::PatientChronicleSummarySlices,

@@ -60,6 +60,18 @@ it('revokes only local state before clock invalidation and isolates cleanup erro
   expect(clockGeneration()).toBeGreaterThan(before);
   expect(isCurrentReadDenial(error)).toBe(true);
 });
+it.each(['/api/v2/billing/invoices/search', '/api/v2/billing/payments/search'])('limits POST denial notification to the exact invoice read and grants no witness, %s', async route => {
+  const before = clockGeneration();
+  const onReadDenied = vi.fn(() => clockGeneration());
+  const error = await errorFor({ method: 'POST', path: route, body: {}, onReadDenied });
+  if (route === '/api/v2/billing/invoices/search') {
+    expect(onReadDenied.mock.calls).toEqual([[]]);
+    expect(onReadDenied).toHaveReturnedWith(before);
+  } else expect(onReadDenied).not.toHaveBeenCalled();
+  expect(clockGeneration()).toBeGreaterThan(before);
+  expect(isCurrentReadDenial(error)).toBe(false);
+  expect(getWriteUncertaintySnapshot().entries).toEqual([]);
+});
 it('never admits an old headers response after committed owner A→B→A before receipt', async () => {
   const onReadDenied = vi.fn();
   let releaseHeaders; fetch.mockImplementation(() => new Promise(resolve => { releaseHeaders = resolve; })); const pending = errorFor({ onReadDenied }); await Promise.resolve();

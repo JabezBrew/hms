@@ -8,7 +8,8 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
 import { handleV2ApiError } from '@/lib/api/v2/errors';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { v2Api } from '@/lib/api/v2/client';
+import { v2ApiWithResponseValidation } from '@/lib/api/v2/client';
+import { projectChronicleStartup, validateStartupResponse } from '@/features/patients/api/chronicleStartup';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 
 // Query keys
@@ -118,14 +119,16 @@ function adaptV2LatestVitals(chartEntries = []) {
   return vitals;
 }
 
-function adaptV2ChronicleContext(summary = {}) {
+function adaptV2ChronicleContext(data) {
+  const summary = projectChronicleStartup(data);
   const problems = Array.isArray(summary.problems) ? summary.problems.map(adaptV2Problem) : [];
   const allergies = Array.isArray(summary.allergies) ? summary.allergies.map(adaptV2Allergy) : [];
   const prescriptions = Array.isArray(summary.prescriptions)
     ? summary.prescriptions.map(adaptV2Prescription)
     : [];
   const activeProblems = problems.filter((problem) => problem.status === 'active');
-  const activeMedications = prescriptions.filter((prescription) => prescription.status === 'active');
+  // The server filters active medications before limiting recent prescriptions.
+  const activeMedications = summary.active_medications.map(adaptV2Prescription);
 
   return {
     ...summary,
@@ -136,6 +139,7 @@ function adaptV2ChronicleContext(summary = {}) {
     active_problems: activeProblems,
     active_medications: activeMedications,
     latest_vitals: adaptV2LatestVitals(summary.chart_entries),
+    // The print projection aggregates patient-wide summaries across visits.
     active_encounter: null,
   };
 }
@@ -143,10 +147,13 @@ function adaptV2ChronicleContext(summary = {}) {
 export async function fetchChronicleContext(patientId, options = {}) {
   if (isRustV2ApiMode()) {
     try {
-      const response = await v2Api.getPatientChronicle({
+      const response = await v2ApiWithResponseValidation(validateStartupResponse).getPatientChronicle({
         id: patientId,
       }, { signal: options.signal });
-      return adaptV2ChronicleContext(response?.data ?? {});
+      if (!patientId || response.data.patient?.id !== patientId) {
+        throw new Error('The selected patient could not be confirmed.');
+      }
+      return adaptV2ChronicleContext(response.data);
     } catch (error) {
       rethrowAbortError(error);
       throw new Error(handleV2ApiError(error, 'Failed to fetch Chronicle context'));

@@ -139,6 +139,7 @@ async fn public_order_and_result_injected_snapshot_fields_cannot_influence_serve
     )
     .await)
     .await;
+    assert!(startup.get("lab_results").is_none());
     let summary = startup["summaries"]["labs"]
         .as_array()
         .unwrap()
@@ -164,6 +165,7 @@ async fn public_order_and_result_injected_snapshot_fields_cannot_influence_serve
             .iter()
             .find(|row| row["id"] == result["id"])
             .unwrap();
+        assert!(entry["type"] == "lab_result" && entry["occurred_at"].is_string());
         closed(&entry["data"]["ordered_definition"]);
         let actual = serde_json::from_value::<hms_domain::laboratory::LabOrderedDefinition>(
             entry["data"]["ordered_definition"].clone(),

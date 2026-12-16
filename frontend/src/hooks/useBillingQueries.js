@@ -9,6 +9,7 @@ import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
 // Query keys
 const billingKeyFactory = createKeyFactory('billing');
+const INVOICE_DENIAL_COOLDOWN_MS = 15_000;
 
 function normalizeKeyValue(value) {
   if (Array.isArray(value)) {
@@ -56,6 +57,7 @@ export const billingKeys = {
   invoiceList: (filters) => [...billingKeys.invoices(), 'list', fingerprintQueryParams(filters)],
   invoiceDetail: (id) => [...billingKeys.invoices(), 'detail', id],
   patientInvoices: (patientId, params) => [...billingKeys.invoices(), 'patient', fingerprintPrivateScope(patientId), fingerprintQueryParams(params)],
+  chronicleInvoiceDenial: () => [...billingKeys.all, 'chronicle-invoice-denial'],
   // Claims
   claims: () => [...billingKeys.all, 'claims'],
   claimList: (filters) => [...billingKeys.claims(), 'list', fingerprintQueryParams(filters)],
@@ -202,9 +204,31 @@ export function useInvoice(id) {
  */
 export function usePatientInvoices(patientId, params = {}, options = {}) {
   const { enabled = true } = options;
+  const optionalCard = isRustV2ApiMode() && Boolean(params.authorization_scope && params.observer_scope);
   return useQuery({
     queryKey: billingKeys.patientInvoices(patientId, params),
-    queryFn: ({ signal }) => billingApi.getPatientInvoices(patientId, params, { signal }),
+    queryFn: ({ signal, client, queryKey }) => {
+      if (!optionalCard) return billingApi.getPatientInvoices(patientId, params, { signal });
+      // A 403 suspends the clinical workspace. Its fresh network check can
+      // immediately remount this optional card with a different observer ID.
+      // Keep one opaque negative marker across that remount, never invoices.
+      if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      const key = billingKeys.chronicleInvoiceDenial();
+      const scope = hashQueryValue(JSON.stringify([params.authorization_scope, patientId]));
+      const denied = client.getQueryData(key);
+      if (denied?.scope === scope) {
+        // Explicit invalidation (e.g. an invoice update) calls for a fresh read.
+        if (performance.now() < denied.until && !client.getQueryState(queryKey)?.isInvalidated) {
+          throw new Error('The billing summary is unavailable.');
+        }
+        client.removeQueries({ queryKey: key, exact: true });
+      }
+      return billingApi.getPatientInvoices(patientId, params, {
+        signal,
+        onReadDenied: () => client.setQueryData(key, { scope, until: performance.now() + INVOICE_DENIAL_COOLDOWN_MS }),
+      });
+    },
+    ...(optionalCard && { retry: false }),
     enabled: !!patientId && enabled,
   });
 }
