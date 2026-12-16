@@ -4,12 +4,14 @@ import './index.css'
 import App from './App.jsx'
 import { publishBuildInfo } from './lib/build-info.js'
 import { registerOnLoad } from './lib/service-worker-registration.js'
+import { isPublicAuthPath, loadAuthenticatedApp, startSessionBoot } from './app/sessionBoot.js'
 import UpdateNotice from './app/UpdateNotice.jsx'
 import { isStandaloneOpsDashboardHost, isOpsDashboardHost } from './features/ops/host.js'
 
 const RUM_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on'])
 
 const build = publishBuildInfo()
+startSessionBoot(window.location.pathname)
 const root = createRoot(document.getElementById('root'))
 function renderShell(updateReady = false) {
   root.render(
@@ -45,10 +47,10 @@ function runAfterStartup(callback, delay = 12000) {
 
 function preloadLikelyPostLoginShell() {
   const pathname = window.location?.pathname || '/'
-  const isPublicAuthRoute = pathname === '/login' || pathname.startsWith('/reset-password')
+  const isPublicAuthRoute = isPublicAuthPath(pathname)
   if (isPublicAuthRoute && navigator.onLine !== false) {
     // A speculative download must not replace a working offline shell with an error.
-    void import('./app/AuthenticatedApp.jsx').catch(() => {})
+    void loadAuthenticatedApp().catch(() => {})
   }
 }
 

@@ -32,6 +32,7 @@ const PRELOADERS = [
   },
 ]
 
+// Cache a single import per route definition, never a patient pathname.
 const preloadCache = new Map()
 
 function normalizePathname(pathname) {
@@ -49,16 +50,16 @@ export function preloadCriticalRouteForPath(pathname) {
     return null
   }
 
-  if (preloadCache.has(normalizedPathname)) {
-    return preloadCache.get(normalizedPathname)
+  if (preloadCache.has(route)) {
+    return preloadCache.get(route)
   }
 
   const promise = Promise.resolve()
     .then(() => route.load())
     .catch(() => {
-      preloadCache.delete(normalizedPathname)
+      preloadCache.delete(route)
     })
 
-  preloadCache.set(normalizedPathname, promise)
+  preloadCache.set(route, promise)
   return promise
 }

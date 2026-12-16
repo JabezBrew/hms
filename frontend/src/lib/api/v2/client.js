@@ -12,14 +12,26 @@ export {
   v2RequestWithDispatchObserver,
 } from './session';
 
+let generated;
+export function preloadV2Client() {
+  generated ??= import('./generated/client').catch(error => {
+    generated = undefined;
+    throw error;
+  });
+  return generated;
+}
+
 function lazyApi(request) {
   let client;
   return new Proxy({}, {
     get(_target, name) {
       if (name === 'then' || typeof name === 'symbol') return undefined;
       return async (...args) => {
-        client ??= import('./generated/client').then(({ createGeneratedClient }) => createGeneratedClient(request));
-        const operation = (await client)[name];
+        if (!client) {
+          const { createGeneratedClient } = await preloadV2Client();
+          client ??= createGeneratedClient(request);
+        }
+        const operation = client[name];
         if (typeof operation !== 'function') throw new Error(`Unknown V2 API operation: ${name}`);
         return operation(...args);
       };

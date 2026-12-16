@@ -8,14 +8,13 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import RuntimeErrorGuard from './app/RuntimeErrorGuard'
 import PublicAuthApp from './app/PublicAuthApp'
 import PublicAuthLoader from './app/PublicAuthLoader'
-import { preloadCriticalRouteForPath } from './app/preloadCriticalRoute'
+import { isPublicAuthPath, loadAuthenticatedApp, preloadProtectedShell } from './app/sessionBoot'
 import { queryClient } from './lib/react-query'
 import { BreadcrumbProvider } from './components/layout/PageBreadcrumb'
 import { Skeleton } from './components/ui/skeleton'
 import { PageLoader } from './shared/components/page/PageState'
 import { isStandaloneOpsDashboardHost } from './features/ops/host'
 
-const loadAuthenticatedApp = () => import('./app/AuthenticatedApp')
 const AuthenticatedApp = lazy(loadAuthenticatedApp)
 const OpsDashboardApp = lazy(() => import('./app/OpsDashboardApp'))
 const PasswordChangeRequiredApp = lazy(() => import('./app/PasswordChangeRequiredApp'))
@@ -25,7 +24,7 @@ function AppContent() {
   const { isAuthenticated, loading, passwordChangeRequired } = useAuth()
   const { pathname } = useLocation()
   const isOpsHost = isStandaloneOpsDashboardHost()
-  const isPublicAuthRoute = pathname === '/login' || pathname.startsWith('/reset-password')
+  const isPublicAuthRoute = isPublicAuthPath(pathname)
   const isProtectedDeepLink = !isPublicAuthRoute && pathname !== '/'
 
   useEffect(() => {
@@ -33,8 +32,7 @@ function AppContent() {
       return
     }
 
-    void loadAuthenticatedApp().catch(() => {})
-    void preloadCriticalRouteForPath(pathname)
+    preloadProtectedShell(pathname)
   }, [isOpsHost, isProtectedDeepLink, pathname])
 
   const appState = isOpsHost

@@ -70,11 +70,23 @@ export default defineConfig(({ mode }) => {
         : []),
     ],
     build: {
+      modulePreload: {
+        resolveDependencies(filename, dependencies, { hostType }) {
+          // Queue the generated client, shell and requested route before
+          // dozens of nested shell imports can fill a slow connection.
+          // The module loader follows the shell's static imports itself.
+          if (hostType === "js" && /^assets\/(AuthenticatedApp|client)-[\w-]+\.js$/.test(filename)) {
+            return [filename]
+          }
+          return dependencies
+        },
+      },
       rollupOptions: {
         output: {
           // Share the React runtime, and let Rollup place optional Radix
           // primitives with the routes that actually import them.
           manualChunks(id) {
+            if (id.endsWith("/src/lib/api/v2/session.js")) return "session-transport"
             if (!id.includes("node_modules")) return undefined
             if (/\/node_modules\/(react|react-dom|react-helmet-async|scheduler)\//.test(id)) return "vendor-core"
             if (id.includes("react-router")) return "vendor-router"

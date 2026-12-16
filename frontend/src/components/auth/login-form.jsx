@@ -2,7 +2,7 @@ import Eye from 'lucide-react/dist/esm/icons/eye.js';
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js';
 import LogIn from 'lucide-react/dist/esm/icons/log-in.js';
 import { useNavigate } from 'react-router-dom';
-import { useLayoutEffect, useReducer, useRef } from "react";
+import { lazy, useLayoutEffect, useReducer, useRef } from "react";
 import { FactorLoginLoader } from '@/features/auth/FactorLoginLoader';
 
 import { useAuth } from "../../lib/auth.jsx"
@@ -12,7 +12,8 @@ import { Input } from "../ui/input"
 import { Label } from "../ui/label"
 import { notifications } from "../../lib/notifications"
 import { getDefaultFacilityCode, isMultiFacilityModeEnabled } from "../../lib/runtime-config"
-import { MFAChallenge } from "./MFAChallenge"
+
+const MFAChallenge = lazy(() => import("./MFAChallenge").then(({ MFAChallenge }) => ({ default: MFAChallenge })))
 
 function createInitialLoginFormState() {
   return {

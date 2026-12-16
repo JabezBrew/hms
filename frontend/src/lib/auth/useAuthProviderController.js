@@ -15,10 +15,11 @@ import { networkKeys } from '@/features/settings/network/keys'
 import { serverClock, clockNow, setActiveTokenClock } from '@/shared/lib/serverClock'
 import { notifications } from "../notifications"
 import { setAuthTokenProvider, setFacilityCodeProvider, performTokenRefresh } from "../api-client"
-import { configureV2ApiClient, performV2TokenRefresh } from "../api/v2/session"
+import { adoptV2BootRefresh, configureV2ApiClient, performV2TokenRefresh } from "../api/v2/session"
 import { isRustV2ApiMode } from "../api/v2/runtime"
 import { queryClient } from '../react-query'
 import { getDefaultFacilityCode } from '../runtime-config'
+import { parseStoredUser } from './bootRefresh'
 
 const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const ABSOLUTE_SESSION_TIMEOUT_MS = 8 * 60 * 60 * 1000
@@ -130,8 +131,14 @@ export function useAuthProviderController() {
   const [pendingFactor, setPendingFactor] = useState(null)
   const factorRef = useRef(null)
   const authorityEpoch = useRef(0)
+  const bootRefresh = useRef(null)
   const authLifetime = useRef({ generation: 0, request: null, blocked: false })
   const cancelAuthOperation = useCallback(() => {
+    if (bootRefresh.current) {
+      bootRefresh.current.cancel()
+      bootRefresh.current = null
+      setLoading(false)
+    }
     authorityEpoch.current += 1
     clearWorkflowContinuity()
     authLifetime.current.generation += 1
@@ -233,12 +240,15 @@ export function useAuthProviderController() {
     }
   }, [])
 
-  const logout = useCallback(async (localOnly = false, reason = 'logout') => {
+  const logout = useCallback(async (localOnlyRequest = false, reason = 'logout') => {
     if (logoutPromiseRef.current) {
       return logoutPromiseRef.current
     }
     cancelAuthOperation()
 
+    // A sign-out button may pass its click event. Only an explicit true
+    // requests local cleanup without retiring the server session.
+    const localOnly = localOnlyRequest === true
     const generation = authLifetime.current.generation
     const ending = !localOnly ? notifyBackendLogout() : Promise.resolve()
     authLifetime.current.blocked = true
@@ -291,10 +301,19 @@ export function useAuthProviderController() {
   useEffect(() => {
     const initializeAuth = async () => {
       const generation = authLifetime.current.generation
+      const boot = bootRefresh.current
+      if (boot) {
+        const invalid = await boot.done
+        if (!providerMounted.current || authLifetime.current.generation !== generation) return
+        bootRefresh.current = null
+        if (invalid && boot.current()) await handleRefreshFailure()
+        if (providerMounted.current) setLoading(false)
+        return
+      }
       const storedUser = getAuthValue("user")
       if (storedUser) {
         try {
-          const userData = JSON.parse(storedUser)
+          const userData = parseStoredUser(storedUser)
 
           if (!isRustV2ApiMode() && !isSessionValid()) {
             void notifyBackendLogout()
@@ -324,19 +343,27 @@ export function useAuthProviderController() {
     }
 
     initializeAuth()
-  }, [clearLocalAuthState, defaultFacilityCode, isSessionValid, notifyBackendLogout, refreshAccessToken])
+  }, [clearLocalAuthState, defaultFacilityCode, handleRefreshFailure, isSessionValid, notifyBackendLogout, refreshAccessToken])
 
   useLayoutEffect(() => {
     setAuthTokenProvider(getAccessToken, setAccessToken, handleRefreshFailure)
     setFacilityCodeProvider(() => facilityCode)
-    configureV2ApiClient({
+    // StrictMode replays layout and passive effects. The committed provider
+    // adopts this transport once, including when the response arrived first.
+    if (bootRefresh.current) return
+    const client = {
       getAccessToken: isRustV2ApiMode() ? getRawAccessToken : getAccessToken,
       setAccessToken,
       canUseSession: isReady,
       onRefreshFailure: handleRefreshFailure,
       getFacilityCode: () => facilityRef.current,
-      canRefreshSession: () => isRustV2ApiMode() ? !authLifetime.current.blocked : isSessionValid(),
-    })
+      canRefreshSession: () => providerMounted.current && (isRustV2ApiMode() ? !authLifetime.current.blocked : isSessionValid()),
+    }
+    const boot = isRustV2ApiMode() && adoptV2BootRefresh(client)
+    if (boot) {
+      facilityRef.current = boot.facility
+      bootRefresh.current = boot
+    } else configureV2ApiClient(client)
   }, [getAccessToken, getRawAccessToken, isReady, setAccessToken, handleRefreshFailure, facilityCode, isSessionValid])
 
   useEffect(() => {

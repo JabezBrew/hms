@@ -37,16 +37,12 @@ function shellAssets(html, bundle) {
     }
     assets.add(url)
     if (output?.type === 'chunk') {
+      // Follow static imports only. Optional workflows stay lazy.
       for (const file of output.imports) add('/' + file)
       for (const file of output.viteMetadata?.importedCss ?? []) add('/' + file)
     }
   }
   for (const url of [...scripts, ...modulePreloads, ...styles, ...fonts]) add(url)
-  // The public sign-in shell suspends on this module. Never walk dynamic imports
-  // into authenticated routes, credential prompts or other optional workflows.
-  const auth = Object.values(bundle).find(file =>
-    file.facadeModuleId?.endsWith('/src/lib/auth/AuthSessionProvider.jsx'))
-  if (auth) add('/' + auth.fileName)
   return { entry, assets }
 }
 

@@ -8,7 +8,7 @@ const font = 'assets/TimelessSans-GroteskRegular.woff2'
 const entry = 'assets/index-12345678.js'
 const style = 'assets/index-12345678.css'
 const vendor = 'assets/vendor-core-a_bcd-12.js'
-const auth = 'assets/AuthSessionProvider-abcdefgh.js'
+const auth = 'assets/session-abcdefgh.js'
 const shared = 'assets/shared-abcdefgh.js'
 const route = 'assets/optional-abcdefgh.js'
 const commit = 'a'.repeat(40)
@@ -24,10 +24,11 @@ function fixture() {
   }
   bundle[style] = { type: 'asset', fileName: style }
   bundle[entry].isEntry = true
-  bundle[entry].imports = [vendor]
-  bundle[auth].facadeModuleId = '/app/src/lib/auth/AuthSessionProvider.jsx'
+  bundle[entry].imports = [vendor, auth]
   bundle[auth].imports = [shared, entry]
   bundle[auth].dynamicImports = [route]
+  // A source filename alone must never promote a lazy import to a shell asset.
+  bundle[route].facadeModuleId = '/app/src/lib/auth/AuthSessionProvider.jsx'
   for (const file of [...Object.keys(bundle), font]) writeFileSync(join(dir, file), 'fixture')
   const html = `<script src="/${entry}" type="module"></script>
     <link href='/${vendor}' rel="modulepreload"><link href="/${style}" rel="stylesheet">

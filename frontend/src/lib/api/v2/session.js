@@ -18,6 +18,8 @@ let canRefreshSession = () => true;
 let canUseSession = () => true;
 let isRefreshing = false;
 let refreshPromise = null;
+let clientConfigured = false;
+let pendingBoot = null;
 const scopeSubscribers = new Set();
 const FACTOR_REQUIRED_CODES = new Set(['passkey_verification_required', 'password_confirmation_required', 'reauth_required']);
 const conditionalReads = createConditionalReads();
@@ -53,7 +55,7 @@ function hashScopeValue(value) {
   return Math.abs(hash).toString(36);
 }
 
-export function configureV2ApiClient({
+function bindClient({
   getAccessToken: tokenGetter,
   setAccessToken: tokenSetter,
   onRefreshFailure: refreshFailureHandler,
@@ -77,10 +79,55 @@ export function configureV2ApiClient({
   if (typeof canRefreshSessionChecker === 'function') {
     canRefreshSession = canRefreshSessionChecker;
   }
+  clientConfigured = true;
+}
+
+export function configureV2ApiClient(client) {
+  pendingBoot?.cancel();
+  pendingBoot = null;
+  bindClient(client);
   publishScopeChange();
 }
 
+// This handoff is available only before the first client is configured. The
+// facility is a routing hint. Nothing except own-session requests can dispatch.
+export function beginV2BootRefresh(facility, hintCurrent) {
+  if (clientConfigured || pendingBoot || isRefreshing || currentNetworkAuthorityScope() || currentNetworkPrincipal()) return false;
+  const controller = new AbortController();
+  let release;
+  const mounted = new Promise(resolve => { release = resolve; });
+  getFacilityCode = () => facility;
+  canUseSession = () => false;
+  const owner = observeReadOwner();
+  const generation = clockGeneration();
+  pendingBoot = {
+    facility, mounted, release, signal: controller.signal,
+    current: () => !controller.signal.aborted && generation === clockGeneration()
+      && owner === observeReadOwner() && hintCurrent(),
+    cancel() { controller.abort(); release(); },
+  };
+  // Observe even an immediate failure before React mounts. Never retain the
+  // token envelope on a component or in a second credential cache.
+  pendingBoot.done = performV2TokenRefresh({ notifyFailure: false, throwFailure: true })
+    .then(() => false, error => error?.status === 401 || error?.code === 'auth_proof_invalid');
+  return true;
+}
+
+export function adoptV2BootRefresh(client) {
+  const boot = pendingBoot;
+  if (!boot) return null;
+  pendingBoot = null;
+  // Keep the original anonymous transport and clock generation. A normal
+  // configure call would invalidate the timing proof for this very response.
+  bindClient(client);
+  boot.release();
+  return boot;
+}
+
 export function __resetV2ApiClientForTests() {
+  pendingBoot?.cancel();
+  pendingBoot = null;
+  clientConfigured = false;
   resetNetworkAccessGuardForTests();
   resetWriteUncertaintyForTests();
   invalidateServerClockReads();
@@ -126,6 +173,7 @@ export async function performV2TokenRefresh({ notifyFailure = true, throwFailure
   }
 
   isRefreshing = true;
+  const boot = pendingBoot;
   const refreshAuthority = currentNetworkAuthorityScope();
   const refreshPrincipal = currentNetworkPrincipal();
   const refreshScope = getV2ClientScopeKey();
@@ -136,7 +184,9 @@ export async function performV2TokenRefresh({ notifyFailure = true, throwFailure
         path: '/api/v2/auth/refresh',
         skipAuthRefresh: true,
         includeCsrf: true,
+        signal: boot?.signal,
       });
+      if (boot) await boot.mounted;
       // A refresh started for an earlier account/profile must never overwrite
       // credentials selected while its response was in flight.
       if (currentNetworkAuthorityScope() !== refreshAuthority || getV2ClientScopeKey() !== refreshScope) return null;
@@ -145,6 +195,7 @@ export async function performV2TokenRefresh({ notifyFailure = true, throwFailure
         return null;
       }
       const { observeTokenResponse } = await import('@/features/auth/clock');
+      if (boot && (!boot.current() || !canRefreshSession())) return null;
       if (currentNetworkAuthorityScope() !== refreshAuthority || getV2ClientScopeKey() !== refreshScope) return null;
       observeTokenResponse(response?.data);
       const accessToken = response?.data?.access_token;
@@ -153,6 +204,7 @@ export async function performV2TokenRefresh({ notifyFailure = true, throwFailure
       }
       return response?.data || null;
     } catch (error) {
+      if (boot) await boot.mounted;
       if (notifyFailure && error?.status === 401 && currentNetworkAuthorityScope() === refreshAuthority && getV2ClientScopeKey() === refreshScope) {
         await onRefreshFailure();
       }
