@@ -241,6 +241,21 @@ concurrent [per-operation memory](https://www.postgresql.org/docs/16/runtime-con
 maintenance, other containers and the OS. The command disables statement
 and parameter logging.
 
+PgBouncer runs in transaction mode with `PGBOUNCER_MAX_PREPARED_STATEMENTS`
+set to 200. Verify the effective value with `SHOW CONFIG` on its private
+admin connection. SQLx caches up to 128 statements per client connection.
+An explicit lower `statement-cache-capacity` in the connection URL still
+applies, including zero. Keep PgBouncer statement tracking enabled in
+transaction mode. A zero SQLx cache capacity disables reuse, but SQLx
+can still issue named statements. Migrations retain a dedicated direct
+database connection.
+
+Production and staging request two warm main connections and one warm
+authentication connection, each bounded by its pool maximum. Idle timeout
+is five minutes and maximum lifetime is 30 minutes. Keep the checkout
+health check enabled. A proxy can retire an idle client before SQLx
+does, causing the first operation on an unchecked connection to fail.
+
 **Before a database settings change**, schedule a maintenance window, quiesce
 writers and verify a recoverable backup before invoking the deployment wrapper.
 Its infrastructure step can recreate Postgres before its own backup and

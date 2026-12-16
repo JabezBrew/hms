@@ -29,6 +29,33 @@ def generate(path):
 
 @pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
 @pytest.mark.parametrize('free_testing', [False, True], ids=['direct', 'tunnel'])
+@pytest.mark.parametrize('configured', [None, '200', '320'], ids=['legacy-env', 'default', 'override'])
+def test_transaction_pool_prepared_statement_limit(tmp_path, free_testing, configured):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    key = 'PGBOUNCER_MAX_PREPARED_STATEMENTS'
+    values = ENV_MODULE.read_env(path)
+    assert values.get(key) == '200'
+    env = {k: v for k, v in os.environ.items() if k not in values and not k.startswith('COMPOSE_')}
+    if configured is None:
+        del values[key]  # Existing private files predate this setting.
+    else:
+        values[key] = configured
+    path.write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
+    command = ['docker', 'compose', '--env-file', str(path), '-f', str(ROOT / 'ops/compose-v2/compose.yml')]
+    if free_testing:
+        command.extend(['-f', str(KIT / 'compose.yml'), '--profile', 'tunnel'])
+    result = subprocess.run([*command, 'config', '--format', 'json'],
+                            capture_output=True, text=True, env=env)
+    if result.returncode:
+        pytest.fail('Compose validation failed, private model withheld')
+    pool = json.loads(result.stdout)['services']['pgbouncer']['environment']
+    assert pool['PGBOUNCER_POOL_MODE'] == 'transaction'
+    assert pool[key] == (configured or '200')
+
+
+@pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
+@pytest.mark.parametrize('free_testing', [False, True], ids=['direct', 'tunnel'])
 @pytest.mark.parametrize('custom', [False, True], ids=['defaults', 'overrides'])
 def test_compose_postgres_tuning_and_edge_protocols(tmp_path, free_testing, custom):
     base = ROOT / 'ops/compose-v2'

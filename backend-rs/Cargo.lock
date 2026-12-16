@@ -879,6 +879,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "tokio",
+ "url",
  "uuid",
 ]
 

@@ -28,7 +28,14 @@ async fn workflow_rollout_recognizes_each_committed_fence_and_refuses_drift() {
 
     historical(&pool, PREDECESSOR + 1).await;
     assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), PREDECESSOR);
-    for version in PREDECESSOR + 1..CURRENT {
+    // The date prefix can change between consecutive workflow migrations.
+    // Exercise each actual intermediate schema, including the last one
+    // before the date changes, without inventing nonexistent versions.
+    for version in hms_db::migrate::MIGRATOR
+        .iter()
+        .map(|migration| migration.version)
+        .filter(|&version| PREDECESSOR < version && version < CURRENT)
+    {
         historical(&pool, version + 1).await;
         assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), version);
         assert!(require_runtime_schema(&pool).await.is_err());

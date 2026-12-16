@@ -832,15 +832,18 @@ impl AppState {
         let started_at = Utc::now();
         let auth_cache_max_entries = config.auth_cache_max_entries;
         let password_work_max_concurrency = config.password_work_max_concurrency;
-        let pool = hms_db::pool::connect_with_max_connections(
+        let (main_min, auth_min) = application_pool_min_connections(&config.environment);
+        let pool = hms_db::pool::connect_with_limits(
             &config.database_url,
             config.database_max_connections,
+            main_min,
         )
         .await
         .context("failed to connect to Postgres")?;
-        let auth_pool = hms_db::pool::connect_with_max_connections(
+        let auth_pool = hms_db::pool::connect_with_limits(
             &config.database_url,
             auth_pool_max_connections(config.database_max_connections),
+            auth_min,
         )
         .await
         .context("failed to connect to Postgres for auth")?;
@@ -2720,6 +2723,13 @@ fn deployment_profile_claim_value(profile: DeploymentProfile) -> Option<String> 
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
 }
 
+fn application_pool_min_connections(environment: &str) -> (u32, u32) {
+    match environment {
+        "staging" | "production" => (2, 1),
+        _ => (0, 0),
+    }
+}
+
 fn auth_pool_max_connections(database_max_connections: u32) -> u32 {
     (database_max_connections / 2)
         .clamp(2, 8)
@@ -2856,6 +2866,21 @@ fn password_meets_policy(password: &str) -> bool {
 
 pub(crate) fn csrf_compare_hash(token: &str) -> String {
     hash_refresh_token(token)
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::application_pool_min_connections;
+
+    #[test]
+    fn only_staging_and_production_keep_main_and_auth_connections_warm() {
+        for environment in ["staging", "production"] {
+            assert_eq!(application_pool_min_connections(environment), (2, 1));
+        }
+        for environment in ["development", "test", "unknown"] {
+            assert_eq!(application_pool_min_connections(environment), (0, 0));
+        }
+    }
 }
 
 // Day-sensitive fluid assessments must never reuse the previous UTC day's board.
