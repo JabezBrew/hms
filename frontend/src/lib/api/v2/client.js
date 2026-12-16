@@ -1,4 +1,6 @@
-import { v2Request } from './session';
+import { apiErrorFromEnvelope } from './errors';
+import { isNetworkWorkflowWrite } from './networkAccessGuard';
+import { getV2ReadOwnerEpoch, v2Request } from './session';
 
 export {
   __resetV2ApiClientForTests,
@@ -28,7 +30,16 @@ function lazyApi(request) {
       if (name === 'then' || typeof name === 'symbol') return undefined;
       return async (...args) => {
         if (!client) {
-          const { createGeneratedClient } = await preloadV2Client();
+          // The transport only sees the owner at dispatch. A workflow may
+          // have been submitted before an account switch during chunk load.
+          const owner = getV2ReadOwnerEpoch();
+          const { createGeneratedClient, operations } = await preloadV2Client();
+          if (owner !== getV2ReadOwnerEpoch() && Object.hasOwn(operations, name)
+            && isNetworkWorkflowWrite(operations[name].method, operations[name].path)) {
+            throw apiErrorFromEnvelope(403, { error: {
+              code: 'request_scope_changed', message: 'The request context changed. Review this workflow before submitting it again.',
+            } });
+          }
           client ??= createGeneratedClient(request);
         }
         const operation = client[name];

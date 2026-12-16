@@ -1,11 +1,9 @@
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::header::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 use uuid::Uuid;
-
-use crate::state::AppState;
 
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
 static REQUEST_ID_HEADER_NAME: HeaderName = HeaderName::from_static(REQUEST_ID_HEADER);
@@ -23,11 +21,7 @@ pub fn current_request_id() -> String {
         .unwrap_or_else(|_| Uuid::new_v4().to_string())
 }
 
-pub async fn layer(
-    State(_state): State<AppState>,
-    mut request: Request<Body>,
-    next: Next,
-) -> Response {
+pub async fn layer(mut request: Request<Body>, next: Next) -> Response {
     let request_id = request
         .headers()
         .get(&REQUEST_ID_HEADER_NAME)

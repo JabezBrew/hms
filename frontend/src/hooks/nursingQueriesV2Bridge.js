@@ -1,6 +1,8 @@
+import { bindMedicationPage } from '@/features/nursing/records/medicationRecovery';
 import { loadNursingRecordWindow, nursingTaskQuery, patientVitalsQuery } from '@/features/nursing/records/queries';
-import { v2Api, v2Request } from '@/lib/api/v2/client';
-import { acknowledgeWriteResponse, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
+import { getV2ClientScopeKey, v2Api, v2ApiWithResponseValidation, v2Request } from '@/lib/api/v2/client';
+import { currentConfirmedNetworkDecision, currentNetworkAuthorityScope, currentNetworkPrincipal } from '@/lib/api/v2/networkAccessGuard';
+import { getV2ReadOwnerEpoch } from '@/lib/api/v2/session';
 import { handleV2ApiError } from '@/lib/api/v2/errors';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
@@ -424,20 +426,37 @@ export function normalizeV2MedicationAdministerPayload(data = {}) {
   };
 }
 
+function recordedTime(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+}
+
 export async function recordV2MedicationOutcome(medicationId, data, { signal } = {}) {
   const payload = normalizeV2MedicationAdministerPayload(data);
-  let response;
-  try {
-    response = await v2Api.postMedicationAdministrationOutcome({ id: medicationId }, payload, { signal });
-    if (response?.data?.id !== medicationId || response?.data?.status !== payload.status) {
+  const patientId = data?.patient_id;
+  const admissionId = data?.admission_case_id;
+  const actorId = currentNetworkPrincipal()?.id;
+  const owner = getV2ReadOwnerEpoch();
+  // Validation must run before the transport removes the pending marker. A
+  // source prescription hold is not evidence of a nurse's explicit Held dose.
+  const api = v2ApiWithResponseValidation(({ data: row }) => {
+    const access = currentConfirmedNetworkDecision(getV2ClientScopeKey(), currentNetworkAuthorityScope());
+    if (signal?.aborted || getV2ReadOwnerEpoch() !== owner
+      || (actorId && (!access || access.read_only || row?.outcome_recorded_by_user_id !== actorId))
+      || row?.id !== medicationId || row.status !== payload.status || row.prescription_held !== false
+      || !row.patient_id || !row.admission_case_id || !row.outcome_recorded_by_user_id
+      || (patientId && row.patient_id !== patientId) || (admissionId && row.admission_case_id !== admissionId)
+      || (row.reason_not_given ?? null) !== payload.reason_not_given
+      || (row.administration_notes ?? null) !== payload.administration_notes
+      || !recordedTime(row.outcome_recorded_at)
+      || (payload.status === 'administered' ? !recordedTime(row.administered_at) : row.administered_at != null)) {
       throw new Error('The response did not confirm the requested dose outcome.');
     }
-    const saved = adaptV2MedicationAdministration(response.data);
-    acknowledgeWriteResponse(response);
-    return saved;
+  });
+  try {
+    const response = await api.postMedicationAdministrationOutcome({ id: medicationId }, payload, { signal });
+    return adaptV2MedicationAdministration(response.data);
   } catch (error) {
     if (!(error?.status >= 400 && error?.status < 500) || error?.data?.error?.code === 'medication_outcome_unconfirmed') {
-      markWriteResponseUncertain(response || error);
       const uncertain = new Error('The dose outcome may have been saved. Review the refreshed record before trying again.');
       uncertain.name = 'MedicationOutcomeUnconfirmedError';
       throw uncertain;
@@ -620,6 +639,8 @@ export function buildMARGrid(records = [], admissionId, startDate = null, days =
     const day = row.days[date];
     const dose = {
       id: record.id,
+      patient_id: record.patient_id,
+      admission_case_id: record.admission_case_id,
       medication_name: record.medication_name,
       dosage: record.dosage,
       route_display: record.route_display,
@@ -737,26 +758,38 @@ export function medicationAdministrationCacheScope(filters = {}) {
   }
 }
 
-export async function getV2MedicationAdministrationPage(filters = {}, { signal } = {}) {
+export async function getV2MedicationAdministrationPage(filters = {}, { signal } = {}, onComplete) {
+  const selected = { ...filters };
+  // An unreadable page cannot authorize review of an interrupted dose write.
+  // Keep the existing MAR error when transport validation rejects the envelope.
+  let pageError;
+  let results;
+  const api = v2ApiWithResponseValidation((response) => {
+    if (!Array.isArray(response?.data) || 'error' in response || response.data.length > 100
+      || typeof response?.page?.has_next !== 'boolean'
+      || (response.page.has_next && !response.page.next_cursor)) {
+      pageError = new Error('Medication schedule pagination could not be confirmed. Reload this view.');
+      throw pageError;
+    }
+    results = adaptMatchingV2Items(
+      response.data,
+      adaptV2MedicationAdministration,
+      (item) => medicationAdministrationMatchesFilters(item, selected)
+    );
+    bindMedicationPage(response, results, onComplete);
+  });
   try {
-    const response = await v2Api.getMedicationAdministrations({
-      query: medicationAdministrationQuery(filters),
+    const response = await api.getMedicationAdministrations({
+      query: medicationAdministrationQuery(selected),
       signal,
     });
-    if (!Array.isArray(response?.data) || typeof response?.page?.has_next !== 'boolean'
-      || (response.page.has_next && !response.page.next_cursor)) {
-      throw new Error('Medication schedule pagination could not be confirmed. Reload this view.');
-    }
     return {
-      results: adaptMatchingV2Items(
-        response.data,
-        adaptV2MedicationAdministration,
-        (item) => medicationAdministrationMatchesFilters(item, filters)
-      ),
+      results,
       has_next: response.page.has_next,
       next_cursor: response?.page?.next_cursor || null,
     };
   } catch (error) {
+    if (pageError) throw pageError;
     rethrowV2Error(error, 'Failed to load medication administrations');
   }
 }
@@ -768,10 +801,18 @@ export async function getV2MedicationAdministrations(filters = {}, { signal } = 
   const results = [];
   const seenCursors = new Set();
   let cursor = filters.cursor;
+  // A broken or interrupted window is never presented as a partial schedule.
+  // Only publish review after the last page, with each original lease rechecked.
+  const reviews = [];
   for (let page = 0; page < MAX_MEDICATION_ADMIN_WINDOW_PAGES; page += 1) {
-    const response = await getV2MedicationAdministrationPage({ ...filters, cursor }, { signal });
+    const response = await getV2MedicationAdministrationPage({ ...filters, cursor }, { signal }, reviews);
     results.push(...response.results);
-    if (!response.has_next) return results;
+    if (!response.has_next) {
+      for (const review of reviews) {
+        try { review(); } catch { /* Recovery storage failure cannot suppress an authorized read. */ }
+      }
+      return results;
+    }
     if (!response.next_cursor || seenCursors.has(response.next_cursor)) {
       throw new Error('Medication schedule could not be fully loaded. Reload this view.');
     }

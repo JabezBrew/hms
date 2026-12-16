@@ -397,3 +397,137 @@ async fn blocked_snapshot_write_is_cancelled_by_postgres_and_does_not_complete_t
     );
     refresh_pool.close().await;
 }
+
+#[tokio::test]
+async fn lease_expiring_during_snapshot_write_rolls_back_before_recovery() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "lock tests require an isolated local database"
+    );
+    let db = TestDb::hospital().await.expect("test database provisions");
+    let initial = dashboard::refresh_dashboard_projection(
+        db.pool(),
+        db.facility_id(),
+        DeploymentProfile::Hospital,
+    )
+    .await
+    .expect("initial snapshot persists");
+    queue(&db).await;
+    let job = claim(&db, "worker").await;
+    let mut blocker = db.pool().begin().await.expect("snapshot lock opens");
+    let blocker_pid: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM dashboard_snapshots WHERE facility_id = $1 FOR UPDATE",
+    )
+    .bind(db.facility_id())
+    .fetch_one(&mut *blocker)
+    .await
+    .expect("snapshot is locked");
+
+    // Leave enough time for the worker to reach the upsert but less than the
+    // three-second lock timeout. Prove the wait, then release on the DB clock.
+    let lease = dashboard::DASHBOARD_REFRESH_LEASE_SECONDS as f64;
+    sqlx::query(
+        "UPDATE jobs SET locked_at = clock_timestamp() - make_interval(secs => $2)
+                                      + interval '1500 milliseconds' WHERE id = $1",
+    )
+    .bind(job.id)
+    .bind(lease)
+    .execute(db.pool())
+    .await
+    .expect("lease nears expiry");
+    let release = async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                       WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
+                )
+                .bind(blocker_pid)
+                .fetch_one(db.pool())
+                .await
+                .expect("lock wait is observable");
+                if waiting {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("refresh actually reached the blocked snapshot");
+        sqlx::query(
+            "SELECT pg_sleep_until(locked_at + make_interval(secs => $2)) FROM jobs WHERE id = $1",
+        )
+        .bind(job.id)
+        .bind(lease)
+        .execute(db.pool())
+        .await
+        .expect("lease elapses");
+        blocker.rollback().await.expect("snapshot lock releases");
+    };
+    let (outcome, ()) = tokio::join!(
+        dashboard::refresh_dashboard_projection_for_job(db.pool(), &job),
+        release
+    );
+    let state: (bool, bool) = sqlx::query_as(
+        "SELECT j.status = 'running' AND j.attempts = 1, s.generated_at = $1
+         FROM jobs j, dashboard_snapshots s WHERE j.id = $2 AND s.facility_id = $3",
+    )
+    .bind(initial.generated_at)
+    .bind(job.id)
+    .bind(db.facility_id())
+    .fetch_one(db.pool())
+    .await
+    .expect("interrupted attempt state loads");
+    assert_eq!(
+        (outcome.expect("refresh finishes"), state),
+        (false, (true, true)),
+        "an expired worker must publish neither the snapshot nor completion"
+    );
+    let replacement = claim(&db, "worker").await;
+    assert_eq!(job.id, replacement.id);
+    assert!(
+        dashboard::refresh_dashboard_projection_for_job(db.pool(), &replacement)
+            .await
+            .expect("replacement publishes")
+    );
+}
+
+#[tokio::test]
+async fn locked_attempt_cannot_stall_completion_or_failure() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "lock tests require an isolated local database"
+    );
+    let db = TestDb::hospital().await.expect("test database provisions");
+    queue(&db).await;
+    let job = claim(&db, "worker").await;
+    let mut blocker = db.pool().begin().await.expect("claim lock opens");
+    sqlx::query("SELECT id FROM jobs WHERE id = $1 FOR UPDATE")
+        .bind(job.id)
+        .fetch_one(&mut *blocker)
+        .await
+        .expect("competing transaction locks the job");
+    let (completed, failed) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        tokio::join!(
+            dashboard::complete_dashboard_projection_refresh_job(db.pool(), &job),
+            dashboard::fail_dashboard_projection_refresh_job(
+                db.pool(),
+                &job,
+                DashboardProjectionRefreshFailure::TimedOut
+            )
+        )
+    })
+    .await
+    .expect("a contended job cannot hold up the worker loop");
+    assert!(!completed.expect("completion is fenced"));
+    assert!(!failed.expect("failure is fenced"));
+    blocker.rollback().await.expect("claim lock releases");
+    expire_lease(&db, job.id).await;
+    let replacement = claim(&db, "worker").await;
+    assert_eq!(replacement.id, job.id);
+    assert!(
+        dashboard::refresh_dashboard_projection_for_job(db.pool(), &replacement)
+            .await
+            .expect("replacement publishes")
+    );
+}

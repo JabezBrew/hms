@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use tracing_subscriber::{util::SubscriberInitExt, EnvFilter};
 
+mod isolation;
+mod panic_report;
 mod pool_wait;
+pub use isolation::{isolate_task, TaskPanicked};
 pub use pool_wait::sqlx_pool_wait_layer;
 
 tokio::task_local! {
@@ -468,6 +471,7 @@ static BROWSER_APP_SHELL_METRICS: OnceLock<
 > = OnceLock::new();
 
 pub fn init_json_tracing(default_filter: &'static str) {
+    panic_report::install();
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
     let _ = pool_wait::subscriber(filter, std::io::stdout).try_init();
@@ -892,6 +896,7 @@ pub fn prometheus_metrics() -> String {
         &request_context_hydration_db_metrics,
     );
 
+    panic_report::append_metrics(&mut body);
     append_gauges(&mut body, &gauge_metrics);
     append_browser_rum_metrics(
         &mut body,

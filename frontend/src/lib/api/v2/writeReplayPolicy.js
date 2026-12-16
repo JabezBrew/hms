@@ -15,6 +15,10 @@ export function isPreHandlerRejection(response, url, dispatchId, text) {
   if (response.redirected || response.url !== new URL(url, window.location.href).href
     || headers.get('x-request-id') !== dispatchId) return false;
   const envelope = (code, message) => JSON.stringify({ error: { code, message, details: {} }, request_id: dispatchId });
+  if (response.status === 401) {
+    return text === envelope('authentication_required', 'Authentication is required.');
+  }
+  if (response.status !== 503) return false;
   const cache = headers.get('cache-control');
   const retry = headers.get('retry-after');
   return (cache === 'private, no-store' && retry === '1'

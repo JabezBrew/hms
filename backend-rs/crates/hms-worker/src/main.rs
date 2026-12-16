@@ -1,4 +1,5 @@
 use std::env;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -88,8 +89,23 @@ async fn run_maintenance(
     poll_interval: Duration,
 ) {
     let mut interval = tokio::time::interval(poll_interval);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
+        maintenance_tick(pool, worker_id, job_batch_size).await;
+    }
+}
+
+// Keep each poll inline so shutdown still drops its future. After a panic,
+// leave any outstanding claim to the repository's existing lease recovery.
+async fn run_poll(job_family: &'static str, task: impl Future<Output = ()>) {
+    if hms_observability::isolate_task(task).await.is_err() {
+        warn!(job_family, "worker poll panicked");
+    }
+}
+
+async fn maintenance_tick(pool: &hms_db::PgPool, worker_id: &str, job_batch_size: usize) {
+    run_poll("dashboard_projection", async {
         if let Err(error) = process_dashboard_projection_jobs(pool, worker_id, job_batch_size).await
         {
             warn!(
@@ -97,13 +113,23 @@ async fn run_maintenance(
                 "dashboard projection job processing failed"
             );
         }
-        standing_stock::poll(pool, worker_id, job_batch_size).await;
+    })
+    .await;
+    run_poll(
+        "standing_stock",
+        standing_stock::poll(pool, worker_id, job_batch_size),
+    )
+    .await;
+    run_poll("auth_cleanup", async {
         if let Err(error) = hms_db::auth::assurance::cleanup_ephemeral_auth(pool, 100).await {
             warn!(
                 error_class = safe_error_class(&error),
                 "expired authentication state cleanup failed"
             );
         }
+    })
+    .await;
+    run_poll("audit_export_cleanup", async {
         match tokio::time::timeout(
             Duration::from_secs(2),
             hms_db::admin::audit_exports::prune_expired_results(pool, 100),
@@ -117,13 +143,17 @@ async fn run_maintenance(
             ),
             Err(_) => warn!("expired audit export cleanup timed out"),
         }
+    })
+    .await;
+    run_poll("worker_metrics", async {
         if let Err(error) = refresh_worker_metrics(pool).await {
             warn!(
                 error_class = safe_error_class(&error),
                 "worker metrics refresh failed"
             );
         }
-    }
+    })
+    .await;
 }
 
 async fn process_dashboard_projection_jobs(
@@ -348,6 +378,65 @@ mod tests {
         check_database_ready(&pool)
             .await
             .expect("readiness query should not fail on Postgres integer typing");
+    }
+
+    #[tokio::test]
+    async fn dashboard_panic_allows_cleanup_and_next_tick_processing() -> anyhow::Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let db = hms_db::test_support::TestDb::hospital().await?;
+        hms_db::dashboard::queue_dashboard_projection_refresh(
+            db.pool(),
+            db.facility_id(),
+            DeploymentProfile::Hospital,
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO auth_factor_issue_budgets
+                 (facility_id, user_id, purpose, window_started_at, issued)
+             VALUES ($1, $2, 'worker-test', now() - INTERVAL '2 days', 1)",
+        )
+        .bind(db.facility_id())
+        .bind(db.owner_user_id())
+        .execute(db.pool())
+        .await?;
+
+        // No prewarmed connections. Only the first poll's checkout panics.
+        let first = AtomicBool::new(true);
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(move |_, _| {
+                let fail = first.swap(false, Ordering::Relaxed);
+                Box::pin(async move {
+                    if fail {
+                        panic!("synthetic worker checkout failure");
+                    }
+                    Ok(())
+                })
+            })
+            .connect_lazy_with(db.pool().connect_options().as_ref().clone());
+
+        maintenance_tick(&pool, "worker-test", 1).await;
+        let state = sqlx::query_as::<_, (String, i32, bool)>(
+            "SELECT status, attempts, EXISTS (
+                SELECT 1 FROM auth_factor_issue_budgets WHERE purpose = 'worker-test'
+             ) FROM jobs WHERE kind = $1",
+        )
+        .bind(hms_db::dashboard::DASHBOARD_REFRESH_JOB_KIND)
+        .fetch_one(db.pool())
+        .await?;
+        assert_eq!(state, ("queued".to_owned(), 0, false));
+
+        maintenance_tick(&pool, "worker-test", 1).await;
+        pool.close().await;
+        let completed: bool = sqlx::query_scalar(
+            "SELECT status = 'completed' AND attempts = 1 FROM jobs WHERE kind = $1",
+        )
+        .bind(hms_db::dashboard::DASHBOARD_REFRESH_JOB_KIND)
+        .fetch_one(db.pool())
+        .await?;
+        assert!(completed);
+        Ok(())
     }
 
     #[tokio::test]

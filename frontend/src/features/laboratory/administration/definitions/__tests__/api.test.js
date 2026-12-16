@@ -6,6 +6,7 @@ import { __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey, 
 import { createGeneratedClient } from '@/lib/api/v2/generated/client';
 import { bindNetworkAccessGuard, networkClockCurrent } from '@/lib/api/v2/networkAccessGuard';
 import { activateWriteUncertainty, acknowledgeWriteResponse, acknowledgeWriteReview, assertWriteRecoveryReadCurrent, getWriteUncertaintySnapshot, laboratoryDefinitionCommandRecoveryCandidate, resetWriteUncertaintyForTests, WRITE_UNCERTAINTY_KEY } from '@/lib/api/v2/writeUncertainty';
+import { writeChallenge } from '@/tests/writeChallenge';
 import { networkApi } from '@/features/settings/network/api';
 import { clockToken, clockNetwork } from '@/features/auth/__tests__/clock-fixtures';
 import { jwtFor } from '@/features/auth/__tests__/fixtures';
@@ -92,14 +93,14 @@ it('refuses a stale exact review before POST rather than replacing its UUID or i
 });
 it('does not refresh authentication or rePOST after401 even when valid refresh is available', async () => {
   const command = await create(), wire = await definitionWire(command.input);
-  fetch.mockImplementation(async url => new URL(url).pathname === '/api/v2/auth/refresh' ? reply(potentialRefresh()) : json({ error: { code: 'authentication_required' } }, 401));
+  fetch.mockImplementation(async (url, request) => new URL(url).pathname === '/api/v2/auth/refresh' ? reply(potentialRefresh()) : writeChallenge(url, request));
   const failure = await definitionApi.write(command, { current: () => true }).catch(error => error);
   expect(failure.status).toBe(401); expect(currentDefinitionRefusal(failure, command)).toBe(true); expect(isDefinitionWriteUnconfirmed(failure)).toBe(false);
   expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([wire.path]); expect(fetch.mock.calls[0][1].method).toBe('POST');
 });
 it('reaches ordinary refresh and a second generated POST when the skip protection is absent', async () => {
   const command = await create(), wire = await definitionWire(command.input), signal = new AbortController().signal;
-  fetch.mockResolvedValueOnce(json({ error: { code: 'authentication_required' } }, 401)).mockResolvedValueOnce(reply(potentialRefresh())).mockResolvedValueOnce(reply(original(command)));
+  fetch.mockImplementationOnce((url, request) => writeChallenge(url, request)).mockResolvedValueOnce(reply(potentialRefresh())).mockResolvedValueOnce(reply(original(command)));
   const ordinary = createGeneratedClient(request => v2Request(request));
   await ordinary[wire.operation](wire.body, { signal });
   expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([wire.path, '/api/v2/auth/refresh', wire.path]);

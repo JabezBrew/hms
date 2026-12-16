@@ -152,6 +152,9 @@ describe('Rust V2 nursing mutation bridge', () => {
           scheduled_at: scheduledAt,
           administered_at: '2026-05-12T10:05:00Z',
           status: 'administered',
+          prescription_held: false,
+          outcome_recorded_at: '2026-05-12T10:05:00Z',
+          outcome_recorded_by_user_id: 'synthetic-clinician',
         },
         meta: {},
       }))

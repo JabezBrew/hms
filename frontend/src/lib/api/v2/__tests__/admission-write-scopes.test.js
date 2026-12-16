@@ -72,3 +72,19 @@ it('does not count a recovery response when scope changes during deferred classi
   await delayed.started; current = false; delayed.release(); await pending;
   expect(ledger.getWriteUncertaintySnapshot().entries[0].reviewed).toBe(false);
 });
+
+it('does not dispatch a delayed write after authority leaves and returns during classification', async () => {
+  const delayed = delayedClassifier();
+  await setup();
+  const pending = write().then(() => 'saved', failure => failure.data?.error?.code);
+  await delayed.started;
+  const original = authority;
+  authority = 'temporary-other-authority';
+  bind();
+  authority = original;
+  bind();
+  delayed.release();
+  const outcome = await pending;
+  expect({ outcome, requests: fetch.mock.calls.length }).toEqual({ outcome: 'request_scope_changed', requests: 0 });
+  expect(ledger.getWriteUncertaintySnapshot().entries).toEqual([]);
+});

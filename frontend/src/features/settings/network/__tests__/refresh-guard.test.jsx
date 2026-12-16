@@ -8,6 +8,7 @@ import { configureV2ApiClient, v2Api, v2Request, __resetV2ApiClientForTests } fr
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NetworkAccessBoundary } from '../NetworkAccessBoundary';
+import { writeChallenge } from '@/tests/writeChallenge';
 import { networkDecision } from './fixtures';
 import { fixtureClock, jwtFor, token as authToken } from '@/features/auth/__tests__/fixtures';
 import { webcrypto } from 'node:crypto';
@@ -70,7 +71,7 @@ it('waits for authoritative rotated-scope status before replaying a definitively
     const path = new URL(url).pathname;
     if (path.endsWith('/auth/network-access')) return token === oldToken ? json({ data: decisionFor(token) }) : new Promise((resolve) => { const bearer = token; finishStatus = () => resolve(json({ data: decisionFor(bearer) })); });
     if (path.endsWith('/auth/refresh')) return json({ data: refreshReply });
-    workflowCalls += 1; bodies.push(options.body); signals.push(options.signal); return workflowCalls === 1 ? json({ error: { code: 'unauthorized', message: 'Expired token' } }, 401) : json({ data: { saved: true } });
+    workflowCalls += 1; bodies.push(options.body); signals.push(options.signal); return workflowCalls === 1 ? writeChallenge(url, options) : json({ data: { saved: true } });
   });
   mount(); await screen.findByText('Synthetic clinical workspace'); const signal = new AbortController().signal; let completed = false; let pending;
   await act(async () => { pending = v2Request({ method: 'POST', path: '/api/v2/clinical/prescriptions', body: { synthetic: 'unchanged' }, signal }).then((value) => { completed = true; return value; }); }); await waitFor(() => expect(finishStatus).toBeTypeOf('function')); expect(workflowCalls).toBe(1); expect(completed).toBe(false); expect(screen.queryByText('Synthetic clinical workspace')).not.toBeVisible(); await act(async () => finishStatus()); await waitFor(() => expect(completed).toBe(true)); await expect(pending).resolves.toEqual({ data: { saved: true } }); expect(workflowCalls).toBe(2); expect(bodies[1]).toBe(bodies[0]); expect(signals).toEqual([signal, signal]);
@@ -78,10 +79,10 @@ it('waits for authoritative rotated-scope status before replaying a definitively
 it('never treats a token refresh as fresh credential proof for an expired offsite write', async () => {
   prepareSession(Math.floor(Date.now() / 1000) - 901);
   let workflowCalls = 0;
-  globalThis.fetch = vi.fn(async (url) => {
+  globalThis.fetch = vi.fn(async (url, options) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/auth/network-access')) return json({ data: decisionFor(token, token === oldToken ? { mode: 'fresh_reauth' } : { classification: 'offsite', mode: 'fresh_reauth', reason: 'reauth_required', read_only: true, reauth_required: true, reauth_expires_at: new Date((passwordAuthTime + 900) * 1000).toISOString() }) });
-    if (path.endsWith('/auth/refresh')) return json({ data: refreshReply }); workflowCalls += 1; return json({ error: { code: 'unauthorized', message: 'Expired token' } }, 401);
+    if (path.endsWith('/auth/refresh')) return json({ data: refreshReply }); workflowCalls += 1; return writeChallenge(url, options);
   });
   mount(); await screen.findByText('Synthetic clinical workspace'); let pending; let result; await act(async () => { pending = v2Request({ method: 'POST', path: '/api/v2/clinical/prescriptions', body: { synthetic: true } }).catch((error) => { result = error; return error; }); }); await waitFor(() => expect(result).toMatchObject({ status: 403 })); await expect(pending).resolves.toMatchObject({ status: 403 }); expect(workflowCalls).toBe(1);
 });

@@ -1,7 +1,10 @@
+import { webcrypto } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readNursingRelease } from '@/features/discharge/api/nursingRelease';
 import { listPatientConsent } from '@/features/patients/consent/api';
-import { __resetV2ApiClientForTests, configureV2ApiClient, v2Api, v2ApiWithResponseValidation } from '../client';
+import { __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey, v2Api, v2ApiWithResponseValidation } from '../client';
+import { bindModeledNetworkGuard } from '@/tests/networkClockModel';
+import { getWriteUncertaintySnapshot } from '../writeUncertainty';
 import { createGeneratedClient } from '../generated/client';
 import { readFileSync } from 'node:fs';
 
@@ -65,4 +68,27 @@ it('rejects unknown and inherited operations before dispatch for both client mod
     await expect(api.constructor()).rejects.toThrow('Unknown V2 API operation');
   }
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('does not transfer a handoff to another session during client load (return to first user %s)', async (returnToFirst) => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+  const facility = webcrypto.randomUUID();
+  const first = webcrypto.randomUUID();
+  function bind(id) {
+    configureV2ApiClient({ getAccessToken: () => id, getFacilityCode: () => 'TEST' });
+    bindModeledNetworkGuard({
+      transportScope: getV2ClientScopeKey(), authorityScope: id,
+      principal: { id, facility_id: facility, active_profile: 'hospital' },
+    }).update({ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite', policy_version: 1 } });
+  }
+  bind(first);
+  // Each fresh adapter awaits the generated client, even with a warm chunk.
+  const api = v2ApiWithResponseValidation(() => {});
+  const pending = api.postTriageClinicHandoff({ id: webcrypto.randomUUID() }, { client_request_id: webcrypto.randomUUID() });
+  bind(webcrypto.randomUUID());
+  if (returnToFirst) bind(first);
+  const outcome = await pending.then(() => 'saved', failure => failure.data?.error?.code);
+  expect({ outcome, requests: fetch.mock.calls.length }).toEqual({ outcome: 'request_scope_changed', requests: 0 });
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
 });

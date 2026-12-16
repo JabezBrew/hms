@@ -68,7 +68,11 @@ describe('Rust V2 dashboard actions bridge', () => {
     globalThis.fetch
       .mockResolvedValueOnce(v2Object({ id: 'task-1', status: 'completed' }))
       .mockResolvedValueOnce(v2Object({ id: 'alert-1', status: 'acknowledged' }))
-      .mockResolvedValueOnce(v2Object({ id: 'med-admin-1', status: 'administered' }))
+      .mockResolvedValueOnce(v2Object({
+        id: 'med-admin-1', status: 'administered', prescription_held: false,
+        patient_id: 'patient-1', admission_case_id: 'admission-1', administered_at: '2026-05-12T10:05:00Z',
+        outcome_recorded_at: '2026-05-12T10:05:00Z', outcome_recorded_by_user_id: 'synthetic-clinician',
+      }))
       .mockResolvedValueOnce(v2Object({ id: 'visit-1', status: 'checked_in' }))
       .mockResolvedValueOnce(v2Object({ id: 'appointment-1', status: 'scheduled' }))
       .mockResolvedValueOnce(v2Object({ id: 'vitals-1', patient_id: 'patient-1' }));

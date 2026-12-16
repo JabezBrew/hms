@@ -12,6 +12,8 @@ use hms_domain::care::{
 };
 use hms_domain::deployment::DeploymentProfile;
 
+mod triage_handoff;
+
 #[tokio::test]
 async fn clinic_repository_manages_clinics_with_facility_scope() {
     let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)

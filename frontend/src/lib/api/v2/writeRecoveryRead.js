@@ -1,3 +1,5 @@
+import { medicationPageEvidence } from '@/features/nursing/records/medicationRecovery';
+
 // Deferred saved-record bookkeeping. Loaded only while a recovery barrier exists.
 export async function recordRecoveryRead(request, response, context, state) {
   const { admissionScope, load, scopeFor, digest, references, family, active, persist } = state;
@@ -18,7 +20,12 @@ export async function recordRecoveryRead(request, response, context, state) {
   if (admission?.captureRead) await admission.captureRead(response, { scope: currentScope, authority: currentContext?.authority, transport: currentContext?.transport, evidence: context.readEvidence.map(value => ({ ...value })), isCurrent: context.isCurrentScope, isReadCurrent });
   if (admission?.excludeRead || !currentRead()) return;
   const readFamily = admission?.readFamily ? admission.readFamily(response) : admission?.family || family(request.resolvedPath);
-  const [scope, familyHash, related] = await Promise.all([scopeFor(context.principal), digest(`family:${readFamily}`), references(request.pathParams, request.query, request.body, response.data)]);
+  const medicationPage = evidencePath === '/api/v2/nursing/medication-administrations'
+    ? medicationPageEvidence(response, request.query, references) : null;
+  const [scope, familyHash, related] = await Promise.all([
+    scopeFor(context.principal), digest(`family:${readFamily}`),
+    medicationPage?.related ?? references(request.pathParams, request.query, request.body, response.data),
+  ]);
   const reviewed = [];
   const readProofs = new Map(context.readEvidence.map((proof) => [proof.id, proof.uncertainty_id])); const relatedIds = new Set(related);
   if (admission?.extraReference) relatedIds.add(await digest(`reference:${admission.extraReference.toLowerCase()}`));
@@ -46,9 +53,14 @@ export async function recordRecoveryRead(request, response, context, state) {
   // Receipt matching and hashing may finish after a newer denial or an
   // authority A-to-B-to-A transition. Only a still-current dispatch may review.
   if (!currentRead() || !reviewed.length) return;
-  for (const entry of reviewed) if (candidateCurrent(entry)) {
-    entry.reviewed_at = Date.now();
-    state.review(entry, () => currentRead() && candidateCurrent(entry) && entry.reviewed_at !== null);
-  }
-  persist();
+  const publish = () => {
+    if (!currentRead()) return;
+    for (const entry of reviewed) if (candidateCurrent(entry)) {
+      entry.reviewed_at = Date.now();
+      state.review(entry, () => currentRead() && candidateCurrent(entry) && entry.reviewed_at !== null);
+    }
+    persist();
+  };
+  if (medicationPage?.onComplete) medicationPage.onComplete.push(publish);
+  else publish();
 }

@@ -14,7 +14,7 @@ const staff = vi.hoisted(() => ({ id: 'staff', adminAccess: { capabilities: [] }
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: staff, sessionReady: true }) }));
 vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ networkConfirmed: true, canRead: true, canWrite: () => true }) }));
 vi.mock('@/features/auth/useAuthScope', () => ({ useAuthScope: () => 'billing-scope' }));
-vi.mock('@/lib/api/v2/session', () => ({ v2Request: request }));
+vi.mock('@/lib/api/v2/session', async (importOriginal) => ({ ...await importOriginal(), v2Request: request }));
 
 const dischargeCase = {
   id: 'discharge-1',

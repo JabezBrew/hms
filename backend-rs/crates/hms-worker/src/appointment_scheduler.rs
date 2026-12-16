@@ -21,7 +21,7 @@ pub(super) async fn run(
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
-        poll(pool, identity, batch).await;
+        super::run_poll("appointment_scheduler", poll(pool, identity, batch)).await;
     }
 }
 
