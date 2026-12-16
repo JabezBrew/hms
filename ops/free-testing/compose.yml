@@ -45,17 +45,44 @@ services:
       HMS_SEED_DEMO_DATA: ${HMS_SEED_DEMO_DATA:?set synthetic seed mode}
       HMS_DEMO_SEED_PROFILE: ${HMS_DEMO_SEED_PROFILE:?set synthetic seed profile}
 
-  # Disable SQL text and bind-parameter logging. Aggregate pg_stat_statements
-  # remains available inside the private database network.
+  # Compose replaces the entire command. Keep tuning and private logging
+  # aligned with the base, with larger memory defaults on the 12 GB host.
   db:
+    mem_limit: ${POSTGRES_MEM_LIMIT:-3072m}
     command: !override
       - postgres
       - -c
-      - shared_buffers=256MB
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
       - -c
       - max_connections=60
       - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-2GB}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:-8MB}
+      - -c
+      - maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-128MB}
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - checkpoint_timeout=${POSTGRES_CHECKPOINT_TIMEOUT:-15min}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-1GB}
+      - -c
+      - min_wal_size=${POSTGRES_MIN_WAL_SIZE:-128MB}
+      - -c
+      - wal_compression=zstd
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
       - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.max=${PG_STAT_STATEMENTS_MAX:-10000}
+      - -c
+      - pg_stat_statements.track=top
+      - -c
+      - track_io_timing=on
       - -c
       - log_statement=none
       - -c

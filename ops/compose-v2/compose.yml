@@ -58,6 +58,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -269,15 +270,15 @@ services:
     command:
       - postgres
       - -c
-      - shared_buffers=256MB
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
       - -c
       - max_connections=60
       - -c
-      - effective_cache_size=1GB
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-1GB}
       - -c
-      - work_mem=8MB
+      - work_mem=${POSTGRES_WORK_MEM:-8MB}
       - -c
-      - maintenance_work_mem=128MB
+      - maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-128MB}
       - -c
       - checkpoint_completion_target=0.9
       - -c
@@ -287,7 +288,11 @@ services:
       - -c
       - min_wal_size=${POSTGRES_MIN_WAL_SIZE:-128MB}
       - -c
-      - wal_compression=on
+      - wal_compression=zstd
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
       - -c
       - shared_preload_libraries=pg_stat_statements
       - -c
@@ -297,7 +302,15 @@ services:
       - -c
       - track_io_timing=on
       - -c
-      - log_min_duration_statement=500
+      - log_statement=none
+      - -c
+      - log_min_duration_statement=-1
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -311,7 +324,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    mem_limit: 1200m
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1200m}
     cpus: 1.0
     logging:
       driver: json-file

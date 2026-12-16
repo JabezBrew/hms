@@ -111,6 +111,25 @@ runs the existing database/migration/application deploy, and checks Caddy
 readiness at `127.0.0.1:8088`. The loopback listener is HTTP for local checks;
 the eventual browser URL is HTTPS through Cloudflare.
 
+### Database and optional Linux tuning
+
+On the 12 GB ARM64 host the database defaults to a 3072m limit, 512MB
+shared buffers and a 2GB planner cache estimate. The generated file includes
+commented overrides. Measure peak use including concurrent sorts, backups,
+other containers and the OS before trying `POSTGRES_SHARED_BUFFERS=2GB`
+with a higher `POSTGRES_MEM_LIMIT` such as `5120m`. Keep the defaults if
+headroom is uncertain. Follow the [database restart and rollback checks](../compose-v2/README.md#database-resources-and-private-diagnostics)
+before invoking the wrapper. Verify a current backup and zstd support on
+the host's pinned image. The database can restart before the wrapper reaches
+its backup step. Retain the existing volume and upgrade seed settings.
+
+For an optional Linux trial of BBR with fq, follow the
+[host checks and rollback procedure](../compose-v2/README.md#direct-tls-and-optional-linux-network-tuning)
+for `net.core.default_qdisc=fq`, `net.ipv4.tcp_congestion_control=bbr`
+and `net.ipv4.tcp_slow_start_after_idle=0`. Only host TCP connections can
+benefit. Cloudflare handles browser TLS and HTTP/3. Keep the origin on
+HTTP/1.1 and HTTP/2 with its loopback mapping. Open no public ports.
+
 ### Trusted client provenance
 
 The synthetic profile separates the Caddy-to-API link from the

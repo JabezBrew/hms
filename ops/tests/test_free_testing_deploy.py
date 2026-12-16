@@ -27,6 +27,78 @@ def generate(path):
     )
 
 
+@pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
+@pytest.mark.parametrize('free_testing', [False, True], ids=['direct', 'tunnel'])
+@pytest.mark.parametrize('custom', [False, True], ids=['defaults', 'overrides'])
+def test_compose_postgres_tuning_and_edge_protocols(tmp_path, free_testing, custom):
+    base = ROOT / 'ops/compose-v2'
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    command = ['docker', 'compose', '--env-file', str(path), '-f', str(base / 'compose.yml')]
+    if free_testing:
+        command.extend(['-f', str(KIT / 'compose.yml'), '--profile', 'tunnel'])
+
+    # Isolate the generated fixture from operator settings, including optional
+    # tuning keys which need not be present in the private env file.
+    keys = ENV_MODULE.read_env(path).keys()
+    env = {key: value for key, value in os.environ.items()
+           if key not in keys and not key.startswith(('POSTGRES_', 'COMPOSE_'))}
+    memory_mib = 3072 if free_testing else 1200
+    expected = {
+        'shared_buffers': '512MB' if free_testing else '256MB',
+        'effective_cache_size': '2GB' if free_testing else '1GB',
+        'work_mem': '8MB', 'maintenance_work_mem': '128MB',
+        'max_connections': '60', 'checkpoint_completion_target': '0.9',
+        'checkpoint_timeout': '15min', 'max_wal_size': '1GB', 'min_wal_size': '128MB',
+        'wal_compression': 'zstd', 'random_page_cost': '1.1',
+        'effective_io_concurrency': '200', 'track_io_timing': 'on',
+        'shared_preload_libraries': 'pg_stat_statements',
+        'pg_stat_statements.max': '10000', 'pg_stat_statements.track': 'top',
+        'log_statement': 'none', 'log_min_duration_statement': '-1',
+        'log_min_error_statement': 'panic', 'log_parameter_max_length': '0',
+        'log_parameter_max_length_on_error': '0',
+    }
+    if custom:
+        memory_mib = 4096
+        overrides = {
+            'shared_buffers': '1GB', 'effective_cache_size': '3GB',
+            'work_mem': '4MB', 'maintenance_work_mem': '256MB',
+            'checkpoint_timeout': '10min', 'max_wal_size': '2GB', 'min_wal_size': '256MB',
+        }
+        env.update({f'POSTGRES_{key.upper()}': value for key, value in overrides.items()})
+        env.update(POSTGRES_MEM_LIMIT=f'{memory_mib}m', PG_STAT_STATEMENTS_MAX='15000')
+        expected.update(overrides)
+        expected['pg_stat_statements.max'] = '15000'
+
+    result = subprocess.run([*command, 'config', '--format', 'json'],
+                            capture_output=True, text=True, env=env)
+    if result.returncode:
+        pytest.fail('Compose validation failed, private model withheld')
+    services = json.loads(result.stdout)['services']
+    assert int(services['db']['mem_limit']) == memory_mib * 1024 ** 2
+    args = services['db']['command']
+    assert args[0] == 'postgres'
+    assert args[1::2] == ['-c'] * len(args[2::2])
+    settings = dict(arg.split('=', 1) for arg in args[2::2])
+    assert len(settings) == len(args[2::2])  # Reject duplicate, last-wins flags.
+    for key, value in expected.items():
+        assert settings[key] == value, key
+
+    edge = services['caddy']
+    ports = {(p.get('host_ip'), int(p['published']), p['target'], p['protocol'])
+             for p in edge['ports']}
+    if free_testing:
+        assert ports == {('127.0.0.1', 8088, 80, 'tcp')}
+    else:
+        assert ports == {(None, 80, 80, 'tcp'), (None, 443, 443, 'tcp'), (None, 443, 443, 'udp')}
+    mounted = next(v['source'] for v in edge['volumes'] if v['target'] == '/etc/caddy/Caddyfile')
+    caddyfile = (KIT if free_testing else base) / 'Caddyfile'
+    assert Path(mounted).resolve() == caddyfile.resolve()
+    protocols = [line.split()[1:] for line in caddyfile.read_text().splitlines()
+                 if line.strip().startswith('protocols ')]
+    assert protocols == [['h1', 'h2'] if free_testing else ['h1', 'h2', 'h3']]
+
+
 def test_generation_protects_credentials_and_preserves_existing_settings(tmp_path):
     first, second = tmp_path / '.env', tmp_path / 'other.env'
     result = generate(first)

@@ -32,6 +32,34 @@ Existing legacy `/tmp/hms-deploy.lock` state fails closed for operator review;
 no PID-based stale-lock deletion runs. Use one reviewed deployment identity on
 the host; ownership mismatches are not silently repaired.
 
+## Direct TLS and optional Linux network tuning
+
+Caddy serves HTTP/1.1 and HTTP/2 on TCP 443 and HTTP/3 on UDP 443. Allow
+UDP 443 through both host and provider firewalls on a direct TLS host when
+enabling QUIC. Keep TCP 443 available. Check readiness with an HTTP/3-capable
+client using `curl --http3-only` from outside the host and repeat over HTTP/2.
+The Oracle tunnel profile keeps just the loopback HTTP mapping.
+
+For a controlled Linux trial, record the current values with `sysctl` and
+inspect `tc qdisc show`. Check that `sysctl net.ipv4.tcp_available_congestion_control`
+includes `bbr` and that the kernel supports `fq`. If supported, an operator
+can test these host-wide settings in a dedicated sysctl.d file.
+
+```ini
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+net.ipv4.tcp_slow_start_after_idle=0
+```
+
+Apply only that file with `sudo sysctl -p /etc/sysctl.d/90-hms-network.conf`
+if using that filename. Inspect the active egress queue and new TCP sockets
+in the relevant network namespace. Changing the [default queue](https://docs.kernel.org/admin-guide/sysctl/net.html)
+does not replace all existing or virtual queues. Retaining the
+[congestion window after idle](https://docs.kernel.org/networking/ip-sysctl.html)
+can increase bursts. Compare tail latency, loss and retransmits before keeping
+the change. These TCP settings do not tune QUIC. To roll back, remove the
+trial file and restore the recorded values, then check new connections.
+
 ## Supported Profiles
 
 Set `HMS_DEPLOYMENT_PROFILE` to one of:
@@ -204,6 +232,31 @@ before it serves `/api/v2/ops/*`, so operators do not need to be HMS facility
 users. `HMS_OPS_OPERATOR_EMAILS` is now a legacy/hybrid fallback for the
 `hms_permission` auth mode only. Do not point this route at Grafana or
 Prometheus.
+
+### Database resources and private diagnostics
+
+The local database defaults to a 1200m limit, 256MB shared buffers and a
+1GB planner cache estimate. See `env.example` for overrides. Budget for
+concurrent [per-operation memory](https://www.postgresql.org/docs/16/runtime-config-resource.html),
+maintenance, other containers and the OS. The command disables statement
+and parameter logging.
+
+**Before a database settings change**, schedule a maintenance window, quiesce
+writers and verify a recoverable backup before invoking the deployment wrapper.
+Its infrastructure step can recreate Postgres before its own backup and
+writer-drain steps. Preserve the database volume. Check the actual host
+image and any rollback or restore image for
+[zstd WAL support](https://www.postgresql.org/docs/16/runtime-config-wal.html)
+before rollout. For example, this check must report `--with-zstd`.
+
+```bash
+docker run --rm --pull=never --network none --entrypoint pg_config postgres:16-alpine --configure | grep -o -- '--with-zstd'
+```
+
+Test a restart and restore in isolation. Verify `SHOW shared_buffers`,
+`SHOW wal_compression` and API readiness before resuming traffic. Restore the
+previous settings and recreate the container with a WAL-compatible image
+to roll back tuning.
 
 Postgres is started with `pg_stat_statements` preloaded for staging and
 production diagnostics. Existing databases still need the extension enabled
