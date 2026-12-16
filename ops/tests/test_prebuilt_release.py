@@ -71,7 +71,7 @@ def model(tunnel=False, redis_enabled=False, root=ROOT):
     services["hms-worker"]["environment"]["HMS_WORKER_DATABASE_MAX_CONNECTIONS"] = "2"
     for name in ("hms-worker", "hms-api"):
         services[name]["environment"]["HMS_DATABASE_URL"] = "postgres://synthetic:fixture@pgbouncer:6432/synthetic"
-    services["db"].update(command=["postgres", "-c", "max_connections=60"],
+    services["db"].update(command=["postgres", "-c", "max_connections=60", "-c", "wal_compression=zstd"],
                           environment=dict(POSTGRES_DB="synthetic", POSTGRES_USER="synthetic", POSTGRES_PASSWORD="fixture"))
     target = "/opt/hms/pgbouncer-pools.sh"
     services["pgbouncer"].update(
@@ -394,6 +394,33 @@ def test_pool_configuration_fails_before_image_load(bundle, monkeypatch, fault):
     with pytest.raises(MODULE.VerificationError) as exc:
         MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
     assert "private-sentinel" not in str(exc.value)
+    assert not docker.loaded and not bundle.override.exists()
+
+
+@pytest.mark.parametrize("fault", ["disabled", "shell", "missing", "duplicate", "mismatch", "ok"])
+def test_wal_compression_checked_before_image_load(bundle, monkeypatch, fault):
+    docker = FakeDocker(bundle, monkeypatch)
+    key = "POSTGRES_WAL_COMPRESSION"
+    monkeypatch.delenv(key, raising=False)
+    command = docker.base_model["services"]["db"]["command"]
+    if fault == "shell":
+        monkeypatch.setenv(key, "lz4")
+    else:
+        value = "off" if fault == "disabled" else "lz4"
+        bundle.env.write_text(bundle.env.read_text() + f"{key}={value}\n")
+        if fault != "mismatch":
+            command[-1] = f"wal_compression={value}"
+        if fault == "duplicate":
+            command.append("--wal-compression=off")
+        if fault == "missing":
+            del command[-2:]
+    if fault == "ok":
+        MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+        docker.final_model()
+        MODULE.verified_model(bundle.path, bundle.config, bundle.override)
+        return
+    with pytest.raises(MODULE.VerificationError):
+        MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
     assert not docker.loaded and not bundle.override.exists()
 
 

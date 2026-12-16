@@ -225,7 +225,7 @@ def test_compose_postgres_tuning_and_edge_protocols(tmp_path, profile, redis, li
         'log_parameter_max_length_on_error': '0',
     }
     if limits == 'blank':
-        values.update(POSTGRES_MEM_LIMIT='', POSTGRES_CPUS='')
+        values.update(POSTGRES_MEM_LIMIT='', POSTGRES_CPUS='', POSTGRES_WAL_COMPRESSION='')
     elif limits == 'overrides':
         memory_mib = 4096
         cpus = 1.5
@@ -236,6 +236,9 @@ def test_compose_postgres_tuning_and_edge_protocols(tmp_path, profile, redis, li
         }
         values.update({f'POSTGRES_{key.upper()}': value for key, value in overrides.items()})
         values.update(POSTGRES_MEM_LIMIT=f'{memory_mib}m', POSTGRES_CPUS=str(cpus), PG_STAT_STATEMENTS_MAX='15000')
+        values['POSTGRES_WAL_COMPRESSION'] = 'lz4'
+        if free_testing:
+            expected['wal_compression'] = 'lz4'
         expected.update(overrides)
         expected['pg_stat_statements.max'] = '15000'
 
@@ -267,6 +270,14 @@ def test_compose_postgres_tuning_and_edge_protocols(tmp_path, profile, redis, li
     assert len(settings) == len(args[2::2])  # Reject duplicate, last-wins flags.
     for key, value in expected.items():
         assert settings[key] == value, key
+    for key in ('fsync', 'full_page_writes', 'synchronous_commit'):
+        assert settings.get(key, 'on') == 'on', key
+    if free_testing and limits == 'defaults' and not redis:
+        benchmark = runpy.run_path(str(KIT / 'wal/benchmark.py'))
+        assert services['db']['image'] == benchmark['IMAGE']
+        assert services['db']['environment']['POSTGRES_INITDB_ARGS'] == '--data-checksums'
+        # The benchmark only accepts local sockets inside its own container.
+        assert sorted(benchmark['FLAGS']) == sorted([*args[2::2], 'listen_addresses='])
 
     edge = services['caddy']
     ports = {(p.get('host_ip'), int(p['published']), p['target'], p['protocol'])
@@ -313,6 +324,31 @@ def test_unsafe_or_non_synthetic_env_is_rejected(tmp_path, setting):
     key = setting.split('=')[0]
     path.write_text('\n'.join(setting if line.startswith(key + '=') else line
                               for line in path.read_text().splitlines()))
+    with pytest.raises(ValueError):
+        ENV_MODULE.validate(path, False)
+
+
+@pytest.mark.parametrize('value', ['', 'zstd', 'lz4'])
+def test_wal_compression_from_private_profile_only(tmp_path, monkeypatch, value):
+    key = 'POSTGRES_WAL_COMPRESSION'
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    path.write_text(path.read_text() + f'{key}={value}\n')
+    monkeypatch.delenv(key, raising=False)
+    ENV_MODULE.validate(path, False)
+    monkeypatch.setenv(key, 'zstd' if value == 'lz4' else 'lz4')
+    with pytest.raises(ValueError, match=key):
+        ENV_MODULE.validate(path, False)
+
+
+@pytest.mark.parametrize('setting', [
+    'POSTGRES_WAL_COMPRESSION=off', 'POSTGRES_WAL_COMPRESSION=pglz',
+    ' POSTGRES_WAL_COMPRESSION=off', 'export POSTGRES_WAL_COMPRESSION=off',
+])
+def test_unapproved_wal_compression_is_rejected(tmp_path, setting):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    path.write_text(path.read_text() + setting + '\n')
     with pytest.raises(ValueError):
         ENV_MODULE.validate(path, False)
 
