@@ -131,11 +131,28 @@ The same launch rules apply. Both `npm run test:slow-3g` (Node tests) and
 
 The probe serves the built sign-in shell on an ephemeral loopback port with
 inline same-origin configuration, gzip assets and the built service worker.
-There is no API proxy or sign-in. Chromium simulates 400 ms latency,
+There is no API proxy or sign-in. A local, bodyless API probe returns a new
+sequence number on every success. Chromium simulates 400 ms latency,
 400 Kbit/s each way and 4× CPU slowdown. The cold visit must reach shell
 readiness within 2,500 ms and the repeat within 800 ms. The repeat must show
 service worker Cache Storage hits for the document and initial assets.
 Any request for `/runtime-config.js` fails the gate.
+
+Chromium can clear a worker network override when a navigation commits.
+The probe checks the worker’s own CDP profile before repeat navigation.
+For the repeat and recovery checks the origin also enforces a 400 ms floor
+and shares 50,000 response bytes per second across all requests. These are
+combined browser and origin measurements. The cold visit uses CDP alone.
+
+During the outage the probe stops the local listener, closes its sockets
+and takes the browser offline. It checks the open form, a returning tab
+and a signed-out visit to the Ward Board. Each must show the offline
+notice without accepting credentials. The Ward Board visit must reach
+sign-in without loading protected code. The worker and page must both
+lose connectivity. After the origin and browser recover, both sign-in
+forms must respond again and the API probe must show a fresh response.
+Loss and recovery timings measure the interface reaction to browser
+connectivity events. They exclude the independent network checks.
 
 The 175 KiB gzip budget includes unique scripts, stylesheets and module
 preloads declared in HTML plus the deferred session startup code and CSS in
@@ -144,3 +161,21 @@ startup transfer. The build also checks a 150 KiB Brotli budget. HTML, fonts
 and optional workflow imports fall outside these two byte budgets. The probe
 prints aggregate results. Set `HMS_FRONTEND_PERF_OUT` to a private file path
 to retain the JSON report.
+
+### Check a signed-in workspace during reconnect
+
+From a fresh build, run the separate synthetic account check through the
+same browser guard. On the managed Mac use the following command.
+
+```bash
+python3 "$HOME/.codex/bin/browser-test.py" -- node scripts/probe-auth-resilience.mjs
+```
+
+The probe serves static files on loopback and handles API calls in a
+temporary browser context with a synthetic account. It verifies that the
+workspace and its search dialog disappear during an outage and stay hidden
+while a decision is pending. Approval restores the controlled search draft.
+A second disconnect followed by denial closes the workspace. The probe
+blocks external requests, real writes and service workers. It checks the
+frontend boundary only. Verify the backend independently with the access
+and clinical contract suites.

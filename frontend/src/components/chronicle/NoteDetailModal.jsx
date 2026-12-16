@@ -11,6 +11,7 @@ import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js';
 import { lazy, Suspense, useState } from "react";
 import { cn } from "@/lib/utils";
+import { DialogPortal } from '@/components/ui/dialog';
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -134,7 +135,7 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
+      <DialogPortal>
         <DialogPrimitive.Overlay
           className="fixed inset-0 z-[300] bg-foreground/30 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
         />
@@ -235,7 +236,7 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
+      </DialogPortal>
 
       {/* Version History Modal - viewable by anyone who can view the note */}
       {isEditableNoteType && historyOpen && (

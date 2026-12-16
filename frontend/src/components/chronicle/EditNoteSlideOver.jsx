@@ -2,6 +2,7 @@ import X from 'lucide-react/dist/esm/icons/x.js';
 import Save from 'lucide-react/dist/esm/icons/save.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useState } from "react";
+import { usePortalVisible } from "@/contexts/PortalVisibility";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,7 @@ const EditNoteSlideOverContent = ({ onOpenChange, entry, onSuccess }) => {
     onOpenChange(false);
   };
 
+  if (!usePortalVisible()) return null;
   return createPortal(
     <>
       {/* Backdrop */}

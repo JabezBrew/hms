@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
 import { startPerfServer } from './perf-server.mjs'
+import { observeWorkerShell } from './sw-transport.mjs'
+import { measureOfflineResilience } from './offline-resilience.mjs'
 import {
-  CPU_RATE, SLOW_3G, checkPublicShell, configureSlow3g, gradeVisit, observeNetwork, throttleWorker,
+  CPU_RATE, SLOW_3G, checkPublicShell, configureSlow3g, gradeVisit, observeNetwork, throttleWorkerObserved,
 } from './slow-3g.mjs'
 import { parseEntryAssets, readStartupAssets } from './sw-precache.mjs'
 
@@ -393,9 +395,20 @@ async function measureWarmTransition(page, target) {
   })
 }
 
-async function measureSlowVisit(page, origin, assets, visit) {
-  const cdp = await page.context().newCDPSession(page)
-  await configureSlow3g(cdp)
+async function workerProbe(worker) {
+  return worker.evaluate(async () => {
+    const start = performance.now()
+    const response = await fetch('/index.html', {
+      cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    })
+    if (response.status !== 200) throw new Error('Unexpected worker response')
+    await response.arrayBuffer()
+    return performance.now() - start
+  })
+}
+
+async function measureSlowVisit(page, origin, assets, visit, cdp) {
   const finish = observeNetwork(cdp, origin)
   const response = await page.goto(origin + '/login', { waitUntil: 'commit' })
   const ready = await page.waitForFunction(checkPublicShell)
@@ -439,21 +452,49 @@ async function measureSlow3g() {
 
     stage = 'cold'
     const cold = await context.newPage()
-    report.cold = await measureSlowVisit(cold, server.origin, assets, 'cold')
+    const coldCdp = await context.newCDPSession(cold)
+    await configureSlow3g(coldCdp)
+    report.cold = await measureSlowVisit(cold, server.origin, assets, 'cold', coldCdp)
     stage = 'worker_activation'
     await cold.waitForFunction(() => {
       const worker = navigator.serviceWorker.controller
       return worker?.scriptURL === location.origin + '/hms-static-sw.js' && worker.state === 'activated'
     })
-    stage = 'worker_throttle'
-    await throttleWorker(await browser.newBrowserCDPSession(), server.origin)
-    // Same storage partition, new renderer document. Neither a back-forward
-    // restore nor a same-page React navigation can satisfy this measurement.
+    // Finish closing the first page target before installing a network
+    // profile on the worker. A detached CDP session clears its overrides.
     await cold.close()
-    stage = 'repeat'
     const repeat = await context.newPage()
-    report.repeat = await measureSlowVisit(repeat, server.origin, assets, 'repeat')
-    report.passed = report.cold.passed && report.repeat.passed
+    const repeatCdp = await context.newCDPSession(repeat)
+    await configureSlow3g(repeatCdp)
+    stage = 'worker_throttle'
+    const workerSession = await browser.newBrowserCDPSession()
+    const startEvidence = await throttleWorkerObserved(workerSession, server.origin)
+    const worker = context.serviceWorkers()[0]
+    const before = await workerProbe(worker)
+    // The browser can clear a worker override on target detach at commit.
+    // Apply the same latency floor and shared body cap at the origin too.
+    // The uncached preflight above measures CDP alone. Nothing warms /login.
+    server.paceResponses(SLOW_3G)
+    report.repeat_origin_pacing = true
+    const finishEvidence = startEvidence()
+    const finishWorker = await observeWorkerShell(context, server.origin)
+    const validations = server.validations()
+    stage = 'repeat'
+    report.repeat = await measureSlowVisit(repeat, server.origin, assets, 'repeat', repeatCdp)
+    stage = 'worker_revalidation'
+    report.worker_shell = await finishWorker()
+    report.worker_rule = finishEvidence()
+    report.worker_shell.uncached_before_ms = before
+    report.worker_shell.revalidations = server.validations() - validations
+    report.worker_shell.uncached_after_ms = await workerProbe(worker)
+    await workerSession.detach()
+    stage = 'offline'
+    report.offline = await measureOfflineResilience({ context, browser, server, origin: server.origin, assets, page: repeat })
+    report.passed = report.cold.passed && report.repeat.passed && report.offline.passed
+      && report.worker_rule.requests === 1 && report.worker_rule.matched === 1
+      && report.worker_shell.revalidations === 1
+      && [before, report.worker_shell.duration_ms, report.worker_shell.uncached_after_ms]
+        .every(ms => Number.isFinite(ms) && ms >= SLOW_3G.latency)
   } catch {
     // Playwright diagnostics can contain URLs or control values.
     report.incomplete = stage

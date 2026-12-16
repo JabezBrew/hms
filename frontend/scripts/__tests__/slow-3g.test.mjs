@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import { checkPublicShell, configureSlow3g, gradeVisit, observeNetwork, throttleWorker } from '../slow-3g.mjs'
+import {
+  OFFLINE, checkPublicShell, configureSlow3g, gradeVisit, observeNetwork,
+  throttleWorker, throttleWorkerObserved, throttleWorkerOffline,
+} from '../slow-3g.mjs'
 import { parseEntryAssets } from '../sw-precache.mjs'
 
 const networkProfile = {
@@ -32,6 +35,7 @@ function fixture(visit, encoding = 'br') {
   function response(path, encodedBytes) {
     return {
       path, status: 200,
+      started: 10, headersAt: 10.5, finished: 11,
       source: repeat ? 'cache-storage' : 'network',
       encoding: repeat ? '' : encoding,
       encodedBytes: repeat ? 0 : encodedBytes,
@@ -188,15 +192,17 @@ test('a controlled repeat needs Cache Storage evidence for both document and dep
 
 // Replay protocol events through the probe's actual listeners, without Chromium.
 // CDP's encodedDataLength includes transport overhead. The budget covers bodies.
-function observe(sample, { onVendor, after } = {}) {
+function observe(sample, { onVendor, onFinish, after } = {}) {
   const cdp = new EventEmitter()
   const finish = observeNetwork(cdp, origin)
   function send(requestId, url, response, outcome = 'Network.loadingFinished') {
-    cdp.emit('Network.requestWillBeSent', { requestId, request: { url } })
-    if (response) cdp.emit('Network.responseReceived', { requestId, response: { url, ...response } })
-    const body = Number(response?.headers['Content-Length'] ?? 0)
+    cdp.emit('Network.requestWillBeSent', { requestId, request: { url }, timestamp: 10 })
+    if (response) cdp.emit('Network.responseReceived', { requestId, response: { url, ...response }, timestamp: 10.5 })
+    const body = Number(response?.headers?.['Content-Length'] ?? 0)
     const encodedDataLength = response?.fromServiceWorker ? 0 : body + 300
-    cdp.emit(outcome, { requestId, encodedDataLength })
+    const event = { requestId, encodedDataLength, timestamp: url.endsWith(vendor) ? 11.25 : 11 }
+    if (url.endsWith(vendor)) onFinish?.(event)
+    cdp.emit(outcome, event)
   }
   for (const [i, item] of sample.responses.entries()) {
     const cached = item.source === 'cache-storage'
@@ -229,7 +235,57 @@ test('CDP maps complete network and Cache Storage events into passing measuremen
     assert.ok(!JSON.stringify(result).includes('/assets/'))
     assert.equal(result.initial_bytes, expected * 1024)
     assert.equal(result.initial_assets, 3)
+    assert.equal(result.document_headers_ms, 500)
+    assert.equal(result.startup_complete_ms, 1250)
+    const source = visit === 'repeat' ? 'cache-storage' : 'network'
+    assert.equal(result.document_source, source)
+    assert.deepEqual(result.initial_sources, { [source]: 3 })
     assert.equal(result.cache_storage_hits, visit === 'repeat' ? 4 : 0)
+  }
+})
+
+test('malformed lengths and failed or unfinished duplicate requests cannot hide behind a successful response', () => {
+  const sample = fixture('cold')
+  for (const length of ['0x20', '1e3', '1.0', ' 42', '+17', 12, undefined]) {
+    const observed = observe(sample, { onVendor(response) { response.headers['Content-Length'] = length } })
+    expectFailure({ ...sample, ...observed })
+  }
+  for (const outcome of ['Network.loadingFailed', 'unfinished']) {
+    const observed = observe(sample, { after(send) { send('duplicate', origin + vendor, null, outcome) } })
+    expectFailure({ ...sample, ...observed })
+  }
+})
+
+test('both visits require valid CDP time and size evidence even when a worker supplies the bytes', () => {
+  for (const visit of ['cold', 'repeat']) {
+    const sample = fixture(visit)
+    for (const encodedDataLength of [NaN, Infinity, -1, undefined, '500000', 1.5]) {
+      const observed = observe(sample, { onFinish(event) { event.encodedDataLength = encodedDataLength } })
+      expectFailure({ ...sample, ...observed })
+    }
+    for (const timestamp of [NaN, Infinity, 8, undefined]) {
+      const observed = observe(sample, { onFinish(event) { event.timestamp = timestamp } })
+      const result = gradeVisit({ ...sample, ...observed })
+      assert.ok(result.failures.includes('transfer_timing'))
+      assert.equal(result.startup_complete_ms, null)
+    }
+  }
+})
+
+test('worker network traffic cannot masquerade as direct cold traffic or leak arbitrary source labels', () => {
+  for (const source of ['network', 'unexpected-label']) {
+    const sample = fixture('cold')
+    const observed = observe(sample, {
+      onVendor(response) {
+        response.fromServiceWorker = true
+        response.serviceWorkerResponseSource = source
+      },
+      onFinish(event) { event.encodedDataLength = 200000 },
+    })
+    const result = gradeVisit({ ...sample, ...observed })
+    assert.ok(result.failures.includes('response_source'))
+    assert.equal(result.initial_sources[source === 'network' ? 'worker-network' : 'unknown'], 1)
+    assert.ok(!JSON.stringify(result).includes('unexpected-label'))
   }
 })
 
@@ -272,7 +328,7 @@ test('CDP response headers alone do not prove a completed transfer or a cache hi
 
 // The worker runs in a different CDP target. A page throttle alone does not
 // cover the worker's race between revalidation and its cached shell.
-function workerSession({ installed = true, error = false } = {}) {
+function workerSession({ installed = true, duplicate = false, error = false, ruleIds = ['rule-id'] } = {}) {
   const cdp = new EventEmitter()
   const worker = { targetId: 'worker', type: 'service_worker', url: origin + '/hms-static-sw.js' }
   const targetInfos = [
@@ -281,6 +337,7 @@ function workerSession({ installed = true, error = false } = {}) {
     { ...worker, targetId: 'different-worker', url: origin + '/other.js' },
   ]
   if (installed) targetInfos.push(worker)
+  if (duplicate) targetInfos.push({ ...worker, targetId: 'old-worker' })
   const commands = []
   cdp.send = async (method, params) => {
     if (method === 'Target.getTargets') return { targetInfos }
@@ -296,7 +353,9 @@ function workerSession({ installed = true, error = false } = {}) {
       }
       reply('unrelated', command.id, { result: {} })
       reply('selected', command.id + 1, { result: {} })
-      reply('selected', command.id, error ? { error: { code: -32000 } } : { result: {} })
+      const result = command.method === 'Network.emulateNetworkConditionsByRule' ? { ruleIds } : {}
+      const failed = error === true || command.method === error
+      reply('selected', command.id, failed ? { error: { code: -32000 } } : { result })
       return {}
     }
     throw new Error('Unexpected CDP command')
@@ -307,20 +366,92 @@ function workerSession({ installed = true, error = false } = {}) {
 test('throttles the correct service worker and requires a matching CDP acknowledgement', async () => {
   const { cdp, commands } = workerSession()
   await throttleWorker(cdp, origin)
+  const { offline, ...profile } = networkProfile
   assert.deepEqual(commands, [
     { targetId: 'worker', flatten: false },
-    { sessionId: 'selected', id: 1, method: 'Network.emulateNetworkConditions', params: networkProfile },
+    { sessionId: 'selected', id: 1, method: 'Network.enable', params: {} },
+    {
+      sessionId: 'selected', id: 2, method: 'Network.emulateNetworkConditionsByRule',
+      params: { offline, matchedNetworkConditions: [{ urlPattern: '', ...profile }] },
+    },
+    { sessionId: 'selected', id: 3, method: 'Network.overrideNetworkState', params: networkProfile },
   ])
   assert.equal(cdp.eventNames().length, 0)
 })
 
+test('a complete outage applies an acknowledged offline profile to the worker', async () => {
+  const { cdp, commands } = workerSession()
+  await throttleWorkerOffline(cdp, origin)
+  assert.deepEqual(OFFLINE, {
+    offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0, connectionType: 'none',
+  })
+  assert.deepEqual(commands, [
+    { targetId: 'worker', flatten: false },
+    { sessionId: 'selected', id: 1, method: 'Network.emulateNetworkConditions', params: OFFLINE },
+  ])
+  assert.equal(cdp.eventNames().length, 0)
+  await assert.rejects(throttleWorkerOffline(workerSession({ error: true }).cdp, origin))
+})
+
+test('a missing worker rule or failed navigator override cannot qualify as throttled', async () => {
+  for (const options of [
+    { error: 'Network.emulateNetworkConditionsByRule' }, { error: 'Network.overrideNetworkState' },
+    { ruleIds: [] }, { ruleIds: [''] }, { ruleIds: 'x' }, { ruleIds: ['a', 'b'] }, { ruleIds: null },
+  ]) {
+    const { cdp } = workerSession(options)
+    await assert.rejects(throttleWorker(cdp, origin))
+    assert.equal(cdp.eventNames().length, 0)
+  }
+})
+
 test('a missing worker or rejected worker throttle fails despite other successful messages', async () => {
-  for (const options of [{ installed: false }, { error: true }]) {
+  for (const options of [{ installed: false }, { duplicate: true }, { error: true }]) {
     const { cdp, commands } = workerSession(options)
     await assert.rejects(throttleWorker(cdp, origin))
     assert.equal(commands.length, options.error ? 2 : 0)
     assert.equal(cdp.eventNames().length, 0)
   }
+})
+
+function emitWorker(cdp, method, requestId, fields, sessionId = 'selected') {
+  const message = JSON.stringify({ method: 'Network.' + method, params: { requestId, ...fields } })
+  cdp.emit('Target.receivedMessageFromTarget', { sessionId, message })
+}
+
+test('worker evidence matches only the current rule, session and shell, in either CDP event order', async () => {
+  const { cdp } = workerSession()
+  const start = await throttleWorkerObserved(cdp, origin)
+  const request = { url: origin + '/index.html', method: 'GET' }
+  const extra = { appliedNetworkConditionsId: 'rule-id', headers: { Cookie: 'synthetic-sentinel' } }
+  emitWorker(cdp, 'requestWillBeSent', 'preflight', { request })
+  const finish = start()
+  emitWorker(cdp, 'requestWillBeSent', 'foreign', { request }, 'other-session')
+  emitWorker(cdp, 'requestWillBeSent', 'asset', { request: { url: origin + vendor, method: 'GET' } })
+  emitWorker(cdp, 'requestWillBeSentExtraInfo', 'asset', extra)
+  emitWorker(cdp, 'requestWillBeSentExtraInfo', 'early', extra)
+  emitWorker(cdp, 'requestWillBeSent', 'early', { request })
+  emitWorker(cdp, 'responseReceivedExtraInfo', 'early', { statusCode: 304 })
+  emitWorker(cdp, 'requestWillBeSent', 'late', { request })
+  emitWorker(cdp, 'requestWillBeSentExtraInfo', 'late', extra)
+  emitWorker(cdp, 'requestWillBeSent', 'wrong-rule', { request })
+  emitWorker(cdp, 'requestWillBeSentExtraInfo', 'wrong-rule', { appliedNetworkConditionsId: 'other' })
+  emitWorker(cdp, 'requestWillBeSent', 'missing-extra', { request })
+  assert.deepEqual(finish(), { requests: 4, extra_info: 3, matched: 2, revalidated: 1 })
+  assert.equal(cdp.eventNames().length, 0)
+})
+
+test('worker network evidence rejects malformed messages and duplicate dispatches under the same id', async () => {
+  const { cdp } = workerSession()
+  const start = await throttleWorkerObserved(cdp, origin)
+  const malformed = start()
+  cdp.emit('Target.receivedMessageFromTarget', { sessionId: 'selected', message: '{' })
+  assert.throws(malformed, /Invalid worker network evidence/)
+  const duplicate = start()
+  const request = { url: origin + '/index.html', method: 'GET' }
+  emitWorker(cdp, 'requestWillBeSent', 'repeat', { request })
+  emitWorker(cdp, 'requestWillBeSent', 'repeat', { request })
+  assert.throws(duplicate, /Invalid worker network evidence/)
+  assert.equal(cdp.eventNames().length, 0)
 })
 
 // Use DOM form ownership, click dispatch and connection state. Supply only the
@@ -393,4 +524,25 @@ test('a password input detached before the next frame is stale readiness evidenc
   const pending = checkPublicShell(view)
   password.remove()
   assert.equal(await pending, false)
+})
+
+test('never reveals a populated password or clicks a submit control as the toggle', async t => {
+  const { view, password, toggle } = signInView(t)
+  let clicks = 0
+  toggle.addEventListener('click', () => { clicks++ })
+  password.value = 'synthetic'
+  assert.equal(await checkPublicShell(view), false)
+  password.value = ''
+  toggle.type = 'submit'
+  assert.equal(await checkPublicShell(view), false)
+  assert.equal(clicks, 0)
+})
+
+test('controls must still be actionable on the frame when readiness is recorded', async t => {
+  const { view, password, toggle, submit } = signInView(t)
+  toggle.addEventListener('click', () => {
+    password.type = 'text'
+    submit.disabled = true
+  })
+  assert.equal(await checkPublicShell(view), false)
 })

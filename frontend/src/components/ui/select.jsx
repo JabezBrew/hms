@@ -5,6 +5,7 @@ import ChevronDownIcon from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ChevronUpIcon from 'lucide-react/dist/esm/icons/chevron-up.js';
 import * as SelectPrimitive from "@radix-ui/react-select"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 import { UI_Z_INDEX } from "@/components/ui/zIndex"
 
@@ -55,6 +56,7 @@ function SelectContent({
   position = "popper",
   ...props
 }) {
+  if (!usePortalVisible()) return null;
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content

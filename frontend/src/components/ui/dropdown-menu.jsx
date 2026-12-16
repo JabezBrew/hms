@@ -5,6 +5,7 @@ import ChevronRightIcon from 'lucide-react/dist/esm/icons/chevron-right.js';
 import CircleIcon from 'lucide-react/dist/esm/icons/circle.js';
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 import { UI_Z_INDEX } from "@/components/ui/zIndex"
 
@@ -17,6 +18,7 @@ function DropdownMenu({
 function DropdownMenuPortal({
   ...props
 }) {
+  if (!usePortalVisible()) return null;
   return (<DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />);
 }
 
@@ -32,7 +34,7 @@ function DropdownMenuContent({
   ...props
 }) {
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPortal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
@@ -42,7 +44,7 @@ function DropdownMenuContent({
           className
         )}
         {...props} />
-    </DropdownMenuPrimitive.Portal>
+    </DropdownMenuPortal>
   );
 }
 

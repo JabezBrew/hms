@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { LoginFields } from '@/components/auth/LoginFields'
+import { isLoginOffline } from '@/components/auth/loginConnection'
 import { ThemeProvider } from '@/components/theme-provider'
 import { getAuthValue } from '@/lib/auth-storage'
 import { AuthSurface } from './AuthSurface'
@@ -10,6 +11,7 @@ export default function LoginEntry({ early, runtime: Runtime }) {
   const [form, setForm] = useState(early ? {} : null)
   const current = useRef(null)
   const waiting = useRef(null)
+  const generation = useRef(0)
 
   const connect = useCallback(binding => {
     current.current = binding
@@ -20,23 +22,38 @@ export default function LoginEntry({ early, runtime: Runtime }) {
 
   const failed = Runtime === null
   useLayoutEffect(() => {
-    const clear = () => {
-      current.current = null
+    const retire = () => {
+      generation.current++
       waiting.current?.()
       waiting.current = null
     }
-    const close = () => connect(null)
+    const clear = () => {
+      current.current = null
+      retire()
+    }
+    const close = () => {
+      retire()
+      connect(null)
+    }
+    // A reconnect must never release credentials queued for the provider.
+    const disconnect = () => {
+      if (isLoginOffline()) retire()
+    }
     if (failed) clear()
     window.addEventListener('pagehide', close)
+    window.addEventListener('offline', disconnect)
     return () => {
       window.removeEventListener('pagehide', close)
+      window.removeEventListener('offline', disconnect)
       clear()
     }
   }, [connect, failed])
 
   async function submit(...values) {
+    if (isLoginOffline()) return
+    const start = generation.current
     if (!current.current) await new Promise(resolve => { waiting.current = resolve })
-    if (!current.current) return
+    if (!current.current || generation.current !== start || isLoginOffline()) return
     // A different tab can establish an identity before the provider connects.
     // Discard a stale submit instead of using it to retire that new account.
     if (window.location.pathname !== '/login' || getAuthValue('user')) {

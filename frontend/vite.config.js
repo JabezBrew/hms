@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 import { visualizer } from "rollup-plugin-visualizer"
+import publicControlStyles from "./src/components/ui/public-control-styles.js"
 import { precompress } from "./scripts/precompress.mjs"
 import { swPrecache } from "./scripts/sw-precache.mjs"
 import { createPrivateProxyLogger } from "./scripts/private-proxy-logger.mjs"
@@ -53,6 +54,15 @@ export default defineConfig(({ mode }) => {
           })
         },
       },
+      {
+        name: "hms-public-control-styles",
+        apply: "build",
+        load(id) {
+          if (id === path.resolve(__dirname, "src/components/ui/public-control-styles.js")) {
+            return `export default ${JSON.stringify(publicControlStyles)}`
+          }
+        },
+      },
       swPrecache(buildInfo, {
         module: path.resolve(__dirname, "src/startup.js"),
         fonts: ["/assets/TimelessSans-GroteskRegular.woff2", "/assets/TimelessSans-GroteskMedium.woff2"],
@@ -89,14 +99,19 @@ export default defineConfig(({ mode }) => {
           // Share the React runtime, and let Rollup place optional Radix
           // primitives with the routes that actually import them.
           manualChunks(id) {
-            // Keep Vite's preload helper out of the deferred session transport.
-            if (id === "\0vite/preload-helper.js" || id.endsWith("/src/lib/api/v2/runtime.js")) return "public-runtime"
+            // Keep public deployment checks out of the deferred session
+            // transport. Login only needs the current Hospital Edge flag.
+            if (id === "\0vite/preload-helper.js" || id.endsWith("/src/lib/api/v2/runtime.js")
+              || id.endsWith("/src/lib/hospital-edge.js")) return "public-runtime"
             if (id.endsWith("/src/lib/api/v2/session.js")) return "session-transport"
             if (!id.includes("node_modules")) return undefined
             if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor-core"
             if (id.includes("react-router")) return "vendor-router"
             if (id.includes("@tanstack/react-query") || id.includes("@tanstack/query-core")) return "vendor-query"
+            // These UI utilities and toasts load together with the session
+            // runtime. Keep its stylesheet within the first six deferred files.
             if (
+              id.includes("sonner") ||
               id.includes("clsx") ||
               id.includes("tailwind-merge") ||
               id.includes("class-variance-authority")
@@ -108,7 +123,6 @@ export default defineConfig(({ mode }) => {
             if (id.includes("react-hook-form") || id.includes("@hookform/resolvers") || id.includes("zod")) return "vendor-form"
             if (id.includes("react-day-picker")) return "vendor-day-picker"
             if (id.includes("react-resizable-panels")) return "vendor-panels"
-            if (id.includes("sonner")) return "vendor-sonner"
             if (id.includes("lodash")) return "vendor-lodash"
             return undefined
           },

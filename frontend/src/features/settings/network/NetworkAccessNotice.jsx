@@ -11,8 +11,12 @@ function decisionCopy(decision) {
   if (decision.classification === 'offsite') return { title: 'Offsite access with a current sign-in', description: 'The server permits workflow access while your existing credential confirmation remains current. This does not confirm fresh multi-factor verification.' };
   return { title: 'Approved network connection', description: 'The server recognizes this connection as onsite. Normal role, patient-access and account security requirements still apply.' };
 }
-export function NetworkAccessNotice({ decision, loading, error, onRefresh, onReauthenticate }) {
+export function NetworkAccessNotice({ decision, loading, error, offline, onRefresh, onReauthenticate }) {
   const expired = useNetworkDecisionExpired(decision);
+  if (offline) return <Alert role="status">
+    <AlertTitle>You’re offline</AlertTitle>
+    <AlertDescription>Reconnect to verify network access.</AlertDescription>
+  </Alert>;
   decision = restrictExpiredDecision(decision, expired);
   const copy = error ? { title: 'Network access unavailable', description: 'The current network decision could not be confirmed. Refresh before attempting workflow changes.' }
     : loading || !decision ? { title: 'Checking network access', description: 'Waiting for the server to confirm this connection.' } : decisionCopy(decision);

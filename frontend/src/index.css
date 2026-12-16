@@ -9,8 +9,8 @@
 @source "./app/UpdateNotice.jsx";
 @source "./components/auth/LoginFields.jsx";
 @source "./components/ui/button-variants.js";
-@source "./components/ui/input.jsx";
-@source "./components/ui/label.jsx";
+@source "./components/ui/field-classes.js";
+@source "./components/ui/public-control-styles.js";
 
 :root {
   color-scheme: light;

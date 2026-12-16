@@ -4,6 +4,7 @@ import XIcon from 'lucide-react/dist/esm/icons/x.js';
 import { forwardRef } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 
 const Dialog = forwardRef((props, ref) => {
@@ -17,6 +18,7 @@ const DialogTrigger = forwardRef((props, ref) => {
 DialogTrigger.displayName = "DialogTrigger";
 
 const DialogPortal = forwardRef((props, ref) => {
+  if (!usePortalVisible()) return null;
   return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} ref={ref} />;
 });
 DialogPortal.displayName = "DialogPortal";

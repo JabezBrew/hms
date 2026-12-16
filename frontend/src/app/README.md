@@ -41,9 +41,16 @@ the shared sign-in fields as soon as React and their styles are available.
 The existing provider and router start downloading immediately. The form
 keeps focus, validation and password visibility while they load. Submitting
 early waits for the mounted provider and uses its normal action exactly once.
-Leaving the page, a new saved identity or a failed download retires that
-pending submission. Login grants, forced password change and clinical access
-remain under their existing guards.
+Leaving the page, a new saved identity, an offline event or a failed
+download retires that pending submission. A disconnected sign-in page
+clears credentials and shows a reconnect notice. Hospital Edge can
+continue to sign in over its local network during a WAN outage.
+Login grants, forced password change and clinical access remain under
+their existing guards.
+
+The build resolves the fixed sign-in and update control classes from the
+shared UI primitives. The class merger stays in the deferred session
+graph and still counts towards the transfer budget.
 
 A stored identity, an operations host or another path follows the regular
 provider flow. Focusing a credential field on a fast link can warm authenticated

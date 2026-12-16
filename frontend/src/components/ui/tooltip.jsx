@@ -3,6 +3,7 @@
 
 import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 
 function TooltipProvider({
@@ -34,6 +35,7 @@ function TooltipContent({
   children,
   ...props
 }) {
+  if (!usePortalVisible()) return null;
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content

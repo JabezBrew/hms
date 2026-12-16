@@ -8,6 +8,7 @@ import Pill from 'lucide-react/dist/esm/icons/pill.js';
 import TestTube from 'lucide-react/dist/esm/icons/test-tube.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
+import { DialogPortal } from '@/components/ui/dialog';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { focusWorkspaceTarget, canFocusWorkspaceTarget } from './workspaceDialogFocus';
@@ -220,7 +221,7 @@ const MobileWorkspaceContextDock = ({ activeWorkspace, context, triggerPlacement
         </DialogPrimitive.Trigger>
       </div>
 
-      <DialogPrimitive.Portal>
+      <DialogPortal>
         <div className="fixed inset-0 z-[130] lg:hidden">
           <DialogPrimitive.Overlay
             data-slot="mobile-context-overlay"
@@ -332,7 +333,7 @@ const MobileWorkspaceContextDock = ({ activeWorkspace, context, triggerPlacement
             </section>
           </DialogPrimitive.Content>
         </div>
-      </DialogPrimitive.Portal>
+      </DialogPortal>
     </DialogPrimitive.Root>
   );
 };
