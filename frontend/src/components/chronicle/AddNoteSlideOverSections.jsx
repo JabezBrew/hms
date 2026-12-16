@@ -77,10 +77,9 @@ function AddNoteHeader({
         )}
 
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
           onClick={onClose}
-          className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
         >
           <X className="size-4 mr-1.5" />
           Close

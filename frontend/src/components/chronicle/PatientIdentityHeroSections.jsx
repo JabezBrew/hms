@@ -14,6 +14,11 @@ import LogOut from 'lucide-react/dist/esm/icons/log-out.js';
 import Users from 'lucide-react/dist/esm/icons/users.js';
 import Sparkles from 'lucide-react/dist/esm/icons/sparkles.js';
 import FlaskConical from 'lucide-react/dist/esm/icons/flask-conical.js';
+import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
+import Printer from 'lucide-react/dist/esm/icons/printer.js';
+import Bed from 'lucide-react/dist/esm/icons/bed.js';
+import ArrowLeftRight from 'lucide-react/dist/esm/icons/arrow-left-right.js';
+import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js';
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -122,11 +127,11 @@ function PatientDemographics({
           type="button"
           onClick={onManageInsurance}
           className={cn(
-            "flex items-center gap-1.5 font-mono text-sm px-2 py-0.5 rounded-md transition-colors",
-            "hover:bg-muted cursor-pointer border",
-            compact ? "border-border text-foreground" : insurance.length > 0
-              ? "text-[oklch(0.70_0.15_230)] border-[oklch(0.70_0.15_230_/_0.3)] bg-[oklch(0.70_0.15_230_/_0.05)]"
-              : "text-amber-600 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950"
+            "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full transition-colors",
+            "hover:bg-accent cursor-pointer border",
+            compact ? "border-border bg-card text-foreground" : insurance.length > 0
+              ? "text-[var(--chronicle-sky-foreground)] border-[var(--chronicle-sky-border)] bg-[var(--chronicle-sky-bg)]"
+              : "text-[var(--chronicle-amber-foreground)] border-[var(--chronicle-amber-border)] bg-[var(--chronicle-amber-bg)]"
           )}
         >
           <Shield className="size-3.5" />
@@ -150,7 +155,7 @@ function AllergyWarnings({ allergies, compact }) {
   }
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg bg-destructive/5 px-2.5 py-1.5 text-sm font-medium text-destructive">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 rounded-lg bg-destructive/5 px-2.5 py-1.5 text-sm font-medium text-destructive">
       <AlertTriangle className="size-4 text-destructive shrink-0" />
       <span className="text-sm font-medium text-destructive">
         Allergies:
@@ -262,15 +267,40 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
 
 function TemplatePreviewMenuAction({ onClick }) {
   if (!onClick) return null;
-  return <DropdownMenuItem onClick={onClick}>Preview note template</DropdownMenuItem>;
+  return (
+    <DropdownMenuItem onClick={onClick}>
+      <FileText className="size-4 mr-2 text-muted-foreground" />
+      Preview note template
+    </DropdownMenuItem>
+  );
 }
 
 function AdmissionMenuActions({ actions }) {
   return <>
-        {actions.onViewAdmissionFollowUp && <DropdownMenuItem onClick={actions.onViewAdmissionFollowUp}>Admission follow-up</DropdownMenuItem>}
-        {actions.onMoveAdmission && <DropdownMenuItem onClick={actions.onMoveAdmission}>Move admission bed</DropdownMenuItem>}
-        {actions.onViewMedicationCourses && <DropdownMenuItem onClick={actions.onViewMedicationCourses}>Medication courses</DropdownMenuItem>}
-        {actions.onViewPatientHandover && <DropdownMenuItem onClick={actions.onViewPatientHandover}>Patient handover</DropdownMenuItem>}
+        {actions.onViewAdmissionFollowUp && (
+          <DropdownMenuItem onClick={actions.onViewAdmissionFollowUp}>
+            <ClipboardCheck className="size-4 mr-2 text-muted-foreground" />
+            Admission follow-up
+          </DropdownMenuItem>
+        )}
+        {actions.onMoveAdmission && (
+          <DropdownMenuItem onClick={actions.onMoveAdmission}>
+            <Bed className="size-4 mr-2 text-muted-foreground" />
+            Move admission bed
+          </DropdownMenuItem>
+        )}
+        {actions.onViewMedicationCourses && (
+          <DropdownMenuItem onClick={actions.onViewMedicationCourses}>
+            <Pill className="size-4 mr-2 text-muted-foreground" />
+            Medication courses
+          </DropdownMenuItem>
+        )}
+        {actions.onViewPatientHandover && (
+          <DropdownMenuItem onClick={actions.onViewPatientHandover}>
+            <ArrowLeftRight className="size-4 mr-2 text-muted-foreground" />
+            Patient handover
+          </DropdownMenuItem>
+        )}
   </>;
 }
 
@@ -315,6 +345,7 @@ function MoreActionsMenu({ actions, prefetchAction }) {
           onPointerEnter={() => prefetchAction('labs')}
           onFocus={() => prefetchAction('labs')}
         >
+          <FlaskConical className="size-4 mr-2 text-muted-foreground" />
           Order Labs
         </DropdownMenuItem>)}
         {actions.onRequestConsult && (<DropdownMenuItem
@@ -322,6 +353,7 @@ function MoreActionsMenu({ actions, prefetchAction }) {
           onPointerEnter={() => prefetchAction('referral')}
           onFocus={() => prefetchAction('referral')}
         >
+          <Stethoscope className="size-4 mr-2 text-muted-foreground" />
           Request Consult
         </DropdownMenuItem>)}
         {actions.onViewMedicationHistory && (
@@ -330,29 +362,42 @@ function MoreActionsMenu({ actions, prefetchAction }) {
             onPointerEnter={() => prefetchAction('medicationHistory')}
             onFocus={() => prefetchAction('medicationHistory')}
           >
-            <Pill className="size-4 mr-2" />
+            <Pill className="size-4 mr-2 text-muted-foreground" />
             Medication History
           </DropdownMenuItem>
         )}
-        {actions.onScheduleFollowUp && (<DropdownMenuItem onClick={actions.onScheduleFollowUp}>Schedule Follow-up</DropdownMenuItem>)}
+        {actions.onScheduleFollowUp && (
+          <DropdownMenuItem onClick={actions.onScheduleFollowUp}>
+            <Calendar className="size-4 mr-2 text-muted-foreground" />
+            Schedule Follow-up
+          </DropdownMenuItem>
+        )}
         {actions.onRecordFluids && (
           <DropdownMenuItem
             onClick={actions.onRecordFluids}
             onPointerEnter={() => prefetchAction('fluids')}
             onFocus={() => prefetchAction('fluids')}
           >
-            <Droplets className="size-4 mr-2" />
+            <Droplets className="size-4 mr-2 text-muted-foreground" />
             Fluid Balance
           </DropdownMenuItem>
         )}
-        {actions.onOpenBoard && <DropdownMenuItem onClick={actions.onOpenBoard}>Open Ward Board</DropdownMenuItem>}
+        {actions.onOpenBoard && (
+          <DropdownMenuItem onClick={actions.onOpenBoard}>
+            <ClipboardList className="size-4 mr-2 text-muted-foreground" />
+            Open Ward Board
+          </DropdownMenuItem>
+        )}
         <TemplatePreviewMenuAction onClick={actions.onPreviewNoteTemplate} />
         <AdmissionMenuActions actions={actions} />
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={actions.onPrintSummary || (() => window.print())}>Print Summary</DropdownMenuItem>
+        <DropdownMenuItem onClick={actions.onPrintSummary || (() => window.print())}>
+          <Printer className="size-4 mr-2 text-muted-foreground" />
+          Print Summary
+        </DropdownMenuItem>
         {actions.onPatientConsent && (
           <DropdownMenuItem onClick={actions.onPatientConsent}>
-            <Shield className="size-4 mr-2" />
+            <Shield className="size-4 mr-2 text-muted-foreground" />
             Patient consent
           </DropdownMenuItem>
         )}
@@ -362,7 +407,7 @@ function MoreActionsMenu({ actions, prefetchAction }) {
             onPointerEnter={() => prefetchAction('crossFacility')}
             onFocus={() => prefetchAction('crossFacility')}
           >
-            <Shield className="size-4 mr-2" />
+            <Shield className="size-4 mr-2 text-muted-foreground" />
             Share Record
           </DropdownMenuItem>
         )}
@@ -372,7 +417,7 @@ function MoreActionsMenu({ actions, prefetchAction }) {
             onPointerEnter={() => prefetchAction('receiveRecord')}
             onFocus={() => prefetchAction('receiveRecord')}
           >
-            <Download className="size-4 mr-2" />
+            <Download className="size-4 mr-2 text-muted-foreground" />
             Receive Record
           </DropdownMenuItem>
         )}

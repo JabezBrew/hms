@@ -76,13 +76,13 @@ function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, exp
       <Accordion type="multiple" value={expandedVisits} onValueChange={onChangeVisits}>
         {encounters.map(encounter => (
           <AccordionItem key={encounter.id} value={String(encounter.id)}>
-            <AccordionTrigger className="min-w-0 items-center py-3">
+            <AccordionTrigger className="min-w-0 items-center py-3 hover:no-underline hover:text-primary">
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
                 {getEncounterTitle(encounter)}
                 <span className="font-mono text-xs text-muted-foreground">{formatEncounterDateRange(encounter)}</span>
               </span>
             </AccordionTrigger>
-            <AccordionContent>
+            <AccordionContent className="pl-3">
               <VisitEntries {...{ patientId, activeFilter, actions }} encounterId={encounter.id} search={debouncedSearch} />
             </AccordionContent>
           </AccordionItem>

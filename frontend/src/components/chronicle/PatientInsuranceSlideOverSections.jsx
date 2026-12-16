@@ -43,10 +43,11 @@ function isInsuranceValid(insurance) {
 export function PatientInsurancePanel({ open, children }) {
   return (
     <div
+      data-chronicle-slideover={open ? 'open' : 'closed'}
       className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-[480px] bg-background border-l border-border',
+        'fixed inset-y-0 right-0 z-[100] w-full lg:w-[480px] bg-card border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-2xl',
+        'flex flex-col shadow-[var(--shadow-card)]',
         open ? 'translate-x-0' : 'translate-x-full'
       )}
     >
@@ -59,8 +60,8 @@ export function PatientInsuranceHeader({ patientName, onClose }) {
   return (
     <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
       <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-[oklch(0.70_0.15_230_/_0.1)]">
-          <Shield className="size-5 text-[oklch(0.70_0.15_230)]" />
+        <div className="p-2 rounded-[10px] bg-secondary text-primary">
+          <Shield className="size-5" />
         </div>
         <div>
           <h2 className="font-display text-xl text-foreground">Insurance</h2>
@@ -70,12 +71,13 @@ export function PatientInsuranceHeader({ patientName, onClose }) {
         </div>
       </div>
       <Button
-        variant="ghost"
+        variant="outline"
         size="sm"
         onClick={onClose}
-        className="font-mono text-xs"
+        aria-label="Close insurance panel"
       >
-        <X className="size-4" />
+        <X className="size-4 mr-1.5" />
+        Close
       </Button>
     </header>
   );

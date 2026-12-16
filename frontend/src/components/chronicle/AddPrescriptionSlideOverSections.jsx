@@ -162,7 +162,7 @@ function MedicationNameField({
       <p className="text-xs text-muted-foreground">
         {drugSafetyEnhancementsAvailable
           ? 'Drug interactions and allergy checks will be performed automatically'
-          : 'Drug interaction checks are not exposed in Rust V2 yet; patient allergy warnings remain visible.'}
+          : 'Automated drug interaction checks are not enabled for this deployment; patient allergy warnings remain visible.'}
       </p>
       {errors.medication_name && (
         <p className="text-xs text-red-500">{errors.medication_name}</p>

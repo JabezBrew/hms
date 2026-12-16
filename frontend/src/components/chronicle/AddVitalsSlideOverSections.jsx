@@ -167,11 +167,10 @@ export function VitalsSlideOverHeader({ patientName, patientCode, onClose, isPen
       </div>
 
       <Button
-        variant="destructive"
+        variant="outline"
         size="sm"
         onClick={onClose}
         disabled={isPending}
-        className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
       >
         <X className="size-4 mr-1.5" />
         Close

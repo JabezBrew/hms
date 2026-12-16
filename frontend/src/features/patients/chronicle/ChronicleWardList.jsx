@@ -13,6 +13,7 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
   const navigate = useNavigate();
   const draftCount = useWardDraftCounts(wardId);
   const { state } = useLocation();
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const [page, setPage] = useState(() => {
     const requested = state?.chronicleWardPage;
     return Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
@@ -32,6 +33,7 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
 
   function select(row) {
     if (row.patient_id === patientId || !onBeforeLeave()) return;
+    setPopoverOpen(false);
     const search = new URLSearchParams({ wardAdmission: row.admission_id });
     if (draftCount(row)) search.set('action', 'note');
     navigate({
@@ -87,17 +89,17 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
   return (
     <>
       {!compact && <aside className="print:hidden hidden w-[clamp(11.5rem,17vw,14rem)] shrink-0 border-r bg-sidebar lg:block">
-        <div className="chronicle-sticky-pane sticky flex flex-col gap-3 overflow-y-auto pb-3">
+        <div className="chronicle-sticky-pane chronicle-scrollbar sticky flex flex-col gap-3 overflow-y-auto pb-5">
           {list}
           {advance && <div className="px-3">{advance}</div>}
         </div>
       </aside>}
       <div className={cn('chronicle-ward-switch print:hidden flex items-center justify-between gap-2 border-b bg-sidebar px-3 py-1', compact ? 'md:sticky md:top-14 md:z-20' : 'lg:hidden')}>
-        <Popover>
+        <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
           <PopoverTrigger asChild>
             <Button type="button" variant="ghost" size="sm" className="min-w-0"><Users /><span className="truncate">{wardName || 'Ward patients'}</span></Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="print:hidden max-h-[70dvh] max-w-[calc(100vw-2rem)] overflow-y-auto p-0">{list}</PopoverContent>
+          <PopoverContent align="start" sideOffset={6} collisionPadding={12} className="print:hidden z-[200] max-h-[min(65dvh,calc(100dvh-8rem))] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain bg-card p-0 shadow-[var(--shadow-card)]">{list}</PopoverContent>
         </Popover>
         {advance}
       </div>

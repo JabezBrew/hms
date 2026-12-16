@@ -61,14 +61,14 @@ export function NoteChartInserts({ chart, body, onChange }) {
   const groups = useMemo(() => chartSummaries(chart), [chart]);
   if (!groups.length || !narrative(body)) return null;
   return (
-    <div role="group" aria-label="Insert from this chart" className="flex flex-wrap items-center gap-1.5">
+    <div role="group" aria-label="Insert from this chart" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
       <span className="w-full text-xs font-medium text-muted-foreground">Insert chart summary across visits</span>
       {groups.map(({ label, text }) => (
-        <Button key={label} type="button" size="sm" variant="outline" className="text-xs text-primary"
+        <Button key={label} type="button" size="sm" variant="outline" className="h-7 shrink-0 px-2.5 text-xs text-primary"
           aria-label={`Insert ${label.toLowerCase()}`}
           disabled={body.includes(text)}
           onClick={() => onChange([body, text].filter(Boolean).join('\n\n'))}>
-          <Plus aria-hidden="true" />{label}
+          <Plus className="size-3.5" aria-hidden="true" />{label}
         </Button>
       ))}
     </div>

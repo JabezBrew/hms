@@ -101,17 +101,18 @@ const MedicationHistorySlideOver = ({
 
   return (
     <div
+      data-chronicle-slideover={open ? 'open' : 'closed'}
       className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border',
+        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-2xl',
+        'flex flex-col shadow-[var(--shadow-card)]',
         open ? 'translate-x-0' : 'translate-x-full',
       )}
     >
       <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
         <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
-            <Pill className="size-5 text-sky-600 dark:text-sky-400" />
+          <div className="p-2 rounded-[10px] bg-secondary text-primary">
+            <Pill className="size-5" />
           </div>
           <div>
             <h2 className="font-display text-xl text-foreground">Medication History</h2>
@@ -120,10 +121,9 @@ const MedicationHistorySlideOver = ({
         </div>
 
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
           onClick={onClose}
-          className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
         >
           <X className="size-4 mr-1.5" />
           Close
@@ -196,9 +196,11 @@ const MedicationHistorySlideOver = ({
                         {record.prescription_held ? 'Prescription on hold' : record.status_display}
                       </Badge>
                     </div>
-                    <p className="font-mono text-xs text-muted-foreground mt-1">
-                      {record.dosage} · {record.route} · {record.frequency}
-                    </p>
+                    {[record.dosage, record.route, record.frequency].filter(Boolean).length > 0 && (
+                      <p className="font-mono text-xs text-muted-foreground mt-1">
+                        {[record.dosage, record.route, record.frequency].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                     {record.prescriber_name && (
                       <p className="text-sm text-muted-foreground mt-2">
                         Prescribed by {record.prescriber_name}

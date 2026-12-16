@@ -1,4 +1,5 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
+import X from 'lucide-react/dist/esm/icons/x.js';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -27,7 +28,7 @@ function ChartComposer({ close, busy, children }) {
       <DialogPrimitive.Content
         data-chronicle-draft=""
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
-        className="chronicle-sticky-pane print:hidden fixed inset-0 z-[100] flex h-dvh max-md:overflow-y-auto min-w-0 shrink-0 flex-col gap-2 self-stretch border-l bg-card p-3 md:sticky md:inset-auto md:z-auto md:h-auto md:w-[clamp(21rem,35vw,35rem)] md:gap-3 md:p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-32"
+        className="chronicle-sticky-pane print:hidden fixed inset-0 z-[100] flex h-dvh min-w-0 shrink-0 flex-col gap-2 self-stretch overflow-hidden border-l bg-card p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:sticky md:inset-auto md:z-auto md:h-auto md:w-[clamp(21rem,35vw,35rem)] md:gap-3 md:p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-36"
         onInteractOutside={event => event.preventDefault()}
         onOpenAutoFocus={event => {
           const title = event.currentTarget.querySelector('#clinical-note-title');
@@ -130,8 +131,25 @@ function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, 
   const inline = noteChart && !draft.review && !busy && !controller.unknown && !savedNote;
   return <NoteFrame inline={inline} close={close} busy={locked}>
       <DialogHeader ref={headerRef} tabIndex={-1} className={noteChart ? 'gap-1 text-left [overflow-wrap:anywhere]' : undefined}>
-        <DialogTitle>{previewOnly ? 'Preview note template' : medicalSummaryCase ? 'Medical discharge summary' : draft.source ? 'Amend clinical note' : 'New clinical note'}</DialogTitle>
-        <DialogDescription>{patient.name} · {patient.code}{previewOnly ? ' · Local unsaved preview. This panel saves nothing.' : ''}</DialogDescription>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1">
+            <DialogTitle>{previewOnly ? 'Preview note template' : medicalSummaryCase ? 'Medical discharge summary' : draft.source ? 'Amend clinical note' : 'New clinical note'}</DialogTitle>
+            <DialogDescription>{patient.name} · {patient.code}{previewOnly ? ' · Local unsaved preview. This panel saves nothing.' : ''}</DialogDescription>
+          </div>
+          {inline && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={locked}
+              onClick={close}
+              aria-label="Close note workspace"
+              className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
         {noteChart?.visitLabel && <p className="text-xs font-medium text-muted-foreground">{draft.source ? 'Amendment to the original record' : noteChart.visitLabel}</p>}
         {slot?.retained?.copiedFrom && <p className="text-xs text-muted-foreground">
           Copied from {slot.retained.copiedFrom.author || 'unknown author'} · {new Date(slot.retained.copiedFrom.created).toLocaleString()}
@@ -143,7 +161,7 @@ function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, 
         </div>
         {slot && <NoteDraftControls slot={slot} locked={locked} saved={Boolean(savedNote)} unknown={controller.unknown} canDiscard={dirty && !controller.unknown} />}
       </DialogHeader>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto pr-1 max-md:min-h-48">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pr-1">
         {medicalSummaryCase && recording && !savedNote && !controller.unknown && <Button
           type="button"
           variant="outline"

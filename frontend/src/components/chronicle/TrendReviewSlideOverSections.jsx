@@ -71,7 +71,7 @@ function TrendReviewHeader({
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-2">
           <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-amber-100 p-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="rounded-[10px] bg-secondary p-2 text-primary">
               <BarChart3 className="size-5" />
             </div>
             <div>
@@ -93,10 +93,9 @@ function TrendReviewHeader({
         </div>
 
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
           onClick={onClose}
-          className="font-mono text-xs"
         >
           <X className="mr-1.5 size-4" />
           Close
@@ -344,8 +343,9 @@ export function TrendReviewSlideOverPanel({
 }) {
   return (
     <div
+      data-chronicle-slideover="open"
       className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full border-l border-border bg-background shadow-2xl transition-transform duration-300 ease-in-out lg:w-1/2',
+        'fixed inset-y-0 right-0 z-[100] w-full border-l border-border bg-card shadow-[var(--shadow-card)] transition-transform duration-300 ease-in-out lg:w-1/2',
         'flex flex-col',
         'translate-x-0',
       )}

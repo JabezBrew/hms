@@ -85,7 +85,7 @@ const WorkflowSteps = ({
                     </div>
                     <span
                       className={cn(
-                        "font-mono text-xs hidden sm:inline truncate max-w-[80px] transition-colors",
+                        "text-xs font-medium hidden sm:inline whitespace-nowrap transition-colors",
                         isCurrent
                           ? "text-foreground"
                           : "text-muted-foreground group-hover:text-foreground"

@@ -17,38 +17,47 @@ const TreatmentSheetSlideOver = ({
     : patient?.name || 'Patient';
 
   return (
-    <div
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full xl:w-4/5 bg-background border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-2xl',
-        open ? 'translate-x-0' : 'translate-x-full',
-      )}
-    >
-      <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-        <div>
-          <h2 className="font-display text-xl text-foreground">Medication Administration Record</h2>
-          <p className="font-mono text-xs text-muted-foreground mt-0.5">{patientName}</p>
-        </div>
-        <Button
-          variant="destructive"
-          size="sm"
+    <>
+      {open && (
+        <div
+          className="fixed inset-0 z-[99] bg-foreground/25 backdrop-blur-[1px] transition-opacity"
           onClick={onClose}
-          className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
-        >
-          <X className="size-4 mr-1.5" />
-          Close
-        </Button>
-      </header>
+          aria-hidden="true"
+        />
+      )}
+      <div
+        data-chronicle-slideover={open ? 'open' : 'closed'}
+        className={cn(
+          'fixed inset-y-0 right-0 z-[100] w-full xl:w-4/5 bg-card border-l border-border',
+          'transform transition-transform duration-300 ease-in-out',
+          'flex flex-col shadow-[var(--shadow-card)]',
+          open ? 'translate-x-0' : 'translate-x-full',
+        )}
+      >
+        <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
+          <div>
+            <h2 className="font-display text-xl text-foreground">Medication Administration Record</h2>
+            <p className="font-mono text-xs text-muted-foreground mt-0.5">{patientName}</p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onClose}
+          >
+            <X className="size-4 mr-1.5" />
+            Close
+          </Button>
+        </header>
 
-      <div className="flex-1 overflow-y-auto">
-        {open && <TreatmentSheetContent
-          admissionId={admissionId}
-          patientId={patientId}
-          showHeader={false}
-        />}
+        <div className="flex-1 overflow-y-auto bg-background/40">
+          {open && <TreatmentSheetContent
+            admissionId={admissionId}
+            patientId={patientId}
+            showHeader={false}
+          />}
+        </div>
       </div>
-    </div>
+    </>
   );
 };
 

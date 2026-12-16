@@ -21,7 +21,7 @@ export function ChronicleVitalsStrip({ vitals, onViewTrends }) {
       </div>
       {!vitals.length && <p className="text-sm text-muted-foreground">No vitals recorded yet.</p>}
       {vitals.map(vital => (
-        <div key={vital.id || vital.name} className="chronicle-vital min-w-0 basis-1/3 border-l px-2 [overflow-wrap:anywhere]">
+        <div key={vital.id || vital.name} className="chronicle-vital min-w-0 basis-1/2 sm:basis-auto border-l border-border/80 px-2.5 [overflow-wrap:anywhere]">
           <p className="text-xs font-medium text-muted-foreground">{vital.name}</p>
           <span className={cn('font-mono text-base font-medium', vital.is_abnormal && 'text-destructive')}>
             {vital.value}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DeleteInsuranceDialog,
   PatientInsuranceContent,
@@ -43,7 +43,7 @@ export default function PatientInsuranceSlideOver({
     data: insuranceData,
     isLoading,
     error,
-  } = usePatientInsurance(patientId, {}, { enabled: open });
+  } = usePatientInsurance(patientId, {}, { enabled: open, retry: false });
 
   const insurances = insuranceData?.results || insuranceData || [];
 
@@ -57,6 +57,15 @@ export default function PatientInsuranceSlideOver({
   // Delete dialog state
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const insuranceToDeleteRef = useRef(null);
+
+  useEffect(() => {
+    if (!open || showFormSlideOver || deleteDialogOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, showFormSlideOver, deleteDialogOpen, onClose]);
 
   const handleAddInsurance = () => {
     setEditingInsurance(null);

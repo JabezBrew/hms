@@ -51,12 +51,12 @@ function VisitScopeSelector({
         </SelectContent>
       </Select>
       {!isAllVisitsScope && (
-        <Button variant="ghost" size="sm" onClick={onViewAllHistory} className="px-2">
+        <Button variant="outline" size="sm" onClick={onViewAllHistory} className="h-8 px-2.5 text-xs">
           All history
         </Button>
       )}
       {activeEncounter?.id && !isCurrent && (
-        <Button variant="ghost" size="sm" onClick={onViewCurrentVisit} className="px-2">
+        <Button variant="outline" size="sm" onClick={onViewCurrentVisit} className="h-8 px-2.5 text-xs">
           {currentLabel}
         </Button>
       )}
@@ -84,9 +84,9 @@ function ChronicleFilterTabs({ activeFilter, onFilterChange, rustV2Mode }) {
           onClick={() => onFilterChange(filter.key)}
           data-onboarding={filter.onboardingId}
           className={cn(
-            'min-h-8 rounded-md px-2 text-[13px] font-medium',
+            'min-h-8 rounded-[8px] px-2.5 text-[13px] font-medium transition-colors',
             activeFilter === filter.key
-              ? 'bg-background text-foreground shadow-sm'
+              ? 'bg-card text-foreground shadow-xs'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >

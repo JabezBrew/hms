@@ -36,6 +36,23 @@ const WardRoundHistoryDialog = lazy(() => import('@/features/patients/chronicle/
  * - onEditNote: (editData) => void - callback when user clicks edit button
  * - onNoteUpdated: () => void - callback when a note is updated (for legacy compatibility)
  */
+function sanitizeDetailData(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+  const cleaned = { ...data };
+  delete cleaned.entry_type;
+  if (cleaned.medication_name && cleaned.name === cleaned.medication_name) {
+    delete cleaned.name;
+  }
+  if (cleaned.dosage && cleaned.dose === cleaned.dosage) {
+    delete cleaned.dose;
+  }
+  const vitalKeys = ['temperature', 'heart_rate', 'respiratory_rate', 'oxygen_saturation', 'blood_pressure', 'systolic', 'diastolic', 'pain_level'];
+  if ('value' in cleaned && vitalKeys.some((key) => cleaned[key] != null)) {
+    delete cleaned.value;
+  }
+  return cleaned;
+}
+
 const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote, onNoteUpdated: _onNoteUpdated }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
 
@@ -116,27 +133,21 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
   };
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} modal={false}>
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        {/* Overlay - subtle, pointer-events-none so clicks pass through to slideover */}
         <DialogPrimitive.Overlay
-          className="fixed inset-0 z-40 bg-black/20 pointer-events-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
+          className="fixed inset-0 z-[300] bg-foreground/30 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
         />
 
-        {/* Content - positioned on the left side to sit beside any open slideover */}
         <DialogPrimitive.Content
-          onInteractOutside={(e) => e.preventDefault()}
-          onPointerDownOutside={(e) => e.preventDefault()}
-          onFocusOutside={(e) => e.preventDefault()}
           className={cn(
-            // Position on left side of viewport, leaving room for slideover on right
-            "fixed left-4 md:left-8 lg:left-16 top-[50%] translate-y-[-50%]",
-            "z-40 w-[calc(100vw-540px)] min-w-[320px] max-w-xl",
-            "max-h-[85vh] flex flex-col",
-            "bg-background rounded-lg border p-6 shadow-xl",
+            "fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2",
+            "z-[300] w-[calc(100vw-2rem)] max-w-xl",
+            "max-h-[85dvh] flex flex-col",
+            "bg-card rounded-[20px] border border-border p-6 shadow-[var(--shadow-card)]",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
-            "data-[state=closed]:slide-out-to-left-4 data-[state=open]:slide-in-from-left-4"
+            "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
           )}
         >
           {/* Header */}
@@ -210,7 +221,7 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
               {entry.type !== 'lab_result' && (entry.content || entry.data) && (
                 <ChronicleNoteBody
                   content={entry.content}
-                  data={entry.data}
+                  data={sanitizeDetailData(entry.data)}
                 />
               )}
             </div>

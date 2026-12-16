@@ -138,7 +138,7 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
     return (
       <div
         className={cn(
-          'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border',
+          'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
           'transform transition-transform duration-300 ease-in-out',
           'flex flex-col shadow-2xl',
           open ? 'translate-x-0' : 'translate-x-full'
@@ -174,7 +174,7 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
   return (
     <div
       className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border',
+        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
         'flex flex-col shadow-2xl',
         open ? 'translate-x-0' : 'translate-x-full'
@@ -209,10 +209,9 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
             </span>
           )}
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
             onClick={handleClose}
-            className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
           >
             <X className="size-4 mr-1.5" />
             Close

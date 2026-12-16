@@ -61,7 +61,7 @@ const ClinicalSummarySidebar = ({
   if (compact) {
     return (
       <aside aria-label="Clinical summary" style={style}
-        className="chronicle-summary chronicle-scrollbar min-h-0 w-full divide-y overflow-y-auto border-r bg-card px-4 [overflow-wrap:anywhere]">
+        className="chronicle-summary chronicle-scrollbar min-h-0 flex-1 w-full divide-y overflow-y-auto overscroll-contain border-r bg-card px-4 pb-6 [overflow-wrap:anywhere]">
         <ProblemsSection problems={normalizedProblems} />
         <MedicationsSection medications={medications} maxVisible={medications?.length ?? 0} />
         <LabResultsSection results={labResults} maxVisible={labResults?.length ?? 0} />
@@ -618,7 +618,7 @@ const FluidBalanceSection = ({ patientId, admissionId, onViewTrends }) => {
       <header className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-            Fluid Balance (Today{isRustV2ApiMode() ? ', UTC' : ''})
+            {isRustV2ApiMode() ? 'Fluid Balance (Today, UTC)' : 'Fluid Balance (Today)'}
           </h3>
           {onViewTrends ? (
             <Button

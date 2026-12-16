@@ -5,6 +5,8 @@ import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
 import PauseCircle from 'lucide-react/dist/esm/icons/circle-pause.js';
 import PlayCircle from 'lucide-react/dist/esm/icons/circle-play.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
+import Eye from 'lucide-react/dist/esm/icons/eye.js';
+import ArrowLeftRight from 'lucide-react/dist/esm/icons/arrow-left-right.js';
 import { lazy, Suspense, useContext, useMemo, useState } from 'react';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { userHasCapability } from '@/shared/lib/access';
@@ -100,21 +102,32 @@ export const MedicationContent = ({ medication, entry }) => {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="size-6 p-0 hover:bg-muted"
+                  aria-label="Prescription actions"
+                  className="size-7 p-0 hover:bg-accent"
                 >
                   <MoreHorizontal className="size-4" />
                   <span className="sr-only">Prescription actions</span>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                {rustV2 && view && <DropdownMenuItem onClick={() => handleAction('view')}>View prescription</DropdownMenuItem>}
+              <DropdownMenuContent align="end" className="w-52">
+                {rustV2 && view && (
+                  <DropdownMenuItem onClick={() => handleAction('view')}>
+                    <Eye className="size-4 mr-2 text-muted-foreground" />
+                    View prescription
+                  </DropdownMenuItem>
+                )}
                 {canEdit && (
                   <DropdownMenuItem onClick={() => handleAction('edit')}>
-                    <Edit className="size-4 mr-2" />
+                    <Edit className="size-4 mr-2 text-muted-foreground" />
                     {rustV2 ? 'Edit documentation' : 'Edit Prescription'}
                   </DropdownMenuItem>
                 )}
-                {rustV2 && canEdit && <DropdownMenuItem onClick={() => handleAction('replace')}>Review replacement course</DropdownMenuItem>}
+                {rustV2 && canEdit && (
+                  <DropdownMenuItem onClick={() => handleAction('replace')}>
+                    <ArrowLeftRight className="size-4 mr-2 text-muted-foreground" />
+                    Review replacement course
+                  </DropdownMenuItem>
+                )}
                 {canRenew && (
                   <DropdownMenuItem onClick={() => handleAction('renew')}>
                     <RefreshCw className="size-4 mr-2" />

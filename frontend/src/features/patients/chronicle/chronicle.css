@@ -5,6 +5,13 @@
     /* The focused reader's controls sit below the mobile patient strip. */
     --pane-top: 6.5rem;
   }
+
+  /* Lift bottom-anchored mobile toasts above slide-over / note footers without
+     flipping them to top: 0 (Sonner stacks bottom toasts upward). */
+  body:has([data-chronicle-slideover="open"]) [data-sonner-toaster][data-y-position=bottom],
+  body:has([data-chronicle-draft]) [data-sonner-toaster][data-y-position=bottom] {
+    bottom: calc(5.25rem + env(safe-area-inset-bottom));
+  }
 }
 
 @media (min-width: 48rem) {
@@ -19,11 +26,15 @@
 
   .chronicle-layout .chronicle-sticky-pane {
     top: var(--pane-top);
-    max-height: calc(100dvh - var(--pane-top) - var(--sheet-inset));
+    max-height: min(100%, calc(100dvh - var(--pane-top) - var(--sheet-inset)));
+    overscroll-behavior: contain;
   }
 
-  /* Keep incoming alerts visible without covering the editor or its actions. */
-  body:has(.chronicle-split) [data-sonner-toaster][data-x-position=right] {
+  /* Keep incoming alerts visible without covering the editor, slide-over panels,
+     dialogs, or their footer actions. */
+  body:has(.chronicle-split) [data-sonner-toaster][data-x-position=right],
+  body:has([data-chronicle-slideover="open"]) [data-sonner-toaster][data-x-position=right],
+  body:has(.chronicle-layout):has([data-slot="dialog-content"]) [data-sonner-toaster][data-x-position=right] {
     right: auto;
     left: var(--offset-left, 1rem);
   }
@@ -35,13 +46,17 @@ body:has([data-chronicle-note-order]) [data-sonner-toaster][data-y-position=bott
 }
 
 /* The chart can sit beside either the ward list or the note editor.
-   Fit observations to the space available inside the chart. */
+   Fit observations to the space available inside the chart without stretching
+   a small set of vitals across the full width with awkward gaps. */
 .chronicle-record {
   container: record / inline-size;
 }
 
 @container record (min-width: 36rem) {
-  .chronicle-vital { flex: 1; }
+  .chronicle-vital {
+    flex: 0 1 auto;
+    min-width: 8.5rem;
+  }
 }
 
 @container record (min-width: 46rem) {
@@ -54,7 +69,9 @@ body:has([data-chronicle-note-order]) [data-sonner-toaster][data-y-position=bott
 }
 
 @container record (min-width: 55rem) {
-  .chronicle-vital { padding-inline: .75rem; }
+  .chronicle-vital {
+    padding-inline: .875rem;
+  }
 }
 
 /* Compact only the clinical sections. Embedded billing and other panels

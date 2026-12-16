@@ -50,7 +50,7 @@ export function OmniBar({ clinical = false }) {
                 >
                     <Search data-icon="inline-start" aria-hidden="true" className="text-muted-foreground" />
                     <span className="hidden min-w-0 truncate text-muted-foreground lg:block">Search patients, pages, or actions…</span>
-                    <span className="hidden min-w-0 truncate text-muted-foreground sm:block lg:hidden">Search…</span>
+                    <span className="min-w-0 truncate text-muted-foreground lg:hidden">Search…</span>
                     <kbd aria-hidden="true" className={cn("pointer-events-none ml-auto hidden h-5 select-none items-center gap-1 rounded-md border border-border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground sm:flex", clinical && "border-white/20 bg-transparent text-white")}>
                         <span className="text-xs">⌘</span>K
                     </kbd>

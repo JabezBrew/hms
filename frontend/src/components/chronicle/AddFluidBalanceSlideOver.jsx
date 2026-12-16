@@ -338,10 +338,11 @@ function AddFluidBalanceSlideOverContent({
     <div
       role="region"
       aria-label="Fluid balance"
+      data-chronicle-slideover={open ? 'open' : 'closed'}
       className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
+        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
         "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-2xl",
+        "flex flex-col shadow-[var(--shadow-card)]",
         open ? "translate-x-0" : "translate-x-full"
       )}
     >

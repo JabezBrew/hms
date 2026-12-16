@@ -205,14 +205,14 @@ const MobileWorkspaceContextDock = ({ activeWorkspace, context, triggerPlacement
 
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
-      <div className={embedded ? 'flex justify-end lg:hidden' : 'fixed right-3 top-[5.25rem] z-[120] lg:hidden'}>
+      <div className={embedded ? 'flex justify-end lg:hidden' : 'fixed bottom-[4.75rem] right-3 z-[120] lg:hidden'}>
         <DialogPrimitive.Trigger asChild>
           <Button
             ref={triggerRef}
             type="button"
             variant="outline"
             size="sm"
-            className="h-10 gap-2 rounded-full border-border/80 bg-background/95 px-3 font-mono text-xs shadow-lg backdrop-blur"
+            className="h-9 gap-1.5 rounded-full border-border bg-card/95 px-3 text-xs font-medium shadow-[var(--shadow-card)] backdrop-blur"
           >
             <PanelBottomOpen className="size-4" aria-hidden="true" />
             Context

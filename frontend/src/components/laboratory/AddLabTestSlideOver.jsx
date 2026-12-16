@@ -392,10 +392,9 @@ function AddLabTestHeader({ isPanel, onClose }) {
       </div>
 
       <Button
-        variant="destructive"
+        variant="outline"
         size="sm"
         onClick={onClose}
-        className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
       >
         <X className="size-4 mr-1.5" />
         Close
@@ -620,7 +619,7 @@ function AddLabTestSlideOverContent({
   return (
     <div
       className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
+        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
         "transform transition-transform duration-300 ease-in-out",
         "flex flex-col shadow-2xl",
         "translate-x-0"
