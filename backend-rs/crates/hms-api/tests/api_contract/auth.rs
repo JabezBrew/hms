@@ -531,8 +531,8 @@ async fn request_context_extractor_resolves_policy_state_before_handler() {
     let response = response.expect("request context probe succeeds");
 
     assert_eq!(response.status(), StatusCode::OK);
-    // One indexed durable auth-version read and one current network-policy read.
-    assert_eq!(observed_queries, 2);
+    // The indexed session probe reads the current facility policy as well.
+    assert_eq!(observed_queries, 1);
     let body = json_body(response).await;
     assert_eq!(body["request_id"], "request-context-test");
     assert_eq!(body["facility_code"], "HMS");
@@ -577,8 +577,8 @@ async fn request_context_extractor_resolves_policy_state_before_handler() {
         .await;
     let cached_response = cached_response.expect("cached request context probe succeeds");
     assert_eq!(cached_response.status(), StatusCode::OK);
-    // Auth facts stay warm; network policy is read for every protected request.
-    assert_eq!(cached_observed_queries, 2);
+    // Warm facts still require a new combined session and policy probe.
+    assert_eq!(cached_observed_queries, 1);
 
     let metrics = hms_observability::prometheus_metrics();
     assert!(metrics.contains("hms_request_context_cache_hits_total"));
@@ -943,8 +943,8 @@ async fn session_issue_warms_request_context_for_parallel_requests() {
             StatusCode::OK
         );
     }
-    // Each request checks durable auth versions and current network policy.
-    assert_eq!(observed_queries, 16);
+    // Every concurrent request must take its own live authorization snapshot.
+    assert_eq!(observed_queries, 8);
 }
 
 #[tokio::test]

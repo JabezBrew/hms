@@ -42,6 +42,7 @@ fi
 node --input-type=module - "$status" <<'NODE'
 import fs from 'node:fs';
 import path from 'node:path';
+import { verifiedMediumQueries } from './tests/load/scripts/medium-query-evidence.mjs';
 
 const status = Number(process.argv[2]);
 const source = path.join(process.env.HMS_LOAD_MEDIUM_DIR, 'aggregate.json');
@@ -63,7 +64,8 @@ try {
     const summary = result.observed_summary;
     const dashboard = result.surfaces.find(row => row.k6_metric === 'hms_dashboard_snapshot');
     const roles = ['nurse', 'doctor', 'reception', 'lab', 'pharmacy', 'billing', 'admin'];
-    if (status !== 0 || result.status !== 'pass' || result.data_scale.label !== 'medium' ||
+    const baseline = JSON.parse(fs.readFileSync('tests/load/baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json', 'utf8'));
+    if (status !== 0 || !verifiedMediumQueries(result, baseline) || result.status !== 'pass' || result.data_scale.label !== 'medium' ||
         result.data_scale.patients !== 2500 || result.data_scale.clinical_notes !== 8000 ||
         result.role_accounts_verified !== roles.length || roles.some(role => result.workflows[role] !== 100) ||
         result.http_requests !== 3798 || summary.checks_passed !== result.http_requests ||
@@ -72,12 +74,13 @@ try {
         dashboard.observed_server_requests !== 100 || !Number.isFinite(dashboard.observed_p95_ms) ||
         !Number.isFinite(dashboard.observed_p99_ms) || dashboard.observed_p95_ms <= 0 ||
         dashboard.observed_p99_ms < dashboard.observed_p95_ms ||
+        dashboard.observed_p95_ms > 150 || dashboard.observed_p99_ms >= 250 ||
         [result.failures, result.warnings, result.incomplete].some(rows => !Array.isArray(rows) || rows.length)) {
       throw new Error();
     }
     const destination = path.resolve(path.dirname(source), '..', 'aggregate.json');
     fs.renameSync(source, destination);
-    console.log(`medium-ci passed, dashboard p95 ${dashboard.observed_p95_ms} ms, p99 ${dashboard.observed_p99_ms} ms`);
+    console.log(`medium-ci-v2 passed, historical query budgets failed, dashboard p95 ${dashboard.observed_p95_ms} ms, p99 ${dashboard.observed_p99_ms} ms`);
     console.log(`aggregate=${destination}`);
   }
 } catch {

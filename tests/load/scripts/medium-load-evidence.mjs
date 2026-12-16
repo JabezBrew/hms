@@ -69,6 +69,10 @@ export function verifyMediumRun({ profile, seed, metrics, latency, server, poolW
     if (row.id === 'dashboard_snapshot' && metrics.hms_dashboard_snapshot_samples?.count !== row.samples) {
       incompletes.push('Dashboard snapshot trend must match successful dashboard reads.');
     }
+    if (fixed && row.p99_ms === row.budget_ms) {
+      failures.push(`${row.label} p99 must be below ${row.budget_ms}ms.`);
+      row.status = 'fail';
+    }
     if (row.p95_ms > P95_MS[row.id]) {
       failures.push(`${row.label} p95 exceeded budget ${P95_MS[row.id]}ms.`);
       row.status = 'fail';
@@ -91,7 +95,7 @@ export function verifyMediumRun({ profile, seed, metrics, latency, server, poolW
   };
 }
 
-// Only the checked-in baseline can supply route templates, guard names and budgets.
+// Only the checked-in baseline and the selected fixed query contract supply budgets.
 // Never spread the raw k6 export, seed proof, local paths or Prometheus labels.
 export function mediumAggregate(baseline, report) {
   const { checks, failures, latency } = report.k6;
@@ -134,6 +138,9 @@ export function mediumAggregate(baseline, report) {
         observed_slow_queries: report.slow_sql.rows.find(match)?.slow_queries ?? null,
       };
     }),
+    query_contract: report.query_contract,
+    historical_queries: report.historical_queries,
+    medium_queries: report.medium_queries,
     db_query_guards: baseline.db_query_guards,
     observed_query_guards: report.guards.checks.map(({ id, count, value, status }) => ({ id, count, value, status })),
     observed_pool: report.pool.checks ?? [],

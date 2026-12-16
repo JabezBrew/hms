@@ -38,28 +38,32 @@ pub(crate) async fn facts(
     state: &AppState,
     reauth: &ReauthState,
 ) -> Result<RequestNetworkFacts, ApiError> {
-    facts_with_clock(parts, state, reauth, None).await
+    facts_with_clock(parts, state, reauth, None, None).await
 }
 pub(crate) async fn facts_with_clock(
     parts: &Parts,
     state: &AppState,
     reauth: &ReauthState,
     clock: Option<hms_domain::authorization_clock::AuthorizationClock>,
+    live_policy: Option<crate::state::LiveNetworkPolicy>,
 ) -> Result<RequestNetworkFacts, ApiError> {
     let client = client_from_parts(parts, state);
-    // Keep policy evidence on the same isolated path as session checks.
-    // An operational request must never borrow a clinical connection here.
-    let policy = hms_db::network::get_policy(state.auth_pool(), state.facility_id())
-        .await
-        .map_err(|error| {
-            if let Some(unavailable) = ApiError::access_check_unavailable(&error) {
-                return unavailable;
-            }
-            ApiError::forbidden(
-                "network_policy_unavailable",
-                "Network access could not be verified. Try again after the policy is available.",
-            )
-        })?;
+    // Only the current request's session probe can supply policy evidence.
+    // Independent reads and requests without that evidence use the auth pool.
+    let policy = match live_policy {
+        Some(policy) => policy.into_inner(),
+        None => hms_db::network::get_policy(state.auth_pool(), state.facility_id())
+            .await
+            .map_err(|error| {
+                if let Some(unavailable) = ApiError::access_check_unavailable(&error) {
+                    return unavailable;
+                }
+                ApiError::forbidden(
+                    "network_policy_unavailable",
+                    "Network access could not be verified. Try again after the policy is available.",
+                )
+            })?,
+    };
     let decision = match clock {
         Some(clock) => evaluate_with_clock(client, &policy, reauth, clock)?,
         None => evaluate(client, &policy, reauth, Utc::now()),
@@ -111,13 +115,18 @@ pub(crate) fn evaluate(
         evaluated_at: now,
         reason: NetworkDecisionReason::PolicyUnconfigured,
     };
-    let ranges = NetworkRanges::parse(&policy.onsite_cidrs, false);
-    if !policy.configured || policy.version < 1 || ranges.is_err() {
+    if !policy.configured || policy.version < 1 {
         return decision;
     }
-    let ranges = ranges.unwrap();
     decision.policy_version = Some(policy.version);
     decision.mode = Some(policy.offsite_mode);
+    // Stored CIDRs can collectively cover all addresses even when each passes
+    // the database constraint. An invalid policy cannot grant read access.
+    let Ok(ranges) = NetworkRanges::parse(&policy.onsite_cidrs, false) else {
+        decision.access_allowed = false;
+        decision.reason = NetworkDecisionReason::ClientUnknown;
+        return decision;
+    };
     // Invalid provenance must never downgrade a configured deny policy to reads.
     decision.access_allowed = policy.offsite_mode != NetworkOffsiteMode::Deny;
     let Some(address) = client.address() else {
@@ -186,6 +195,63 @@ pub(crate) fn enforce(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use axum::http::Method;
+
+    fn fresh_request(policy: &NetworkPolicy) -> NetworkAccessDecision {
+        let client = network_provenance::resolve_client(
+            Some("203.0.113.7:44000".parse().unwrap()),
+            &[],
+            |_| false,
+        );
+        let now = Utc::now();
+        evaluate(
+            client,
+            policy,
+            &ReauthState::from_authentication_time(now),
+            now,
+        )
+    }
+
+    #[test]
+    fn missing_policy_remains_read_only_even_with_fresh_credentials() {
+        let decision = fresh_request(&hms_db::network::unconfigured_policy());
+        assert_eq!(decision.reason, NetworkDecisionReason::PolicyUnconfigured);
+        assert_eq!(decision.policy_version, None);
+        assert_eq!(decision.mode, None);
+        assert!(enforce(&decision, &Method::GET).is_ok());
+        assert!(enforce(&decision, &Method::POST).is_err());
+    }
+
+    #[test]
+    fn invalid_configured_ranges_deny_reads_and_writes() {
+        for offsite_mode in [
+            NetworkOffsiteMode::Deny,
+            NetworkOffsiteMode::Readonly,
+            NetworkOffsiteMode::FreshReauth,
+        ] {
+            for onsite_cidrs in [vec![], vec!["0.0.0.0/1".into(), "128.0.0.0/1".into()]] {
+                let decision = fresh_request(&NetworkPolicy {
+                    configured: true,
+                    version: 7,
+                    onsite_cidrs,
+                    offsite_mode,
+                    updated_at: None,
+                    updated_by_user_id: None,
+                });
+                assert_eq!(decision.reason, NetworkDecisionReason::ClientUnknown);
+                assert_eq!(decision.classification, NetworkClassification::Unknown);
+                assert_eq!(decision.policy_version, Some(7));
+                assert_eq!(decision.mode, Some(offsite_mode));
+                assert!(enforce(&decision, &Method::GET).is_err());
+                assert!(enforce(&decision, &Method::POST).is_err());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

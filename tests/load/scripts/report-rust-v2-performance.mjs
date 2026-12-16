@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { MEDIUM_QUERY_CONTRACT, mediumQueryBudgets, mediumQueryEvidence } from './medium-query-evidence.mjs';
 import { mediumAggregate, verifyMediumRun } from './medium-load-evidence.mjs';
 
 const DEFAULT_BASELINE = path.resolve(
@@ -22,6 +23,10 @@ const medium = Boolean(args.mediumProfile || args.mediumSeedJson || args.aggrega
 if (!args.summary) {
   printHelp();
   process.exitCode = 2;
+} else if (args.queryContract !== undefined && (args.queryContract !== MEDIUM_QUERY_CONTRACT
+    || args.mediumProfile !== 'medium-ci' || args.k6Exit === undefined)) {
+  console.error('The versioned query contract requires the fixed medium-ci workload and k6 exit status.');
+  process.exitCode = 2;
 } else if (medium && (!args.mediumProfile || !args.mediumSeedJson || args.baseline || args.allowMissingMetrics)) {
   console.error('Medium evidence requires --medium-profile, --medium-seed-json, the committed budgets and both metrics snapshots.');
   process.exitCode = 2;
@@ -34,8 +39,16 @@ if (!args.summary) {
   const metricsBeforePath = args.metricsBefore ? path.resolve(args.metricsBefore) : null;
   const jsonOutPath = args.jsonOut ? path.resolve(args.jsonOut) : null;
   const allowMissingMetrics = Boolean(args.allowMissingMetrics);
+  if (args.queryContract && jsonOutPath && args.aggregateOut && jsonOutPath === path.resolve(args.aggregateOut)) {
+    console.error('Private report and aggregate must use separate output files.');
+    process.exit(2);
+  }
 
   const baseline = readJson(baselinePath);
+  if (baseline.query_contract !== undefined) {
+    console.error('A medium-ci measurement cannot replace the historical stress baseline.');
+    process.exit(2);
+  }
   if (baseline.status !== undefined && baseline.status !== 'pass') {
     console.error('A non-passing measurement cannot be used as a regression baseline.');
     process.exit(2);
@@ -54,18 +67,26 @@ if (!args.summary) {
     metricsAfterPath,
     allowMissingMetrics,
     profile: args.mediumProfile,
+    queryContract: args.queryContract,
+    requestQueryMismatches: args.requestQueryMismatches,
     seed: medium ? readJson(args.mediumSeedJson) : null,
     k6Exit: args.k6Exit,
   });
 
   printReport(report);
 
-  if (jsonOutPath) {
-    fs.writeFileSync(jsonOutPath, `${JSON.stringify(report, null, 2)}\n`);
-  }
-  if (args.aggregateOut) {
-    const artifact = mediumAggregate(baseline, report);
-    fs.writeFileSync(args.aggregateOut, `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  const privateFile = { flag: 'wx', mode: 0o600 };
+  try {
+    if (jsonOutPath) {
+      fs.writeFileSync(jsonOutPath, `${JSON.stringify(report, null, 2)}\n`, args.queryContract ? privateFile : undefined);
+    }
+    if (args.aggregateOut) {
+      const artifact = mediumAggregate(args.queryContract ? mediumQueryBudgets(baseline) : baseline, report);
+      fs.writeFileSync(args.aggregateOut, `${JSON.stringify(artifact, null, 2)}\n`, privateFile);
+    }
+  } catch {
+    console.error('Could not create the requested performance output.');
+    process.exit(2);
   }
 
   process.exitCode = report.status === 'fail' ? 1 : report.status === 'incomplete' ? 2 : 0;
@@ -80,8 +101,11 @@ function buildReport(input) {
   const summaryChecks = summarizeChecks(input.summary, budgets, failures, incompletes);
   const summaryFailures = summarizeFailures(input.summary, budgets, failures, incompletes);
   const latency = summarizeLatency(input.baseline, input.summary, failures, warnings, incompletes);
+  const fixed = input.queryContract === MEDIUM_QUERY_CONTRACT;
+  const historicalQueries = fixed ? compareHistoricalQueries(input) : undefined;
+  const queryBaseline = fixed ? mediumQueryBudgets(input.baseline) : input.baseline;
   const server = summarizeServerMetrics(
-    input.baseline,
+    queryBaseline,
     input.metricsBefore,
     input.metricsAfter,
     failures,
@@ -90,7 +114,7 @@ function buildReport(input) {
     input.allowMissingMetrics
   );
   const pool = summarizePool(input.baseline, input.metricsAfter, failures, warnings, incompletes);
-  const guards = summarizeQueryGuards(input.baseline, input.metricsBefore, input.metricsAfter, failures, warnings, incompletes);
+  const guards = summarizeQueryGuards(queryBaseline, input.metricsBefore, input.metricsAfter, failures, warnings, incompletes);
   const payload = summarizePayloadMetrics(input.baseline, input.metricsBefore, input.metricsAfter, server, failures, incompletes);
   const poolWait = summarizePoolWaitMetrics(input.baseline, input.metricsBefore, input.metricsAfter, server, failures);
   const slowSql = summarizeSlowSqlMetrics(input.baseline, input.metricsBefore, input.metricsAfter, server, failures, incompletes);
@@ -101,6 +125,14 @@ function buildReport(input) {
     latency,
     server,
     poolWait,
+    failures,
+    incompletes,
+  }) : undefined;
+  const queryEvidence = fixed ? mediumQueryEvidence({
+    before: input.metricsBefore,
+    after: input.metricsAfter,
+    surfaces: input.baseline.surfaces,
+    mismatches: input.requestQueryMismatches,
     failures,
     incompletes,
   }) : undefined;
@@ -121,6 +153,9 @@ function buildReport(input) {
     schema_version: 1,
     status,
     coverage,
+    query_contract: input.queryContract,
+    historical_queries: historicalQueries,
+    medium_queries: queryEvidence,
     baseline: {
       name: input.baseline.name,
       path: input.baselinePath,
@@ -151,6 +186,21 @@ function buildReport(input) {
     warnings,
     incomplete: incompletes,
     failures,
+  };
+}
+
+function compareHistoricalQueries({ baseline, metricsBefore, metricsAfter }) {
+  const failures = [];
+  const warnings = [];
+  const incomplete = [];
+  const server = summarizeServerMetrics(baseline, metricsBefore, metricsAfter, failures, warnings, incomplete, false);
+  const guards = summarizeQueryGuards(baseline, metricsBefore, metricsAfter, failures, warnings, incomplete);
+  return {
+    status: failures.length ? 'fail' : incomplete.length ? 'incomplete' : warnings.length ? 'warn' : 'pass',
+    surfaces: server.surfaces.map(({ id, budget_db_queries_per_request, status }) =>
+      ({ id, db_queries_per_request_max: budget_db_queries_per_request, status })),
+    guards: guards.checks.map(({ id, budget, status }) => ({ id, budget, status })),
+    failures, warnings, incomplete,
   };
 }
 
@@ -294,6 +344,9 @@ function summarizeServerMetrics(baseline, before, after, failures, warnings, inc
   }
 
   const mode = before ? 'counter_delta' : 'cumulative_snapshot';
+  if (before?.invalidQueryCounter || after.invalidQueryCounter) {
+    incompletes.push('The metrics include a malformed query counter.');
+  }
   if (!before) {
     warnings.push('Only one Prometheus metrics snapshot was provided; counter values are cumulative for the API process, not isolated run deltas.');
   } else if (!before.has('hms_api_http_requests_total') || !before.has('hms_api_http_db_query_count_sum')) {
@@ -764,7 +817,13 @@ function parsePrometheus(text) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
     const parsed = parsePrometheusLine(line);
-    if (!parsed) continue;
+    if (!parsed) {
+      metrics.malformed = true;
+      if (/^(hms_api_http_(requests_total|db_query_count_sum)|hms_db_query_duration_seconds_count)\b/.test(line)) {
+        metrics.invalidQueryCounter = true;
+      }
+      continue;
+    }
     if (!metrics.has(parsed.name)) metrics.set(parsed.name, []);
     metrics.get(parsed.name).push(parsed);
   }
@@ -774,42 +833,22 @@ function parsePrometheus(text) {
 function parsePrometheusLine(line) {
   const match = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|NaN|\+Inf|-Inf)(?:\s+\d+)?$/);
   if (!match) return null;
+  const labels = match[2] ? parseLabels(match[2]) : {};
+  if (!labels) return null;
   return {
     name: match[1],
-    labels: match[2] ? parseLabels(match[2]) : {},
+    labels,
     value: Number(match[3]),
   };
 }
 
 function parseLabels(input) {
-  const labels = {};
-  let index = 0;
-  while (index < input.length) {
-    while (input[index] === ' ' || input[index] === ',') index += 1;
-    const keyStart = index;
-    while (index < input.length && input[index] !== '=') index += 1;
-    const key = input.slice(keyStart, index);
-    index += 1;
-    if (input[index] !== '"') break;
-    index += 1;
-    let value = '';
-    while (index < input.length) {
-      const char = input[index];
-      if (char === '\\') {
-        const next = input[index + 1];
-        value += next === 'n' ? '\n' : next;
-        index += 2;
-        continue;
-      }
-      if (char === '"') {
-        index += 1;
-        break;
-      }
-      value += char;
-      index += 1;
-    }
-    labels[key] = value;
-    while (input[index] === ' ' || input[index] === ',') index += 1;
+  const labels = Object.create(null);
+  const pair = /[ \t]*([a-zA-Z_][a-zA-Z0-9_]*)[ \t]*=[ \t]*"((?:[^"\\]|\\[n"\\])*)"[ \t]*(?:,|$)/y;
+  while (pair.lastIndex < input.length) {
+    const match = pair.exec(input);
+    if (!match || Object.hasOwn(labels, match[1])) return null;
+    labels[match[1]] = match[2].replace(/\\([n"\\])/g, (_, char) => char === 'n' ? '\n' : char);
   }
   return labels;
 }
@@ -818,6 +857,7 @@ function printReport(report) {
   const lines = [];
   lines.push('HMS Rust V2 Performance Regression Report');
   lines.push(`Status: ${report.status.toUpperCase()}`);
+  if (report.query_contract) lines.push(`Active query contract: ${report.query_contract}`);
   lines.push(`Baseline: ${report.baseline.name}`);
   lines.push(`Summary: ${report.inputs.summary}`);
   lines.push(`Metrics: ${report.inputs.metrics_mode}`);
@@ -890,6 +930,14 @@ function printReport(report) {
         row.status,
       ])
     ));
+  }
+
+  if (report.historical_queries) {
+    lines.push('');
+    lines.push(`Historical query budgets: ${report.historical_queries.status}`);
+    for (const reason of report.historical_queries.failures) lines.push(`- ${reason}`);
+    const q = report.medium_queries;
+    if (q) lines.push(`Protected requests: ${formatNumber(q.protected_requests)}, exactly one session probe: ${formatNumber(q.single_session_probe_requests)}, version queries: ${formatNumber(q.version_queries)}`);
   }
 
   if (report.payload.available && report.payload.rows.length > 0) {
@@ -1004,6 +1052,11 @@ function parseArgs(argv) {
       throw new Error(`Unexpected argument: ${arg}`);
     }
     const name = toCamel(arg.slice(2));
+    if (Object.hasOwn(parsed, name) || (name === 'metricsAfter' && parsed.metrics)
+        || (name === 'metrics' && parsed.metricsAfter)) {
+      console.error('Duplicate performance argument.');
+      process.exit(2);
+    }
     if (name === 'help' || name === 'h' || name === 'allowMissingMetrics') {
       parsed[name] = true;
       continue;
@@ -1075,6 +1128,8 @@ Options:
   --metrics-after FILE    Optional Prometheus text scraped after the k6 run.
   --metrics FILE          Alias for --metrics-after for one-snapshot reports.
   --json-out FILE         Optional machine-readable report output.
+  --query-contract NAME   Select medium-ci-v2 only for the isolated fixed workload. Default uses historical limits.
+  --request-query-mismatches N   Required count from the v2 fixture, checked on each protected response.
   --medium-profile NAME   Verify medium data, distinct accounts and successful workflows. Use medium-ci for fixed coverage.
   --medium-seed-json FILE Measured synthetic counts from the target database. Required with --medium-profile.
   --aggregate-out FILE    New path for a shareable medium measurement with explicit verdict.

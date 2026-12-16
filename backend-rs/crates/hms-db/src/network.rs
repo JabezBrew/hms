@@ -168,6 +168,17 @@ impl PolicyRow {
         })
     }
 }
+
+/// Only the missing side of the session probe's LEFT JOIN is unconfigured.
+/// A stored policy with malformed fields must fail closed.
+pub(crate) fn joined_policy(row: &sqlx::postgres::PgRow) -> anyhow::Result<NetworkPolicy> {
+    let facility: Option<Uuid> = sqlx::Row::try_get(row, "policy_facility_id")?;
+    if facility.is_none() {
+        return Ok(unconfigured_policy());
+    }
+    PolicyRow::from_row(row)?.policy()
+}
+
 pub fn unconfigured_policy() -> NetworkPolicy {
     NetworkPolicy {
         configured: false,

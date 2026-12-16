@@ -1,4 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
+use hms_domain::auth::{
+    BreakGlassGrant, ClinicalPatientAccessEvidence, ClinicalPatientAccessReason,
+};
 use hms_domain::patients::{
     identity_for_legacy_status, PatientAdministrativeStatus, PatientContextKind,
     PatientContextListItem, PatientCurrentContexts, PatientCurrentEmergencyContext,
@@ -252,6 +255,14 @@ struct PatientRow {
     record_status_reason_code: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct ChroniclePatientRow {
+    #[sqlx(flatten)]
+    patient: PatientRow,
+    has_workflow_access: bool,
+    break_glass_grant: Option<sqlx::types::Json<BreakGlassGrant>>,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -781,6 +792,74 @@ pub async fn get_patient(
     .await?;
 
     row.map(patient_from_row).transpose()
+}
+
+/// Read the patient and the actor's current evidence in one snapshot, even
+/// on a Chronicle cache hit. The access decision and emergency audit still
+/// precede any clinical projection. Grant reason text is never needed here.
+pub async fn get_patient_for_chronicle_access(
+    pool: &PgPool,
+    facility_id: Uuid,
+    user_id: Uuid,
+    patient_id: Uuid,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<(PatientRecord, ClinicalPatientAccessEvidence)>> {
+    let row = observe_db_query(
+        "patient.chronicle.access",
+        sqlx::query_as::<_, ChroniclePatientRow>(
+            r#"
+            SELECT p.id, p.facility_id, p.patient_code, p.first_name, p.last_name,
+                   p.date_of_birth, p.sex, p.status, p.record_status, p.vital_status,
+                   p.superseded_by_patient_id, p.record_status_reason_code,
+                   p.created_at, p.updated_at,
+                   p.record_status = 'registered' AND p.vital_status <> 'deceased'
+                   AND (
+                       EXISTS (
+                           SELECT 1 FROM patient_contexts c
+                           WHERE c.facility_id = p.facility_id AND c.patient_id = p.id
+                             AND c.user_id = $2
+                       ) OR EXISTS (
+                           SELECT 1 FROM clinical_notes n
+                           WHERE n.facility_id = p.facility_id AND n.patient_id = p.id
+                             AND n.created_by_user_id = $2
+                       )
+                   ) AS has_workflow_access,
+                   (
+                       SELECT jsonb_build_object(
+                           'id', g.id, 'facility_id', g.facility_id, 'user_id', g.user_id,
+                           'patient_id', g.patient_id, 'category', g.category,
+                           'started_at', g.started_at, 'expires_at', g.expires_at,
+                           'ended_at', g.ended_at
+                       )
+                       FROM patient_break_glass_grants g
+                       WHERE g.facility_id = p.facility_id AND g.patient_id = p.id
+                         AND g.user_id = $2 AND g.ended_at IS NULL
+                         AND g.started_at <= $4 AND g.expires_at > $4
+                       ORDER BY g.started_at DESC, g.id DESC
+                       LIMIT 1
+                   ) AS break_glass_grant
+            FROM patients p
+            WHERE p.facility_id = $1 AND p.id = $3
+            "#,
+        )
+        .bind(facility_id)
+        .bind(user_id)
+        .bind(patient_id)
+        .bind(now)
+        .fetch_optional(pool),
+    )
+    .await?;
+
+    row.map(|row| {
+        let evidence = ClinicalPatientAccessEvidence {
+            workflow_reason: row
+                .has_workflow_access
+                .then_some(ClinicalPatientAccessReason::ActiveClinicalRelationship),
+            break_glass_grant: row.break_glass_grant.map(|grant| grant.0),
+        };
+        Ok((patient_from_row(row.patient)?, evidence))
+    })
+    .transpose()
 }
 
 pub async fn find_identity_candidates(

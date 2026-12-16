@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use chrono::{DateTime, Utc};
-use hms_db::auth::{NewAuthAuditEvent, NewRefreshSession, UserAccount, UserSessionRow};
+use hms_db::auth::{
+    NewAuthAuditEvent, NewRefreshSession, RequestContextAuthFacts, UserAccount, UserAuthVersions,
+    UserSessionRow,
+};
 use hms_db::dashboard::DashboardProjectionRead;
 use hms_db::pool::TimeoutPoolAlias;
 use hms_db::provision::{generate_secret_token, hash_refresh_token, BaselineProvisioning};
@@ -16,8 +19,10 @@ use hms_db::search::{OmniSearchFilters, OmniSearchResult};
 use hms_domain::auth::{
     ActiveAuthority, AuthUser, PatientDataVisibility, UpdateAuthProfileRequest,
 };
+use hms_domain::authorization_clock::AuthorizationClock;
 use hms_domain::capabilities::{deployment_capabilities_from_features, DeploymentCapabilities};
 use hms_domain::deployment::{DeploymentProfile, FeatureKey, NavigationManifest, PermissionCode};
+use hms_domain::network::NetworkPolicy;
 use hms_domain::patients::PatientAdministrativeStatus;
 use hms_domain::search::SearchResourceType;
 use hms_events::DomainEventKind;
@@ -132,6 +137,34 @@ struct AuthCache {
     hydration_locks: Mutex<HashMap<AuthCacheKey, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+/// Only a live session probe can supply this request's policy. Never cache it
+/// with the user or accept policy data from request extensions.
+pub(crate) struct LiveNetworkPolicy(NetworkPolicy);
+
+impl LiveNetworkPolicy {
+    pub(crate) fn into_inner(self) -> NetworkPolicy {
+        self.0
+    }
+}
+
+struct AuthProbe {
+    clock: AuthorizationClock,
+    user: Option<AuthUser>,
+    context: Option<RequestContextAuthFacts>,
+    policy: Option<LiveNetworkPolicy>,
+}
+
+impl AuthProbe {
+    fn cached_context(self) -> Option<(RequestContextAuthFacts, Option<LiveNetworkPolicy>)> {
+        let mut facts = self
+            .context
+            .filter(|facts| facts.cache_is_current_at(self.clock))?;
+        facts.authorization_clock = self.clock;
+        refresh_security_clock(&mut facts.user, self.clock);
+        Some((facts, self.policy))
+    }
+}
+
 struct CachedValue<T> {
     value: T,
     expires_at: Instant,
@@ -175,6 +208,32 @@ impl AuthCache {
         key: &AuthCacheKey,
     ) -> Option<hms_db::auth::RequestContextAuthFacts> {
         cache_get(&self.request_contexts, key, self.next_access_tick())
+    }
+
+    // A cold waiter must check live versions *after* waiting. If another
+    // request hydrated meanwhile, release the lock before the DB checkout.
+    async fn cold_hydration_guard(
+        &self,
+        key: &AuthCacheKey,
+        user_only: bool,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let warm = || {
+            let now = Instant::now();
+            self.request_contexts.read().is_ok_and(|contexts| {
+                contexts
+                    .get(key)
+                    .is_some_and(|entry| entry.expires_at > now)
+            }) || (user_only
+                && self
+                    .users
+                    .read()
+                    .is_ok_and(|users| users.get(key).is_some_and(|entry| entry.expires_at > now)))
+        };
+        if warm() {
+            return None;
+        }
+        let guard = self.hydration_lock(key).lock_owned().await;
+        (!warm()).then_some(guard)
     }
 
     fn put_request_context(
@@ -1723,21 +1782,23 @@ impl AppState {
             return Ok(None);
         }
 
-        let Some(current_clock) = self.current_auth_versions_match(claims).await? else {
+        let cache_key = AuthCacheKey::from_claims(claims);
+        let cache = &self.inner.auth_cache;
+        let cold_guard = cache.cold_hydration_guard(&cache_key, true).await;
+        let Some(probe) = self.current_auth_probe(claims, false).await? else {
             self.invalidate_auth_cache_for_user(claims.facility_id, claims.sub);
             return Ok(None);
         };
 
-        let cache_key = AuthCacheKey::from_claims(claims);
-        if let Some(user) = self.cached_auth_user_for_claims(&cache_key, claims, current_clock) {
+        let current_clock = probe.clock;
+        if let Some(user) = self.cached_auth_user_for_claims(&cache_key, claims, probe) {
             return Ok(Some(user));
         }
 
-        let hydration_lock = self.inner.auth_cache.hydration_lock(&cache_key);
-        let _hydration_guard = hydration_lock.lock().await;
-        if let Some(user) = self.cached_auth_user_for_claims(&cache_key, claims, current_clock) {
-            return Ok(Some(user));
-        }
+        let _hydration_guard = match cold_guard {
+            Some(guard) => guard,
+            None => cache.hydration_lock(&cache_key).lock_owned().await,
+        };
 
         let facts = self
             .request_context_facts(claims.sub, self.facility_id(), claims.session_id)
@@ -1771,71 +1832,119 @@ impl AppState {
         Ok(user)
     }
 
-    async fn current_auth_versions_match(
+    async fn auth_versions_for_claims(
         &self,
         claims: &AccessClaims,
-    ) -> Result<Option<hms_domain::authorization_clock::AuthorizationClock>> {
-        let Some(versions) = hms_db::auth::session_auth_versions_for_facility(
+        include_policy: bool,
+    ) -> Result<Option<(UserAuthVersions, Option<LiveNetworkPolicy>)>> {
+        if include_policy {
+            match hms_db::auth::session_auth_versions_and_policy_for_facility(
+                &self.inner.auth_pool,
+                claims.sub,
+                claims.facility_id,
+                claims.session_id,
+            )
+            .await
+            {
+                Ok(result) => {
+                    return Ok(result
+                        .map(|(versions, policy)| (versions, Some(LiveNetworkPolicy(policy)))));
+                }
+                // Recover the original auth-before-policy error ordering for a
+                // broken schema or decoder. Never retry a timeout or pool outage.
+                Err(error) if can_separate_policy_read(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(hms_db::auth::session_auth_versions_for_facility(
             &self.inner.auth_pool,
             claims.sub,
             claims.facility_id,
             claims.session_id,
         )
         .await?
+        .map(|versions| (versions, None)))
+    }
+
+    async fn current_auth_probe(
+        &self,
+        claims: &AccessClaims,
+        include_policy: bool,
+    ) -> Result<Option<AuthProbe>> {
+        let Some((versions, policy)) = self
+            .auth_versions_for_claims(claims, include_policy)
+            .await?
         else {
             return Ok(None);
         };
         let key = AuthCacheKey::from_claims(claims);
+        // Validate the exact clone we return, even if another request replaces
+        // the cache entry while this one checks its security versions.
+        let mut context = self.inner.auth_cache.get_request_context(&key);
+        let mut user = self.inner.auth_cache.get_user(&key);
         // A backwards DB observation invalidates timed authority projections;
         // it is not a cache key or security-version equality component.
-        let clock_rolled_back =
-            self.inner
-                .auth_cache
-                .get_request_context(&key)
-                .is_some_and(|facts| {
-                    versions.authorization_clock.observed_at()
-                        < facts.authorization_clock.observed_at()
-                });
-        if clock_rolled_back
-            || self
-                .inner
-                .auth_cache
-                .get_request_context(&key)
-                .is_some_and(|facts| {
-                    facts.user.auth_security.factor_version != versions.auth_factor_version
-                        || facts.user.auth_security.assurance_version != versions.assurance_version
-                        || facts.user.password_change_required != versions.password_change_required
-                        || facts.feature_flags_fingerprint() != versions.feature_flags_fingerprint
-                })
-            || self.inner.auth_cache.get_user(&key).is_some_and(|u| {
-                u.auth_security.factor_version != versions.auth_factor_version
-                    || u.auth_security.assurance_version != versions.assurance_version
-                    || u.password_change_required != versions.password_change_required
-            })
-        {
+        if context.as_ref().is_some_and(|facts| {
+            versions.authorization_clock.observed_at() < facts.authorization_clock.observed_at()
+                || facts.user.auth_security.factor_version != versions.auth_factor_version
+                || facts.user.auth_security.assurance_version != versions.assurance_version
+                || facts.user.password_change_required != versions.password_change_required
+                || facts.feature_flags_fingerprint() != versions.feature_flags_fingerprint
+        }) || user.as_ref().is_some_and(|u| {
+            u.auth_security.factor_version != versions.auth_factor_version
+                || u.auth_security.assurance_version != versions.assurance_version
+                || u.password_change_required != versions.password_change_required
+        }) {
             self.invalidate_auth_cache_for_user(claims.facility_id, claims.sub);
+            context = None;
+            user = None;
         }
-        Ok((versions.session_version == claims.session_version
-            && versions.permission_version == claims.permission_version
-            && deployment_profile_claim_value(versions.active_profile).as_deref()
-                == Some(claims.active_profile.as_str()))
-        .then_some(versions.authorization_clock))
+        if versions.session_version != claims.session_version
+            || versions.permission_version != claims.permission_version
+            || deployment_profile_claim_value(versions.active_profile).as_deref()
+                != Some(claims.active_profile.as_str())
+        {
+            return Ok(None);
+        }
+        // A shorter current session can bound this clone only. A later
+        // deadline cannot renew the stored context or its cache TTL.
+        let Some(expires_at) = versions.session_expires_at else {
+            return Ok(None);
+        };
+        if versions
+            .authorization_clock
+            .remaining_until(expires_at)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        if let Some(facts) = &mut context {
+            facts.session_expires_at = facts.session_expires_at.min(expires_at);
+            facts.cache_expires_at = facts.cache_expires_at.min(expires_at);
+        }
+        Ok(Some(AuthProbe {
+            clock: versions.authorization_clock,
+            user,
+            context,
+            policy,
+        }))
     }
 
     fn cached_auth_user_for_claims(
         &self,
         cache_key: &AuthCacheKey,
         claims: &AccessClaims,
-        clock: hms_domain::authorization_clock::AuthorizationClock,
+        probe: AuthProbe,
     ) -> Option<AuthUser> {
-        if let Some(mut user) = self.inner.auth_cache.get_user(cache_key) {
+        let clock = probe.clock;
+        if let Some(mut user) = probe.user {
             refresh_security_clock(&mut user, clock);
             if install_response_clock(&mut user, clock, claims).is_err() {
                 return None;
             }
             return Some(user);
         }
-        let mut facts = self.inner.auth_cache.get_request_context(cache_key)?;
+        let mut facts = probe.context?;
         refresh_security_clock(&mut facts.user, clock);
         if install_response_clock(&mut facts.user, clock, claims).is_err() {
             return None;
@@ -1871,43 +1980,47 @@ impl AppState {
         claims: &AccessClaims,
         route_pattern: &str,
     ) -> Result<Option<hms_db::auth::RequestContextAuthFacts>> {
+        Ok(self
+            .request_context_for_claims(claims, route_pattern, false)
+            .await?
+            .map(|(facts, _)| facts))
+    }
+
+    pub(crate) async fn request_context_for_claims(
+        &self,
+        claims: &AccessClaims,
+        route_pattern: &str,
+        include_policy: bool,
+    ) -> Result<Option<(RequestContextAuthFacts, Option<LiveNetworkPolicy>)>> {
         let facility_safe = self.inner.config.facility_code.as_str();
         if claims.facility_id != self.facility_id() {
             hms_observability::record_request_context_cache_miss(route_pattern, facility_safe);
             return Ok(None);
         }
 
-        let Some(current_clock) = self.current_auth_versions_match(claims).await? else {
+        let cache_key = AuthCacheKey::from_claims(claims);
+        let cache = &self.inner.auth_cache;
+        let cold_guard = cache.cold_hydration_guard(&cache_key, false).await;
+        let Some(probe) = self
+            .current_auth_probe(claims, include_policy && cold_guard.is_none())
+            .await?
+        else {
             self.invalidate_auth_cache_for_user(claims.facility_id, claims.sub);
             return Ok(None);
         };
 
-        let cache_key = AuthCacheKey::from_claims(claims);
-        if let Some(mut facts) = self
-            .inner
-            .auth_cache
-            .get_request_context(&cache_key)
-            .filter(|facts| facts.cache_is_current_at(current_clock))
-        {
-            facts.authorization_clock = current_clock;
-            refresh_security_clock(&mut facts.user, current_clock);
+        if let Some(hit) = probe.cached_context() {
             hms_observability::record_request_context_cache_hit(route_pattern, facility_safe);
-            return Ok(Some(facts));
+            return Ok(Some(hit));
         }
 
-        let hydration_lock = self.inner.auth_cache.hydration_lock(&cache_key);
-        let _hydration_guard = hydration_lock.lock().await;
-        if let Some(mut facts) = self
-            .inner
-            .auth_cache
-            .get_request_context(&cache_key)
-            .filter(|facts| facts.cache_is_current_at(current_clock))
-        {
-            facts.authorization_clock = current_clock;
-            refresh_security_clock(&mut facts.user, current_clock);
-            hms_observability::record_request_context_cache_hit(route_pattern, facility_safe);
-            return Ok(Some(facts));
-        }
+        // A warm entry can expire or be invalidated during the probe. In that
+        // case acquire the lock and hydrate from live session state. Never
+        // reuse an entry or policy snapshot checked before this wait.
+        let _hydration_guard = match cold_guard {
+            Some(guard) => guard,
+            None => cache.hydration_lock(&cache_key).lock_owned().await,
+        };
 
         hms_observability::record_request_context_cache_miss(route_pattern, facility_safe);
         let started_at = Instant::now();
@@ -1935,7 +2048,7 @@ impl AppState {
                 }
             }
         }
-        Ok(facts)
+        Ok(facts.map(|facts| (facts, None)))
     }
 
     pub async fn active_authorities_for_user(&self, user_id: Uuid) -> Result<Vec<ActiveAuthority>> {
@@ -2866,6 +2979,16 @@ fn verify_password(hash: &str, password: &str) -> bool {
         .is_ok()
 }
 
+fn can_separate_policy_read(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(db)) => {
+            matches!(db.code().as_deref(), Some("42P01" | "42703" | "42501"))
+        }
+        Some(sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) => true,
+        _ => error.is::<serde_json::Error>(),
+    }
+}
+
 fn auth_user_matches_claims(user: &AuthUser, claims: &AccessClaims) -> bool {
     user.id == claims.sub
         && user.facility_id == claims.facility_id
@@ -3196,6 +3319,68 @@ fn refresh_security_clock(
 mod clock_cache_tests {
     use super::*;
     use hms_domain::authorization_clock::AuthorizationClock;
+
+    #[tokio::test]
+    async fn cold_user_waiter_rejects_a_session_revoked_before_hydration_finishes() {
+        let (database, pool) =
+            hms_db::test_support::TestDatabase::provisioned(DeploymentProfile::Hospital)
+                .await
+                .unwrap();
+        let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+        config.auto_migrate = false;
+        config.provision_baseline = false;
+        let state = AppState::new(config).await.unwrap();
+        let account =
+            hms_db::auth::user_by_id(&pool, Uuid::from_u128(hms_db::provision::LIMITED_USER_ID))
+                .await
+                .unwrap()
+                .unwrap();
+        let at = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let session = state
+            .issue_session_for_user(&account, None, None, None, None, None, None, at)
+            .await
+            .unwrap()
+            .unwrap();
+        let claims = state.verify_access_token(&session.access_token).unwrap();
+        assert!(state.auth_user_for_claims(&claims).await.unwrap().is_some());
+        state.invalidate_auth_cache_for_user(claims.facility_id, claims.sub);
+
+        // Hold the real single-flight lock until the request has joined it.
+        let key = AuthCacheKey::from_claims(&claims);
+        let cache = &state.inner.auth_cache;
+        let lock = cache.hydration_lock(&key);
+        let guard = lock.lock().await;
+        let owners = Arc::strong_count(&lock);
+        let waiting = state.auth_user_for_claims(&claims);
+        tokio::pin!(waiting);
+        tokio::select! {
+            _ = &mut waiting => panic!("cold lookup returned before hydration"),
+            ready = timeout(Duration::from_secs(2), async {
+                while Arc::strong_count(&lock) == owners {
+                    tokio::task::yield_now().await;
+                }
+            }) => ready.expect("cold lookup joins the hydration lock"),
+        }
+        // A competing hydrator obtained a valid user before a remote logout.
+        // Its late cache publication must not revive the revoked session.
+        assert!(hms_db::auth::revoke_refresh_session(
+            &pool,
+            &hash_refresh_token(&session.refresh_token),
+            &hash_refresh_token(&session.csrf_token),
+            "logout",
+        )
+        .await
+        .unwrap());
+        cache.put_user(key, session.user, Duration::from_secs(30));
+        drop(guard);
+        assert!(waiting.await.unwrap().is_none());
+        state.close_pools().await;
+        pool.close().await;
+    }
+
     #[test]
     fn invalidation_rejects_an_older_in_flight_publication() {
         let cache = super::HotReadCache::new(1);

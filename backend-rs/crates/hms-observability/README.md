@@ -51,6 +51,18 @@ installs the same layer without a writer and checks that one successful SQLx
 acquisition produces one sample before collecting traffic. Recheck this proof
 on SQLx upgrades. Missing samples leave the wait percentile unknown.
 
+## Session checks
+
+`hms_api_single_session_probe_requests_total` counts responses whose request
+completed exactly one session-bound database version check. Compare its
+increase with `hms_api_route_requests_total` for the same protected routes,
+status buckets and safe facilities. A missed check on one request and two
+on another leave both requests out of this count.
+
+A completed lookup that finds no live session still counts as a check.
+User-only lookups, failed SQL and cancelled queries do not count. The metric
+measures coverage. A completed check alone never implies authorization.
+
 ## Verification
 
 Run from `backend-rs/`:

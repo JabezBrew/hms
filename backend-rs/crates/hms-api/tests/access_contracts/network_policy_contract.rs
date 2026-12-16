@@ -537,13 +537,13 @@ async fn warm_protected_request_reuses_context_instead_of_resolving_auth_twice()
         .expect("production telemetry records this request");
     // The existing clinical proof queries are now instrumented as well. They
     // must not be mistaken for a second request-context hydration/resolution.
-    let auth_and_connection_reads = 2;
+    let auth_and_connection_reads = 1;
     let clinical_identity_and_deadline_reads = 4;
     let retained_business_policy_read = 1;
     assert_eq!(
         metrics.db_query_count,
         auth_and_connection_reads + clinical_identity_and_deadline_reads + retained_business_policy_read,
-        "one auth-version read, one connection decision, four clinical-proof reads and one retained policy proof; handler must reuse context"
+        "one combined session and policy probe, four clinical-proof reads and one retained policy proof; handler must reuse context"
     );
 }
 

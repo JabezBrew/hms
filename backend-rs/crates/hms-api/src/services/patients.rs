@@ -12,6 +12,7 @@ use hms_domain::auth::{
     ClinicalPatientAccessDecision, ClinicalPatientAccessSource, CurrentBreakGlassStatus,
     EndBreakGlassGrantsResponse, StartBreakGlassGrantRequest,
 };
+use hms_domain::authorization_clock::AuthorizationClock;
 use hms_domain::clinical::PatientChronicleSummary;
 use hms_domain::deployment::{FeatureKey, PermissionCode};
 use hms_domain::patients::{
@@ -668,8 +669,9 @@ impl PatientsService {
         let page = chronicle_timeline_page_request(&query)?;
         let cacheable_startup = chronicle_startup_cacheable(&query);
         let generation = self.state.hot_read_generation();
-        let (patient, decision) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
-        let permissions = chronicle_permissions(ctx, self.facility_id(), &decision);
+        let (patient, access) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
+        let decision = &access.decision;
+        let permissions = chronicle_permissions(ctx, self.facility_id(), decision);
         let filters = chronicle_timeline_filters(&query, ctx, self.facility_id())?;
         let include_unverified_lab_values = filters.include_unverified_lab_values;
         // Audit and evaluate access on every request. Immutable bytes must match
@@ -686,13 +688,16 @@ impl PatientsService {
         };
         let _cache_guard = if cacheable_startup {
             if let Some(response) = cached_startup() {
+                access.check_grant_deadline()?;
                 return Ok(response);
             }
             let lock = self
                 .state
                 .patient_chronicle_startup_cache_lock(ctx, id, page.limit);
             let guard = lock.lock_owned().await;
-            if let Some(response) = cached_startup() {
+            let cached = cached_startup();
+            access.check_grant_deadline()?;
+            if let Some(response) = cached {
                 return Ok(response);
             }
             Some(guard)
@@ -732,6 +737,7 @@ impl PatientsService {
             patient_updated_at: patient.updated_at,
             include_unverified_lab_values,
         };
+        access.check_grant_deadline()?;
         if cacheable_startup {
             self.state.put_cached_patient_chronicle_startup(
                 ctx,
@@ -740,6 +746,7 @@ impl PatientsService {
                 response.clone(),
                 generation,
             );
+            access.check_grant_deadline()?;
         }
         Ok(response)
     }
@@ -750,7 +757,7 @@ impl PatientsService {
         id: Uuid,
         query: ChronicleTimelineQuery,
     ) -> Result<ListResponse<PatientChronicleTimelineEntry>, ApiError> {
-        let (patient, _decision) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
+        let (patient, access) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
         let page = chronicle_timeline_page_request(&query)?;
         let fetch_limit = page.fetch_limit();
         let filters = chronicle_timeline_filters(&query, ctx, self.facility_id())?;
@@ -770,13 +777,15 @@ impl PatientsService {
             )
         })?;
 
-        Ok(cursor_list::page_response(
+        let response = cursor_list::page_response(
             rows.into_iter()
                 .map(patient_chronicle_timeline_entry_from_read)
                 .collect(),
             page.limit,
             |entry| cursor_list::encode_cursor(entry.occurred_at, entry.id),
-        ))
+        );
+        access.check_grant_deadline()?;
+        Ok(response)
     }
 
     pub async fn get_patient_chronicle_summary(
@@ -784,7 +793,7 @@ impl PatientsService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<ObjectResponse<PatientChronicleSummary>, ApiError> {
-        let (patient, _decision) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
+        let (patient, access) = load_patient_for_chronicle_access(&self.state, ctx, id).await?;
 
         let summary = hms_db::clinical::patient_chronicle_summary_for_patient(
             self.pool(),
@@ -799,6 +808,7 @@ impl PatientsService {
             )
         })?;
 
+        access.check_grant_deadline()?;
         Ok(object(summary))
     }
 
@@ -1016,26 +1026,39 @@ async fn load_patient_for_access(
     Ok(patient)
 }
 
+// Keep the audited grant's original deadline on this request only. A cache
+// lock or a database read can outlast the grant even after a successful audit.
+struct ChronicleAccess {
+    decision: ClinicalPatientAccessDecision,
+    grant_deadline: Option<(AuthorizationClock, DateTime<Utc>)>,
+}
+
+impl ChronicleAccess {
+    fn check_grant_deadline(&self) -> Result<(), ApiError> {
+        if let Some((clock, expires_at)) = self.grant_deadline {
+            if clock.now().ok_or_else(ApiError::unauthorized)? >= expires_at {
+                return Err(ApiError::forbidden(
+                    "patient_access_denied",
+                    "You do not have access to this patient Chronicle.",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 async fn load_patient_for_chronicle_access(
     state: &AppState,
     ctx: &hms_access::RequestContext,
     patient_id: Uuid,
-) -> Result<(PatientRecord, ClinicalPatientAccessDecision), ApiError> {
-    let patient = load_patient_for_access(
-        state,
-        ctx,
-        patient_id,
-        "You do not have access to this patient Chronicle.",
-    )
-    .await?;
+) -> Result<(PatientRecord, ChronicleAccess), ApiError> {
     let clock = ctx.authorization_clock.ok_or_else(ApiError::unauthorized)?;
-    let now = clock.now().ok_or_else(ApiError::unauthorized)?;
-    let mut evidence = hms_db::auth::clinical_patient_access_evidence(
+    let (patient, mut evidence) = hms_db::patients::get_patient_for_chronicle_access(
         state.db_pool(),
         state.facility_id(),
         ctx.user_id,
-        patient.id,
-        now,
+        patient_id,
+        clock.now().ok_or_else(ApiError::unauthorized)?,
     )
     .await
     .map_err(|_| {
@@ -1043,9 +1066,17 @@ async fn load_patient_for_chronicle_access(
             "patient_access_check_failed",
             "Patient access could not be checked.",
         )
+    })?
+    .ok_or_else(|| ApiError::not_found("patient_not_found", "Patient was not found."))?;
+    hms_access::require_patient_demographics_access(ctx, &patient).map_err(|_| {
+        ApiError::forbidden(
+            "patient_access_denied",
+            "You do not have access to this patient Chronicle.",
+        )
     })?;
     // Aged database time conservatively checks expiry. A future grant may
     // only become eligible after a new database observation admits its start.
+    let now = clock.now().ok_or_else(ApiError::unauthorized)?;
     if evidence
         .break_glass_grant
         .as_ref()
@@ -1115,7 +1146,7 @@ async fn load_patient_for_chronicle_access(
                 "You do not have access to this patient Chronicle.",
             )
         })?;
-    if decision.source == ClinicalPatientAccessSource::BreakGlass {
+    let grant_deadline = if decision.source == ClinicalPatientAccessSource::BreakGlass {
         let grant = evidence.break_glass_grant.as_ref().ok_or_else(|| {
             ApiError::conflict(
                 "patient_chronicle_audit_failed",
@@ -1140,15 +1171,26 @@ async fn load_patient_for_chronicle_access(
                 "Patient Chronicle access could not be audited.",
             )
         })?;
-        if !grant_is_still_active {
+        if !grant_is_still_active
+            || !grant.is_active_at(clock.now().ok_or_else(ApiError::unauthorized)?)
+        {
             state.invalidate_patient_chronicle_cache();
             return Err(ApiError::forbidden(
                 "patient_access_denied",
                 "You do not have access to this patient Chronicle.",
             ));
         }
-    }
-    Ok((patient, decision))
+        Some((clock, grant.expires_at))
+    } else {
+        None
+    };
+    Ok((
+        patient,
+        ChronicleAccess {
+            decision,
+            grant_deadline,
+        },
+    ))
 }
 
 fn require_patient_registry_access(

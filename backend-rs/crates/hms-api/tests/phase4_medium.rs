@@ -11,12 +11,14 @@ use axum::{
     response::{IntoResponse, Response},
     Router,
 };
+use hms_observability::RequestMetricsSnapshot;
 use std::{
     env, fs,
     net::SocketAddr,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 use support::*;
@@ -75,8 +77,34 @@ fn allowed(method: &Method, path: &str) -> bool {
     )
 }
 
+// Derive the expectation before dispatch. Retain only counts, never a URI.
+fn expected_query_events(path: &str) -> Option<u64> {
+    match path {
+        "/api/v2/auth/me" => Some(1),
+        "/api/v2/laboratory/test-catalog" => Some(7),
+        "/api/v2/laboratory/orders"
+        | "/api/v2/laboratory/results"
+        | "/api/v2/laboratory/specimens" => Some(2),
+        _ => None,
+    }
+}
+
+fn check_protected_response(response: &Response, expected: Option<u64>, mismatches: &AtomicU64) {
+    if response.status().is_success()
+        && !response
+            .extensions()
+            .get::<RequestMetricsSnapshot>()
+            .is_some_and(|metrics| {
+                metrics.session_probe_count == 1
+                    && expected.is_none_or(|count| metrics.db_query_count == count)
+            })
+    {
+        mismatches.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 async fn restricted(
-    State((app, host)): State<(TestApp, String)>,
+    State((app, host, mismatches)): State<(TestApp, String, Arc<AtomicU64>)>,
     request: Request<Body>,
 ) -> Response {
     if request.headers().contains_key("origin")
@@ -85,7 +113,13 @@ async fn restricted(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    app.oneshot(request).await.unwrap()
+    let protected = request.uri().path() != "/api/v2/health/ready";
+    let expected = expected_query_events(request.uri().path());
+    let response = app.oneshot(request).await.unwrap();
+    if protected {
+        check_protected_response(&response, expected, &mismatches);
+    }
+    response
 }
 
 async fn scrape(app: &TestApp, path: &Path) {
@@ -192,9 +226,11 @@ async fn phase4_medium() {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = socket.local_addr().unwrap().to_string();
     let base = format!("http://{host}");
-    let proxy = Router::new()
-        .fallback(restricted)
-        .with_state((app.clone(), host));
+    let mismatches = Arc::new(AtomicU64::new(0));
+    let proxy =
+        Router::new()
+            .fallback(restricted)
+            .with_state((app.clone(), host, mismatches.clone()));
     let server = tokio::spawn(async move {
         axum::serve(
             socket,
@@ -233,6 +269,7 @@ async fn phase4_medium() {
     scrape(&app, &after).await;
     assert!(summary.is_file(), "missing k6 summary, exit {k6_status}");
 
+    let mismatches = mismatches.load(Ordering::Relaxed);
     let aggregate = out.join("aggregate.json");
     let reporter_status = run(
         command("node", &scratch.0)
@@ -247,7 +284,14 @@ async fn phase4_medium() {
             .arg(after)
             .arg("--medium-seed-json")
             .arg(seed)
-            .args(["--medium-profile", "medium-ci", "--k6-exit"])
+            .args(["--medium-profile", "medium-ci"])
+            .args([
+                "--query-contract",
+                "medium-ci-v2",
+                "--request-query-mismatches",
+            ])
+            .arg(mismatches.to_string())
+            .arg("--k6-exit")
             .arg(k6_status.to_string())
             .arg("--json-out")
             .arg(out.join("report.json"))
@@ -267,8 +311,14 @@ async fn phase4_medium() {
         );
     }
     assert_eq!(k6_status, 0, "k6 thresholds or workload failed");
+    assert_eq!(mismatches, 0, "per-response query evidence did not match");
     assert_eq!(reporter_status, 0, "medium reporter rejected the run");
     assert!(result["status"] == "pass", "medium aggregate did not pass");
+    assert!(result["query_contract"] == "medium-ci-v2");
+    assert!(result["medium_queries"]["single_session_probe_requests"] == 3797);
+    assert!(result["medium_queries"]["version_queries"] == 3797);
+    assert!(result["medium_queries"]["request_query_mismatches"] == 0);
+    assert!(result["historical_queries"]["status"] == "fail");
 }
 
 #[test]
@@ -280,4 +330,44 @@ fn workload_rejects_non_read_routes() {
     assert!(!allowed(&Method::POST, "/api/v2/patients"));
     assert!(!allowed(&Method::GET, "/api/v2/patients/invalid/chronicle"));
     assert!(!allowed(&Method::DELETE, "/api/v2/appointments"));
+}
+
+#[test]
+fn request_counts_cannot_cancel_out_across_responses() {
+    let mismatches = AtomicU64::new(0);
+    let mut response = StatusCode::OK.into_response();
+    check_protected_response(&response, None, &mismatches);
+    assert_eq!(mismatches.load(Ordering::Relaxed), 1);
+    for (path, queries) in [
+        ("/api/v2/auth/me", 1),
+        ("/api/v2/laboratory/test-catalog", 7),
+        ("/api/v2/laboratory/orders", 2),
+        ("/api/v2/laboratory/specimens", 2),
+        ("/api/v2/laboratory/results", 2),
+    ] {
+        let expected = expected_query_events(path);
+        let start = mismatches.load(Ordering::Relaxed);
+        for (probes, events) in [
+            (1, queries),
+            (1, queries - 1),
+            (1, queries + 1),
+            (0, queries),
+            (2, queries),
+        ] {
+            let mut metrics = RequestMetricsSnapshot::default();
+            metrics.session_probe_count = probes;
+            metrics.db_query_count = events;
+            response.extensions_mut().insert(metrics);
+            check_protected_response(&response, expected, &mismatches);
+        }
+        assert_eq!(mismatches.load(Ordering::Relaxed), start + 4);
+    }
+    let other = expected_query_events("/api/v2/patients");
+    assert!(other.is_none());
+    let start = mismatches.load(Ordering::Relaxed);
+    response
+        .extensions_mut()
+        .insert(RequestMetricsSnapshot::default());
+    check_protected_response(&response, other, &mismatches);
+    assert_eq!(mismatches.load(Ordering::Relaxed), start + 1);
 }

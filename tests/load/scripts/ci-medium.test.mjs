@@ -4,6 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { mediumQueryBudgets } from './medium-query-evidence.mjs';
+
+const referenceFile = 'rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json';
+const reference = new URL(`../baselines/${referenceFile}`, import.meta.url);
+const baseline = JSON.parse(fs.readFileSync(reference));
+const current = mediumQueryBudgets(baseline);
+const requests = { auth_me: 357, patient_list: 300, laboratory: 400, inventory: 400, billing: 500 };
 
 const dashboard = {
   k6_metric: 'hms_dashboard_snapshot', observed_samples: 100, observed_server_requests: 100,
@@ -11,12 +18,49 @@ const dashboard = {
 };
 const passing = {
   schema_version: 1, name: 'rust-v2-medium-ci', status: 'pass',
+  query_contract: 'medium-ci-v2',
+  compared_to: baseline.name,
+  historical_queries: {
+    status: 'fail', failures: [
+      'Auth/me DB queries/request 1 exceeded budget 0',
+      'Laboratory routes DB queries/request 3.25 exceeded budget 2',
+      'auth_invalidation_versions count 3,797 exceeded budget 0',
+    ], warnings: [], incomplete: [],
+    surfaces: baseline.surfaces.map(({ id, db_queries_per_request_max }) => ({
+      id, db_queries_per_request_max, status: ['auth_me', 'laboratory'].includes(id) ? 'fail' : 'pass',
+    })),
+    guards: baseline.db_query_guards.map(({ id, max_delta, max_per_route_request }) => ({
+      id, budget: max_delta ?? max_per_route_request, status: id === 'auth_invalidation_versions' ? 'fail' : 'pass',
+    })),
+  },
+  db_query_guards: current.db_query_guards,
+  observed_query_guards: current.db_query_guards.map(({ id }) => ({
+    id, count: id === 'auth_invalidation_versions' ? 3797 : 0,
+    value: id === 'auth_invalidation_versions' ? 3797 : 0, status: 'pass',
+  })),
+  medium_queries: {
+    request_query_mismatches: 0, protected_requests: 3797, single_session_probe_requests: 3797, version_queries: 3797,
+    auth_me_queries: 357, auth_me_checkouts: 357, projection_refreshes: 0,
+    claimed_projection_refreshes: 0, queued_refreshes: 0,
+    laboratory_queries_per_request: { orders: 2, specimens: 2, results: 2, 'test-catalog': 7 },
+    laboratory_queries: { orders: 200, specimens: 200, results: 200, 'test-catalog': 700 },
+    laboratory_operations: Object.fromEntries([
+      'laboratory.orders.page', 'laboratory.results.page', 'laboratory.specimens.page',
+      'laboratory.clinical_catalog.tests', 'laboratory.clinical.timeout',
+      'care.lifecycle.identity', 'network.publication.lock', 'care.lifecycle.authority',
+      'clinical.prescription.proof.deadline',
+    ].map(query => [query, query === 'network.publication.lock' ? 400 : 100])),
+  },
   environment: { profile: 'medium-ci', kind: 'synthetic', writes: 'disabled' },
   data_scale: { label: 'medium', patients: 2500, clinical_notes: 8000 },
   role_accounts_verified: 7, http_requests: 3798, dashboard_successful_reads: 100,
   observed_summary: { checks_passed: 3798, checks_failed: 0, http_failure_rate: 0, hms_error_rate: 0 },
   workflows: { nurse: 100, doctor: 100, reception: 100, lab: 100, pharmacy: 100, billing: 100, admin: 100 },
-  surfaces: [dashboard], failures: [], warnings: [], incomplete: [],
+  surfaces: current.surfaces.map(({ id, db_queries_per_request_max }) => ({
+    id, db_queries_per_request_max, observed_server_requests: requests[id] ?? 100,
+    observed_server_db_queries: id === 'laboratory' ? 1300 : requests[id] ?? 100,
+    ...id === 'dashboard_snapshot' ? dashboard : {},
+  })), failures: [], warnings: [], incomplete: [],
 };
 
 // Exercise the real entrypoint outside the checkout, with an isolated test
@@ -27,7 +71,10 @@ function run(t, { result = passing, exit = 0, extraEnv = {}, failUnit = false, a
   const scripts = path.join(root, 'tests/load/scripts');
   const cli = path.join(scripts, 'ci-medium.sh');
   fs.mkdirSync(scripts, { recursive: true });
+  fs.mkdirSync(path.join(scripts, '../baselines'));
+  fs.copyFileSync(reference, path.join(scripts, '../baselines', referenceFile));
   fs.copyFileSync(new URL('./ci-medium.sh', import.meta.url), cli);
+  fs.copyFileSync(new URL('./medium-query-evidence.mjs', import.meta.url), path.join(scripts, 'medium-query-evidence.mjs'));
   fs.writeFileSync(path.join(scripts, 'gate.test.mjs'),
     failUnit ? 'process.exit(1)' : "import fs from 'node:fs'; fs.writeFileSync('unit-ok', '');");
   fs.mkdirSync(path.join(root, 'scripts'));
@@ -97,6 +144,23 @@ test('medium CI refuses zero selected tests, stale links and incomplete pass evi
     { result: { ...passing, workflows: { ...passing.workflows, lab: 99 } } },
     { result: { ...passing, data_scale: { ...passing.data_scale, patients: 2499 } } },
     { result: { ...passing, failures: ['failed query budget'] } },
+    { result: { ...passing, query_contract: undefined } },
+    { result: { ...passing, historical_queries: undefined } },
+    { result: { ...passing, historical_queries: { ...passing.historical_queries, guards: [] } } },
+    { result: { ...passing, historical_queries: { ...passing.historical_queries, failures: 'abc' } } },
+    { result: { ...passing, observed_query_guards: [] } },
+    { result: { ...passing, observed_query_guards: passing.observed_query_guards.map(g => ({ ...g, value: 0 })) } },
+    { result: { ...passing, surfaces: passing.surfaces.map(s => s.id === 'laboratory'
+      ? { ...s, observed_server_db_queries: 1299 } : s) } },
+    { result: { ...passing, medium_queries: undefined } },
+    { result: { ...passing, medium_queries: { ...passing.medium_queries, request_query_mismatches: 1 } } },
+    { result: { ...passing, medium_queries: { ...passing.medium_queries, single_session_probe_requests: 3796 } } },
+    { result: { ...passing, medium_queries: { ...passing.medium_queries, version_queries: 3798 } } },
+    { result: { ...passing, medium_queries: { ...passing.medium_queries, laboratory_operations: {} } } },
+    ...[399, 401].map(count => ({ result: { ...passing, medium_queries: {
+      ...passing.medium_queries,
+      laboratory_operations: { ...passing.medium_queries.laboratory_operations, 'network.publication.lock': count },
+    } } })),
   ]) {
     const { child, files } = run(t, options);
     assert.equal(child.status, 1);

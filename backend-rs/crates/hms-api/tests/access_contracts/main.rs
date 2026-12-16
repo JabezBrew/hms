@@ -15,6 +15,7 @@ mod auth_factor_contract;
 mod auth_factor_lifetime_contract;
 mod auth_fixture_contract;
 mod auth_mutation_order_contract;
+mod auth_network_probe_contract;
 mod break_glass_contract;
 mod controlled_factor_context_contract;
 mod facility_session_booking_contract;

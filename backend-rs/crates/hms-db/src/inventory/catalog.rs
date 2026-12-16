@@ -226,7 +226,11 @@ pub async fn list_items(
         }
     }
 
-    let rows = query.build_query_as::<ItemRow>().fetch_all(pool).await?;
+    let rows = hms_observability::observe_db_query(
+        "inventory.item.list",
+        query.build_query_as::<ItemRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(item_from_row).collect()
 }
 
@@ -308,10 +312,11 @@ pub async fn list_locations(
     apply_forward_cursor(&mut query, "created_at", "id", cursor);
     query.push(" ORDER BY created_at ASC, id ASC LIMIT ");
     query.push_bind(limit);
-    let rows = query
-        .build_query_as::<LocationRow>()
-        .fetch_all(pool)
-        .await?;
+    let rows = hms_observability::observe_db_query(
+        "inventory.location.list",
+        query.build_query_as::<LocationRow>().fetch_all(pool),
+    )
+    .await?;
     Ok(rows.into_iter().map(location_from_row).collect())
 }
 
@@ -357,7 +362,7 @@ pub async fn inventory_dashboard_summary(
     let pending_inspection = codec::encode(GoodsReceivedStatus::PendingInspection)?;
     let inspecting = codec::encode(GoodsReceivedStatus::Inspecting)?;
 
-    let row = sqlx::query_as::<_, InventoryDashboardSummaryRow>(
+    let query = sqlx::query_as::<_, InventoryDashboardSummaryRow>(
         r#"
         WITH item_metrics AS (
             SELECT COUNT(*)::BIGINT AS total_items
@@ -416,9 +421,10 @@ pub async fn inventory_dashboard_summary(
     .bind(pending)
     .bind(received)
     .bind(pending_inspection)
-    .bind(inspecting)
-    .fetch_one(pool)
-    .await?;
+    .bind(inspecting);
+    let row =
+        hms_observability::observe_db_query("inventory.dashboard.summary", query.fetch_one(pool))
+            .await?;
 
     Ok(InventoryDashboardSummary {
         total_items: row.total_items,

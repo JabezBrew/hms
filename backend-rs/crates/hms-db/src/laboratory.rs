@@ -734,10 +734,11 @@ pub async fn list_specimens(
         "#,
     );
     query.push_bind(limit);
-    let rows = query
-        .build_query_as::<SpecimenRow>()
-        .fetch_all(pool)
-        .await?;
+    let rows = hms_observability::observe_db_query(
+        "laboratory.specimens.page",
+        query.build_query_as::<SpecimenRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(specimen_from_row).collect()
 }
 

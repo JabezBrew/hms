@@ -164,6 +164,8 @@ struct RequestContextFactsRow {
 #[derive(Clone, Copy, Debug)]
 pub struct UserAuthVersions {
     pub authorization_clock: AuthorizationClock,
+    /// Absent only for account checks without a session.
+    pub session_expires_at: Option<DateTime<Utc>>,
     pub session_version: i64,
     pub permission_version: i64,
     pub active_profile: DeploymentProfile,
@@ -672,20 +674,12 @@ pub async fn session_auth_versions_for_facility(
 ) -> anyhow::Result<Option<UserAuthVersions>> {
     auth_versions_inner(pool, user, facility, Some(session)).await
 }
-async fn auth_versions_inner(
-    pool: &PgPool,
-    user_id: Uuid,
-    facility_id: Uuid,
-    session: Option<Uuid>,
-) -> anyhow::Result<Option<UserAuthVersions>> {
-    let feature_keys = codec::encode_slice(&hms_domain::capabilities::ALL_FEATURES)?;
-    let (row, started_at) = hms_observability::observe_db_query(
-        "auth.user_auth_versions_for_facility",
-        async {
-            let mut connection = pool.acquire().await?;
-            let started_at = Instant::now();
-            let row = sqlx::query_as::<_, (i64, i64, bool, i64, String, Option<DateTime<Utc>>, Value, i64, DateTime<Utc>) >(
-            with_current_feature_flags!(r#"
+
+// Keep the session and feature checks identical for standalone and joined
+// probes. Own-session lifecycle operations must work without the policy table.
+macro_rules! auth_versions_sql {
+    () => {
+        with_current_feature_flags!(r#"
             WITH security_point AS MATERIALIZED (SELECT clock_timestamp() AS at)
             SELECT users.session_version, users.auth_factor_version, users.password_change_required,
                    users.permission_version,
@@ -696,57 +690,128 @@ async fn auth_versions_inner(
                        WHERE facility_feature_entitlements.facility_id = users.facility_id
                    ) AS feature_entitlements_updated_at,
                    "#, r#" AS feature_flags,
-                   COALESCE((SELECT assurance_version FROM refresh_sessions WHERE session_id=$3),0) AS assurance_version,
+                   COALESCE(s.assurance_version, 0) AS assurance_version,
+                   LEAST(s.expires_at, s.idle_expires_at, s.absolute_expires_at) AS session_expires_at,
                    security_point.at AS observed_at
             FROM users CROSS JOIN security_point
             JOIN facilities ON facilities.id = users.facility_id
+            LEFT JOIN refresh_sessions s
+              ON s.session_id = $3
+             AND s.user_id = users.id
+             AND s.facility_id = users.facility_id
+             AND s.session_version = users.session_version
+             AND s.permission_version_at_issue = users.permission_version
+             AND s.revoked_at IS NULL
+             AND LEAST(s.expires_at, s.idle_expires_at, s.absolute_expires_at) > security_point.at
             WHERE users.id = $1
               AND users.facility_id = $2
               AND users.is_active = TRUE
               AND facilities.is_active = TRUE
-              AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM refresh_sessions s WHERE s.session_id=$3 AND s.user_id=users.id AND s.facility_id=users.facility_id AND s.session_version=users.session_version AND s.permission_version_at_issue=users.permission_version AND s.revoked_at IS NULL AND LEAST(s.expires_at,s.idle_expires_at,s.absolute_expires_at)>security_point.at))
-            "#),
-        )
-        .bind(user_id)
-        .bind(facility_id)
-        .bind(session)
-        .bind(&feature_keys)
-        .fetch_optional(&mut *connection).await?;
-            Ok::<_, sqlx::Error>((row, started_at))
-        },
-    ).await?;
+              AND ($3::uuid IS NULL OR s.session_id IS NOT NULL)
+            "#)
+    };
+}
 
-    row.map(
-        |(
-            session_version,
-            auth_factor_version,
-            password_change_required,
-            permission_version,
-            active_profile,
-            feature_entitlements_updated_at,
-            feature_flags,
-            assurance_version,
-            observed_at,
-        )| {
-            let active_profile = codec::decode(&active_profile)?;
-            let feature_rows: Vec<crate::admin::EffectiveFeatureFlagRow> =
-                serde_json::from_value(feature_flags)?;
-            let flags =
-                crate::admin::effective_feature_flags_from_rows(feature_rows, active_profile)?;
-            Ok(UserAuthVersions {
-                authorization_clock: AuthorizationClock::new(observed_at, started_at),
-                session_version,
-                permission_version,
-                active_profile,
-                auth_factor_version,
-                assurance_version,
-                password_change_required,
-                feature_entitlements_updated_at,
-                feature_flags_fingerprint: EffectiveFeatureFlagsFingerprint::from_flags(&flags),
-            })
-        },
+async fn auth_versions_inner(
+    pool: &PgPool,
+    user: Uuid,
+    facility: Uuid,
+    session: Option<Uuid>,
+) -> anyhow::Result<Option<UserAuthVersions>> {
+    Ok(
+        probe_auth_versions(pool, user, facility, session, auth_versions_sql!())
+            .await?
+            .map(|(versions, _)| versions),
     )
-    .transpose()
+}
+
+/// One fresh statement snapshot for a session and its own facility policy.
+/// Never cache the policy. The live session deadline may shorten, but cannot
+/// extend, the deadline from the original authorization context.
+pub async fn session_auth_versions_and_policy_for_facility(
+    pool: &PgPool,
+    user: Uuid,
+    facility: Uuid,
+    session: Uuid,
+) -> anyhow::Result<Option<(UserAuthVersions, hms_domain::network::NetworkPolicy)>> {
+    const SQL: &str = concat!(
+        "SELECT probe.*, policy.facility_id AS policy_facility_id, policy.version,
+                policy.onsite_cidrs::text[] AS onsite_cidrs, policy.offsite_mode,
+                policy.updated_at, policy.updated_by_user_id
+         FROM (",
+        auth_versions_sql!(),
+        ") AS probe LEFT JOIN facility_network_policies AS policy ON policy.facility_id = $2"
+    );
+    let Some((versions, row)) =
+        probe_auth_versions(pool, user, facility, Some(session), SQL).await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((versions, crate::network::joined_policy(&row)?)))
+}
+
+#[derive(FromRow)]
+struct AuthVersionsRow {
+    session_version: i64,
+    session_expires_at: Option<DateTime<Utc>>,
+    auth_factor_version: i64,
+    password_change_required: bool,
+    permission_version: i64,
+    active_profile: String,
+    feature_entitlements_updated_at: Option<DateTime<Utc>>,
+    feature_flags: Value,
+    assurance_version: i64,
+    observed_at: DateTime<Utc>,
+}
+
+async fn probe_auth_versions(
+    pool: &PgPool,
+    user_id: Uuid,
+    facility_id: Uuid,
+    session: Option<Uuid>,
+    sql: &'static str,
+) -> anyhow::Result<Option<(UserAuthVersions, sqlx::postgres::PgRow)>> {
+    let feature_keys = codec::encode_slice(&hms_domain::capabilities::ALL_FEATURES)?;
+    let (row, started_at) =
+        hms_observability::observe_db_query("auth.user_auth_versions_for_facility", async {
+            let mut connection = pool.acquire().await?;
+            let started_at = Instant::now();
+            let row = sqlx::query(sql)
+                .bind(user_id)
+                .bind(facility_id)
+                .bind(session)
+                .bind(&feature_keys)
+                .fetch_optional(&mut *connection)
+                .await?;
+            Ok::<_, sqlx::Error>((row, started_at))
+        })
+        .await?;
+
+    if session.is_some() {
+        // A completed session lookup counts even when the session was denied.
+        hms_observability::record_session_probe();
+    }
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let auth = AuthVersionsRow::from_row(&row)?;
+    let active_profile = codec::decode(&auth.active_profile)?;
+    let feature_rows: Vec<crate::admin::EffectiveFeatureFlagRow> =
+        serde_json::from_value(auth.feature_flags)?;
+    let flags = crate::admin::effective_feature_flags_from_rows(feature_rows, active_profile)?;
+    let versions = UserAuthVersions {
+        authorization_clock: AuthorizationClock::new(auth.observed_at, started_at),
+        session_expires_at: auth.session_expires_at,
+        session_version: auth.session_version,
+        permission_version: auth.permission_version,
+        active_profile,
+        auth_factor_version: auth.auth_factor_version,
+        assurance_version: auth.assurance_version,
+        password_change_required: auth.password_change_required,
+        feature_entitlements_updated_at: auth.feature_entitlements_updated_at,
+        feature_flags_fingerprint: EffectiveFeatureFlagsFingerprint::from_flags(&flags),
+    };
+    Ok(Some((versions, row)))
 }
 
 pub async fn request_context_facts(

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { protectedRoutes, verifiedMediumQueries } from './medium-query-evidence.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '../../..');
@@ -324,28 +325,42 @@ function mediumFixture(t) {
     SCRIPT_DIR, '../baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json'
   )));
   let after = 'hms_api_postgres_pool_size 10\nhms_api_postgres_pool_idle 8\nhms_api_auth_postgres_pool_size 4\nhms_api_auth_postgres_pool_idle 4\n';
-  const before = after + 'hms_api_http_requests_total{method="NONE",route="_none",status="0"} 0\n'
-    + 'hms_api_http_db_query_count_sum{method="NONE",route="_none",status="0"} 0\n';
-  for (const { k6_metric: key, method, route, routes = [route] } of baseline.surfaces) {
-    metrics[key].count = samples[key];
+  for (const [key, count] of Object.entries(samples)) {
+    metrics[key].count = count;
     metrics[key]['p(95)'] = 30;
-    for (const pattern of routes) {
-      const count = key === 'hms_auth_me' ? 357 : samples[key] / routes.length;
-      const labels = `method="${method}",route="${pattern}",status="200"`;
-      after += `hms_api_http_requests_total{${labels}} ${count}\n`;
-      after += `hms_api_http_db_query_count_sum{${labels}} 0\n`;
-      after += [
-        histogramText('hms_api_response_payload_bytes', 4096, count),
-        histogramText('hms_db_pool_wait_seconds', 0.001, count), '',
-      ].join('\n').replaceAll('/api/v2/auth/me', pattern).replaceAll('facility_safe="HMS"', 'facility_safe="private-canary"');
-    }
   }
+  let before = after;
+  for (const { method, route, expected } of protectedRoutes(baseline.surfaces)) {
+    const auth = route === '/api/v2/auth/me';
+    const catalog = route === '/api/v2/laboratory/test-catalog';
+    const queryCount = expected * (auth ? 1 : catalog ? 7 : 2);
+    const labels = `method="${method}",route="${route}",status="200"`;
+    const counters = (requests, queries) => [
+      `hms_api_http_requests_total{${labels}} ${requests}`,
+      `hms_api_http_db_query_count_sum{${labels}} ${queries}`,
+      `hms_api_single_session_probe_requests_total{route_pattern="${route}",status_bucket="2xx",facility_safe="private-canary"} ${requests}`,
+      histogramText('hms_api_response_payload_bytes', 4096, requests),
+      histogramText('hms_db_pool_wait_seconds', 0.001, requests), '',
+    ].join('\n').replaceAll('/api/v2/auth/me', route).replaceAll('facility_safe="HMS"', 'facility_safe="private-canary"');
+    if (auth) before += counters(7, 7);
+    after += counters(expected + (auth ? 7 : 0), queryCount + (auth ? 7 : 0));
+  }
+  after += 'hms_api_http_requests_total{method="GET",route="/api/v2/health/ready",status="200"} 1\n';
+  const named = (query, count) => `hms_db_query_duration_seconds_count{query="${query}"} ${count}\n`;
+  before += named('auth.user_auth_versions_for_facility', 11) + named('dashboard.refresh_projection', 1);
+  after += named('auth.user_auth_versions_for_facility', 3808) + named('dashboard.refresh_projection', 1);
+  for (const query of [
+    'laboratory.orders.page', 'laboratory.results.page', 'laboratory.specimens.page',
+    'laboratory.clinical_catalog.tests', 'laboratory.clinical.timeout',
+    'care.lifecycle.identity', 'network.publication.lock',
+    'care.lifecycle.authority', 'clinical.prescription.proof.deadline',
+  ]) after += named(query, query === 'network.publication.lock' ? 400 : 100);
   return { dir, files, summary, metrics, before, after, seed: {
     scale: 'medium', patients: 2500, clinical_notes: 8000, ignored: 'private-canary',
   } };
 }
 
-function runMedium(fixture, { extra = [], before = true, medium = true } = {}) {
+function runMedium(fixture, { extra = [], before = true, medium = true, versioned = medium, mismatches = '0' } = {}) {
   const { files } = fixture;
   fs.writeFileSync(files.summary, JSON.stringify(fixture.summary));
   fs.writeFileSync(files.seed, JSON.stringify(fixture.seed));
@@ -353,6 +368,11 @@ function runMedium(fixture, { extra = [], before = true, medium = true } = {}) {
   fs.writeFileSync(files.after, fixture.after);
   const args = [REPORT_SCRIPT, '--summary', files.summary, '--metrics-after', files.after];
   if (medium) args.push('--medium-profile', 'medium-ci', '--medium-seed-json', files.seed, '--aggregate-out', files.aggregate);
+  if (versioned) {
+    args.push('--query-contract', 'medium-ci-v2');
+    if (!extra.includes('--k6-exit')) args.push('--k6-exit', '0');
+    if (mismatches !== null) args.push('--request-query-mismatches', mismatches);
+  }
   if (before) args.push('--metrics-before', files.before);
   const result = spawnSync(process.execPath, [...args, ...extra], { cwd: REPO_ROOT, encoding: 'utf8' });
   assert.doesNotMatch(result.stdout + result.stderr, /private-canary/);
@@ -368,6 +388,30 @@ test('medium-ci aggregates measured role coverage and dashboard p95/p99 without 
   const { status, aggregate, stderr, stdout } = runMedium(mediumFixture(t));
   assert.equal(status, 0, stderr || stdout);
   assert.equal(aggregate.status, 'pass');
+  assert.equal(aggregate.query_contract, 'medium-ci-v2');
+  assert.match(stdout, /Active query contract: medium-ci-v2/);
+  assert.match(stdout, /Historical query budgets: fail/);
+  const baseline = JSON.parse(fs.readFileSync(path.join(
+    SCRIPT_DIR, '../baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json'
+  )));
+  assert.equal(verifiedMediumQueries(aggregate, baseline), true);
+  assert.equal(aggregate.historical_queries.status, 'fail');
+  assert.deepEqual(aggregate.historical_queries.failures, [
+    'Auth/me DB queries/request 1 exceeded budget 0',
+    'Laboratory routes DB queries/request 3.25 exceeded budget 2',
+    'auth_invalidation_versions count 3,797 exceeded budget 0',
+  ]);
+  assert.deepEqual(aggregate.failures, []);
+  assert.deepEqual(aggregate.incomplete, []);
+  assert.equal(aggregate.medium_queries.request_query_mismatches, 0);
+  assert.equal(aggregate.medium_queries.protected_requests, 3797);
+  assert.equal(aggregate.medium_queries.single_session_probe_requests, 3797);
+  assert.equal(aggregate.medium_queries.version_queries, 3797);
+  assert.equal(aggregate.medium_queries.auth_me_queries, 357);
+  assert.equal(aggregate.medium_queries.auth_me_checkouts, 357);
+  assert.equal(aggregate.medium_queries.projection_refreshes, 0);
+  assert.equal(aggregate.medium_queries.laboratory_operations['network.publication.lock'], 400);
+  assert.equal(aggregate.medium_queries.laboratory_queries['test-catalog'], 700);
   assert.equal(aggregate.environment.profile, 'medium-ci');
   assert.deepEqual(aggregate.data_scale, { label: 'medium', patients: 2500, clinical_notes: 8000 });
   assert.equal(aggregate.role_accounts_verified, 7);
@@ -378,18 +422,21 @@ test('medium-ci aggregates measured role coverage and dashboard p95/p99 without 
   assert.equal(dashboard.observed_samples, 100);
   assert.equal(dashboard.observed_server_requests, 100);
   assert.equal(dashboard.p99_ms_budget, 250);
-  assert.equal(aggregate.surfaces.find((row) => row.id === 'auth_me').db_queries_per_request_max, 0);
+  assert.equal(aggregate.historical_queries.surfaces.find(row => row.id === 'auth_me').db_queries_per_request_max, 0);
+  assert.equal(aggregate.historical_queries.guards.find(row => row.id === 'auth_invalidation_versions').budget, 0);
+  assert.equal(aggregate.surfaces.find(row => row.id === 'auth_me').db_queries_per_request_max, 1);
+  assert.equal(aggregate.surfaces.find(row => row.id === 'laboratory').db_queries_per_request_max, 3.25);
 });
 
 test('a new run cannot inherit the historical missing-dashboard waiver', (t) => {
   const fixture = mediumFixture(t);
   delete fixture.metrics.hms_dashboard_snapshot;
   const result = runMedium(fixture, { medium: false });
-  assert.equal(result.status, 2);
+  assert.equal(result.status, 1);
   assert.match(result.stdout, /missing or invalid k6 metric hms_dashboard_snapshot/);
 });
 
-for (const [label, change, expected] of [
+for (const [label, change, expected, exit = 2] of [
   ['wrong seed size', (f) => { f.seed.patients = 2499; }, /medium seed/],
   ['unverified notes', (f) => { delete f.seed.clinical_notes; }, /medium seed/],
   ['wrong seed label', (f) => { f.seed.scale = 'large'; }, /medium seed/],
@@ -403,9 +450,9 @@ for (const [label, change, expected] of [
   ['mismatched sampled reads', (f) => { f.metrics.hms_dashboard_snapshot_samples.count--; }, /successful dashboard reads/],
   ['missing group samples', (f) => { f.metrics.hms_billing.count = 400; }, /Billing routes/],
   ['missing failure samples', (f) => { f.metrics.http_req_failed = { value: 0 }; }, /http_req_failed samples/],
-  ['empty before scrape', (f) => { f.before = ''; }, /before snapshot/],
+  ['empty before scrape', (f) => { f.before = ''; }, /before snapshot/, 1],
   ['missing query evidence', (f) => { f.after = f.after.replace(/^hms_api_http_db_query_count_sum.*$/gm, ''); }, /missing DB query counter/],
-  ['wrong server count', (f) => { f.after = f.after.replace('status="200"} 357', 'status="200"} 358'); }, /Auth\/me requires matching traffic/],
+  ['wrong server count', (f) => { f.after = f.after.replace('status="200"} 364', 'status="200"} 365'); }, /Auth\/me requires matching traffic/, 1],
   ['absent pool evidence', (f) => { f.after = f.after.replace(/^hms_db_pool_wait_seconds.*$/gm, ''); }, /DB pool wait samples/],
   ['missing dashboard checkout samples', (f) => {
     f.after = f.after.replace(/^hms_db_pool_wait_seconds.*dashboards\/snapshot.*$/gm, '');
@@ -415,15 +462,15 @@ for (const [label, change, expected] of [
     const fixture = mediumFixture(t);
     change(fixture);
     const result = runMedium(fixture);
-    assert.equal(result.status, 2, result.stdout || result.stderr);
-    assert.equal(result.aggregate.status, 'incomplete');
+    assert.equal(result.status, exit, result.stdout || result.stderr);
+    assert.equal(result.aggregate.status, exit === 1 ? 'fail' : 'incomplete');
     assert.match(result.aggregate.incomplete.join('\n'), expected);
   });
 }
 
 test('medium-ci requires counter deltas and cannot use the smoke exception', (t) => {
   const snapshot = runMedium(mediumFixture(t), { before: false });
-  assert.equal(snapshot.status, 2);
+  assert.equal(snapshot.status, 1);
   assert.match(snapshot.aggregate.incomplete.join('\n'), /before and after metrics/);
   const bypass = runMedium(mediumFixture(t), { extra: ['--allow-missing-metrics'] });
   assert.equal(bypass.status, 2);
@@ -501,7 +548,111 @@ esac
   assert.equal(result.status, 1, result.stderr || result.stdout);
   const evidence = JSON.parse(fs.readFileSync(path.join(dir, 'run/aggregate.json')));
   assert.equal(evidence.status, 'fail');
-  assert.deepEqual(evidence.failures, ['k6 exited unsuccessfully.']);
+  assert.equal(evidence.query_contract, undefined);
+  assert.deepEqual(evidence.failures, [
+    'k6 exited unsuccessfully.',
+    'Auth/me DB queries/request 1 exceeded budget 0',
+    'Laboratory routes DB queries/request 3.25 exceeded budget 2',
+    'auth_invalidation_versions count 3,797 exceeded budget 0',
+  ]);
   assert.deepEqual(evidence.incomplete, []);
   assert.equal(run(0).status, 2, 'stale output directory must not be reused');
 });
+
+test('explicit fixed v2 selection preserves the May verdict and cannot replace its baseline', t => {
+  const fixture = mediumFixture(t);
+  const current = runMedium(fixture);
+  const original = runMedium(mediumFixture(t), { versioned: false });
+  assert.equal(current.status, 0);
+  assert.equal(original.status, 1);
+  assert.equal(original.aggregate.query_contract, undefined);
+  assert.deepEqual(original.aggregate.failures, current.aggregate.historical_queries.failures);
+  const reuse = runMedium(mediumFixture(t), { medium: false, extra: ['--baseline', fixture.files.aggregate] });
+  assert.equal(reuse.status, 2);
+  for (const extra of [['--query-contract', 'other'], ['--medium-profile', 'stress'], ['--k6-exit', '99', '--k6Exit', '0']]) {
+    assert.equal(runMedium(mediumFixture(t), { extra }).status, 2);
+  }
+});
+
+const probe = 'hms_db_query_duration_seconds_count{query="auth.user_auth_versions_for_facility"}';
+for (const [label, change, expected] of [
+  ['additional unmeasured status', f => {
+    f.after += 'hms_api_http_requests_total{method="GET",route="/api/v2/laboratory/test-catalog",status="204"} 1\n';
+  }, /Unexpected method or status/],
+  ['dashboard p99 boundary', f => { f.metrics.hms_dashboard_snapshot['p(99)'] = 250; }, /must be below/],
+  ['missing warm proof', f => { f.before = f.before.replace(probe + ' 11', ''); }, /Durable version queries/],
+  ['absent proof', f => { f.after = f.after.replace(probe + ' 3808', ''); }, /Durable version queries/],
+  ['counter reset', f => { f.after = f.after.replace(probe + ' 3808', probe + ' 10'); }, /Durable version queries/],
+  ['duplicate version counter', f => { f.after += probe + ' 0\n'; }, /Durable version queries/],
+  ['extra version label', f => { f.after = f.after.replace(probe, probe.replace('}', ',note="private-canary"}')); }, /Durable version queries/],
+  ['fractional evidence', f => { f.after = f.after.replace(' 3808\n', ' 3807.5\n'); }, /Durable version queries/],
+  ['nonfinite evidence', f => { f.after = f.after.replace(' 3808\n', ' NaN\n'); }, /Durable version queries/],
+  ['under-counted probe', f => { f.after = f.after.replace(' 3808\n', ' 3807\n'); }, /Durable version queries recorded 3796/],
+  ['excess probe', f => { f.after = f.after.replace(' 3808\n', ' 3809\n'); }, /Durable version queries recorded 3798/],
+  ['offsetting skipped and repeated probes', f => {
+    f.after = f.after.replace(/(hms_api_single_session_probe_requests_total.*nursing\/tasks.*) 100\n/, '$1 98\n');
+  }, /nursing\/tasks requests with exactly one session probe/],
+  ['mixed facilities', f => {
+    f.after = f.after.replace(/(hms_api_single_session_probe_requests_total.*nursing\/tasks.*)private-canary/, '$1other');
+  }, /nursing\/tasks requests with exactly one session probe/],
+  ['missing checkout', f => {
+    f.after = f.after.replace(/(hms_db_pool_wait_seconds_count.*auth\/me.*) 364\n/, '$1 363\n');
+  }, /Auth\/me checkouts/],
+  ['offsetting lab overrun and omission', f => {
+    f.after = f.after.replace(/(hms_api_http_db_query_count_sum.*test-catalog.*) 700\n/, '$1 699\n')
+      .replace(/(hms_api_http_db_query_count_sum.*laboratory\/orders.*) 200\n/, '$1 201\n');
+  }, /laboratory\/orders query events/],
+  ['missing catalog proof', f => {
+    f.after = f.after.replace('care.lifecycle.identity"} 100', 'care.lifecycle.identity"} 99');
+  }, /care.lifecycle.identity recorded 99/],
+  ['dashboard refresh', f => {
+    f.after = f.after.replace('dashboard.refresh_projection"} 1', 'dashboard.refresh_projection"} 2');
+  }, /Dashboard projection refreshes/],
+  ['ordinary budget regression', f => {
+    f.after = f.after.replace(/(hms_api_http_db_query_count_sum.*wards\/board.*) 200\n/, '$1 201\n');
+  }, /Ward board DB queries/],
+]) {
+  test(`medium-ci-v2 rejects ${label}`, t => {
+    const fixture = mediumFixture(t);
+    change(fixture);
+    const { status, aggregate } = runMedium(fixture);
+    assert.ok(status === 1 || status === 2);
+    assert.match([...aggregate.failures, ...aggregate.incomplete].join('\n'), expected);
+  });
+}
+
+test('the May query guard accepts label whitespace and rejects malformed counters', () => {
+  for (const [separator, status] of [[' ', 1], [',,', 2]]) {
+    const fixture = createFixture({ authVersionQueries: 1 });
+    const after = fs.readFileSync(fixture.metricsAfterPath, 'utf8');
+    const changed = after.replace(probe, probe.replace('}', separator + '}'));
+    fs.writeFileSync(fixture.metricsAfterPath, changed);
+    assert.equal(runReport(fixture).status, status);
+  }
+});
+
+test('v2 requires independent request checks even when the aggregate counts match', t => {
+  for (const mismatches of [null, 'private-canary', '2']) {
+    const { status, aggregate } = runMedium(mediumFixture(t), { mismatches });
+    assert.equal(status, mismatches === '2' ? 1 : 2);
+    assert.match([...aggregate.failures, ...aggregate.incomplete].join('\n'), /Per-response query mismatches/);
+    assert.equal(aggregate.medium_queries.request_query_mismatches, mismatches === '2' ? 2 : null);
+  }
+});
+
+for (const [query, expected] of [
+  ['network.publication.lock', 400], ['care.lifecycle.identity', 100],
+  ['care.lifecycle.authority', 100], ['clinical.prescription.proof.deadline', 100],
+]) {
+  test(`v2 rejects both missing and extra ${query} events`, t => {
+    for (const observed of [expected - 1, expected + 1]) {
+      const fixture = mediumFixture(t);
+      const series = `hms_db_query_duration_seconds_count{query="${query}"}`;
+      fixture.after = fixture.after.replace(`${series} ${expected}`, `${series} ${observed}`);
+      const { status, aggregate } = runMedium(fixture);
+      assert.equal(status, 1);
+      assert.deepEqual(aggregate.failures, [`${query} recorded ${observed}, expected ${expected}.`]);
+      assert.equal(aggregate.historical_queries.failures.length, 3);
+    }
+  });
+}

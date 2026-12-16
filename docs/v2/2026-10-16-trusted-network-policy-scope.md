@@ -108,13 +108,18 @@ configuration or deployment has occurred.
 
 ## Query and verification boundaries
 
-Protected requests perform one observed, indexed `network.policy.get` query with
-no TTL decision cache, so changes take effect across AppState instances. Central
-middleware carries the resolved request context into handlers. A warm protected
-request therefore performs one durable auth-version read and one current policy
-read, rather than resolving authentication twice. Production telemetry retains
-its PHI-free metrics snapshot only in internal response extensions for contract
-assertions; no diagnostic header or payload is added.
+On a warm protected request, the indexed session-version query reads the
+current facility policy in the same statement. The middleware evaluates it
+for this request alone. It keeps no decision or policy in the session cache.
+Cold hydration and independent policy reads still use `network.policy.get`
+on the authentication pool. A wait for hydration requires fresh evidence.
+The session endpoint retains its independent live session check.
+
+The request counter for exactly one completed session probe complements the
+SQL event count. It excludes the additional locked proof a protected
+transaction needs before publication. Individual request measurements stay
+in internal response extensions. Clients receive no diagnostic header or
+payload.
 
 Focused tests cover actual HTTP header-bypass refusals, true unconfigured and
 missing-peer fixtures, malformed/duplicate/invalid-encoding trusted chains,

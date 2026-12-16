@@ -73,6 +73,7 @@ The current Rust V2 Prometheus endpoint exports these compatibility metrics:
 | `hms_api_http_requests_total` | Route request counters |
 | `hms_api_http_request_duration_seconds` | Route latency histogram |
 | `hms_api_http_db_query_count_sum` | Route query-count budget source |
+| `hms_api_single_session_probe_requests_total` | Requests that completed exactly one durable session probe, grouped by route pattern, status bucket and safe facility label |
 | `hms_db_query_duration_seconds` | Stable query-name duration histogram |
 | `hms_api_postgres_pool_size` / `hms_api_postgres_pool_idle` | Main pool snapshot |
 | `hms_api_auth_postgres_pool_size` / `hms_api_auth_postgres_pool_idle` | Auth pool snapshot |
@@ -93,6 +94,29 @@ Use the maintained reporter semantics:
 Default drift rules remain: warn when p99 is more than 1.2x the committed
 baseline, fail when p99 is more than 1.5x the committed baseline. Absolute
 route budgets always fail, even when drift is acceptable.
+
+### Medium CI v2
+
+Use `medium-ci-v2` only for the isolated, read-only [medium CI run](../../tests/load/README.md#medium-scale-ci).
+The frozen May comparison still runs and reports its own query failures.
+The new gate retains the other route query limits and the latency, error,
+payload, pool and slow-query checks. It replaces three incompatible query
+limits for this specific workload.
+
+| Check | May | Medium CI v2 |
+| --- | ---: | --- |
+| Warm session endpoint | 0 queries | Exactly 1 per request, including the seven account checks |
+| Session version queries | 0 | Exactly 3,797 for 3,797 authenticated requests |
+| Laboratory | 2 per request across the group | 2 per orders, results or specimen read and 7 per protected catalog read |
+
+One of the 3,798 requests is anonymous readiness. Each protected route must account
+for its full request volume in the counter for **exactly one** completed
+session probe. Compare this with the named query count. A skipped check and
+a duplicate cannot cancel out. Each lab route runs 100 times. Keep the
+transaction timeout, identity, policy, authority, catalog page and final
+deadline operations visible in addition to the session probe. The shared
+policy lock runs 400 times, once for each catalog, nursing task, alert and
+vital signs read. Require zero dashboard refresh writes on the read path.
 
 ## Acceptance Rules
 

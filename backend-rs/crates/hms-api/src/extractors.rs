@@ -184,8 +184,12 @@ pub(crate) async fn resolve_request(
 
     let facts_started_at = Instant::now();
     let route_pattern = route_pattern(parts);
-    let context_facts = state
-        .request_context_facts_for_claims(&claims, &route_pattern)
+    // Own-session operations must still authenticate if the policy store
+    // fails. The connection check itself always requires live policy evidence.
+    let lifecycle_fallback = route_pattern != "/api/v2/auth/network-access"
+        && crate::middleware::network::lifecycle_exception(&parts.method, &route_pattern);
+    let (context_facts, live_policy) = state
+        .request_context_for_claims(&claims, &route_pattern, !lifecycle_fallback)
         .await
         .map_err(|error| {
             ApiError::access_check_unavailable(&error).unwrap_or_else(ApiError::unauthorized)
@@ -239,31 +243,32 @@ pub(crate) async fn resolve_request(
             "Change your current password before opening other workflows.",
         ));
     }
-    let mut network =
-        match crate::network_access::facts_with_clock(parts, state, &reauth, Some(clock)).await {
-            Ok(value) => value,
-            Err(_)
-                if route_pattern != "/api/v2/auth/network-access"
-                    && crate::middleware::network::lifecycle_exception(
-                        &parts.method,
-                        &route_pattern,
-                    ) =>
-            {
-                // Network-policy storage cannot prevent a caller from securing or
-                // ending their own authenticated session. It grants no data access.
-                let client = crate::network_access::client_from_parts(parts, state);
-                let policy = hms_db::network::unconfigured_policy();
-                let mut decision =
-                    crate::network_access::evaluate_with_clock(client, &policy, &reauth, clock)?;
-                decision.access_allowed = false;
-                crate::network_access::RequestNetworkFacts {
-                    client,
-                    policy,
-                    decision,
-                }
+    let mut network = match crate::network_access::facts_with_clock(
+        parts,
+        state,
+        &reauth,
+        Some(clock),
+        live_policy,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(_) if lifecycle_fallback => {
+            // Network-policy storage cannot prevent a caller from securing or
+            // ending their own authenticated session. It grants no data access.
+            let client = crate::network_access::client_from_parts(parts, state);
+            let policy = hms_db::network::unconfigured_policy();
+            let mut decision =
+                crate::network_access::evaluate_with_clock(client, &policy, &reauth, clock)?;
+            decision.access_allowed = false;
+            crate::network_access::RequestNetworkFacts {
+                client,
+                policy,
+                decision,
             }
-            Err(error) => return Err(error),
-        };
+        }
+        Err(error) => return Err(error),
+    };
     network.decision.auth_clock = Some(observation);
     let offsite = crate::network_access::offsite_state(&network.decision);
     if clock.now().ok_or_else(ApiError::unauthorized)? >= authorization_deadline {

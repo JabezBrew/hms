@@ -12,6 +12,7 @@ use hms_domain::billing::{
     RemittanceImportListItem, RemittanceImportStatus, RemittanceLineListItem, ReversalKind,
     ServiceCatalogItem, ServiceKind, ServicePriceListItem,
 };
+use hms_observability::observe_db_query;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -818,7 +819,7 @@ pub async fn list_service_prices(
     pool: &PgPool,
     facility_id: Uuid,
 ) -> anyhow::Result<Vec<ServicePriceListItem>> {
-    let rows = sqlx::query_as::<_, ServicePriceRow>(
+    let query = sqlx::query_as::<_, ServicePriceRow>(
         r#"
         SELECT service_prices.id,
                service_prices.service_id,
@@ -845,9 +846,8 @@ pub async fn list_service_prices(
         LIMIT 100
         "#,
     )
-    .bind(facility_id)
-    .fetch_all(pool)
-    .await?;
+    .bind(facility_id);
+    let rows = observe_db_query("billing.list_service_prices", query.fetch_all(pool)).await?;
     Ok(rows.into_iter().map(price_from_row).collect())
 }
 
@@ -910,7 +910,7 @@ pub async fn billing_dashboard_summary(
     let claim_ready = codec::encode(ClaimStatus::Ready)?;
     let claim_submitted = codec::encode(ClaimStatus::Submitted)?;
 
-    let row = sqlx::query_as::<_, BillingDashboardSummaryRow>(
+    let query = sqlx::query_as::<_, BillingDashboardSummaryRow>(
         r#"
         WITH bounds AS (
             SELECT date_trunc('day', now()) AS today_start,
@@ -986,9 +986,8 @@ pub async fn billing_dashboard_summary(
     .bind(invoice_void)
     .bind(claim_draft)
     .bind(claim_ready)
-    .bind(claim_submitted)
-    .fetch_one(pool)
-    .await?;
+    .bind(claim_submitted);
+    let row = observe_db_query("billing.dashboard_summary", query.fetch_one(pool)).await?;
 
     Ok(BillingDashboardSummary {
         revenue_today_minor: row.revenue_today_minor,
@@ -1018,7 +1017,11 @@ pub async fn list_invoices(
     apply_cursor(&mut query, "invoices.issued_at", "invoices.id", cursor);
     query.push(" ORDER BY invoices.issued_at DESC, invoices.id DESC LIMIT ");
     query.push_bind(limit);
-    let rows = query.build_query_as::<InvoiceRow>().fetch_all(pool).await?;
+    let rows = observe_db_query(
+        "billing.list_invoices",
+        query.build_query_as::<InvoiceRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(invoice_from_row).collect()
 }
 
@@ -1180,7 +1183,11 @@ pub async fn list_payments(
     apply_cursor(&mut query, "payments.paid_at", "payments.id", cursor);
     query.push(" ORDER BY payments.paid_at DESC, payments.id DESC LIMIT ");
     query.push_bind(limit);
-    let rows = query.build_query_as::<PaymentRow>().fetch_all(pool).await?;
+    let rows = observe_db_query(
+        "billing.list_payments",
+        query.build_query_as::<PaymentRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(payment_from_row).collect()
 }
 
@@ -1522,7 +1529,11 @@ pub async fn list_claims(
     );
     query.push(" ORDER BY nhis_claims.created_at DESC, nhis_claims.id DESC LIMIT ");
     query.push_bind(limit);
-    let rows = query.build_query_as::<ClaimRow>().fetch_all(pool).await?;
+    let rows = observe_db_query(
+        "billing.list_claims",
+        query.build_query_as::<ClaimRow>().fetch_all(pool),
+    )
+    .await?;
     rows.into_iter().map(claim_from_row).collect()
 }
 

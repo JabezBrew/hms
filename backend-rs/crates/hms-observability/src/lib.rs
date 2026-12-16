@@ -34,6 +34,7 @@ const SLOW_QUERY_THRESHOLD: Duration = Duration::from_millis(250);
 #[derive(Debug, Default)]
 struct RequestMetricRecorder {
     db_query_count: AtomicU64,
+    session_probe_count: AtomicU64,
     db_query_durations: Mutex<Vec<Duration>>,
     db_pool_wait_durations: Mutex<Vec<Duration>>,
 }
@@ -41,6 +42,7 @@ struct RequestMetricRecorder {
 #[derive(Clone, Debug, Default)]
 pub struct RequestMetricsSnapshot {
     pub db_query_count: u64,
+    pub session_probe_count: u64,
     db_query_durations: Vec<Duration>,
     db_pool_wait_durations: Vec<Duration>,
 }
@@ -392,6 +394,7 @@ impl RequestMetricRecorder {
     fn snapshot(&self) -> RequestMetricsSnapshot {
         RequestMetricsSnapshot {
             db_query_count: self.db_query_count.load(Ordering::Relaxed),
+            session_probe_count: self.session_probe_count.load(Ordering::Relaxed),
             db_query_durations: self
                 .db_query_durations
                 .lock()
@@ -413,6 +416,9 @@ static API_ROUTE_METRICS: OnceLock<
     RwLock<BTreeMap<RouteMetricKey, Arc<RouteDurationMetricValue>>>,
 > = OnceLock::new();
 static ADMISSION_REJECTED_METRICS: OnceLock<
+    RwLock<BTreeMap<RouteMetricKey, Arc<RouteCounterMetricValue>>>,
+> = OnceLock::new();
+static SINGLE_SESSION_PROBE_METRICS: OnceLock<
     RwLock<BTreeMap<RouteMetricKey, Arc<RouteCounterMetricValue>>>,
 > = OnceLock::new();
 static DASHBOARD_READ_METRICS: OnceLock<
@@ -511,6 +517,15 @@ pub fn record_db_pool_wait(duration: Duration) {
     });
 }
 
+/// Call after the database completes a session-bound version check, even
+/// when it finds no valid session. The legacy query label also covers
+/// user-only reads, so it cannot establish per-request session coverage.
+pub fn record_session_probe() {
+    let _ = REQUEST_RECORDER.try_with(|recorder| {
+        recorder.session_probe_count.fetch_add(1, Ordering::Relaxed);
+    });
+}
+
 pub fn record_http_request(
     method: &str,
     route_pattern: &str,
@@ -544,6 +559,10 @@ pub fn record_http_route_metrics(
 
     if let Some(payload_bytes) = payload_bytes {
         route_payload_metric(api_response_payload_metrics(), key.clone()).observe(payload_bytes);
+    }
+
+    if request_metrics.session_probe_count == 1 {
+        route_counter_metric(single_session_probe_metrics(), key.clone()).increment_by(1);
     }
 
     if is_dashboard_read(route_pattern) {
@@ -748,6 +767,14 @@ pub fn prometheus_metrics() -> String {
         &admission_rejected_metrics()
             .read()
             .expect("admission rejection metrics lock poisoned"),
+    );
+    append_route_counter(
+        &mut body,
+        "hms_api_single_session_probe_requests_total",
+        "HTTP requests with exactly one completed database session version check.",
+        &single_session_probe_metrics()
+            .read()
+            .expect("session probe metrics lock poisoned"),
     );
     append_route_duration_histogram(
         &mut body,
@@ -1050,6 +1077,10 @@ pub fn reset_metrics_for_tests() {
         .write()
         .expect("admission rejection metrics lock poisoned")
         .clear();
+    single_session_probe_metrics()
+        .write()
+        .expect("session probe metrics lock poisoned")
+        .clear();
     dashboard_read_metrics()
         .write()
         .expect("dashboard metrics lock poisoned")
@@ -1124,6 +1155,11 @@ fn api_route_metrics() -> &'static RwLock<BTreeMap<RouteMetricKey, Arc<RouteDura
 fn admission_rejected_metrics(
 ) -> &'static RwLock<BTreeMap<RouteMetricKey, Arc<RouteCounterMetricValue>>> {
     ADMISSION_REJECTED_METRICS.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+fn single_session_probe_metrics(
+) -> &'static RwLock<BTreeMap<RouteMetricKey, Arc<RouteCounterMetricValue>>> {
+    SINGLE_SESSION_PROBE_METRICS.get_or_init(|| RwLock::new(BTreeMap::new()))
 }
 
 fn dashboard_read_metrics(
@@ -2358,6 +2394,7 @@ mod tests {
         reset_metrics_for_tests();
         let snapshot = RequestMetricsSnapshot {
             db_query_count: 2,
+            session_probe_count: 1,
             db_query_durations: vec![Duration::from_millis(5), Duration::from_millis(300)],
             db_pool_wait_durations: vec![Duration::from_millis(3)],
         };
@@ -2374,6 +2411,7 @@ mod tests {
         let metrics = prometheus_metrics();
 
         assert!(metrics.contains("hms_api_route_requests_total{route_pattern=\"/api/v2/patients/:id/chronicle\",status_bucket=\"2xx\",facility_safe=\"MAIN\"} 1"));
+        assert!(metrics.contains("hms_api_single_session_probe_requests_total{route_pattern=\"/api/v2/patients/:id/chronicle\",status_bucket=\"2xx\",facility_safe=\"MAIN\"} 1"));
         assert!(metrics.contains("hms_chronicle_read_seconds_bucket{route_pattern=\"/api/v2/patients/:id/chronicle\",status_bucket=\"2xx\",facility_safe=\"MAIN\""));
         assert!(metrics.contains("hms_api_response_payload_bytes_count{route_pattern=\"/api/v2/patients/:id/chronicle\",status_bucket=\"2xx\",facility_safe=\"MAIN\"} 1"));
         assert!(metrics.contains("hms_db_query_duration_seconds_count{route_pattern=\"/api/v2/patients/:id/chronicle\",status_bucket=\"2xx\",facility_safe=\"MAIN\"} 2"));
@@ -2388,6 +2426,7 @@ mod tests {
         let patient_id = "018f4d5f-8469-7ae0-8b42-7b2a3f790c91";
         let request_metrics = RequestMetricsSnapshot {
             db_query_count: 1,
+            session_probe_count: 0,
             db_query_durations: vec![Duration::from_millis(300)],
             db_pool_wait_durations: vec![Duration::from_millis(2)],
         };
@@ -2434,6 +2473,24 @@ mod tests {
         assert!(!debug.contains("Mensah"));
         assert!(!debug.contains("P-0000000001"));
         assert!(!debug.contains("SELECT"));
+    }
+
+    #[tokio::test]
+    async fn session_probes_are_request_local_and_independent_of_query_labels() {
+        record_session_probe();
+        let (inner, outer) = with_request_metrics_recorder(async {
+            record_session_probe();
+            let (_, inner) = with_request_metrics_recorder(async {
+                let _guard = TEST_LOCK.lock().expect("test lock is available");
+                record_db_query("auth.user_auth_versions_for_facility", Duration::ZERO);
+            })
+            .await;
+            record_session_probe();
+            inner
+        })
+        .await;
+        assert_eq!((inner.session_probe_count, inner.db_query_count), (0, 1));
+        assert_eq!((outer.session_probe_count, outer.db_query_count), (2, 0));
     }
 
     #[tokio::test]

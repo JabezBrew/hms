@@ -60,18 +60,59 @@ server requests to `auth/me`. The nurse records `hms_dashboard_snapshot` on
 every iteration. All 100 dashboard trend samples must match successful
 server reads, with p95 at most 150 ms and p99 below 250 ms.
 
-The gate requires complete workflow counts, paired server snapshots, a
-passing verdict and successful tests. A warning, incomplete run, failed
-threshold or missing aggregate fails CI. The [historical query limits](#guardrails)
-conflict with current authorization requirements. A complete run can
-therefore fail even when every request succeeds within its latency budget.
+The Rust test selects the [medium-ci-v2 query contract](../../docs/performance/performance-budget.md#medium-ci-v2)
+for this fixed run. CI requires complete workflow counts, paired server
+snapshots, a passing v2 verdict and successful tests. A warning, incomplete
+run, failed threshold or missing aggregate fails CI.
+
+### Reading the two query verdicts
+
+The top-level `status` applies to `query_contract: medium-ci-v2`.
+`historical_queries` compares the same unadjusted counters with the frozen
+[May limits](#guardrails). A successful v2 run still records three May
+failures for the warm session endpoint, the version lookup count and the
+laboratory group. Other query ceilings, latency and drift budgets, payload
+checks, errors, pool pressure and slow SQL rules continue to apply.
+
+| Fixed workload | Required evidence |
+| --- | --- |
+| 3,797 authenticated requests | One completed session probe on each request and 3,797 durable version queries overall. Only readiness is anonymous. |
+| 357 warm session reads | Exactly 357 query events and 357 pool checkouts. |
+| Laboratory orders, specimens and results | 100 reads and 200 query events for each route. |
+| Laboratory test catalog | 100 reads and 700 query events. Each read includes the session probe, transaction timeout, identity, policy lock, authority, page and final deadline checks. |
+| Dashboard | 100 timed successes and zero measured refresh, claimed refresh or enqueue operations. |
+
+The reporter checks the delta of `hms_api_single_session_probe_requests_total`
+against every protected route count, including routes outside the latency
+table. The server increments this counter only when an individual request
+has exactly one completed session probe. A duplicate probe cannot offset
+a skipped one.
+
+The loopback fixture also inspects the production telemetry on each
+successful protected response. It requires one session probe and checks
+the exact query count on the session and four laboratory routes. It passes
+only a mismatch count to the reporter. Missing evidence or a nonzero
+`medium_queries.request_query_mismatches` blocks the v2 gate.
+
+The reporter checks exact changes in process-wide operation counts. Each
+laboratory page query, catalog timeout, identity check, authority check
+and final deadline check runs 100 times. The shared
+`network.publication.lock` counter must increase by 400. Each
+[catalog transaction](../../backend-rs/crates/hms-db/src/care/lifecycle.rs)
+takes one policy lock. The other 300 come from the 100 task, 100 alert
+and 100 vital sign reads that each call
+[nursing access verification](../../backend-rs/crates/hms-db/src/ward/nursing_access.rs).
+The Rust access and repository tests verify lock order and access decisions.
+
+### Output
 
 On success, `aggregate=` gives the private path to `aggregate.json`. On a
 non-passing reporter verdict, `diagnostic=` gives the private path to
 `diagnostic.json` and the command exits nonzero. Earlier failures may have
-no artifact. The script removes the other intermediates at exit. Only
-passing results can be reviewed against the [performance record](../../docs/performance/rust-v2-performance-baseline.md)
-for a baseline update. Never publish raw k6 exports, session material,
+no artifact. The script removes the other intermediates at exit. A passing
+v2 aggregate is specific to the fixed medium workload. The reporter
+rejects it as a replacement for the [May baseline](../../docs/performance/rust-v2-performance-baseline.md).
+Never publish raw k6 exports, session material,
 Prometheus snapshots or reports containing local paths. This local check
 measures app-stack regressions. Keep separate evidence for WAN latency and
 remote stress capacity.
@@ -347,6 +388,11 @@ metrics snapshots and all role checks enabled. Use only a passing
 
 ## Guardrails
 
+The manual wrapper and default reporter keep the May query limits. The
+isolated Rust test explicitly passes `--query-contract medium-ci-v2`
+alongside the fixed profile, k6 exit status and the response checks from
+the fixture. Other profiles cannot use it.
+
 The [May stress baseline](baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json)
 allows zero database queries for warm `GET /api/v2/auth/me` and zero
 `auth.user_auth_versions_for_facility` queries across the run. The
@@ -357,13 +403,13 @@ checks that lookup. Warming each session preserves the probe. The
 [Phase 2 comparison](../../docs/performance/2026-12-16-challenged-networks-phase-2.md#doctor-smoke-comparison)
 also found query overages on several routes. The
 [performance contract](../../docs/performance/performance-budget.md#regression-status-rules)
-still treats these overages as failures. Keep the checks and report the
-measured excess alongside the latency results.
+retains the historical failures alongside the separate v2 decision.
 
-- Dashboard reads must not regress into per-request write amplification. The
-  historical baseline tolerates bounded cache refresh only as an interim guard;
-  lower the `dashboard.refresh_snapshot` guard to zero once dashboard refreshes
-  are fully moved out of the read path.
+- The May guard uses the job name `dashboard.refresh_snapshot`. The
+  isolated v2 run also checks actual query counters for
+  `dashboard.refresh_projection`, `dashboard.refresh_claimed_projection`
+  and `dashboard.queue_projection_refresh`. The seed creates the initial
+  projection before the first scrape.
 - Hot list endpoints must remain bounded and cursor-paginated.
 - Chronicle and omni search must be rerun after larger seeded datasets exist.
 - Pool gauges in the report are snapshots. Use Grafana/Prometheus range panels

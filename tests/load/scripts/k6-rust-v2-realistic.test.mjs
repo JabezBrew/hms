@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { protectedRoutes } from './medium-query-evidence.mjs';
 
 // Run the actual setup and workflow functions with in-memory HTTP and metrics.
 // No network, application credentials, k6 binary or database is involved.
@@ -133,6 +134,13 @@ test('fixed seven-role run measures actual nurse dashboard latency and every req
   assert.equal(h.requests['/api/v2/notifications/counts'], 140);
   assert.equal(h.metrics.hms_dashboard_snapshot_samples, 100);
   assert.ok(h.metrics.hms_dashboard_snapshot.every((ms) => ms === 42));
+  const { surfaces } = JSON.parse(fs.readFileSync(new URL(
+    '../baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json', import.meta.url
+  )));
+  assert.deepEqual(h.requests, {
+    '/api/v2/health/ready': 1,
+    ...Object.fromEntries(protectedRoutes(surfaces).map(({ route, expected }) => [route, expected])),
+  });
   assert.equal(h.checks.length, 3798);
   assert.equal(Object.values(h.requests).reduce((sum, n) => sum + n, 0), h.checks.length);
   assert.ok(h.checks.every((check) => check.ok));

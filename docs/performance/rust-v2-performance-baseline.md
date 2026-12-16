@@ -5,7 +5,22 @@
 > environment. Raw k6 exports and Prometheus snapshots are never committed;
 > only aggregate values are summarized, with no patient data.
 
-## 16 December 2026 medium regression check
+## 16 December 2026 isolated medium baseline
+
+**Accepted for the fixed medium workload.** The [versioned aggregate](../../tests/load/baselines/rust-v2-medium-ci-v2-2026-12-16.json)
+passed [medium-ci-v2](performance-budget.md#medium-ci-v2) with 3,798
+successful checks, 3,797 live session probes and no per-response query
+mismatches. The 100 dashboard snapshots had p95 4.54 ms and p99 5.49 ms
+with no read-triggered refreshes. All seven roles ran against 2,500
+synthetic patients and 8,000 clinical notes.
+
+The [matched comparison](2026-12-16-phase-4-query-budgets.md) records
+5,706 → 4,206 query events and 5,906 → 3,706 checkouts across nine
+groups. The May stress comparison still fails on the warm session,
+session-version count and laboratory average. Its limits remain unchanged.
+Continue to use the May artifact for staging stress comparisons.
+
+## Initial 16 December 2026 medium regression check
 
 **Rejected for baseline use.** The [local diagnostic](../../tests/load/evidence/rust-v2-medium-ci-2026-12-16.diagnostic.json)
 contains aggregate measurements from seven verified accounts against

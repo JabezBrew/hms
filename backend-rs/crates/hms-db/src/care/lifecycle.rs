@@ -54,31 +54,86 @@ pub(crate) fn purpose(
     Ok(())
 }
 
-pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyhow::Result<()> {
-    if actor.identity.authorization.is_none() {
-        return Err(CareLifecycleError::Unavailable.into());
-    }
-    prescription_courses::verify_actor(tx, &mut actor.identity)
-        .await
-        .map_err(authority_error)?;
+// Care always requires a session. Keep the same lock order and proof fields
+// as prescription_courses::verify_actor. Each step consumes the previous
+// locked key so the planner cannot choose a different order for these locks.
+async fn lock_identity_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyhow::Result<()> {
     let proof = actor
         .identity
         .authorization
         .as_mut()
         .ok_or(CareLifecycleError::Unavailable)?;
-    medication_access::require_current_features_tx(
-        tx,
-        actor.identity.facility_id,
-        proof.active_profile,
-        &[actor.feature],
+    let session: Option<(DateTime<Utc>, bool)> = observe_db_query(
+        "care.lifecycle.identity",
+        sqlx::query_as(
+            r#"
+            WITH locked_facility AS MATERIALIZED (
+                SELECT id FROM facilities
+                WHERE id=$1 AND is_active AND deployment_profile=$3
+                FOR SHARE
+            ), locked_user AS MATERIALIZED (
+                SELECT id FROM users
+                WHERE facility_id=(SELECT id FROM locked_facility) AND id=$2
+                  AND is_active AND NOT password_change_required
+                  AND session_version=$4 AND permission_version=$5
+                FOR SHARE
+            ), locked_session AS MATERIALIZED (
+                SELECT LEAST(expires_at,idle_expires_at,absolute_expires_at) AS deadline
+                FROM refresh_sessions
+                WHERE facility_id=$1 AND user_id=(SELECT id FROM locked_user)
+                  AND session_id=$6 AND session_version=$4 AND permission_version_at_issue=$5
+                  AND revoked_at IS NULL
+                  AND LEAST(expires_at,idle_expires_at,absolute_expires_at)>clock_timestamp()
+                FOR SHARE
+            )
+            SELECT deadline, clock_timestamp() < LEAST(deadline, $7::timestamptz)
+            FROM locked_session
+            "#,
+        )
+        .bind(actor.identity.facility_id)
+        .bind(actor.identity.user_id)
+        .bind(codec::encode(proof.active_profile)?)
+        .bind(proof.session_version)
+        .bind(proof.permission_version)
+        .bind(proof.session_id)
+        .bind(proof.valid_until)
+        .fetch_optional(&mut **tx),
     )
-    .await
-    .map_err(authority_error)?;
+    .await?;
+    // The outer clock sample includes every lock wait. Retain the shorter
+    // deadline for later checks and recheck the credential when required.
+    let (deadline, valid) = session.ok_or(CareLifecycleError::Unavailable)?;
+    proof.valid_until = proof.valid_until.min(deadline);
+    if !valid {
+        return Err(CareLifecycleError::Unavailable.into());
+    }
+    let expected = proof.resolved_network_policy_version;
+    if proof.ordinary_reauth_required {
+        deadline_tx(tx, actor).await?;
+    }
+    let expected = expected.ok_or(crate::network::NetworkPublicationError::MissingProof)?;
+    crate::network::require_publication_tx(tx, actor.identity.facility_id, expected).await
+}
+
+pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyhow::Result<()> {
+    lock_identity_tx(tx, actor).await?;
+    let proof = actor
+        .identity
+        .authorization
+        .as_mut()
+        .ok_or(CareLifecycleError::Unavailable)?;
+    let feature_default = hms_domain::capabilities::feature_flags_for_profile(proof.active_profile)
+        .get(&actor.feature)
+        .copied()
+        .unwrap_or(false);
     let required = [actor.permission, PermissionCode::PatientDemographicsView]
         .into_iter()
         .map(codec::encode)
         .collect::<anyhow::Result<Vec<_>>>()?;
     let feature = codec::encode(actor.feature)?;
+    // Start a fresh statement after acquiring the identity and policy locks.
+    // Materialize the decision before checking the clock so a grant that expires
+    // during evaluation cannot authorize the next operation.
     let (allowed, boundary): (bool, Option<DateTime<Utc>>) = observe_db_query(
         "care.lifecycle.authority",
         sqlx::query_as(r#"
@@ -91,16 +146,22 @@ pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyh
           UNION SELECT d.permission_code FROM delegations d CROSS JOIN point n
             WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.status='active'
               AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at)
+        ), decision AS MATERIALIZED (
+          SELECT NOT EXISTS (SELECT 1 FROM unnest($3::text[]) r(code)
+            WHERE NOT EXISTS (SELECT 1 FROM effective e WHERE e.permission_code=r.code))
+            AND EXISTS (SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+            AND EXISTS (SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key=$4)
+            AND COALESCE((SELECT enabled FROM facility_feature_entitlements
+              WHERE facility_id=$1 AND feature_key=$4), $5) AS allowed,
+            (SELECT min(boundary) FROM user_authority_boundaries b
+              CROSS JOIN LATERAL (VALUES(b.starts_at),(b.ends_at)) boundaries(boundary)
+              CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at) AS boundary
         )
-        SELECT NOT EXISTS (SELECT 1 FROM unnest($3::text[]) r(code)
-          WHERE NOT EXISTS (SELECT 1 FROM effective e WHERE e.permission_code=r.code))
-          AND EXISTS (SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
-          AND EXISTS (SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key=$4),
-          (SELECT min(boundary) FROM user_authority_boundaries b
-            CROSS JOIN LATERAL (VALUES(b.starts_at),(b.ends_at)) boundaries(boundary)
-            CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)
+        SELECT allowed AND clock_timestamp() < LEAST($6::timestamptz, boundary), boundary
+        FROM decision
         "#).bind(actor.identity.facility_id).bind(actor.identity.user_id)
-            .bind(required).bind(feature).fetch_one(&mut **tx),
+            .bind(required).bind(feature).bind(feature_default).bind(proof.valid_until)
+            .fetch_one(&mut **tx),
     ).await?;
     if !allowed {
         return Err(CareLifecycleError::Unavailable.into());
@@ -108,7 +169,12 @@ pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyh
     if let Some(boundary) = boundary {
         proof.valid_until = proof.valid_until.min(boundary);
     }
-    deadline_tx(tx, actor).await
+    // Credential freshness also depends on the current session's verification
+    // time. Every caller still checks the publication deadline after its work.
+    if proof.ordinary_reauth_required {
+        deadline_tx(tx, actor).await?;
+    }
+    Ok(())
 }
 
 fn authority_error(error: anyhow::Error) -> anyhow::Error {

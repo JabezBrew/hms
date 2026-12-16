@@ -20,7 +20,11 @@ pub(super) async fn begin<'a>(
 ) -> anyhow::Result<Transaction<'a, Postgres>> {
     purpose(actor)?;
     let mut tx = pool.begin().await?;
-    crate::laboratory_catalog::budget(&mut tx).await?;
+    hms_observability::observe_db_query(
+        "laboratory.clinical.timeout",
+        crate::laboratory_catalog::budget(&mut tx),
+    )
+    .await?;
     lifecycle::authority_tx(&mut tx, actor).await?;
     Ok(tx)
 }

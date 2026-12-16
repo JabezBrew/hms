@@ -373,6 +373,24 @@ Acceptance requires either:
 - a before/after report from the maintained harness, or
 - a documented blocker that explains why evidence cannot be collected yet.
 
+### Warm reads and durable authority
+
+Every protected read, including a conditional cache hit, checks the current
+session in the database. A warm request may read the facility network policy
+in the same statement. That policy belongs to one request. Never store it in
+the user cache or carry it across hydration waits. A live session deadline
+can shorten cached authority. Recheck the clock before using the result.
+
+Chronicle must resolve the patient and the caller's current access evidence
+before returning cached data or a 304. Emergency access still requires a
+valid grant and a successful audit. The laboratory catalog retains ordered
+identity locks, a locked policy, a fresh check of entitlements and grants
+after the locks and a final deadline check before publication.
+
+The [isolated medium workload](../performance/performance-budget.md#medium-ci-v2)
+reports live checks separately from the historical May comparison. A missing
+or duplicate session check cannot compensate for another request.
+
 ### Request pools and deadlines
 
 After the ordinary session, network and access checks, [heavy reads](../../backend-rs/crates/hms-api/src/services/README.md#database-pool-selection)
