@@ -11,6 +11,7 @@ Scope: HMS performance budgets, measurement records, and frontend/backend latenc
 | --- | --- |
 | `performance-budget.md` | p99/p95 budgets and acceptance gates. |
 | `rust-v2-performance-baseline.md` | Rust V2 baseline evidence and known results. |
+| [Challenged networks, Phase 1](2026-12-16-challenged-networks-phase-1.md) | Shell, transfer, PostgreSQL and socket measurements with remaining acceptance gaps. |
 | `2026-05-25-performance-coverage.md` | performance coverage report. |
 | `2026-05-30-rust-v2-slow-sql-followup.md` | slow SQL follow-up evidence. |
 | `ops-dashboard.md` | ops dashboard performance signal map. |
