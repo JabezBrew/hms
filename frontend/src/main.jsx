@@ -3,17 +3,27 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 import { publishBuildInfo } from './lib/build-info.js'
-import { isOpsDashboardHost } from './features/ops/host.js'
+import { registerOnLoad } from './lib/service-worker-registration.js'
+import UpdateNotice from './app/UpdateNotice.jsx'
+import { isStandaloneOpsDashboardHost, isOpsDashboardHost } from './features/ops/host.js'
 
 const RUM_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on'])
 
-publishBuildInfo()
+const build = publishBuildInfo()
+const root = createRoot(document.getElementById('root'))
+function renderShell(updateReady = false) {
+  root.render(
+    <StrictMode>
+      <App />
+      {updateReady && <UpdateNotice />}
+    </StrictMode>,
+  )
+}
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+renderShell()
+if (!isStandaloneOpsDashboardHost()) {
+  registerOnLoad(build, () => runAfterBoot(() => renderShell(true)))
+}
 
 function runAfterBoot(callback, timeout = 1500) {
   if (typeof window === 'undefined') {
@@ -36,8 +46,9 @@ function runAfterStartup(callback, delay = 12000) {
 function preloadLikelyPostLoginShell() {
   const pathname = window.location?.pathname || '/'
   const isPublicAuthRoute = pathname === '/login' || pathname.startsWith('/reset-password')
-  if (isPublicAuthRoute) {
-    void import('./app/AuthenticatedApp.jsx')
+  if (isPublicAuthRoute && navigator.onLine !== false) {
+    // A speculative download must not replace a working offline shell with an error.
+    void import('./app/AuthenticatedApp.jsx').catch(() => {})
   }
 }
 
@@ -65,12 +76,11 @@ async function startPostBootServices() {
     const { initBrowserRum } = await import('./lib/observability/rum.js')
     initBrowserRum()
   }
-  const { registerStaticAssetServiceWorker } = await import('./lib/service-worker-registration.js')
-  void registerStaticAssetServiceWorker()
 }
 
 runAfterStartup(() => {
-  void startPostBootServices()
+  // Optional telemetry must never interrupt an offline session.
+  if (navigator.onLine !== false) void startPostBootServices().catch(() => {})
 })
 
 runAfterBoot(() => {

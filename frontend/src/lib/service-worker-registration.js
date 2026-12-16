@@ -45,4 +45,17 @@ export async function registerStaticAssetServiceWorker({
   }
 }
 
+// Called once at application startup, outside the React mount lifecycle.
+export function registerOnLoad(build, onUpdate, options = {}) {
+  if (!canRegisterStaticAssetServiceWorker(options)) return
+  const worker = (options.navigatorObject || navigator).serviceWorker
+  worker.addEventListener('message', ({ source, data }) => {
+    if (source !== worker.controller || !source || data?.type !== 'hms-build-ready') return
+    if (data.commit !== build.commit || data.builtAt !== build.builtAt) onUpdate()
+  })
+  const register = () => { void registerStaticAssetServiceWorker(options) }
+  if (document.readyState === 'complete') register()
+  else window.addEventListener('load', register, { once: true })
+}
+
 export { STATIC_ASSET_SW_URL }

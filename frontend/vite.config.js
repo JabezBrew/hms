@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 import { visualizer } from "rollup-plugin-visualizer"
+import { swPrecache } from "./scripts/sw-precache.mjs"
 import { createPrivateProxyLogger } from "./scripts/private-proxy-logger.mjs"
 
 function readGitValue(command, fallback = null) {
@@ -51,6 +52,7 @@ export default defineConfig(({ mode }) => {
           })
         },
       },
+      swPrecache(buildInfo),
       react(),
       tailwindcss(),
       ...(analyze

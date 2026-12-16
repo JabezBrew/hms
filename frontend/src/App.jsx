@@ -29,11 +29,11 @@ function AppContent() {
   const isProtectedDeepLink = !isPublicAuthRoute && pathname !== '/'
 
   useEffect(() => {
-    if (isOpsHost || !isProtectedDeepLink) {
+    if (isOpsHost || !isProtectedDeepLink || navigator.onLine === false) {
       return
     }
 
-    void loadAuthenticatedApp()
+    void loadAuthenticatedApp().catch(() => {})
     void preloadCriticalRouteForPath(pathname)
   }, [isOpsHost, isProtectedDeepLink, pathname])
 
