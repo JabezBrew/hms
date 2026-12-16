@@ -11,7 +11,7 @@ async fn revalidate(
 ) -> Response {
     let mut request = Request::get(path)
         .header(IF_NONE_MATCH, tag)
-        .header("x-facility-code", "MAIN");
+        .header("x-facility-code", "FORGEDCANARY");
     if let Some(actor) = actor {
         request = request.header(AUTHORIZATION, actor.bearer());
     }
@@ -87,8 +87,15 @@ async fn hot_reads_and_catalogs_revalidate_only_with_current_access() {
     // A 304 can legitimately advertise the size of the matching 200 via
     // Content-Length. The payload histogram measures actual body bytes.
     let metrics = hms_observability::prometheus_metrics();
-    let labels =
-        r#"{route_pattern="/api/v2/wards/board",status_bucket="3xx",facility_safe="MAIN"}"#;
+    // Access was rechecked on the 304 and the limited user's 403. Only the
+    // anonymous 401 has no verified facility, despite the identical header.
+    assert!(!metrics.contains("FORGEDCANARY"));
+    for facility in ["HMS", "_unknown"] {
+        assert!(metrics.contains(&format!(
+            r#"hms_api_route_requests_total{{route_pattern="/api/v2/wards/board",status_bucket="4xx",facility_safe="{facility}"}} "#
+        )));
+    }
+    let labels = r#"{route_pattern="/api/v2/wards/board",status_bucket="3xx",facility_safe="HMS"}"#;
     let observed = |suffix: &str| {
         let prefix = format!("hms_api_response_payload_bytes_{suffix}{labels} ");
         metrics

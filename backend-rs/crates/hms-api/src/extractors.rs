@@ -297,6 +297,7 @@ pub(crate) async fn resolve_request(
         );
     }
 
+    crate::middleware::telemetry::record_authenticated_facility(&context.user);
     Ok(ResolvedRequest {
         context,
         network,
@@ -327,6 +328,7 @@ async fn resolve_authenticated_user(parts: &Parts, state: &AppState) -> Result<A
         ));
     }
 
+    crate::middleware::telemetry::record_authenticated_facility(&user);
     Ok(user)
 }
 

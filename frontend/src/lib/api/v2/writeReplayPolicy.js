@@ -7,6 +7,22 @@ IDEMPOTENT.add('POST /api/v2/nursing/outpatient-handovers/:id/void');
 IDEMPOTENT.add('POST /api/v2/discharges/:id/medical-summary');
 export const supportsCommandReplay = (method, route) => IDEMPOTENT.has(`${method} ${route}`);
 
+// Require the exact Axum error envelope, including its empty details. Comparing
+// the wire text also rejects duplicate JSON fields. Unknown variants stay
+// uncertain. This result never authorizes replay or confirms an earlier write.
+export function isPreHandlerRejection(response, url, dispatchId, text) {
+  const { headers } = response;
+  if (response.redirected || response.url !== new URL(url, window.location.href).href
+    || headers.get('x-request-id') !== dispatchId) return false;
+  const envelope = (code, message) => JSON.stringify({ error: { code, message, details: {} }, request_id: dispatchId });
+  const cache = headers.get('cache-control');
+  const retry = headers.get('retry-after');
+  return (cache === 'private, no-store' && retry === '1'
+    && text === envelope('admission_rejected', 'The service is busy. Try again shortly.'))
+    || (cache === 'no-store' && retry === null
+      && text === envelope('access_check_unavailable', 'Access could not be verified at this time.'));
+}
+
 // Pure intent/reference preparation loads only for an actual write or recovery read.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function canonical(value) { if (Array.isArray(value)) return value.map(canonical); if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().filter((key) => value[key] !== undefined).map((key) => [key, canonical(value[key])])); return value; }

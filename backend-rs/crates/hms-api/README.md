@@ -167,6 +167,58 @@ configuration before connection, unusable explicit endpoint without fallback,
 hostile 033 refusal and restored upgrade, plus disabled-auto-migration behavior.
 Existing API wire contracts are unchanged.
 
+## HTTP request admission
+
+Each API process reserves separate request slots for clinical work and
+operations. OmniSearch, dashboard and reporting traffic cannot take the slots
+reserved for authentication, triage, Chronicle, Ward Board and clinical
+writes. New routes use the operational lane until their method and route
+pattern appear in the [clinical list](src/middleware/admission/classify.rs).
+Readiness and metrics share two dedicated slots. Liveness GET and HEAD
+bypass the queues.
+
+| API environment setting | Default | Range |
+| --- | ---: | ---: |
+| `HMS_ADMISSION_CRITICAL_LIMIT` | 32 | 1–1024 active requests |
+| `HMS_ADMISSION_OPERATIONAL_LIMIT` | 6 | 1–1024 active requests before the authentication pool cap |
+| `HMS_ADMISSION_QUEUE_TIMEOUT_MS` | 175 | 1–250 ms |
+
+The operational lane runs at most one fewer request than the authentication
+pool has connections, with a minimum of one. With the default five authentication
+connections, this means four active and four waiting operational requests.
+A single authentication connection has to be shared. Other callers, including
+readiness checks, can still use the authentication pool.
+
+Each lane can queue as many requests as it can run. The queue deadline
+applies only while waiting for a slot. A full queue or expired wait returns
+HTTP 503 (`admission_rejected`) with `Retry-After: 1` and
+`Cache-Control: private, no-store` before the handler runs. Never automatically
+replay a clinical write after a 503 or a dropped connection. Follow the
+workflow's receipt and recovery rules.
+
+While an extractor is waiting for a request body, ten seconds without new
+data ends the read. A stalled login returns HTTP 408 (`request_body_timeout`).
+Empty frames do not extend the wait. An upload can take longer than ten
+seconds if data keeps arriving. Existing size limits and read deadlines
+still apply. The body timer cannot interrupt a write after extraction.
+
+Set whole numbers in the private Compose environment and recreate the API
+service to change limits. Missing settings use the defaults. Blank, malformed
+and out-of-range values prevent API startup. For a tuning trial, compare
+clinical p99, `hms_db_pool_wait_seconds` and the rate of
+`hms_api_admission_rejected_total` by route pattern under the same synthetic
+load. Rejections precede authentication, so `facility_safe` stays `_unknown`.
+Check CPU and database capacity across all replicas before raising limits.
+Restore the previous values and recreate the API if clinical latency or
+error rates rise.
+
+The API builds its OpenAPI document once per process before serving requests.
+A short-lived generator thread uses a 16 MiB stack. Only the compiled schema
+is retained as immutable JSON. Requests for `/api/v2/openapi.json` still pass
+through operational admission and network policy. If the generator cannot
+start or returns an error, this endpoint returns HTTP 503
+(`openapi_unavailable`) until restart. No request retries schema generation.
+
 ## Authentication Safety
 
 Access tokens carry the original credential authentication time separately

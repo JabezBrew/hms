@@ -55,6 +55,67 @@ impl Default for OpsPrometheusConfig {
     }
 }
 
+/// Independent per-process execution slots. Each lane may queue one more
+/// request per slot while waiting for an active request to finish.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AdmissionConfig {
+    pub critical_limit: usize,
+    pub operational_limit: usize,
+    pub queue_timeout: Duration,
+}
+
+impl Default for AdmissionConfig {
+    fn default() -> Self {
+        Self {
+            critical_limit: 32,
+            operational_limit: 6,
+            queue_timeout: Duration::from_millis(175),
+        }
+    }
+}
+
+impl AdmissionConfig {
+    const CRITICAL: &'static str = "HMS_ADMISSION_CRITICAL_LIMIT";
+    const OPERATIONAL: &'static str = "HMS_ADMISSION_OPERATIONAL_LIMIT";
+    const TIMEOUT: &'static str = "HMS_ADMISSION_QUEUE_TIMEOUT_MS";
+
+    fn from_env(
+        lookup: impl Fn(&'static str) -> Result<String, env::VarError>,
+    ) -> anyhow::Result<Self> {
+        let setting = |name| match lookup(name) {
+            Ok(value) => parse_usize(&value, name).map(Some),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(env::VarError::NotUnicode(_)) => bail!("{name} must be an integer"),
+        };
+        let defaults = Self::default();
+        let limits = Self {
+            critical_limit: setting(Self::CRITICAL)?.unwrap_or(defaults.critical_limit),
+            operational_limit: setting(Self::OPERATIONAL)?.unwrap_or(defaults.operational_limit),
+            queue_timeout: setting(Self::TIMEOUT)?
+                .map(|ms| Duration::from_millis(ms as u64))
+                .unwrap_or(defaults.queue_timeout),
+        };
+        limits.validate()?;
+        Ok(limits)
+    }
+
+    pub(crate) fn validate(self) -> anyhow::Result<()> {
+        // Cap retained requests as well as running work even on misconfiguration.
+        for (name, limit) in [
+            (Self::CRITICAL, self.critical_limit),
+            (Self::OPERATIONAL, self.operational_limit),
+        ] {
+            if !(1..=1024).contains(&limit) {
+                bail!("{name} must be between 1 and 1024");
+            }
+        }
+        if !(Duration::from_millis(1)..=Duration::from_millis(250)).contains(&self.queue_timeout) {
+            bail!("{} must be between 1 and 250 milliseconds", Self::TIMEOUT);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountSetupDeliveryMode {
     Disabled,
@@ -137,6 +198,7 @@ pub struct Config {
     pub session_absolute_timeout: Duration,
     pub auth_cache_max_entries: usize,
     pub password_work_max_concurrency: usize,
+    pub admission: AdmissionConfig,
     pub cookie_secure: bool,
     pub deployment_profile: DeploymentProfile,
     pub auto_migrate: bool,
@@ -332,6 +394,7 @@ impl Config {
             session_absolute_timeout,
             auth_cache_max_entries,
             password_work_max_concurrency,
+            admission: AdmissionConfig::from_env(env::var)?,
             cookie_secure,
             deployment_profile,
             auto_migrate,
@@ -374,6 +437,7 @@ impl Config {
             session_absolute_timeout: Duration::from_secs(8 * 60 * 60),
             auth_cache_max_entries: 16_384,
             password_work_max_concurrency: 8,
+            admission: AdmissionConfig::default(),
             cookie_secure: false,
             deployment_profile: DeploymentProfile::Hospital,
             auto_migrate: true,
@@ -698,6 +762,84 @@ fn validate_webauthn_config(
         bail!("WebAuthn RP configuration must be valid")
     }
     Ok(config)
+}
+
+#[cfg(test)]
+mod admission_config_tests {
+    use super::*;
+
+    #[test]
+    fn missing_settings_use_the_same_defaults_in_runtime_and_test_routers() {
+        let runtime = AdmissionConfig::from_env(|_| Err(env::VarError::NotPresent)).unwrap();
+        let test = Config::for_tests_with_database_url("synthetic".to_owned());
+        assert_eq!(runtime, test.admission);
+        assert_eq!(runtime.critical_limit, 32);
+        assert_eq!(runtime.operational_limit, 6);
+        assert_eq!(runtime.queue_timeout, Duration::from_millis(175));
+    }
+
+    #[test]
+    fn independent_limits_accept_inclusive_bounds() {
+        let limits = AdmissionConfig::from_env(|name| match name {
+            "HMS_ADMISSION_CRITICAL_LIMIT" => Ok("1024".into()),
+            "HMS_ADMISSION_OPERATIONAL_LIMIT" => Ok("1".into()),
+            "HMS_ADMISSION_QUEUE_TIMEOUT_MS" => Ok("250".into()),
+            _ => Err(env::VarError::NotPresent),
+        })
+        .unwrap();
+        assert_eq!(limits.critical_limit, 1024);
+        assert_eq!(limits.operational_limit, 1);
+        assert_eq!(limits.queue_timeout, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn direct_configuration_must_also_fit_the_queue_and_slot_bounds() {
+        let mut limits = AdmissionConfig {
+            queue_timeout: Duration::from_millis(1),
+            ..AdmissionConfig::default()
+        };
+        assert!(limits.validate().is_ok());
+        limits.queue_timeout = Duration::ZERO;
+        assert!(limits.validate().is_err());
+        limits.queue_timeout = Duration::from_millis(175);
+        limits.critical_limit = 0;
+        assert!(limits.validate().is_err());
+        limits.critical_limit = usize::MAX;
+        assert!(limits.validate().is_err());
+    }
+
+    #[test]
+    fn malformed_or_excessive_settings_fail_without_echoing_values() {
+        for (name, excessive) in [
+            (AdmissionConfig::CRITICAL, "1025"),
+            (AdmissionConfig::OPERATIONAL, "1025"),
+            (AdmissionConfig::TIMEOUT, "251"),
+        ] {
+            for value in [
+                "",
+                "0",
+                "-1",
+                "synthetic",
+                "18446744073709551616",
+                excessive,
+            ] {
+                let error = AdmissionConfig::from_env(|key| {
+                    if key == name {
+                        Ok(value.to_owned())
+                    } else {
+                        Err(env::VarError::NotPresent)
+                    }
+                })
+                .unwrap_err();
+                assert!(error.to_string().contains(name));
+                assert!(!format!("{error:#}").contains("synthetic"));
+            }
+        }
+        let error =
+            AdmissionConfig::from_env(|_| Err(env::VarError::NotUnicode("synthetic".into())))
+                .unwrap_err();
+        assert!(!format!("{error:#}").contains("synthetic"));
+    }
 }
 
 #[cfg(test)]

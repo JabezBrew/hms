@@ -28,20 +28,26 @@ async fn health_endpoints_use_standard_envelope_and_request_id() {
 
 #[tokio::test]
 async fn openapi_contains_foundation_paths() {
-    let response = app()
-        .await
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/api/v2/openapi.json")
-                .body(Body::empty())
-                .expect("request builds"),
-        )
-        .await
-        .expect("openapi request succeeds");
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = json_body(response).await;
+    let app = app().await;
+    let request = || {
+        Request::get("/api/v2/openapi.json")
+            .body(Body::empty())
+            .expect("request builds")
+    };
+    let (first, second) = tokio::join!(app.clone().oneshot(request()), app.oneshot(request()));
+    let first = first.expect("first OpenAPI request succeeds");
+    let second = second.expect("second OpenAPI request succeeds");
+    for response in [&first, &second] {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "application/json");
+    }
+    let first = to_bytes(first.into_body(), usize::MAX).await.unwrap();
+    let second = to_bytes(second.into_body(), usize::MAX).await.unwrap();
+    assert!(
+        first == second,
+        "concurrent reads must return the same schema"
+    );
+    let body: Value = serde_json::from_slice(&first).expect("served OpenAPI parses");
     let schema_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi/hms-v2.openapi.json");
     let saved: serde_json::Value =

@@ -1,23 +1,36 @@
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, HttpBody};
 use axum::extract::{MatchedPath, Request};
 use axum::http::header::CONTENT_LENGTH;
-use axum::http::HeaderMap;
+use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
+use hms_domain::auth::AuthUser;
 use tracing::{debug, info, warn};
 
+use crate::middleware::admission::AdmissionRejected;
 use crate::middleware::request_id::{current_request_id, RequestId};
 
 const SLOW_REQUEST_LOG_THRESHOLD: Duration = Duration::from_millis(100);
+
+tokio::task_local! {
+    static VERIFIED_FACILITY: Cell<Option<String>>;
+}
+
+// Only the authenticated user's database-backed facility can supply a label.
+// A request may fail or time out before the extractors complete.
+pub(crate) fn record_authenticated_facility(user: &AuthUser) {
+    let _ = VERIFIED_FACILITY.try_with(|facility| facility.set(Some(user.facility_code.clone())));
+}
 
 pub async fn layer(
     matched_path: Option<MatchedPath>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    let method = request.method().as_str().to_owned();
+    let method = request.method().clone();
     let route_pattern = matched_path
         .as_ref()
         .map(|path| path.as_str().to_owned())
@@ -27,18 +40,32 @@ pub async fn layer(
         .get::<RequestId>()
         .map(|request_id| request_id.0.clone())
         .unwrap_or_else(current_request_id);
-    let facility_safe = facility_safe_from_headers(request.headers());
     let started_at = Instant::now();
 
-    let (mut response, request_metrics) =
-        hms_observability::with_request_metrics_recorder(next.run(request)).await;
+    let ((mut response, facility), request_metrics) =
+        hms_observability::with_request_metrics_recorder(VERIFIED_FACILITY.scope(
+            Cell::new(None),
+            async move {
+                let response = next.run(request).await;
+                (response, VERIFIED_FACILITY.with(Cell::take))
+            },
+        ))
+        .await;
     let status = response.status().as_u16();
     let status_bucket = hms_observability::status_bucket_from_code(status);
     let payload_bytes = response_payload_bytes(&response);
     let elapsed = started_at.elapsed();
+    let rejected = response.extensions().get::<AdmissionRejected>().is_some();
+    // The metrics encoder maps empty input to its canonical "_unknown" label.
+    let facility_safe = facility.as_deref().unwrap_or_default();
+    let method = match method.as_str() {
+        known @ ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "CONNECT"
+        | "TRACE") => known,
+        _ => "OTHER",
+    };
 
     hms_observability::record_http_request(
-        &method,
+        method,
         &route_pattern,
         status,
         elapsed,
@@ -47,12 +74,29 @@ pub async fn layer(
     hms_observability::record_http_route_metrics(
         &route_pattern,
         status_bucket,
-        &facility_safe,
+        facility_safe,
         elapsed,
         payload_bytes,
         &request_metrics,
     );
-    if status >= 500 {
+    if rejected {
+        // The rejection counter records every shed request. Avoid a warning
+        // storm and do not log the incoming request ID before admission.
+        debug!(route = %route_pattern, duration_ms = elapsed.as_millis(), "request shed");
+    } else if matches!(
+        response.status(),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT
+    ) {
+        // A stalled upload or access check may never have established identity.
+        warn!(
+            method = %method,
+            route = %route_pattern,
+            status = status,
+            duration_ms = elapsed.as_millis(),
+            db_query_count = request_metrics.db_query_count,
+            "request timed out"
+        );
+    } else if status >= 500 {
         warn!(
             request_id = %request_id,
             method = %method,
@@ -88,14 +132,6 @@ pub async fn layer(
     // contract tests without exposing diagnostics in the HTTP payload or headers.
     response.extensions_mut().insert(request_metrics);
     response
-}
-
-fn facility_safe_from_headers(headers: &HeaderMap) -> String {
-    headers
-        .get("x-facility-code")
-        .and_then(|value| value.to_str().ok())
-        .map(hms_observability::sanitize_facility_safe)
-        .unwrap_or_else(|| "_unknown".to_owned())
 }
 
 fn response_payload_bytes(response: &Response) -> Option<u64> {

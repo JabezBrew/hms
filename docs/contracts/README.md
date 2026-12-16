@@ -390,6 +390,23 @@ prove that a session expired. Mutation handlers retain their existing
 receipt and reconciliation requirements. A missing commit acknowledgement
 must never trigger automatic replay.
 
+### Admission and overload
+
+[HTTP admission](../../backend-rs/crates/hms-api/README.md#http-request-admission)
+runs before access checks. Clinical traffic has its own 32 active slots per
+process. Operational work defaults to four effective slots after reserving
+authentication capacity. Each lane can queue one additional wave for up
+to 175 ms. A single authentication connection must be shared. A stalled
+body read times out after ten seconds without data. This timer does not
+cancel a handler that has already read its input.
+
+Rejection before dispatch returns 503 with `admission_rejected`,
+`Retry-After: 1` and `private, no-store`. Count it using the matched route
+pattern, status bucket and unknown facility. A request header is never
+proof of the facility. For writes, only the exact dispatch-bound denial
+can clear that attempt. Preserve earlier uncertainty and require explicit
+reconciliation before any retry of a possibly committed command.
+
 ### Static catalog previews
 
 Only the closed `STATIC_CATALOG` schema can persist a catalog preview.

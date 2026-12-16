@@ -1,3 +1,7 @@
+use std::sync::OnceLock;
+use std::thread;
+
+use axum::body::Bytes;
 use serde_json::Value;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::OpenApi as OpenApiDocument;
@@ -1899,10 +1903,55 @@ impl Modify for SecurityAddon {
     }
 }
 
+// The generated utoipa function can exceed a Tokio worker's stack on ARM64.
+// Build and drop the full tree on one short-lived, explicitly sized thread.
+// Only the compact JSON made from compiled schema metadata survives the join.
+fn generate_document() -> Result<Bytes, &'static str> {
+    thread::Builder::new()
+        .name("hms-openapi".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let document = serde_json::to_value(HmsV2OpenApi::openapi())?;
+            serde_json::to_vec(&document).map(Bytes::from)
+        })
+        .map_err(|_| "generator thread unavailable")?
+        .join()
+        .map_err(|_| "generator thread failed")?
+        .map_err(|_| "document serialization failed")
+}
+
+pub(crate) fn openapi_bytes() -> Option<Bytes> {
+    static DOCUMENT: OnceLock<Option<Bytes>> = OnceLock::new();
+    // Cache a failed initialization too. A request cannot trigger retries.
+    DOCUMENT
+        .get_or_init(|| match generate_document() {
+            Ok(document) => Some(document),
+            Err(reason) => {
+                tracing::error!(reason, "OpenAPI document unavailable");
+                None
+            }
+        })
+        .clone()
+}
+
 pub fn openapi_value() -> Value {
-    serde_json::to_value(HmsV2OpenApi::openapi()).expect("OpenAPI document serializes")
+    let document = openapi_bytes().expect("OpenAPI document available");
+    serde_json::from_slice(&document).expect("generated OpenAPI JSON parses")
 }
 
 pub fn openapi_json() -> serde_json::Result<String> {
     serde_json::to_string_pretty(&openapi_value())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_document_shares_one_immutable_buffer() {
+        let first = openapi_bytes().unwrap();
+        let second = openapi_bytes().unwrap();
+        assert!(!first.is_empty());
+        assert_eq!(first.as_ptr(), second.as_ptr());
+    }
 }

@@ -33,6 +33,7 @@ use crate::auth::{issue_access_token, verify_access_token, AccessClaims};
 use crate::config::{
     AccountSetupDeliveryMode, Config, DatabasePoolMode, OpsAuthMode, OpsPrometheusConfig,
 };
+use crate::middleware::admission::Admission;
 use crate::ops_auth::{CloudflareAccessError, CloudflareAccessIdentity, CloudflareAccessVerifier};
 use crate::passwords::hash_password;
 use crate::response::CachedJsonBytes;
@@ -80,6 +81,7 @@ struct AppStateInner {
     auth_cache: AuthCache,
     hot_read_cache: HotReadCache,
     password_work_limiter: Arc<Semaphore>,
+    admission: Arc<Admission>,
     dashboard_refresh_gate: DashboardRefreshGate,
     cloudflare_access: Option<CloudflareAccessVerifier>,
     account_setup_deliveries: Mutex<Vec<AccountSetupDeliveryRecord>>,
@@ -855,6 +857,11 @@ impl AppState {
         let started_at = Utc::now();
         let auth_cache_max_entries = config.auth_cache_max_entries;
         let password_work_max_concurrency = config.password_work_max_concurrency;
+        config.admission.validate()?;
+        let admission = Arc::new(Admission::new(
+            config.admission,
+            auth_pool_max_connections(config.database_max_connections),
+        ));
         let (main_min, auth_min) = application_pool_min_connections(&config.environment);
         let transaction_pooling = config.database_pool_mode == DatabasePoolMode::Transaction;
         let pool = hms_db::pool::connect_with_statement_timeout(
@@ -968,6 +975,7 @@ impl AppState {
                 auth_cache: AuthCache::new(auth_cache_max_entries),
                 hot_read_cache: HotReadCache::new(HOT_READ_CACHE_MAX_ENTRIES),
                 password_work_limiter: Arc::new(Semaphore::new(password_work_max_concurrency)),
+                admission,
                 dashboard_refresh_gate: DashboardRefreshGate::default(),
                 cloudflare_access,
                 account_setup_deliveries: Mutex::new(Vec::new()),
@@ -1036,6 +1044,10 @@ impl AppState {
             close_pool(&self.inner.auth_pool),
             close_pool(&self.inner.background_pool),
         );
+    }
+
+    pub(crate) fn admission(&self) -> Arc<Admission> {
+        Arc::clone(&self.inner.admission)
     }
 
     pub fn rum_enabled(&self) -> bool {

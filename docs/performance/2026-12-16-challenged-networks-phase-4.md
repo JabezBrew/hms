@@ -54,3 +54,46 @@ passed 5,404 tests, lint, production build, bundle budgets, client generation
 check and two proxy privacy tests. Initial JS and CSS stayed at 175,610
 gzip bytes and 151,008 Brotli bytes. All 945 ops tests and base, local and
 tunnel Compose validations passed after fixing the retained-release fixtures.
+
+## 4B. Admission under a burst
+
+A temporary Axum probe switched the actual admission middleware off and on.
+Controlled handlers shared a five-permit semaphore, standing in for a
+contended resource. In each of 20 rounds, dispatch 32 searches before ten
+authentication reads. Hold searches for 240 ms. Authentication needs one
+slot for a nominal millisecond. This measures admission behavior, excluding
+real SQL, network, login and browser work.
+
+| Result | Without admission | With admission |
+| --- | ---: | ---: |
+| Successful authentication requests | 200 / 200 | 200 / 200 |
+| Authentication p95 / p99 ms | 247.350 / 247.401 | 22.721 / 23.016 |
+| Successful searches | 640 / 640 | 80 / 640 |
+| Successful search p95 / p99 ms | 242.765 / 242.793 | 244.102 / 244.244 |
+| Immediate overload responses | 0 | 480 |
+| Overload responses after waiting | 0 | 80 |
+| Successful requests per second | 169.89 | 57.60 |
+| Unexpected errors | 0 | 0 |
+
+Four operational requests ran and four could queue per burst. An overflow
+response took 0.088 ms at p99. Queued rejections took 177.763 ms at p99
+against the 175 ms timer, including scheduling. These responses are 503
+with one second of retry guidance. A rejected write cannot be replayed
+automatically. The protection trades operational throughput for predictable
+clinical access. Database locks, CPU and the underlying network are shared.
+With only one authentication connection the API cannot reserve a separate
+slot. A client sending intermittent bytes can hold an active upload until
+the normal size limit. See [admission settings](../../backend-rs/crates/hms-api/README.md#http-request-admission).
+
+The API builds one immutable OpenAPI response on a dedicated stack and
+serves its bytes on demand. This addresses a schema-generation stack failure
+seen with older ARM64 images during edge testing. The artifact and public
+HTTP schema are unchanged.
+
+**Verification.** All 330 guarded Rust checks passed, including the
+temporary burst comparison, response parity with the checked-in schema,
+the stalled login and a 512 KiB body delivered over 12 seconds. The
+frontend passed 5,426 tests, lint, build, budgets, client generation
+check and both privacy tests. Initial JS and CSS changed from 175,610
+to 175,765 gzip bytes, with Brotli unchanged at 151,008 bytes. All
+948 ops tests and the three Compose configurations passed.

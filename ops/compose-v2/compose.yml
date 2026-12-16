@@ -137,6 +137,9 @@ services:
       # LISTEN needs one session on the local PostgreSQL server. The unset-only
       # default lets a deliberately empty value select the sampler instead.
       HMS_DIRECT_DATABASE_URL: ${HMS_DIRECT_DATABASE_URL-postgres://${DB_USER:-hms}:${DB_PASSWORD:?set DB_PASSWORD in ops/compose-v2/.env}@db:5432/${DB_NAME:-hms}}
+      HMS_ADMISSION_CRITICAL_LIMIT: ${HMS_ADMISSION_CRITICAL_LIMIT-32}
+      HMS_ADMISSION_OPERATIONAL_LIMIT: ${HMS_ADMISSION_OPERATIONAL_LIMIT-6}
+      HMS_ADMISSION_QUEUE_TIMEOUT_MS: ${HMS_ADMISSION_QUEUE_TIMEOUT_MS-175}
     expose:
       - "8080"
     depends_on:

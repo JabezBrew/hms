@@ -42,6 +42,14 @@ Rust V2 mode through generated `/api/v2` helpers.
   `acknowledgeWriteResponse(response)` only after a validated receipt. Metadata is
   nonenumerable and never includes the original request body. Recovery reads are
   best-effort bookkeeping and must not prevent authorized clinical reads.
+- For a tracked write, the transport sends a fresh opaque `X-Request-ID`
+  when `crypto.randomUUID` is available and the caller supplied no ID.
+  A 503 can reject that dispatch only when the requested URL, response header,
+  error body and cache and retry headers match the API's exact pre-handler
+  `admission_rejected` or `access_check_unavailable` response. If a proxy
+  changes the response or a caller supplies its own ID, retain uncertainty.
+  A refused retry leaves the earlier attempt unresolved. Neither response
+  triggers automatic replay.
 
 ## Verification
 

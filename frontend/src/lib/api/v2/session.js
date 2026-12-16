@@ -304,13 +304,20 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   // A hover never counts as the user's review of an uncertain write. Denials
   // still invalidate any prior evidence, even on a speculative transport.
   const readEvidence = !tracked && !speculative && originPrincipal?.id ? captureWriteRecoveryRead() : [];
+  const headers = { ...headerSnapshot };
+  let dispatchId;
   try {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (currentNetworkAuthorityScope() !== originAuthority || getV2ClientScopeKey() !== originTransport) throw apiErrorFromEnvelope(403, { error: { code: 'request_scope_changed', message: 'The request context changed. Review this workflow before submitting it again.' } });
     assertNetworkRequestAllowed({ method, path, transportScope: originTransport });
     assertSessionReady();
+    // Bind any pre-handler rejection to this dispatch, including an explicit
+    // retry of an earlier command. A caller-provided ID cannot prove freshness.
+    if (attempt && typeof crypto?.randomUUID === 'function' && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
+      dispatchId = crypto.randomUUID();
+      headers['X-Request-ID'] = dispatchId;
+    }
   } catch (error) { rejectWriteAttempt(attempt); throw error; }
-  const headers = { ...headerSnapshot };
   if (conditional?.tag) headers['If-None-Match'] = conditional.tag;
 
   if (body !== undefined && !(body instanceof FormData) && !headers['Content-Type']) {
@@ -400,9 +407,17 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     && (!conditional || (admittedReadOwner === observeReadOwner() && conditional.current() && sameReadOwner()));
   const revalidated = method === 'GET' && response.status === 304;
   let data;
+  let rejectedBeforeHandler = false;
   try {
     if (revalidated && (!conditional || !currentRead())) throw new DOMException('The response context changed.', 'AbortError');
-    data = revalidated ? conditional.reuse(response) : await parseResponseBody(response);
+    if (dispatchId && response.status === 503 && response.headers.get('content-type') === 'application/json') {
+      const text = await response.text();
+      data = JSON.parse(text);
+      const { isPreHandlerRejection } = await import('./writeReplayPolicy');
+      rejectedBeforeHandler = !signal?.aborted && isPreHandlerRejection(response, url, dispatchId, text);
+    } else {
+      data = revalidated ? conditional.reuse(response) : await parseResponseBody(response);
+    }
   } catch (error) {
     if (forbidden) data = { error: { code: 'request_denied', message: 'This request is not permitted in the current access context.' } };
     else { markWriteAttemptUncertain(attempt); attachWriteResponseMetadata(error, attempt); throw error; }
@@ -461,7 +476,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     return data;
   }
 
-  if (response.status >= 500 || String(data?.error?.code || '').endsWith('_unconfirmed')) markWriteAttemptUncertain(attempt);
+  if ((response.status >= 500 && !rejectedBeforeHandler) || String(data?.error?.code || '').endsWith('_unconfirmed')) markWriteAttemptUncertain(attempt);
   else rejectWriteAttempt(attempt);
 
   if (

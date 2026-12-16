@@ -24,6 +24,17 @@ runtimes.
 - New route families should update route normalization so ops dashboards remain
   useful without leaking identifiers.
 
+## API admission rejections
+
+`hms_api_admission_rejected_total` counts each HTTP 503 issued by the API
+concurrency limiter once. Other 503 responses, including failed readiness
+checks, do not increment this counter. The API exports HELP and TYPE on
+startup and creates a series on the first rejection for each route.
+
+Use the matched Axum route template for `route_pattern`. The status bucket is
+`5xx`. Admission precedes authentication, so `facility_safe` stays
+`_unknown`. Never derive these labels from request headers, paths or queries.
+
 ## Verification
 
 Run from `backend-rs/`:

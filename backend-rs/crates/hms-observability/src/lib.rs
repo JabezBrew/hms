@@ -403,6 +403,9 @@ static HTTP_REQUEST_METRICS: OnceLock<
 static API_ROUTE_METRICS: OnceLock<
     RwLock<BTreeMap<RouteMetricKey, Arc<RouteDurationMetricValue>>>,
 > = OnceLock::new();
+static ADMISSION_REJECTED_METRICS: OnceLock<
+    RwLock<BTreeMap<RouteMetricKey, Arc<RouteCounterMetricValue>>>,
+> = OnceLock::new();
 static DASHBOARD_READ_METRICS: OnceLock<
     RwLock<BTreeMap<RouteMetricKey, Arc<RouteDurationMetricValue>>>,
 > = OnceLock::new();
@@ -592,6 +595,13 @@ pub fn record_http_route_metrics(
     }
 }
 
+/// Count one 503 from admission control. Pass only the router's matched
+/// template. Admission precedes authentication, so no facility is trusted.
+pub fn record_admission_rejected(matched_path: &str) {
+    let key = route_metric_key(matched_path, status_bucket_from_code(503), "");
+    route_counter_metric(admission_rejected_metrics(), key).increment_by(1);
+}
+
 pub fn record_request_context_cache_hit(route_pattern: &str, facility_safe: &str) {
     let key = route_metric_key(route_pattern, "unknown", facility_safe);
     route_counter_metric(request_context_cache_hit_metrics(), key).increment_by(1);
@@ -726,6 +736,14 @@ pub fn prometheus_metrics() -> String {
         "hms_api_route_requests_total",
         "Total HTTP requests by route pattern, status bucket, and safe facility.",
         &api_route_metrics,
+    );
+    append_route_counter(
+        &mut body,
+        "hms_api_admission_rejected_total",
+        "Total HTTP requests rejected with 503 by API concurrency admission control.",
+        &admission_rejected_metrics()
+            .read()
+            .expect("admission rejection metrics lock poisoned"),
     );
     append_route_duration_histogram(
         &mut body,
@@ -1024,6 +1042,10 @@ pub fn reset_metrics_for_tests() {
         .write()
         .expect("api route metrics lock poisoned")
         .clear();
+    admission_rejected_metrics()
+        .write()
+        .expect("admission rejection metrics lock poisoned")
+        .clear();
     dashboard_read_metrics()
         .write()
         .expect("dashboard metrics lock poisoned")
@@ -1093,6 +1115,11 @@ fn http_request_metrics(
 
 fn api_route_metrics() -> &'static RwLock<BTreeMap<RouteMetricKey, Arc<RouteDurationMetricValue>>> {
     API_ROUTE_METRICS.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+fn admission_rejected_metrics(
+) -> &'static RwLock<BTreeMap<RouteMetricKey, Arc<RouteCounterMetricValue>>> {
+    ADMISSION_REJECTED_METRICS.get_or_init(|| RwLock::new(BTreeMap::new()))
 }
 
 fn dashboard_read_metrics(
@@ -2237,6 +2264,40 @@ mod tests {
     }
 
     #[test]
+    fn admission_counter_only_counts_explicit_rejections_by_route_template() {
+        let _guard = TEST_LOCK.lock().expect("test lock is available");
+        reset_metrics_for_tests();
+        record_http_route_metrics(
+            "/api/v2/health/ready",
+            "503",
+            "MAIN",
+            Duration::from_millis(1),
+            None,
+            &RequestMetricsSnapshot::default(),
+        );
+        let before = prometheus_metrics();
+        assert!(before.contains("# HELP hms_api_admission_rejected_total "));
+        assert!(before.contains("# TYPE hms_api_admission_rejected_total counter\n"));
+        assert!(!before.contains("hms_api_admission_rejected_total{"));
+
+        record_admission_rejected("/api/v2/search/omni");
+        record_admission_rejected("/api/v2/patients/:id/chronicle");
+        record_admission_rejected("/api/v2/search/omni");
+        let metrics = prometheus_metrics();
+        let samples: Vec<_> = metrics
+            .lines()
+            .filter(|line| line.starts_with("hms_api_admission_rejected_total{"))
+            .collect();
+        assert_eq!(
+            samples,
+            [
+                r#"hms_api_admission_rejected_total{route_pattern="/api/v2/patients/:id/chronicle",status_bucket="5xx",facility_safe="_unknown"} 1"#,
+                r#"hms_api_admission_rejected_total{route_pattern="/api/v2/search/omni",status_bucket="5xx",facility_safe="_unknown"} 2"#,
+            ]
+        );
+    }
+
+    #[test]
     fn metric_labels_are_sanitized_before_export() {
         let _guard = TEST_LOCK.lock().expect("test lock is available");
         reset_metrics_for_tests();
@@ -2405,6 +2466,7 @@ mod tests {
                             1,
                         );
                         record_db_query("auth.request_context_facts", Duration::from_millis(2));
+                        record_admission_rejected("/api/v2/search/omni");
                     }
                 });
             }
@@ -2421,6 +2483,9 @@ mod tests {
         )));
         assert!(metrics.contains(&format!(
             "hms_db_query_duration_seconds_count{{query=\"auth.request_context_facts\"}} {expected}"
+        )));
+        assert!(metrics.contains(&format!(
+            r#"hms_api_admission_rejected_total{{route_pattern="/api/v2/search/omni",status_bucket="5xx",facility_safe="_unknown"}} {expected}"#
         )));
     }
 }
