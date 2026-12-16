@@ -3,7 +3,7 @@
 This kit deploys the Rust HMS V2 API and the maintained React/Vite frontend in
 `rust-v2` mode for one client per VPS/VM. It runs Caddy, the React static
 frontend, `hms-api`, `hms-worker`, one-shot `hms-migrator`, Postgres,
-PgBouncer, and Redis.
+and PgBouncer. Redis is optional on single-replica hosts.
 
 The Oracle synthetic profile supports an explicit
 [prebuilt ARM64 release mode](../free-testing/PREBUILT_RELEASES.md). Use its
@@ -81,6 +81,14 @@ and hides routes/actions through typed route metadata and `AccessGate`.
 
 ## First Deploy
 
+For an existing VM upgrading to optional Redis, update the checkout to the
+reviewed release **before** running `ops/compose-v2/deploy.sh --skip-pull`
+for this transition. An older running script can otherwise load new Compose
+files with the previous service selection. Follow the [database maintenance
+steps](#database-resources-and-private-diagnostics) before deployment.
+For all manual Compose commands with bundled Redis, including validation
+and recovery, use the [Redis profile options](#optional-redis-on-a-single-vm).
+
 On the VPS:
 
 ```bash
@@ -107,7 +115,7 @@ Deploy:
 ops/compose-v2/deploy.sh
 ```
 
-The deploy script validates Compose, starts Postgres/Redis/PgBouncer, runs the
+The deploy script validates Compose, starts Postgres, PgBouncer and any selected Redis service, runs the
 backup gate for production, builds images, runs `hms-migrator check-db`, runs
 `hms-migrator`, starts `hms-api`, `hms-worker`, frontend, and Caddy, then checks
 the public edge URL when configured:
@@ -178,10 +186,11 @@ inside the VPS network or through a private monitoring sidecar.
 
 The V2 Compose stack includes a private Prometheus service that scrapes the
 Rust API inside Docker at `hms-api:8080/api/v2/metrics`. It has no published
-host port and must not be routed through Caddy:
+host port and must not be routed through Caddy. On a running deployment,
+start the sidecar without recreating its dependencies.
 
 ```bash
-docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml up -d prometheus
+docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml up -d --no-deps prometheus
 ```
 
 Grafana is included only as an engineer fallback/debug console. It binds to
@@ -189,7 +198,7 @@ Grafana is included only as an engineer fallback/debug console. It binds to
 Prometheus datasource, and must be opened through SSH tunneling:
 
 ```bash
-docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml up -d grafana
+docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml up -d --no-deps grafana
 ssh -L 3001:127.0.0.1:3001 hms-staging
 ```
 
@@ -233,9 +242,38 @@ users. `HMS_OPS_OPERATOR_EMAILS` is now a legacy/hybrid fallback for the
 `hms_permission` auth mode only. Do not point this route at Grafana or
 Prometheus.
 
+### Optional Redis on a single VM
+
+New installations leave `HMS_REDIS_ADDR` empty. The API uses its own
+in-process caches. It skips Redis readiness checks and the Compose default
+omits the Redis service. Enabling Redis does not provide distributed cache
+invalidation or make multiple API replicas safe.
+
+For the bundled service, set `HMS_REDIS_ADDR=redis:6379` in the private
+file. Existing files with this setting keep Redis. The wrappers select
+`redis-scale`, restore the previous database defaults of 1200m and one CPU
+and retain the Redis volume. Explicit nonempty `POSTGRES_MEM_LIMIT` and
+`POSTGRES_CPUS` values still take precedence. For direct Compose commands
+with the bundled service, use the matching model.
+
+```bash
+docker compose --env-file ops/compose-v2/redis-scale.defaults \
+  --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml \
+  --profile redis-scale config -q
+```
+
+To retire an existing bundled service, verify that no other workload uses it
+and follow the database maintenance steps below before changing the private
+file. Clear `HMS_REDIS_ADDR`, redeploy and check API readiness and the
+effective database limits. A disabled profile can leave a previous container
+running. Verify its project and ownership before stopping just that project's
+Redis service during the maintenance window. Preserve the volume for rollback.
+To reverse the change, restore the private setting and redeploy with the
+original limits. Update any separate Redis monitoring alongside the service.
+
 ### Database resources and private diagnostics
 
-The local database defaults to a 1200m limit, 256MB shared buffers and a
+The local database defaults to a 1456m limit, 1.25 CPUs, 256MB shared buffers and a
 1GB planner cache estimate. See `env.example` for overrides. Budget for
 concurrent [per-operation memory](https://www.postgresql.org/docs/16/runtime-config-resource.html),
 maintenance, other containers and the OS. The command disables statement

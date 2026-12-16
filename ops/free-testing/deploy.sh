@@ -42,6 +42,7 @@ if [ "$PUBLIC" = true ]; then set -- "$@" --public; fi
 env_value() { awk -F= -v key="$1" '$1 == key {sub(/^[^=]*=/, ""); print; exit}' "$ENV_FILE"; }
 client_domain="$(env_value CLIENT_DOMAIN)"
 local_port="$(env_value HMS_TEST_HTTP_PORT)"
+redis_addr="$(env_value HMS_REDIS_ADDR)"
 COMPOSE_PROJECT_NAME=hms-free-test
 CLIENT_DOMAIN="$client_domain"
 HMS_TEST_HTTP_PORT="$local_port"
@@ -114,11 +115,18 @@ PYINFO
 fi
 
 compose_tunnel() {
-  if [ -n "$HMS_PREBUILT_BUNDLE" ]; then
-    docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/ops/compose-v2/compose.yml" -f "$KIT_DIR/compose.yml" -f "$HMS_PREBUILT_OVERRIDE" "$@"
-  else
-    docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/ops/compose-v2/compose.yml" -f "$KIT_DIR/compose.yml" "$@"
+  if [ "$redis_addr" = redis:6379 ]; then
+    set -- --profile redis-scale "$@"
   fi
+  set -- --profile tunnel "$@"
+  if [ -n "$HMS_PREBUILT_BUNDLE" ]; then
+    set -- -f "$HMS_PREBUILT_OVERRIDE" "$@"
+  fi
+  set -- --env-file "$ENV_FILE" -f "$ROOT_DIR/ops/compose-v2/compose.yml" -f "$KIT_DIR/compose.yml" "$@"
+  if [ "$redis_addr" = redis:6379 ]; then
+    set -- --env-file "$KIT_DIR/redis-scale.defaults" "$@"
+  fi
+  docker compose "$@"
 }
 
 check_public_auth() {
@@ -140,9 +148,9 @@ fi
 
 if [ "$LOCAL_ONLY" = false ]; then
   if [ -n "$HMS_PREBUILT_BUNDLE" ]; then
-    compose_tunnel --profile tunnel up --no-build --pull never -d --no-deps cloudflared
+    compose_tunnel up --no-build --pull never -d --no-deps cloudflared
   else
-    compose_tunnel --profile tunnel up -d cloudflared
+    compose_tunnel up -d cloudflared
   fi
   tunnel_ready=false
   attempts=0
@@ -163,7 +171,7 @@ if [ "$LOCAL_ONLY" = false ]; then
     if ! curl -fsS --connect-timeout 5 --max-time 10 \
       "https://$client_domain/api/v2/health/ready" >/dev/null || \
       ! check_public_auth "https://$client_domain"; then
-      compose_tunnel --profile tunnel stop cloudflared
+      compose_tunnel stop cloudflared
       printf 'Public verification failed; tunnel stopped. Local HMS services remain running.\n' >&2
       exit 1
     fi

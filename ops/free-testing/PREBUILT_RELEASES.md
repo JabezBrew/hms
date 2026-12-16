@@ -103,6 +103,13 @@ must already exist locally with the correct platform; preparing/updating those
 images is a separate reviewed operation. There is no implicit infrastructure
 pull during a prebuilt deployment.
 
+The private file selects Redis independently of the tunnel. Leave
+`HMS_REDIS_ADDR` empty to omit the service and its image pin. Existing
+`redis:6379` settings select `redis-scale` and require a verified local
+Redis image. Other addresses and ambient profile selection are unsupported
+in this release mode. If changing that setting, prepare a fresh verified
+model and follow the [maintenance guidance](README.md#database-and-optional-linux-tuning).
+
 The final Compose override removes every application `build` mapping, pins all
 active services to inspected full image IDs, fixes runtime commit identity and
 sets `pull_policy: never`. `up` also uses `--no-build --pull never`; one-shot

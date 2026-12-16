@@ -65,20 +65,14 @@ fi
 python3 "$ROOT_DIR/ops/backup_retention.py" restore-check \
   --root "$ROOT_DIR" --env-file "$ENV_FILE" --dump "$DUMP_PATH"
 
-compose() {
-  compose_args=""
-  for compose_file in $COMPOSE_FILES; do
-    compose_args="$compose_args -f $compose_file"
-  done
-  # shellcheck disable=SC2086
-  docker compose --env-file "$ENV_FILE" $compose_args "$@"
-}
+. "$ROOT_DIR/ops/compose-v2/redis-profile.sh"
+hms_check_redis_profile
 
 printf 'Stopping Rust HMS V2 application services for the confirmed restore...\n'
-compose stop hms-api hms-worker caddy
+hms_compose stop hms-api hms-worker caddy
 
 printf 'Restoring the validated PostgreSQL archive...\n'
-if ! compose exec -T db \
+if ! hms_compose exec -T db \
   sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB" && pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl' \
   < "$DUMP_PATH" >/dev/null 2>&1; then
   printf 'Database restore failed; application services remain stopped.\n' >&2
@@ -86,9 +80,11 @@ if ! compose exec -T db \
 fi
 
 printf 'Running migrations after restore...\n'
-compose run --rm hms-migrator
+hms_compose run --rm hms-migrator
 
 printf 'Starting app services...\n'
-compose up -d hms-api hms-worker frontend caddy
+set -- hms-api hms-worker frontend caddy
+if [ "$redis_bundled" = true ]; then set -- "$@" redis; fi
+hms_compose up -d "$@"
 
 printf 'Restore complete. Check /api/v2/health/ready before returning the client to service.\n'

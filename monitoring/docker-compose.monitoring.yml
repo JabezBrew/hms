@@ -14,6 +14,7 @@ services:
       - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-6GB}
     volumes:
       - ./prometheus/prometheus.staging.yml:/etc/prometheus/prometheus.staging.yml:ro
+      - ./prometheus/staging-targets:/etc/prometheus/staging-targets:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     ports:
@@ -180,6 +181,7 @@ services:
     logging: *monitoring-logging
 
   redis-exporter:
+    profiles: [redis-scale]
     image: oliver006/redis_exporter:v1.63.0
     command:
       - --redis.addr=redis://redis:6379

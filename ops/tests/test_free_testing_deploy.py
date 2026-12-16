@@ -55,22 +55,35 @@ def test_transaction_pool_prepared_statement_limit(tmp_path, free_testing, confi
 
 
 @pytest.mark.skipif(shutil.which('docker') is None, reason='Docker CLI not installed')
-@pytest.mark.parametrize('free_testing', [False, True], ids=['direct', 'tunnel'])
-@pytest.mark.parametrize('custom', [False, True], ids=['defaults', 'overrides'])
-def test_compose_postgres_tuning_and_edge_protocols(tmp_path, free_testing, custom):
+@pytest.mark.parametrize('profile', ['direct', 'free', 'tunnel'])
+@pytest.mark.parametrize('redis', [False, True], ids=['single-node', 'redis-scale'])
+@pytest.mark.parametrize('limits', ['defaults', 'blank', 'overrides'])
+def test_compose_postgres_tuning_and_edge_protocols(tmp_path, profile, redis, limits):
     base = ROOT / 'ops/compose-v2'
+    free_testing = profile != 'direct'
     path = tmp_path / '.env'
     assert generate(path).returncode == 0
-    command = ['docker', 'compose', '--env-file', str(path), '-f', str(base / 'compose.yml')]
+    values = ENV_MODULE.read_env(path)
+    assert values['HMS_REDIS_ADDR'] == ''
+    command = ['docker', 'compose']
+    if redis:
+        values['HMS_REDIS_ADDR'] = 'redis:6379'
+        command.extend(['--env-file', str((KIT if free_testing else base) / 'redis-scale.defaults')])
+    command.extend(['--env-file', str(path), '-f', str(base / 'compose.yml')])
     if free_testing:
-        command.extend(['-f', str(KIT / 'compose.yml'), '--profile', 'tunnel'])
+        command.extend(['-f', str(KIT / 'compose.yml')])
+    if profile == 'tunnel':
+        command.extend(['--profile', 'tunnel'])
+    if redis:
+        command.extend(['--profile', 'redis-scale'])
 
     # Isolate the generated fixture from operator settings, including optional
     # tuning keys which need not be present in the private env file.
-    keys = ENV_MODULE.read_env(path).keys()
     env = {key: value for key, value in os.environ.items()
-           if key not in keys and not key.startswith(('POSTGRES_', 'COMPOSE_'))}
-    memory_mib = 3072 if free_testing else 1200
+           if key not in values and not key.startswith(('POSTGRES_', 'REDIS_SCALE_', 'COMPOSE_'))}
+    budget_mib = 3328 if free_testing else 1456
+    memory_mib = budget_mib - (256 if redis else 0)
+    cpus = 1.0 if redis else 1.25
     expected = {
         'shared_buffers': '512MB' if free_testing else '256MB',
         'effective_cache_size': '2GB' if free_testing else '1GB',
@@ -85,24 +98,42 @@ def test_compose_postgres_tuning_and_edge_protocols(tmp_path, free_testing, cust
         'log_min_error_statement': 'panic', 'log_parameter_max_length': '0',
         'log_parameter_max_length_on_error': '0',
     }
-    if custom:
+    if limits == 'blank':
+        values.update(POSTGRES_MEM_LIMIT='', POSTGRES_CPUS='')
+    elif limits == 'overrides':
         memory_mib = 4096
+        cpus = 1.5
         overrides = {
             'shared_buffers': '1GB', 'effective_cache_size': '3GB',
             'work_mem': '4MB', 'maintenance_work_mem': '256MB',
             'checkpoint_timeout': '10min', 'max_wal_size': '2GB', 'min_wal_size': '256MB',
         }
-        env.update({f'POSTGRES_{key.upper()}': value for key, value in overrides.items()})
-        env.update(POSTGRES_MEM_LIMIT=f'{memory_mib}m', PG_STAT_STATEMENTS_MAX='15000')
+        values.update({f'POSTGRES_{key.upper()}': value for key, value in overrides.items()})
+        values.update(POSTGRES_MEM_LIMIT=f'{memory_mib}m', POSTGRES_CPUS=str(cpus), PG_STAT_STATEMENTS_MAX='15000')
         expected.update(overrides)
         expected['pg_stat_statements.max'] = '15000'
 
+    path.write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
     result = subprocess.run([*command, 'config', '--format', 'json'],
                             capture_output=True, text=True, env=env)
     if result.returncode:
         pytest.fail('Compose validation failed, private model withheld')
     services = json.loads(result.stdout)['services']
     assert int(services['db']['mem_limit']) == memory_mib * 1024 ** 2
+    assert float(services['db']['cpus']) == cpus
+    active_names = set(services)
+    assert ('cloudflared' in active_names) == (profile == 'tunnel')
+    assert ('redis' in active_names) is redis
+    for name in ('hms-api', 'hms-worker', 'hms-migrator'):
+        assert services[name]['environment']['HMS_REDIS_ADDR'] == values['HMS_REDIS_ADDR']
+    if redis:
+        cache = services['redis']
+        assert cache['profiles'] == ['redis-scale']
+        assert int(cache['mem_limit']) == 256 * 1024 ** 2
+        assert float(cache['cpus']) == 0.25
+        assert not cache.get('ports')
+        assert set(cache['networks']) == {'internal'}
+        assert any(v.get('source') == 'redis_data' and v['target'] == '/data' for v in cache['volumes'])
     args = services['db']['command']
     assert args[0] == 'postgres'
     assert args[1::2] == ['-c'] * len(args[2::2])
@@ -148,6 +179,7 @@ def test_generation_protects_credentials_and_preserves_existing_settings(tmp_pat
     'HMS_DEMO_SEED_PROFILE=large',
     'COMPOSE_PROJECT_NAME=production', 'HMS_COOKIE_SECURE=false',
     'DB_PASSWORD=CHANGE_ME', 'HMS_TEST_HTTP_PORT=80',
+    'HMS_REDIS_ADDR=external.example.test:6379',
 ])
 def test_unsafe_or_non_synthetic_env_is_rejected(tmp_path, setting):
     path = tmp_path / '.env'
@@ -156,6 +188,36 @@ def test_unsafe_or_non_synthetic_env_is_rejected(tmp_path, setting):
     path.write_text('\n'.join(setting if line.startswith(key + '=') else line
                               for line in path.read_text().splitlines()))
     with pytest.raises(ValueError):
+        ENV_MODULE.validate(path, False)
+
+
+def test_redis_selection_is_bound_to_the_private_profile(tmp_path, monkeypatch):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    monkeypatch.delenv('COMPOSE_PROFILES', raising=False)
+    monkeypatch.setenv('HMS_REDIS_ADDR', 'redis:6379')
+    with pytest.raises(ValueError, match='HMS_REDIS_ADDR'):
+        ENV_MODULE.validate(path, False)
+    path.write_text(path.read_text().replace('HMS_REDIS_ADDR=', 'HMS_REDIS_ADDR=redis:6379'))
+    ENV_MODULE.validate(path, False)
+    monkeypatch.setenv('COMPOSE_PROFILES', 'redis-scale')
+    with pytest.raises(ValueError, match='COMPOSE_PROFILES'):
+        ENV_MODULE.validate(path, False)
+    monkeypatch.delenv('COMPOSE_PROFILES')
+    path.write_text(path.read_text() + 'COMPOSE_PROFILES=redis-scale\n')
+    with pytest.raises(ValueError, match='COMPOSE_PROFILES'):
+        ENV_MODULE.validate(path, False)
+
+
+def test_redis_budget_defaults_cannot_be_replaced_by_private_or_shell_keys(tmp_path, monkeypatch):
+    path = tmp_path / '.env'
+    assert generate(path).returncode == 0
+    monkeypatch.setenv('REDIS_SCALE_POSTGRES_CPUS', '2.0')
+    with pytest.raises(ValueError, match='POSTGRES_CPUS'):
+        ENV_MODULE.validate(path, False)
+    monkeypatch.delenv('REDIS_SCALE_POSTGRES_CPUS')
+    path.write_text(path.read_text() + 'REDIS_SCALE_POSTGRES_MEM_LIMIT=4096m\n')
+    with pytest.raises(ValueError, match='POSTGRES_MEM_LIMIT'):
         ENV_MODULE.validate(path, False)
 
 

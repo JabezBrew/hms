@@ -24,6 +24,7 @@ services:
     build:
       args: *archive-build-args
     environment:
+      HMS_REDIS_ADDR: ${HMS_REDIS_ADDR:-redis:6379}
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []
 
@@ -31,6 +32,7 @@ services:
     build:
       args: *archive-build-args
     environment:
+      HMS_REDIS_ADDR: ${HMS_REDIS_ADDR:-redis:6379}
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []
 
@@ -38,6 +40,7 @@ services:
     build:
       args: *archive-build-args
     environment:
+      HMS_REDIS_ADDR: ${HMS_REDIS_ADDR:-redis:6379}
       HMS_DATABASE_URL: ${HMS_DATABASE_URL:?set HMS_DATABASE_URL to the Cloud SQL private IP URL in the private env}
     depends_on: !reset []
     networks: !override
@@ -51,6 +54,10 @@ services:
   pgbouncer:
     profiles:
       - local-postgres-disabled
+
+  # The archive recovery and public verification gates require local Redis.
+  redis:
+    profiles: !reset []
 
   prometheus:
     profiles:

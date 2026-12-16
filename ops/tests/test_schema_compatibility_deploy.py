@@ -28,7 +28,7 @@ def executable(path: Path, content: str) -> None:
 
 def release(root: Path, *, declared: bool = True) -> None:
     copy_lease_helper(root, root.parent / '.hms-deploy-state/deploy.lock')
-    for relative in ['ops/compose-v2/deploy.sh', 'ops/schema-compatibility.sh']:
+    for relative in ['ops/compose-v2/deploy.sh', 'ops/compose-v2/redis-profile.sh', 'ops/schema-compatibility.sh']:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / relative, target)
@@ -71,6 +71,10 @@ if a[0] == 'ps':
 if a[0] == 'stop':
     if os.environ.get('ORPHAN_STOP_FAIL'): sys.exit(19)
     pathlib.Path(os.environ['DATABASE_EPOCH_FILE'] + '.stopped').write_text('stopped')
+    sys.exit(0)
+if a[-3:] == ['config', '--format', 'json']:
+    import json
+    print(json.dumps(dict(services=dict.fromkeys(('hms-api', 'hms-worker', 'hms-migrator'), dict()))))
     sys.exit(0)
 if 'config' in a:
     print('name: synthetic-test\\nservices: {{}}'); sys.exit(0)

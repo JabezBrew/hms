@@ -48,7 +48,7 @@ def archive(path, members, comment=None):
                 stream.addfile(item, io.BytesIO(content))
 
 
-def model(tunnel=False):
+def model(tunnel=False, redis_enabled=False):
     services = {}
     for name in MODULE.APP_SERVICES:
         services[name] = {"image": "ordinary-image:tag", "build": {"context": "/source"},
@@ -56,6 +56,10 @@ def model(tunnel=False):
                                           "HMS_DEPLOYMENT_PROFILE": "hospital", "HMS_AUTO_MIGRATE": "false"}}
     for name in MODULE.INFRA:
         services[name] = {"image": f"{name}:fixture"}
+    if redis_enabled:
+        services["redis"] = {"image": "redis:fixture"}
+    for name in MODULE.RUST_SERVICES:
+        services[name]["environment"]["HMS_REDIS_ADDR"] = "redis:6379" if redis_enabled else ""
     services["caddy"]["ports"] = [{"host_ip": "127.0.0.1", "published": "8088", "target": 80}]
     services["hms-migrator"]["environment"].update(HMS_SEED_DEMO_DATA="true", HMS_DEMO_SEED_PROFILE="smoke")
     services["hms-api"]["environment"]["HMS_ACCOUNT_SETUP_DELIVERY_MODE"] = "disabled"
@@ -74,7 +78,9 @@ class Bundle:
         files = {"ops/compose-v2/runtime-schema-epoch": (EPOCH + "\n").encode(),
                  "ops/prebuilt_release.py": b"# fixture\n", "ops/compose-v2/deploy.sh": b"# fixture\n",
                  "ops/free-testing/deploy.sh": b"# fixture\n", "ops/compose-v2/compose.yml": b"services: {}\n",
-                 "ops/free-testing/compose.yml": b"services: {}\n", "backend-rs/Cargo.toml": b"# fixture\n"}
+                 "ops/free-testing/compose.yml": b"services: {}\n", "backend-rs/Cargo.toml": b"# fixture\n",
+                 "ops/compose-v2/redis-profile.sh": b"# fixture\n",
+                 "ops/free-testing/redis-scale.defaults": b"REDIS_SCALE_POSTGRES_MEM_LIMIT=3072m\nREDIS_SCALE_POSTGRES_CPUS=1.0\n"}
         self.members = []
         for name, content in files.items():
             target = self.root / name
@@ -128,9 +134,9 @@ def bundle(tmp_path, monkeypatch):
 
 
 class FakeDocker:
-    def __init__(self, bundle, monkeypatch, tunnel=False):
+    def __init__(self, bundle, monkeypatch, tunnel=False, redis_enabled=False):
         self.bundle, self.commands = bundle, []
-        self.base_model = model(tunnel)
+        self.base_model = model(tunnel, redis_enabled)
         self.images = {}
         self.containers = {}
         self.loaded = False
@@ -142,7 +148,7 @@ class FakeDocker:
                       "Config": {"Labels": labels}}
             self.images[expected["id"]] = actual
             self.images[expected["ref"]] = actual
-        for index, name in enumerate((*MODULE.INFRA, *(("cloudflared",) if tunnel else ())), 1):
+        for index, name in enumerate(MODULE.infra_names(tunnel, redis_enabled), 1):
             identity = "sha256:" + str(index) * 64
             actual = {"Id": identity, "Size": 1000, "Os": "linux", "Architecture": "arm64"}
             self.images[f"{name}:fixture"] = actual
@@ -287,19 +293,85 @@ def test_image_archive_config_digest_and_transport_reference_are_bound(bundle):
         MODULE.verify_image_archive(bundle.path, bundle.value)
 
 
-def test_preparation_removes_all_builds_and_pins_every_service_without_pull(bundle, monkeypatch):
-    docker = FakeDocker(bundle, monkeypatch, tunnel=True)
-    MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override, True)
+@pytest.mark.parametrize("tunnel", [False, True])
+@pytest.mark.parametrize("redis_enabled", [False, True])
+def test_preparation_removes_all_builds_and_pins_every_service_without_pull(bundle, monkeypatch, tunnel, redis_enabled):
+    docker = FakeDocker(bundle, monkeypatch, tunnel=tunnel, redis_enabled=redis_enabled)
+    if redis_enabled:
+        bundle.env.write_text(bundle.env.read_text() + "HMS_REDIS_ADDR=redis:6379\n")
+    MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override, tunnel)
     assert docker.loaded
     output = bundle.override.read_text()
     assert output.count("build: !reset null") == 4
-    assert output.count("pull_policy: never") == 9
+    assert output.count("pull_policy: never") == 7 + int(tunnel) + int(redis_enabled)
     assert stat.S_IMODE(bundle.override.stat().st_mode) == 0o600
     sidecar = Path(str(bundle.override) + ".verification.json")
     assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
-    docker.final_model(True)
-    MODULE.verified_model(bundle.path, bundle.config, bundle.override, True)
+    expected = {"db", "caddy", "pgbouncer"}
+    if tunnel:
+        expected.add("cloudflared")
+    if redis_enabled:
+        expected.add("redis")
+    assert set(json.loads(sidecar.read_text())["infra_ids"]) == expected
+    docker.final_model(tunnel)
+    MODULE.verified_model(bundle.path, bundle.config, bundle.override, tunnel)
+    assert (["docker", "image", "inspect", "redis:fixture"] in docker.commands) is redis_enabled
     assert not any("build" in command or "pull" in command for command in docker.commands)
+
+
+@pytest.mark.parametrize("fault", [
+    "private-profiles", "shell-address", "external-address", "unverified-defaults", "unverified-helper",
+    "private-defaults", "shell-defaults",
+    "unexpected-redis", "missing-redis", "wrong-readiness", "missing-redis-image",
+])
+def test_redis_profile_conflicts_fail_before_image_load(bundle, monkeypatch, fault):
+    enabled = fault in ("missing-redis", "unverified-defaults", "wrong-readiness", "missing-redis-image")
+    docker = FakeDocker(bundle, monkeypatch, redis_enabled=enabled)
+    if enabled:
+        bundle.env.write_text(bundle.env.read_text() + "HMS_REDIS_ADDR=redis:6379\n")
+    if fault == "private-profiles":
+        bundle.env.write_text(bundle.env.read_text() + "COMPOSE_PROFILES=redis-scale\n")
+    elif fault == "shell-address":
+        monkeypatch.setenv("HMS_REDIS_ADDR", "redis:6379")
+    elif fault == "external-address":
+        bundle.env.write_text(bundle.env.read_text() + "HMS_REDIS_ADDR=external.invalid:6379\n")
+    elif fault == "private-defaults":
+        bundle.env.write_text(bundle.env.read_text() + "REDIS_SCALE_POSTGRES_CPUS=20\n")
+    elif fault == "shell-defaults":
+        monkeypatch.setenv("REDIS_SCALE_POSTGRES_CPUS", "20")
+    elif fault.startswith("unverified-"):
+        missing = MODULE.REDIS_DEFAULTS if fault == "unverified-defaults" else MODULE.REDIS_PROFILE
+        archive(bundle.path / "source.tar.gz", [m for m in bundle.members if m[0] != missing], REVISION)
+        bundle.refresh()
+    elif fault == "unexpected-redis":
+        docker.base_model = model(redis_enabled=True)
+    elif fault == "missing-redis":
+        docker.base_model = model()
+    elif fault == "wrong-readiness":
+        docker.base_model["services"]["hms-worker"]["environment"]["HMS_REDIS_ADDR"] = ""
+    else:
+        del docker.images["redis:fixture"]
+    with pytest.raises(MODULE.VerificationError):
+        MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+    assert not docker.loaded and not bundle.override.exists()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_redis_pin_cannot_be_added_or_removed_from_the_receipt(bundle, monkeypatch, enabled):
+    docker = FakeDocker(bundle, monkeypatch, redis_enabled=enabled)
+    if enabled:
+        bundle.env.write_text(bundle.env.read_text() + "HMS_REDIS_ADDR=redis:6379\n")
+    MODULE.prepare(bundle.path, bundle.root, bundle.env, bundle.override)
+    docker.final_model()
+    receipt = Path(str(bundle.override) + ".verification.json")
+    sidecar = json.loads(receipt.read_text())
+    if enabled:
+        del sidecar["infra_ids"]["redis"]
+    else:
+        sidecar["infra_ids"]["redis"] = sidecar["infra_ids"]["db"]
+    receipt.write_text(json.dumps(sidecar))
+    with pytest.raises(MODULE.VerificationError, match="active Compose service"):
+        MODULE.verified_model(bundle.path, bundle.config, bundle.override)
 
 
 @pytest.mark.parametrize("fault", ["bad-checksum", "bad-source", "wrong-architecture", "missing-infra", "low-disk", "shell-override", "active-profile"])
@@ -313,7 +385,7 @@ def test_preflight_failure_never_loads_or_mutates_production(bundle, monkeypatch
     elif fault == "wrong-architecture":
         monkeypatch.setattr(MODULE.platform, "system", lambda: "Darwin")
     elif fault == "missing-infra":
-        del docker.images["redis:fixture"]
+        del docker.images["pgbouncer:fixture"]
     elif fault == "low-disk":
         monkeypatch.setattr(MODULE.os, "statvfs", lambda _: SimpleNamespace(f_blocks=100 * MODULE.GIB,
                                                                          f_bavail=3 * MODULE.GIB, f_frsize=1))
@@ -373,7 +445,7 @@ def test_final_compose_model_refuses_identity_and_configuration_drift(bundle, mo
     elif fault == "published-port":
         final["services"]["caddy"]["ports"][0]["host_ip"] = "0.0.0.0"
     else:
-        final["services"]["redis"]["image"] = "sha256:" + "9" * 64
+        final["services"]["pgbouncer"]["image"] = "sha256:" + "9" * 64
     bundle.config.write_text(json.dumps(final))
     with pytest.raises(MODULE.VerificationError):
         MODULE.verified_model(bundle.path, bundle.config, bundle.override)

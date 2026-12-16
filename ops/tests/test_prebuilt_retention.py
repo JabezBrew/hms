@@ -88,7 +88,8 @@ class Host:
         self.lease_path = directory / ".hms-deploy-state/deploy.lock"
         monkeypatch.setattr(MODULE.prebuilt, "run", self.docker.run)
         monkeypatch.setattr(MODULE.prebuilt, "headroom", lambda *_args: [])
-        monkeypatch.setattr(MODULE.prebuilt, "compose_model", lambda _root, _env, tunnel=False: model(tunnel))
+        monkeypatch.setattr(MODULE.prebuilt, "compose_model",
+                            lambda _root, _env, tunnel=False, redis_enabled=False: model(tunnel, redis_enabled))
         self.fd = None
 
     def release(self, letter, epoch=EPOCH, nonce=""):
@@ -105,6 +106,7 @@ class Host:
             self.fd = lease.acquire_fd()
             self.monkeypatch.setenv("HMS_DEPLOY_LEASE_FD", str(self.fd))
         files = {"ops/compose-v2/runtime-schema-epoch": epoch + "\n",
+                 "ops/compose-v2/redis-profile.sh": "# fixture\n",
                  "ops/compose-v2/deploy.sh": "# fixture\n", "ops/free-testing/deploy.sh": "# fixture\n",
                  "ops/compose-v2/compose.yml": "services: {}\n", "ops/free-testing/compose.yml": "services: {}\n"}
         for name, content in files.items():

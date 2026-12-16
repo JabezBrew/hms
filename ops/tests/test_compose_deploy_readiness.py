@@ -22,7 +22,9 @@ class SimulatedDeploy:
         release = directory / 'release'
         self.script = release / 'ops/compose-v2/deploy.sh'
         self.script.parent.mkdir(parents=True)
-        for relative in ['ops/compose-v2/deploy.sh', 'ops/schema-compatibility.sh', 'ops/compose-v2/runtime-schema-epoch']:
+        for relative in ['ops/compose-v2/deploy.sh', 'ops/compose-v2/redis-profile.sh',
+                         'ops/compose-v2/redis-scale.defaults', 'ops/schema-compatibility.sh',
+                         'ops/compose-v2/runtime-schema-epoch']:
             shutil.copy2(REPO_ROOT / relative, release / relative)
         migrations = release / 'backend-rs/migrations'
         migrations.mkdir(parents=True)
@@ -52,8 +54,6 @@ services:
   hms-worker:
     environment:
       HMS_DATABASE_URL: postgres://synthetic:fixture@remote.example.test:5432/synthetic
-  redis:
-    image: redis:7-alpine
 ''',
             encoding='utf-8',
         )
@@ -88,11 +88,19 @@ elif tool == 'docker':
         pass  # No stale local containers for the external-database tests.
     elif args[0] == 'compose':
         index = 1
-        while args[index] in ('--env-file', '-f'):
+        while args[index] in ('--env-file', '-f', '--profile'):
             index += 2
         command = args[index:]
-        if command == ['config', '--services']:
-            print('hms-api\\nhms-worker\\nhms-migrator\\nredis')
+        services = {name: {'environment': {'HMS_REDIS_ADDR': os.environ.get('TEST_REDIS_ADDR', '')}}
+                    for name in ('hms-api', 'hms-worker', 'hms-migrator')}
+        if os.environ.get('TEST_REDIS_ENABLED') == 'true':
+            services['redis'] = {}
+        if command == ['config', '--format', 'json']:
+            print(json.dumps({'services': services}))
+            sys.exit(int(os.environ.get('TEST_MODEL_STATUS', '0')))
+        elif command == ['config', '--services']:
+            for name in services:
+                print(name)
         elif command == ['config']:
             print(Path(os.environ['TEST_COMPOSE_CONFIG']).read_text())
         elif command[:2] == ['ps', '-q']:
@@ -121,6 +129,8 @@ elif tool == 'docker':
             'SKIP_MIGRATIONS', 'SKIP_BACKUP', 'SKIP_HEALTHCHECK', 'HEALTHCHECK_URL',
             'DB_CONNECTIVITY_CHECK', 'EXTERNAL_DB_STOP_LOCAL_SERVICES',
             'HMS_SCHEMA_FENCE_FILE', 'HMS_DEPLOY_ATTEMPT_FILE',
+            'HMS_REDIS_ADDR', 'COMPOSE_PROFILES', 'TEST_REDIS_ADDR', 'TEST_REDIS_ENABLED',
+            'REDIS_SCALE_POSTGRES_MEM_LIMIT', 'REDIS_SCALE_POSTGRES_CPUS', 'TEST_MODEL_STATUS',
         ):
             self.env.pop(key, None)
         self.env.update(
@@ -194,6 +204,8 @@ def test_shared_rust_runtime_is_built_once_and_runs_worker_and_migrator(deployme
 
     assert result.returncode == 0, result.stderr
     commands = deployment.commands()
+    assert any(command[-4:] == ['up', '-d', 'db', 'pgbouncer'] for command in commands)
+    assert not any('redis' in cmd or 'redis-scale' in cmd for cmd in commands)
     builds = [command for command in commands if 'build' in command]
     assert len(builds) == 1
     assert builds[0][-3:] == ['build', 'hms-api', 'frontend']
@@ -202,6 +214,59 @@ def test_shared_rust_runtime_is_built_once_and_runs_worker_and_migrator(deployme
     assert any(command[-3:] == ['run', '--rm', 'hms-migrator'] for command in commands)
     assert any(command[-6:] == ['up', '-d', '--no-deps', 'hms-api', 'hms-worker', 'frontend']
                for command in commands)
+
+
+@pytest.mark.parametrize('address', ['', 'cache.example.test:6379', 'redis:6379'])
+def test_redis_profile_follows_private_address_on_every_compose_call(deployment, address):
+    bundled = address == 'redis:6379'
+    deployment.write_env(HMS_REDIS_ADDR=address)
+    deployment.env.update(TEST_REDIS_ADDR=address, TEST_REDIS_ENABLED=str(bundled).lower())
+    result = deployment.run()
+    assert result.returncode == 0, result.stderr
+    commands = deployment.commands()
+    for command in commands:
+        if command[:2] == ['docker', 'compose']:
+            files = [command[i + 1] for i, word in enumerate(command) if word == '--env-file']
+            defaults = str(deployment.script.with_name('redis-scale.defaults'))
+            assert files == ([defaults] if bundled else []) + [str(deployment.env_file)]
+            profiles = [command[i + 1] for i, word in enumerate(command) if word == '--profile']
+            assert profiles == (['redis-scale'] if bundled else [])
+    assert any(cmd[-3:] == ['up', '-d', 'redis'] for cmd in commands) == bundled
+    assert ('redis is healthy' in result.stdout) == bundled
+
+
+@pytest.mark.parametrize('private,rendered,enabled', [
+    ('', '', 'true'), ('redis:6379', 'redis:6379', 'false'),
+    ('redis:6379', 'unexpected.example.test:6379', 'true'),
+])
+def test_redis_model_drift_fails_before_mutation(deployment, private, rendered, enabled):
+    deployment.write_env(HMS_REDIS_ADDR=private)
+    deployment.env.update(TEST_REDIS_ADDR=rendered, TEST_REDIS_ENABLED=enabled)
+    result = deployment.run()
+    assert result.returncode != 0
+    assert 'Redis service or address' in result.stderr
+    assert 'unexpected.example.test' not in result.stdout + result.stderr
+    assert not any(set(cmd) & {'up', 'stop', 'run', 'build'} for cmd in deployment.commands())
+
+
+@pytest.mark.parametrize('source', ['shell', 'private'])
+def test_reserved_redis_resource_inputs_rejected_without_compose(deployment, source):
+    if source == 'shell':
+        deployment.env['REDIS_SCALE_POSTGRES_MEM_LIMIT'] = 'sensitive-value'
+    else:
+        deployment.write_env(REDIS_SCALE_POSTGRES_CPUS='sensitive-value')
+    result = deployment.run()
+    assert result.returncode != 0
+    assert 'Reserved Redis resource settings' in result.stderr
+    assert 'sensitive-value' not in result.stdout + result.stderr
+    assert not any(cmd[0] == 'docker' for cmd in deployment.commands())
+
+
+def test_failed_redis_model_render_cannot_be_accepted_as_valid_json(deployment):
+    deployment.env['TEST_MODEL_STATUS'] = '17'
+    result = deployment.run()
+    assert result.returncode != 0
+    assert not any(set(cmd) & {'up', 'stop', 'run', 'build'} for cmd in deployment.commands())
 
 
 def test_unhealthy_worker_blocks_deploy_success_and_edge_refresh(deployment):

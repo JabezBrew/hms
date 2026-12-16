@@ -25,7 +25,8 @@ def wrapper(tmp_path):
     kit.mkdir(parents=True)
     base = root / "ops/compose-v2"
     base.mkdir()
-    for relative in ("ops/free-testing/deploy.sh", "ops/free-testing/prepare-env.py", "ops/prebuilt_state.py", "ops/compose-v2/env.example"):
+    for relative in ("ops/free-testing/deploy.sh", "ops/free-testing/prepare-env.py",
+                     "ops/free-testing/redis-scale.defaults", "ops/prebuilt_state.py", "ops/compose-v2/env.example"):
         shutil.copy2(ROOT / relative, root / relative)
     copy_lease_helper(root, tmp_path / ".hms-deploy-state/deploy.lock")
     env_file = kit / ".env"
@@ -128,13 +129,24 @@ def test_wrong_frontend_identity_never_connects_tunnel_or_records_release(wrappe
     assert not Path(next(item[2] for item in rows if item[0] == "delegate")).parent.exists()
 
 
-def test_bad_public_edge_auth_stops_tunnel_and_never_records_release(wrapper):
+@pytest.mark.parametrize("redis", [False, True])
+def test_bad_public_edge_auth_stops_tunnel_and_never_records_release(wrapper, redis):
     command, env, log, _, _ = wrapper
+    private = Path(env["ENV_FILE"])
+    if redis:
+        private.write_text(private.read_text().replace("HMS_REDIS_ADDR=", "HMS_REDIS_ADDR=redis:6379"))
     env["TEST_BAD_EDGE_AUTH"] = "true"
     result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
     assert result.returncode != 0
     rows = commands(log)
     assert any(item[-2:] == ["stop", "cloudflared"] for item in rows)
+    for row in rows:
+        if row[:2] == ["docker", "compose"]:
+            profiles = [row[i + 1] for i, token in enumerate(row) if token == "--profile"]
+            assert profiles == (["tunnel", "redis-scale"] if redis else ["tunnel"])
+            files = [row[i + 1] for i, token in enumerate(row) if token == "--env-file"]
+            defaults = str(private.with_name("redis-scale.defaults"))
+            assert files == ([defaults] if redis else []) + [str(private)]
     assert not any(item[0] == "ledger" for item in rows)
 
 

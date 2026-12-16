@@ -5,10 +5,9 @@ Owner: Operations/Performance Engineering
 Last reviewed: 2026-06-01
 Scope: Prometheus, Grafana, Loki, Tempo, Alertmanager, metrics proxy, and telemetry sidecars.
 
-This bundle provides the self-hosted observability stack used by the Rust V2
-Compose deployment profile. Current staging/performance validation is on GCP;
-use the current GCP runbook for that environment. The single-VM Compose path
-remains rollback/reference, and the legacy Django Hetzner kit is historical only.
+This bundle provides optional self-hosted observability for Rust V2 Compose
+deployments. The [Oracle solo-testing profile](../ops/free-testing/README.md)
+disables monitoring sidecars. The GCP and Django Hetzner kits are historical.
 
 The monitoring bundle contains:
 
@@ -17,17 +16,14 @@ The monitoring bundle contains:
 - Loki log storage.
 - Grafana Alloy Docker log shipping from container stdout/stderr.
 - Alertmanager Telegram notifications with diagnosis-oriented messages.
-- Host, container, Postgres, and Redis exporters.
+- Host, container, Postgres and optional Redis exporters.
 
 The Telegram alerts intentionally do not dump raw logs. Every alert must explain
 what happened, why it matters, likely cause, first checks, and the runbook path.
 
 ## Open Grafana Dashboards
 
-For current GCP staging, open Grafana through the access path documented in
-`ops/gcp-staging/README.md`.
-
-For a single-VM Compose rollback/reference host from this laptop, open Grafana
+For a single-VM Compose host with monitoring installed, open Grafana
 through an SSH tunnel:
 
 ```bash
@@ -97,10 +93,9 @@ Do not expose this proxy on the public interface.
 
 ## Compose Staging Or Rollback
 
-Run this after the main Rust V2 stack is healthy. For current GCP staging, use
-the GCP runbook first. For a Rust V2 Compose staging/rollback host, the
-monitoring bundle joins the HMS Docker networks and scrapes the private metrics
-proxy instead of public API endpoints.
+Run this after the main Rust V2 stack is healthy. The monitoring bundle joins
+the HMS Docker networks and scrapes the private metrics proxy. Hosts running
+Redis should first follow [Optional Redis monitoring](#optional-redis-monitoring).
 ```bash
 cd /opt/hms
 mkdir -p monitoring/alertmanager/secrets
@@ -125,6 +120,28 @@ ssh -L 3001:127.0.0.1:3001 hms-staging
 
 Then visit `http://127.0.0.1:3001`.
 
+## Optional Redis monitoring
+
+The default stack has no Redis exporter or scrape target. For installations
+using the bundled Redis, including existing hosts upgrading these files,
+add `--profile redis-scale` before `up -d` in the applicable **monitoring**
+or **client telemetry** command. The application deployment has its own
+profile selection.
+
+- For the standalone monitoring stack, enable the private target before
+  starting Prometheus. From the repository root, run
+  `cp monitoring/prometheus/staging-targets/redis.example.yml monitoring/prometheus/staging-targets/redis.targets.yml`.
+- For a client sending telemetry to the ops VPS, keep the client's existing
+  Redis target there or configure one using `client-targets/redis.example.yml`
+  and the client's private WireGuard IP.
+
+Verify that the Redis target is up. The target file stays present through
+exporter failures so the existing down alert still fires. When intentionally
+retiring Redis, remove only its local target file or the affected client's
+Redis target on the ops VPS. Use the same monitoring project and profile to
+stop its `redis-exporter` service. Omitting a profile does not stop an
+already running exporter. Confirm the target disappears within one minute.
+
 ## Validate Staging
 
 After deploying monitoring changes to staging:
@@ -134,7 +151,7 @@ After deploying monitoring changes to staging:
 2. Open Grafana through the SSH tunnel and confirm the `HMS` folder contains the
    expected dashboards.
 3. In Prometheus, check `Status > Targets` and confirm `hms-api`, `hms-worker`,
-   `node`, `cadvisor`, `postgres`, and `redis` are up.
+   `node`, `cadvisor` and `postgres` are up. Check `redis` only when enabled.
 4. Load `/api/v2/health/ready`, `/api/metrics/`, and `/worker/metrics` through
    the private metrics proxy from the monitoring container or host.
 5. Generate one authenticated staging page load and one normal API request, then
@@ -202,7 +219,7 @@ The client telemetry stack exposes:
 - `CLIENT_WG_IP:9100` for node exporter.
 - `CLIENT_WG_IP:8080` for cAdvisor.
 - `CLIENT_WG_IP:9187` for Postgres exporter.
-- `CLIENT_WG_IP:9121` for Redis exporter.
+- `CLIENT_WG_IP:9121` for the [optional Redis exporter](#optional-redis-monitoring).
 
 Do not expose these ports on the public interface.
 

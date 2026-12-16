@@ -428,3 +428,68 @@ async fn rum_ingest_rejects_unbounded_batches() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+async fn health_probe(app: &TestApp, path: &str, expected: StatusCode) -> Value {
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .expect("health request succeeds");
+    assert_eq!(response.status(), expected);
+    json_body(response).await
+}
+
+#[tokio::test]
+async fn readiness_omits_redis_when_unconfigured() {
+    let app = app().await;
+    let body = health_probe(&app, "/api/v2/health/ready", StatusCode::OK).await;
+    assert_eq!(body["data"]["status"], "ready");
+    assert_eq!(
+        body["data"]["dependencies"],
+        json!([{"name": "postgres", "ready": true}])
+    );
+}
+
+#[tokio::test]
+async fn configured_redis_gates_readiness_but_not_liveness() {
+    let (mut config, database) = hospital_app_database();
+    // Reserve the same loopback port across both probes. It starts bound
+    // but not listening, so another process cannot claim the failure case.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let address = socket.local_addr().unwrap().to_string();
+    config.redis_addr = Some(address.clone());
+    let app = app_with_config(config, database).await;
+
+    let down = health_probe(
+        &app,
+        "/api/v2/health/ready",
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    assert_eq!(down["data"]["status"], "not_ready");
+    assert_eq!(
+        down["data"]["dependencies"],
+        json!([
+            {"name": "postgres", "ready": true},
+            {"name": "redis", "ready": false}
+        ])
+    );
+    assert!(!down.to_string().contains(&address));
+    let alive = health_probe(&app, "/api/v2/health/alive", StatusCode::OK).await;
+    assert_eq!(alive["data"]["status"], "alive");
+    assert_eq!(alive["data"]["dependencies"], json!([]));
+
+    // The production Redis readiness check tests TCP reachability only.
+    let _listener = socket.listen(1).unwrap();
+    let up = health_probe(&app, "/api/v2/health/ready", StatusCode::OK).await;
+    assert_eq!(up["data"]["status"], "ready");
+    assert_eq!(
+        up["data"]["dependencies"],
+        json!([
+            {"name": "postgres", "ready": true},
+            {"name": "redis", "ready": true}
+        ])
+    );
+    assert!(!up.to_string().contains(&address));
+}

@@ -155,6 +155,42 @@ def test_production_client_targets_are_private_and_file_discovered():
     assert 'respond 404' in metrics_proxy
 
 
+def test_redis_exporter_and_targets_are_optional_without_losing_down_alerts(tmp_path):
+    for name in ('monitoring', 'client-telemetry'):
+        compose = yaml.safe_load((MONITORING_ROOT / f'docker-compose.{name}.yml').read_text(encoding='utf-8'))
+        services = compose['services']
+        exporter = services['redis-exporter']
+        assert exporter['profiles'] == ['redis-scale']
+        assert exporter['command'] == ['--redis.addr=redis://redis:6379']
+        assert 'hms_internal' in exporter['networks']
+        assert 'profiles' not in services['postgres-exporter']
+        if name == 'monitoring':
+            assert 'ports' not in exporter
+            assert './prometheus/staging-targets:/etc/prometheus/staging-targets:ro' in services['prometheus']['volumes']
+
+    prometheus = MONITORING_ROOT / 'prometheus'
+    for name, targets in [('staging', 'staging-targets'), ('ops', 'client-targets')]:
+        config = yaml.safe_load((prometheus / f'prometheus.{name}.yml').read_text(encoding='utf-8'))
+        redis = next(job for job in config['scrape_configs'] if job['job_name'] == 'redis')
+        assert 'static_configs' not in redis
+        assert redis['file_sd_configs'] == [{'files': [f'/etc/prometheus/{targets}/redis*.targets.yml'],
+                                             'refresh_interval': '1m'}]
+        empty = prometheus / targets / 'redis.empty.targets.yml'
+        assert yaml.safe_load(empty.read_text(encoding='utf-8')) == []
+
+    # Exercise the documented opt-in while leaving local target files untouched.
+    source = prometheus / 'staging-targets' / 'redis.example.yml'
+    assert not source.match('redis*.targets.yml')
+    (tmp_path / 'redis.targets.yml').write_bytes(source.read_bytes())
+    [target] = tmp_path.glob('redis*.targets.yml')
+    assert yaml.safe_load(target.read_text(encoding='utf-8')) == [{
+        'targets': ['redis-exporter:9121'],
+        'labels': {'client': 'staging', 'environment': 'staging', 'service': 'redis'},
+    }]
+    rules = {rule['alert']: rule['expr'] for rule in _prometheus_alert_rules()}
+    assert rules['HMSRedisExporterDown'] == 'up{job="redis"} == 0'
+
+
 def test_tempo_and_otlp_are_private_and_provisioned():
     staging_compose = yaml.safe_load((MONITORING_ROOT / 'docker-compose.monitoring.yml').read_text(encoding='utf-8'))
     ops_compose = yaml.safe_load((MONITORING_ROOT / 'docker-compose.ops.yml').read_text(encoding='utf-8'))

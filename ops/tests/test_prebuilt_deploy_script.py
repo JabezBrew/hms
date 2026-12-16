@@ -24,6 +24,7 @@ def deployment(tmp_path):
     shutil.copy2(ROOT / "ops/prebuilt_state.py", root / "ops/prebuilt_state.py")
     free = root / "ops/free-testing"
     free.mkdir()
+    shutil.copy2(ROOT / "ops/free-testing/redis-scale.defaults", free)
     (free / "compose.yml").write_text("services: {}\n")
     (root / "ops/compose-v2/compose.yml").write_text("services: {}\n")
     value.env.update(HMS_PREBUILT_BUNDLE=str(tmp_path / "bundle"),
@@ -50,10 +51,6 @@ elif args[0] == 'prepare':
     output.write_text('services: {}\\n')
     Path(str(output)+'.verification.json').write_text('{}')
 ''')
-    # The process fixture must understand the reviewed profile flag; it still
-    # records every original Docker argument before interpreting commands.
-    docker = Path(value.env["PATH"].split(os.pathsep)[0]) / "docker"
-    docker.write_text(docker.read_text().replace("('--env-file', '-f')", "('--env-file', '-f', '--profile')").replace("if command == ['config', '--services']:", "if command == ['config', '--format', 'json']:\n            print('{}')\n        elif command == ['config', '--services']:"))
     return value
 
 
@@ -92,6 +89,14 @@ def test_bad_preflight_never_changes_running_services(deployment, phase):
     assert not Path(deployment.env["HMS_SCHEMA_FENCE_FILE"]).exists()
 
 
+def test_prebuilt_unselected_redis_fails_before_service_changes(deployment):
+    deployment.env["TEST_REDIS_ENABLED"] = "true"
+    result = deployment.run()
+    assert result.returncode != 0
+    assert "Redis service or address" in result.stderr
+    assert not mutations(deployment.commands())
+
+
 def test_second_disk_check_refuses_before_quiesce(deployment):
     deployment.env["TEST_PREBUILT_FAIL"] = "headroom"
     result = deployment.run()
@@ -122,13 +127,25 @@ def test_failed_container_identity_does_not_report_complete(deployment):
     assert "Deployment complete" not in result.stdout
 
 
-def test_tunnel_profile_remains_on_every_prebuilt_compose_call(deployment):
+@pytest.mark.parametrize("redis", [False, True])
+def test_tunnel_profile_remains_on_every_prebuilt_compose_call(deployment, redis):
+    if redis:
+        deployment.write_env(HMS_REDIS_ADDR="redis:6379")
+        deployment.env.update(TEST_REDIS_ADDR="redis:6379", TEST_REDIS_ENABLED="true")
     deployment.env["HMS_PREBUILT_TUNNEL"] = "true"
     result = deployment.run()
     assert result.returncode == 0, result.stderr
     for item in deployment.commands():
         if item[:2] == ["docker", "compose"]:
-            assert item[item.index("--profile") + 1] == "tunnel"
+            profiles = [item[i + 1] for i, token in enumerate(item) if token == "--profile"]
+            assert profiles == (["tunnel", "redis-scale"] if redis else ["tunnel"])
+            files = [item[i + 1] for i, token in enumerate(item) if token == "--env-file"]
+            defaults = str(deployment.script.parents[2] / "ops/free-testing/redis-scale.defaults")
+            assert files == ([defaults] if redis else []) + [str(deployment.env_file)]
+    starts = [cmd for cmd in mutations(deployment.commands()) if "up" in cmd and "redis" in cmd]
+    assert len(starts) == int(redis)
+    if redis:
+        assert "--no-build" in starts[0] and starts[0][starts[0].index("--pull") + 1] == "never"
     for item in deployment.commands():
         if item[0] == "prebuilt" and item[1] in ("prepare", "check-compose", "verify-containers"):
             assert "--tunnel" in item

@@ -231,7 +231,8 @@ class BackupProcess:
     def __init__(self, tmp_path):
         self.root = tmp_path / "release"
         self.root.mkdir()
-        for relative in ("ops/backup_retention.py", "ops/compose-v2/backup-postgres.sh", "ops/compose-v2/restore-postgres.sh"):
+        for relative in ("ops/backup_retention.py", "ops/compose-v2/backup-postgres.sh", "ops/compose-v2/restore-postgres.sh",
+                         "ops/compose-v2/redis-profile.sh", "ops/compose-v2/redis-scale.defaults"):
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, destination)
@@ -256,11 +257,17 @@ with Path(os.environ["TEST_COMMAND_LOG"]).open("a") as stream:
 failure = os.environ.get("TEST_FAILURE", "")
 if tool == "docker":
     index = 1
-    while args[index] in ("--env-file", "-f"):
+    while args[index] in ("--env-file", "-f", "--profile"):
         index += 2
     action = args[index:]
     if action == ["config", "--format", "json"]:
-        print(json.dumps({"name":"fixture-project","services":{"db":{"image":"postgres:16"}}}))
+        services = {"db": {"image": "postgres:16"}}
+        addr = os.environ.get("TEST_REDIS_ADDR", "")
+        for name in ("hms-api", "hms-worker", "hms-migrator"):
+            services[name] = {"environment": {"HMS_REDIS_ADDR": addr}}
+        if addr == "redis:6379":
+            services["redis"] = {"image": "redis:7-alpine"}
+        print(json.dumps({"name": "fixture-project", "services": services}))
     elif action[:4] == ["exec", "-T", "db", "sh"] and "pg_dump" in action[-1]:
         sys.stdout.buffer.write(b"PGDMPfixture archive" if failure != "header" else b"bad archive")
         sys.exit(1 if failure == "dump" else 0)
@@ -457,8 +464,12 @@ def test_pathologically_nested_json_is_a_safe_metadata_error():
         BACKUP.json_bytes(b"[" * depth + b"]" * depth)
 
 
-def test_restore_checks_before_stop_and_requires_explicit_legacy_override(tmp_path):
+@pytest.mark.parametrize("redis", [False, True])
+def test_restore_checks_before_stop_and_requires_explicit_legacy_override(tmp_path, redis):
     process = BackupProcess(tmp_path)
+    if redis:
+        process.write_env(extra="HMS_REDIS_ADDR=redis:6379\n")
+        process.env["TEST_REDIS_ADDR"] = "redis:6379"
     legacy = process.root / "legacy.dump"
     write_private(legacy, b"PGDMPfixture legacy archive")
     env = {**process.env, "RESTORE_CONFIRM": "restore-fixture"}
@@ -474,6 +485,13 @@ def test_restore_checks_before_stop_and_requires_explicit_legacy_override(tmp_pa
     validation = next(i for i, command in enumerate(commands) if command[-2:] == ["pg_restore", "--list"])
     stop = next(i for i, command in enumerate(commands) if "stop" in command)
     assert validation < stop
+    defaults = str(process.root / "ops/compose-v2/redis-scale.defaults")
+    for command in commands[stop:]:
+        profiles = [command[i + 1] for i, token in enumerate(command) if token == "--profile"]
+        assert profiles == (["redis-scale"] if redis else [])
+        files = [command[i + 1] for i, token in enumerate(command) if token == "--env-file"]
+        assert files == ([defaults] if redis else []) + [str(process.env_file)]
+    assert ("redis" in next(cmd for cmd in commands if "up" in cmd)) == redis
 
 
 def test_prebuilt_restore_is_refused_before_any_docker_call(tmp_path):

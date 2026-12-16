@@ -56,6 +56,7 @@ Environment overrides:
   ENV_FILE             Default: ops/compose-v2/.env
   COMPOSE_FILE         Legacy single Compose file. Default: ops/compose-v2/compose.yml
   COMPOSE_FILES        Space-separated Compose files. Default: $COMPOSE_FILE
+  HMS_REDIS_ADDR       Private env: blank disables Redis, redis:6379 selects redis-scale
   DATABASE_MODE        compose-postgres|external-postgres. Default: compose-postgres
   EXTERNAL_DB_BACKUP_CONFIRMED
                        Set true after confirming managed external DB backups/PITR.
@@ -197,16 +198,7 @@ compose() {
       build|pull) printf 'Prebuilt mode refuses build or pull.\n' >&2; exit 1 ;;
     esac
   fi
-  compose_args=""
-  if [ -n "$HMS_PREBUILT_BUNDLE" ] && [ "${HMS_PREBUILT_TUNNEL:-false}" = true ]; then
-    compose_args="--profile tunnel"
-  fi
-  for compose_file in $COMPOSE_FILES; do
-    compose_args="$compose_args -f $compose_file"
-  done
-
-  # shellcheck disable=SC2086
-  docker compose --env-file "$ENV_FILE" $compose_args "$@"
+  hms_compose "$@"
 }
 
 cleanup() {
@@ -603,6 +595,7 @@ HMS_DEPLOYED_AT="${HMS_DEPLOYED_AT:-$(date -u '+%Y-%m-%dT%H:%M:%SZ')}"
 export HMS_BUILD_SHA HMS_DEPLOYED_AT
 
 step 'Validating Compose configuration'
+. "$KIT_DIR/redis-profile.sh"
 compose_config_file
 if [ -z "$HMS_PREBUILT_BUNDLE" ] && [ "$(compose_project_name)" = hms-free-test ]; then
   require_file "$ROOT_DIR/ops/prebuilt_state.py"
@@ -614,20 +607,24 @@ fi
 
 if [ -n "$HMS_PREBUILT_BUNDLE" ]; then
   compose config --format json > "$HMS_PREBUILT_OVERRIDE.compose.json"
+  hms_validate_redis_model < "$HMS_PREBUILT_OVERRIDE.compose.json"
   set -- check-compose --bundle "$HMS_PREBUILT_BUNDLE" --config "$HMS_PREBUILT_OVERRIDE.compose.json" --override "$HMS_PREBUILT_OVERRIDE"
   if [ "${HMS_PREBUILT_TUNNEL:-false}" = true ]; then set -- "$@" --tunnel; fi
   python3 "$prebuilt_helper" "$@"
+else
+  hms_check_redis_profile
 fi
 
 step 'Ensuring infrastructure services are running'
 if [ "$DATABASE_MODE" = "compose-postgres" ]; then
-  compose up -d db redis pgbouncer
+  compose up -d db pgbouncer
   wait_for_service db "$HEALTH_TIMEOUT"
-  wait_for_service redis "$HEALTH_TIMEOUT"
   wait_for_service pgbouncer "$HEALTH_TIMEOUT"
 else
   printf 'Using external Postgres from HMS_DATABASE_URL; local db/pgbouncer are not started.\n'
   stop_stale_local_database_services
+fi
+if [ "$redis_bundled" = true ]; then
   compose up -d redis
   wait_for_service redis "$HEALTH_TIMEOUT"
 fi

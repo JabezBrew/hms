@@ -12,6 +12,7 @@ Scope: Prometheus scrape configuration, alert rules, and client target files.
 | `*.yml` | Prometheus scrape and alert configuration. |
 | `rules/` | alerting and recording rules when present. |
 | `client-targets/` | ops-VPS target files for client telemetry over private networks. |
+| `staging-targets/` | Optional local exporters for the separate [Compose monitoring stack](../README.md#optional-redis-monitoring). |
 
 ## Invariants
 

@@ -8,8 +8,8 @@ Scope: synthetic data, public HMS login with existing accounts, $0 hosting targe
 Use one Oracle Cloud Always Free Ubuntu ARM64 VM for the complete Rust V2
 Compose stack, with Cloudflare Tunnel on `staging.thehms.systems`. The default
 requires Cloudflare Access; explicit `--public` mode uses HMS login alone.
-Postgres, PgBouncer and Redis run on the VM; this path does not need Cloud SQL
-or a paid load balancer. The existing domain's renewal remains a separate cost.
+Postgres and PgBouncer run on the VM. Redis is optional. This path requires
+no Cloud SQL or paid load balancer. The existing domain's renewal remains a separate cost.
 The wrapper participates in the same host-wide deployment lease as GCP,
 standalone Compose and archive installs, retaining it through tunnel changes.
 Python 3 and the private canonical lease under `/opt/.hms-deploy-state/` are
@@ -98,7 +98,11 @@ replace authenticated browser acceptance. See the
 [authentication policy](../../docs/v2/2026-10-17-authentication-policy.md) and
 [operator commands](../../backend-rs/crates/hms-migrator/README.md).
 
-Validate and deploy locally before publishing DNS:
+Before publishing DNS, validate and deploy locally. If the private file uses
+`HMS_REDIS_ADDR=redis:6379`, include `--env-file ops/free-testing/redis-scale.defaults`
+**before** the private env file and add `--profile redis-scale` alongside any
+tunnel profile for every manual Compose command below, including network
+configuration, status and shutdown. The deployment wrapper does this for you.
 
 ```bash
 docker compose --env-file ops/free-testing/.env \
@@ -113,7 +117,13 @@ the eventual browser URL is HTTPS through Cloudflare.
 
 ### Database and optional Linux tuning
 
-On the 12 GB ARM64 host the database defaults to a 3072m limit, 512MB
+New synthetic environments leave `HMS_REDIS_ADDR` empty. The wrapper honors
+existing `redis:6379` settings by adding the `redis-scale` profile alongside
+any tunnel and reserving 256m and 0.25 CPU for Redis. In that case Postgres
+defaults to 3072m and one CPU. Keep `COMPOSE_PROFILES` unset. For retirement and rollback, follow the
+[single-VM procedure](../compose-v2/README.md#optional-redis-on-a-single-vm).
+
+On the 12 GB ARM64 host the database defaults to a 3328m limit, 1.25 CPUs, 512MB
 shared buffers and a 2GB planner cache estimate. The generated file includes
 commented overrides. Measure peak use including concurrent sorts, backups,
 other containers and the OS before trying `POSTGRES_SHARED_BUFFERS=2GB`

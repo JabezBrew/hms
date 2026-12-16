@@ -25,7 +25,7 @@ DUMMY_CLOUDSQL_URL = 'postgres://hms:secret@10.216.13.2:5432/hms'
 @pytest.fixture(autouse=True)
 def isolated_deployment_scripts(tmp_path, monkeypatch):
     root = tmp_path / 'release'
-    for relative in ['ops/compose-v2/deploy.sh', 'ops/schema-compatibility.sh',
+    for relative in ['ops/compose-v2/deploy.sh', 'ops/compose-v2/redis-profile.sh', 'ops/schema-compatibility.sh',
                      'ops/compose-v2/runtime-schema-epoch', 'ops/gcp-staging/deploy.sh']:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +89,8 @@ def test_v2_deploy_has_external_postgres_guardrails():
     assert 'DATABASE_MODE="${DATABASE_MODE:-compose-postgres}"' in script
     assert 'reject_external_database_host' in script
     assert 'Using external Postgres from HMS_DATABASE_URL; local db/pgbouncer are not started.' in script
-    assert 'compose up -d db redis pgbouncer' in script
+    assert 'compose up -d db pgbouncer' in script
+    assert 'if [ "$redis_bundled" = true ]; then' in script
     assert 'compose up -d redis' in script
     assert 'EXTERNAL_DB_BACKUP_CONFIRMED=true' in script
     assert 'EXTERNAL_DB_BACKUP_TARGET_HOST is required' in script
@@ -127,6 +128,8 @@ def test_gcp_caddyfile_is_http_backend_for_gcp_https_load_balancer():
 @pytest.mark.skipif(shutil.which('docker') is None, reason='docker is not installed')
 def test_gcp_cloudsql_compose_contract_disables_local_postgres_and_gives_migrator_egress():
     env = os.environ.copy()
+    env.pop('HMS_REDIS_ADDR', None)
+    env.pop('COMPOSE_PROFILES', None)
     env['HMS_DATABASE_URL'] = DUMMY_CLOUDSQL_URL
 
     services = subprocess.run(
@@ -152,7 +155,7 @@ def test_gcp_cloudsql_compose_contract_disables_local_postgres_and_gives_migrato
     assert 'pgbouncer' not in services
     assert 'prometheus' not in services
     assert 'grafana' not in services
-    assert {'hms-api', 'hms-worker', 'hms-migrator'}.issubset(services)
+    assert {'hms-api', 'hms-worker', 'hms-migrator', 'redis'}.issubset(services)
 
     config = subprocess.run(
         [
@@ -174,6 +177,7 @@ def test_gcp_cloudsql_compose_contract_disables_local_postgres_and_gives_migrato
     caddy_block = config.split('  caddy:', 1)[1].split('\n  frontend:', 1)[0]
     migrator_block = config.split('  hms-migrator:', 1)[1].split('\n  hms-worker:', 1)[0]
 
+    assert config.count('HMS_REDIS_ADDR: redis:6379') >= 3
     assert 'target: 80' in caddy_block
     assert 'target: 443' not in caddy_block
     assert 'ops/gcp-staging/Caddyfile' in caddy_block

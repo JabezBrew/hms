@@ -89,6 +89,7 @@ services:
     logging: *telemetry-logging
 
   redis-exporter:
+    profiles: [redis-scale]
     image: oliver006/redis_exporter:v1.63.0
     command:
       - --redis.addr=redis://redis:6379

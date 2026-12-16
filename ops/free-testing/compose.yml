@@ -48,7 +48,7 @@ services:
   # Compose replaces the entire command. Keep tuning and private logging
   # aligned with the base, with larger memory defaults on the 12 GB host.
   db:
-    mem_limit: ${POSTGRES_MEM_LIMIT:-3072m}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-${REDIS_SCALE_POSTGRES_MEM_LIMIT:-3328m}}
     command: !override
       - postgres
       - -c

@@ -63,13 +63,10 @@ scrape_configs:
           service: postgres
 
   - job_name: redis
-    static_configs:
-      - targets:
-          - redis-exporter:9121
-        labels:
-          client: staging
-          environment: staging
-          service: redis
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/staging-targets/redis*.targets.yml
+        refresh_interval: 1m
 
   - job_name: tempo
     static_configs:

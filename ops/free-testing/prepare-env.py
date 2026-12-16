@@ -57,6 +57,13 @@ def validate(path: Path, require_tunnel: bool, public: bool = False) -> None:
         raise ValueError("Private env must be a regular file with mode 600")
     values = read_env(path)
     validate_proxy_links(values)
+    redis_addr = values.get("HMS_REDIS_ADDR", "")
+    if redis_addr not in ("", "redis:6379") or os.environ.get("HMS_REDIS_ADDR", redis_addr) != redis_addr:
+        raise ValueError("Use a blank HMS_REDIS_ADDR or redis:6379 in the private file and remove conflicting shell values")
+    if values.get("COMPOSE_PROFILES") or os.environ.get("COMPOSE_PROFILES"):
+        raise ValueError("Use the free-testing wrapper to select profiles and leave COMPOSE_PROFILES unset")
+    if any(key.startswith("REDIS_SCALE_POSTGRES_") for key in values.keys() | os.environ.keys()):
+        raise ValueError("Use POSTGRES_MEM_LIMIT or POSTGRES_CPUS to override the bundled profile defaults")
     if not DOMAIN.fullmatch(values.get("CLIENT_DOMAIN", "")):
         raise ValueError("CLIENT_DOMAIN must be a DNS hostname")
     for key, expected in {

@@ -1,0 +1,6 @@
+- targets:
+    - redis-exporter:9121
+  labels:
+    client: staging
+    environment: staging
+    service: redis

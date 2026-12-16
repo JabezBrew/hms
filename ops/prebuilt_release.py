@@ -37,7 +37,10 @@ MAX_EXPANDED_IMAGE = 256 * GIB
 PROJECT = "hms-free-test"
 RUST_SERVICES = ("hms-api", "hms-worker", "hms-migrator")
 APP_SERVICES = (*RUST_SERVICES, "frontend")
-INFRA = ("caddy", "db", "pgbouncer", "redis")
+INFRA = ("caddy", "db", "pgbouncer")
+REDIS_ADDR = "redis:6379"
+REDIS_DEFAULTS = "ops/free-testing/redis-scale.defaults"
+REDIS_PROFILE = "ops/compose-v2/redis-profile.sh"
 _LEASE_MODULE = None
 _LEASE_DESCRIPTOR = None
 
@@ -474,7 +477,7 @@ def hold_inherited_lease(root):
     _LEASE_MODULE, _LEASE_DESCRIPTOR = module, descriptor
 
 
-def verify_source(bundle, value, root):
+def verify_source(bundle, value, root, *, extra_controls=()):
     """Compare without extracting; links and special files never reach the host."""
     require(root.is_dir() and not root.is_symlink(), "Source root must be a real directory.")
     root = root.resolve()
@@ -530,6 +533,7 @@ def verify_source(bundle, value, root):
     require(epoch == value["schema_epoch"], "Archived runtime schema epoch mismatch.")
     required = {"ops/prebuilt_release.py", "ops/compose-v2/deploy.sh", "ops/free-testing/deploy.sh",
                 "ops/compose-v2/compose.yml", "ops/free-testing/compose.yml"}
+    required.update(extra_controls)
     require(required <= files, "Source archive lacks prebuilt deployment controls.")
     if committed is not None:
         require(set(committed) == files, "Committed source set differs from the commit archive.")
@@ -556,6 +560,11 @@ def read_env(path):
         require(not any(char in value for char in "\x00\r\n"), "Private env contains invalid content.")
         values[key] = value
     seed_settings(values)
+    require(not values.get("COMPOSE_PROFILES"), "Private Compose profiles are forbidden for prebuilt deployment.")
+    require(values.get("HMS_REDIS_ADDR", "") in ("", REDIS_ADDR),
+            "The prebuilt Redis address must be blank or select the bundled service.")
+    require(not any(k.startswith("REDIS_SCALE_POSTGRES_") for k in values),
+            "Redis profile defaults must come from the verified release.")
     for key, expected in {"COMPOSE_PROJECT_NAME": PROJECT, "HMS_ENV": "staging", "HMS_COOKIE_SECURE": "true"}.items():
         require(values.get(key) == expected, "Prebuilt deployment requires the private synthetic profile.")
     return values
@@ -563,9 +572,11 @@ def read_env(path):
 
 def verify_environment(root, values, value):
     require(not os.environ.get("COMPOSE_PROFILES"), "Ambient Compose profiles are forbidden for prebuilt deployment.")
+    require(not any(k.startswith("REDIS_SCALE_POSTGRES_") for k in os.environ),
+            "Ambient Redis profile defaults are forbidden for prebuilt deployment.")
     for key in ("COMPOSE_ENV_FILES", "COMPOSE_PATH_SEPARATOR"):
         require(not os.environ.get(key), "Ambient Compose discovery overrides are forbidden.")
-    variables = set(values)
+    variables = set(values) | {"HMS_REDIS_ADDR"}
     for relative in ("ops/compose-v2/compose.yml", "ops/free-testing/compose.yml"):
         variables.update(re.findall(r"(?<!\$)\$\{([A-Z][A-Z_0-9]*)", (root / relative).read_text()))
     for key in variables:
@@ -727,18 +738,27 @@ def verify_images(value, image_ids=None):
     return actual_ids
 
 
-def compose_model(root, env_file, tunnel=False):
-    args = ["docker", "compose", "--env-file", str(env_file), "-f", str(root / "ops/compose-v2/compose.yml"),
-            "-f", str(root / "ops/free-testing/compose.yml")]
+def infra_names(tunnel, redis_enabled):
+    return INFRA + (("redis",) if redis_enabled else ()) + (("cloudflared",) if tunnel else ())
+
+
+def compose_model(root, env_file, tunnel=False, *, redis_enabled=False):
+    args = ["docker", "compose"]
+    if redis_enabled:
+        args.extend(["--env-file", str(root / REDIS_DEFAULTS)])
+    args.extend(["--env-file", str(env_file), "-f", str(root / "ops/compose-v2/compose.yml"),
+                 "-f", str(root / "ops/free-testing/compose.yml")])
     if tunnel:
         args.extend(["--profile", "tunnel"])
+    if redis_enabled:
+        args.extend(["--profile", "redis-scale"])
     return strict_json(run([*args, "config", "--format", "json"]))
 
 
-def model_contract(model, tunnel=False, value=None, infra_ids=None, image_ids=None):
+def model_contract(model, tunnel=False, value=None, infra_ids=None, image_ids=None, *, redis_enabled=False):
     require(isinstance(model, dict) and model.get("name") == PROJECT, "Unexpected Compose project.")
     services = model.get("services")
-    expected = set(APP_SERVICES) | set(INFRA) | ({"cloudflared"} if tunnel else set())
+    expected = set(APP_SERVICES) | set(infra_names(tunnel, redis_enabled))
     require(isinstance(services, dict) and set(services) == expected, "Unexpected or missing active Compose service.")
     for name, service in services.items():
         require(isinstance(service, dict), "Invalid Compose service.")
@@ -762,6 +782,8 @@ def model_contract(model, tunnel=False, value=None, infra_ids=None, image_ids=No
                 and environment.get("HMS_DEPLOYMENT_PROFILE") == "hospital",
                 "Unexpected clinical deployment runtime profile.")
         require(environment.get("HMS_AUTO_MIGRATE") == "false", "Application runtime must not auto-migrate.")
+        require(environment.get("HMS_REDIS_ADDR") == (REDIS_ADDR if redis_enabled else ""),
+                "Redis readiness does not match the selected infrastructure.")
         if value:
             require(environment.get("HMS_BUILD_SHA") == value["revision"] and environment.get("HMS_IMAGE_TAG") == value["revision"],
                     "Runtime provenance differs from the image manifest.")
@@ -811,18 +833,22 @@ def prepare(bundle, root, env_file, override, tunnel=False):
     private_output_parent(override)
     value = manifest(bundle)
     verify_archives(bundle, value)
-    expanded = verify_source(bundle, value, root)
-    verify_image_archive(bundle, value)
     values = read_env(env_file)
+    redis_enabled = values.get("HMS_REDIS_ADDR") == REDIS_ADDR
+    # Require archive ownership of the controls used by this deployment,
+    # while allowing retention checks on older releases that predate them.
+    controls = (REDIS_PROFILE, REDIS_DEFAULTS) if redis_enabled else (REDIS_PROFILE,)
+    expanded = verify_source(bundle, value, root, extra_controls=controls)
+    verify_image_archive(bundle, value)
     verify_environment(root, values, value)
-    base_model = compose_model(root, env_file, tunnel)
-    services = model_contract(base_model, tunnel)
+    base_model = compose_model(root, env_file, tunnel, redis_enabled=redis_enabled)
+    services = model_contract(base_model, tunnel, redis_enabled=redis_enabled)
     require(seed_settings(services["hms-migrator"]["environment"]) == seed_settings(values),
             "Compose seed settings differ from the verified private profile.")
     facts = headroom(bundle, value, root, env_file, expanded)
     report_storage_warning(facts)
     infra = {}
-    for name in (*INFRA, *(("cloudflared",) if tunnel else ())):
+    for name in infra_names(tunnel, redis_enabled):
         reference = services[name].get("image")
         require(isinstance(reference, str) and reference, "Required infrastructure image reference is missing.")
         infra[name] = inspect_image(reference)["Id"]
@@ -855,13 +881,16 @@ def verified_model(bundle, config, override, tunnel=False):
     regular(override, private=True)
     require(sidecar["override_sha256"] == digest_file(override), "Generated Compose override changed after verification.")
     infra = sidecar["infra_ids"]
-    keys(infra, (*INFRA, *(("cloudflared",) if tunnel else ())), "Invalid infrastructure image pins.")
+    # Preparation binds the selected service set and readiness address into
+    # the model digest. A changed sidecar alone cannot activate a profile.
+    redis_enabled = isinstance(infra, dict) and "redis" in infra
+    keys(infra, infra_names(tunnel, redis_enabled), "Invalid infrastructure image pins.")
     require(all(isinstance(item, str) and DIGEST.fullmatch(item) for item in infra.values()), "Invalid infrastructure image identity.")
     image_ids = sidecar["image_ids"]
     keys(image_ids, ("rust", "frontend"), "Invalid application engine image pins.")
     require(all(isinstance(item, str) and DIGEST.fullmatch(item) for item in image_ids.values()), "Invalid engine image identity.")
     model = json_file(config, private=True)
-    services = model_contract(model, tunnel, value, infra, image_ids)
+    services = model_contract(model, tunnel, value, infra, image_ids, redis_enabled=redis_enabled)
     require(sidecar["model_sha256"] == json_digest(model),
             "Final Compose settings differ from the verified source and private configuration.")
     # Detect deletion/replacement of a loaded image before mutating Compose calls.
