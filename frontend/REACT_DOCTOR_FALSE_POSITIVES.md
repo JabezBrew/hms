@@ -5,9 +5,8 @@ Doctor learns these runtime entry points.
 
 ## `deslop/unused-file`
 
-- `public/runtime-config.js` is loaded by `index.html` as `/runtime-config.js`.
-  The Docker image also templates this file at container start before nginx
-  serves it.
+- `public/runtime-config.js` supplies the Docker startup template for inline
+  configuration and the compatibility endpoint at `/runtime-config.js`.
 - `public/hms-static-sw.js` is registered by
   `src/lib/service-worker-registration.js` as `/hms-static-sw.js`.
 

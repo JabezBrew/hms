@@ -99,7 +99,10 @@ function sanitizeResourceName(name) {
   }
 }
 
-function buildRuntimeConfigScript() {
+async function installRuntimeConfig(page) {
+  if (RUNTIME_CONFIG_MODE === 'passthrough') {
+    return
+  }
   const runtimeConfig = {
     apiBaseUrl: process.env.HMS_FRONTEND_RUNTIME_API_BASE_URL || '/api',
     apiMode: process.env.HMS_FRONTEND_RUNTIME_API_MODE || 'rust-v2',
@@ -110,18 +113,16 @@ function buildRuntimeConfigScript() {
     rumEnabled: process.env.HMS_FRONTEND_RUNTIME_RUM_ENABLED || 'false',
     opsDashboardHosts: process.env.HMS_FRONTEND_RUNTIME_OPS_HOSTS || '',
   }
-  return `window.__HMS_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify(runtimeConfig)});\n`
-}
-
-async function installRuntimeConfigRoute(page) {
-  if (RUNTIME_CONFIG_MODE === 'passthrough') {
-    return
-  }
-  await page.route('**/runtime-config.js', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/javascript; charset=utf-8',
-    body: buildRuntimeConfigScript(),
-  }))
+  // Keep the probe override across document loads, including Docker's inline assignment.
+  // Request routing would disable the browser's HTTP cache and skew repeat visits.
+  await page.addInitScript(({ origin, config }) => {
+    if (window !== window.top || window.location.origin !== origin) return
+    const frozen = Object.freeze(config)
+    Object.defineProperty(window, '__HMS_RUNTIME_CONFIG__', {
+      get: () => frozen,
+      set: () => {},
+    })
+  }, { origin: new URL(BASE_URL).origin, config: runtimeConfig })
 }
 
 function summarizeResources(entries) {
@@ -396,7 +397,7 @@ async function main() {
   const page = await context.newPage()
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE_RATE })
-  await installRuntimeConfigRoute(page)
+  await installRuntimeConfig(page)
   await installLongTaskObserver(page)
 
   try {

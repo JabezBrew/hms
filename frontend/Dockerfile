@@ -61,19 +61,10 @@ COPY nginx.conf /etc/nginx/nginx.conf.template
 # Copy built assets from builder
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Create startup script that substitutes runtime config and starts nginx
-RUN echo '#!/bin/sh' > /start.sh && \
-    echo 'set -eu' >> /start.sh && \
-    echo ': "${MULTI_FACILITY_MODE:=false}"' >> /start.sh && \
-    echo ': "${RUM_ENABLED:=false}"' >> /start.sh && \
-    echo ': "${API_BASE_URL:=/api}"' >> /start.sh && \
-    echo ': "${HMS_API_MODE:=rust-v2}"' >> /start.sh && \
-    echo ': "${V2_API_BASE_URL:=/api/v2}"' >> /start.sh && \
-    echo 'sed "s/PORT_PLACEHOLDER/${PORT:-80}/g" /etc/nginx/nginx.conf.template > /etc/nginx/conf.d/default.conf' >> /start.sh && \
-    echo 'envsubst '"'"'${API_BASE_URL} ${HMS_API_MODE} ${V2_API_BASE_URL} ${WS_URL} ${DEFAULT_FACILITY_CODE} ${MULTI_FACILITY_MODE} ${RUM_ENABLED} ${OPS_DASHBOARD_HOSTS}'"'"' < /usr/share/nginx/html/runtime-config.js > /usr/share/nginx/html/runtime-config.js.tmp' >> /start.sh && \
-    echo 'mv /usr/share/nginx/html/runtime-config.js.tmp /usr/share/nginx/html/runtime-config.js' >> /start.sh && \
-    echo 'exec nginx -g "daemon off;"' >> /start.sh && \
-    chmod +x /start.sh
+# Retain pristine templates outside the web root across container restarts.
+COPY --from=builder /app/dist/index.html /etc/nginx/index.html.template
+COPY public/runtime-config.js /etc/nginx/runtime-config.js.template
+COPY --chmod=755 start.sh /start.sh
 
 # Expose port. Runtime can override with PORT, defaults to 80.
 EXPOSE 80
