@@ -2,7 +2,7 @@
 
 Status: active
 Owner: Frontend Engineering
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-16
 Scope: React/Vite frontend under `frontend/`.
 
 ## Purpose
@@ -110,3 +110,37 @@ npm run api:v2:generate:check
 npm run build
 npm run perf:bundle-budget
 ```
+
+## Slow 3G performance gate
+
+Run `npm run perf:ci:slow-3g` from `frontend/` on a runner with the project's
+Playwright Chromium installed. This runs the Node tests, the production build
+and bundle budgets, then the browser probe. A failed step exits nonzero.
+GitHub Actions remains disabled. Use the approved browser launch route on
+managed machines. For local Codex runs on this Mac, inspect the runner first
+and invoke it with escalated permission through the shared guard.
+
+```bash
+python3 "$HOME/.codex/bin/browser-test.py" -- npm run perf:ci:slow-3g
+```
+
+For a previously built `dist/`, the browser step alone is
+`npm run perf:slow-3g` (equivalently `npm run perf:runtime -- --network=slow-3g`).
+The same launch rules apply. Both `npm run test:slow-3g` (Node tests) and
+`npm run perf:ci` (build and bundle budgets) run without launching a browser.
+
+The probe serves the built sign-in shell on an ephemeral loopback port with
+inline same-origin configuration, gzip assets and the built service worker.
+There is no API proxy or sign-in. Chromium simulates 400 ms latency,
+400 Kbit/s each way and 4× CPU slowdown. The cold visit must reach shell
+readiness within 2,500 ms and the repeat within 800 ms. The repeat must show
+service worker Cache Storage hits for the document and initial assets.
+Any request for `/runtime-config.js` fails the gate.
+
+The 175 KiB gzip budget includes unique scripts, stylesheets and module
+preloads declared in HTML plus the deferred session startup code and CSS in
+the service worker manifest. A fast first interaction cannot hide a later
+startup transfer. The build also checks a 150 KiB Brotli budget. HTML, fonts
+and optional workflow imports fall outside these two byte budgets. The probe
+prints aggregate results. Set `HMS_FRONTEND_PERF_OUT` to a private file path
+to retain the JSON report.

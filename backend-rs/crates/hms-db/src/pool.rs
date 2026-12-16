@@ -53,6 +53,8 @@ fn pool_options(max_connections: u32, min_connections: u32) -> PgPoolOptions {
         .max_connections(max_connections)
         .min_connections(min_connections.min(max_connections))
         .acquire_timeout(Duration::from_secs(5))
+        // hms-observability consumes the numeric checkout event without logging it.
+        .acquire_time_level(log::LevelFilter::Info)
         .idle_timeout(Duration::from_secs(300))
         .max_lifetime(Duration::from_secs(1800))
         // A proxy can retire idle sockets. Detect that before handing one to

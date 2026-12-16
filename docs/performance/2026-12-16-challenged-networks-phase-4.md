@@ -159,3 +159,117 @@ with Redis both disabled and enabled for Edge. Frontend verification
 passed 5,434 tests, two proxy tests, lint, React Doctor, build, budgets
 and generated client checks. Initial JS and CSS rose from 175,765 to
 176,329 gzip bytes and 151,008 to 151,497 Brotli bytes.
+
+## 4D. Sign-in on a paced connection
+
+Compare the verified production build from `3358f0ce8` with the new build.
+A connected browser visited three fresh loopback origins per build. The
+temporary server delayed responses by 400 ms and shared 50,000 bytes/s
+across response bodies. Each visit verified enabled sign-in controls and
+toggled the empty password field. No credentials were submitted. The
+registration, cache checks and repeat navigation used the production
+service worker. Each repeat followed activation on its own origin.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Cold ready, median (range), ms | 6,542 (6,529–6,553) | 2,265 (2,261–2,275) |
+| Repeat ready, median (range), ms | 87 (87–99) | 93 (92–96) |
+| Declared JS and CSS, gzip bytes | 176,329 | 70,586 |
+| Declared module preloads | 6 | 3 |
+| All startup JS and CSS, gzip bytes | 176,329 | 174,747 |
+| All startup JS and CSS, Brotli bytes | 151,497 | 150,984 |
+| Repeat startup JS and CSS from network, bytes | 0 | 0 |
+| Runtime configuration fetches per visit | 0 | 0 |
+
+Cold readiness improved by 65%. The new entry renders before the remaining
+104,161 gzip bytes of session code and styles finish. An early submit waits
+for the existing authentication provider. The interaction test does not
+measure successful login or authenticated workspace readiness. The transfer
+budget includes all twelve startup assets, including the six deferred
+assets, and excludes HTML, fonts and service-worker installation. Separate
+diagnostics also observed 113,452 bytes of precached fonts and 59,904 bytes
+of other fonts per cold visit. The isolated harness page requested a missing
+fallback icon on each origin.
+
+Repeat resource timing showed worker starts for nine of nine original
+assets and twelve of twelve new assets. Cache entries and network counters
+agreed. With three runs per build, ranges are more informative than tail
+percentiles. The test did not shape uploads, slow the CPU or establish CDP
+cache provenance. The local approval policy disallowed the required
+elevated macOS browser launcher. The [Chrome Slow 3G gate](../../frontend/README.md#slow-3g-performance-gate)
+therefore remains **unverified**, including the 2,500 ms cold and 800 ms
+repeat thresholds at 4× CPU slowdown.
+
+### Medium load and baseline decision
+
+The old k6 entry point rejected the seven-role session inputs before
+sending traffic. The new fixture logs in through HMS and checks the
+accounts separately. Each of seven concurrent roles completed 100
+read-only workflows. Both the comparison and the clean CI run recorded
+3,798 successful HTTP checks, zero errors, 2,500 synthetic patients and
+8,000 notes. The older reporter could read a dashboard trend supplied
+by the new workload but could not verify the role coverage. The comparison
+uses the same traffic for both reporters. It cannot measure a prior server
+latency improvement.
+
+The accepted May artifact has no dashboard trend. The comparison recorded
+100 dashboard samples with p99 5.94 ms. The independent CI run also recorded
+100, with p95 4.398 ms and p99 6.595 ms. Both had zero dashboard refresh
+writes. The table shows the clean run. Times are milliseconds. The final
+column compares instrumented query events per server request against
+the existing limit.
+
+| Surface | Timed samples | p95 | p99 | Checkout p99 | Events / limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Auth/me | 350 | 3.45 | 5.44 | 4.29 | 1.0000 / 0 |
+| Patient list | 300 | 4.48 | 6.42 | 2.27 | 2.0133 / 2 |
+| Patient chronicle | 100 | 19.33 | 22.22 | 2.40 | 3.4000 / 3 |
+| Omni search | 100 | 5.63 | 46.80 | 2.50 | 2.0200 / 2 |
+| Ward board | 100 | 3.88 | 5.71 | 2.00 | 2.0100 / 2 |
+| Dashboard snapshot | 100 | 4.398 | 6.595 | 2.50 | 2.0100 / 3 |
+| Laboratory routes | 400 | 15.91 | 18.09 | 2.24 | 5.0000 / 2 |
+| Inventory/pharmacy routes | 400 | 6.03 | 9.30 | 2.08 | 2.0025 / 2 |
+| Billing routes | 500 | 6.32 | 10.36 | 2.30 | 2.0000 / 2 |
+
+**The medium gate failed.** Both runs exceeded the same seven route
+query limits. The eighth failure was 3,797 session-version checks against
+a historical limit of zero. This matches every authenticated request.
+Readiness is anonymous. The session endpoint received 350 timed reads and
+seven account verifications. The current [session check](../../backend-rs/crates/hms-api/src/state.rs)
+requires fresh durable evidence even on a cache hit. Removing it could
+admit revoked access. The [accepted baseline](rust-v2-performance-baseline.md)
+and all limits are unchanged. The [complete aggregate](../../tests/load/evidence/rust-v2-medium-ci-2026-12-16.diagnostic.json)
+is a failed diagnostic, kept outside the baseline directory.
+
+The laboratory group counted 2,000 events over 400 requests. Catalog
+reads include transactional access and deadline checks. These counters
+track instrumented operations. Direct statements such as the specimen
+list fetch and transaction timeout configuration can go uncounted.
+Checkout times come from successful SQLx acquisitions and include
+connection checks and setup. They exclude unsuccessful acquisitions,
+SQL execution by the caller and work outside the request recorder.
+The loopback workload does not establish WAN or staging stress capacity.
+
+### Verification and privacy
+
+All four slices used `cargo fmt --all --check`, `./test-dev --plan` and
+focused suites through `scripts/test-rust.py` with the existing shared
+target and a 70 GiB floor for isolated tests. The normal build floor
+was unchanged. The final slice passed 220 standard Rust checks. The
+opt-in medium test ran separately above. It passed all HTTP checks and
+exited nonzero on the query limits as designed.
+
+The final frontend passed 5,453 tests, two proxy privacy tests, 30
+Slow 3G harness tests, lint, build, budgets and generated-client checks.
+The load scripts passed 47 Node tests. All 1,064 ops tests and seven
+Compose validations passed. Lint still reported 69 warnings. Existing
+React test warnings included unwrapped updates and duplicate keys.
+React Doctor identified three tooling warnings and no errors.
+
+No patient data, request bodies, raw URLs, credentials or raw telemetry
+are stored in this evidence. Static shell caching remains separate from
+clinical data. Conditional reads retain authorization before response
+reuse. The changes do not grant offline clinical access or retain writes
+for subsequent automatic replay. The admission counter uses route
+templates, status buckets and the unknown facility before authentication.
+No deployment was performed.

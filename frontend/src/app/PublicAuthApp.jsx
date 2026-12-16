@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react'
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 
 import { LoginForm } from '@/components/auth/login-form'
+import { AuthSurface } from './AuthSurface'
+import { preloadOnLoginFocus } from './sessionBoot'
 import PublicAuthLoader from './PublicAuthLoader'
 
 const ResetPasswordForm = lazy(() => import('@/components/auth/reset-password-form')
@@ -9,22 +11,12 @@ const ResetPasswordForm = lazy(() => import('@/components/auth/reset-password-fo
 const ResetPasswordConfirmForm = lazy(() => import('@/components/auth/reset-password-confirm-form')
   .then(({ ResetPasswordConfirmForm }) => ({ default: ResetPasswordConfirmForm })))
 
-function AuthSurface() {
-  return (
-    <div className="hms-workspace-shell flex min-h-dvh items-center justify-center p-4 sm:p-8">
-      <div className="hms-workspace-sheet w-full max-w-[460px] p-6 sm:p-10">
-        <Outlet />
-      </div>
-    </div>
-  )
-}
-
-export default function PublicAuthApp() {
+export default function PublicAuthApp({ connect }) {
   return (
     <Suspense fallback={<PublicAuthLoader />}>
       <Routes>
-        <Route element={<AuthSurface />}>
-          <Route path="/login" element={<LoginForm />} />
+        <Route element={<AuthSurface hidden={Boolean(connect)}><Outlet /></AuthSurface>}>
+          <Route path="/login" element={<LoginForm connect={connect} onInputFocus={preloadOnLoginFocus} />} />
           <Route path="/reset-password" element={<ResetPasswordForm />} />
           <Route path="/reset-password/confirm" element={<ResetPasswordConfirmForm />} />
         </Route>

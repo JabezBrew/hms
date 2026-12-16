@@ -1,0 +1,6 @@
+/* Use the same Tailwind theme and layer order as the public shell.
+   Preflight, the variables and application rules already came from index.css. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+@import "./theme.css";

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { HelmetProvider } from 'react-helmet-async'
 import { MemoryRouter, Route, Routes, useNavigate, useLocation } from 'react-router-dom'
 import { BreadcrumbProvider, PageBreadcrumb } from '@/components/layout/PageBreadcrumb'
-import { usePageMeta } from '../usePageMeta'
+import { usePageMeta, PageMetaProvider } from '../usePageMeta'
 
 function TestComponent() {
   const meta = usePageMeta({
@@ -81,14 +81,12 @@ function LocationDisplay() {
 describe('usePageMeta', () => {
   it('sets document title and renders breadcrumbs', async () => {
     const { getByText } = render(
-      <HelmetProvider>
-        <MemoryRouter>
-          <BreadcrumbProvider>
-            <TestComponent />
-            <PageBreadcrumb />
-          </BreadcrumbProvider>
-        </MemoryRouter>
-      </HelmetProvider>
+      <MemoryRouter>
+        <PageMetaProvider>
+          <TestComponent />
+          <PageBreadcrumb />
+        </PageMetaProvider>
+      </MemoryRouter>
     )
     await waitFor(() => {
       expect(document.title).toBe('Test Title')

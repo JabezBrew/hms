@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { parseEntryAssets } from './sw-precache.mjs'
+import { parseEntryAssets, readStartupAssets } from './sw-precache.mjs'
 
 const DIST_DIR = path.resolve(process.cwd(), 'dist')
 const INDEX_HTML = path.join(DIST_DIR, 'index.html')
@@ -53,7 +53,12 @@ if (!scripts.length) fail('No entry scripts found in dist/index.html.', [])
 
 // A module may be both preloaded and referenced by a script. Count its bytes once.
 const entryAssets = new Set([...scripts, ...styles])
-const initialAssets = new Set([...entryAssets, ...modulePreloads])
+const declaredAssets = new Set([...entryAssets, ...modulePreloads])
+// Include the session startup import even when the interactive form wins
+// the race. A split that merely shifts bytes past first paint must not pass.
+const startup = readStartupAssets(fs.readFileSync(path.join(DIST_DIR, 'hms-static-sw.js'), 'utf8'))
+if (![...declaredAssets].every(asset => startup.includes(asset))) fail('Incomplete shell manifest.', [])
+const initialAssets = new Set([...declaredAssets, ...startup])
 const stats = new Map([...initialAssets].map((asset) => [asset, getFileStats(asset)]))
 
 function total(assets, field) {
@@ -125,12 +130,14 @@ if (largestJsChunk.name) {
   console.log(`  - Largest JS chunk: ${largestJsChunk.name}`)
 }
 
-const initialJsAssets = [...new Set([...scripts, ...modulePreloads])]
+const initialJsAssets = [...initialAssets].filter(asset => asset.endsWith('.js'))
 const forbiddenInitialChunks = [/\/vendor-echarts-[^/]+\.js$/, /\/vendor-zrender-[^/]+\.js$/]
 const forbiddenInitialAssets = initialJsAssets.filter((asset) =>
   forbiddenInitialChunks.some((pattern) => pattern.test(asset))
 )
 
+console.log(`  - Login entry with modulepreloads: ${toKb(total(declaredAssets, 'gzipBytes'))} KiB gzip`)
+console.log(`  - Additional session assets in total: ${initialAssets.size - declaredAssets.size}`)
 console.log(`  - Initial modulepreloads: ${new Set(modulePreloads).size}`)
 console.log(
   `  - Initial chart chunks: ${forbiddenInitialAssets.length === 0 ? 'none' : forbiddenInitialAssets.join(', ')}`

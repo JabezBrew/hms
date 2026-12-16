@@ -1,8 +1,6 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
-import { ThemeProvider } from './components/theme-provider'
 import { AuthProvider, useAuth } from './lib/auth.jsx'
-import { HelmetProvider } from 'react-helmet-async'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import RuntimeErrorGuard from './app/RuntimeErrorGuard'
@@ -10,7 +8,6 @@ import PublicAuthApp from './app/PublicAuthApp'
 import PublicAuthLoader from './app/PublicAuthLoader'
 import { isPublicAuthPath, loadAuthenticatedApp, preloadProtectedShell } from './app/sessionBoot'
 import { queryClient } from './lib/react-query'
-import { BreadcrumbProvider } from './components/layout/PageBreadcrumb'
 import { Skeleton } from './components/ui/skeleton'
 import { PageLoader } from './shared/components/page/PageState'
 import { isStandaloneOpsDashboardHost } from './features/ops/host'
@@ -20,7 +17,7 @@ const OpsDashboardApp = lazy(() => import('./app/OpsDashboardApp'))
 const PasswordChangeRequiredApp = lazy(() => import('./app/PasswordChangeRequiredApp'))
 
 // Main app content with routes
-function AppContent() {
+function AppContent({ connect }) {
   const { isAuthenticated, loading, passwordChangeRequired } = useAuth()
   const { pathname } = useLocation()
   const isOpsHost = isStandaloneOpsDashboardHost()
@@ -35,26 +32,24 @@ function AppContent() {
     preloadProtectedShell(pathname)
   }, [isOpsHost, isProtectedDeepLink, pathname])
 
-  const appState = isOpsHost
-    ? 'ops'
-    : loading
-      ? 'booting'
-      : !isAuthenticated
-        ? 'public'
-        : passwordChangeRequired
-          ? 'password-change-required'
-          : 'authenticated'
+  // Only a signed-out login route may keep the early form mounted.
+  useLayoutEffect(() => {
+    if (connect && (isOpsHost || isAuthenticated || pathname !== '/login')) connect(null)
+  }, [connect, isOpsHost, isAuthenticated, pathname])
 
+  let appState
   let content
 
   if (isOpsHost) {
+    appState = 'ops'
     content = (
       <Suspense fallback={<PageLoader />}>
         <OpsDashboardApp />
       </Suspense>
     )
   } else if (loading) {
-    content = isPublicAuthRoute ? (
+    appState = 'booting'
+    content = connect ? null : isPublicAuthRoute ? (
       <PublicAuthLoader />
     ) : (
       <div className="flex min-h-screen flex-col">
@@ -95,14 +90,17 @@ function AppContent() {
       </div>
     )
   } else if (!isAuthenticated) {
-    content = <PublicAuthApp />
+    appState = 'public'
+    content = <PublicAuthApp connect={connect} />
   } else if (passwordChangeRequired) {
+    appState = 'password-change-required'
     content = (
       <Suspense fallback={<PageLoader />}>
         <PasswordChangeRequiredApp />
       </Suspense>
     )
   } else {
+    appState = 'authenticated'
     content = (
       <Suspense fallback={<PageLoader />}>
         <AuthenticatedApp />
@@ -118,20 +116,14 @@ function AppContent() {
 }
 
 
-function App() {
+function App({ connect }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <HelmetProvider>
-          <AuthProvider>
-            <BrowserRouter>
-              <BreadcrumbProvider>
-                <AppContent />
-              </BreadcrumbProvider>
-            </BrowserRouter>
-          </AuthProvider>
-        </HelmetProvider>
-      </ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppContent connect={connect} />
+        </BrowserRouter>
+      </AuthProvider>
       {/* Add React Query Devtools - only in development */}
       {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} />}
     </QueryClientProvider>

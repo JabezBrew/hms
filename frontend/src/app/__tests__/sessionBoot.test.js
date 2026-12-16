@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { startSessionBoot } from '../sessionBoot'
+import { preloadOnLoginFocus, startSessionBoot } from '../sessionBoot'
 import { preloadCriticalRouteForPath } from '../preloadCriticalRoute'
 
 const mocks = vi.hoisted(() => ({
@@ -7,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   ops: vi.fn(),
   preload: vi.fn(),
   shell: vi.fn(),
+  profile: vi.fn(),
   ward: vi.fn(),
 }))
 
+vi.mock('@/shared/lib/networkProfile', () => ({ getNetworkProfile: mocks.profile }))
 vi.mock('@/features/ops/host', () => ({ isStandaloneOpsDashboardHost: mocks.ops }))
 vi.mock('@/lib/auth/bootRefresh', () => ({ beginBootRefresh: mocks.refresh }))
 vi.mock('@/lib/api/v2/client', () => ({ preloadV2Client: mocks.preload }))
@@ -49,6 +51,14 @@ it('does not preload on an ineligible session', () => {
   mocks.refresh.mockReturnValue(false)
   startSessionBoot('/')
   expect(mocks.preload).not.toHaveBeenCalled()
+})
+
+it.each(['poor', 'constrained', 'offline'])('does not speculate on login focus on a %s link', async profile => {
+  mocks.profile.mockReturnValue(profile)
+  preloadOnLoginFocus()
+  await vi.dynamicImportSettled()
+  expect(mocks.shell).not.toHaveBeenCalled()
+  expect(mocks.refresh).not.toHaveBeenCalled()
 })
 
 it('starts generated client, app and route imports alongside the transport', async () => {

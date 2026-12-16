@@ -4,7 +4,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{util::SubscriberInitExt, EnvFilter};
+
+mod pool_wait;
+pub use pool_wait::sqlx_pool_wait_layer;
 
 tokio::task_local! {
     static REQUEST_RECORDER: Arc<RequestMetricRecorder>;
@@ -40,6 +43,12 @@ pub struct RequestMetricsSnapshot {
     pub db_query_count: u64,
     db_query_durations: Vec<Duration>,
     db_pool_wait_durations: Vec<Duration>,
+}
+
+impl RequestMetricsSnapshot {
+    pub fn db_pool_wait_count(&self) -> usize {
+        self.db_pool_wait_durations.len()
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -455,12 +464,7 @@ static BROWSER_APP_SHELL_METRICS: OnceLock<
 pub fn init_json_tracing(default_filter: &'static str) {
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
-    let _ = tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(filter)
-        .with_current_span(false)
-        .with_span_list(false)
-        .try_init();
+    let _ = pool_wait::subscriber(filter, std::io::stdout).try_init();
 }
 
 pub async fn with_request_query_counter<F, T>(future: F) -> (T, u64)
@@ -837,7 +841,7 @@ pub fn prometheus_metrics() -> String {
     append_route_duration_histogram(
         &mut body,
         "hms_db_pool_wait_seconds",
-        "Database pool wait duration in seconds by route pattern, status bucket, and safe facility.",
+        "Successful SQLx checkout time including connection validation and setup, in seconds.",
         DB_POOL_WAIT_BUCKETS,
         &db_pool_wait_metrics,
     );

@@ -871,6 +871,7 @@ dependencies = [
  "hms-events",
  "hms-observability",
  "idna",
+ "log",
  "password-hash",
  "rand_core 0.6.4",
  "regex",
@@ -924,6 +925,7 @@ name = "hms-observability"
 version = "0.1.0"
 dependencies = [
  "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 

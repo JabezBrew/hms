@@ -1,5 +1,14 @@
-import { Helmet } from 'react-helmet-async'
-import { BreadcrumbSetter } from '@/components/layout/PageBreadcrumb'
+import { Helmet, HelmetProvider } from 'react-helmet-async'
+import { BreadcrumbProvider, BreadcrumbSetter } from '@/components/layout/PageBreadcrumb'
+
+// Only workspace routes publish document titles and breadcrumbs.
+export function PageMetaProvider({ children }) {
+  return (
+    <HelmetProvider>
+      <BreadcrumbProvider>{children}</BreadcrumbProvider>
+    </HelmetProvider>
+  )
+}
 
 export function PageMeta({ title, breadcrumbs }) {
   return (

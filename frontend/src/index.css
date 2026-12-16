@@ -1,72 +1,16 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
+@import "./theme.css";
 
-@custom-variant dark (&:is(.dark *));
-
-/* ============================================
-   HMS RIVERSTONE DESIGN SYSTEM
-   Typography: Timeless Serif (editorial display), Timeless (interface), IBM Plex Mono (clinical codes)
-   Palette: River Teal (#196b5b), Warm Stone (#f5f6f2), Crisp Paper (#ffffff), Sage (#e5f1e9)
-   ============================================ */
-
-@theme inline {
-  /* Radius */
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-panel: var(--radius-panel-token);
-
-  /* Core colors */
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-
-  /* Chart colors */
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-
-  /* Sidebar */
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-
-  /* Chronicle & clinical semantic accents */
-  --color-chronicle-amber: var(--chronicle-amber);
-  --color-chronicle-emerald: var(--chronicle-emerald);
-  --color-chronicle-rose: var(--chronicle-rose);
-  --color-chronicle-sky: var(--chronicle-sky);
-
-  /* Typography */
-  --font-sans: var(--font-dm-sans);
-  --font-display: var(--font-fraunces);
-  --font-heading: var(--font-dm-sans);
-  --font-mono: var(--font-ibm-plex-mono);
-}
+/* Ship the design system once with only the utilities used by the public entry.
+   The application loads the remaining Tailwind utilities from workspace.css. */
+@source "./app/AuthSurface.jsx";
+@source "./app/LoginEntry.jsx";
+@source "./app/UpdateNotice.jsx";
+@source "./components/auth/LoginFields.jsx";
+@source "./components/ui/button-variants.js";
+@source "./components/ui/input.jsx";
+@source "./components/ui/label.jsx";
 
 :root {
   color-scheme: light;

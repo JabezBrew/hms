@@ -5,7 +5,7 @@
  * - per-VU login/session refresh
  * - role-weighted workflows
  * - realistic think time
- * - shared operational objects from the target environment
+ * - role-scoped fixture discovery for the read-only medium gate
  * - opt-in synthetic writes for staging
  *
  * Keep output PHI-safe. The script logs counts, routes, status codes, and
@@ -23,6 +23,9 @@ const ENABLE_WRITES = truthy(__ENV.HMS_LOAD_ENABLE_WRITES);
 const INCLUDE_OPD_RUSH = truthy(__ENV.HMS_LOAD_INCLUDE_OPD_RUSH);
 const DEBUG_FAILURES = truthy(__ENV.HMS_LOAD_DEBUG_FAILURES);
 const DATA_SCALE = (__ENV.HMS_LOAD_DATA_SCALE || 'current-seed').toLowerCase();
+const MEDIUM_CI = PROFILE === 'medium-ci';
+const MEDIUM = DATA_SCALE === 'medium';
+const ITERATIONS_PER_ROLE = 100;
 const BUDGET_MULTIPLIER = positiveFloat(__ENV.HMS_LOAD_BUDGET_MULTIPLIER, 1);
 const THINK_TIME_SCALE = positiveFloat(__ENV.HMS_LOAD_THINK_TIME_SCALE, 1);
 const STAGE_DURATION_SCALE = positiveFloat(__ENV.HMS_LOAD_STAGE_DURATION_SCALE, 1);
@@ -36,6 +39,17 @@ const REFRESH_COOKIE_PATH = '/api/v2/auth';
 const WORKFLOW_FILTER = parseList(__ENV.HMS_LOAD_WORKFLOWS);
 const ALL_WORKFLOWS = ['reception', 'doctor', 'nurse', 'lab', 'pharmacy', 'billing', 'admin'];
 
+// Verify the actual server-side identity and capabilities, independent of
+// credential variable names. A shared owner cannot stand in for seven staff.
+const rolePermissions = {
+  nurse: ['nursing.task.manage', 'dashboard.view', 'ward.view'],
+  doctor: ['clinical_documentation.view'],
+  reception: ['appointment.view'],
+  lab: ['laboratory.order.manage'],
+  pharmacy: ['inventory.view', 'pharmacy.dispense'],
+  billing: ['billing.view', 'nhis.claim.manage'],
+  admin: ['admin.authority.manage', 'admin.staff.manage'],
+};
 const rolePlan = [
   { role: 'nurse', weight: 35 },
   { role: 'doctor', weight: 25 },
@@ -51,6 +65,13 @@ const skippedWrites = new Counter('hms_skipped_writes');
 const failedRequests = new Counter('hms_failed_requests');
 const sessionRefreshes = new Counter('hms_session_refreshes');
 const syntheticWrites = new Counter('hms_synthetic_writes');
+
+const verifiedAccounts = new Counter('hms_role_accounts_verified');
+const dashboardSamples = new Counter('hms_dashboard_snapshot_samples');
+const completedWorkflows = {};
+for (const role of ALL_WORKFLOWS) {
+  completedWorkflows[role] = new Counter(`hms_workflow_${role}`);
+}
 
 const authMeTrend = new Trend('hms_auth_me', true);
 const patientListTrend = new Trend('hms_patient_list', true);
@@ -68,20 +89,16 @@ export const options = buildOptions();
 
 const sessions = {};
 let credentialsCache = null;
+// Each k6 VU has an isolated JS runtime. Mark the entire workflow unsuccessful
+// if any constituent request fails, including malformed 200 responses.
+let workflowFailed = false;
 
 export function setup() {
-  const runId = __ENV.HMS_LOAD_RUN_ID || `lt${Date.now().toString(36)}${randomInt(100, 999)}`;
   const credentials = loadCredentials();
   const activeRoles = buildActiveRoles(credentials);
 
   if (activeRoles.length === 0) {
     throw new Error('No load-test credentials matched the enabled workflows.');
-  }
-
-  const probeRole = credentials.admin ? 'admin' : activeRoles[0].role;
-  const probeSession = loginWithCredentials(probeRole, credentials[probeRole]);
-  if (!probeSession) {
-    throw new Error(`Unable to authenticate probe role: ${probeRole}`);
   }
 
   const health = request('GET', '/api/v2/health/ready', {
@@ -93,6 +110,19 @@ export function setup() {
     throw new Error(`Readiness check failed with status ${health.status}`);
   }
 
+  if (MEDIUM) {
+    verifyRoleAccounts(credentials);
+    // k6 serializes setup results into its summary. Keep tokens and identifiers
+    // out of that object. Each VU selects only from its own authorized reads.
+    return { activeRoles };
+  }
+
+  const runId = __ENV.HMS_LOAD_RUN_ID || `lt${Date.now().toString(36)}${randomInt(100, 999)}`;
+  const probeRole = credentials.admin ? 'admin' : activeRoles[0].role;
+  const probeSession = loginWithCredentials(probeRole, credentials[probeRole]);
+  if (!probeSession) {
+    throw new Error(`Unable to authenticate probe role: ${probeRole}`);
+  }
   const fixture = collectFixture(probeSession);
   if (ENABLE_WRITES) {
     seedMinimalWriteFixture(probeSession, fixture, runId);
@@ -104,8 +134,6 @@ export function setup() {
   console.log(
     [
       `HMS Rust V2 load profile=${PROFILE}`,
-      `base=${BASE_URL}`,
-      `facility=${FACILITY_CODE}`,
       `data_scale=${DATA_SCALE}`,
       `roles=${activeRoles.map((item) => item.role).join(',')}`,
       `writes=${ENABLE_WRITES ? 'enabled' : 'disabled'}`,
@@ -123,7 +151,8 @@ export function setup() {
 
 export function staffWorkday(data) {
   const credentials = credentialsForVu();
-  const role = chooseRole(data.activeRoles);
+  workflowFailed = false;
+  const role = MEDIUM_CI ? ALL_WORKFLOWS[__VU - 1] : chooseRole(data.activeRoles);
   const session = sessionFor(role, credentials);
   if (!session) {
     sleep(1);
@@ -156,6 +185,7 @@ export function staffWorkday(data) {
         adminWorkflow(session, data);
         break;
     }
+    if (!workflowFailed) completedWorkflows[role].add(1);
   });
 }
 
@@ -194,7 +224,7 @@ export function opdRush(data) {
 }
 
 function commonSessionChecks(session, role) {
-  if (randomChance(0.35)) {
+  if (MEDIUM_CI ? __ITER % 2 === 0 : randomChance(0.35)) {
     getJson(session, '/api/v2/auth/me', {
       role,
       route: '/api/v2/auth/me',
@@ -202,7 +232,7 @@ function commonSessionChecks(session, role) {
     });
   }
 
-  if (randomChance(0.2)) {
+  if (MEDIUM_CI ? __ITER % 5 === 0 : randomChance(0.2)) {
     getJson(session, '/api/v2/notifications/counts', {
       role,
       route: '/api/v2/notifications/counts',
@@ -215,11 +245,17 @@ function nurseWardWorkflow(session, data) {
     role: 'nurse',
     route: '/api/v2/dashboards/snapshot',
     metric: dashboardSnapshotTrend,
+    validate: (snapshot) => validUuid(snapshot.id)
+      && Number.isFinite(Date.parse(snapshot.generated_at))
+      && Array.isArray(snapshot.metrics)
+      && (!MEDIUM || (snapshot.metrics.length > 0 && Date.parse(snapshot.generated_at) > 0)),
   });
-  getJson(session, '/api/v2/wards/board?limit=25', {
+  const wardBoard = getJson(session, '/api/v2/wards/board?limit=25', {
     role: 'nurse',
     route: '/api/v2/wards/board',
     metric: wardBoardTrend,
+    validate: MEDIUM ? (rows) => Array.isArray(rows) && rows.length > 0
+      && rows.every((row) => validUuid(row?.admission_id)) : undefined,
   });
   getJson(session, '/api/v2/nursing/tasks?limit=20', {
     role: 'nurse',
@@ -230,7 +266,9 @@ function nurseWardWorkflow(session, data) {
     route: '/api/v2/nursing/alerts',
   });
 
-  const admissionCaseId = pick(data.fixture.admissionCaseIds);
+  const admissionCaseId = MEDIUM
+    ? pick(wardBoard?.data)?.admission_id
+    : pick(data.fixture.admissionCaseIds);
   if (admissionCaseId) {
     getJson(session, `/api/v2/nursing/vitals${qs({ limit: 10, admission_case_id: admissionCaseId })}`, {
       role: 'nurse',
@@ -248,11 +286,17 @@ function nurseWardWorkflow(session, data) {
 }
 
 function doctorConsultWorkflow(session, data) {
-  const searchTerm = pick(['Ama', 'Kojo', 'Grace', 'General', 'Clinic']);
-  getJson(session, `/api/v2/patients${qs({ limit: 20, search: searchTerm })}`, {
+  // The first 200 medium-seed charts have 40 notes each. Search a bounded
+  // subset of that populated cohort instead of timing empty demo charts.
+  const searchTerm = MEDIUM
+    ? `PERF-000${__ITER % 2}`
+    : pick(['Ama', 'Kojo', 'Grace', 'General', 'Clinic']);
+  const patients = getJson(session, `/api/v2/patients${qs({ limit: 20, search: searchTerm })}`, {
     role: 'doctor',
     route: '/api/v2/patients',
     metric: patientListTrend,
+    validate: MEDIUM ? (rows) => Array.isArray(rows) && rows.length > 0
+      && rows.every((row) => validUuid(row?.id)) : undefined,
   });
   postJson(session, '/api/v2/search/omni', {
     q: searchTerm,
@@ -261,7 +305,10 @@ function doctorConsultWorkflow(session, data) {
   }, {
     role: 'doctor',
     route: '/api/v2/search/omni',
+    expected: [200],
     metric: searchTrend,
+    validate: MEDIUM ? (result) => Array.isArray(result.groups?.patients)
+      && result.groups.patients.length > 0 : undefined,
   });
   getJson(session, '/api/v2/visits?limit=20', {
     role: 'doctor',
@@ -272,16 +319,21 @@ function doctorConsultWorkflow(session, data) {
     route: '/api/v2/triage',
   });
 
-  const patientId = pick(data.fixture.chroniclePatientIds);
+  const patientId = MEDIUM
+    ? pick(listIds(patients))
+    : pick(data.fixture.chroniclePatientIds);
   if (patientId) {
     getJson(session, `/api/v2/patients/${patientId}/chronicle`, {
       role: 'doctor',
       route: '/api/v2/patients/:id/chronicle',
       metric: patientChronicleTrend,
+      validate: MEDIUM ? (chart) => chart.patient?.id === patientId
+        && Array.isArray(chart.notes) && chart.notes.length > 0 : undefined,
     });
     getJson(session, `/api/v2/patients/${patientId}/clinical/notes?limit=10`, {
       role: 'doctor',
       route: '/api/v2/patients/:patient_id/clinical/notes',
+      validate: MEDIUM ? (notes) => Array.isArray(notes) && notes.length > 0 : undefined,
     });
 
     if (ENABLE_WRITES && randomChance(0.2)) {
@@ -303,7 +355,7 @@ function receptionWorkflow(session, data) {
     role: 'reception',
     route: '/api/v2/appointments',
   });
-  getJson(session, '/api/v2/patients?limit=20&search=Ama', {
+  getJson(session, MEDIUM ? '/api/v2/patients?limit=20&search=Load' : '/api/v2/patients?limit=20&search=Ama', {
     role: 'reception',
     route: '/api/v2/patients',
     metric: patientListTrend,
@@ -389,7 +441,7 @@ function pharmacyWorkflow(session, data) {
     route: '/api/v2/pharmacy/dispenses',
     metric: inventoryTrend,
   });
-  getJson(session, '/api/v2/patients?limit=10&search=Ama', {
+  getJson(session, MEDIUM ? '/api/v2/patients?limit=10&search=Load' : '/api/v2/patients?limit=10&search=Ama', {
     role: 'pharmacy',
     route: '/api/v2/patients',
     metric: patientListTrend,
@@ -799,8 +851,9 @@ function createInvoice(session, fixture) {
 }
 
 function sessionFor(role, credentials) {
-  const credential = credentials[role] || credentials.admin || credentials.reception || Object.values(credentials)[0];
+  const credential = credentials[role];
   if (!credential) return null;
+  if (MEDIUM_CI) return { role, accessToken: credential.accessToken };
 
   const existing = sessions[role];
   const now = Date.now();
@@ -876,33 +929,25 @@ function refreshSession(session, role) {
 }
 
 function getJson(session, path, opts) {
-  const res = request('GET', path, {
-    role: opts.role,
-    route: opts.route,
-    session,
-    metric: opts.metric,
-    expected: opts.expected || [200],
-  });
-  return safeJson(res);
+  return request('GET', path, { ...opts, session, json: true });
 }
 
 function postJson(session, path, body, opts) {
-  const res = request('POST', path, {
-    role: opts.role,
-    route: opts.route,
+  return request('POST', path, {
+    expected: [200, 201],
+    ...opts,
     session,
     body,
-    metric: opts.metric,
-    expected: opts.expected || [200, 201],
+    json: true,
   });
-  return safeJson(res);
 }
 
 function request(method, path, opts) {
+  if (!opts.route) throw new Error('A safe route template is required.');
   const tags = {
-    name: opts.route || path,
+    name: opts.route,
     hms_role: opts.role || 'unknown',
-    hms_route: opts.route || path,
+    hms_route: opts.route,
     ...(opts.tags || {}),
   };
   const headers = {
@@ -913,30 +958,45 @@ function request(method, path, opts) {
   };
 
   if (opts.session && opts.session.accessToken) {
-    installSessionCookies(opts.session);
     headers.Authorization = `Bearer ${opts.session.accessToken}`;
-    const csrfToken = opts.session.csrfToken || readCsrfCookie();
-    if (csrfToken) {
-      headers['X-HMS-CSRF'] = csrfToken;
+    if (!MEDIUM_CI) {
+      installSessionCookies(opts.session);
+      const csrfToken = opts.session.csrfToken || readCsrfCookie();
+      if (csrfToken) headers['X-HMS-CSRF'] = csrfToken;
     }
   }
 
   const body = opts.body === undefined ? null : JSON.stringify(opts.body);
-  const res = http.request(method, `${BASE_URL}${path}`, body, {
-    headers,
-    tags,
-    timeout: REQUEST_TIMEOUT,
-    responseCallback: opts.responseCallback,
-  });
-
-  if (opts.metric) {
-    opts.metric.add(res.timings.duration, tags);
+  let res;
+  try {
+    res = http.request(method, `${BASE_URL}${path}`, body, {
+      headers,
+      tags,
+      timeout: REQUEST_TIMEOUT,
+      redirects: 0,
+      throw: true,
+      ...(opts.responseCallback ? { responseCallback: opts.responseCallback } : {}),
+    });
+  } catch {
+    // Transport exceptions can include a patient URL. Record the failure
+    // against the route template without forwarding the exception text.
+    res = { status: 0 };
   }
 
+  const payload = opts.json ? safeJson(res) : null;
   const expected = opts.expected || [200];
-  const ok = expected.indexOf(res.status) !== -1;
+  const validEnvelope = payload?.data != null && typeof payload.data === 'object';
+  const ok = expected.includes(res.status)
+    && (!MEDIUM || !opts.json || validEnvelope)
+    && (!opts.validate || (payload?.data != null && opts.validate(payload.data)));
+  if (ok && opts.metric) {
+    opts.metric.add(res.timings.duration, tags);
+    if (opts.metric === dashboardSnapshotTrend) dashboardSamples.add(1);
+  }
+
   errors.add(!ok, tags);
   if (!ok) {
+    workflowFailed = true;
     failedRequests.add(1, tags);
     if (DEBUG_FAILURES) {
       console.error(`request failed method=${method} route=${tags.hms_route} role=${tags.hms_role} status=${res.status}`);
@@ -944,15 +1004,33 @@ function request(method, path, opts) {
   }
 
   check(res, {
-    [`${method} ${tags.hms_route} expected status`]: () => ok,
+    [`${method} ${tags.hms_route} valid response`]: () => ok,
   }, tags);
 
-  return res;
+  return opts.json ? (ok ? payload : null) : res;
 }
 
 function buildOptions() {
+  if (!['smoke', 'baseline', 'small-site', 'busy-site', 'stress', 'soak', 'medium-ci'].includes(PROFILE)
+      || !['current-seed', 'small', 'medium', 'large'].includes(DATA_SCALE)) {
+    throw new Error('Unsupported load profile or data scale.');
+  }
+  if (MEDIUM_CI && (!MEDIUM || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(BASE_URL)
+      || __ENV.HMS_LOAD_HOSTS || truthy(__ENV.HMS_LOAD_INSECURE_SKIP_TLS_VERIFY)
+      || BUDGET_MULTIPLIER !== 1 || STAGE_DURATION_SCALE !== 1)) {
+    throw new Error('medium-ci requires a loopback medium fixture and unmodified budgets.');
+  }
+  if (MEDIUM && (ENABLE_WRITES || INCLUDE_OPD_RUSH || WORKFLOW_FILTER.length > 0)) {
+    throw new Error('Medium evidence requires all seven read-only roles and no OPD overlay.');
+  }
   const scenarios = {
-    staff_workday: {
+    staff_workday: MEDIUM_CI ? {
+      executor: 'per-vu-iterations',
+      exec: 'staffWorkday',
+      vus: ALL_WORKFLOWS.length,
+      iterations: ITERATIONS_PER_ROLE,
+      maxDuration: '5m',
+    } : {
       executor: 'ramping-vus',
       exec: 'staffWorkday',
       gracefulRampDown: '30s',
@@ -985,12 +1063,13 @@ function buildOptions() {
   };
 
   if (workflowEnabled('doctor')) {
-    thresholds.hms_patient_chronicle = [p99(300)];
+    thresholds.hms_patient_chronicle = MEDIUM ? ['p(95)<=200', p99(300)] : [p99(300)];
     thresholds.hms_search = [p99(250)];
   }
   if (workflowEnabled('nurse')) {
-    thresholds.hms_ward_board = [p99(250)];
-    thresholds.hms_dashboard_snapshot = [p99(250)];
+    thresholds.hms_ward_board = MEDIUM ? ['p(95)<=150', p99(250)] : [p99(250)];
+    thresholds.hms_dashboard_snapshot = MEDIUM ? ['p(95)<=150', p99(250)] : [p99(250)];
+    thresholds.hms_dashboard_snapshot_samples = [MEDIUM_CI ? `count==${ITERATIONS_PER_ROLE}` : 'count>0'];
   }
   if (workflowEnabled('lab')) {
     thresholds.hms_laboratory = [p99(300)];
@@ -1006,21 +1085,30 @@ function buildOptions() {
     thresholds.hms_operational_write = [p99(500)];
   }
 
+  if (MEDIUM) {
+    thresholds.checks = ['rate==1'];
+    thresholds.hms_errors = ['rate==0'];
+    thresholds.http_req_failed = ['rate==0'];
+    thresholds.hms_role_accounts_verified = [`count==${ALL_WORKFLOWS.length}`];
+    for (const role of ALL_WORKFLOWS) {
+      thresholds[`hms_workflow_${role}`] = [MEDIUM_CI ? `count==${ITERATIONS_PER_ROLE}` : 'count>0'];
+    }
+  }
+
   return {
     scenarios,
     thresholds,
-    noCookiesReset: true,
+    noCookiesReset: !MEDIUM_CI,
     ...(Object.keys(LOAD_HOSTS).length > 0 ? { hosts: LOAD_HOSTS } : {}),
     ...(truthy(__ENV.HMS_LOAD_INSECURE_SKIP_TLS_VERIFY) ? { insecureSkipTLSVerify: true } : {}),
     tags: {
       hms_suite: 'rust-v2-realistic',
       hms_profile: PROFILE,
-      hms_facility: FACILITY_CODE,
       hms_writes: ENABLE_WRITES ? 'enabled' : 'disabled',
       hms_data_scale: DATA_SCALE,
     },
-    summaryTrendStats: ['min', 'avg', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
-    systemTags: ['status', 'method', 'name', 'group', 'check', 'scenario', 'error', 'expected_response'],
+    summaryTrendStats: ['count', 'min', 'avg', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
+    systemTags: ['status', 'method', 'name', 'group', 'check', 'scenario', 'error_code', 'expected_response'],
   };
 }
 
@@ -1091,15 +1179,64 @@ function scaleDuration(duration) {
   return `${scaledSeconds}s`;
 }
 
+function validUuid(value) {
+  return typeof value === 'string'
+    && value !== '00000000-0000-0000-0000-000000000000'
+    && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+}
+
+function verifyRoleAccounts(credentials) {
+  const users = new Set();
+  let facility;
+  for (const role of ALL_WORKFLOWS) {
+    const session = sessionFor(role, credentials);
+    if (!session) throw new Error(`Authentication failed for ${role}.`);
+    const user = getJson(session, '/api/v2/auth/me', {
+      role,
+      route: '/api/v2/auth/me',
+    })?.data;
+    if (!validUuid(user?.id) || users.has(user.id)
+        || !validUuid(user.facility_id) || (facility && facility !== user.facility_id)
+        || user.facility_code !== FACILITY_CODE || user.password_change_required !== false
+        || !Array.isArray(user.permissions)
+        || !rolePermissions[role].every((permission) => user.permissions.includes(permission))
+        || (role !== 'admin' && user.permissions.includes('admin.authority.manage'))
+        || (role === 'admin' && user.permissions.includes('patient.demographics.view'))) {
+      throw new Error(`Expected a distinct authorized account for ${role}.`);
+    }
+    users.add(user.id);
+    facility = user.facility_id;
+  }
+  verifiedAccounts.add(users.size);
+}
+
 function loadCredentials() {
   const sharedEmail = __ENV.HMS_LOAD_EMAIL || '';
   const sharedPassword = __ENV.HMS_LOAD_PASSWORD || __ENV.HMS_LOAD_TEST_PASSWORD || '';
   const credentials = {};
 
+  const identities = new Set();
   for (const workflow of ALL_WORKFLOWS) {
-    const key = workflow.toUpperCase().replace(/-/g, '_');
-    const email = __ENV[`HMS_LOAD_${key}_EMAIL`] || sharedEmail;
-    const password = __ENV[`HMS_LOAD_${key}_PASSWORD`] || sharedPassword;
+    const key = workflow.toUpperCase();
+    if (MEDIUM_CI) {
+      // The isolated fixture completes HTTP login (including WebAuthn if
+      // required) before measurement. Never put its tokens in setup_data.
+      const accessToken = __ENV[`HMS_LOAD_${key}_ACCESS_TOKEN`];
+      if (!accessToken || /\s/.test(accessToken) || identities.has(accessToken)) {
+        throw new Error('medium-ci requires a distinct authenticated token per role.');
+      }
+      identities.add(accessToken);
+      credentials[workflow] = { accessToken };
+      continue;
+    }
+    const email = __ENV[`HMS_LOAD_${key}_EMAIL`] || (!MEDIUM && sharedEmail);
+    const password = __ENV[`HMS_LOAD_${key}_PASSWORD`] || (!MEDIUM && sharedPassword);
+    if (MEDIUM) {
+      if (!email || !email.trim() || !password || identities.has(email.trim().toLowerCase())) {
+        throw new Error('Medium runs require distinct role-specific credentials.');
+      }
+      identities.add(email.trim().toLowerCase());
+    }
     if (email && password) {
       credentials[workflow] = { email, password };
     }
@@ -1216,6 +1353,8 @@ function p99(ms) {
 
 function pick(items) {
   if (!items || items.length === 0) return null;
+  // Each pair of doctor iterations covers both seeded search prefixes.
+  if (MEDIUM_CI) return items[Math.floor(__ITER / 2) % items.length];
   return items[randomInt(0, items.length - 1)];
 }
 
@@ -1234,6 +1373,10 @@ function randomFloat(min, max, decimals) {
 }
 
 function think(minSeconds, maxSeconds) {
+  if (MEDIUM_CI) {
+    sleep(0.15);
+    return;
+  }
   const min = Math.max(0.1, minSeconds * THINK_TIME_SCALE);
   const max = Math.max(min, maxSeconds * THINK_TIME_SCALE);
   sleep(randomFloat(min, max, 2));

@@ -24,7 +24,28 @@ export function parseEntryAssets(html) {
   }
 }
 
-function shellAssets(html, bundle) {
+// Read only the generated manifest. Never run downloaded service-worker code.
+// A warm shell requires both the login controls and the full session runtime.
+export function readStartupAssets(workerSource) {
+  const line = /^self\.__HMS_PRECACHE__ = (.+);\r?\n/.exec(workerSource)
+  if (!line) throw new Error('Missing HMS shell manifest')
+  let manifest
+  try {
+    manifest = JSON.parse(line[1])
+  } catch {
+    throw new Error('Invalid HMS shell manifest')
+  }
+  const { assets, entry } = manifest ?? {}
+  if (typeof entry !== 'string' || !entry.endsWith('.js') || !HASHED_OUTPUT.test(entry)
+      || !Array.isArray(assets) || !assets.includes(entry)
+      || !assets.every(path => typeof path === 'string'
+        && (HASHED_OUTPUT.test(path) || FONT_CSS.test(path) || SHELL_FONT.test(path)))) {
+    throw new Error('Invalid HMS shell assets')
+  }
+  return [...new Set(assets.filter(path => !SHELL_FONT.test(path)))]
+}
+
+function shellAssets(html, bundle, startup) {
   const { scripts, modulePreloads, styles, fonts } = parseEntryAssets(html)
   const entry = scripts.find(url => bundle[url.slice(1)]?.isEntry)
   if (!entry) throw new Error('Missing HMS shell entry')
@@ -43,10 +64,20 @@ function shellAssets(html, bundle) {
     }
   }
   for (const url of [...scripts, ...modulePreloads, ...styles, ...fonts]) add(url)
+  if (startup) {
+    // The full session provider and existing shell fonts are still available
+    // offline. Require a real direct import of the configured startup module.
+    const deferred = bundle[entry.slice(1)].dynamicImports?.find(
+      file => bundle[file]?.moduleIds?.includes(startup.module),
+    )
+    if (!deferred) throw new Error('Missing deferred HMS startup entry')
+    add('/' + deferred)
+    for (const font of startup.fonts) add(font)
+  }
   return { entry, assets }
 }
 
-export function swPrecache({ commit, builtAt }) {
+export function swPrecache({ commit, builtAt }, startup) {
   return {
     name: 'hms-sw-precache-manifest',
     apply: 'build',
@@ -57,7 +88,7 @@ export function swPrecache({ commit, builtAt }) {
         const html = readFileSync(join(dir, 'index.html'), 'utf8')
         const workerPath = join(dir, 'hms-static-sw.js')
         const worker = readFileSync(workerPath, 'utf8')
-        const { entry, assets } = shellAssets(html, bundle)
+        const { entry, assets } = shellAssets(html, bundle, startup)
         const hash = createHash('sha256').update(worker).update(html)
         let bytes = gzipSync(html).length
         for (const url of assets) {

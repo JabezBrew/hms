@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { mediumAggregate, verifyMediumRun } from './medium-load-evidence.mjs';
 
 const DEFAULT_BASELINE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -17,8 +18,12 @@ if (args.help || args.h) {
   process.exit(0);
 }
 
+const medium = Boolean(args.mediumProfile || args.mediumSeedJson || args.aggregateOut);
 if (!args.summary) {
   printHelp();
+  process.exitCode = 2;
+} else if (medium && (!args.mediumProfile || !args.mediumSeedJson || args.baseline || args.allowMissingMetrics)) {
+  console.error('Medium evidence requires --medium-profile, --medium-seed-json, the committed budgets and both metrics snapshots.');
   process.exitCode = 2;
 } else {
   const baselinePath = path.resolve(args.baseline || DEFAULT_BASELINE);
@@ -31,6 +36,10 @@ if (!args.summary) {
   const allowMissingMetrics = Boolean(args.allowMissingMetrics);
 
   const baseline = readJson(baselinePath);
+  if (baseline.status !== undefined && baseline.status !== 'pass') {
+    console.error('A non-passing measurement cannot be used as a regression baseline.');
+    process.exit(2);
+  }
   const summary = readJson(summaryPath);
   const metricsBefore = metricsBeforePath ? parsePrometheus(readText(metricsBeforePath)) : null;
   const metricsAfter = metricsAfterPath ? parsePrometheus(readText(metricsAfterPath)) : null;
@@ -44,12 +53,19 @@ if (!args.summary) {
     metricsAfter,
     metricsAfterPath,
     allowMissingMetrics,
+    profile: args.mediumProfile,
+    seed: medium ? readJson(args.mediumSeedJson) : null,
+    k6Exit: args.k6Exit,
   });
 
   printReport(report);
 
   if (jsonOutPath) {
     fs.writeFileSync(jsonOutPath, `${JSON.stringify(report, null, 2)}\n`);
+  }
+  if (args.aggregateOut) {
+    const artifact = mediumAggregate(baseline, report);
+    fs.writeFileSync(args.aggregateOut, `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   }
 
   process.exitCode = report.status === 'fail' ? 1 : report.status === 'incomplete' ? 2 : 0;
@@ -59,6 +75,7 @@ function buildReport(input) {
   const failures = [];
   const warnings = [];
   const incompletes = [];
+  if (input.k6Exit !== undefined && input.k6Exit !== '0') failures.push('k6 exited unsuccessfully.');
   const budgets = input.baseline.budgets || {};
   const summaryChecks = summarizeChecks(input.summary, budgets, failures, incompletes);
   const summaryFailures = summarizeFailures(input.summary, budgets, failures, incompletes);
@@ -77,6 +94,16 @@ function buildReport(input) {
   const payload = summarizePayloadMetrics(input.baseline, input.metricsBefore, input.metricsAfter, server, failures, incompletes);
   const poolWait = summarizePoolWaitMetrics(input.baseline, input.metricsBefore, input.metricsAfter, server, failures);
   const slowSql = summarizeSlowSqlMetrics(input.baseline, input.metricsBefore, input.metricsAfter, server, failures, incompletes);
+  const coverage = input.profile ? verifyMediumRun({
+    profile: input.profile,
+    seed: input.seed,
+    metrics: input.summary.metrics || {},
+    latency,
+    server,
+    poolWait,
+    failures,
+    incompletes,
+  }) : undefined;
   const status = reportStatus({
     failures,
     warnings,
@@ -93,6 +120,7 @@ function buildReport(input) {
   return {
     schema_version: 1,
     status,
+    coverage,
     baseline: {
       name: input.baseline.name,
       path: input.baselinePath,
@@ -209,7 +237,9 @@ function summarizeLatency(baseline, summary, failures, warnings, incompletes) {
 
   return (baseline.surfaces || []).map((surface) => {
     const metric = summary.metrics?.[surface.k6_metric];
-    const p99 = metric ? numeric(metric['p(99)']) : null;
+    const p95 = numeric(metric?.['p(95)']);
+    const p99 = numeric(metric?.['p(99)']);
+    const samples = numeric(metric?.count);
     const budget = numeric(surface.p99_ms_budget);
     const baselineP99 = numeric(surface.observed_p99_ms);
     const warnRatio = numeric(surface.p99_regression_warn_ratio) ?? defaultWarnRatio;
@@ -218,14 +248,11 @@ function summarizeLatency(baseline, summary, failures, warnings, incompletes) {
     let status = 'pass';
     let note = '';
 
-    if (p99 === null) {
-      status = surface.missing_k6_metric === 'warn' ? 'warn' : 'incomplete';
-      note = `missing k6 metric ${surface.k6_metric}`;
-      if (status === 'warn') {
-        warnings.push(`${surface.label}: ${note}`);
-      } else {
-        incompletes.push(`${surface.label} is missing required k6 metric ${surface.k6_metric}`);
-      }
+    // The historical artifact lacks a dashboard reference time. Every new run must measure it.
+    if (p99 === null || p99 <= 0 || (surface.id === 'dashboard_snapshot' && !(p95 > 0 && p95 <= p99 && samples > 0))) {
+      status = 'incomplete';
+      note = `missing or invalid k6 metric ${surface.k6_metric}`;
+      incompletes.push(`${surface.label}: ${note}`);
     } else if (budget !== null && p99 > budget) {
       status = 'fail';
       failures.push(`${surface.label} p99 ${formatMs(p99)} exceeded budget ${formatMs(budget)}`);
@@ -241,6 +268,8 @@ function summarizeLatency(baseline, summary, failures, warnings, incompletes) {
       id: surface.id,
       label: surface.label,
       metric: surface.k6_metric,
+      samples,
+      p95_ms: p95,
       p99_ms: p99,
       budget_ms: budget,
       observed_baseline_p99_ms: baselineP99,
@@ -267,6 +296,8 @@ function summarizeServerMetrics(baseline, before, after, failures, warnings, inc
   const mode = before ? 'counter_delta' : 'cumulative_snapshot';
   if (!before) {
     warnings.push('Only one Prometheus metrics snapshot was provided; counter values are cumulative for the API process, not isolated run deltas.');
+  } else if (!before.has('hms_api_http_requests_total') || !before.has('hms_api_http_db_query_count_sum')) {
+    incompletes.push('The before snapshot is missing route request or DB query counters.');
   }
 
   const surfaces = (baseline.surfaces || []).map((surface) => {
@@ -277,12 +308,22 @@ function summarizeServerMetrics(baseline, before, after, failures, warnings, inc
     const dbQueries = sumCounterDelta(before, after, 'hms_api_http_db_query_count_sum', routes, method, statusCode, warnings);
     const perRequest = requestCount > 0 ? dbQueries / requestCount : null;
     const budget = numeric(surface.db_queries_per_request_max);
+    const missingQueryCounter = routes.some((route) => {
+      const selector = { method, route, status: statusCode };
+      const requests = metricValue(after, 'hms_api_http_requests_total', selector);
+      const queries = metricValue(after, 'hms_api_http_db_query_count_sum', selector);
+      return requests > 0 && (!Number.isSafeInteger(queries) || queries < 0);
+    });
     let status = 'pass';
     let note = '';
 
-    if (requestCount === 0) {
+    if (!Number.isSafeInteger(requestCount) || requestCount <= 0) {
       status = 'incomplete';
       note = 'no matching server route requests found';
+      incompletes.push(`${surface.label}: ${note}`);
+    } else if (missingQueryCounter) {
+      status = 'incomplete';
+      note = 'missing DB query counter for a measured route';
       incompletes.push(`${surface.label}: ${note}`);
     } else if (budget !== null && perRequest !== null && perRequest > budget) {
       status = 'fail';
@@ -296,8 +337,8 @@ function summarizeServerMetrics(baseline, before, after, failures, warnings, inc
       routes,
       status_code: statusCode,
       requests: requestCount,
-      db_queries: dbQueries,
-      db_queries_per_request: perRequest,
+      db_queries: missingQueryCounter ? null : dbQueries,
+      db_queries_per_request: missingQueryCounter ? null : perRequest,
       budget_db_queries_per_request: budget,
       status,
       note,
@@ -459,9 +500,9 @@ function summarizePoolWaitMetrics(baseline, before, after, server, failures) {
       routes,
       { status_bucket: statusBucketForSurface(surface) }
     );
-    const p95 = histogram.count > 0 ? histogramQuantile(0.95, histogram.buckets) * 1000 : 0;
-    const p99 = histogram.count > 0 ? histogramQuantile(0.99, histogram.buckets) * 1000 : 0;
-    let status = 'pass';
+    const p95 = histogram.count > 0 ? histogramQuantile(0.95, histogram.buckets) * 1000 : null;
+    const p99 = histogram.count > 0 ? histogramQuantile(0.99, histogram.buckets) * 1000 : null;
+    let status = histogram.count > 0 ? 'pass' : 'unmeasured';
 
     if (p95Budget !== null && p95 > p95Budget) {
       status = 'fail';
@@ -786,12 +827,14 @@ function printReport(report) {
   lines.push(`- http_req_failed: ${formatPercent(report.k6.failures.http_req_failed.rate)}, budget <= ${formatPercent(report.k6.failures.http_req_failed.budget_max)} [${report.k6.failures.http_req_failed.status}]`);
   lines.push(`- hms_errors: ${formatPercent(report.k6.failures.hms_errors.rate)}, budget <= ${formatPercent(report.k6.failures.hms_errors.budget_max)} [${report.k6.failures.hms_errors.status}]`);
   lines.push('');
-  lines.push('Hot-route p99 budgets and baseline drift');
+  lines.push('Hot-route latency and p99 baseline drift');
   lines.push(table(
-    ['Surface', 'Metric', 'p99', 'Baseline', 'Drift', 'Budget', 'Status'],
+    ['Surface', 'Metric', 'Samples', 'p95', 'p99', 'Baseline', 'Drift', 'Budget', 'Status'],
     report.k6.latency.map((row) => [
       row.label,
       row.metric,
+      formatNumber(row.samples),
+      formatMs(row.p95_ms),
       row.p99_ms === null ? 'n/a' : formatMs(row.p99_ms),
       row.observed_baseline_p99_ms === null ? 'n/a' : formatMs(row.observed_baseline_p99_ms),
       row.regression_ratio === null ? 'n/a' : `${formatNumber(row.regression_ratio)}x`,
@@ -940,7 +983,13 @@ function rateValue(metric) {
 }
 
 function readJson(filePath) {
-  return JSON.parse(readText(filePath));
+  try {
+    return JSON.parse(readText(filePath));
+  } catch {
+    // SyntaxError may contain the input itself, including setup data.
+    console.error('Required JSON evidence could not be read or parsed.');
+    process.exit(2);
+  }
 }
 
 function readText(filePath) {
@@ -982,6 +1031,7 @@ function numberOrZero(value) {
 }
 
 function formatMs(value) {
+  if (value === null) return 'n/a';
   return `${formatNumber(value)}ms`;
 }
 
@@ -1025,6 +1075,10 @@ Options:
   --metrics-after FILE    Optional Prometheus text scraped after the k6 run.
   --metrics FILE          Alias for --metrics-after for one-snapshot reports.
   --json-out FILE         Optional machine-readable report output.
+  --medium-profile NAME   Verify medium data, distinct accounts and successful workflows. Use medium-ci for fixed coverage.
+  --medium-seed-json FILE Measured synthetic counts from the target database. Required with --medium-profile.
+  --aggregate-out FILE    New path for a shareable medium measurement with explicit verdict.
+  --k6-exit NUMBER        Preserve an unsuccessful k6 exit in the verdict.
   --allow-missing-metrics Allow k6-only reporting without Prometheus route/query/pool guardrails.
   --help                  Show this help.
 

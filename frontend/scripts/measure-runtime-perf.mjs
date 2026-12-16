@@ -1,6 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { startPerfServer } from './perf-server.mjs'
+import {
+  CPU_RATE, SLOW_3G, checkPublicShell, configureSlow3g, gradeVisit, observeNetwork, throttleWorker,
+} from './slow-3g.mjs'
+import { parseEntryAssets, readStartupAssets } from './sw-precache.mjs'
 
 const BASE_URL = (process.env.HMS_FRONTEND_BASE_URL || 'http://127.0.0.1:4174').replace(/\/$/, '')
 const API_BASE_URL = (process.env.HMS_FRONTEND_PERF_API_BASE_URL || BASE_URL).replace(/\/$/, '')
@@ -388,7 +393,95 @@ async function measureWarmTransition(page, target) {
   })
 }
 
+async function measureSlowVisit(page, origin, assets, visit) {
+  const cdp = await page.context().newCDPSession(page)
+  await configureSlow3g(cdp)
+  const finish = observeNetwork(cdp, origin)
+  const response = await page.goto(origin + '/login', { waitUntil: 'commit' })
+  const ready = await page.waitForFunction(checkPublicShell)
+  const readyMs = await ready.jsonValue()
+  await page.waitForLoadState('load')
+  // The form can become usable before the session provider downloads.
+  // Keep observing its complete import graph, including preload-only modules.
+  await page.waitForFunction(required => required.every(path =>
+    performance.getEntriesByName(location.origin + path, 'resource').some(entry => entry.responseEnd > 0)
+  ), assets.startup)
+  return gradeVisit({ visit, readyMs, assets, controlled: response.fromServiceWorker(), ...finish() })
+}
+
+async function measureSlow3g() {
+  const report = {
+    network: 'slow-3g',
+    latency_ms: SLOW_3G.latency,
+    download_bytes_per_second: SLOW_3G.downloadThroughput,
+    upload_bytes_per_second: SLOW_3G.uploadThroughput,
+    cpu_throttle_rate: CPU_RATE,
+    shell: 'public_sign_in',
+    passed: false,
+  }
+  let stage = 'production_build'
+  let server
+  let browser
+  let context
+  try {
+    const assets = {
+      ...parseEntryAssets(fs.readFileSync('dist/index.html', 'utf8')),
+      startup: readStartupAssets(fs.readFileSync('dist/hms-static-sw.js', 'utf8')),
+    }
+    server = await startPerfServer()
+    stage = 'chromium'
+    browser = await chromium.launch({ headless: true })
+    context = await browser.newContext({
+      viewport: { width: 1366, height: 768 },
+      reducedMotion: 'reduce',
+      serviceWorkers: 'allow',
+    })
+
+    stage = 'cold'
+    const cold = await context.newPage()
+    report.cold = await measureSlowVisit(cold, server.origin, assets, 'cold')
+    stage = 'worker_activation'
+    await cold.waitForFunction(() => {
+      const worker = navigator.serviceWorker.controller
+      return worker?.scriptURL === location.origin + '/hms-static-sw.js' && worker.state === 'activated'
+    })
+    stage = 'worker_throttle'
+    await throttleWorker(await browser.newBrowserCDPSession(), server.origin)
+    // Same storage partition, new renderer document. Neither a back-forward
+    // restore nor a same-page React navigation can satisfy this measurement.
+    await cold.close()
+    stage = 'repeat'
+    const repeat = await context.newPage()
+    report.repeat = await measureSlowVisit(repeat, server.origin, assets, 'repeat')
+    report.passed = report.cold.passed && report.repeat.passed
+  } catch {
+    // Playwright diagnostics can contain URLs or control values.
+    report.incomplete = stage
+  } finally {
+    try {
+      await context?.close()
+    } finally {
+      try {
+        await browser?.close()
+      } finally {
+        await server?.close()
+      }
+    }
+  }
+  const json = JSON.stringify(report, null, 2)
+  if (process.env.HMS_FRONTEND_PERF_OUT) fs.writeFileSync(OUTPUT_PATH, json + '\n')
+  console.log(json)
+  if (!report.passed) process.exitCode = 1
+}
+
 async function main() {
+  const args = process.argv.slice(2)
+  if (args.length === 1 && args[0] === '--network=slow-3g') return measureSlow3g()
+  if (args.length) {
+    console.error('[frontend-perf] Expected no arguments or --network=slow-3g.')
+    process.exitCode = 1
+    return
+  }
   const browser = await chromium.launch({ headless: true })
   const context = await browser.newContext({
     viewport: { width: 1366, height: 768 },
@@ -448,7 +541,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`[frontend-perf] ${error.message}`)
+main().catch(() => {
+  console.error('[frontend-perf] Probe failed.')
   process.exit(1)
 })

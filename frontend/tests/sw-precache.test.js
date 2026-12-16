@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { swPrecache } from '../scripts/sw-precache.mjs'
+import { swPrecache, readStartupAssets } from '../scripts/sw-precache.mjs'
 
 const font = 'assets/TimelessSans-GroteskRegular.woff2'
 const entry = 'assets/index-12345678.js'
@@ -15,7 +15,7 @@ const commit = 'a'.repeat(40)
 let dir
 afterEach(() => rmSync(dir, { force: true, recursive: true }))
 
-function fixture() {
+function fixture(startup, direct = true) {
   dir = mkdtempSync(join(tmpdir(), 'hms-shell-'))
   mkdirSync(join(dir, 'assets'))
   const bundle = {}
@@ -24,7 +24,9 @@ function fixture() {
   }
   bundle[style] = { type: 'asset', fileName: style }
   bundle[entry].isEntry = true
-  bundle[entry].imports = [vendor, auth]
+  bundle[entry].imports = startup ? [vendor] : [vendor, auth]
+  bundle[entry].dynamicImports = direct ? [auth] : []
+  bundle[auth].moduleIds = ['/app/src/startup.js']
   bundle[auth].imports = [shared, entry]
   bundle[auth].dynamicImports = [route]
   // A source filename alone must never promote a lazy import to a shell asset.
@@ -32,12 +34,12 @@ function fixture() {
   for (const file of [...Object.keys(bundle), font]) writeFileSync(join(dir, file), 'fixture')
   const html = `<script src="/${entry}" type="module"></script>
     <link href='/${vendor}' rel="modulepreload"><link href="/${style}" rel="stylesheet">
-    <link rel="preload" as="font" href="/${font}">`
+    ${startup ? '' : `<link rel="preload" as="font" href="/${font}">`}`
   return (sha = commit, extra = '') => {
     const worker = join(dir, 'hms-static-sw.js')
     writeFileSync(worker, '// worker')
     writeFileSync(join(dir, 'index.html'), html + extra)
-    const plugin = swPrecache({ commit: sha, builtAt: 'test' })
+    const plugin = swPrecache({ commit: sha, builtAt: 'test' }, startup)
     plugin.writeBundle.handler.call({ info: vi.fn() }, { dir }, bundle)
     const source = readFileSync(worker, 'utf8')
     return JSON.parse(source.match(/^self\.__HMS_PRECACHE__ = (.*);\n\/\/ worker$/)[1])
@@ -67,4 +69,24 @@ it('counts already compressed fonts at their full wire size', () => {
   const generate = fixture()
   writeFileSync(join(dir, font), 'x'.repeat(500_000))
   expect(() => generate()).toThrow('under 500000 bytes')
+})
+
+it('precaches deferred session startup, its static imports and the designated unpreloaded font', () => {
+  const manifest = fixture({ module: '/app/src/startup.js', fonts: ['/' + font] })()
+  expect(manifest.assets.sort()).toEqual([entry, vendor, style, font, auth, shared].map(f => '/' + f).sort())
+  expect(manifest.chunks).toEqual(['/' + route])
+})
+
+it('refuses to assume a deferred startup module exists merely from its name', () => {
+  const generate = fixture({ module: '/app/src/startup.js', fonts: ['/' + font] }, false)
+  expect(() => generate()).toThrow('Missing deferred HMS startup entry')
+})
+
+it('reads only trusted paths in the generated static graph and omits fonts and optional workflows', () => {
+  const generate = fixture({ module: '/app/src/startup.js', fonts: ['/' + font] })
+  generate()
+  const worker = readFileSync(join(dir, 'hms-static-sw.js'), 'utf8')
+  expect(readStartupAssets(worker).sort()).toEqual([entry, vendor, style, auth, shared].map(f => '/' + f).sort())
+  expect(() => readStartupAssets(worker.replace('/' + auth, '/api/invalid'))).toThrow('Invalid HMS shell assets')
+  expect(() => readStartupAssets('// Missing manifest')).toThrow('Missing HMS shell manifest')
 })

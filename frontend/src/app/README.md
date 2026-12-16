@@ -2,13 +2,14 @@
 
 Status: active
 Owner: Frontend Platform
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-16
 Scope: application shells, boot flow, route rendering, startup guards, and route preloading.
 
 ## Owns
 
 | File/area | Purpose |
 | --- | --- |
+| `LoginEntry.jsx`, `AuthSurface.jsx` | public sign-in controls while `../startup.js` loads the session provider. |
 | `AuthenticatedApp.jsx` | main authenticated application shell. |
 | `PublicAuthApp.jsx`, `PublicAuthLoader.jsx` | unauthenticated/public auth surface. |
 | `PasswordChangeRequiredApp.jsx` | forced password-change shell. |
@@ -33,8 +34,33 @@ Scope: application shells, boot flow, route rendering, startup guards, and route
   workspace so normal credential rotation cannot discard a pending policy.
 - Runtime errors should fail to controlled states without leaking PHI.
 
+## Sign-in startup
+
+On an ordinary `/login` visit with no stored identity, the application mounts
+the shared sign-in fields as soon as React and their styles are available.
+The existing provider and router start downloading immediately. The form
+keeps focus, validation and password visibility while they load. Submitting
+early waits for the mounted provider and uses its normal action exactly once.
+Leaving the page, a new saved identity or a failed download retires that
+pending submission. Login grants, forced password change and clinical access
+remain under their existing guards.
+
+A stored identity, an operations host or another path follows the regular
+provider flow. Focusing a credential field on a fast link can warm authenticated
+code. An idle form does not load the authenticated route tree. Public sign-in
+readiness is separate from authentication and from protected layout readiness.
+
+`../index.css` contains global rules, preflight and the public utilities.
+`../workspace.css` loads the application utilities with the same theme.
+The service worker precaches both styles and both static dependency graphs.
+The bundle gate counts the union of their JavaScript and CSS, including
+module preloads and the immediate session import. The separate precache
+limit also counts the HTML template and designated local fonts.
+
 ## Tests
 
 - `routes/renderRoutes.test.jsx`
 - `routes/routeTypes.test.jsx`
 - `__tests__/RuntimeErrorGuard.test.jsx`
+- `__tests__/LoginEntry.test.jsx`
+- `__tests__/sessionBoot.test.js`

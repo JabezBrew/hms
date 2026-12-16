@@ -15,7 +15,7 @@ const brotli = initial.reduce((sum, source) => sum + zlib.brotliCompressSync(sou
   params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
 }).length, 0)
 
-function runBudget(overrides = {}, chunk = 'vendor-core-12345678.js') {
+function runBudget(overrides = {}, chunk = 'vendor-core-12345678.js', extraSession = false) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'hms-budget-'))
   try {
     const assets = path.join(cwd, 'dist/assets')
@@ -23,6 +23,14 @@ function runBudget(overrides = {}, chunk = 'vendor-core-12345678.js') {
     writeFileSync(path.join(assets, 'index-12345678.js'), js)
     writeFileSync(path.join(assets, 'index-12345678.css'), css)
     writeFileSync(path.join(assets, chunk), dependency)
+    const entry = '/assets/index-12345678.js'
+    const preloaded = [entry, '/assets/index-12345678.css', `/assets/${chunk}`]
+    if (extraSession) {
+      writeFileSync(path.join(assets, 'startup-12345678.js'), js)
+      preloaded.push('/assets/startup-12345678.js')
+    }
+    const manifest = { entry, assets: preloaded }
+    writeFileSync(path.join(cwd, 'dist/hms-static-sw.js'), `self.__HMS_PRECACHE__ = ${JSON.stringify(manifest)};\n`)
     writeFileSync(path.join(cwd, 'dist/index.html'), `
       <script src="/assets/index-12345678.js" crossorigin type="module"></script>
       <link href='/assets/index-12345678.css' rel='stylesheet'>
@@ -59,6 +67,14 @@ describe('startup bundle budget', () => {
       expect(result.stderr).toContain(`Total initial transfer including modulepreloads (${format}) exceeded`)
     },
   )
+
+  it('counts the session import even when absent from modulepreload links', () => {
+    const result = runBudget({}, undefined, true)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Total initial transfer including modulepreloads (gzip) exceeded')
+    expect(result.stderr).toContain('Total initial transfer including modulepreloads (brotli) exceeded')
+    expect(result.stdout).toContain('Additional session assets in total: 1')
+  })
 
   it('keeps charting code out of initial preloads even within the byte budget', () => {
     const result = runBudget({}, 'vendor-echarts-12345678.js')

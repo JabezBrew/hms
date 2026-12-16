@@ -89,8 +89,9 @@ test('report fails when route slow SQL exceeds the budget', () => {
   assert.match(report.failures.join('\n'), /Auth\/me slow SQL\/query request ratio/);
 });
 
-test('runner still writes a report when k6 exits nonzero', () => {
+test('runner still writes a report when k6 exits nonzero', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hms-perf-runner-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
   const fakeBin = path.join(dir, 'bin');
   const outDir = path.join(dir, 'out');
   fs.mkdirSync(fakeBin);
@@ -112,7 +113,6 @@ process.exit(99);
     cwd: REPO_ROOT,
     encoding: 'utf8',
     env: {
-      ...process.env,
       PATH: `${fakeBin}:${process.env.PATH}`,
       HMS_LOAD_OUT_DIR: outDir,
       HMS_LOAD_ALLOW_MISSING_METRICS: 'true',
@@ -285,10 +285,223 @@ function fullSummary() {
       hms_patient_chronicle: { 'p(99)': 62.07690775000001 },
       hms_search: { 'p(99)': 91.10639380000033 },
       hms_ward_board: { 'p(99)': 44.874755079999765 },
-      hms_dashboard_snapshot: { 'p(99)': 50 },
+      hms_dashboard_snapshot: { count: 100, 'p(95)': 30, 'p(99)': 50 },
       hms_laboratory: { 'p(99)': 52.631584040000064 },
       hms_inventory: { 'p(99)': 70.10218857999999 },
       hms_billing: { 'p(99)': 55.18153020000005 },
     },
   };
 }
+
+function mediumFixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hms-perf-medium-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const files = {
+    summary: path.join(dir, 'summary.json'),
+    seed: path.join(dir, 'seed.json'),
+    before: path.join(dir, 'before.prom'),
+    after: path.join(dir, 'after.prom'),
+    aggregate: path.join(dir, 'aggregate.json'),
+  };
+  const summary = fullSummary();
+  summary.setup_data = { fixture: ['private-canary'] };
+  const { metrics } = summary;
+  metrics.hms_role_accounts_verified = { count: 7 };
+  metrics.hms_dashboard_snapshot_samples = { count: 100 };
+  metrics.iterations = { count: 700 };
+  metrics.http_reqs = { count: 3798 };
+  metrics.checks.passes = metrics.http_reqs.count;
+  metrics.http_req_failed.fails = metrics.http_reqs.count;
+  metrics.hms_errors.fails = metrics.http_reqs.count;
+  for (const role of ['doctor', 'nurse', 'reception', 'lab', 'pharmacy', 'admin', 'billing']) {
+    metrics[`hms_workflow_${role}`] = { count: 100 };
+  }
+  const samples = {
+    hms_auth_me: 350, hms_patient_list: 300, hms_patient_chronicle: 100, hms_search: 100,
+    hms_ward_board: 100, hms_dashboard_snapshot: 100, hms_laboratory: 400, hms_inventory: 400, hms_billing: 500,
+  };
+  const baseline = JSON.parse(fs.readFileSync(path.join(
+    SCRIPT_DIR, '../baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json'
+  )));
+  let after = 'hms_api_postgres_pool_size 10\nhms_api_postgres_pool_idle 8\nhms_api_auth_postgres_pool_size 4\nhms_api_auth_postgres_pool_idle 4\n';
+  const before = after + 'hms_api_http_requests_total{method="NONE",route="_none",status="0"} 0\n'
+    + 'hms_api_http_db_query_count_sum{method="NONE",route="_none",status="0"} 0\n';
+  for (const { k6_metric: key, method, route, routes = [route] } of baseline.surfaces) {
+    metrics[key].count = samples[key];
+    metrics[key]['p(95)'] = 30;
+    for (const pattern of routes) {
+      const count = key === 'hms_auth_me' ? 357 : samples[key] / routes.length;
+      const labels = `method="${method}",route="${pattern}",status="200"`;
+      after += `hms_api_http_requests_total{${labels}} ${count}\n`;
+      after += `hms_api_http_db_query_count_sum{${labels}} 0\n`;
+      after += [
+        histogramText('hms_api_response_payload_bytes', 4096, count),
+        histogramText('hms_db_pool_wait_seconds', 0.001, count), '',
+      ].join('\n').replaceAll('/api/v2/auth/me', pattern).replaceAll('facility_safe="HMS"', 'facility_safe="private-canary"');
+    }
+  }
+  return { dir, files, summary, metrics, before, after, seed: {
+    scale: 'medium', patients: 2500, clinical_notes: 8000, ignored: 'private-canary',
+  } };
+}
+
+function runMedium(fixture, { extra = [], before = true, medium = true } = {}) {
+  const { files } = fixture;
+  fs.writeFileSync(files.summary, JSON.stringify(fixture.summary));
+  fs.writeFileSync(files.seed, JSON.stringify(fixture.seed));
+  fs.writeFileSync(files.before, fixture.before);
+  fs.writeFileSync(files.after, fixture.after);
+  const args = [REPORT_SCRIPT, '--summary', files.summary, '--metrics-after', files.after];
+  if (medium) args.push('--medium-profile', 'medium-ci', '--medium-seed-json', files.seed, '--aggregate-out', files.aggregate);
+  if (before) args.push('--metrics-before', files.before);
+  const result = spawnSync(process.execPath, [...args, ...extra], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.doesNotMatch(result.stdout + result.stderr, /private-canary/);
+  if (fs.existsSync(files.aggregate)) {
+    const serialized = fs.readFileSync(files.aggregate, 'utf8');
+    assert.doesNotMatch(serialized, /private-canary|setup_data|hms-perf-medium-|\.prom|summary\.json/);
+    result.aggregate = JSON.parse(serialized);
+  }
+  return result;
+}
+
+test('medium-ci aggregates measured role coverage and dashboard p95/p99 without private inputs', (t) => {
+  const { status, aggregate, stderr, stdout } = runMedium(mediumFixture(t));
+  assert.equal(status, 0, stderr || stdout);
+  assert.equal(aggregate.status, 'pass');
+  assert.equal(aggregate.environment.profile, 'medium-ci');
+  assert.deepEqual(aggregate.data_scale, { label: 'medium', patients: 2500, clinical_notes: 8000 });
+  assert.equal(aggregate.role_accounts_verified, 7);
+  assert.deepEqual(Object.values(aggregate.workflows), Array(7).fill(100));
+  const dashboard = aggregate.surfaces.find((row) => row.k6_metric === 'hms_dashboard_snapshot');
+  assert.equal(dashboard.observed_p95_ms, 30);
+  assert.equal(dashboard.observed_p99_ms, 50);
+  assert.equal(dashboard.observed_samples, 100);
+  assert.equal(dashboard.observed_server_requests, 100);
+  assert.equal(dashboard.p99_ms_budget, 250);
+  assert.equal(aggregate.surfaces.find((row) => row.id === 'auth_me').db_queries_per_request_max, 0);
+});
+
+test('a new run cannot inherit the historical missing-dashboard waiver', (t) => {
+  const fixture = mediumFixture(t);
+  delete fixture.metrics.hms_dashboard_snapshot;
+  const result = runMedium(fixture, { medium: false });
+  assert.equal(result.status, 2);
+  assert.match(result.stdout, /missing or invalid k6 metric hms_dashboard_snapshot/);
+});
+
+for (const [label, change, expected] of [
+  ['wrong seed size', (f) => { f.seed.patients = 2499; }, /medium seed/],
+  ['unverified notes', (f) => { delete f.seed.clinical_notes; }, /medium seed/],
+  ['wrong seed label', (f) => { f.seed.scale = 'large'; }, /medium seed/],
+  ['fewer accounts', (f) => { f.metrics.hms_role_accounts_verified.count = 6; }, /distinct verified/],
+  ['missing role', (f) => { delete f.metrics.hms_workflow_reception; }, /reception workflow/],
+  ['partial role', (f) => { f.metrics.hms_workflow_admin.count = 99; }, /admin workflow/],
+  ['truncated load', (f) => { f.metrics.iterations.count--; }, /700 iterations/],
+  ['skipped request', (f) => { f.metrics.http_reqs.count--; }, /3,798 HTTP requests/],
+  ['missing dashboard p95', (f) => { delete f.metrics.hms_dashboard_snapshot['p(95)']; }, /Dashboard snapshot/],
+  ['empty trend', (f) => { f.metrics.hms_dashboard_snapshot.count = 0; }, /Dashboard snapshot/],
+  ['mismatched sampled reads', (f) => { f.metrics.hms_dashboard_snapshot_samples.count--; }, /successful dashboard reads/],
+  ['missing group samples', (f) => { f.metrics.hms_billing.count = 400; }, /Billing routes/],
+  ['missing failure samples', (f) => { f.metrics.http_req_failed = { value: 0 }; }, /http_req_failed samples/],
+  ['empty before scrape', (f) => { f.before = ''; }, /before snapshot/],
+  ['missing query evidence', (f) => { f.after = f.after.replace(/^hms_api_http_db_query_count_sum.*$/gm, ''); }, /missing DB query counter/],
+  ['wrong server count', (f) => { f.after = f.after.replace('status="200"} 357', 'status="200"} 358'); }, /Auth\/me requires matching traffic/],
+  ['absent pool evidence', (f) => { f.after = f.after.replace(/^hms_db_pool_wait_seconds.*$/gm, ''); }, /DB pool wait samples/],
+  ['missing dashboard checkout samples', (f) => {
+    f.after = f.after.replace(/^hms_db_pool_wait_seconds.*dashboards\/snapshot.*$/gm, '');
+  }, /DB pool wait samples/],
+]) {
+  test(`medium-ci rejects ${label}`, (t) => {
+    const fixture = mediumFixture(t);
+    change(fixture);
+    const result = runMedium(fixture);
+    assert.equal(result.status, 2, result.stdout || result.stderr);
+    assert.equal(result.aggregate.status, 'incomplete');
+    assert.match(result.aggregate.incomplete.join('\n'), expected);
+  });
+}
+
+test('medium-ci requires counter deltas and cannot use the smoke exception', (t) => {
+  const snapshot = runMedium(mediumFixture(t), { before: false });
+  assert.equal(snapshot.status, 2);
+  assert.match(snapshot.aggregate.incomplete.join('\n'), /before and after metrics/);
+  const bypass = runMedium(mediumFixture(t), { extra: ['--allow-missing-metrics'] });
+  assert.equal(bypass.status, 2);
+  assert.equal(bypass.aggregate, undefined);
+});
+
+test('medium-ci rejects a dashboard p95 breach even within the p99 budget', (t) => {
+  const fixture = mediumFixture(t);
+  Object.assign(fixture.metrics.hms_dashboard_snapshot, { 'p(95)': 151, 'p(99)': 200 });
+  const result = runMedium(fixture);
+  assert.equal(result.status, 1);
+  assert.match(result.aggregate.failures.join('\n'), /Dashboard snapshot p95 exceeded budget 150ms/);
+});
+
+test('medium-ci retains a k6 threshold failure from the export even when the exit code is unavailable', (t) => {
+  const fixture = mediumFixture(t);
+  fixture.metrics.hms_dashboard_snapshot.thresholds = { 'private-canary': true };
+  const result = runMedium(fixture);
+  assert.equal(result.status, 1);
+  assert.match(result.aggregate.failures.join('\n'), /k6 threshold failed/);
+});
+
+test('failed k6 evidence is diagnostic only and cannot become a baseline', (t) => {
+  const fixture = mediumFixture(t);
+  const result = runMedium(fixture, { extra: ['--k6-exit', '99'] });
+  assert.equal(result.status, 1);
+  assert.equal(result.aggregate.status, 'fail');
+  const reuse = runMedium(mediumFixture(t), { medium: false, extra: ['--baseline', fixture.files.aggregate] });
+  assert.equal(reuse.status, 2);
+});
+
+test('medium runner fails before k6 when no measured seed is supplied', (t) => {
+  const fixture = mediumFixture(t);
+  const result = spawnSync('bash', [RUNNER_SCRIPT], {
+    cwd: REPO_ROOT, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HMS_LOAD_OUT_DIR: fixture.dir, HMS_LOAD_DATA_SCALE: 'medium', HMS_LOAD_PROFILE: 'medium-ci' },
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /HMS_LOAD_MEDIUM_SEED_JSON/);
+  assert.deepEqual(fs.readdirSync(fixture.dir), []);
+});
+
+test('manual medium wrapper forwards the measured seed, both snapshots and k6 verdict once', (t) => {
+  const fixture = mediumFixture(t);
+  const { dir, files } = fixture;
+  fs.writeFileSync(files.seed, JSON.stringify(fixture.seed));
+  fs.writeFileSync(files.before, fixture.before);
+  fs.writeFileSync(files.after, fixture.after);
+  fs.writeFileSync(files.summary, JSON.stringify(fixture.summary));
+  fs.writeFileSync(path.join(dir, 'k6'), `#!/bin/sh
+set -eu
+while [ "$1" != --summary-export ]; do shift; done
+cp "$STUB_DIR/summary.json" "$2"
+exit "$STUB_EXIT"
+`, { mode: 0o700 });
+  fs.writeFileSync(path.join(dir, 'curl'), `#!/bin/sh
+set -eu
+while [ "$1" != -o ]; do shift; done
+case "$2" in
+  *-before.prom) cp "$STUB_DIR/before.prom" "$2" ;;
+  *-after.prom) cp "$STUB_DIR/after.prom" "$2" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const run = (exit) => spawnSync('bash', [RUNNER_SCRIPT], {
+    cwd: REPO_ROOT, encoding: 'utf8',
+    env: {
+      PATH: `${dir}:${process.env.PATH}`, STUB_DIR: dir, STUB_EXIT: String(exit),
+      HMS_LOAD_PROFILE: 'medium-ci', HMS_LOAD_DATA_SCALE: 'medium',
+      HMS_LOAD_OUT_DIR: path.join(dir, 'run'), HMS_LOAD_MEDIUM_SEED_JSON: files.seed,
+      HMS_LOAD_METRICS_URL: 'http://invalid.test',
+    },
+  });
+  const result = run(99);
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  const evidence = JSON.parse(fs.readFileSync(path.join(dir, 'run/aggregate.json')));
+  assert.equal(evidence.status, 'fail');
+  assert.deepEqual(evidence.failures, ['k6 exited unsuccessfully.']);
+  assert.deepEqual(evidence.incomplete, []);
+  assert.equal(run(0).status, 2, 'stale output directory must not be reused');
+});

@@ -2,7 +2,7 @@
 
 Status: active
 Owner: Performance/Operations Engineering
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-16
 Scope: tracing, logging, route normalization, and metrics helpers.
 
 ## Purpose
@@ -34,6 +34,22 @@ startup and creates a series on the first rejection for each route.
 Use the matched Axum route template for `route_pattern`. The status bucket is
 `5xx`. Admission precedes authentication, so `facility_safe` stays
 `_unknown`. Never derive these labels from request headers, paths or queries.
+
+## Database pool wait
+
+`hms_db_pool_wait_seconds` measures successful SQLx checkouts within the HTTP
+request recorder. Each sample covers waiting for a permit, validating a reused
+socket or opening a connection, and running any checkout hooks. A request can
+have several checkouts. This metric excludes the caller's query execution,
+failed or cancelled acquisitions, and work outside the recorder. It cannot
+isolate time spent in a PgBouncer server queue.
+
+The SQLx tracing layer reads only elapsed seconds. The HTTP middleware attaches
+the existing route template, status bucket and safe facility. Checkout events
+never go to the JSON writer, even at trace level. The seven-role medium test
+installs the same layer without a writer and checks that one successful SQLx
+acquisition produces one sample before collecting traffic. Recheck this proof
+on SQLx upgrades. Missing samples leave the wait percentile unknown.
 
 ## Verification
 

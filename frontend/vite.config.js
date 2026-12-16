@@ -53,7 +53,10 @@ export default defineConfig(({ mode }) => {
           })
         },
       },
-      swPrecache(buildInfo),
+      swPrecache(buildInfo, {
+        module: path.resolve(__dirname, "src/startup.js"),
+        fonts: ["/assets/TimelessSans-GroteskRegular.woff2", "/assets/TimelessSans-GroteskMedium.woff2"],
+      }),
       precompress(),
       react(),
       tailwindcss(),
@@ -86,9 +89,11 @@ export default defineConfig(({ mode }) => {
           // Share the React runtime, and let Rollup place optional Radix
           // primitives with the routes that actually import them.
           manualChunks(id) {
+            // Keep Vite's preload helper out of the deferred session transport.
+            if (id === "\0vite/preload-helper.js" || id.endsWith("/src/lib/api/v2/runtime.js")) return "public-runtime"
             if (id.endsWith("/src/lib/api/v2/session.js")) return "session-transport"
             if (!id.includes("node_modules")) return undefined
-            if (/\/node_modules\/(react|react-dom|react-helmet-async|scheduler)\//.test(id)) return "vendor-core"
+            if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor-core"
             if (id.includes("react-router")) return "vendor-router"
             if (id.includes("@tanstack/react-query") || id.includes("@tanstack/query-core")) return "vendor-query"
             if (

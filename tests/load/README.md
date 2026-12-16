@@ -2,7 +2,7 @@
 
 Status: active performance harness
 Owner: Performance Engineering
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-16
 Scope: k6/Locust load tests, Rust V2 performance regression wrapper, reporter, and baselines.
 
 The active HMS backend is Rust V2. Use `k6-rust-v2-realistic.js` for current
@@ -15,20 +15,76 @@ role-weighted workflows, realistic think time, bounded V2 list endpoints, shared
 operational objects, optional synthetic writes, and p99 thresholds from the Rust
 V2 performance budget.
 
-## Current Performance Baseline
+## Medium scale CI
 
-The named Rust V2 baseline is:
+Run the local backend performance check from the repository root. It uses
+Docker Compose PostgreSQL, PostgreSQL client tools, k6, Node.js and the
+[guarded Rust test runner](../../backend-rs/TESTING.md). Configure the
+existing shared Cargo target with `HMS_CARGO_TARGET` or the local Git setting
+`hms.cargoTarget`. Keep the Compose password in the private test environment.
+Leave `HMS_TEST_DATABASE_URL` unset so the runner can isolate and remove the
+test database.
 
-`tests/load/baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json`
+```bash
+docker compose up -d postgres redis
+tests/load/scripts/ci-medium.sh
+```
 
-It preserves the successful staging stress run from `2026-05-20T02:41:52Z`
-as a PHI-safe aggregate artifact. The raw k6 export was:
+The default free-space floor is 80 GiB. To reproduce a local comparison
+with the [isolated test allowance](../../ops/CARGO_BUDGET.md), use
+`tests/load/scripts/ci-medium.sh --min-free-gib 70`. The guard checks the
+floor during template preparation and test execution.
 
-`/tmp/hms-load-results/vps-edge-https-stress-after-auth-invalidation-cache.json`
+The command first runs the load harness tests. It then runs the
+`phase4_medium` target through `scripts/test-rust.py` with
+`--include-ignored --test-threads=1`. This includes role and route
+restrictions alongside the workload. An ordinary workspace test run skips
+the load test. The integration test serves the API on loopback and
+provisions `HMS_PERF_SEED_SCALE=medium`. It verifies 2,500
+synthetic performance patients and 8,000 clinical notes across 200 histories.
+The fixture counts exclude two baseline patients. It rebuilds Omni Search
+and prepares the dashboard before measurement.
 
-Do not commit the raw export. k6 summary exports include `setup_data.fixture`
-IDs from the target environment. The committed baseline stores only aggregate
-latency, check/error, route counter, and query-counter budgets.
+The test signs in separate accounts for a nurse, doctor, receptionist, lab
+worker, pharmacist, billing worker and administrator. The last two perform
+the required WebAuthn ceremony. Only the local k6 child receives their session
+tokens. No staging credentials or application URL are needed. The command
+clears inherited `HMS_LOAD_*` and `K6_*` options.
+
+Before the first metrics snapshot the fixture warms `GET /api/v2/auth/me` once
+for each account. The read-only `medium-ci` scenario runs seven concurrent
+virtual users for 100 iterations each with 150 ms between workflows and a
+five-minute limit. The measured interval contains 3,798 HTTP requests.
+Seven setup identity checks and 350 timed session checks account for 357
+server requests to `auth/me`. The nurse records `hms_dashboard_snapshot` on
+every iteration. All 100 dashboard trend samples must match successful
+server reads, with p95 at most 150 ms and p99 below 250 ms.
+
+The gate requires complete workflow counts, paired server snapshots, a
+passing verdict and successful tests. A warning, incomplete run, failed
+threshold or missing aggregate fails CI. The [historical query limits](#guardrails)
+conflict with current authorization requirements. A complete run can
+therefore fail even when every request succeeds within its latency budget.
+
+On success, `aggregate=` gives the private path to `aggregate.json`. On a
+non-passing reporter verdict, `diagnostic=` gives the private path to
+`diagnostic.json` and the command exits nonzero. Earlier failures may have
+no artifact. The script removes the other intermediates at exit. Only
+passing results can be reviewed against the [performance record](../../docs/performance/rust-v2-performance-baseline.md)
+for a baseline update. Never publish raw k6 exports, session material,
+Prometheus snapshots or reports containing local paths. This local check
+measures app-stack regressions. Keep separate evidence for WAN latency and
+remote stress capacity.
+
+To test the scripts alone without a database or load traffic, run
+`node --test tests/load/scripts/*.test.mjs`.
+
+## Historical staging stress baseline
+
+The [original stress baseline](baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json)
+preserves aggregate results from the staging run on `2026-05-20T02:41:52Z`.
+It predates the dedicated dashboard trend.
+The local medium workload has a different data set, concurrency and network path.
 
 Baseline result:
 
@@ -53,8 +109,8 @@ requests with `0` DB queries.
 - Do not enable writes against production PHI data.
 - Do not paste response bodies, patient identifiers, names, notes, or raw URLs
   containing identifiers into issue trackers or chat.
-- Run real load from another machine or VPS. A laptop run is acceptable for
-  smoke only.
+- Use a separate load generator for remote stress or capacity measurements.
+  Keep the local CI and smoke tests isolated.
 - Watch Grafana/Prometheus during every ramp, stress, and soak run.
 
 ## Prerequisites
@@ -65,32 +121,11 @@ Install k6:
 brew install k6
 ```
 
-The script reads credentials from environment variables. For quick smoke, one
-shared account is enough:
-
-```bash
-export HMS_LOAD_EMAIL='owner@hms.local'
-export HMS_LOAD_PASSWORD='<password>'
-```
-
-For realistic role behavior, prefer role-specific credentials:
-
-```bash
-export HMS_LOAD_NURSE_EMAIL='nurse-load@example.test'
-export HMS_LOAD_NURSE_PASSWORD='<password>'
-export HMS_LOAD_DOCTOR_EMAIL='doctor-load@example.test'
-export HMS_LOAD_DOCTOR_PASSWORD='<password>'
-export HMS_LOAD_RECEPTION_EMAIL='reception-load@example.test'
-export HMS_LOAD_RECEPTION_PASSWORD='<password>'
-export HMS_LOAD_LAB_EMAIL='lab-load@example.test'
-export HMS_LOAD_LAB_PASSWORD='<password>'
-export HMS_LOAD_PHARMACY_EMAIL='pharmacy-load@example.test'
-export HMS_LOAD_PHARMACY_PASSWORD='<password>'
-export HMS_LOAD_BILLING_EMAIL='billing-load@example.test'
-export HMS_LOAD_BILLING_PASSWORD='<password>'
-export HMS_LOAD_ADMIN_EMAIL='admin-load@example.test'
-export HMS_LOAD_ADMIN_PASSWORD='<password>'
-```
+For manual smoke tests on synthetic data, supply `HMS_LOAD_EMAIL` and
+`HMS_LOAD_PASSWORD` through private environment variables. For distinct
+accounts use `HMS_LOAD_<ROLE>_EMAIL` and `HMS_LOAD_<ROLE>_PASSWORD` with
+`NURSE`, `DOCTOR`, `RECEPTION`, `LAB`, `PHARMACY`, `BILLING` and `ADMIN`.
+The medium gate provisions its own role-specific sessions.
 
 ## Rust V2 Runs
 
@@ -141,6 +176,7 @@ k6 run \
 
 | Profile | Shape | Use |
 | --- | --- | --- |
+| `medium-ci` | 7 users, 100 iterations each | Isolated medium-scale regression gate. |
 | `smoke` | 5 users for 2 minutes | Verify credentials, routing, and basic metrics. |
 | `baseline` | 25 users for 15 minutes | Normal small-clinic concurrency. |
 | `small-site` | 50 users for 30 minutes | Small facility day-load. |
@@ -161,6 +197,7 @@ Override soak duration with `HMS_LOAD_SOAK_HOLD_DURATION=2h`.
 | `HMS_LOAD_ENABLE_WRITES` | false | Enables synthetic patient, visit, triage, note, vitals, lab, pharmacy, and billing writes. |
 | `HMS_LOAD_INCLUDE_OPD_RUSH` | false | Adds an arrival-rate OPD rush scenario. |
 | `HMS_LOAD_DATA_SCALE` | `current-seed` | Labels the dataset scale in k6 tags and logs. Use `small`, `medium`, or `large` only after the environment has actually been provisioned with `HMS_PERF_SEED_SCALE` or an equivalent safe seed. |
+| `HMS_LOAD_MEDIUM_SEED_JSON` | unset | Database-derived seed counts for the manual medium regression wrapper. |
 | `HMS_LOAD_THINK_TIME_SCALE` | `1` | Lower for faster tests, higher for slower human pacing. |
 | `HMS_LOAD_BUDGET_MULTIPLIER` | `1` | Multiplies p99 thresholds when measuring over higher-latency public links. |
 | `HMS_LOAD_DEBUG_FAILURES` | false | Logs method, route template, role, and status for failed requests. Never logs bodies. |
@@ -199,17 +236,9 @@ Grafana metrics should still be judged against the real Rust V2 budget.
 
 ## Observability During Runs
 
-For current GCP staging, use the Grafana/metrics access path documented in
-`ops/gcp-staging/README.md`.
-
-For a single-VM Compose rollback/reference host, open Grafana through the
-rollback/reference SSH tunnel:
-
-```bash
-ssh -L 3001:127.0.0.1:3001 hms-staging
-```
-
-Then visit `http://127.0.0.1:3001` and watch:
+For [Oracle staging](../../ops/free-testing/README.md), keep monitoring
+endpoints on the private network.
+Monitor these indicators during a remote run.
 
 - request rate and route-level latency,
 - 4xx/5xx rate,
@@ -280,9 +309,8 @@ Report status meanings:
 The default p99 drift tolerance warns at `>1.2x` the committed baseline and
 fails at `>1.5x` the committed baseline. Absolute route p99 budgets always fail.
 
-For regression comparisons, keep the k6 summary, the report JSON, and Grafana
-screenshots of aggregate panels only. Do not share raw response bodies or
-patient-level data. Do not commit raw k6 exports that include `setup_data`.
+Keep raw diagnostics private and temporary. Retain only reviewed aggregates
+for comparisons.
 
 ## Internal Versus User Latency
 
@@ -299,42 +327,39 @@ user latency from this k6 baseline alone.
 
 ## Data-Scale Profiles
 
-`HMS_LOAD_DATA_SCALE` is a k6 label. It does not seed data by itself.
+Use the [medium CI command](#medium-scale-ci) to create and measure a fresh
+medium fixture. For separate synthetic environments, the
+[migrator](../../backend-rs/crates/hms-migrator/README.md) accepts
+`HMS_PERF_SEED_SCALE=small|medium|large` outside production.
+`HMS_LOAD_DATA_SCALE` labels a workload and never provisions data.
 
-Rust V2 synthetic performance data is provisioned through `hms-migrator`:
-
-```bash
-cd backend-rs
-HMS_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/hms_perf_medium \
-HMS_PROVISION_BASELINE=true \
-HMS_SEED_DEMO_DATA=true \
-HMS_PERF_SEED_SCALE=medium \
-HMS_ENV=development \
-HMS_BOOTSTRAP_ADMIN_EMAIL=owner@hms.local \
-HMS_BOOTSTRAP_ADMIN_PASSWORD=ChangeMe123! \
-cargo run -p hms-migrator
-```
-
-Supported values are `small`, `medium`, and `large`. The migrator refuses
-performance seeding when `HMS_ENV=production`.
-
-After the environment is actually seeded to the intended scale, label runs like
-this:
-
-```bash
-HMS_LOAD_DATA_SCALE=small tests/load/scripts/run-rust-v2-regression.sh
-HMS_LOAD_DATA_SCALE=medium tests/load/scripts/run-rust-v2-regression.sh
-HMS_LOAD_DATA_SCALE=large tests/load/scripts/run-rust-v2-regression.sh
-```
-
-Do not use the label to claim small, medium, or large performance unless the
-database was provisioned to that scale first.
+For manual medium runs, `run-rust-v2-regression.sh` additionally requires
+a fresh private output directory, `HMS_LOAD_METRICS_URL`, and
+`HMS_LOAD_MEDIUM_SEED_JSON` from the measured database. The seed file
+holds only `scale`, `patients` and `clinical_notes`. Derive both counts from
+the synthetic fixture rows. A hand-written label or a shared administrator
+account cannot establish medium performance. Medium profiles require all
+seven read-only workflows with distinct accounts. Shared credentials,
+workflow filters, writes and the OPD overlay are unavailable. Use the
+isolated CI command for privileged accounts that require WebAuthn. Keep both
+metrics snapshots and all role checks enabled. Use only a passing
+`aggregate.json` for review.
 
 ## Guardrails
 
-- `GET /api/v2/auth/me` must stay at `0` DB queries on a warm cache.
-- `auth.user_auth_versions_for_facility` must stay at `0` during warm-cache
-  auth regression runs.
+The [May stress baseline](baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json)
+allows zero database queries for warm `GET /api/v2/auth/me` and zero
+`auth.user_auth_versions_for_facility` queries across the run. The
+[current access contract](../../docs/v2/2026-10-15-phase-three-verification.md)
+requires a durable version lookup even on a cache hit. The
+[auth clock test](../../backend-rs/crates/hms-api/tests/access_contracts/auth_clock_contract.rs)
+checks that lookup. Warming each session preserves the probe. The
+[Phase 2 comparison](../../docs/performance/2026-12-16-challenged-networks-phase-2.md#doctor-smoke-comparison)
+also found query overages on several routes. The
+[performance contract](../../docs/performance/performance-budget.md#regression-status-rules)
+still treats these overages as failures. Keep the checks and report the
+measured excess alongside the latency results.
+
 - Dashboard reads must not regress into per-request write amplification. The
   historical baseline tolerates bounded cache refresh only as an interim guard;
   lower the `dashboard.refresh_snapshot` guard to zero once dashboard refreshes

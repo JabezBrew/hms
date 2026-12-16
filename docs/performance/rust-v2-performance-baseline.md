@@ -5,6 +5,27 @@
 > environment. Raw k6 exports and Prometheus snapshots are never committed;
 > only aggregate values are summarized, with no patient data.
 
+## 16 December 2026 medium regression check
+
+**Rejected for baseline use.** The [local diagnostic](../../tests/load/evidence/rust-v2-medium-ci-2026-12-16.diagnostic.json)
+contains aggregate measurements from seven verified accounts against
+2,500 synthetic patients and 8,000 clinical notes. All 3,798 HTTP checks
+passed. The 100 successful `hms_dashboard_snapshot` samples had p95
+4.398 ms and p99 6.595 ms, with 100 matching server requests and no
+refresh writes. The preserved May staging stress artifact has no dedicated
+dashboard trend. The local comparison differs in traffic, data and network.
+
+Seven query averages and the global session-version count exceeded historical
+limits. Even a warm session requires a current database version check.
+Do not disable it or replace the accepted artifact with this candidate.
+See the [Phase 4 measurements](2026-12-16-challenged-networks-phase-4.md#medium-load-and-baseline-decision)
+and the [isolated load procedure](../../tests/load/README.md). The new
+pool-wait measurement includes validation and connection creation on
+successful SQLx checkouts. Older notes about instrumentation do not
+establish that those samples were present in older runs.
+
+## Historical staging record
+
 Status: Agent 0 baseline report for the first Rust V2 performance wave.
 
 Current-tree note, 2026-05-25: the historical gaps below for route-level
@@ -272,16 +293,16 @@ Payload visibility:
 - Route-level payload size is not visible. Implement
   `hms_api_response_payload_bytes` before accepting API payload-size work.
 
-## Gaps To Close Before Optimization Acceptance
+## Historical staging gaps and remaining acceptance work
 
 1. Configure role-specific staging load credentials instead of using the
    bootstrap admin account for every workflow.
 2. Install host `k6` on staging or keep a documented Docker command with a
    writable output directory and host networking for public HTTPS runs.
-3. Add the missing `hms_dashboard_snapshot` trend to all preserved baseline
-   artifacts, or regenerate the accepted baseline after the current script is
-   deployed.
-4. Reprovision staging with `HMS_PERF_SEED_SCALE=medium` or `large` before
-   replacing the accepted current-seed baseline.
+3. Preserve historical artifacts. Record the dedicated dashboard trend
+   on a new passing run before accepting a replacement.
+4. Use an isolated, synthetic medium or large staging environment for
+   replacement evidence. Preserve existing staging data. Resolve the
+   outstanding query limits against the current authorization contract.
 5. Treat the stopped 2026-05-22 host-network run as partial evidence only. Do
    not use it as the accepted baseline for downstream optimization approval.
