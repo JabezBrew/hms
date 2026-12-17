@@ -7,8 +7,12 @@ import LayoutGrid from 'lucide-react/dist/esm/icons/layout-grid.js';
 import Settings from 'lucide-react/dist/esm/icons/settings.js';
 import Users from 'lucide-react/dist/esm/icons/users.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useContext, useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { canManageWardBeds, canOpenCareArea } from '@/shared/lib/features';
+import { userHasCapability } from '@/shared/lib/access';
+import { WardBedForm } from '../components/WardCapacityForm';
 import { getAuthJSON } from '@/lib/auth-storage';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Button } from '@/components/ui/button';
@@ -36,8 +40,6 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 
-const WARD_DETAIL_BASE_TABS = ['overview'];
-const WARD_DETAIL_ADMIN_TABS = ['overview', 'staff', 'sections'];
 const WardPrimaryTeamAllocations = lazy(() => import('../components/WardPrimaryTeamAllocations'));
 
 /**
@@ -54,15 +56,18 @@ export default function WardDetailPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showErrorDialog, setShowErrorDialog] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [isAdmin] = useState(() => getAuthJSON('user')?.role === 'admin');
+  const user = useContext(AuthContext)?.user;
+  const rust = isRustV2ApiMode();
+  const isAdmin = rust ? user?.role === 'admin' && canManageWardBeds(user) : getAuthJSON('user')?.role === 'admin';
+  const canStaff = rust ? userHasCapability(user, 'admin.staff.manage') : isAdmin;
   const [activeTab, setActiveTab] = useUrlEnumParam({
     param: 'tab',
-    values: isAdmin ? WARD_DETAIL_ADMIN_TABS : WARD_DETAIL_BASE_TABS,
+    values: ['overview', ...(canStaff ? ['staff'] : []), ...(isAdmin ? ['sections'] : [])],
     defaultValue: 'overview',
   });
   const { data: deploymentCapabilities } = useSystemCapabilities();
   const enabledFeatures = deploymentCapabilities?.features;
-  const canOpenWardBoard = enabledFeatures?.ward_task_board === true
+  const canOpenWardBoard = canOpenCareArea(user, 'inpatient') && enabledFeatures?.ward_task_board === true
     && enabledFeatures?.patient_chronicle === true
     && enabledFeatures?.wards === true
     && enabledFeatures?.inpatient_admissions === true
@@ -223,13 +228,16 @@ export default function WardDetailPage() {
 
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-6 py-8">
+        {rust && canManageWardBeds(user) && ward.id === wardId && ward.is_active && (
+          <WardBedForm ward={ward} />
+        )}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <TabsList>
             <TabsTrigger value="overview" className="flex items-center gap-2">
               <LayoutGrid className="size-4" />
               Ward Overview
             </TabsTrigger>
-            {isAdmin && (
+            {canStaff && (
               <TabsTrigger value="staff" className="flex items-center gap-2">
                 <Users className="size-4" />
                 Ward Staff
@@ -247,7 +255,7 @@ export default function WardDetailPage() {
             <WardDashboard />
           </TabsContent>
 
-          {isAdmin && (
+          {canStaff && (
             <TabsContent value="staff" className="space-y-6">
               <WardStaffManagement wardId={wardId} />
             </TabsContent>

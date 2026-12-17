@@ -49,6 +49,7 @@ import IdCard from 'lucide-react/dist/esm/icons/id-card.js'
 import Bed from 'lucide-react/dist/esm/icons/bed.js'
 import Siren from 'lucide-react/dist/esm/icons/siren.js'
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js'
+import Send from 'lucide-react/dist/esm/icons/send.js'
 import {
   SidebarContent,
   SidebarGroup,
@@ -71,7 +72,7 @@ import { isOpsDashboardHost } from '@/features/ops/host'
 import { useSystemCapabilities } from '@/hooks/useSystemQueries'
 import { ADMIN_CAPABILITIES, ROLES, ROLE_GROUPS } from '@/shared/constants/roles'
 import { userCanAccess } from '@/shared/lib/access'
-import { areFeaturesEnabled } from '@/shared/lib/features'
+import { areFeaturesEnabled, canManageAccessGrants, canManageFacilityServices, canManageWardBeds, canViewWards, canOpenCarePath, CARE_AREA_FEATURES } from '@/shared/lib/features'
 import { useSidebarState } from '@/hooks/useSidebarState'
 import { SIDEBARS } from '@/app/routes/routeTypes'
 import { Link, useLocation, useParams } from 'react-router-dom'
@@ -259,7 +260,7 @@ const careAreasItem = item({
       href: '/care-areas/outpatient',
       icon: Stethoscope,
       roles: OUTPATIENT_CARE_AREA_ROLES,
-      features: ['outpatient_encounters'],
+      features: CARE_AREA_FEATURES.outpatient,
       exact: true,
     }),
     item({
@@ -268,7 +269,7 @@ const careAreasItem = item({
       href: '/care-areas/inpatient',
       icon: Bed,
       roles: CLINICAL_WORK_ROLES,
-      features: ['ward_task_board', 'patient_chronicle', 'wards', 'inpatient_admissions', 'nursing_workflows'],
+      features: CARE_AREA_FEATURES.inpatient,
       exact: true,
     }),
     item({
@@ -277,7 +278,7 @@ const careAreasItem = item({
       href: '/care-areas/emergency',
       icon: Siren,
       roles: EMERGENCY_CARE_AREA_ROLES,
-      features: ['emergency_encounters'],
+      features: CARE_AREA_FEATURES.emergency,
       exact: true,
     }),
   ],
@@ -292,6 +293,15 @@ const globalSections = [
     inboxItem,
     careAreasItem,
     patientRegistryItem,
+    item({
+      key: 'referrals',
+      label: 'Referrals',
+      href: '/referrals/inbox',
+      icon: Send,
+      roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE],
+      features: ['referrals'],
+      exact: true,
+    }),
     item({
       key: 'appointments',
       label: 'Appointments',
@@ -322,8 +332,8 @@ const globalSections = [
   section('operations', 'Operations', [
     item({
       key: 'wards',
-      label: 'Wards',
-      href: '/wards',
+      label: ({ user }) => isRustV2ApiMode() && !canViewWards(user) ? 'Add a ward' : 'Wards',
+      href: ({ user }) => isRustV2ApiMode() && !canViewWards(user) ? '/wards/new' : '/wards',
       icon: Activity,
       roles: ROLE_GROUPS.WARDS,
       features: ['wards'],
@@ -335,7 +345,7 @@ const globalSections = [
       href: '/ward-board',
       icon: ClipboardList,
       roles: [ROLES.ADMIN, ...ROLE_GROUPS.CLINICAL],
-      features: ['ward_task_board', 'patient_chronicle', 'wards', 'inpatient_admissions', 'nursing_workflows'],
+      features: CARE_AREA_FEATURES.inpatient,
       exact: true,
     }),
     ...(isRustV2ApiMode() ? [item({ key: 'lab-catalog-administration', label: 'Catalog administration', href: '/laboratory/catalog-administration', icon: FlaskConical, ...laboratoryCatalogRouteAccess(), exact: false })] : []),
@@ -614,10 +624,10 @@ const settingsSections = [
     item({ key: 'preferences-settings', label: 'Preferences', href: '/settings/preferences', icon: SlidersHorizontal, exact: true }),
     item({
       key: 'feature-entitlements',
-      label: 'Feature Entitlements',
+      label: () => isRustV2ApiMode() ? 'Facility services' : 'Feature Entitlements',
       href: '/settings/feature-entitlements',
       icon: KeyRound,
-      roles: ROLE_GROUPS.ADMIN_ONLY,
+      roles: isRustV2ApiMode() ? [] : ROLE_GROUPS.ADMIN_ONLY,
       capabilities: [ADMIN_CAPABILITIES.FEATURE_ENTITLEMENTS_MANAGE],
       exact: true,
     }),
@@ -652,6 +662,9 @@ function hasFeatureAccess(features, enabledFeatures, context) {
 }
 
 function hasAccess(user, entry, enabledFeatures) {
+  if (entry.key === 'feature-entitlements' && isRustV2ApiMode()) return canManageFacilityServices(user)
+  if (entry.key === 'access-grants' && isRustV2ApiMode()) return canManageAccessGrants(user)
+  if (entry.key === 'wards' && isRustV2ApiMode()) return canViewWards(user) || canManageWardBeds(user)
   if (entry.key === 'lab-catalog-administration' && !canReadLaboratoryCatalogAdministration(user)) return false
   if (entry.key === 'note-templates') return canOpenNoteTemplateCatalog(user, enabledFeatures)
   if (entry.key === 'duty-roster' && isRustV2ApiMode()) return hasRosterFeature(user)
@@ -696,6 +709,7 @@ function resolveItem(entry, context) {
   }
 
   const href = resolveHref(entry.href, context)
+  if (!canOpenCarePath(context.user, href)) return null
   const children = Array.isArray(entry.children)
     ? entry.children.flatMap((child) => {
       const resolvedChild = resolveItem(child, context)
@@ -706,6 +720,7 @@ function resolveItem(entry, context) {
   if (entry.children && children.length === 0) {
     return null
   }
+  if (entry.key === 'care-areas' && children.length === 1) return children[0]
   if (!entry.children && !href) {
     return null
   }

@@ -4,60 +4,16 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from '@/shared/components/boardui/Table';
+import { AppointmentChoices, StaffSearch } from './GrantChoices';
+import { useSystemCapabilities } from '@/hooks/useSystemQueries';
+import { WardAssignmentForm } from './WardAssignmentForm';
+import { PermissionForm } from './PermissionForm';
+import { canAssignServices } from './permissionAssignment';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { appointmentInput } from './authorityAppointment';
 import { AppointmentCredentialAction } from './AppointmentCredentialAction';
-import { useAppointmentChoices, useAppointmentProof, useCreateAuthorityAppointment } from './useAuthorityAppointment';
-
-function AppointmentChoices({ user, kind, search, enabled, selected, onSelect }) {
-  const result = useAppointmentChoices({ user, kind, search, enabled });
-  const positions = kind === 'positions';
-  const label = positions ? 'Positions' : 'Staff members';
-  return <div className="grid min-w-0 gap-2">
-    {result.error ? <div className="flex flex-wrap items-center gap-3">
-      <p role="alert">{label} could not be loaded.</p>
-      <Button type="button" variant="outline" onClick={result.retry}>Retry {label.toLowerCase()}</Button>
-    </div> : !result.current ? <p role="status">Loading {label.toLowerCase()}…</p> : result.rows.length === 0
-      ? <p role="status">No active {label.toLowerCase()} on this page.</p> : (
-        <Table aria-label={label} size="sm" selectionMode="none" className="min-w-0!">
-          <TableHeader>
-            <TableColumn id="choice" isRowHeader>{positions ? 'Position' : 'Staff member'}</TableColumn>
-            <TableColumn id="action"><span className="sr-only">Actions</span></TableColumn>
-          </TableHeader>
-          <TableBody>{result.rows.map(row => (
-            <TableRow key={row.id} id={row.id} textValue={row.label}>
-              <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{row.label}
-                <p className="text-xs text-muted-foreground">{positions ? row.unitName : row.userId}</p>
-              </TableCell>
-              <TableCell className="text-right">
-                <Button type="button" size="sm" variant="outline" aria-pressed={selected?.id === row.id}
-                  aria-label={positions ? `Select ${row.label}` : `Select ${row.label}, staff reference ${row.userId}`}
-                  onClick={() => onSelect(row)}>Select</Button>
-              </TableCell>
-            </TableRow>
-          ))}</TableBody>
-        </Table>)}
-    <nav aria-label={`${label} pages`} className="flex flex-wrap items-center gap-2">
-      <Button type="button" variant="outline" size="sm" disabled={result.page === 1 || (!result.current && !result.error)} onClick={result.previous}>Previous</Button>
-      <Button type="button" variant="outline" size="sm" disabled={!result.next} onClick={result.next}>Next</Button>
-      <span className="text-sm text-muted-foreground">Page {result.page}</span>
-    </nav>
-  </div>;
-}
-
-function StaffSearch({ search, onSearch }) {
-  const id = useId();
-  const [value, setValue] = useState(search);
-  return <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); onSearch(value.trim()); }}>
-    <div className="grid min-w-0 flex-1 gap-2">
-      <Label htmlFor={id}>Search by staff name or reference</Label>
-      <Input id={id} type="search" value={value} maxLength={120} onChange={event => setValue(event.target.value)} />
-    </div>
-    <Button type="submit" variant="outline">Search</Button>
-  </form>;
-}
+import { useAppointmentProof, useCreateManagedGrant } from './useAuthorityAppointment';
 
 const effectiveTime = value => value ? `${new Date(value).toISOString().slice(0, 16).replace('T', ' ')} UTC` : null;
 const focusHeading = node => node?.focus();
@@ -120,7 +76,7 @@ function AppointmentEditor({ user, ready, draft, setDraft, onReview, onClose }) 
 function AppointmentForm({ user, canRead, canWrite, proofReady, refreshProof, onClose, onReviewGrants, onBusyChange }) {
   const [draft, setDraft] = useState(emptyDraft);
   const [review, setReview] = useState(null);
-  const action = useCreateAuthorityAppointment({ user, enabled: canWrite, onBusyChange, refreshProof });
+  const action = useCreateManagedGrant({ user, enabled: canWrite, onBusyChange, refreshProof });
   const needsProof = !proofReady && !action.busy && !action.saved && !action.unknown;
   const title = action.saved ? 'Authority appointment saved' : 'Create authority appointment';
   return <>
@@ -153,7 +109,7 @@ function AppointmentForm({ user, canRead, canWrite, proofReady, refreshProof, on
   </>;
 }
 
-function AppointmentCreateAction({ user, canRead, canWrite, proofReady, refreshProof, blocked, fallback, onReviewGrants }) {
+function GrantCreateAction({ Form, label, user, canRead, canWrite, proofReady, refreshProof, blocked, fallback, onReviewGrants }) {
   const [open, setOpen] = useState(false);
   const opener = useRef(null);
   const busy = useRef(false);
@@ -161,7 +117,7 @@ function AppointmentCreateAction({ user, canRead, canWrite, proofReady, refreshP
   const available = canWrite && !barrier.unavailable && barrier.entries.length === 0;
   const close = () => { if (!busy.current) setOpen(false); };
   return <Dialog open={open} onOpenChange={next => { if (next) { if (available && proofReady && !blocked) setOpen(true); } else close(); }}>
-    {proofReady && <DialogTrigger asChild><Button ref={opener} type="button" disabled={blocked || !available}>New authority appointment</Button></DialogTrigger>}
+    {proofReady && <DialogTrigger asChild><Button ref={opener} type="button" disabled={blocked || !available}>{label}</Button></DialogTrigger>}
     {open && <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-xl"
       onEscapeKeyDown={event => { if (busy.current) event.preventDefault(); }}
       onInteractOutside={event => { if (busy.current) event.preventDefault(); }}
@@ -173,18 +129,29 @@ function AppointmentCreateAction({ user, canRead, canWrite, proofReady, refreshP
         if (refresh?.isConnected && !refresh.disabled) refresh.focus();
         else refresh?.closest('main')?.focus();
       }}>
-      <AppointmentForm {...{ user, canRead, proofReady, refreshProof }} canWrite={available && proofReady} onClose={close}
+      <Form {...{ user, canRead, proofReady, refreshProof }} canWrite={available && proofReady} onClose={close}
         onBusyChange={value => { busy.current = value; }} onReviewGrants={() => { onReviewGrants(); close(); }} />
     </DialogContent>}
   </Dialog>;
+}
+
+function AssignWardAction(props) {
+  const profile = useSystemCapabilities({ enabled: props.canRead && props.proofReady });
+  if (!props.canRead || profile.isError || profile.data?.facility_id !== props.user.accessContext.facility_id
+    || profile.data?.features?.wards !== true) return null;
+  return <GrantCreateAction Form={WardAssignmentForm} label="Assign ward" {...props} />;
 }
 
 export function AuthorityAppointmentAction({ user, canWrite, reauthenticate, blocked, ...props }) {
   const proof = useAppointmentProof(user, canWrite);
   return <>
     {!proof.ready && <AppointmentCredentialAction key={`proof:${proof.scope}`} user={user}
-      reauthenticate={reauthenticate} refresh={proof.refresh} disabled={blocked || !canWrite || proof.checking} />}
-    <AppointmentCreateAction key={`create:${proof.scope}`} {...props} {...{ user, canWrite, blocked }}
+      label={canAssignServices(user) ? 'Confirm access credentials' : undefined} reauthenticate={reauthenticate} refresh={proof.refresh} disabled={blocked || !canWrite || proof.checking} />}
+    {canAssignServices(user) && <GrantCreateAction Form={PermissionForm} label="Assign permission" key={`assign:${proof.scope}`} {...props} {...{ user, canWrite, blocked }}
+      onReviewGrants={() => props.onReviewGrants('permission_assignment')} proofReady={proof.ready} refreshProof={proof.refresh} />}
+    {canAssignServices(user) && <AssignWardAction key={`ward:${proof.scope}`} {...props} {...{ user, canWrite, blocked }}
+      proofReady={proof.ready} refreshProof={proof.refresh} />}
+    <GrantCreateAction Form={AppointmentForm} label="New authority appointment" key={`create:${proof.scope}`} {...props} {...{ user, canWrite, blocked }}
       proofReady={proof.ready} refreshProof={proof.refresh} />
   </>;
 }

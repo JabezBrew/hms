@@ -7,6 +7,17 @@ assignments, delegations and authority appointments. An authority administrator
 can also create an appointment from an existing position and active staff
 account on a confirmed writable connection.
 
+Administrators with staff management and deployment capability access can
+select **Assign permission** to review an enabled service and any patient
+visibility attached to the grant. Clinical service choices require a linked
+practitioner. Grant viewing and management separately. Expiry or revocation
+removes the linked service and visibility unless another valid source remains.
+
+When wards are enabled, **Assign ward** uses the administrative ward options
+lookup to select a practitioner, active ward and ward role. This preserves a
+current primary ward unless the administrator explicitly replaces it. Confirm
+the ward assignment separately from permissions to view records or manage beds.
+
 Appointment creation uses the bounded positions list and a dedicated eligible
 staff lookup with only the active local staff user's ID and display name. That
 lookup uses the same current credential and authority requirements as creation.

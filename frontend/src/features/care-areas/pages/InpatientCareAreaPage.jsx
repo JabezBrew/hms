@@ -4,6 +4,10 @@ import FileStack from 'lucide-react/dist/esm/icons/files.js';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuth } from '@/lib/auth';
+import { ROLE_GROUPS } from '@/shared/constants/roles';
+import { canStartIntake } from '@/shared/lib/features';
 import { useWardBoardContext } from '@/features/ward-board/hooks';
 import { useWards } from '@/features/wards/hooks/useWardQueries';
 import { normalizeApiResults } from '@/lib/utils';
@@ -20,12 +24,15 @@ import {
 } from '../components/CareAreaWorkTables';
 
 export default function InpatientCareAreaPage() {
+  const { user } = useAuth();
+  const canAdmit = canStartIntake(user, 'inpatient');
+  const canOpenRequests = canAdmit && (!isRustV2ApiMode() || ROLE_GROUPS.ADMISSIONS.includes(user?.role));
   const {
     data: wardsData,
     isLoading,
     error,
     refetch,
-  } = useWards({ is_active: true });
+  } = useWards({ is_active: true }, { enabled: canAdmit });
   const {
     data: boardContext,
     isLoading: isContextLoading,
@@ -54,13 +61,15 @@ export default function InpatientCareAreaPage() {
           icon={ClipboardList}
           actionLabel="Open board"
         />
-        <CareAreaCard
-          title="Admission Requests"
-          description="Admission placement and activation"
-          to="/admissions/requests"
-          icon={FileStack}
-          actionLabel="Open queue"
-        />
+        {canOpenRequests ? (
+          <CareAreaCard
+            title="Admission Requests"
+            description="Admission placement and activation"
+            to="/admissions/requests"
+            icon={FileStack}
+            actionLabel="Open queue"
+          />
+        ) : null}
       </CareAreaGrid>
 
       <CareAreaSection
@@ -86,7 +95,7 @@ export default function InpatientCareAreaPage() {
         )}
       </CareAreaSection>
 
-      {isLoading ? (
+      {!canAdmit ? null : isLoading ? (
         <CareAreaEmptyState
           title="Loading wards"
           description="Ward access is being resolved."
@@ -117,7 +126,7 @@ export default function InpatientCareAreaPage() {
         </CareAreaGrid>
       )}
 
-      {error ? (
+      {canAdmit && error ? (
         <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
           Retry
         </Button>

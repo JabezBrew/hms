@@ -6,7 +6,7 @@ export function triageEntryStatus(entry, isRustV2) {
 
 export function canHandOffTriageToClinic(user) {
   const features = user?.accessContext?.features;
-  return ['nursing', 'appointments', 'encounters'].every((feature) => features?.includes(feature))
+  return Array.isArray(features) && ['emergency', 'appointments', 'encounters'].every((feature) => features.includes(feature))
     && ['nursing.task.manage', 'appointment.manage', 'appointment.view', 'patient.demographics.view']
       .every((permission) => userHasCapability(user, permission))
     && user?.accessContext?.patient_visibility?.includes('demographics');

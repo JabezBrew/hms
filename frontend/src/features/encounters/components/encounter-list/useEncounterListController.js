@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuth } from '@/lib/auth';
+import { canUseEmergencyEncounters } from '@/shared/lib/features';
 import { useDashboardModuleGates } from '@/features/dashboards/hooks';
 import { useEncounters } from '@/features/encounters/hooks/useEncounterQueries';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
@@ -28,17 +30,19 @@ export function useEncounterListController() {
   const navigate = useNavigate();
   const rustV2Mode = isRustV2ApiMode();
   const moduleGate = useDashboardModuleGates();
+  const { user } = useAuth();
+  const emergency = moduleGate.emergencyEncountersEnabled && canUseEmergencyEncounters(user, 'encounter.view');
   const [persistedEncounterState, setPersistedEncounterState] = useRouteTableState('encounters:listTable', {
     currentPage: 1,
     filters: INITIAL_ENCOUNTER_FILTERS,
   });
   const featureGates = useMemo(() => ({
-    emergency: moduleGate.emergencyEncountersEnabled,
+    emergency,
     inpatient: moduleGate.inpatientAdmissionsEnabled,
     outpatient: moduleGate.outpatientEncountersEnabled,
-    triage: moduleGate.emergencyEncountersEnabled,
+    triage: emergency,
   }), [
-    moduleGate.emergencyEncountersEnabled,
+    emergency,
     moduleGate.inpatientAdmissionsEnabled,
     moduleGate.outpatientEncountersEnabled,
   ]);

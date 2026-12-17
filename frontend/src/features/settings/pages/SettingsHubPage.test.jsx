@@ -59,4 +59,19 @@ describe('Settings workflow links', () => {
   });
   it('opens network access only for the real Rust capability', () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; state.user = { role: 'admin', adminAccess: { capabilities: ['admin.authority.manage'] } }; render(<SettingsHubPage />); fireEvent.click(screen.getByRole('button', { name: /^Network Access:/ })); expect(state.navigate).toHaveBeenCalledWith('/settings/network-access'); });
   it('does not advertise network configuration from an admin role alone', () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; state.user = { role: 'admin' }; render(<SettingsHubPage />); expect(screen.queryByRole('button', { name: /^Network Access:/ })).not.toBeInTheDocument(); });
+
+  it('offers Facility services only to authorized V2 managers', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    state.features = { admin: true };
+    state.user = { role: 'admin' };
+    const { rerender } = render(<SettingsHubPage />);
+    expect(screen.queryByRole('button', { name: /^Facility services:/ })).toBeNull();
+    state.user = { adminAccess: { capabilities: ['admin.feature_entitlements.manage'] } };
+    rerender(<SettingsHubPage />);
+    expect(screen.queryByRole('button', { name: /^Facility services:/ })).toBeNull();
+    state.user = { ...state.user, accessContext: { facility_id: 'facility-1', features: ['admin'] } };
+    rerender(<SettingsHubPage />);
+    fireEvent.click(screen.getByRole('button', { name: /^Facility services:/ }));
+    expect(state.navigate).toHaveBeenCalledWith('/settings/feature-entitlements');
+  });
 });

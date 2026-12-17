@@ -1,4 +1,4 @@
-import { areFeaturesEnabled, featureList } from '@/shared/lib/features'
+import { areFeaturesEnabled, CARE_AREA_FEATURES, featureList, intakeCareArea } from '@/shared/lib/features'
 
 export const DASHBOARD_FEATURES = {
   appointments: ['appointments'],
@@ -6,11 +6,11 @@ export const DASHBOARD_FEATURES = {
   billing: ['billing'],
   clinicalNotes: ['clinical_notes'],
   dischargeWorkflows: ['discharge_workflows'],
-  emergencyEncounters: ['emergency_encounters'],
+  emergencyEncounters: CARE_AREA_FEATURES.emergency,
   inpatientAdmissions: ['inpatient_admissions'],
   laboratory: ['laboratory'],
   nursingWorkflows: ['nursing_workflows'],
-  outpatientEncounters: ['outpatient_encounters'],
+  outpatientEncounters: CARE_AREA_FEATURES.outpatient,
   patientChronicle: ['patient_chronicle'],
   patientRegistration: ['patient_registration'],
   pharmacy: ['pharmacy'],
@@ -19,13 +19,7 @@ export const DASHBOARD_FEATURES = {
   wards: ['wards'],
 }
 
-export const NURSING_WARD_HOME_FEATURES = [
-  'ward_task_board',
-  'patient_chronicle',
-  'wards',
-  'inpatient_admissions',
-  'nursing_workflows',
-]
+export const NURSING_WARD_HOME_FEATURES = CARE_AREA_FEATURES.inpatient
 
 const NURSING_HOME_OPTIONS = [
   { path: '/ward-board', features: NURSING_WARD_HOME_FEATURES },
@@ -55,6 +49,8 @@ const HREF_FEATURE_RULES = [
   { test: (path) => path === '/care-areas/outpatient', features: DASHBOARD_FEATURES.outpatientEncounters },
   { test: (path) => path === '/care-areas/inpatient', features: NURSING_WARD_HOME_FEATURES },
   { test: (path) => path === '/care-areas/emergency', features: DASHBOARD_FEATURES.emergencyEncounters },
+  { test: (path) => /^\/clinics\/[^/]+\/waiting-room$/.test(path), features: CARE_AREA_FEATURES.outpatient },
+  { test: (path) => path === '/ward-board' || /^\/wards\/[^/]+\/board$/.test(path), features: CARE_AREA_FEATURES.inpatient },
   { test: (path) => path.startsWith('/referrals'), features: DASHBOARD_FEATURES.referrals },
   { test: (path) => path.startsWith('/triage'), features: DASHBOARD_FEATURES.emergencyEncounters },
   { test: (path) => path.startsWith('/billing'), features: DASHBOARD_FEATURES.billing },
@@ -103,6 +99,8 @@ export function getHrefFeatureRequirements(href) {
   const { pathname, searchParams } = url
   const patientAction = searchParams.get('action')
   const encounterTab = searchParams.get('tab')
+  const intake = intakeCareArea(pathname, searchParams)
+  if (intake) CARE_AREA_FEATURES[intake].forEach(feature => required.add(feature))
 
   if (patientAction === 'discharge') {
     DASHBOARD_FEATURES.patientChronicle.forEach((feature) => required.add(feature))

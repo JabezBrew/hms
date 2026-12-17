@@ -21,6 +21,9 @@ import {
   useSearchPractitioners,
 } from '@/features/encounters/hooks/useEncounterQueries';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuth } from '@/lib/auth';
+import { useDashboardModuleGates } from '@/features/dashboards/hooks/useDashboardModuleGates';
+import { canUseEmergencyEncounters } from '@/shared/lib/features';
 
 const legacyEncounterFormSchema = z.object({
   patient_id: z.string().min(1, { message: 'Patient is required' }),
@@ -181,6 +184,11 @@ export function EncounterForm({ isEditing = false }) {
 function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
   const navigate = useNavigate();
   const rustV2Mode = isRustV2ApiMode();
+  const { user } = useAuth();
+  const moduleGate = useDashboardModuleGates({ enabled: rustV2Mode });
+  const emergencyEnabled = !rustV2Mode || (
+    moduleGate.emergencyEncountersEnabled && canUseEmergencyEncounters(user, 'encounter.manage')
+  );
   const [submitting, setSubmitting] = useState(false);
   const [mutationError, setMutationError] = useState(null);
   const [slotSelected, setSlotSelected] = useState(false);
@@ -206,6 +214,7 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
   });
 
   const onSubmit = (data) => {
+    if (!emergencyEnabled && data.encounter_type !== 'outpatient') return;
     const formattedData = rustV2Mode
       ? {
           patient_id: data.patient_id,
@@ -274,6 +283,11 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
   const startTime = form.watch('start_time');
   const endTime = form.watch('end_time');
 
+  if (!emergencyEnabled && encounterType !== 'outpatient') {
+    if (moduleGate.isResolving) return <EncounterLoadingState />;
+    return <EncounterErrorState message="Emergency and triage encounters are unavailable for editing. Check facility services and staff access." />;
+  }
+
   if (mutationError) {
     return <EncounterErrorState message={mutationError} />;
   }
@@ -304,6 +318,7 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
               <EncounterTypeField
                 control={form.control}
                 disabled={submitting}
+                emergencyEnabled={emergencyEnabled}
                 isEditing={isEditing}
                 rustV2Mode={rustV2Mode}
                 status={status}

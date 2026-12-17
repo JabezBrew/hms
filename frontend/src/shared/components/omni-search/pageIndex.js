@@ -11,9 +11,13 @@ import { canReadTransferList } from '@/features/inventory/transfers/access'
 import { isOpsDashboardHost } from '@/features/ops/host'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { userCanAccess } from '@/shared/lib/access'
-import { areFeaturesEnabled } from '@/shared/lib/features'
+import { areFeaturesEnabled, canManageAccessGrants, canManageFacilityServices, canManageWardBeds, canViewWards, canOpenCarePath } from '@/shared/lib/features'
 
 const extraChecks = new Map([
+  ['/settings/feature-entitlements', canManageFacilityServices],
+  ['/admin/access-grants', canManageAccessGrants],
+  ['/wards', canViewWards],
+  ['/wards/new', canManageWardBeds],
   [schedulingPaths.list, canReadAppointments],
   [schedulingPaths.create, canManageAppointments],
   ['/appointments/services', canReadAppointments],
@@ -55,6 +59,7 @@ export function availablePages(user, features) {
     if (page.path === '/system/ops' && !isOpsDashboardHost()) continue
     if (rust) {
       if (page.rustV2Supported === false) continue
+      if (!canOpenCarePath(user, page.path)) continue
       const check = extraChecks.get(page.path)
       if (check && !check(user, features)) continue
     }

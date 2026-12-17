@@ -36,6 +36,7 @@ describe('dashboard module gates', () => {
     expect(getHrefFeatureRequirements('/referrals/inbox')).toEqual(['referrals'])
     expect(getHrefFeatureRequirements('/care-areas/outpatient')).toEqual(['outpatient_encounters'])
     expect(getHrefFeatureRequirements('/care-areas/emergency')).toEqual(['emergency_encounters'])
+    expect(getHrefFeatureRequirements('/patients/find-or-register?intent=emergency')).toEqual(expect.arrayContaining(['patient_registration', 'emergency_encounters']))
     expect(getHrefFeatureRequirements('/care-areas/inpatient')).toEqual(
       expect.arrayContaining(['ward_task_board', 'patient_chronicle', 'wards'])
     )
@@ -63,5 +64,11 @@ describe('dashboard module gates', () => {
       'Billing',
       'Always',
     ])
+  })
+
+  it('requires the same service gates on shortcuts as their parent areas', () => {
+    expect(getHrefFeatureRequirements('/ward-board?scope=all')).toEqual(getHrefFeatureRequirements('/care-areas/inpatient'))
+    expect(getHrefFeatureRequirements('/wards/ward-1/board')).toEqual(getHrefFeatureRequirements('/care-areas/inpatient'))
+    expect(getHrefFeatureRequirements('/clinics/clinic-1/waiting-room')).toEqual(getHrefFeatureRequirements('/care-areas/outpatient'))
   })
 })

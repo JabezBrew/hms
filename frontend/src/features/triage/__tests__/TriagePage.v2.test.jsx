@@ -252,7 +252,7 @@ async function openClinicHandoff() {
   actor = {
     ...actor,
     adminAccess: { capabilities: ['appointment.manage', 'appointment.view', 'nursing.task.manage', 'patient.demographics.view'] },
-    accessContext: { permission_version: 1, features: ['nursing', 'appointments', 'encounters'], patient_visibility: ['demographics'] },
+    accessContext: { permission_version: 1, features: ['emergency', 'appointments', 'encounters'], patient_visibility: ['demographics'] },
   };
   const completed = row('completed', handoffReceipt.triage_id, { visit_id: handoffReceipt.visit_id });
   v2.getTriageQueue.mockResolvedValue(page([completed]));

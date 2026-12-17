@@ -66,6 +66,25 @@ describe('Omni navigation ranking', () => {
   const runtime = window.__HMS_RUNTIME_CONFIG__
   afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime })
 
+  it('admits only the clinician’s available queues, including for emergency shortcuts', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    const user = {
+      role: 'nurse',
+      adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view'] },
+      accessContext: { features: ['appointments', 'nursing'], patient_visibility: ['demographics'] },
+    }
+    const available = (emergency = true) => availablePages(user, { ...features, emergency_encounters: emergency })
+      .map(page => page.path).filter(path => path.startsWith('/care-areas/') || path === '/triage')
+    expect(available()).toEqual(['/care-areas/outpatient'])
+    user.adminAccess.capabilities.push('nursing.task.manage')
+    expect(available()).toEqual(['/care-areas/outpatient'])
+    user.accessContext.features = ['appointments', 'emergency']
+    expect(available()).toEqual(expect.arrayContaining(['/care-areas/emergency', '/triage']))
+    expect(available(false)).toEqual(['/care-areas/outpatient'])
+    user.accessContext.patient_visibility = []
+    expect(available()).toEqual([])
+  })
+
   it('checks Rust appointment read and create access separately', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     const user = {

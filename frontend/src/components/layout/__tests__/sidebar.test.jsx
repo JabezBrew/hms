@@ -194,6 +194,71 @@ describe('dynamic sidebar', () => {
     expect(screen.queryByRole('link', { name: /Dashboard/i })).not.toBeInTheDocument()
   })
 
+  it('requires a facility grant for the service settings link in Rust mode', () => {
+    const previous = window.__HMS_RUNTIME_CONFIG__
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    try {
+      const user = { role: ROLES.ADMIN, accessContext: { facility_id: 'facility', features: ['admin'] } }
+      const sections = () => resolveSidebarSections({
+        sidebar: SIDEBARS.SETTINGS, user, location: { pathname: '/settings' },
+      })
+      expect(sidebarHasHref(sections(), '/settings/feature-entitlements')).toBe(false)
+      user.adminAccess = { capabilities: ['admin.feature_entitlements.manage'] }
+      expect(sidebarHasHref(sections(), '/settings/feature-entitlements')).toBe(true)
+      user.accessContext.features = []
+      expect(sidebarHasHref(sections(), '/settings/feature-entitlements')).toBe(false)
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = previous
+    }
+  })
+
+  it('resolves ward links from the facility service and active staff grant', () => {
+    const previous = window.__HMS_RUNTIME_CONFIG__
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    try {
+      const user = {
+        role: ROLES.ADMIN,
+        accessContext: { facility_id: 'facility', features: ['wards'] },
+        adminAccess: { capabilities: [] },
+      }
+      const sections = (wards = true) => resolveSidebarSections({
+        sidebar: SIDEBARS.GLOBAL, user, location: { pathname: '/' }, enabledFeatures: { wards },
+      })
+      expect(sidebarHasHref(sections(), '/wards')).toBe(false)
+      user.adminAccess.capabilities.push('ward.manage_beds')
+      expect(sidebarHasHref(sections(), '/wards/new')).toBe(true)
+      expect(sidebarHasHref(sections(false), '/wards/new')).toBe(false)
+      user.adminAccess.capabilities.push('ward.view')
+      expect(sidebarHasHref(sections(), '/wards')).toBe(true)
+      expect(sidebarHasHref(sections(), '/wards/new')).toBe(false)
+      user.accessContext.features = []
+      expect(sidebarHasHref(sections(), '/wards')).toBe(false)
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = previous
+    }
+  })
+
+  it('opens a single available care area directly and excludes unavailable hospital workflows', () => {
+    const previous = window.__HMS_RUNTIME_CONFIG__
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    try {
+      renderSidebar({
+        user: {
+          role: ROLES.DOCTOR,
+          adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view'] },
+          accessContext: { features: ['appointments'], patient_visibility: ['demographics'] },
+        },
+        route: '/care-areas/outpatient',
+        enabledFeatures: { outpatient_encounters: true, emergency_encounters: true },
+      })
+      expect(screen.getByRole('link', { name: 'Outpatient' })).toHaveAttribute('aria-current', 'page')
+      expect(screen.queryByRole('button', { name: 'Care Areas' })).not.toBeInTheDocument()
+      expect(screen.queryByText(/Inpatient|Ward Board|Emergency/)).not.toBeInTheDocument()
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = previous
+    }
+  })
+
   it('renders care-area navigation from enabled workflow modules', () => {
     renderSidebar({
       sidebar: SIDEBARS.GLOBAL,

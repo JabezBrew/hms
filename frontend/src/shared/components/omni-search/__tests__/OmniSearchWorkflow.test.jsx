@@ -6,7 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthContext } from '@/lib/auth/AuthContext'
 import { OmniSearchProvider } from '../OmniSearchProvider'
 
-const role = { id: 'operator', role: 'doctor', accessContext: { permission_version: 1 } }
+const role = {
+  id: 'operator', role: 'doctor',
+  accessContext: { permission_version: 1, features: ['patients', 'inventory', 'nursing', 'laboratory', 'wards'] },
+}
 const config = window.__HMS_RUNTIME_CONFIG__
 let calls
 let reply
@@ -16,7 +19,7 @@ function Location() {
   return <output data-testid="current">{pathname + search}</output>
 }
 
-function mount() {
+function mount(session = role) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const tree = user => (
     <QueryClientProvider client={client}>
@@ -27,7 +30,7 @@ function mount() {
       </AuthContext.Provider>
     </QueryClientProvider>
   )
-  const view = render(tree(role))
+  const view = render(tree(session))
   return { client, switchTo: user => view.rerender(tree(user)) }
 }
 
@@ -170,6 +173,49 @@ describe('Omni keyboard workflow over the V2 client', () => {
     await act(async () => held.resolve(response({ groups: {} })))
   })
 
+  it.each([false, true])('offers waiting-room visits only with outpatient access (%s)', async outpatient => {
+    const features = ['patients', 'encounters', 'appointments']
+    const permissions = ['encounter.view', 'patient.demographics.view']
+    if (outpatient) permissions.push('appointment.view')
+    mount({
+      ...role, adminAccess: { capabilities: permissions },
+      accessContext: { permission_version: 1, features, patient_visibility: ['demographics'] },
+    })
+    reply = () => response({ groups: {
+      visits: [{ id: 'visit', title: 'Waiting visit', route_path: '/clinics/example/waiting-room?visit=visit' }],
+      encounters: [{ id: 'encounter', title: 'Matching encounter', route_path: '/encounters/example' }],
+    } })
+    const field = await open()
+    change(field, 'example')
+    await screen.findByText('Matching encounter')
+    expect(Boolean(screen.queryByText('Waiting visit'))).toBe(outpatient)
+    change(field, 'visit: example')
+    if (outpatient) {
+      await screen.findByText('Waiting visit')
+      expect(calls.at(-1).types).toEqual(['visits'])
+    } else {
+      expect(screen.getByText(/This search is unavailable/)).toBeInTheDocument()
+      expect(screen.queryByText('Waiting visit')).not.toBeInTheDocument()
+    }
+  })
+
+  it('removes unavailable service choices and rejects typed shortcuts without searching', async () => {
+    mount({ ...role, accessContext: { permission_version: 1, features: ['patients', 'encounters'] } })
+    const field = await open()
+    await waitFor(() => expect(calls).toHaveLength(1))
+    change(field, '?')
+    expect(screen.queryByText('Wards')).not.toBeInTheDocument()
+    expect(screen.queryByText('Fluid balance')).not.toBeInTheDocument()
+    change(field, 'ward: example')
+    expect(screen.getByText(/This search is unavailable/)).toBeInTheDocument()
+    startSearchClock()
+    await advance(350)
+    change(field, 'fluids example')
+    await advance(350)
+    expect(calls).toHaveLength(1)
+    expect(screen.getByText(/This search is unavailable/)).toBeInTheDocument()
+  })
+
   it('coalesces rapid typing and narrows the existing term using the category picker', async () => {
     reply = () => response({ groups: { inventory: [result('Stock row')], wards: [{ id: 'test', title: 'Ward row' }] } })
     mount()
@@ -211,7 +257,7 @@ describe('Omni keyboard workflow over the V2 client', () => {
     const field = await open()
     change(field, '# Ab')
     await screen.findByText('First scope')
-    switchTo({ ...role, accessContext: { permission_version: 2 } })
+    switchTo({ ...role, accessContext: { ...role.accessContext, permission_version: 2 } })
     const replacement = await screen.findByPlaceholderText('Type a command or search...')
     expect(replacement).toHaveValue('')
     expect(screen.queryByText('First scope')).not.toBeInTheDocument()

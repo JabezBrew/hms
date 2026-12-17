@@ -70,7 +70,7 @@ function invalidateWardSectionState(queryClient, wardId) {
   queryClient.invalidateQueries({ queryKey: wardKeys.detail(wardId), exact: true });
 }
 
-function invalidateWardBoardAssignmentState(queryClient) {
+export function invalidateWardBoardAssignmentState(queryClient) {
   queryClient.invalidateQueries({ queryKey: wardBoardAssignmentKeys.context() });
   queryClient.invalidateQueries({ queryKey: wardBoardAssignmentKeys.lists() });
 }

@@ -1,10 +1,16 @@
-import { Navigate } from 'react-router-dom'
+import { useContext } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
+import { AuthContext } from '@/lib/auth/AuthContext'
 import { useSystemCapabilities } from '@/hooks/useSystemQueries'
 import { PageLoader } from '@/shared/components/page/PageState'
-import { areFeaturesEnabled, featureList } from '@/shared/lib/features'
+import { areFeaturesEnabled, canStartIntake, canOpenCarePath, CARE_AREA_FEATURES, featureList, intakeCareArea } from '@/shared/lib/features'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 
 export function FeatureBasedRoute({ children, features, redirectTo = '/feature-unavailable' }) {
-  const requiredFeatures = featureList(features)
+  const { pathname, search } = useLocation()
+  const auth = useContext(AuthContext)
+  const intake = isRustV2ApiMode() && intakeCareArea(pathname, search)
+  const requiredFeatures = intake ? [...featureList(features), ...CARE_AREA_FEATURES[intake]] : featureList(features)
   const hasFeatureRequirements = requiredFeatures.length > 0
   const {
     data: deploymentCapabilities,
@@ -17,7 +23,9 @@ export function FeatureBasedRoute({ children, features, redirectTo = '/feature-u
     return children
   }
 
-  if (admissionDenied) return <Navigate to={redirectTo} replace />
+  if (admissionDenied || !canOpenCarePath(auth?.user, pathname) || (intake && !canStartIntake(auth?.user, intake))) {
+    return <Navigate to={redirectTo} replace />
+  }
 
   if (!deploymentCapabilities && (isLoading || isPending)) {
     return <PageLoader rows={3} />

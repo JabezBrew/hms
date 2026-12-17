@@ -17,7 +17,7 @@ const runtime = window.__HMS_RUNTIME_CONFIG__
 const systemReader = { id: '27272727-0000-4000-8000-000000000110', adminAccess: { capabilities: ['system.deployment_capabilities.view'] }, accessContext: { facility_id: '27272727-0000-4000-8000-000000000111', active_profile: 'hospital' } }
 afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime })
 
-function createWrapper() {
+function createWrapper(getUser = () => systemReader) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -28,7 +28,7 @@ function createWrapper() {
   })
 
   return function Wrapper({ children }) {
-    return <AuthContext.Provider value={{ user: systemReader }}><QueryClientProvider client={queryClient}>{children}</QueryClientProvider></AuthContext.Provider>
+    return <AuthContext.Provider value={{ user: getUser() }}><QueryClientProvider client={queryClient}>{children}</QueryClientProvider></AuthContext.Provider>
   }
 }
 
@@ -49,7 +49,10 @@ describe('useSystemQueries Rust V2 behavior', () => {
 
   it('threads React Query AbortSignal into supported system reads', async () => {
     await expectSuccessfulHook(() => useSystemCapabilities())
-    await expectSuccessfulHook(() => useFeatureEntitlements({ page_size: 50 }))
+    const { result } = renderHook(() => useFeatureEntitlements({ page_size: 50 }), {
+      wrapper: createWrapper(() => ({ ...systemReader, adminAccess: { capabilities: ['admin.feature_entitlements.manage'] } })),
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
 
     expect(systemApi.getDeploymentCapabilities).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
@@ -58,5 +61,21 @@ describe('useSystemQueries Rust V2 behavior', () => {
       { page_size: 50 },
       { signal: expect.any(AbortSignal) },
     )
+  })
+
+  it('withholds overrides from ordinary users and never reuses a previous facility result', async () => {
+    let actor = systemReader
+    const { result, rerender } = renderHook(() => useFeatureEntitlements(), { wrapper: createWrapper(() => actor) })
+    expect(result.current.admissionDenied).toBe(true)
+    expect(systemApi.getFeatureEntitlements).not.toHaveBeenCalled()
+    actor = { ...systemReader, adminAccess: { capabilities: ['admin.feature_entitlements.manage'] } }
+    systemApi.getFeatureEntitlements.mockResolvedValueOnce({ results: [{ feature: 'admissions' }] })
+    rerender()
+    await waitFor(() => expect(result.current.data?.results).toHaveLength(1))
+    actor = { ...actor, accessContext: { ...actor.accessContext, facility_id: 'other-facility' } }
+    rerender()
+    expect(result.current.data).toBeUndefined()
+    await waitFor(() => expect(result.current.data?.results).toEqual([]))
+    expect(systemApi.getFeatureEntitlements).toHaveBeenCalledTimes(2)
   })
 })

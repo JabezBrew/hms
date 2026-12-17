@@ -11,7 +11,8 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
 - `/settings/profile`
 - `/settings/security`
 - `/settings/preferences`
-- `/settings/feature-entitlements`
+- `/settings/feature-entitlements` opens Facility services in Rust V2. Legacy
+  installations keep their feature entitlement editor at the same address.
 - `/settings/network-access`
 
 ## Backend Contracts
@@ -28,6 +29,15 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
 
 - Security settings must not weaken backend session/auth enforcement.
 - Feature entitlement edits are admin-only.
+- Facility services requires the current facility, an active administration
+  feature, and explicit feature management permission. A confirmed change
+  updates one service through the existing admin API. The server coordinates
+  admissions, wards and nursing. NHIS enables billing and pharmacy enables inventory.
+  Emergency care can be enabled independently of inpatient care. Triage
+  requires the facility's emergency and encounters features plus the staff
+  member's emergency feature, nursing task permission and demographics access.
+  The editor verifies updated services before reporting success. Staff access,
+  ward setup and bed setup remain separate, with links for authorized users.
 - Session lists and device labels must avoid PHI.
 - Appearance supports light, dark, and the device preference, persists locally,
   and responds to device changes while the device option is selected.

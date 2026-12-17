@@ -5,7 +5,9 @@ import { validId } from '../organization/model';
 import { APPOINTMENT_PAGE_SIZE, appointmentChoicePage, appointmentMatches, positionChoice, staffChoice } from './authorityAppointment';
 
 export class AppointmentUnconfirmedError extends Error {
-  constructor() { super('The appointment may already be saved. Review the grant list before making another change.'); }
+  constructor(item = 'appointment', list = 'the grant list') {
+    super(`The ${item} may already be saved. Review ${list} before making another change.`);
+  }
 }
 
 export const authorityAppointmentApi = {

@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 
 import { careAreasApi } from '@/features/care-areas/api';
+import { canReadAppointments } from '@/features/appointments/access';
+import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuth } from '@/lib/auth';
+import { ROLES } from '@/shared/constants/roles';
+import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
 
 const baseKeys = createKeyFactory('care-areas');
@@ -9,6 +15,7 @@ const baseKeys = createKeyFactory('care-areas');
 export const careAreaKeys = {
   ...baseKeys,
   myWork: (scope) => [...baseKeys.all, 'my-work', scope],
+  singleClinic: (scope) => [...baseKeys.all, 'single-clinic', scope],
 };
 
 function stableStringList(value) {
@@ -50,6 +57,23 @@ export function useCareAreaMyWork(options = {}) {
     ...options,
     enabled: (options.enabled ?? true) && Boolean(facilityCode) && Boolean(user?.id),
   });
+}
+
+export function useSingleClinic(enabled) {
+  const { user, facilityCode, isAuthenticated, sessionReady } = useAuth();
+  const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
+  const allowed = enabled && isRustV2ApiMode() && isAuthenticated !== false && sessionReady !== false
+    && Boolean(facilityCode && user?.id && user.accessContext?.facility_id && user.accessContext?.active_profile)
+    && user.role !== ROLES.INPATIENT_DOCTOR && canReadAppointments(user);
+  const query = useQuery({
+    queryKey: careAreaKeys.singleClinic(requestAuthorizationScope(user, transport)),
+    queryFn: ({ signal }) => careAreasApi.singleActiveClinic({ signal }),
+    enabled: allowed,
+    staleTime: 30_000,
+    retry: false,
+    placeholderData: undefined,
+  });
+  return allowed && query.isSuccess && !query.isFetching && !query.isPlaceholderData ? query.data : null;
 }
 
 export function useOutpatientIntake() {

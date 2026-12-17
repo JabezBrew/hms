@@ -53,7 +53,7 @@ export function appointmentChoicePage(envelope, project) {
   return { rows: rows.filter(row => row.active), next: page.next_cursor };
 }
 
-function utcInstant(value) {
+export function utcInstant(value) {
   if (!value) return null;
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error('Enter a valid date and time in UTC.');
   const timestamp = time(`${value}:00Z`);

@@ -19,12 +19,17 @@ import { ACCESS_CAPABILITY, useAccessGrants } from './useAdminAccess';
 
 const LABELS = { permission_assignment: 'Permission assignment', delegation: 'Delegation', authority_appointment: 'Authority appointment' };
 function date(value) { return value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No end date'; }
+function GrantServices({ grant }) {
+  const features = [...(grant.service_features || []), grant.patient_visibility].filter(Boolean);
+  if (!features.length) return null;
+  return <p className="mt-1 text-sm">{features.map(key => key.replaceAll('_', ' ')).join(' · ')}</p>;
+}
 function GrantsTable({ rows, onSelect, busy }) {
   return <div className="overflow-x-auto rounded-xl border bg-card"><Table>
     <TableHeader><TableRow><TableHead>Staff member</TableHead><TableHead>Authority</TableHead><TableHead>Effective dates</TableHead><TableHead>Status</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
     <TableBody>{rows.map((grant) => <TableRow key={`${grant.kind}:${grant.id}`}>
       <TableCell className="font-medium">{grant.display_name}</TableCell>
-      <TableCell><p className="text-sm">{LABELS[grant.kind]}</p><p className="mt-1 max-w-72 break-words font-mono text-xs text-muted-foreground">{grant.permission_code || grant.position_title}</p><p className="mt-1 text-xs text-muted-foreground">{grant.scope_type === 'facility' ? 'Facility scope' : 'Organization unit scope'}</p></TableCell>
+      <TableCell><p className="text-sm">{LABELS[grant.kind]}</p><p className="mt-1 max-w-72 break-words font-mono text-xs text-muted-foreground">{grant.permission_code || grant.position_title}</p><GrantServices grant={grant} /><p className="mt-1 text-xs text-muted-foreground">{grant.scope_type === 'facility' ? 'Facility scope' : 'Organization unit scope'}</p></TableCell>
       <TableCell className="text-xs"><p>From {date(grant.starts_at)}</p><p className="mt-1 text-muted-foreground">{grant.ends_at ? `Until ${date(grant.ends_at)}` : 'No end date'}</p></TableCell>
       <TableCell><Badge variant="secondary">{grant.status === 'active' && Date.parse(grant.starts_at) > Date.now() ? 'Scheduled' : grant.status}</Badge>{grant.reconciliation_required && <p className="mt-2 max-w-48 text-xs text-muted-foreground">Historical copied access remains until reviewed</p>}</TableCell>
       <TableCell><Button type="button" size="sm" variant="outline" disabled={busy || (grant.status === 'revoked' && !grant.reconciliation_required)} onClick={() => onSelect(grant)} aria-label={`Revoke ${LABELS[grant.kind].toLowerCase()} for ${grant.display_name}`}>Revoke</Button></TableCell>
@@ -52,9 +57,9 @@ export default function AccessGrantsPage() {
       key={JSON.stringify([user.id, user.facilityCode, user.accessContext.facility_id, user.accessContext.active_profile, user.accessContext.session_version, user.accessContext.permission_version])}
       user={user} canRead={canReadAppointments} canWrite={canWriteAppointments} reauthenticate={reauthenticate}
       blocked={!query.isSuccess || query.isFetching || Boolean(selected)} fallback={refreshGrants}
-      onReviewGrants={() => {
-        if (pagination.kind === 'authority_appointment' && pagination.page === 0) void query.refetch();
-        else setPagination({ kind: 'authority_appointment', cursors: [null], page: 0 });
+      onReviewGrants={(kind = 'authority_appointment') => {
+        if (pagination.kind === kind && pagination.page === 0) void query.refetch();
+        else setPagination({ kind, cursors: [null], page: 0 });
       }} />}
   </>} />
     <div className="grid min-w-0 gap-5 p-4 sm:p-6">

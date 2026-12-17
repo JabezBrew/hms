@@ -1,12 +1,17 @@
 import { lazy } from 'react'
 import { ROUTE_LAYOUTS, SIDEBARS } from '@/app/routes/routeTypes'
 import { ADMIN_CAPABILITIES, ROLE_GROUPS } from '@/shared/constants/roles'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 
 const SettingsHubPage = lazy(() => import('./pages/SettingsHubPage'))
 const ProfileSettingsPage = lazy(() => import('./pages/ProfileSettingsPage'))
 const SecuritySettingsPage = lazy(() => import('./pages/SecuritySettingsPage'))
 const PreferencesSettingsPage = lazy(() => import('./pages/PreferencesSettingsPage'))
-const FeatureEntitlementsPage = lazy(() => import('./pages/FeatureEntitlementsPage'))
+const facilityServices = isRustV2ApiMode()
+const servicesTitle = facilityServices ? 'Facility services' : 'Feature Entitlements'
+const FeatureEntitlementsPage = lazy(() => facilityServices
+  ? import('./pages/FacilityServicesPage')
+  : import('./pages/FeatureEntitlementsPage'))
 const NetworkPolicyPage = lazy(() => import('./network/NetworkPolicyPage'))
 const SeriesAutomationSettingsPage = lazy(() => import('@/features/appointments/series/SeriesAutomationSettingsPage'))
 
@@ -57,11 +62,11 @@ export const settingsRoutes = [
   {
     path: '/settings/feature-entitlements',
     component: FeatureEntitlementsPage,
-    roles: ROLE_GROUPS.ADMIN_ONLY,
+    roles: facilityServices ? [] : ROLE_GROUPS.ADMIN_ONLY,
     capabilities: [ADMIN_CAPABILITIES.FEATURE_ENTITLEMENTS_MANAGE],
     layout: ROUTE_LAYOUTS.APP,
     sidebar: SIDEBARS.SETTINGS,
-    title: 'Feature Entitlements | Hospital Management System',
-    breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Feature Entitlements', path: '/settings/feature-entitlements' }],
+    title: `${servicesTitle} | Hospital Management System`,
+    breadcrumbs: [SETTINGS_BREADCRUMB, { label: servicesTitle, path: '/settings/feature-entitlements' }],
   },
 ]

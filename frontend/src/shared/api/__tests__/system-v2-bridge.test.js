@@ -40,6 +40,7 @@ describe('Rust V2 system bridge', () => {
               patients: true,
               appointments: true,
               encounters: true,
+              emergency: true,
               billing: true,
               nhis: true,
               wards: true,
@@ -97,6 +98,54 @@ describe('Rust V2 system bridge', () => {
     });
   });
 
+  it.each([
+    [{ encounters: true, nursing: false }, true, false],
+    [{ encounters: true }, true, false],
+    [{ encounters: true, nursing: 'false' }, true, false],
+    [{ encounters: false, nursing: true }, false, false],
+    [{ encounters: true, nursing: true }, true, false],
+    [{ encounters: true, nursing: true, emergency: false }, true, false],
+    [{ encounters: true, nursing: false, emergency: true }, true, true],
+    [{ encounters: false, emergency: true }, false, false],
+    [{ encounters: true, nursing: true, emergency: 'false' }, true, false],
+  ])('distinguishes outpatient and emergency services for %o', async (features, outpatient, emergency) => {
+    globalThis.fetch.mockResolvedValueOnce(Response.json({ data: { features } }));
+    const response = await systemApi.getDeploymentCapabilities();
+    expect(response.features).toMatchObject({
+      outpatient_encounters: outpatient,
+      clinical_notes: outpatient,
+      emergency_encounters: emergency,
+    });
+  });
+
+  it.each([
+    [409, 'feature_open_work'],
+    [409, 'feature_dependency_conflict'],
+    [403, 'password_confirmation_required'],
+    [403, 'passkey_verification_required'],
+    [403, 'reauth_required'],
+    [403, 'fresh_factor_required'],
+  ])('reports a safe feature change error for %s %s', async (status, code) => {
+    globalThis.fetch.mockResolvedValueOnce(Response.json({ error: { code, message: 'server detail' } }, { status }));
+    await expect(systemApi.updateFeatureEntitlement('nursing', { is_enabled: false })).rejects.toMatchObject({
+      code,
+      message: 'Failed to update feature entitlement',
+    });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [409, 'feature_entitlement_update_write_unconfirmed'],
+    [409, 'password_confirmation_required'],
+    [409, 'passkey_verification_required'],
+    [403, 'feature_open_work'],
+    [403, 'unknown_denial'],
+  ])('does not infer a known service denial or retry a write for %s %s', async (status, code) => {
+    globalThis.fetch.mockResolvedValueOnce(Response.json({ error: { code, message: 'server detail' } }, { status }));
+    await expect(systemApi.updateFeatureEntitlement('nursing', { is_enabled: false })).rejects.not.toHaveProperty('code');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('defaults Rust V2 outpatient registration away from roster-only clinic schedules', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
@@ -122,10 +171,8 @@ describe('Rust V2 system bridge', () => {
 
     const response = await systemApi.getDeploymentCapabilities();
 
-    expect(response.capabilities).toMatchObject({
+    expect(response.capabilities).toEqual({
       outpatient_requires_active_clinic_schedule: false,
-      facility_switcher: false,
-      multi_facility_mode: false,
     });
   });
 

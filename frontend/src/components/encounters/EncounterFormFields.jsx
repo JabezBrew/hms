@@ -85,7 +85,7 @@ export function EncounterPatientField({
   );
 }
 
-export function EncounterTypeField({ control, disabled, isEditing, rustV2Mode, status }) {
+export function EncounterTypeField({ control, disabled, emergencyEnabled, isEditing, rustV2Mode, status }) {
   return (
     <FormField
       control={control}
@@ -108,8 +108,8 @@ export function EncounterTypeField({ control, disabled, isEditing, rustV2Mode, s
               {!rustV2Mode && (
                 <SelectItem value="inpatient">Inpatient</SelectItem>
               )}
-              <SelectItem value="emergency">Emergency</SelectItem>
-              {rustV2Mode && <SelectItem value="triage">Triage</SelectItem>}
+              {emergencyEnabled && <SelectItem value="emergency">Emergency</SelectItem>}
+              {rustV2Mode && emergencyEnabled && <SelectItem value="triage">Triage</SelectItem>}
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">

@@ -34,6 +34,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { useAuth } from '@/lib/auth'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { cn } from '@/lib/utils'
 import { useSystemCapabilities } from '@/hooks/useSystemQueries'
 import { ROLE_GROUPS, ROLES } from '@/shared/constants/roles'
@@ -458,6 +459,7 @@ function SearchFooter({ parsed, scopes, onChoose, onShortcuts }) {
       >
         {parsed.mode === 'shortcuts' && <option value="shortcuts">Shortcuts</option>}
         {parsed.staffDisabled && <option disabled value="staff">Staff</option>}
+        {parsed.unavailable && !parsed.staffDisabled && <option disabled value={parsed.scope.id}>Unavailable</option>}
         {scopes.map(scope => (
           <option key={scope.id} value={scope.id}>
             {scope.label}{scope.prefix && '  ·  ' + scope.prefix}
@@ -484,10 +486,11 @@ function SearchFooter({ parsed, scopes, onChoose, onShortcuts }) {
 
 function searchStatus({ parsed, search, hasResults, tooLong, facilityCode }) {
   if (parsed.staffDisabled) return 'Staff search is admin-only.'
+  if (parsed.unavailable) return 'This search is unavailable. Choose a different category.'
   if (tooLong) return 'Use up to 120 characters.'
   if (parsed.mode === 'shortcuts') return hasResults ? null : 'No matching shortcuts'
   if (parsed.mode === 'pages') return hasResults ? null : 'No matching pages'
-  if (!facilityCode) return 'Choose a facility to search records.'
+  if (!facilityCode) return 'Facility unavailable. Sign in again to search records.'
   if (search.isError) return 'Could not load records.'
   if (search.isLoading) return parsed.effectiveQuery ? 'Searching…' : 'Loading recent patients…'
   const incomplete = parsed.effectiveQuery && search.data?.index_status?.some(index =>
@@ -510,8 +513,13 @@ function useSearchModel({ open, scope, recentPages, raw, delay }) {
   const isAdmin = role === ROLES.ADMIN
   const isClinical = ROLE_GROUPS.CLINICAL.includes(role)
   const { data: capabilities } = useSystemCapabilities({ enabled: Boolean(user && open) })
-  const scopes = React.useMemo(() => searchScopes({ isAdmin, isClinical }), [isAdmin, isClinical])
-  const parsed = React.useMemo(() => parseQuery(raw, { isAdmin, isClinical }), [raw, isAdmin, isClinical])
+  const sessionFeatures = user?.accessContext?.features
+  const scopes = React.useMemo(() => searchScopes({
+    user, isAdmin, isClinical,
+    sessionFeatures: isRustV2ApiMode() ? (Array.isArray(sessionFeatures) ? sessionFeatures : []) : undefined,
+    deploymentFeatures: capabilities?.features,
+  }), [user, isAdmin, isClinical, sessionFeatures, capabilities?.features])
+  const parsed = React.useMemo(() => parseQuery(raw, { isAdmin, isClinical, scopes }), [raw, isAdmin, isClinical, scopes])
   const { mode, effectiveQuery: q, types } = parsed
   const index = React.useMemo(() => indexPages(availablePages(user, capabilities?.features)), [user, capabilities?.features])
   const hasQuery = Boolean(raw.trim())
@@ -523,15 +531,15 @@ function useSearchModel({ open, scope, recentPages, raw, delay }) {
     return recentPages.filter(page => allowed.has(page.path))
   }, [index, q, mode, recentPages, hasQuery, tooLong, open])
 
-  const recents = !q && (mode === 'all' || mode === 'patients' || mode === 'patient_action')
+  const recents = !q && scopes.some(item => item.id === 'patients') && (mode === 'all' || mode === 'patients' || mode === 'patient_action')
   const search = useOmniSearchResults({
-    enabled: open && Boolean(facilityCode) && mode !== 'pages' && mode !== 'shortcuts' && !parsed.staffDisabled && !tooLong && (recents || q.length >= 2),
+    enabled: open && Boolean(facilityCode) && mode !== 'pages' && mode !== 'shortcuts' && !parsed.unavailable && !tooLong && (recents || q.length >= 2),
     scope, q, delay,
     types: recents ? null : types,
     limit: !recents && types ? 25 : 8,
   })
   const groups = React.useMemo(() =>
-    recordResults(search.data?.groups, parsed, { role, isAdmin }), [search.data, parsed, role, isAdmin])
+    recordResults(search.data?.groups, parsed, { role, isAdmin, scopes }), [search.data, parsed, role, isAdmin, scopes])
   const suggestions = React.useMemo(() => suggestedScopes(scopes, parsed, isClinical), [scopes, parsed, isClinical])
   const status = searchStatus({
     parsed, search, tooLong, facilityCode,

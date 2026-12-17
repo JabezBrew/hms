@@ -1,3 +1,5 @@
+import { areFeaturesEnabled, canOpenCareArea, CARE_AREA_FEATURES } from '@/shared/lib/features'
+
 export const recordScopes = [
   { id: 'patients', label: 'Patients', prefix: '#', aliases: ['patient', 'mrn'] },
   { id: 'wards', label: 'Wards', prefix: 'ward:' },
@@ -35,7 +37,7 @@ for (const command of patientCommands) {
   for (const word of [command.prefix, ...(command.aliases || [])]) byCommand.set(word, command)
 }
 
-export function parseQuery(raw, { isAdmin, isClinical }) {
+export function parseQuery(raw, { isAdmin, isClinical, scopes }) {
   const input = raw.trimStart()
   const prefix = input.match(/^[#@>?]|^[a-z]+:/i)?.[0]
   const action = isClinical && input.match(/^([a-z]+)(?:\s+|:\s*)/i)
@@ -50,14 +52,39 @@ export function parseQuery(raw, { isAdmin, isClinical }) {
     types: scope === all || scope === pages || scope === shortcuts ? null : [command ? 'patients' : scope.id],
     patientAction: command?.id,
     staffDisabled: mode === 'staff' && !isAdmin,
+    unavailable: Boolean(scopes && scope !== shortcuts && !scopes.includes(scope)),
   }
 }
 
-export function searchScopes({ isAdmin, isClinical }) {
+// Match search-document service keys. The server remains authoritative for
+// record-level access and Chronicle checks each action for the selected patient.
+const scopeServices = {
+  clinics: 'appointments',
+  visits: 'encounters',
+  staff: 'admin',
+  add_note: 'encounters',
+  add_prescription: 'encounters',
+  consultation: 'referrals',
+  vitals: 'nursing',
+  fluid_balance: 'nursing',
+  mar: 'nursing',
+}
+
+export function searchScopes({ user, isAdmin, isClinical, sessionFeatures, deploymentFeatures }) {
+  const enabled = key => sessionFeatures === undefined || (
+    sessionFeatures.includes(key) && (!deploymentFeatures || deploymentFeatures[key] === true)
+  )
+  const available = scope => {
+    if (!enabled(scopeServices[scope.id] || scope.id)) return false
+    // Rust visit results open the clinic waiting room, which requires outpatient access.
+    if (scope.id !== 'visits' || sessionFeatures === undefined) return true
+    return canOpenCareArea(user, 'outpatient') &&
+      (!deploymentFeatures || areFeaturesEnabled(CARE_AREA_FEATURES.outpatient, deploymentFeatures))
+  }
   return [
     all, pages,
-    ...recordScopes.filter(scope => scope.id !== 'staff' || isAdmin),
-    ...(isClinical ? patientCommands : []),
+    ...recordScopes.filter(scope => (scope.id !== 'staff' || isAdmin) && available(scope)),
+    ...(isClinical && enabled('patients') ? patientCommands.filter(available) : []),
   ]
 }
 
@@ -72,6 +99,6 @@ export function suggestedScopes(scopes, parsed, isClinical) {
   if (parsed.mode !== 'all') return []
   if (!term) return scopes.filter(scope => commonShortcuts.has(scope.id))
   if (!isClinical || term.length < 2) return []
-  return patientCommands.filter(command =>
-    command.label.toLowerCase().startsWith(term) || command.prefix.startsWith(term))
+  return patientCommands.filter(command => scopes.includes(command) &&
+    (command.label.toLowerCase().startsWith(term) || command.prefix.startsWith(term)))
 }

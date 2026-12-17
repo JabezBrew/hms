@@ -7,6 +7,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
+import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canViewWards } from '@/shared/lib/features';
 
 // Lazy load chart-heavy reports component to reduce initial bundle size
 const WardOccupancyReports = lazy(() =>
@@ -36,10 +39,12 @@ const ReportsLoadingFallback = () => (
  */
 export default function WardReportsPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canOpenDirectory = !isRustV2ApiMode() || canViewWards(user);
   const pageMeta = usePageMeta({
     title: 'Ward Reports | Hospital Management System',
     breadcrumbs: [
-      { label: 'Wards', path: '/wards' },
+      ...(canOpenDirectory ? [{ label: 'Wards', path: '/wards' }] : []),
       { label: 'Reports', path: '/wards/reports' },
     ],
   });
@@ -62,7 +67,7 @@ export default function WardReportsPage() {
               </span>
             )}
             description="Analytics on occupancy rates, length of stay, and ward utilization"
-            actions={(
+            actions={canOpenDirectory && (
               <Button
                 variant="ghost"
                 size="sm"

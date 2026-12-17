@@ -21,7 +21,15 @@ vi.mock('@/shared/hooks/useIntentPrefetch', () => ({
 vi.mock('@/features/dashboards/hooks', () => ({
   useDashboardModuleGates: () => ({ hasFeatureMap: true, canUse: () => true }),
 }));
+vi.mock('@/lib/auth', () => ({
+  useAuth: () => ({ user: {
+    role: 'doctor',
+    adminAccess: { capabilities: ['ward.view', 'appointment.view', 'patient.demographics.view', 'nursing.task.manage'] },
+    accessContext: { features: ['wards', 'appointments', 'emergency', 'patients'], patient_visibility: ['demographics'] },
+  } }),
+}));
 vi.mock('@/features/care-areas/hooks/useCareAreaQueries', () => ({
+  useSingleClinic: () => null,
   useCareAreaMyWork: () => ({ data: {
     outpatient: { appointments: [{ id: 'booking', patient_id: 'first', patient_display_name: 'Booked' }] },
     inpatient: { assigned_wards: [{ ward_id: 'ward-key', ward_name: 'Ward' }] },

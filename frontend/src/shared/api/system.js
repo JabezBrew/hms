@@ -5,7 +5,7 @@ import { v2Api } from '@/lib/api/v2/client'
 
 const V2_FEATURE_ALIASES = Object.freeze({
   patients: ['patient_chronicle', 'patient_registration'],
-  encounters: ['outpatient_encounters', 'clinical_notes', 'emergency_encounters'],
+  encounters: ['outpatient_encounters', 'clinical_notes'],
   wards: ['ward_task_board'],
   admissions: ['inpatient_admissions', 'discharge_workflows'],
   nursing: ['nursing_workflows'],
@@ -15,17 +15,18 @@ const V2_FEATURE_ALIASES = Object.freeze({
 
 const DEFAULT_V2_OPERATIONAL_CAPABILITIES = Object.freeze({
   outpatient_requires_active_clinic_schedule: false,
-  facility_switcher: false,
-  multi_facility_mode: false,
 })
 
 function expandV2FeatureMap(features = {}) {
   const expanded = { ...features }
   Object.entries(V2_FEATURE_ALIASES).forEach(([sourceFeature, aliases]) => {
     aliases.forEach((alias) => {
-      expanded[alias] = Boolean(features[sourceFeature])
+      expanded[alias] = features[sourceFeature] === true
     })
   })
+  // Emergency care is independent of ward nursing. Never infer it from an
+  // older or incomplete capabilities response.
+  expanded.emergency_encounters = features.encounters === true && features.emergency === true
   return expanded
 }
 
@@ -97,6 +98,23 @@ function rethrowAbortError(error) {
   }
 }
 
+const FEATURE_CONFIRMATION_CODES = new Set([
+  'password_confirmation_required',
+  'passkey_verification_required',
+  'reauth_required',
+  'fresh_factor_required',
+])
+
+function featureChangeError(error, fallback) {
+  rethrowAbortError(error)
+  const code = error?.data?.error?.code
+  if ((error?.status === 409 && (code === 'feature_open_work' || code === 'feature_dependency_conflict'))
+    || (error?.status === 403 && FEATURE_CONFIRMATION_CODES.has(code))) {
+    return Object.assign(new Error(fallback), { code })
+  }
+  return new Error(fallback)
+}
+
 async function patchV2FeatureEntitlement(featureKey, data = {}, options = {}) {
   const response = await v2Api.patchAdminFeature(
     { key: featureKey },
@@ -141,30 +159,22 @@ export const systemApi = {
   },
   createFeatureEntitlement: async (data, options = {}) => {
     if (isRustV2ApiMode()) {
+      assertGlobalFeatureOverride(data)
       try {
-        assertGlobalFeatureOverride(data)
         return await patchV2FeatureEntitlement(data.feature_key || data.feature, data, options)
       } catch (error) {
-        rethrowAbortError(error)
-        if (/facility feature overrides/i.test(error?.message || '')) {
-          throw error
-        }
-        throw new Error(handleV2ApiError(error, 'Failed to create feature entitlement'))
+        throw featureChangeError(error, 'Failed to create feature entitlement')
       }
     }
     return apiClient.post('/settings/feature-entitlements/', data)
   },
   updateFeatureEntitlement: async (id, data, options = {}) => {
     if (isRustV2ApiMode()) {
+      assertGlobalFeatureOverride(data)
       try {
-        assertGlobalFeatureOverride(data)
         return await patchV2FeatureEntitlement(data.feature_key || data.feature || id, data, options)
       } catch (error) {
-        rethrowAbortError(error)
-        if (/facility feature overrides/i.test(error?.message || '')) {
-          throw error
-        }
-        throw new Error(handleV2ApiError(error, 'Failed to update feature entitlement'))
+        throw featureChangeError(error, 'Failed to update feature entitlement')
       }
     }
     return apiClient.patch(`/settings/feature-entitlements/${id}/`, data)
@@ -178,8 +188,7 @@ export const systemApi = {
         )
         return adaptV2FeatureEntitlement(response?.data)
       } catch (error) {
-        rethrowAbortError(error)
-        throw new Error(handleV2ApiError(error, 'Failed to remove feature entitlement'))
+        throw featureChangeError(error, 'Failed to remove feature entitlement')
       }
     }
     return apiClient.delete(`/settings/feature-entitlements/${id}/`)

@@ -6,9 +6,14 @@ import Users from 'lucide-react/dist/esm/icons/users.js';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import BarChart3 from 'lucide-react/dist/esm/icons/chart-column.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
-import { useState, useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { ROLE_GROUPS } from '@/shared/constants/roles';
+import { userCanAccess } from '@/shared/lib/access';
+import { canManageWardBeds } from '@/shared/lib/features';
 import { getAuthJSON } from '@/lib/auth-storage';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -197,10 +202,12 @@ function WardsPageActions({ isAdmin, onRefresh, onOpenReports, onCreateWard }) {
       >
         <RefreshCw className="size-4" />
       </Button>
-      <Button variant="outline" onClick={onOpenReports}>
-        <BarChart3 className="size-4 mr-2" />
-        Reports
-      </Button>
+      {onOpenReports && (
+        <Button variant="outline" onClick={onOpenReports}>
+          <BarChart3 className="size-4 mr-2" />
+          Reports
+        </Button>
+      )}
       {isAdmin && (
         <Button onClick={onCreateWard}>
           <Plus className="size-4 mr-2" />
@@ -369,7 +376,8 @@ export default function WardsPage() {
   const navigate = useNavigate();
   const [tableState, setTableState] = useRouteTableState('wards:directoryTable', { search: '' });
   const search = tableState.search || '';
-  const [isAdmin] = useState(() => getAuthJSON('user')?.role === 'admin');
+  const auth = useContext(AuthContext);
+  const isAdmin = isRustV2ApiMode() ? canManageWardBeds(auth?.user) : getAuthJSON('user')?.role === 'admin';
 
   const {
     data: wards = [],
@@ -396,7 +404,9 @@ export default function WardsPage() {
       search: value,
     }));
   };
-  const handleOpenReports = () => navigate('/wards/reports');
+  const handleOpenReports = userCanAccess(auth?.user, { roles: ROLE_GROUPS.WARDS })
+    ? () => navigate('/wards/reports')
+    : undefined;
   const handleCreateWard = () => navigate('/wards/new');
   const handleOpenWard = (ward) => navigate(`/wards/${ward.id}`);
 

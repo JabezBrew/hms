@@ -47,13 +47,14 @@ function describe(item, type) {
 
 // Preserve the server's ranking within each category, including ties. Only
 // compare the leading scores across groups, never fuzzy-match patient data.
-export function recordResults(groups, parsed, { role, isAdmin }) {
-  if (!groups) return []
+export function recordResults(groups, parsed, { role, isAdmin, scopes }) {
+  if (!groups || parsed.unavailable) return []
   const results = []
   const recent = !parsed.effectiveQuery
   // The picker selects one category or all records.
   const selectedType = parsed.types?.[0]
   for (const { id, label } of recordScopes) {
+    if (scopes && !scopes.some(scope => scope.id === id)) continue
     if (id === 'staff' && !isAdmin) continue
     if (selectedType && selectedType !== id) continue
     if (recent && id !== 'patients') continue

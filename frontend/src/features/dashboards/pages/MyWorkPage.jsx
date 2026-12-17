@@ -16,14 +16,17 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { MyWorkPreviewList } from '@/features/care-areas/components/CareAreaWorkTables';
-import { useCareAreaMyWork } from '@/features/care-areas/hooks/useCareAreaQueries';
+import { useCareAreaMyWork, useSingleClinic } from '@/features/care-areas/hooks/useCareAreaQueries';
 import { useDashboardModuleGates } from '@/features/dashboards/hooks';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useAuth } from '@/lib/auth';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { clinicalResumeOptions, retryPreviewRead, useClinicalPollInterval } from '@/shared/hooks/useClinicalPollInterval';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
+import { userHasCapability } from '@/shared/lib/access';
+import { canOpenCareArea, CARE_AREA_FEATURES } from '@/shared/lib/features';
 
 const WORK_AREAS = [
   {
@@ -32,7 +35,7 @@ const WORK_AREAS = [
     description: 'Clinic sessions today',
     href: '/care-areas/outpatient',
     icon: Stethoscope,
-    features: ['outpatient_encounters'],
+    features: CARE_AREA_FEATURES.outpatient,
   },
   {
     key: 'inpatient',
@@ -40,7 +43,7 @@ const WORK_AREAS = [
     description: 'Assigned wards and ward board',
     href: '/care-areas/inpatient',
     icon: Bed,
-    features: ['ward_task_board', 'patient_chronicle', 'wards', 'inpatient_admissions', 'nursing_workflows'],
+    features: CARE_AREA_FEATURES.inpatient,
   },
   {
     key: 'emergency',
@@ -48,7 +51,7 @@ const WORK_AREAS = [
     description: 'Emergency assignments and triage',
     href: '/care-areas/emergency',
     icon: Siren,
-    features: ['emergency_encounters'],
+    features: CARE_AREA_FEATURES.emergency,
   },
   {
     key: 'my-patients',
@@ -68,20 +71,46 @@ const WORK_AREAS = [
   },
 ];
 
+function canOpenArea(user, key) {
+  if (CARE_AREA_FEATURES[key]) return canOpenCareArea(user, key);
+  if (!isRustV2ApiMode()) return true;
+  return userHasCapability(user, 'patient.demographics.view')
+    && user?.accessContext?.features?.includes('patients')
+    && user?.accessContext?.patient_visibility?.includes('demographics');
+}
+
+function areaShortcut(key, clinicId, assignments) {
+  if (key === 'outpatient' && clinicId) {
+    return { href: `/clinics/${clinicId}/waiting-room`, label: 'Waiting room' };
+  }
+  if (key === 'inpatient' && assignments?.length === 1) {
+    const wardId = assignments[0]?.ward_id;
+    if (typeof wardId === 'string' && /^[\w-]+$/.test(wardId)) {
+      return { href: `/wards/${wardId}/board`, label: 'Ward Board' };
+    }
+  }
+  return null;
+}
+
 export default function MyWorkPage() {
+  const { user } = useAuth();
   const moduleGate = useDashboardModuleGates();
-  const visibleAreas = WORK_AREAS.filter((area) => moduleGate.canUse(area.features));
+  const visibleAreas = moduleGate.hasFeatureMap && !moduleGate.isError && !moduleGate.admissionDenied
+    ? WORK_AREAS.filter((area) => moduleGate.canUse(area.features) && canOpenArea(user, area.key))
+    : [];
   const hasPreview = visibleAreas.some((area) => area.key !== 'directory');
   const refetchInterval = useClinicalPollInterval();
   const myWorkQuery = useCareAreaMyWork({
-    enabled: moduleGate.hasFeatureMap,
-    ...(isRustV2ApiMode() && { retry: retryPreviewRead }),
+    enabled: hasPreview,
     // Empty previews can gain a triage assignment without a dashboard event.
-    ...(isRustV2ApiMode() && hasPreview && !moduleGate.isError && !moduleGate.admissionDenied && {
+    ...(isRustV2ApiMode() && hasPreview && {
       ...clinicalResumeOptions,
+      retry: retryPreviewRead,
       refetchInterval,
     }),
   });
+  const clinicId = useSingleClinic(visibleAreas.some((area) => area.key === 'outpatient'));
+  const myWork = myWorkQuery.error || myWorkQuery.isPlaceholderData ? null : myWorkQuery.data;
   const pageMeta = usePageMeta({
     title: 'My Work | Hospital Management System',
     breadcrumbs: [{ label: 'My Work', path: '/my-work' }],
@@ -92,7 +121,6 @@ export default function MyWorkPage() {
       {pageMeta}
       <PageHeader
         title="My Work"
-        description="Start from the care context you are working in"
         size="md"
       />
       <div className="p-5 sm:p-7 space-y-6">
@@ -100,22 +128,22 @@ export default function MyWorkPage() {
           <PageState variant="loading" fullHeight={false} className="rounded-lg border border-border" />
         ) : null}
 
-        {!moduleGate.isResolving && !moduleGate.hasFeatureMap ? (
+        {!moduleGate.isResolving && (!moduleGate.hasFeatureMap || moduleGate.isError) ? (
           <PageState
             variant="error"
             title="Work areas unavailable"
-            description={moduleGate.error?.message || 'Module entitlements could not be loaded.'}
+            description="Your work areas could not be loaded."
             action={() => moduleGate.refetch()}
             fullHeight={false}
             className="rounded-lg border border-border"
           />
         ) : null}
 
-        {!moduleGate.isResolving && moduleGate.hasFeatureMap && visibleAreas.length === 0 ? (
+        {!moduleGate.isResolving && moduleGate.hasFeatureMap && !moduleGate.isError && visibleAreas.length === 0 ? (
           <PageState
             variant="empty"
             title="No work areas enabled"
-            description="No clinical work areas are enabled for this deployment."
+            description="You have no assigned work areas at this facility."
             fullHeight={false}
             className="rounded-lg border border-border"
           />
@@ -127,7 +155,8 @@ export default function MyWorkPage() {
               <WorkAreaCard
                 key={area.key}
                 area={area}
-                myWork={myWorkQuery.data}
+                shortcut={areaShortcut(area.key, clinicId, myWorkQuery.isFetching ? null : myWork?.inpatient?.assigned_wards)}
+                myWork={myWork}
                 isLoading={myWorkQuery.isLoading}
                 error={myWorkQuery.error}
               />
@@ -139,7 +168,7 @@ export default function MyWorkPage() {
   );
 }
 
-function WorkAreaCard({ area, myWork, isLoading, error }) {
+function WorkAreaCard({ area, shortcut, myWork, isLoading, error }) {
   const Icon = area.icon;
   const preview = getAreaPreview(area.key, myWork);
 
@@ -154,15 +183,19 @@ function WorkAreaCard({ area, myWork, isLoading, error }) {
         </div>
         <CardAction className="row-span-1">
           <Button asChild size="sm" variant="outline">
-            <Link to={area.href} aria-label={`Open ${area.title}`}>
-              Open
+            <Link to={shortcut?.href ?? area.href} aria-label={`Open ${shortcut?.label ?? area.title}`}>
+              {shortcut?.label ?? 'Open'}
               <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />
             </Link>
           </Button>
         </CardAction>
-        <CardDescription className="col-span-full">{area.description}</CardDescription>
+        <CardDescription className="col-span-full">
+          {shortcut
+            ? <Link className="underline underline-offset-4" to={area.href}>All {area.title.toLowerCase()} actions</Link>
+            : area.description}
+        </CardDescription>
       </CardHeader>
-      <CardContent className="border-t border-border p-0">
+      {area.key !== 'directory' && <CardContent className="border-t border-border p-0">
         {isLoading ? (
           <p className="px-4 py-4 text-sm text-muted-foreground">Loading current work</p>
         ) : error ? (
@@ -176,10 +209,8 @@ function WorkAreaCard({ area, myWork, isLoading, error }) {
               </p>
             ) : null}
           </>
-        ) : (
-          <p className="px-4 py-4 text-sm text-muted-foreground">Open this area to continue</p>
-        )}
-      </CardContent>
+        ) : null}
+      </CardContent>}
     </Card>
   );
 }

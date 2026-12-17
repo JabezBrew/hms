@@ -1,10 +1,11 @@
-import CalendarClock from 'lucide-react/dist/esm/icons/calendar-clock.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { canStartIntake } from '@/shared/lib/features';
+import { useAuth } from '@/lib/auth';
 import { useDashboardModuleGates } from '@/features/dashboards/hooks';
 import { useWaitingRoom } from '@/hooks/useVisitQueries';
 import { useClinics } from '@/hooks/useOrganization';
@@ -23,6 +24,8 @@ import {
 
 export default function OutpatientCareAreaPage() {
   const moduleGate = useDashboardModuleGates();
+  const { user } = useAuth();
+  const canIntake = canStartIntake(user, 'outpatient');
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     data: clinicsData,
@@ -31,22 +34,22 @@ export default function OutpatientCareAreaPage() {
     refetch,
   } = useClinics({ is_active: true });
   const clinics = normalizeApiResults(clinicsData);
-  const selectedClinicId = searchParams.get('clinic') || clinics[0]?.id || null;
+  const selectedClinicId = searchParams.get('clinic') ?? clinics[0]?.id;
   const selectedClinic = useMemo(
-    () => clinics.find((clinic) => String(clinic.id) === String(selectedClinicId)) || clinics[0] || null,
+    () => clinics.find((clinic) => String(clinic.id) === String(selectedClinicId)) ?? null,
     [clinics, selectedClinicId],
   );
   const waitingRoomHref = selectedClinic ? `/clinics/${selectedClinic.id}/waiting-room` : null;
-  const intakeHref = selectedClinic
+  const intakeHref = canIntake && selectedClinic && moduleGate.patientRegistrationEnabled && moduleGate.patientChronicleEnabled
     ? `/patients/find-or-register?intent=outpatient&clinic_id=${selectedClinic.id}`
-    : '/patients/find-or-register?intent=outpatient';
+    : null;
   const {
     data: queue = [],
     isLoading: isQueueLoading,
     error: queueError,
     refetch: refetchQueue,
   } = useWaitingRoom(selectedClinic?.id, {
-    enabled: Boolean(selectedClinic?.id),
+    enabled: !error && Boolean(selectedClinic?.id),
   });
 
   const handleClinicChange = (clinicId) => {
@@ -87,7 +90,7 @@ export default function OutpatientCareAreaPage() {
           title="No active clinics"
           description="Active outpatient clinics will appear here."
         />
-      ) : (
+      ) : clinics.length > 1 ? (
         <CareAreaGrid>
           {clinics.map((clinic) => (
             <CareAreaCard
@@ -101,38 +104,43 @@ export default function OutpatientCareAreaPage() {
             />
           ))}
         </CareAreaGrid>
-      )}
+      ) : null}
 
-      {clinics.length > 0 ? (
+      {!isLoading && !error && clinics.length > 0 ? (
         <CareAreaSection
-          title="Clinic Queue"
-          description="Patients currently checked in for the selected clinic"
+          title={clinics.length === 1 && selectedClinic ? selectedClinic.name || 'Clinic Queue' : 'Clinic Queue'}
           action={(
             <div className="flex flex-wrap items-center gap-2">
-              <Select value={selectedClinic?.id || ''} onValueChange={handleClinicChange}>
-                <SelectTrigger className="h-9 w-64 max-w-full font-mono text-xs">
-                  <SelectValue placeholder="Select clinic" />
-                </SelectTrigger>
-                <SelectContent>
-                  {clinics.map((clinic) => (
-                    <SelectItem key={clinic.id} value={clinic.id}>
-                      {clinic.name || clinic.code || 'Clinic'}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {clinics.length > 1 || !selectedClinic ? (
+                <Select value={selectedClinic?.id || ''} onValueChange={handleClinicChange}>
+                  <SelectTrigger aria-label="Clinic" className="h-9 w-64 max-w-full font-mono text-xs">
+                    <SelectValue placeholder="Select clinic" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {clinics.map((clinic) => (
+                      <SelectItem key={clinic.id} value={clinic.id}>
+                        {clinic.name || clinic.code || 'Clinic'}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : null}
               {waitingRoomHref ? (
                 <Button asChild size="sm" variant="outline" className="font-mono text-xs">
                   <Link to={waitingRoomHref}>Waiting room</Link>
                 </Button>
               ) : null}
-              <Button asChild size="sm" className="font-mono text-xs">
-                <Link to={intakeHref}>Find or register</Link>
-              </Button>
+              {intakeHref ? (
+                <Button asChild size="sm" className="font-mono text-xs">
+                  <Link to={intakeHref}>Find or register</Link>
+                </Button>
+              ) : null}
             </div>
           )}
         >
-          {isQueueLoading ? (
+          {!selectedClinic ? (
+            <p className="px-4 py-8 text-sm text-muted-foreground">The requested clinic is unavailable. Select a clinic to continue.</p>
+          ) : isQueueLoading ? (
             <p className="px-4 py-8 text-sm text-muted-foreground">Loading clinic queue</p>
           ) : queueError ? (
             <div className="space-y-3 px-4 py-6">
@@ -155,16 +163,6 @@ export default function OutpatientCareAreaPage() {
         <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
           Retry
         </Button>
-      ) : null}
-
-      {moduleGate.appointmentsEnabled ? (
-        <CareAreaCard
-          title="Appointments"
-          description="Clinic schedule and booked visits"
-          to="/appointments"
-          icon={CalendarClock}
-          actionLabel="Open schedule"
-        />
       ) : null}
     </CareAreaScaffold>
   );

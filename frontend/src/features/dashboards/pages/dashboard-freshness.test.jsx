@@ -19,7 +19,7 @@ vi.mock('@/features/dashboards/hooks', async () => ({
 }));
 const user = {
   id: 'operator', adminAccess: { capabilities: ['dashboard.view', 'nursing.task.manage', 'patient.demographics.view'] },
-  accessContext: { features: ['dashboards', 'emergency_encounters'], patient_visibility: ['demographics'] },
+  accessContext: { features: ['dashboards', 'emergency_encounters', 'emergency', 'patients'], patient_visibility: ['demographics'] },
 };
 vi.mock('@/hooks/websocket/useRustRealtime', () => ({ useRustRealtime: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ facilityCode: 'TEST', user }) }));
@@ -28,6 +28,8 @@ vi.mock('@/features/patients/hooks/useChronicleIntent', () => ({ useChronicleInt
 vi.mock('@/hooks/useVisitQueries', () => ({ useVisitActions: () => ({}) }));
 vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 vi.mock('@/lib/api/v2/client', () => ({
+  subscribeV2ClientScope: () => () => {},
+  getV2ClientScopeKey: () => 'scope',
   v2Api: { getDashboardSnapshot: vi.fn(), getCareAreaMyWork: vi.fn() },
 }));
 
@@ -128,11 +130,12 @@ it('pauses My Work hidden/offline reads and joins the stale recovery request', a
   expect(signal.aborted).toBe(true);
 });
 
-it('leaves a directory-only landing without a periodic clinical read', async () => {
+it('opens a directory-only landing without any clinical preview reads', async () => {
   gate.canUse.mockImplementation(features => features.includes('patient_registration'));
   mount(MyWorkPage);
   await tick(125_000);
-  expect(v2Api.getCareAreaMyWork).toHaveBeenCalledOnce();
+  expect(screen.getByRole('link', { name: 'Open Patient Directory' })).toHaveAttribute('href', '/patients');
+  expect(v2Api.getCareAreaMyWork).not.toHaveBeenCalled();
 });
 
 it('never polls disabled previews', async () => {

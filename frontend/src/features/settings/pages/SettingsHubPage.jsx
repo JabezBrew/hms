@@ -17,7 +17,7 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { ADMIN_CAPABILITIES } from '@/shared/constants/roles';
 import { userCanAccess } from '@/shared/lib/access';
 import { useSystemCapabilities } from '@/hooks/useSystemQueries';
-import { areFeaturesEnabled } from '@/shared/lib/features';
+import { areFeaturesEnabled, canManageFacilityServices } from '@/shared/lib/features';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { canOpenNoteTemplateCatalog, NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess';
 
@@ -29,6 +29,7 @@ const SettingsHubPage = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { data: deploymentCapabilities } = useSystemCapabilities();
+  const rust = isRustV2ApiMode();
 
   const pageMeta = usePageMeta({
     title: 'Settings | HMS',
@@ -99,12 +100,15 @@ const SettingsHubPage = () => {
     },
     {
       id: 'feature-entitlements',
-      title: 'Feature Entitlements',
-      description: 'Manage clinic, hospital, and network product modules',
+      title: rust ? 'Facility services' : 'Feature Entitlements',
+      description: rust
+        ? 'Choose which services this facility offers'
+        : 'Manage clinic, hospital, and network product modules',
       icon: Boxes,
       color: 'emerald',
       route: '/settings/feature-entitlements',
-      roles: ['admin'],
+      roles: rust ? [] : ['admin'],
+      features: rust ? ['admin'] : [],
       capabilities: [ADMIN_CAPABILITIES.FEATURE_ENTITLEMENTS_MANAGE],
     },
   ];
@@ -112,8 +116,9 @@ const SettingsHubPage = () => {
   // Filter categories based on user role
   const visibleCategories = categories.filter(category => {
     if (category.route === NOTE_TEMPLATE_CATALOG_PATH) return canOpenNoteTemplateCatalog(user, deploymentCapabilities?.features);
-    if (category.rustV2Only && !isRustV2ApiMode()) return false;
+    if (category.rustV2Only && !rust) return false;
     if (!areFeaturesEnabled(category.features, deploymentCapabilities?.features)) return false;
+    if (rust && category.id === 'feature-entitlements') return canManageFacilityServices(user);
     if (!category.roles && !category.capabilities) return true; // Visible to all
     return userCanAccess(user, {
       roles: category.roles,

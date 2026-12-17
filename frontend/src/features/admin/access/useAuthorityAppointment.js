@@ -11,20 +11,21 @@ import { AppointmentUnconfirmedError, authorityAppointmentApi } from './api';
 import { appointmentProofBudget, hasAppointmentAccess } from './authorityAppointment';
 import { adminAccessKeys } from './useAdminAccess';
 
-export function useAppointmentChoices({ user, kind, search = '', enabled }) {
+export function useAppointmentChoices({ user, kind, search = '', enabled, loadChoices }) {
   const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
   const scope = requestAuthorizationScope(user, transport);
   const [cursors, setCursors] = useState([null]);
   const cursor = cursors.at(-1);
   const read = useQuery({
     queryKey: [...adminAccessKeys.all(scope), 'appointment-choices', kind, hashQueryValue(search), cursor || 'first'],
-    queryFn: ({ signal }) => kind === 'staff' ? authorityAppointmentApi.staff(cursor, search, { signal })
+    queryFn: ({ signal }) => loadChoices ? loadChoices(cursor, search, { signal })
+      : kind === 'staff' ? authorityAppointmentApi.staff(cursor, search, { signal })
       : authorityAppointmentApi.positions(cursor, { signal }),
     enabled, retry: false, staleTime: 0, gcTime: 0, refetchOnMount: 'always',
   });
   const current = enabled && read.isFetchedAfterMount && !read.isFetching && !read.isError;
   return {
-    rows: current ? read.data?.rows || [] : [],
+    cursor, rows: current ? read.data?.rows || [] : [],
     current, error: read.isError, retry: read.refetch,
     page: cursors.length, previous: () => setCursors(values => values.slice(0, -1)),
     next: current && read.data?.next ? () => setCursors(values => [...values, read.data.next]) : null,
@@ -51,7 +52,7 @@ export function useAppointmentProof(user, enabled) {
 }
 
 const initial = { busy: false, saved: null, error: null, unknown: false, refreshFailed: false };
-export function useCreateAuthorityAppointment({ user, enabled, onBusyChange, refreshProof }) {
+export function useCreateManagedGrant({ user, enabled, onBusyChange, refreshProof, api = authorityAppointmentApi }) {
   const [state, setState] = useState(initial);
   const pending = useRef(null);
   const client = useQueryClient();
@@ -85,7 +86,7 @@ export function useCreateAuthorityAppointment({ user, enabled, onBusyChange, ref
         }
       };
       requireCurrent();
-      await authorityAppointmentApi.confirmChoices(review, { signal });
+      await api.confirmChoices(review, { user, signal });
       await waitForNetworkWriteAccess(network);
       requireCurrent();
       const { body } = review;
@@ -93,16 +94,17 @@ export function useCreateAuthorityAppointment({ user, enabled, onBusyChange, ref
         && !(serverClock(assurance)?.remaining(body.ends_at) > 0)) {
         throw new Error('Enter an end time after the current time or specify a start time.');
       }
-      const saved = await authorityAppointmentApi.create(review, { signal });
+      const saved = await api.create(review, { signal });
       if (signal.aborted) return;
       setState(previous => ({ ...previous, saved }));
       try {
-        await client.invalidateQueries({ queryKey: adminAccessKeys.all(transportScope) }, { throwOnError: true });
+        if (api.invalidate) await api.invalidate(client, saved);
+        else await client.invalidateQueries({ queryKey: adminAccessKeys.all(transportScope) }, { throwOnError: true });
       } catch {
         if (!signal.aborted) setState(previous => ({ ...previous, refreshFailed: true }));
       }
     } catch (error) {
-      if (!signal.aborted) setState(previous => ({ ...previous, error: error.message || 'The appointment could not be saved.',
+      if (!signal.aborted) setState(previous => ({ ...previous, error: error.message || 'The grant could not be saved.',
         unknown: error instanceof AppointmentUnconfirmedError }));
     } finally {
       if (!signal.aborted) setState(previous => ({ ...previous, busy: false }));

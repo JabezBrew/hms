@@ -29,6 +29,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 import format from 'date-fns/format';
 import { useAuth } from '@/lib/auth';
+import { canOpenCareArea } from '@/shared/lib/features';
 import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -37,11 +38,12 @@ import { PageState } from '@/shared/components/page/PageState';
 
 export default function ReceptionistDashboard() {
   const navigate = useNavigate();
-  const { facilityCode } = useAuth();
+  const { facilityCode, user } = useAuth();
   const moduleGate = useDashboardModuleGates({ enabled: Boolean(facilityCode) });
+  const canOpenTriage = moduleGate.emergencyEncountersEnabled && canOpenCareArea(user, 'emergency');
   const hasReceptionModules = moduleGate.appointmentsEnabled
     || moduleGate.billingEnabled
-    || moduleGate.emergencyEncountersEnabled
+    || canOpenTriage
     || moduleGate.patientRegistrationEnabled;
   const dashboardEnabled = Boolean(facilityCode) && moduleGate.hasFeatureMap && hasReceptionModules;
   const { isConnected: isLiveConnected } = useReceptionDashboardLiveUpdates({
@@ -181,7 +183,7 @@ export default function ReceptionistDashboard() {
                   Register Patient
                 </Button>
               ) : null}
-              {moduleGate.emergencyEncountersEnabled ? (
+              {canOpenTriage ? (
                 <Button
                   variant="outline"
                   size="sm"

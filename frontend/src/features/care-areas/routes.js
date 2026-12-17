@@ -2,6 +2,7 @@ import { lazy } from 'react';
 
 import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes';
 import { combineRoles, ROLE_GROUPS, ROLES } from '@/shared/constants/roles';
+import { CARE_AREA_FEATURES } from '@/shared/lib/features';
 
 const OutpatientCareAreaPage = lazy(() => import('./pages/OutpatientCareAreaPage'));
 const InpatientCareAreaPage = lazy(() => import('./pages/InpatientCareAreaPage'));
@@ -16,7 +17,7 @@ export const careAreaRoutes = [
     path: '/care-areas/outpatient',
     component: OutpatientCareAreaPage,
     roles: OUTPATIENT_ROLES,
-    features: ['outpatient_encounters'],
+    features: CARE_AREA_FEATURES.outpatient,
     layout: ROUTE_LAYOUTS.APP,
     title: 'Outpatient | Hospital Management System',
     breadcrumbs: [
@@ -28,7 +29,7 @@ export const careAreaRoutes = [
     path: '/care-areas/inpatient',
     component: InpatientCareAreaPage,
     roles: INPATIENT_ROLES,
-    features: ['ward_task_board', 'patient_chronicle', 'wards', 'inpatient_admissions', 'nursing_workflows'],
+    features: CARE_AREA_FEATURES.inpatient,
     layout: ROUTE_LAYOUTS.APP,
     title: 'Inpatient | Hospital Management System',
     breadcrumbs: [
@@ -40,7 +41,7 @@ export const careAreaRoutes = [
     path: '/care-areas/emergency',
     component: EmergencyCareAreaPage,
     roles: EMERGENCY_ROLES,
-    features: ['emergency_encounters'],
+    features: CARE_AREA_FEATURES.emergency,
     layout: ROUTE_LAYOUTS.APP,
     title: 'Emergency | Hospital Management System',
     breadcrumbs: [

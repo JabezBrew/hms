@@ -9,6 +9,16 @@ const createEncounter = vi.fn();
 const updateEncounter = vi.fn();
 const setPatientSearchTerm = vi.fn();
 const setPractitionerSearchTerm = vi.fn();
+const actor = {
+  adminAccess: { capabilities: ['patient.demographics.view', 'encounter.manage'] },
+  accessContext: { patient_visibility: ['demographics'], features: [] },
+};
+let emergencyEncountersEnabled, encounter;
+
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor }) }));
+vi.mock('@/features/dashboards/hooks/useDashboardModuleGates', () => ({
+  useDashboardModuleGates: () => ({ emergencyEncountersEnabled }),
+}));
 
 vi.mock('@/components/appointments/DoctorAvailabilityCalendar', () => ({
   default: () => <div data-testid="legacy-availability-calendar" />,
@@ -18,7 +28,7 @@ vi.mock('@/features/encounters/hooks/useEncounterQueries', () => ({
   useCreateEncounter: () => ({ mutate: createEncounter }),
   useUpdateEncounter: () => ({ mutate: updateEncounter }),
   useEncounter: () => ({
-    data: null,
+    data: encounter,
     isLoading: false,
     isError: false,
     error: null,
@@ -51,11 +61,39 @@ function renderCreateForm() {
 describe('EncounterForm Rust V2 bridge', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    actor.accessContext.features = ['encounters', 'emergency'];
+    emergencyEncountersEnabled = true;
+    encounter = null;
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
   });
 
   afterEach(() => {
     delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it.each([
+    [false, ['encounters', 'emergency'], false],
+    [true, ['encounters', 'nursing'], false],
+    [true, ['encounters', 'emergency'], true],
+  ])('offers emergency and triage with service %s and staff access %j', async (enabled, features, allowed) => {
+    emergencyEncountersEnabled = enabled;
+    actor.accessContext.features = features;
+    const user = userEvent.setup();
+    renderCreateForm();
+    screen.getByRole('combobox').focus();
+    await user.keyboard('{ArrowDown}');
+    expect(await screen.findByRole('option', { name: 'Outpatient' })).toBeVisible();
+    expect(Boolean(screen.queryByRole('option', { name: 'Emergency' }))).toBe(allowed);
+    expect(Boolean(screen.queryByRole('option', { name: 'Triage' }))).toBe(allowed);
+  });
+
+  it('never reclassifies an existing emergency encounter as outpatient after shutdown', () => {
+    emergencyEncountersEnabled = false;
+    encounter = { patient_id: 'patient-1', encounter_type: 'emergency' };
+    render(<MemoryRouter><EncounterForm isEditing /></MemoryRouter>);
+    expect(screen.getByText(/unavailable for editing/)).toBeVisible();
+    expect(screen.queryByText('Outpatient')).toBeNull();
+    expect(updateEncounter).not.toHaveBeenCalled();
   });
 
   it('submits the generated Rust V2 encounter contract without requiring legacy-only form fields', async () => {

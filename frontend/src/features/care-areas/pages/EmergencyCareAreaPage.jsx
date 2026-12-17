@@ -6,6 +6,8 @@ import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useDashboardModuleGates } from '@/features/dashboards/hooks';
 import { useTriageQueue } from '@/hooks/useVisitQueries';
+import { useAuth } from '@/lib/auth';
+import { canStartIntake, canUseEmergencyEncounters } from '@/shared/lib/features';
 
 import {
   CareAreaCard,
@@ -19,6 +21,8 @@ import {
 
 export default function EmergencyCareAreaPage() {
   const moduleGate = useDashboardModuleGates();
+  const { user } = useAuth();
+  const canIntake = moduleGate.emergencyEncountersEnabled && canStartIntake(user, 'emergency');
   const {
     data: triageQueue,
     isLoading,
@@ -46,7 +50,7 @@ export default function EmergencyCareAreaPage() {
           icon={Siren}
           actionLabel="Open queue"
         />
-        {moduleGate.patientRegistrationEnabled && moduleGate.patientChronicleEnabled ? (
+        {canIntake && moduleGate.patientRegistrationEnabled && moduleGate.patientChronicleEnabled ? (
           <CareAreaCard
             title="Add Walk-In"
             description="Find or register an emergency patient"
@@ -55,7 +59,7 @@ export default function EmergencyCareAreaPage() {
             actionLabel="Start"
           />
         ) : null}
-        {moduleGate.emergencyEncountersEnabled && moduleGate.outpatientEncountersEnabled ? (
+        {moduleGate.emergencyEncountersEnabled && moduleGate.outpatientEncountersEnabled && canUseEmergencyEncounters(user, 'encounter.view') ? (
           <CareAreaCard
             title="Emergency Encounters"
             description="Current emergency encounter list"

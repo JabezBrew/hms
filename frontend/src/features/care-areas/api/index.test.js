@@ -9,6 +9,7 @@ vi.mock('@/lib/api/v2/runtime', () => ({
 
 vi.mock('@/lib/api/v2/client', () => ({
   v2Api: {
+    getClinics: vi.fn(),
     getCareAreaMyWork: vi.fn(),
     postOutpatientIntake: vi.fn(),
     postInpatientIntake: vi.fn(),
@@ -19,6 +20,24 @@ vi.mock('@/lib/api/v2/client', () => ({
 describe('careAreasApi', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('requires complete clinic results and exactly one active option before bypassing the chooser', async () => {
+    const signal = new AbortController().signal;
+    const row = { id: 'c1', is_active: true };
+    const page = { has_next: false, next_cursor: null, limit: 2 };
+    v2Api.getClinics.mockResolvedValueOnce({ data: [row, { is_active: false }], page });
+    await expect(careAreasApi.singleActiveClinic({ signal })).resolves.toBe('c1');
+    expect(v2Api.getClinics).toHaveBeenCalledWith({ query: { limit: 2 }, signal });
+    for (const result of [
+      { data: [row] }, { data: [row], page: { has_next: true } },
+      { data: [row], page: { ...page, next_cursor: 'more' } },
+      { data: [row, { ...row, id: 'c2' }], page }, { data: [row, {}], page },
+      { data: [{ ...row, id: '../unsafe' }], page }, { data: [], page },
+    ]) {
+      v2Api.getClinics.mockResolvedValueOnce(result);
+      await expect(careAreasApi.singleActiveClinic({ signal })).resolves.toBeNull();
+    }
   });
 
   it('loads and normalizes scoped My Work from Rust V2', async () => {

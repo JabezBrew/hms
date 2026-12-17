@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 import { freshAppointmentProof, sameAppointmentAuthority } from './authorityAppointment';
 
-export function AppointmentCredentialAction({ user, disabled, reauthenticate, refresh }) {
+export function AppointmentCredentialAction({ user, disabled, reauthenticate, refresh, label = 'Confirm appointment credentials' }) {
   const id = useId();
   const pending = useRef(null);
   const [open, setOpen] = useState(false);
@@ -48,13 +48,13 @@ export function AppointmentCredentialAction({ user, disabled, reauthenticate, re
   };
 
   return <Dialog open={open} onOpenChange={changeOpen}>
-    <DialogTrigger asChild><Button type="button" disabled={disabled}>Confirm appointment credentials</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" disabled={disabled}>{label}</Button></DialogTrigger>
     {open && <DialogContent
       onEscapeKeyDown={event => { if (pending.current) event.preventDefault(); }}
       onInteractOutside={event => { if (pending.current) event.preventDefault(); }}>
       <DialogHeader>
-        <DialogTitle>Confirm appointment credentials</DialogTitle>
-        <DialogDescription>Confirm your password, then open a new authority appointment.</DialogDescription>
+        <DialogTitle>{label}</DialogTitle>
+        <DialogDescription>Confirm your password before assigning a permission or appointing a staff member.</DialogDescription>
       </DialogHeader>
       <form onSubmit={confirm} className="grid gap-4">
         <div className="grid gap-2">
