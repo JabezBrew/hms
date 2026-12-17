@@ -2,7 +2,7 @@
 
 Status: active
 Owner: Performance Engineering
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 Scope: HMS performance budgets, measurement records, and frontend/backend latency policies.
 
 ## File Map
@@ -17,6 +17,7 @@ Scope: HMS performance budgets, measurement records, and frontend/backend latenc
 | [Challenged networks, Phase 4](2026-12-16-challenged-networks-phase-4.md) | Database isolation, overload protection, Hospital Edge and startup and load gates. |
 | [Phase 4 query budgets and recovery](2026-12-16-phase-4-query-budgets.md) | Matched read measurements, the separate medium gate and the remaining May failures. |
 | [Recovery and slow connections after Phase 4](2026-12-16-resilience-follow-up.md) | Regression checks for interrupted writes, freshness, overload, WAL and reconnect behavior. |
+| [Read latency after the sign-in fix](2026-12-17-sign-in-p99.md) | Twelve paired medium benchmarks, the same-build latency spike and live session checks. |
 | `2026-05-25-performance-coverage.md` | performance coverage report. |
 | `2026-05-30-rust-v2-slow-sql-followup.md` | slow SQL follow-up evidence. |
 | `ops-dashboard.md` | ops dashboard performance signal map. |
