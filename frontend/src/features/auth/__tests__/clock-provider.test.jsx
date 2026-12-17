@@ -24,7 +24,7 @@ import { clockNetwork, clockToken, databaseNow, issuerNow } from './clock-fixtur
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 let auth, initial, fresh, paths, mounts, network, refreshReply, captureNotice, clinicReply;
 function Draft() { captureNotice = useScopedNotifications(); const [text, setText] = useState(''); useEffect(() => { mounts += 1; }, []); return <label>Synthetic local draft<input value={text} onChange={e => setText(e.target.value)} /></label>; }
-function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password', 'HMS').catch(() => {})}>Start clock session</button>{auth.user && <NetworkAccessBoundary><Draft /></NetworkAccessBoundary>}</>; }
+function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password').catch(() => {})}>Start clock session</button>{auth.user && <NetworkAccessBoundary><Draft /></NetworkAccessBoundary>}</>; }
 async function mount() { render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter></QueryClientProvider>); fireEvent.click(await screen.findByText('Start clock session')); await screen.findByLabelText('Synthetic local draft'); }
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto); localStorage.clear(); sessionStorage.clear(); queryClient.clear(); __resetV2ApiClientForTests(); clearWorkflowContinuity();
@@ -131,10 +131,17 @@ it.each(['none', 'current403', 'binding-denial'])('keeps only current activated 
   expect(tokenClock.sessionRemaining()).toBeGreaterThan(0);
 });
 
-it('clears the retained workspace and publication readiness for an actual facility scope change', async () => {
+it('a change to the browser facility setting cannot switch the active workspace', async () => {
   await mount(); fireEvent.change(screen.getByLabelText('Synthetic local draft'), { target: { value: 'Unsubmitted synthetic text' } }); const previous = getV2ClientScopeKey();
-  await act(async () => { auth.setFacilityCode('OTHER'); });
-  expect(getV2ClientScopeKey()).not.toBe(previous); expect(auth.sessionReady).toBe(false); expect(auth.getAccessToken()).toBeNull(); expect(screen.queryByLabelText('Synthetic local draft')).toBeNull();
+  window.__HMS_RUNTIME_CONFIG__.defaultFacilityCode = 'OTHER';
+  expect(auth.setFacilityCode).toBeUndefined();
+  expect(auth.facilityCode).toBe('HMS');
+  expect(getV2ClientScopeKey()).toBe(previous);
+  await act(async () => { await auth.logout(true); });
+  expect(auth.facilityCode).toBeNull();
+  expect(auth.sessionReady).toBe(false);
+  expect(auth.getAccessToken()).toBeNull();
+  expect(screen.queryByLabelText('Synthetic local draft')).toBeNull();
 });
 
 it('invalidates the committed token clock and public getter after provider unmount', async () => {
@@ -142,11 +149,16 @@ it('invalidates the committed token clock and public getter after provider unmou
   expect(clock.sessionRemaining()).toBe(0); expect(prior.getAccessToken()).toBeNull();
 });
 
-it('does not revive a retained staged network clock across actual facility A-to-B-to-A', async () => {
+it('does not revive a retained staged network clock across sign-out and a fresh sign-in to the same site', async () => {
   await mount(); await act(async () => { await auth.reauthenticate(auth.user.email, 'Synthetic current password', 'HMS'); });
   const original = getWorkflowContinuity().stagedDecision; expect(networkClockCurrent(original)).toBe(true);
-  await act(async () => { auth.setFacilityCode('OTHER'); }); expect(networkClockCurrent(original)).toBe(false);
-  await act(async () => { auth.setFacilityCode('HMS'); }); expect(auth.sessionReady).toBe(false); expect(networkClockCurrent(original)).toBe(false);
+  await act(async () => { await auth.logout(true); });
+  expect(networkClockCurrent(original)).toBe(false);
+  initial = clockToken({ session: '99999999-0000-4000-8000-000000000031' });
+  fireEvent.click(screen.getByText('Start clock session'));
+  await screen.findByLabelText('Synthetic local draft');
+  expect(auth.sessionReady).toBe(true);
+  expect(networkClockCurrent(original)).toBe(false);
   const freshDecision = await networkApi.current(); expect(networkClockCurrent(freshDecision)).toBe(true); expect(networkClockCurrent(original)).toBe(false);
 });
 

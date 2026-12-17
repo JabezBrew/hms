@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import { useAuth } from '@/lib/auth'
 import { ThemeToggle } from '../theme-toggle'
-import { FacilitySwitcher } from './FacilitySwitcher'
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -63,7 +62,6 @@ export function OmniBar({ clinical = false }) {
                 {/* Unified notification center */}
                 <NotificationCenter />
 
-                <FacilitySwitcher triggerClassName={clinical ? "border-white/25 bg-white/10 hover:border-white/40 dark:bg-white/10 dark:hover:bg-white/15" : undefined} />
 
                 <ThemeToggle />
 

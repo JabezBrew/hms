@@ -7,7 +7,6 @@ import { inputClasses, labelClasses } from './field-classes.js'
 export default {
   label: cn(labelClasses, 'text-sm font-medium'),
   email: cn(inputClasses, 'h-11'),
-  facility: cn(inputClasses, 'h-11 font-mono uppercase'),
   password: cn(inputClasses, 'h-11 pr-10'),
   signIn: cn(buttonVariants({ className: 'w-full h-11 font-medium' })),
   setup: cn(buttonVariants({ variant: 'outline', className: 'w-full' })),

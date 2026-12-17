@@ -240,7 +240,6 @@ pub async fn setup_start(
             &s,
             &p.email,
             &p.password,
-            &p.facility_code,
             device.as_deref(),
             Some(crate::middleware::request_id::current_request_id()),
         )

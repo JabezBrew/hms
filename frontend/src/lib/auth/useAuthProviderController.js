@@ -18,7 +18,6 @@ import { setAuthTokenProvider, setFacilityCodeProvider, performTokenRefresh } fr
 import { adoptV2BootRefresh, configureV2ApiClient, performV2TokenRefresh } from "../api/v2/session"
 import { isRustV2ApiMode } from "../api/v2/runtime"
 import { queryClient } from '../react-query'
-import { getDefaultFacilityCode } from '../runtime-config'
 import { parseStoredUser } from './bootRefresh'
 
 const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -116,8 +115,7 @@ export function useAuthProviderController() {
   const [mfaUser, setMfaUser] = useState(null)
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
   const [mfaAvailableMethods, setMfaAvailableMethods] = useState(null)
-  const defaultFacilityCode = getDefaultFacilityCode()
-  const facilityRef = useRef(defaultFacilityCode)
+  const facilityRef = useRef(null)
   const providerMounted = useRef(true)
   const accessTokenRef = useRef(null)
   const userRef = useRef(null)
@@ -176,27 +174,6 @@ export function useAuthProviderController() {
     }
   }, [])
 
-  const setFacilityCode = useCallback((code) => {
-    const normalized = code ? String(code).toUpperCase() : null
-    if (normalized !== facilityCode) {
-      cancelAuthOperation()
-      workspaceKeyRef.current = null; setWorkspaceInstanceKey(null)
-      if (isRustV2ApiMode()) { if (applied.current) applied.current.checking = true; setSessionReady(false) }
-      void clearCockpitCache('facility-change')
-    }
-    facilityRef.current = normalized
-    setFacilityCodeState(normalized)
-    queryClient.clear()
-    if (user) {
-      const updatedUser = { ...user, facilityCode: normalized }
-      userRef.current = updatedUser
-      setAuthValue("user", JSON.stringify(updatedUser))
-      setUser(updatedUser)
-    } else if (mfaUser) {
-      setMfaUser({ ...mfaUser, facilityCode: normalized })
-    }
-  }, [cancelAuthOperation, clearCockpitCache, facilityCode, user, mfaUser])
-
   const clearPasswordChangeRequirement = useCallback(() => {
     const currentUser = userRef.current
     if (!currentUser || !currentUser.passwordChangeRequired) return
@@ -221,6 +198,7 @@ export function useAuthProviderController() {
     setActiveTokenClock(null, null)
     setUser(null)
     setAccessToken(null)
+    facilityRef.current = null
     setFacilityCodeState(null)
     setMfaSession(null)
     setMfaUser(null)
@@ -325,7 +303,7 @@ export function useAuthProviderController() {
           if (authLifetime.current.blocked || authLifetime.current.generation !== generation) return
           // Persisted Rust metadata is a restore hint, never current authority.
           if (!isRustV2ApiMode()) { setUser(userData); userRef.current = userData }
-          facilityRef.current = userData.facilityCode || defaultFacilityCode
+          facilityRef.current = userData.facilityCode || null
           if (!isRustV2ApiMode()) setFacilityCodeState(facilityRef.current)
           if (!justLoggedInRef.current && !accessTokenRef.current) {
             try {
@@ -343,7 +321,7 @@ export function useAuthProviderController() {
     }
 
     initializeAuth()
-  }, [clearLocalAuthState, defaultFacilityCode, handleRefreshFailure, isSessionValid, notifyBackendLogout, refreshAccessToken])
+  }, [clearLocalAuthState, handleRefreshFailure, isSessionValid, notifyBackendLogout, refreshAccessToken])
 
   useLayoutEffect(() => {
     setAuthTokenProvider(getAccessToken, setAccessToken, handleRefreshFailure)
@@ -424,7 +402,7 @@ export function useAuthProviderController() {
       if (response.session_absolute_expires_at) setAuthValue('sessionAbsoluteExpiresAt', response.session_absolute_expires_at)
     }
 
-    const userData = providerUser(response, defaultFacilityCode)
+    const userData = providerUser(response)
     if (rust) {
       const exactRefresh = refresh && observation.source.path === '/api/v2/auth/refresh' && observation.source.token === previousToken && previousUser
         && authorizationIdentity(previousUser) === authorizationIdentity(userData) && Boolean(previousUser.passwordChangeRequired) === Boolean(userData.passwordChangeRequired)
@@ -438,7 +416,7 @@ export function useAuthProviderController() {
       if (refresh) clearWorkflowContinuity()
     }
     userRef.current = userData
-    facilityRef.current = userData.facilityCode || defaultFacilityCode
+    facilityRef.current = userData.facilityCode || null
 
     if (user?.id && user.id !== userData.id) {
       void clearCockpitCache('user-change')
@@ -470,7 +448,7 @@ export function useAuthProviderController() {
     }
 
     return userData
-  }, [clearCockpitCache, defaultFacilityCode, facilityCode, user])
+  }, [clearCockpitCache, facilityCode, user])
   useLayoutEffect(() => {
     applyRef.current = applyAuthResponse
     return () => {
@@ -478,7 +456,7 @@ export function useAuthProviderController() {
     }
   }, [applyAuthResponse])
 
-  const login = useCallback(async (email, password, facility, { setup = false } = {}) => {
+  const login = useCallback(async (email, password, { setup = false } = {}) => {
     setError(null)
     if (isRustV2ApiMode()) {
       cancelAuthOperation()
@@ -500,8 +478,8 @@ export function useAuthProviderController() {
         if (setup) {
           const { factorApi } = await import('@/features/auth/api')
           if (controller.signal.aborted || generation !== authLifetime.current.generation) throw new DOMException('Aborted', 'AbortError')
-          response = await factorApi.startSetup({ email, password, facility_code: facility || defaultFacilityCode }, { signal: controller.signal })
-        } else response = await authApi.login(email, password, facility, { signal: controller.signal })
+          response = await factorApi.startSetup({ email, password }, { signal: controller.signal })
+        } else response = await authApi.login(email, password, { signal: controller.signal })
         if (controller.signal.aborted || generation !== authLifetime.current.generation) throw new DOMException('Aborted', 'AbortError')
         if (['factor_required', 'setup_required'].includes(response?.status)) {
           factorRef.current = response; setPendingFactor(response)
@@ -515,15 +493,16 @@ export function useAuthProviderController() {
       } finally { if (authLifetime.current.request === controller) authLifetime.current.request = null }
     }
     try {
-      const response = await authApi.login(email, password, facility)
+      const response = await authApi.login(email, password)
 
       if (response?.mfa_required) {
         setMfaSession(response.mfa_session)
         setMfaUser(response.user || null)
         setMfaEnrollmentRequired(Boolean(response.mfa?.enrollment_required))
         setMfaAvailableMethods(response.mfa || null)
-        if (response.user?.facility_code || facility) {
-          setFacilityCode(response.user?.facility_code || facility)
+        if (response.user?.facility_code) {
+          facilityRef.current = response.user.facility_code
+          setFacilityCodeState(response.user.facility_code)
         }
         return { mfaRequired: true }
       }
@@ -535,8 +514,8 @@ export function useAuthProviderController() {
       notifications.error(errorMessage)
       throw error
     }
-  }, [applyAuthResponse, cancelAuthOperation, clearLocalAuthState, defaultFacilityCode, setFacilityCode])
-  const startPasskeySetup = useCallback((email, password, facility) => login(email, password, facility, { setup: true }), [login])
+  }, [applyAuthResponse, cancelAuthOperation, clearLocalAuthState])
+  const startPasskeySetup = useCallback((email, password) => login(email, password, { setup: true }), [login])
 
   const completeFactorLogin = useCallback((response, grant) => {
     if (!factorRef.current || factorRef.current.login_grant !== grant || !(serverClock(factorRef.current)?.remaining(factorRef.current.expires_at) > 0)) throw new Error('This sign-in request changed or expired. Restart sign-in.')
@@ -549,7 +528,7 @@ export function useAuthProviderController() {
   const cancelPendingLogin = useCallback(() => { cancelAuthOperation(); setError(null) }, [cancelAuthOperation])
 
   const reauthenticate = useCallback(async (email, password, facility, { signal } = {}) => {
-    if (!isRustV2ApiMode()) return login(email, password, facility)
+    if (!isRustV2ApiMode()) return login(email, password)
     if (!user || email !== user.email || facility !== user.facilityCode || authLifetime.current.blocked) throw new Error('The signed-in account changed. Restart confirmation.')
     authLifetime.current.request?.abort()
     const controller = new AbortController(); authLifetime.current.request = controller
@@ -568,7 +547,7 @@ export function useAuthProviderController() {
         if (ordinary) { const proof = ordinarySessionProof(user, result, accessTokenRef.current, result.access_token); continuity = proof.continuity; commandConfirmed = proof.confirmed }
         else continuity = sameProofSession(user, result, accessTokenRef.current, result.access_token, Boolean(password))
       } catch (error) { clearWorkflowContinuity(); authLifetime.current.blocked = true; await clearLocalAuthState('identity-confirmation-scope-changed'); throw error }
-      const adapted = adaptV2AuthTokenResponse({ data: result }); const nextUser = providerUser(adapted, defaultFacilityCode)
+      const adapted = adaptV2AuthTokenResponse({ data: result }); const nextUser = providerUser(adapted)
       const authority = authorizationIdentity(user)
       const previous = currentConfirmedNetworkDecision(transport, authority)
       let networkFailure = null; let continuityPlan = null
@@ -593,7 +572,7 @@ export function useAuthProviderController() {
       if (networkFailure) throw new Error('Identity was verified, but current network access could not be confirmed. Refresh connection status before continuing.')
       return authenticated
     } finally { signal?.removeEventListener('abort', abort); if (authLifetime.current.request === controller) authLifetime.current.request = null }
-  }, [applyAuthResponse, clearLocalAuthState, defaultFacilityCode, login, user])
+  }, [applyAuthResponse, clearLocalAuthState, login, user])
 
   useEffect(() => {
     if (!isRustV2ApiMode() || !user || !sessionReady) return undefined
@@ -609,7 +588,7 @@ export function useAuthProviderController() {
   }, [user, sessionReady, getSessionBudget, logout, refreshAccessToken])
 
   const resetPassword = useCallback(async (email) => {
-    setLoading(true)
+    // The form owns its pending state. The app loading gate unmounts it.
     setError(null)
     try {
       await authApi.requestPasswordReset(email)
@@ -619,8 +598,6 @@ export function useAuthProviderController() {
       setError(errorMessage)
       notifications.error(errorMessage)
       throw error
-    } finally {
-      setLoading(false)
     }
   }, [])
 
@@ -644,7 +621,6 @@ export function useAuthProviderController() {
       logout,
       resetPassword,
       facilityCode,
-      setFacilityCode,
       getAccessToken,
       refreshAccessToken,
       isSessionValid,
@@ -664,7 +640,6 @@ export function useAuthProviderController() {
       loading,
       error,
       facilityCode,
-      setFacilityCode,
       getAccessToken,
       refreshAccessToken,
       isSessionValid,

@@ -49,12 +49,10 @@ async function login() {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Facility-Code': facilityCode,
     },
     body: JSON.stringify({
       email,
       password,
-      facility_code: facilityCode,
     }),
   })
   const cookie = response.headers.getSetCookie?.().join('; ') || response.headers.get('set-cookie') || ''

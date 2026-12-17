@@ -75,6 +75,7 @@ def prepare(ctx):
                       "--offsite-mode", "deny", "--expected-version", "0",
                       "--request-id", str(uuid4()), "--reason-stdin"],
              stdin="Disposable comparison network.\n")
+    # environment.py pins 733d13fd, whose login DTO still requires the site code.
     return {"email": ACTOR_EMAIL, "password": ctx.password, "facility_code": "TRIAL"}
 
 

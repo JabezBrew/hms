@@ -30,7 +30,6 @@ const MAX_DEVICE_LABEL_LEN: usize = 120;
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
-    pub facility_code: String,
 }
 
 pub use hms_domain::auth_assurance::AuthTokenResponse;
@@ -41,9 +40,9 @@ pub struct LogoutResponse {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PasswordResetRequest {
     pub email: String,
-    pub facility_code: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -148,6 +147,7 @@ pub struct RecoveryCodeGenerateResponse {
     request_body = LoginRequest,
     responses(
         (status = 200, description = "Authenticated or restricted factor/setup grant", body = ObjectResponse<hms_domain::auth_assurance::AuthLoginResponse>),
+        (status = 400, description = "Invalid sign-in fields", body = ApiErrorResponse),
         (status = 401, description = "Login failed", body = ApiErrorResponse)
     )
 )]
@@ -173,7 +173,6 @@ pub async fn login(
         &state,
         &payload.email,
         &payload.password,
-        &payload.facility_code,
         device.as_deref(),
         Some(current_request_id()),
     )
@@ -289,15 +288,22 @@ pub async fn update_me(
     tag = "auth",
     request_body = PasswordResetRequest,
     responses(
-        (status = 200, description = "Password reset request accepted", body = ObjectResponse<PasswordResetRequestResponse>)
+        (status = 200, description = "Password reset request accepted", body = ObjectResponse<PasswordResetRequestResponse>),
+        (status = 400, description = "Invalid password reset fields", body = ApiErrorResponse)
     )
 )]
 pub async fn request_password_reset(
     State(state): State<AppState>,
-    Json(payload): Json<PasswordResetRequest>,
+    payload: Result<Json<PasswordResetRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<ObjectResponse<PasswordResetRequestResponse>>, ApiError> {
+    let Json(payload) = payload.map_err(|_| {
+        ApiError::bad_request(
+            "invalid_password_reset_request",
+            "Enter your email address.",
+        )
+    })?;
     let outcome = state
-        .request_password_reset(&payload.email, &payload.facility_code)
+        .request_password_reset(&payload.email)
         .await
         .map_err(|_| ApiError::bad_request("password_reset_failed", "Password reset failed."))?;
 

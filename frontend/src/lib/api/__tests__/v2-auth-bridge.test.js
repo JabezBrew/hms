@@ -46,7 +46,7 @@ describe('Rust V2 auth bridge', () => {
     [['inventory.item.manage', 'system.deployment_capabilities.view'], 'staff'],
   ])('keeps ordinary deployment reads out of privileged role inference: %j → %s', async (permissions, expectedRole) => {
     fetch.mockResolvedValueOnce(json(loginToken(permissions)));
-    const response = await authApi.login('synthetic@example.test', 'Synthetic current password', 'HMS');
+    const response = await authApi.login('synthetic@example.test', 'Synthetic current password');
     expect(response.user.user_type).toBe(expectedRole);
     expect(response.user.admin_access.capabilities).toEqual(permissions);
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -55,13 +55,13 @@ describe('Rust V2 auth bridge', () => {
     const raw = loginToken(['system.deployment_capabilities.view', 'patient.demographics.view']);
     globalThis.fetch.mockResolvedValueOnce(json(raw));
     const signal = new AbortController().signal;
-    const response = await authApi.login('owner@hms.local', 'secret-password', 'HMS', { signal });
+    const response = await authApi.login('owner@hms.local', 'secret-password', { signal });
 
     expect(globalThis.fetch).toHaveBeenCalledWith(
       'http://localhost:8080/api/v2/auth/login',
       expect.objectContaining({
         method: 'POST', credentials: 'include',
-        body: JSON.stringify({ email: 'owner@hms.local', password: 'secret-password', facility_code: 'HMS' }),
+        body: JSON.stringify({ email: 'owner@hms.local', password: 'secret-password' }),
         signal,
       }),
     );
@@ -82,11 +82,12 @@ describe('Rust V2 auth bridge', () => {
     });
   });
 
-  it('uses the configured default facility when the existing login form does not pass one', async () => {
+  it('omits any configured browser facility from sign-in', async () => {
     globalThis.fetch.mockResolvedValueOnce(json(loginToken()));
     await authApi.login('owner@hms.local', 'secret-password');
     const [, request] = globalThis.fetch.mock.calls[0];
-    expect(JSON.parse(request.body)).toMatchObject({ facility_code: 'HMS' });
+    expect(Object.keys(JSON.parse(request.body)).sort()).toEqual(['email', 'password']);
+    expect(request.headers).not.toHaveProperty('X-Facility-Code');
   });
 
   it.each(['missing clock', 'opaque bearer'])('rejects an incomplete current login response: %s', async defect => {
@@ -98,16 +99,15 @@ describe('Rust V2 auth bridge', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects Rust V2 login locally when no facility code is available', async () => {
+  it('uses the facility from the server without any browser configuration', async () => {
     globalThis.window.__HMS_RUNTIME_CONFIG__ = {
       apiMode: 'rust-v2',
       v2ApiBaseUrl: 'http://localhost:8080/api/v2',
     };
 
-    await expect(authApi.login('owner@hms.local', 'secret-password')).rejects.toThrow(
-      'Facility code is required for Rust V2 login',
-    );
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    globalThis.fetch.mockResolvedValueOnce(json(loginToken()));
+    const result = await authApi.login('owner@hms.local', 'secret-password');
+    expect(result.user.facility_code).toBe('HMS');
   });
 
   it('loads the current profile through /api/v2/auth/me', async () => {
@@ -235,7 +235,6 @@ describe('Rust V2 auth bridge', () => {
         method: 'POST',
         body: JSON.stringify({
           email: 'owner@hms.local',
-          facility_code: 'HMS',
         }),
         signal,
       }),
@@ -360,7 +359,7 @@ describe('Rust V2 auth bridge', () => {
     globalThis.fetch.mockRejectedValueOnce(abortError);
 
     await expect(
-      authApi.login('owner@hms.local', 'secret-password', 'HMS', {
+      authApi.login('owner@hms.local', 'secret-password', {
         signal: new AbortController().signal,
       }),
     ).rejects.toBe(abortError);

@@ -4,7 +4,6 @@ import LogIn from 'lucide-react/dist/esm/icons/log-in.js';
 import { isRustV2ApiMode } from "../../lib/api/v2/runtime"
 import { Root as Label } from "@radix-ui/react-label"
 import styles from "../ui/public-control-styles.js"
-import { getDefaultFacilityCode, isMultiFacilityModeEnabled } from "../../lib/runtime-config"
 import { useReducer, useRef, useSyncExternalStore } from "react"
 import { isLoginOffline, subscribeLoginConnection } from './loginConnection'
 
@@ -12,7 +11,6 @@ function createInitialLoginFormState() {
   return {
     email: "",
     password: "",
-    facilityCode: getDefaultFacilityCode() || "",
     showPassword: false,
     isLoading: false,
   }
@@ -36,9 +34,8 @@ export function LoginFields(props) {
 
 function Credentials({ submit, authError, onInputFocus }) {
   const [state, dispatch] = useReducer(loginFormReducer, null, createInitialLoginFormState)
-  const { email, password, facilityCode, showPassword, isLoading } = state
+  const { email, password, showPassword, isLoading } = state
   const isSubmittingRef = useRef(false)
-  const showFacilityCode = isRustV2ApiMode() || isMultiFacilityModeEnabled()
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -49,8 +46,7 @@ function Credentials({ submit, authError, onInputFocus }) {
     dispatch({ type: "patch", patch: { isLoading: true } })
 
     try {
-      const facility = showFacilityCode ? facilityCode.trim().toUpperCase() : undefined
-      await submit(email.trim(), password, facility)
+      await submit(email.trim(), password)
     } catch {
       // Error is already handled in the auth provider
     } finally {
@@ -100,29 +96,6 @@ function Credentials({ submit, authError, onInputFocus }) {
               className={styles.email}
             />
           </div>
-
-          {showFacilityCode && (
-            <div className="space-y-2">
-              <Label data-slot="label" htmlFor="facility-code" className={styles.label}>
-                Facility Code
-              </Label>
-              <input
-                data-slot="input"
-                id="facility-code"
-                placeholder="HMS"
-                type="text"
-                autoCapitalize="characters"
-                autoComplete="organization"
-                onFocus={onInputFocus}
-                autoCorrect="off"
-                disabled={isLoading}
-                value={facilityCode}
-                onChange={(e) => dispatch({ type: "patch", patch: { facilityCode: e.target.value.toUpperCase() } })}
-                required
-                className={styles.facility}
-              />
-            </div>
-          )}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">

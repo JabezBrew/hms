@@ -17,7 +17,7 @@ async function proofPair() {
   const before = token('passkey'); const wire = token('passkey'); wire.user.auth_security.assurance_version += 1;
   let bearer = before.access_token; configureV2ApiClient({ getAccessToken: () => bearer, getFacilityCode: () => 'HMS', canRefreshSession: () => false });
   vi.stubGlobal('fetch', vi.fn(async url => json(new URL(url).pathname.endsWith('/auth/login') ? before : wire)));
-  const initial = await factorApi.login({ email: 'synthetic@example.test', password: 'Synthetic password', facility_code: 'HMS' });
+  const initial = await factorApi.login({ email: 'synthetic@example.test', password: 'Synthetic password' });
   const actor = providerUser(adaptV2AuthTokenResponse({ data: initial })); const next = await factorApi.stepUpVerify({ challenge_id: '99999999-0000-4000-8000-000000000004', credential: {} });
   return { before: initial, actor, next };
 }

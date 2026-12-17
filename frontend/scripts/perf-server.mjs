@@ -25,8 +25,6 @@ const CONFIG = {
   HMS_API_MODE: 'rust-v2',
   V2_API_BASE_URL: '/api/v2',
   WS_URL: '',
-  DEFAULT_FACILITY_CODE: '',
-  MULTI_FACILITY_MODE: 'false',
   RUM_ENABLED: 'false',
   OPS_DASHBOARD_HOSTS: '',
   HMS_HOSPITAL_EDGE: '',

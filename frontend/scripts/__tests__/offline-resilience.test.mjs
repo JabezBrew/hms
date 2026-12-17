@@ -15,7 +15,6 @@ test('offline shell requires a visible explanation and no enabled credential or 
     <p role="status">You’re offline. Reconnect to sign in.</p>
     <form>
       <input id="email" disabled>
-      <input id="facility-code" disabled>
       <input id="password" disabled>
       <button type="submit" disabled>Sign In</button>
       <button type="submit" value="setup" disabled>Setup</button>

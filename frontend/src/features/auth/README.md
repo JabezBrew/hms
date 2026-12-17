@@ -1,7 +1,8 @@
 # Rust authentication and account security
 
 Staff sign in with their email and password. This applies to administrators
-and users with sensitive permissions. The login form has no enrollment action.
+and users with sensitive permissions. Password recovery takes an email address.
+The server determines the facility. The login form has no enrollment action.
 Security settings expose password changes and session management.
 
 The server projects both passkey flags as false. Same-session confirmation

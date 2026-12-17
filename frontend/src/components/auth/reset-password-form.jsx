@@ -3,7 +3,6 @@ import { useAuth } from "../../lib/auth.jsx"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { Label } from "../ui/label"
-import { notifications } from "../../lib/notifications"
 
 export function ResetPasswordForm() {
   const [email, setEmail] = useState("")
@@ -16,9 +15,8 @@ export function ResetPasswordForm() {
     setIsLoading(true)
 
     try {
-      await resetPassword(email)
+      await resetPassword(email.trim())
       setIsSubmitted(true)
-      notifications.success("Password reset instructions sent to your email")
     } catch (error) {
       // Error is already handled in the auth provider
     } finally {
@@ -34,7 +32,7 @@ export function ResetPasswordForm() {
             Check your email
           </h1>
           <p className="text-sm text-muted-foreground">
-            We've sent you a link to reset your password.
+            If there’s an account for this email at this facility, you’ll receive a password reset link.
           </p>
         </div>
         <Button asChild>

@@ -158,8 +158,6 @@ export function checkPublicShell(view = window) {
     return rect.width > 0 && rect.height > 0 && element.contains(hit)
   }
   const controls = [email, password, signIn, reveal]
-  const facility = form.querySelector('#facility-code')
-  if (facility) controls.push(facility)
   const ready = () => controls.every(actionable) && email.value === '' && password.value === ''
   if (!ready()) return false
   reveal.click()

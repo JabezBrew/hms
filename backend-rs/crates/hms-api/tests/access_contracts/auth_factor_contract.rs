@@ -147,7 +147,7 @@ async fn admission_only_actor_can_choose_real_first_factor_without_restricting_o
         app,
         None,
         "/api/v2/auth/setup/start",
-        json!({"email":"factor-target@hms.local","password":"ChangeMe123!","facility_code":"HMS"}),
+        json!({"email":"factor-target@hms.local","password":"ChangeMe123!"}),
     )
     .await;
     assert_eq!(setup.status(), StatusCode::OK);

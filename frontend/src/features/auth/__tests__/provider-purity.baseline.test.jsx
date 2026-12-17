@@ -30,7 +30,7 @@ afterEach(() => {
 it('persists one explicit password-requirement transition under React StrictMode replay', async () => {
   const hook = renderHook(() => useAuthProviderController(), { wrapper: StrictMode });
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
-  await act(async () => hook.result.current.login('synthetic@example.test', 'Synthetic private password', 'HMS'));
+  await act(async () => hook.result.current.login('synthetic@example.test', 'Synthetic private password'));
   expect(hook.result.current.user.passwordChangeRequired).toBe(true);
   const storage = vi.spyOn(localStorage, 'setItem');
   act(() => hook.result.current.clearPasswordChangeRequirement());

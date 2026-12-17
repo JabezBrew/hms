@@ -17,7 +17,7 @@ const pending = () => new Promise(() => {});
 const stored = () => [...fixture.records.values()].map(record => record.value.metadata);
 const syntheticId = '25252525-2525-4252-8252-252525252525';
 const service = { id: syntheticId, code: 'SYNTHETIC_CODE', name: 'Synthetic service', is_active: true, default_duration_minutes: 30 };
-const capabilities = { profile_label: 'Hospital', features: { appointments: true }, facility_code: 'SYNTHETIC', capabilities: { facility_switcher: true } };
+const capabilities = { profile_label: 'Hospital', features: { appointments: true }, facility_code: 'SYNTHETIC', capabilities: {} };
 
 beforeEach(() => { fixture = catalogFixture(); });
 afterEach(() => {

@@ -31,7 +31,7 @@ def _run(label, args, env, *, stdin=None, timeout=30):
     return result.stdout.strip()
 
 
-def _login(origin, email, password, facility):
+def _login(origin, email, password):
     url = urlsplit(origin)
     if (url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port
             or url.username or url.password or url.path not in ("", "/") or url.query or url.fragment):
@@ -39,7 +39,7 @@ def _login(origin, email, password, facility):
     client = http.client.HTTPConnection(url.hostname, url.port, timeout=20)
     try:
         client.request("POST", "/api/v2/auth/login",
-                       json.dumps({"email": email, "password": password, "facility_code": facility}),
+                       json.dumps({"email": email, "password": password}),
                        {"Content-Type": "application/json"})
         reply = client.getresponse()
         body = reply.read(128 * 1024)
@@ -163,8 +163,7 @@ class Dataset:
     def login(self, origin):
         tokens = {}
         for name, user_id in self.actors.items():
-            facility = "GOLABF" if name == "foreign" else "GOLAB"
-            status, data = _login(origin, name + "@trial.invalid", self.password, facility)
+            status, data = _login(origin, name + "@trial.invalid", self.password)
             if name == "foreign":
                 if status != 401:
                     raise FixtureError("Rust did not refuse foreign-facility login")

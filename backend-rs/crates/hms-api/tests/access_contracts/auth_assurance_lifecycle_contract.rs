@@ -178,8 +178,7 @@ async fn optional_first_factor_uses_explicit_password_setup_without_changing_log
         .fetch_one(&pool)
         .await
         .unwrap();
-    let setup_body =
-        json!({"email":"limited@hms.local","password":"ChangeMe123!","facility_code":"HMS"});
+    let setup_body = json!({"email":"limited@hms.local","password":"ChangeMe123!"});
     let response =
         fixture_json_post(&app, None, "/api/v2/auth/setup/start", setup_body.clone()).await;
     assert!(!response.headers().contains_key(SET_COOKIE));

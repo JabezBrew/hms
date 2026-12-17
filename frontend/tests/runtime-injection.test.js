@@ -64,10 +64,10 @@ describe('container runtime configuration', () => {
       HMS_HOSPITAL_EDGE: 'true',
       V2_API_BASE_URL: '/custom/v2',
       WS_URL: 'wss://example.test',
-      DEFAULT_FACILITY_CODE: hostile,
+      DEFAULT_FACILITY_CODE: 'OLD',
       MULTI_FACILITY_MODE: 'true',
       RUM_ENABLED: '1',
-      OPS_DASHBOARD_HOSTS: 'one.test,two.test',
+      OPS_DASHBOARD_HOSTS: hostile,
     })
     expect(renderedConfig()).toEqual({
       apiBaseUrl: '/custom',
@@ -75,10 +75,8 @@ describe('container runtime configuration', () => {
       v2ApiBaseUrl: '/custom/v2',
       hospitalEdge: 'true',
       wsUrl: 'wss://example.test',
-      defaultFacilityCode: hostile,
-      multiFacilityMode: 'true',
       rumEnabled: '1',
-      opsDashboardHosts: 'one.test,two.test',
+      opsDashboardHosts: hostile,
     })
   })
 
@@ -87,7 +85,7 @@ describe('container runtime configuration', () => {
     const previous = window.__HMS_RUNTIME_CONFIG__
     try {
       window.__HMS_RUNTIME_CONFIG__ = renderedConfig()
-      expect(window.__HMS_RUNTIME_CONFIG__.defaultFacilityCode).toBe('OLD')
+      expect(window.__HMS_RUNTIME_CONFIG__).not.toHaveProperty('defaultFacilityCode')
       expect(isHospitalEdge()).toBe(true)
       start()
       window.__HMS_RUNTIME_CONFIG__ = renderedConfig()
@@ -101,8 +99,6 @@ describe('container runtime configuration', () => {
       v2ApiBaseUrl: '/api/v2',
       hospitalEdge: '',
       wsUrl: '',
-      defaultFacilityCode: '',
-      multiFacilityMode: 'false',
       rumEnabled: 'false',
       opsDashboardHosts: '',
     })

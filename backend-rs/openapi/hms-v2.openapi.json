@@ -31120,17 +31120,13 @@
           "email": {
             "type": "string"
           },
-          "facility_code": {
-            "type": "string"
-          },
           "password": {
             "type": "string"
           }
         },
         "required": [
           "email",
-          "password",
-          "facility_code"
+          "password"
         ],
         "type": "object"
       },
@@ -50241,17 +50237,14 @@
         "type": "object"
       },
       "PasswordResetRequest": {
+        "additionalProperties": false,
         "properties": {
           "email": {
-            "type": "string"
-          },
-          "facility_code": {
             "type": "string"
           }
         },
         "required": [
-          "email",
-          "facility_code"
+          "email"
         ],
         "type": "object"
       },
@@ -73832,6 +73825,16 @@
             },
             "description": "Authenticated password session"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid sign-in fields"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -74150,6 +74153,16 @@
               }
             },
             "description": "Password reset request accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid password reset fields"
           }
         },
         "tags": [

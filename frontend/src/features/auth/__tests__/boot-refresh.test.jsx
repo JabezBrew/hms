@@ -103,7 +103,7 @@ async function expectPaused() {
   expect(calls(networkPath).length).toBe(0);
 }
 
-it.each(['stored', 'default'])('adopts one early refresh under StrictMode and waits for network proof, %s facility', async source => {
+it.each(['stored', 'missing'])('adopts one early refresh under StrictMode and waits for network proof, %s facility', async source => {
   if (source === 'stored') {
     window.__HMS_RUNTIME_CONFIG__.defaultFacilityCode = 'OTHER';
     storedUser();
@@ -119,7 +119,7 @@ it.each(['stored', 'default'])('adopts one early refresh under StrictMode and wa
   const headers = new Headers(options.headers);
   expect(headers.has('Authorization')).toBe(false);
   expect(headers.has('X-HMS-CSRF')).toBe(true);
-  expect(headers.get('X-Facility-Code')).toBe('HMS');
+  expect(headers.has('X-Facility-Code')).toBe(false);
   await expectPaused();
 
   mount();
@@ -199,11 +199,12 @@ it.each(['sign out', 'facility change', 'unmount'])('discards a late successful 
   await waitFor(() => expect(auth?.loading).toBe(true));
   if (change === 'unmount') view.unmount();
   if (change === 'sign out') await act(async () => { await auth.logout(true); });
-  if (change === 'facility change') act(() => auth.setFacilityCode('OTHER'));
+  const replacement = JSON.stringify({ id: actor, facilityCode: 'OTHER' });
+  if (change === 'facility change') setAuthValue('user', replacement);
   await act(async () => refresh.resolve(json(clockToken())));
   expect(auth.user).toBeNull();
   expect(auth.getAccessToken()).toBeNull();
-  expect(getAuthValue('user')).toBe(change === 'sign out' ? null : hint);
+  expect(getAuthValue('user')).toBe(change === 'sign out' ? null : change === 'facility change' ? replacement : hint);
   if (change !== 'unmount') expect(auth.loading).toBe(false);
   expect(calls(networkPath).length).toBe(0);
   expect(calls(refreshPath).length).toBe(1);

@@ -13,7 +13,6 @@ const BASE_URL = (process.env.HMS_FRONTEND_BASE_URL || 'http://127.0.0.1:4174').
 const API_BASE_URL = (process.env.HMS_FRONTEND_PERF_API_BASE_URL || BASE_URL).replace(/\/$/, '')
 const EMAIL = process.env.HMS_FRONTEND_PERF_EMAIL || 'owner@hms.local'
 const PASSWORD = process.env.HMS_FRONTEND_PERF_PASSWORD || 'ChangeMe123!'
-const FACILITY_CODE = process.env.HMS_FRONTEND_PERF_FACILITY || 'HMS'
 const CONFIGURED_PATIENT_ID = process.env.HMS_FRONTEND_PERF_PATIENT_ID || ''
 const CPU_THROTTLE_RATE = Number(process.env.HMS_FRONTEND_PERF_CPU_THROTTLE || 4)
 const OUTPUT_PATH = process.env.HMS_FRONTEND_PERF_OUT || '/private/tmp/hms-frontend-runtime-perf.json'
@@ -115,8 +114,6 @@ async function installRuntimeConfig(page) {
     apiMode: process.env.HMS_FRONTEND_RUNTIME_API_MODE || 'rust-v2',
     v2ApiBaseUrl: process.env.HMS_FRONTEND_RUNTIME_V2_API_BASE_URL || '/api/v2',
     wsUrl: process.env.HMS_FRONTEND_RUNTIME_WS_URL || '',
-    defaultFacilityCode: FACILITY_CODE,
-    multiFacilityMode: process.env.HMS_FRONTEND_RUNTIME_MULTI_FACILITY || 'false',
     rumEnabled: process.env.HMS_FRONTEND_RUNTIME_RUM_ENABLED || 'false',
     opsDashboardHosts: process.env.HMS_FRONTEND_RUNTIME_OPS_HOSTS || '',
   }
@@ -239,14 +236,6 @@ function summarizeMeasurement(raw, startedAt, readyAt, extras = {}) {
   }
 }
 
-async function fillOptional(locator, value) {
-  if (await locator.count() === 0) {
-    return false
-  }
-  await locator.first().fill(value)
-  return true
-}
-
 async function fetchJsonFromApi(pathName, token) {
   const response = await fetch(new URL(pathName, API_BASE_URL), {
     headers: {
@@ -270,7 +259,6 @@ async function createProbeAccessToken() {
     body: JSON.stringify({
       email: EMAIL,
       password: PASSWORD,
-      facility_code: FACILITY_CODE,
     }),
   })
   if (!response.ok) {
@@ -326,7 +314,6 @@ async function loginToApp(page) {
   const startedAt = performance.now()
   await page.goto(`${BASE_URL}/login`, { waitUntil: 'domcontentloaded' })
   await page.getByLabel(/email address/i).fill(EMAIL)
-  await fillOptional(page.getByLabel(/facility code/i), FACILITY_CODE)
   await page.getByLabel(/^password$/i).fill(PASSWORD)
   await page.getByRole('button', { name: /sign in/i }).click()
   await page.waitForURL((url) => url.pathname !== '/login', { timeout: READY_TIMEOUT_MS })
@@ -566,7 +553,6 @@ async function main() {
       viewport: '1366x768',
       credentials: {
         email_domain: EMAIL.split('@')[1] || null,
-        facility_code: FACILITY_CODE,
       },
       login,
       app_shell: appShell,

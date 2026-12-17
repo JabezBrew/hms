@@ -2087,12 +2087,11 @@ impl AppState {
         &self,
         email: &str,
         password: &str,
-        facility: &str,
         device: Option<&str>,
         request: Option<String>,
     ) -> Result<Option<LoginOutcome>> {
         let Some((user, password_at)) = self
-            .verify_login_credentials(email, password, facility, device, request.clone())
+            .verify_login_credentials(email, password, device, request.clone())
             .await?
         else {
             return Ok(None);
@@ -2108,53 +2107,13 @@ impl AppState {
         &self,
         email: &str,
         password: &str,
-        facility_code: &str,
         device_label: Option<&str>,
         request_id: Option<String>,
     ) -> Result<Option<(UserAccount, DateTime<Utc>)>> {
-        if !self
-            .inner
-            .config
-            .facility_code
-            .eq_ignore_ascii_case(facility_code.trim())
-        {
-            let Some(reservation) = hms_db::auth::reserve_login_attempt(
-                &self.inner.pool,
-                self.inner.facility_id,
-                "auth_facility",
-                Some(self.inner.facility_id),
-            )
-            .await?
-            else {
-                return Ok(None);
-            };
-            if !hms_db::auth::complete_login_attempt(&self.inner.pool, reservation, true).await? {
-                return Ok(None);
-            }
-            hms_db::auth::insert_login_failure_audit(
-                &self.inner.pool,
-                NewAuthAuditEvent {
-                    facility_id: self.inner.facility_id,
-                    actor_user_id: None,
-                    request_id,
-                    event_type: "auth.login.failed".to_owned(),
-                    resource_type: "auth_facility".to_owned(),
-                    resource_id: Some(self.inner.facility_id),
-                    metadata: serde_json::json!({
-                        "severity": "medium",
-                        "outcome": "failed",
-                        "resolution": "invalid_facility"
-                    }),
-                },
-            )
-            .await?;
-            return Ok(None);
-        }
-
         let user = hms_db::auth::user_by_email_and_facility(
             &self.inner.pool,
             email.trim(),
-            facility_code.trim(),
+            self.inner.facility_id,
         )
         .await?;
         let Some(user) = user else {
@@ -2335,27 +2294,11 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn request_password_reset(
-        &self,
-        email: &str,
-        facility_code: &str,
-    ) -> Result<PasswordResetRequestOutcome> {
-        if !self
-            .inner
-            .config
-            .facility_code
-            .eq_ignore_ascii_case(facility_code.trim())
-        {
-            return Ok(PasswordResetRequestOutcome {
-                accepted: true,
-                debug_token: None,
-            });
-        }
-
+    pub async fn request_password_reset(&self, email: &str) -> Result<PasswordResetRequestOutcome> {
         let Some(user) = hms_db::auth::user_by_email_and_facility(
             &self.inner.pool,
             email.trim(),
-            facility_code.trim(),
+            self.inner.facility_id,
         )
         .await?
         else {

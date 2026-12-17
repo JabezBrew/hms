@@ -1,5 +1,4 @@
 import { getAuthValue } from '../auth-storage'
-import { getDefaultFacilityCode } from '../runtime-config'
 import { isRustV2ApiMode } from '../api/v2/runtime'
 import { beginV2BootRefresh, hasV2RefreshSessionHint } from '../api/v2/session'
 
@@ -20,7 +19,7 @@ export function beginBootRefresh() {
   let facility
   try {
     if (!hasV2RefreshSessionHint()) return false
-    facility = parseStoredUser(stored).facilityCode || getDefaultFacilityCode()
+    facility = parseStoredUser(stored).facilityCode || null
   } catch {
     // Malformed metadata is handled by the provider's normal cleanup path.
     return false

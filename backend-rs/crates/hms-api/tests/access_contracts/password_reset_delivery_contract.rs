@@ -1,22 +1,20 @@
 use crate::support::*;
 use hms_api::config::AccountSetupDeliveryMode;
 
-async fn request_reset(app: &TestApp, email: &str, facility: &str) -> Value {
-    let response = raw_reset_request(app, email, facility).await;
+async fn request_reset(app: &TestApp, email: &str) -> Value {
+    let response = raw_reset_request(app, email).await;
     assert_eq!(response.status(), StatusCode::OK);
     json_body(response).await
 }
 
-async fn raw_reset_request(app: &TestApp, email: &str, facility: &str) -> axum::response::Response {
+async fn raw_reset_request(app: &TestApp, email: &str) -> axum::response::Response {
     app.clone()
         .oneshot(
             Request::builder()
                 .method(Method::POST)
                 .uri("/api/v2/auth/password-reset/request")
                 .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({ "email": email, "facility_code": facility }).to_string(),
-                ))
+                .body(Body::from(json!({ "email": email }).to_string()))
                 .unwrap(),
         )
         .await
@@ -41,11 +39,11 @@ async fn forced_password_bearer(app: &TestApp) -> String {
 async fn reset_links_reach_the_trusted_sink_without_token_persistence_and_have_a_separate_budget() {
     let app = app().await;
     let user_id = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
-    let missing = request_reset(&app, "missing@hms.local", "HMS").await;
+    let missing = request_reset(&app, "missing@hms.local").await;
     assert_eq!(missing["data"]["accepted"], true);
     assert!(missing["data"]["debug_token"].is_null());
     for _ in 0..10 {
-        let response = request_reset(&app, "limited@hms.local", "HMS").await;
+        let response = request_reset(&app, "limited@hms.local").await;
         let delivered = app
             .state()
             .latest_test_password_reset_delivery(user_id)
@@ -74,7 +72,7 @@ async fn reset_links_reach_the_trusted_sink_without_token_persistence_and_have_a
         .state()
         .latest_test_password_reset_delivery(user_id)
         .unwrap();
-    let limited = request_reset(&app, "limited@hms.local", "HMS").await;
+    let limited = request_reset(&app, "limited@hms.local").await;
     assert_eq!(limited, missing);
     assert_eq!(
         app.state()
@@ -108,7 +106,7 @@ async fn reset_request_event_insert_failure_leaves_no_token_or_delivery() {
     .await
     .unwrap();
 
-    let response = raw_reset_request(&app, "limited@hms.local", "HMS").await;
+    let response = raw_reset_request(&app, "limited@hms.local").await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         json_body(response).await["error"]["code"],
@@ -130,7 +128,7 @@ async fn reset_request_event_insert_failure_leaves_no_token_or_delivery() {
         .execute(&pool)
         .await
         .unwrap();
-    let response = request_reset(&app, "limited@hms.local", "HMS").await;
+    let response = request_reset(&app, "limited@hms.local").await;
     assert_eq!(response["data"]["accepted"], true);
     assert!(app
         .state()
@@ -206,7 +204,7 @@ async fn reset_webhook_is_off_request_path_does_not_redirect_and_hides_the_token
     // A held webhook response cannot hold the HTTP request open.
     let response = tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        request_reset(&app, "limited@hms.local", "HMS"),
+        request_reset(&app, "limited@hms.local"),
     )
     .await
     .unwrap();
@@ -231,15 +229,9 @@ async fn reset_webhook_is_off_request_path_does_not_redirect_and_hides_the_token
     // accepts generically without issuing another unreachable token or taking
     // a password-hashing permit.
     for _ in 0..3 {
-        assert_eq!(
-            request_reset(&app, "limited@hms.local", "HMS").await,
-            response
-        );
+        assert_eq!(request_reset(&app, "limited@hms.local").await, response);
     }
-    assert_eq!(
-        request_reset(&app, "limited@hms.local", "HMS").await,
-        response
-    );
+    assert_eq!(request_reset(&app, "limited@hms.local").await, response);
     let tokens: i64 = sqlx::query_scalar("SELECT count(*) FROM password_reset_tokens")
         .fetch_one(&app.db_pool().await)
         .await
@@ -268,7 +260,7 @@ async fn disabled_delivery_accepts_without_issuing_unreachable_reset_tokens() {
     config.environment = "staging".to_owned();
     config.account_setup_delivery.mode = AccountSetupDeliveryMode::Disabled;
     let app = app_with_config(config, database).await;
-    let response = request_reset(&app, "limited@hms.local", "HMS").await;
+    let response = request_reset(&app, "limited@hms.local").await;
     assert_eq!(response["data"]["accepted"], true);
     assert!(response["data"]["debug_token"].is_null());
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM password_reset_tokens")
@@ -298,8 +290,8 @@ async fn finish_reset(app: &TestApp, token: &str, password: &str) -> StatusCode 
 #[tokio::test]
 async fn completing_one_reset_invalidates_every_previously_delivered_link() {
     let app = app().await;
-    let first = request_reset(&app, "limited@hms.local", "HMS").await;
-    let second = request_reset(&app, "limited@hms.local", "HMS").await;
+    let first = request_reset(&app, "limited@hms.local").await;
+    let second = request_reset(&app, "limited@hms.local").await;
     let first = first["data"]["debug_token"].as_str().unwrap();
     let second = second["data"]["debug_token"].as_str().unwrap();
     assert_eq!(
@@ -318,7 +310,7 @@ async fn completing_one_reset_invalidates_every_previously_delivered_link() {
     .await
     .unwrap();
     assert_eq!(remaining, 0);
-    let third = request_reset(&app, "limited@hms.local", "HMS").await;
+    let third = request_reset(&app, "limited@hms.local").await;
     assert_eq!(
         finish_reset(
             &app,
@@ -341,8 +333,8 @@ async fn distinct_delivered_links_race_as_one_atomic_password_change() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    let first = request_reset(&app, "limited@hms.local", "HMS").await;
-    let second = request_reset(&app, "limited@hms.local", "HMS").await;
+    let first = request_reset(&app, "limited@hms.local").await;
+    let second = request_reset(&app, "limited@hms.local").await;
     let first = first["data"]["debug_token"].as_str().unwrap();
     let second = second["data"]["debug_token"].as_str().unwrap();
     let statuses = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -377,7 +369,7 @@ async fn distinct_delivered_links_race_as_one_atomic_password_change() {
 async fn signed_in_password_change_revokes_previously_delivered_reset_links() {
     let app = app().await;
     let bearer = forced_password_bearer(&app).await;
-    let old_link = request_reset(&app, "limited@hms.local", "HMS").await;
+    let old_link = request_reset(&app, "limited@hms.local").await;
     let response = app.clone().oneshot(Request::builder().method(Method::POST)
         .uri("/api/v2/auth/password").header(AUTHORIZATION, bearer)
         .header("content-type", "application/json")

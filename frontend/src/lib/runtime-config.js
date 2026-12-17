@@ -1,5 +1,4 @@
 const PLACEHOLDER_PATTERN = /^\$[A-Z0-9_]+$/;
-const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
 
 function normalizeString(value) {
   if (value == null) {
@@ -82,22 +81,10 @@ export function getWebSocketBaseUrl() {
   return 'ws://localhost:8000';
 }
 
-export function getDefaultFacilityCode() {
-  const facilityCode = getConfigValue('defaultFacilityCode', 'VITE_DEFAULT_FACILITY_CODE');
-  return facilityCode ? facilityCode.toUpperCase() : null;
-}
-
-export function isMultiFacilityModeEnabled() {
-  const configured = getConfigValue('multiFacilityMode', 'VITE_MULTI_FACILITY_MODE');
-  return configured ? TRUE_VALUES.has(configured.toLowerCase()) : false;
-}
-
 export function getRuntimeConfig() {
   return {
     apiBaseUrl: getApiBaseUrl(),
     apiBasePathname: getApiBasePathname(),
     wsUrl: getWebSocketBaseUrl(),
-    defaultFacilityCode: getDefaultFacilityCode(),
-    multiFacilityMode: isMultiFacilityModeEnabled(),
   };
 }

@@ -2,13 +2,18 @@
 
 Status: active performance harness
 Owner: Performance Engineering
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 Scope: k6/Locust load tests, Rust V2 performance regression wrapper, reporter, and baselines.
 
 The active HMS backend is Rust V2. Use `k6-rust-v2-realistic.js` for current
 load testing. The older `k6-test.js`, `k6-smoke.js`, `k6-debug.js`, and
 `locustfile.py` still target legacy Django `/api/...` paths and should only be
 used for explicit legacy-backend work.
+
+The separate Python/Rust comparison [pins its Rust image](python-rust/environment.py)
+to revision `733d13fd07f6`. That revision requires `facility_code` set to
+`TRIAL` in the comparison fixture’s login body. Current Rust V2 sign-in
+accepts email and password only.
 
 The V2 suite is designed to model real hospital use: logged-in concurrent staff,
 role-weighted workflows, realistic think time, bounded V2 list endpoints, shared
@@ -168,6 +173,10 @@ accounts use `HMS_LOAD_<ROLE>_EMAIL` and `HMS_LOAD_<ROLE>_PASSWORD` with
 `NURSE`, `DOCTOR`, `RECEPTION`, `LAB`, `PHARMACY`, `BILLING` and `ADMIN`.
 The medium gate provisions its own role-specific sessions.
 
+Set `HMS_LOAD_FACILITY_CODE` to the facility configured at the target API.
+The server determines the facility at sign-in. The k6 login body contains
+only email and password. Login and session refresh omit `X-Facility-Code`.
+
 ## Rust V2 Runs
 
 Local read-only smoke:
@@ -232,7 +241,7 @@ Override soak duration with `HMS_LOAD_SOAK_HOLD_DURATION=2h`.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HMS_LOAD_BASE_URL` | `http://127.0.0.1:8080` | API origin, without `/api/v2`. |
-| `HMS_LOAD_FACILITY_CODE` | `HMS` | Facility code sent to auth and request context. |
+| `HMS_LOAD_FACILITY_CODE` | `HMS` | Sent as `X-Facility-Code` on requests with a session. Medium runs also check it against each account’s `auth/me` response. |
 | `HMS_LOAD_PROFILE` | `smoke` | One of the profiles above. |
 | `HMS_LOAD_WORKFLOWS` | all | Comma-separated subset: `reception,doctor,nurse,lab,pharmacy,billing,admin`. |
 | `HMS_LOAD_ENABLE_WRITES` | false | Enables synthetic patient, visit, triage, note, vitals, lab, pharmacy, and billing writes. |

@@ -2,10 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getApiBasePathname,
   getApiBaseUrl,
-  getDefaultFacilityCode,
   getRuntimeConfig,
   getWebSocketBaseUrl,
-  isMultiFacilityModeEnabled,
 } from '../runtime-config';
 
 describe('runtime-config', () => {
@@ -46,8 +44,6 @@ describe('runtime-config', () => {
 
     expect(getApiBaseUrl()).toBe('/api');
     expect(getApiBasePathname()).toBe('/api');
-    expect(getDefaultFacilityCode()).toBeNull();
-    expect(isMultiFacilityModeEnabled()).toBe(false);
   });
 
   it('prefers runtime-config values over build-time defaults', () => {
@@ -61,8 +57,6 @@ describe('runtime-config', () => {
     expect(getApiBaseUrl()).toBe('https://api.example.com/api');
     expect(getApiBasePathname()).toBe('/api');
     expect(getWebSocketBaseUrl()).toBe('wss://realtime.example.com');
-    expect(getDefaultFacilityCode()).toBe('MAIN');
-    expect(isMultiFacilityModeEnabled()).toBe(true);
   });
 
   it('derives websocket URL from absolute API base when no explicit ws URL is configured', () => {
@@ -73,7 +67,7 @@ describe('runtime-config', () => {
     expect(getWebSocketBaseUrl()).toBe('wss://api.example.com');
   });
 
-  it('returns a normalized runtime config snapshot', () => {
+  it('ignores browser facility overrides in the runtime config snapshot', () => {
     globalThis.window.__HMS_RUNTIME_CONFIG__ = {
       apiBaseUrl: 'https://api.example.com/api/',
       defaultFacilityCode: 'satellite',
@@ -84,8 +78,6 @@ describe('runtime-config', () => {
       apiBaseUrl: 'https://api.example.com/api',
       apiBasePathname: '/api',
       wsUrl: 'wss://api.example.com',
-      defaultFacilityCode: 'SATELLITE',
-      multiFacilityMode: true,
     });
   });
 });

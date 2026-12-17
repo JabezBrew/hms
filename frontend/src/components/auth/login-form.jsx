@@ -11,10 +11,8 @@ const MFAChallenge = lazy(() => import('./MFAChallenge').then(({ MFAChallenge })
 export function LoginForm({ connect, onInputFocus }) {
   const { login, mfaSession, pendingFactor, cancelPendingLogin, error } = useAuth()
   const navigate = useNavigate()
-  const submit = useCallback(async (email, password, facility) => {
-    const response = facility === undefined
-      ? await login(email, password)
-      : await login(email, password, facility)
+  const submit = useCallback(async (email, password) => {
+    const response = await login(email, password)
     if (response?.mfaRequired) return
     notifications.success('Logged in successfully')
     navigate('/')

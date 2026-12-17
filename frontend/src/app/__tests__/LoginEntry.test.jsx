@@ -53,7 +53,7 @@ function entry(runtime, early = true) {
 function completeForm() {
   fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'synthetic@example.test' } })
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Synthetic sign-in' } })
-  expect(screen.getByLabelText('Facility Code')).toHaveValue('HMS')
+  expect(screen.queryByLabelText('Facility Code')).not.toBeInTheDocument()
 }
 
 it('keeps the same focused fields as the real provider connects', async () => {
@@ -193,6 +193,27 @@ it.each([
   render(entry(App, false))
   expect(await screen.findByRole('heading', { name: title })).toBeVisible()
   expect(requests).toHaveLength(0)
+})
+
+it('keeps the recovery form mounted until it can confirm the email-only request', async () => {
+  vi.stubGlobal('location', new URL('/reset-password', 'http://localhost'))
+  let resolveRequest
+  const reply = new Promise(resolve => { resolveRequest = resolve })
+  vi.stubGlobal('fetch', async (url, options) => {
+    requests.push(new URL(url).pathname)
+    expect(Object.keys(JSON.parse(options.body))).toEqual(['email'])
+    expect(new Headers(options.headers).has('X-Facility-Code')).toBe(false)
+    return reply
+  })
+  render(entry(App, false))
+  const email = await screen.findByLabelText('Email')
+  fireEvent.change(email, { target: { value: 'synthetic@example.test' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+  await waitFor(() => expect(requests).toEqual(['/api/v2/auth/password-reset/request']))
+  expect(email).toBeDisabled()
+  await act(async () => resolveRequest(json({ accepted: true })))
+  expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Back to login' })).toHaveAttribute('href', '/login')
 })
 
 it('routes an early successful submit through the forced password change gate', async () => {

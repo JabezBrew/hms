@@ -877,7 +877,6 @@ function loginWithCredentials(role, credential) {
     body: {
       email: credential.email,
       password: credential.password,
-      facility_code: FACILITY_CODE,
     },
     expected: [200],
     tags: { auth_action: 'login' },
@@ -952,7 +951,7 @@ function request(method, path, opts) {
   };
   const headers = {
     'Content-Type': 'application/json',
-    'X-Facility-Code': FACILITY_CODE,
+    ...(opts.session ? { 'X-Facility-Code': FACILITY_CODE } : {}),
     'X-Device-Label': 'k6-rust-v2-load-test',
     ...(opts.headers || {}),
   };

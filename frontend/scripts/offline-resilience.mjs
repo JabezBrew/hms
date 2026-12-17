@@ -15,7 +15,7 @@ export function checkOfflineShell(view = window) {
       && rect.left >= 0 && rect.right <= view.innerWidth
   })
   const controls = view.document.querySelectorAll(
-    '#email, #password, #facility-code, form button[type="submit"], form button:not([type]), form input[type="submit"]',
+    '#email, #password, form button[type="submit"], form button:not([type]), form input[type="submit"]',
   )
   return notice && [...controls].every(node => node.matches(':disabled') || node.closest('[inert]'))
     ? view.performance.now() : false
@@ -124,7 +124,8 @@ async function checkRecovery(page) {
   const ready = await shellTime(page, checkPublicShell)
   return ready !== null && await page.evaluate(() => navigator.onLine === true
     && ![...document.querySelectorAll('[role="alert"], [role="status"]')].some(node => /\boffline\b/i.test(node.textContent))
-    && ['#facility-code', 'button[value="setup"]'].every(selector => document.querySelector(selector)?.matches(':enabled')))
+    && !document.querySelector('#facility-code')
+    && document.querySelector('button[type="submit"]')?.matches(':enabled'))
 }
 
 async function prepareOfflineTab(context, page, workerCdp, origin) {

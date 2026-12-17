@@ -45,9 +45,7 @@ describe('toolbar connectivity status', () => {
   it.each([true, false])('keeps one polite live region and working search in clinical=%s', (clinical) => {
     const { status, changeLink } = renderToolbar(clinical)
     const search = screen.getByRole('button', { name: /Search patients/ })
-    const facility = screen.getByRole('button', { name: 'Facility: MAIN' })
-    expect(facility).toHaveTextContent('MAIN')
-    expect(facility).toHaveClass(clinical ? 'bg-white/10' : 'bg-card')
+    expect(screen.queryByRole('button', { name: /^facility:/i })).not.toBeInTheDocument()
     search.focus()
     expect(status).toBeEmptyDOMElement()
     changeLink({ saveData: true })

@@ -21,7 +21,6 @@ it('keeps the public sign-in controls equivalent to their shared UI primitives',
   const form = within(render(<LoginFields submit={vi.fn()} />).container)
   for (const [name, className] of [
     ['Email Address', 'h-11'],
-    ['Facility Code', 'h-11 font-mono uppercase'],
     ['Password', 'h-11 pr-10'],
   ]) {
     const field = form.getByLabelText(name)

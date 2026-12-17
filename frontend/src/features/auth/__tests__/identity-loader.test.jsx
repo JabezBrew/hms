@@ -62,7 +62,7 @@ it('ignores a late optional chunk after the account scope changes', async () => 
 
 it('keeps the actual provider and network-authorized draft mounted when the optional chunk rejects', async () => {
   let auth;
-  function Host() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password', 'HMS')}>Synthetic sign-in</button>{auth.user && <NetworkAccessBoundary><Draft /></NetworkAccessBoundary>}</>; }
+  function Host() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password')}>Synthetic sign-in</button>{auth.user && <NetworkAccessBoundary><Draft /></NetworkAccessBoundary>}</>; }
   vi.stubGlobal('fetch', vi.fn(async (input) => new URL(input).pathname.endsWith('/auth/login') ? json(token()) : json(networkDecision())));
   render(<QueryClientProvider client={queryClient}><MemoryRouter><HelmetProvider><BreadcrumbProvider><AuthProvider><Host /></AuthProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter></QueryClientProvider>);
   fireEvent.click(await screen.findByText('Synthetic sign-in'));

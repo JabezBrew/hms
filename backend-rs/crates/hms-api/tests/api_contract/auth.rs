@@ -1,6 +1,91 @@
 use super::*;
 
 #[tokio::test]
+async fn sign_in_setup_and_recovery_are_bound_to_the_installed_facility() {
+    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
+    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    config.facility_code = "NORTH".to_owned();
+    let app = app_with_config(config, database).await;
+    let foreign_site = Uuid::new_v4();
+    let foreign_user = Uuid::new_v4();
+    let pool = app.db_pool().await;
+    sqlx::query("INSERT INTO facilities (id, code, name, deployment_profile) VALUES ($1, 'SOUTH', 'Synthetic South', 'hospital')")
+        .bind(foreign_site).execute(&pool).await.unwrap();
+    let foreign_email = "outside@hms.local";
+    sqlx::query(
+        "INSERT INTO users (id, facility_id, email, display_name, password_hash)
+                 SELECT $1, $2, $3, 'Synthetic operator', password_hash FROM users WHERE id = $4",
+    )
+    .bind(foreign_user)
+    .bind(foreign_site)
+    .bind(foreign_email)
+    .bind(Uuid::from_u128(hms_db::provision::LIMITED_USER_ID))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let outside = raw_password_login(&app, foreign_email, "ChangeMe123!", None).await;
+    assert_eq!(outside.status(), StatusCode::UNAUTHORIZED);
+    assert!(!outside.headers().contains_key(SET_COOKIE));
+
+    let credentials = json!({"email":"owner@hms.local", "password":"ChangeMe123!"});
+    let mut paths = vec!["/api/v2/auth/login"];
+    if hms_domain::auth::MFA_ENABLED {
+        paths.push("/api/v2/auth/setup/start");
+    }
+    for path in paths {
+        // Even a matching code is outside the request contract.
+        let mut injected = credentials.clone();
+        injected["facility_code"] = json!("NORTH");
+        let denied = fixture_json_post(&app, None, path, injected).await;
+        assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
+        assert!(!denied.headers().contains_key(SET_COOKIE));
+        let pending = fixture_json_post(&app, None, path, credentials.clone()).await;
+        assert_eq!(pending.status(), StatusCode::OK);
+        if hms_domain::auth::MFA_ENABLED {
+            assert!(!pending.headers().contains_key(SET_COOKIE));
+            let result = json_body(pending).await;
+            assert_eq!(result["data"]["status"], "setup_required");
+            assert!(result["data"].get("access_token").is_none());
+        } else {
+            let result = json_body(pending).await;
+            assert_eq!(result["data"]["status"], "authenticated");
+            assert_eq!(result["data"]["user"]["facility_code"], "NORTH");
+        }
+    }
+
+    let email = "limited@hms.local";
+    let login = raw_password_login(&app, email, "ChangeMe123!", None).await;
+    assert_eq!(login.status(), StatusCode::OK);
+    let account = &json_body(login).await["data"]["user"];
+    assert_eq!(account["facility_code"], "NORTH");
+    assert!(account["facility_id"] == json!(app.state().facility_id()));
+
+    let reset = "/api/v2/auth/password-reset/request";
+    let outside = fixture_json_post(&app, None, reset, json!({"email":foreign_email})).await;
+    assert_eq!(outside.status(), StatusCode::OK);
+    assert_eq!(json_body(outside).await["data"]["accepted"], true);
+    assert!(app
+        .state()
+        .latest_test_password_reset_delivery(foreign_user)
+        .is_none());
+    let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    let wrong_site = json!({"email":email,"facility_code":"HMS"});
+    let ignored = fixture_json_post(&app, None, reset, wrong_site).await;
+    assert_eq!(ignored.status(), StatusCode::BAD_REQUEST);
+    assert!(app
+        .state()
+        .latest_test_password_reset_delivery(user)
+        .is_none());
+    let accepted = fixture_json_post(&app, None, reset, json!({"email":email})).await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(json_body(accepted).await["data"]["accepted"], true);
+    assert!(app
+        .state()
+        .latest_test_password_reset_delivery(user)
+        .is_some());
+}
+
+#[tokio::test]
 async fn auth_login_refresh_logout_and_me_follow_session_contract() {
     let app = app().await;
     let (access_token, cookie, csrf_token) = login(app.clone(), "limited@hms.local").await;
@@ -109,8 +194,7 @@ async fn auth_login_writes_admin_visible_audit_event() {
                 .body(Body::from(
                     json!({
                         "email": "owner@hms.local",
-                        "password": "not-the-password",
-                        "facility_code": "HMS"
+                        "password": "not-the-password"
                     })
                     .to_string(),
                 ))
@@ -132,8 +216,7 @@ async fn auth_login_writes_admin_visible_audit_event() {
                     .body(Body::from(
                         json!({
                             "email": "owner@hms.local",
-                            "password": format!("not-the-password-{attempt}"),
-                            "facility_code": "HMS"
+                            "password": format!("not-the-password-{attempt}")
                         })
                         .to_string(),
                     ))
@@ -156,8 +239,7 @@ async fn auth_login_writes_admin_visible_audit_event() {
                     .body(Body::from(
                         json!({
                             "email": format!("unknown-user-{attempt}@hms.local"),
-                            "password": "not-the-password",
-                            "facility_code": "HMS"
+                            "password": "not-the-password"
                         })
                         .to_string(),
                     ))
@@ -165,33 +247,6 @@ async fn auth_login_writes_admin_visible_audit_event() {
             )
             .await
             .expect("unresolved login failure request succeeds");
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    for attempt in 1..=5 {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/v2/auth/login")
-                    .header("content-type", "application/json")
-                    .header(
-                        "x-request-id",
-                        "auth-login-invalid-facility-burst-audit-test",
-                    )
-                    .body(Body::from(
-                        json!({
-                            "email": format!("facility-probe-{attempt}@hms.local"),
-                            "password": "not-the-password",
-                            "facility_code": "INVALID"
-                        })
-                        .to_string(),
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("invalid facility login failure request succeeds");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
@@ -206,8 +261,7 @@ async fn auth_login_writes_admin_visible_audit_event() {
                 .body(Body::from(
                     json!({
                         "email": "owner@hms.local",
-                        "password": "ChangeMe123!",
-                        "facility_code": "HMS"
+                        "password": "ChangeMe123!"
                     })
                     .to_string(),
                 ))
@@ -322,23 +376,6 @@ async fn auth_login_writes_admin_visible_audit_event() {
     assert!(unresolved_burst_event["actor_user_id"].is_null());
     assert_eq!(unresolved_burst_event["resource_type"], "auth_login");
     assert!(unresolved_burst_event["resource_id"].is_null());
-
-    let invalid_facility_burst_event = events
-        .iter()
-        .find(|event| {
-            event["event_type"] == "auth.login_failure_burst.detected"
-                && event["request_id"] == "auth-login-invalid-facility-burst-audit-test"
-        })
-        .expect("invalid facility login failure burst audit event is returned");
-    assert!(invalid_facility_burst_event["actor_user_id"].is_null());
-    assert_eq!(
-        invalid_facility_burst_event["resource_type"],
-        "auth_facility"
-    );
-    assert_eq!(
-        invalid_facility_burst_event["resource_id"],
-        Uuid::from_u128(hms_db::provision::FACILITY_ID).to_string()
-    );
 }
 
 #[tokio::test]
@@ -704,9 +741,8 @@ async fn access_tokens_without_authentication_evidence_do_not_grant_fresh_reauth
     assert_eq!(json_body(response).await["reauth_fresh"], false);
 }
 
-#[cfg(feature = "mfa")]
 #[tokio::test]
-async fn recovery_code_generation_requires_password_and_returns_usable_one_time_codes() {
+async fn recovery_codes_require_an_enabled_factor_route_and_the_current_password() {
     let app = app().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     for (password, status) in [
@@ -728,6 +764,10 @@ async fn recovery_code_generation_requires_password_and_returns_usable_one_time_
             )
             .await
             .expect("recovery code request completes");
+        if !hms_domain::auth::MFA_ENABLED {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            continue;
+        }
         assert_eq!(response.status(), status);
         if status != StatusCode::OK {
             continue;
@@ -764,20 +804,27 @@ async fn login_failure_throttle_survives_app_restart_and_expires_without_cross_a
     let (config, database) = crate::support::hospital_app_database();
     let app = app_with_config(config.clone(), Arc::clone(&database)).await;
     for _ in 0..10 {
-        let response = app.clone().oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/v2/auth/login")
-                .header("content-type", "application/json")
-                .body(Body::from(json!({"email": "owner@hms.local", "password": "incorrect-password", "facility_code": "HMS"}).to_string()))
-                .expect("request builds")
-        ).await.expect("failed login completes");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v2/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"email": "owner@hms.local", "password": "incorrect-password"})
+                            .to_string(),
+                    ))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("failed login completes");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
     let restarted = app_with_config(config, Arc::clone(&database)).await;
     let blocked = restarted
         .state()
-        .login("owner@hms.local", "ChangeMe123!", "HMS", None, None)
+        .login("owner@hms.local", "ChangeMe123!", None, None)
         .await
         .expect("throttled login completes");
     assert!(
@@ -805,7 +852,7 @@ async fn concurrent_login_attempts_share_atomic_admission_across_api_instances()
     for _ in 0..9 {
         assert!(app
             .state()
-            .login("owner@hms.local", "incorrect-password", "HMS", None, None)
+            .login("owner@hms.local", "incorrect-password", None, None)
             .await
             .expect("prior failure completes")
             .is_none());
@@ -829,8 +876,7 @@ async fn concurrent_login_attempts_share_atomic_admission_across_api_instances()
                     .body(Body::from(
                         json!({
                             "email": "owner@hms.local",
-                            "password": "incorrect-password",
-                            "facility_code": "HMS"
+                            "password": "incorrect-password"
                         })
                         .to_string(),
                     ))
@@ -864,12 +910,13 @@ async fn concurrent_login_attempts_share_atomic_admission_across_api_instances()
     assert_eq!(budget, (10, 0));
     assert!(other
         .state()
-        .login("owner@hms.local", "ChangeMe123!", "HMS", None, None)
+        .login("owner@hms.local", "ChangeMe123!", None, None)
         .await
         .expect("post-budget correct attempt completes")
         .is_none());
 
-    for (facility_code, resource_type) in [("HMS", "auth_login"), ("INVALID", "auth_facility")] {
+    {
+        let resource_type = "auth_login";
         let mut requests = tokio::task::JoinSet::new();
         for index in 0..20 {
             let state = if index % 2 == 0 {
@@ -879,13 +926,7 @@ async fn concurrent_login_attempts_share_atomic_admission_across_api_instances()
             };
             requests.spawn(async move {
                 state
-                    .login(
-                        "unresolved@hms.local",
-                        "incorrect-password",
-                        facility_code,
-                        None,
-                        None,
-                    )
+                    .login("unresolved@hms.local", "incorrect-password", None, None)
                     .await
                     .expect("unresolved login completes")
                     .is_none()
@@ -1704,8 +1745,7 @@ async fn signed_in_password_change_rotates_sessions_and_enforces_policy() {
                 .body(Body::from(
                     json!({
                         "email": "owner@hms.local",
-                        "password": "ChangeMe123!",
-                        "facility_code": "HMS"
+                        "password": "ChangeMe123!"
                     })
                     .to_string(),
                 ))
@@ -1839,8 +1879,7 @@ async fn password_reset_is_single_use_and_revokes_existing_sessions() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "email": "limited@hms.local",
-                        "facility_code": "HMS"
+                        "email": "limited@hms.local"
                     })
                     .to_string(),
                 ))
@@ -1884,8 +1923,7 @@ async fn password_reset_is_single_use_and_revokes_existing_sessions() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "email": "limited@hms.local",
-                        "facility_code": "HMS"
+                        "email": "limited@hms.local"
                     })
                     .to_string(),
                 ))

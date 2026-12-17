@@ -89,7 +89,7 @@ it.each([{ features: ['encounters'], patient_visibility: ['demographics', 'full_
   const loginReply = authToken(null, { id: user.id, display_name: 'Synthetic clinician', email: 'synthetic@example.invalid', facility_id: user.accessContext.facility_id, permissions: ['clinical_documentation.view', 'clinical_documentation.manage'], features, patient_visibility });
   loginReply.user.auth_security.assurance_version = 0;
   globalThis.fetch.mockResolvedValueOnce(json({ data: loginReply }));
-  const authenticated = await authApi.login('synthetic@example.invalid', 'synthetic-password', 'HMS'); const actor = { id: authenticated.user.id, facilityCode: authenticated.user.facility_code, adminAccess: authenticated.user.admin_access, accessContext: authenticated.access_context }; mount('view', actor);
+  const authenticated = await authApi.login('synthetic@example.invalid', 'synthetic-password'); const actor = { id: authenticated.user.id, facilityCode: authenticated.user.facility_code, adminAccess: authenticated.user.admin_access, accessContext: authenticated.access_context }; mount('view', actor);
   if (allowed) await screen.findByText(source.instructions); else { await screen.findByText('Prescribing unavailable'); expect(screen.queryByText(source.instructions)).not.toBeInTheDocument(); }
   expect(globalThis.fetch.mock.calls.filter(([, request]) => request.method === 'GET')).toHaveLength(allowed ? 1 : 0);
 });

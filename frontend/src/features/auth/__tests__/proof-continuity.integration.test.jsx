@@ -37,7 +37,7 @@ function authenticated() {
 function Harness({ workspace }) {
   auth = useAuth();
   const [activeWorkspace, setWorkspace] = useState(workspace);
-  return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password', 'HMS').catch(() => {})}>Begin test sign-in</button>
+  return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password').catch(() => {})}>Begin test sign-in</button>
     <button onClick={() => auth.reauthenticate(auth.user.email, 'Synthetic password confirmation', 'HMS').catch(() => {})}>Verify current identity</button>
     <button onClick={() => setWorkspace(workspace)}>Reopen test workspace</button>
     {!auth.user ? <FactorLogin /> : <NetworkAccessBoundary><p>Synthetic authorized clinical page</p><ChronicleClinicalPermissionsContext.Provider value={proof}><ChronicleWorkspaceHost activeWorkspace={activeWorkspace} workspaceContext={{ patient: { id: patientId, name: 'Synthetic patient', local_data: { id: patientId, medical_record_number: 'SYNTHETIC MRN' } }, patientId, selectedAdmissionId: caseId, selectedEncounter: null, requestedAdvisoryCaseId: caseId, clinicalPermissions: proof, onClose: () => setWorkspace(null) }} /></ChronicleClinicalPermissionsContext.Provider></NetworkAccessBoundary>}</>;

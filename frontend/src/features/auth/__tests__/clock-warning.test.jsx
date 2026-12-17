@@ -14,7 +14,7 @@ import { clockToken, issuerNow } from './clock-fixtures';
 // signatures and monotonic passage are explicit unit preconditions, not native.
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 let auth, warning, elapsed, reply, paths;
-function Probe() { auth = useAuth(); warning = useRustSessionTimeoutWarning(true); return <button onClick={() => auth.login('synthetic@example.test', 'Synthetic password', 'HMS').catch(() => {})}>Start warning clock session</button>; }
+function Probe() { auth = useAuth(); warning = useRustSessionTimeoutWarning(true); return <button onClick={() => auth.login('synthetic@example.test', 'Synthetic password').catch(() => {})}>Start warning clock session</button>; }
 async function mount() { render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter></QueryClientProvider>); fireEvent.click(await screen.findByText('Start warning clock session')); await waitFor(() => expect(auth.user).not.toBeNull()); }
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto); localStorage.clear(); sessionStorage.clear(); queryClient.clear(); __resetV2ApiClientForTests();

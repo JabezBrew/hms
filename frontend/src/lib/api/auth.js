@@ -1,6 +1,5 @@
 import { apiClient, handleApiError } from '../api-client';
 import { getClientDeviceLabel } from '../device-label';
-import { getDefaultFacilityCode } from '../runtime-config';
 import { isRustV2ApiMode } from './v2/runtime';
 import { handleV2ApiError } from './v2/errors';
 import { performV2TokenRefresh, v2Request } from './v2/session';
@@ -154,38 +153,17 @@ export const authApi = {
    * @param {string} password - User password
    * @returns {Promise<Object>} User data with token
    */
-  login: async (email, password, facilityCode, options = {}) => {
-    const loginOptions = typeof facilityCode === 'object' && facilityCode !== null
-      ? facilityCode
-      : options;
-    const requestedFacilityCode = typeof facilityCode === 'string' ? facilityCode : undefined;
-
+  login: async (email, password, { signal } = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const v2FacilityCode = requestedFacilityCode || getDefaultFacilityCode();
-        if (!v2FacilityCode) {
-          throw new Error('Facility code is required for Rust V2 login');
-        }
         const { factorApi } = await import('@/features/auth/api');
-        const data = await factorApi.login({
-            email,
-            password,
-            facility_code: v2FacilityCode,
-          }, {
-          signal: loginOptions.signal,
-        });
+        const data = await factorApi.login({ email, password }, { signal });
         if (data.status !== 'authenticated') return data;
         return adaptV2AuthTokenResponse({ data });
       }
 
       const payload = { email, password };
-      if (requestedFacilityCode) {
-        payload.facility_code = requestedFacilityCode;
-      }
       const headers = {};
-      if (requestedFacilityCode) {
-        headers['X-Facility-Code'] = requestedFacilityCode;
-      }
       const deviceLabel = getClientDeviceLabel();
       if (deviceLabel) {
         headers['X-Device-Label'] = deviceLabel;
@@ -210,10 +188,7 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return await v2AuthRequest('/api/v2/auth/password-reset/request', {
           method: 'POST',
-          body: {
-            email,
-            facility_code: getDefaultFacilityCode(),
-          },
+          body: { email },
           signal: options.signal,
         });
       }

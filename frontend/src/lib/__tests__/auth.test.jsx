@@ -268,7 +268,7 @@ describe('AuthProvider', () => {
         expect(screen.getByTestId('isAuthenticated').textContent).toBe('true')
       })
 
-      expect(authApi.login).toHaveBeenCalledWith('test@test.com', 'password123', undefined)
+      expect(authApi.login).toHaveBeenCalledWith('test@test.com', 'password123')
       expect(localStorageMock.setItem).toHaveBeenCalledWith(AUTH_STORAGE.sessionStartTime, expect.any(String))
       expect(localStorageMock.setItem).toHaveBeenCalledWith(AUTH_STORAGE.refreshTokenIssuedAt, expect.any(String))
     })
@@ -587,7 +587,7 @@ describe('AuthProvider', () => {
       expect(result.current.isAuthenticated).toBe(false)
     })
 
-    it('clears cockpit cache on facility switch', async () => {
+    it('exposes only the signed-in facility and clears caches on a new site login', async () => {
       const storedUser = {
         id: 'user-123',
         email: 'test@test.com',
@@ -609,8 +609,14 @@ describe('AuthProvider', () => {
 
       clearAllCockpitCaches.mockClear()
 
-      act(() => {
-        result.current.setFacilityCode('SATELLITE')
+      expect(result.current.setFacilityCode).toBeUndefined()
+      expect(result.current.facilityCode).toBe('HMS')
+      authApi.login.mockResolvedValueOnce({
+        access: 'access-token-456',
+        user: { id: 'user-123', email: 'test@test.com', user_type: 'doctor', facility_code: 'SATELLITE' },
+      })
+      await act(async () => {
+        await result.current.login('test@test.com', 'password123')
       })
 
       await waitFor(() => {
@@ -646,13 +652,13 @@ describe('AuthProvider', () => {
       })
 
       await act(async () => {
-        await result.current.login('test@test.com', 'password123', 'HMS')
+        await result.current.login('test@test.com', 'password123')
       })
 
       clearAllCockpitCaches.mockClear()
 
       await act(async () => {
-        await result.current.login('test@test.com', 'password123', 'HMS')
+        await result.current.login('test@test.com', 'password123')
       })
 
       expect(clearAllCockpitCaches).toHaveBeenCalledWith({ reason: 'role-change' })

@@ -20,7 +20,7 @@ import { clockToken, clockNetwork, issuerNow, databaseNow } from './clock-fixtur
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 let auth, initial, network, refreshReply, receipt, command, retained, captureNotice, originalReviewId;
 function Child() { captureNotice = useScopedNotifications(); return <p>Synthetic receipt workspace</p>; }
-function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password', 'HMS').catch(() => {})}>Start receipt clock session</button>{auth.user && <NetworkAccessBoundary><Child /></NetworkAccessBoundary>}</>; }
+function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password').catch(() => {})}>Start receipt clock session</button>{auth.user && <NetworkAccessBoundary><Child /></NetworkAccessBoundary>}</>; }
 async function mount() { render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter></QueryClientProvider>); fireEvent.click(await screen.findByText('Start receipt clock session')); await screen.findByText('Synthetic receipt workspace'); }
 async function read() { const result = await storageLocationApi.recover(command); expect(result.client_request_id).toBe(requestId); expect(getWriteUncertaintySnapshot().entries[0]?.reviewed).toBe(true); }
 async function unknown() {

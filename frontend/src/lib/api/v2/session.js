@@ -353,7 +353,8 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const facilityCode = getFacilityCode();
+  const publicAuth = path === '/api/v2/auth/refresh' || path.startsWith('/api/v2/auth/password-reset/');
+  const facilityCode = publicAuth ? null : getFacilityCode();
   if (facilityCode && !headers['X-Facility-Code']) {
     headers['X-Facility-Code'] = facilityCode;
   }

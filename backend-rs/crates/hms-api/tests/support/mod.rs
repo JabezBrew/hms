@@ -972,8 +972,7 @@ pub(crate) async fn raw_password_login(
                 .body(Body::from(
                     json!({
                         "email": email,
-                        "password": password,
-                        "facility_code": "HMS"
+                        "password": password
                     })
                     .to_string(),
                 ))

@@ -5,7 +5,7 @@ case "${PORT:-80}" in *[!0-9]*) exit 1 ;; esac
 sed "s/PORT_PLACEHOLDER/${PORT:-80}/g" /etc/nginx/nginx.conf.template > /etc/nginx/conf.d/default.conf
 
 export API_BASE_URL="${API_BASE_URL:-/api}" HMS_API_MODE="${HMS_API_MODE:-rust-v2}"
-export V2_API_BASE_URL="${V2_API_BASE_URL:-/api/v2}" MULTI_FACILITY_MODE="${MULTI_FACILITY_MODE:-false}"
+export V2_API_BASE_URL="${V2_API_BASE_URL:-/api/v2}"
 export RUM_ENABLED="${RUM_ENABLED:-false}"
 
 root=/usr/share/nginx/html

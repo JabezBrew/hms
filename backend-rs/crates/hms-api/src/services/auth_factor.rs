@@ -36,12 +36,11 @@ pub async fn login(
     state: &AppState,
     email: &str,
     password: &str,
-    facility: &str,
     device: Option<&str>,
     request: Option<String>,
 ) -> Result<LoginResult, ApiError> {
     let (user, password_at) = state
-        .verify_login_credentials(email, password, facility, device, request.clone())
+        .verify_login_credentials(email, password, device, request.clone())
         .await
         .map_err(|_| ApiError::unauthorized())?
         .ok_or_else(ApiError::unauthorized)?;
@@ -429,12 +428,11 @@ pub async fn setup_start(
     state: &AppState,
     email: &str,
     password: &str,
-    facility: &str,
     device: Option<&str>,
     request: Option<String>,
 ) -> Result<LoginResult, ApiError> {
     let (user, password_at) = state
-        .verify_login_credentials(email, password, facility, device, request)
+        .verify_login_credentials(email, password, device, request)
         .await
         .map_err(|_| ApiError::unauthorized())?
         .ok_or_else(ApiError::unauthorized)?;

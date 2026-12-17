@@ -15,7 +15,7 @@ import { token, jwtFor, json, failure, networkDecision, ordinaryToken, fixtureCl
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 let auth, initial, fresh, handler, requests, deferred, network;
 const password = ' Synthetic exact password with spaces ';
-function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic login password', 'HMS').catch(() => {})}>Begin ordinary session</button>{auth.user && <NetworkAccessBoundary><p>Synthetic current workspace</p></NetworkAccessBoundary>}</>; }
+function Probe() { auth = useAuth(); return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic login password').catch(() => {})}>Begin ordinary session</button>{auth.user && <NetworkAccessBoundary><p>Synthetic current workspace</p></NetworkAccessBoundary>}</>; }
 async function mount() {
   render(<QueryClientProvider client={queryClient}><MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter></QueryClientProvider>);
   fireEvent.click(await screen.findByText('Begin ordinary session')); await screen.findByText('Synthetic current workspace');

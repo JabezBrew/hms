@@ -998,7 +998,7 @@ pub async fn request_context_facts(
 pub async fn user_by_email_and_facility(
     pool: &PgPool,
     email: &str,
-    facility_code: &str,
+    facility_id: Uuid,
 ) -> anyhow::Result<Option<UserAccount>> {
     let row = hms_observability::observe_db_query(
         "auth.user_by_email_and_facility",
@@ -1052,13 +1052,13 @@ pub async fn user_by_email_and_facility(
               AND invalidated_at IS NULL
         ) auth_recovery_codes ON TRUE
         WHERE lower(users.email) = lower($1)
-          AND lower(facilities.code) = lower($2)
+          AND users.facility_id = $2
           AND users.is_active = TRUE
           AND facilities.is_active = TRUE
         "#,
     )
     .bind(email.trim())
-    .bind(facility_code.trim())
+    .bind(facility_id)
     .fetch_optional(pool),
     )
     .await?;

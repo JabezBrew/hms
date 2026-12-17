@@ -108,18 +108,17 @@ describe('LoginForm', () => {
       expect(passwordInput).toBeRequired()
     })
 
-    it('renders facility code input in Rust V2 mode', () => {
+    it('keeps facility selection out of Rust V2 sign-in even with stale browser settings', () => {
       globalThis.window.__HMS_RUNTIME_CONFIG__ = {
         apiMode: 'rust-v2',
         defaultFacilityCode: 'HMS',
+        multiFacilityMode: true,
       }
 
       renderLoginForm()
 
-      const facilityInput = screen.getByLabelText('Facility Code')
-      expect(facilityInput).toHaveValue('HMS')
-      expect(facilityInput).toHaveAttribute('autocomplete', 'organization')
-      expect(facilityInput).toBeRequired()
+      expect(screen.queryByLabelText('Facility Code')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /set up first passkey/i })).toBeNull()
     })
 
     it('renders forgot password link', () => {
@@ -149,7 +148,7 @@ describe('LoginForm', () => {
       expect(mockLogin).toHaveBeenCalledWith('test@example.com', 'password123')
     })
 
-    it('submits explicit facility code in Rust V2 mode', async () => {
+    it('submits only email and password in Rust V2 mode', async () => {
       globalThis.window.__HMS_RUNTIME_CONFIG__ = {
         apiMode: 'rust-v2',
         defaultFacilityCode: 'CGH',
@@ -159,12 +158,10 @@ describe('LoginForm', () => {
       renderLoginForm()
 
       await user.type(screen.getByLabelText('Email Address'), 'owner@hms.local')
-      await user.clear(screen.getByLabelText('Facility Code'))
-      await user.type(screen.getByLabelText('Facility Code'), 'hms')
       await user.type(screen.getByLabelText('Password'), 'ChangeMe123!')
       await user.click(screen.getByRole('button', { name: /sign in/i }))
 
-      expect(mockLogin).toHaveBeenCalledWith('owner@hms.local', 'ChangeMe123!', 'HMS')
+      expect(mockLogin).toHaveBeenCalledWith('owner@hms.local', 'ChangeMe123!')
     })
 
     it('shows success notification on successful login', async () => {
@@ -229,7 +226,7 @@ describe('LoginForm', () => {
       expect(screen.getByLabelText('Password')).toBeDisabled()
     })
 
-    it('disables facility code during Rust V2 submission', async () => {
+    it('does not offer first passkey setup during Rust V2 submission', async () => {
       globalThis.window.__HMS_RUNTIME_CONFIG__ = {
         apiMode: 'rust-v2',
         defaultFacilityCode: 'HMS',
@@ -244,7 +241,7 @@ describe('LoginForm', () => {
       await user.type(screen.getByLabelText('Password'), 'ChangeMe123!')
       await user.click(screen.getByRole('button', { name: /sign in/i }))
 
-      expect(screen.getByLabelText('Facility Code')).toBeDisabled()
+      expect(screen.queryByRole('button', { name: /set up first passkey/i })).toBeNull()
     })
 
     it('disables submit button during submission', async () => {
