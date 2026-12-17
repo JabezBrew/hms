@@ -24,15 +24,21 @@ export async function bookClinicHandoff(entry, input, signal) {
 }
 
 export async function getOriginalClinicHandoff(entry, principal, requestId, signal) {
-  const response = await v2Api.getTriageClinicHandoffReceipt({ id: entry.id, client_request_id: requestId }, { signal });
-  const receipt = originalClinicHandoffReceipt(response.data, {
+  // The transport grants review evidence as it processes this receipt.
+  // Bind it to the selected episode before that evidence can be recorded.
+  const expected = {
     triageId: entry.id,
     patientId: entry.patient_id,
     visitId: entry.visit_id,
     principal,
     requestId,
+  };
+  const api = v2ApiWithResponseValidation(envelope => {
+    if (!envelope || 'error' in envelope) throw new Error('The original clinic handoff could not be confirmed.');
+    originalClinicHandoffReceipt(envelope.data, expected);
   });
-  return { response, receipt };
+  const response = await api.getTriageClinicHandoffReceipt({ id: entry.id, client_request_id: requestId }, { signal });
+  return { response, receipt: response.data };
 }
 
 export async function getClinicHandoffOptions(kind, cursor, signal) {

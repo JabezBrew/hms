@@ -585,6 +585,8 @@ def read_env(path):
     require(not values.get("HMS_DIRECT_DATABASE_URL"),
             "The synthetic profile only supports local PostgreSQL or a disabled listener.")
     require(not values.get("COMPOSE_PROFILES"), "Private Compose profiles are forbidden for prebuilt deployment.")
+    require(values.get("POSTGRES_WAL_COMPRESSION", "") in ("", "zstd", "lz4"),
+            "The synthetic profile requires zstd or lz4 WAL compression.")
     require(values.get("HMS_REDIS_ADDR", "") in ("", REDIS_ADDR),
             "The prebuilt Redis address must be blank or select the bundled service.")
     require(not any(k.startswith("REDIS_SCALE_POSTGRES_") for k in values),
@@ -603,7 +605,7 @@ def verify_environment(root, values, value):
             "Ambient Redis profile defaults are forbidden for prebuilt deployment.")
     for key in ("COMPOSE_ENV_FILES", "COMPOSE_PATH_SEPARATOR"):
         require(not os.environ.get(key), "Ambient Compose discovery overrides are forbidden.")
-    variables = set(values) | {"HMS_REDIS_ADDR"}
+    variables = set(values) | {"HMS_REDIS_ADDR", "POSTGRES_WAL_COMPRESSION"}
     for relative in ("ops/compose-v2/compose.yml", "ops/free-testing/compose.yml"):
         variables.update(re.findall(r"(?<!\$)\$\{([A-Z][A-Z_0-9]*)", (root / relative).read_text()))
     for key in variables:
@@ -877,6 +879,11 @@ def prepare(bundle, root, env_file, override, tunnel=False):
         runpy.run_path(str(root / POOL_VALIDATOR))["validate_database_pools"](services)
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         raise VerificationError("Invalid transaction pool configuration or connection budget.") from None
+    # Reject missing or repeated settings before loading any image.
+    codec = values.get("POSTGRES_WAL_COMPRESSION") or "zstd"
+    options = [arg for arg in services["db"]["command"] if re.search("wal[-_]compression", arg, re.I)]
+    require(options == [f"wal_compression={codec}"],
+            "Compose WAL compression differs from the verified private configuration.")
     # One direct session, bound to the same local database as migrations.
     # Keep its secret out of the generated override and receipt.
     listener = services["hms-api"]["environment"].get("HMS_DIRECT_DATABASE_URL")

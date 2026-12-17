@@ -24,7 +24,7 @@
     "perf:runtime": "node ./scripts/measure-runtime-perf.mjs",
     "perf:lhci": "npx -y @lhci/cli@0.13.x autorun --config=.lighthouserc.json",
     "perf:ci": "npm run build && npm run perf:bundle-budget",
-    "test:slow-3g": "node --test scripts/__tests__/perf-server.test.mjs scripts/__tests__/slow-3g.test.mjs",
+    "test:slow-3g": "node --test scripts/__tests__/perf-server.test.mjs scripts/__tests__/slow-3g.test.mjs scripts/__tests__/sw-transport.test.mjs scripts/__tests__/offline-resilience.test.mjs",
     "perf:slow-3g": "node ./scripts/measure-runtime-perf.mjs --network=slow-3g",
     "perf:ci:slow-3g": "npm run test:slow-3g && npm run perf:ci && npm run perf:slow-3g",
     "analyze": "vite build --mode analyze",

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureV2ApiClient, getV2ClientScopeKey, v2Request, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 import { waitForNetworkWriteAccess } from '@/lib/api/v2/networkAccessGuard';
 import { bindModeledNetworkGuard as bindNetworkAccessGuard } from '@/tests/networkClockModel';
+import { writeChallenge } from '@/tests/writeChallenge';
 import { networkDecision } from './fixtures';
 import { webcrypto } from 'node:crypto';
 
@@ -34,7 +35,7 @@ describe('real fetch boundary network write preflight', () => {
     token = 'synthetic-account-B'; const replacement = bindNetworkAccessGuard({ transportScope: getV2ClientScopeKey(), authorityScope: 'different-account' }); replacement.update({ confirmed: true, decision: networkDecision }); finishRefresh(new Response(JSON.stringify({ data: { access_token: 'synthetic-old-account-refresh' } }), { headers: { 'content-type': 'application/json' } })); await expect(pending).resolves.toMatchObject({ status: 403, data: { error: { code: 'request_scope_changed' } } }); expect(token).toBe('synthetic-account-B'); expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
   it('refuses a different refresh-cookie principal instead of installing it under the current account', async () => {
-    const failed = vi.fn(); configureV2ApiClient({ setAccessToken: (value) => { token = value; }, canRefreshSession: () => true, onRefreshFailure: failed }); const lease = bindNetworkAccessGuard({ transportScope: getV2ClientScopeKey(), authorityScope: 'authority-B', principal: { id: 'synthetic-B', facility_id: 'facility-1', active_profile: 'hospital' } }); lease.update({ confirmed: true, decision: networkDecision }); globalThis.fetch.mockImplementation(async (url) => new URL(url).pathname.endsWith('/auth/refresh') ? new Response(JSON.stringify({ data: { access_token: 'wrong-account-token', user: { id: 'synthetic-A', facility_id: 'facility-1', active_profile: 'hospital' } } }), { headers: { 'content-type': 'application/json' } }) : new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'Expired token' } }), { status: 401, headers: { 'content-type': 'application/json' } }));
+    const failed = vi.fn(); configureV2ApiClient({ setAccessToken: (value) => { token = value; }, canRefreshSession: () => true, onRefreshFailure: failed }); const lease = bindNetworkAccessGuard({ transportScope: getV2ClientScopeKey(), authorityScope: 'authority-B', principal: { id: 'synthetic-B', facility_id: 'facility-1', active_profile: 'hospital' } }); lease.update({ confirmed: true, decision: networkDecision }); globalThis.fetch.mockImplementation(async (url, request) => new URL(url).pathname.endsWith('/auth/refresh') ? new Response(JSON.stringify({ data: { access_token: 'wrong-account-token', user: { id: 'synthetic-A', facility_id: 'facility-1', active_profile: 'hospital' } } }), { headers: { 'content-type': 'application/json' } }) : writeChallenge(url, request));
     await expect(post('/api/v2/clinical/prescriptions')).rejects.toMatchObject({ status: 401 }); expect(failed).toHaveBeenCalledTimes(1); expect(token).toBe('synthetic-token'); expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
   it.each(['network', 'unauthorized'])('does not sign out a newer account after an old refresh fails with %s', async (failure) => {

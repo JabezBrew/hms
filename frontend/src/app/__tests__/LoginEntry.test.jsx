@@ -43,6 +43,7 @@ afterEach(() => {
   sessionStorage.clear()
   window.__HMS_RUNTIME_CONFIG__ = config
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 function entry(runtime, early = true) {
@@ -125,6 +126,54 @@ it.each(['pagehide', 'download failure', 'unmount'])('does not replay an early s
 it('leaves a restoring session to the normal provider', () => {
   render(entry(undefined, false))
   expect(screen.queryByLabelText('Password')).toBeNull()
+})
+
+it.each(['Sign In', 'Set up first passkey'])('retires a pending %s on a brief outage before the provider connects', async name => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  const view = render(entry())
+  completeForm()
+  fireEvent.click(screen.getByRole('button', { name }))
+  online.mockReturnValue(false)
+  fireEvent(window, new Event('offline'))
+  expect(screen.getByRole('status')).toHaveTextContent('offline')
+  expect(screen.queryByLabelText('Password')).toBeNull()
+  online.mockReturnValue(true)
+  fireEvent(window, new Event('online'))
+  view.rerender(entry(App))
+  await act(async () => {})
+  expect(requests).toHaveLength(0)
+  expect(screen.getByLabelText('Password')).toHaveValue('')
+  expect(screen.getByLabelText('Email Address')).toHaveValue('')
+  completeForm()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
+  expect(await screen.findByRole('heading', { name: 'Verify your sign-in' })).toBeVisible()
+  expect(requests).toEqual(['/api/v2/auth/login'])
+})
+
+it.each([true, false])('does not collect credentials on offline return and recovers on a new link (early %s)', async early => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  render(entry(App, early))
+  expect(await screen.findByRole('status')).toHaveTextContent('offline')
+  expect(screen.queryByLabelText('Email Address')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sign In' })).toBeNull()
+  online.mockReturnValue(true)
+  fireEvent(window, new Event('online'))
+  expect(await screen.findByRole('button', { name: 'Sign In' })).toBeEnabled()
+  expect(requests).toHaveLength(0)
+  completeForm()
+  online.mockReturnValue(false)
+  fireEvent.submit(screen.getByRole('button', { name: 'Sign In' }).form)
+  fireEvent(window, new Event('offline'))
+  expect(screen.getByRole('status')).toHaveTextContent('offline')
+  expect(requests).toHaveLength(0)
+})
+
+it('allows a Hospital Edge workstation to sign in over the LAN during a WAN outage', () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  Object.assign(window.__HMS_RUNTIME_CONFIG__, { hospitalEdge: 'true', apiBaseUrl: '/api', v2ApiBaseUrl: '/api/v2', wsUrl: '' })
+  render(entry())
+  expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
+  expect(requests).toHaveLength(0)
 })
 
 it('discards a submit after another tab establishes an identity', async () => {

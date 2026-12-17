@@ -6,14 +6,14 @@ import { useAuthScope } from '@/features/auth/useAuthScope';
 import { wardBoardApi } from '@/features/ward-board/api';
 import { useRustRealtime } from '@/hooks/websocket/useRustRealtime';
 import { useAuth } from '@/lib/auth';
-import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
+import { clinicalResumeOptions, useClinicalPollInterval } from '@/shared/hooks/useClinicalPollInterval';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { WardBoardWebSocket } from '@/lib/websocket';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 import { authorizationScope } from '@/shared/lib/authorizationScope';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import {
-  applyWardDelta, reconcileWardDrawers, refreshWard, supportsQueuePatch, wardSnapshotInterval, withAdmissionKeys,
+  applyWardDelta, reconcileWardDrawers, refreshWard, supportsQueuePatch, withAdmissionKeys,
 } from './wardRealtime';
 
 const baseKeys = createKeyFactory('ward-board');
@@ -397,19 +397,15 @@ export function useWardBoard(filters = {}, { searchPending, ...options } = {}) {
       return page;
     },
   });
-  // Keep active monitoring views (attention, results, due work) on their
-  // existing cadence. Only routine board polling can slow down.
-  const routine = !filters.monitoring_filter && (!filters.sort || filters.sort === 'admitted')
-    && (!filters.view || filters.view === 'by-patient');
-  const routineInterval = useFallbackPollInterval(BOARD_REFRESH_INTERVAL);
+  // Even the default census shows alerts, results and due medications.
+  // The bounded task stream cannot keep these fields current.
+  const snapshotInterval = useClinicalPollInterval(BOARD_REFRESH_INTERVAL);
   return useQuery({
     queryKey,
     ...readOptions,
     staleTime: 15 * 1000,
-    // Realtime covers placement and task summaries. The rest of the board
-    // still needs a periodic authorized read.
-    refetchInterval: rust ? wardSnapshotInterval(routine ? routineInterval : BOARD_REFRESH_INTERVAL) : false,
-    ...(rust ? { retry: false } : { placeholderData: keepPreviousData }),
+    refetchInterval: rust ? snapshotInterval : false,
+    ...(rust ? { ...clinicalResumeOptions, retry: false } : { placeholderData: keepPreviousData }),
     ...options,
     ...pendingListSearch(queryKey, searchPending),
   });
@@ -429,11 +425,13 @@ export function useWardBoardContext(options = {}) {
 export function useWardBoardPatient(patientId, options = {}) {
   const { user } = useAuth();
   const { admissionId, ...queryOptions } = options;
+  const rust = isRustV2ApiMode();
   return useQuery({
-    queryKey: isRustV2ApiMode() ? wardBoardKeys.patientScoped(patientId, admissionId, authorizationScope(user, getV2ClientScopeKey())) : wardBoardKeys.patient(patientId),
+    queryKey: rust ? wardBoardKeys.patientScoped(patientId, admissionId, authorizationScope(user, getV2ClientScopeKey())) : wardBoardKeys.patient(patientId),
     queryFn: ({ signal }) => wardBoardApi.getPatient(patientId, { signal, admissionId }),
     enabled: Boolean(patientId),
     staleTime: 15 * 1000,
+    ...(rust && patientId && admissionId ? clinicalResumeOptions : {}),
     ...queryOptions,
   });
 }

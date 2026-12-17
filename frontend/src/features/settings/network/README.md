@@ -34,6 +34,15 @@ content. A precise credential-expiry timer restricts the old decision and reques
 fresh status even before the next 15-second visible-page poll. Read-only mode
 shows an in-flow notice and a credential-confirmation action when applicable.
 
+On loss of connectivity, workflow preflight closes synchronously and
+the retained clinical workspace becomes hidden and inert. Its portals
+unmount so their contents, focus traps and modal locks cannot cover the
+network notice. Controller-owned drafts can survive a brief interruption.
+Input held only in an unmounted portal may reset. A fresh server decision
+on the new connection is required before continuing. Denial or credential
+expiry discards the retained workspace. Hospital Edge uses the shared LAN
+reachability signal.
+
 The V2 client preflight refuses workflow writes against an unknown, failed,
 expired or mismatched boundary scope. Exact credential-lifecycle and read-POST
 exceptions match the Rust middleware; identity lookup and policy writes remain

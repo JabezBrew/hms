@@ -45,7 +45,7 @@ def read_env(path: Path) -> dict[str, str]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         key, separator, value = line.partition("=")
-        if not separator or key in values:
+        if not separator or not re.fullmatch(r"[A-Z][A-Z_0-9]*", key) or key in values:
             raise ValueError("Invalid or duplicate env setting; use the generated file format")
         values[key] = value
     return values
@@ -64,6 +64,9 @@ def validate(path: Path, require_tunnel: bool, public: bool = False) -> None:
         and os.environ["HMS_DIRECT_DATABASE_URL"] != values.get("HMS_DIRECT_DATABASE_URL")
     ):
         raise ValueError("Omit HMS_DIRECT_DATABASE_URL or leave it empty in the private file and remove shell overrides")
+    codec = values.get("POSTGRES_WAL_COMPRESSION", "")
+    if codec not in ("", "zstd", "lz4") or os.environ.get("POSTGRES_WAL_COMPRESSION", codec) != codec:
+        raise ValueError("Select zstd or lz4 for POSTGRES_WAL_COMPRESSION in the private file and clear shell overrides")
     redis_addr = values.get("HMS_REDIS_ADDR", "")
     if redis_addr not in ("", "redis:6379") or os.environ.get("HMS_REDIS_ADDR", redis_addr) != redis_addr:
         raise ValueError("Use a blank HMS_REDIS_ADDR or redis:6379 in the private file and remove conflicting shell values")
@@ -140,6 +143,8 @@ def main() -> int:
         lines = [f"{line.split('=', 1)[0]}={overrides[line.split('=', 1)[0]]}"
                  if "=" in line and line.split("=", 1)[0] in overrides else line
                  for line in template.splitlines()]
+        lines.extend(["", "# LZ4 can increase WAL. Review the free-testing recovery checks first.",
+                      "# POSTGRES_WAL_COMPRESSION=zstd"])
         lines.extend(["", "# Synthetic private tunnel; keep credentials in this ignored file.",
                       "HMS_DEMO_SEED_PROFILE=smoke", "HMS_TEST_HTTP_PORT=8088",
                       "CLOUDFLARE_TUNNEL_TOKEN=", "HMS_TEST_ACCESS_TEAM_DOMAIN="])

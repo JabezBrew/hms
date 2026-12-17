@@ -1,4 +1,4 @@
-import { handleV2ApiError } from '@/lib/api/v2/errors';
+import { clinicalReadError, handleV2ApiError } from '@/lib/api/v2/errors';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { v2Api } from '@/lib/api/v2/client';
 
@@ -75,10 +75,7 @@ export const careAreasApi = {
       const response = await v2Api.getCareAreaMyWork({ signal: options.signal });
       return normalizeMyWork(response);
     } catch (error) {
-      if (error?.name === 'AbortError') {
-        throw error;
-      }
-      throw new Error(handleV2ApiError(error, 'Failed to fetch care-area work'));
+      throw clinicalReadError(error, 'Failed to fetch care-area work');
     }
   },
 

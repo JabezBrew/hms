@@ -47,6 +47,11 @@ x-rust-image: &rust-image
   restart: unless-stopped
   security_opt:
     - no-new-privileges:true
+  # Linux can still pipe crashes to a host collector. See the runbook.
+  ulimits:
+    core:
+      soft: 0
+      hard: 0
   logging:
     driver: json-file
     options:

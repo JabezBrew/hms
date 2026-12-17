@@ -43,20 +43,20 @@ afterEach(() => {
 
 const tick = ms => act(async () => vi.advanceTimersByTimeAsync(ms));
 
-it('adapts active board polling without restarting the read or delaying manual refresh', async () => {
+it('preserves the active clinical deadline across link changes and allows manual refresh', async () => {
   const read = wardBoardApi.getBoard;
   const { result } = renderHook(() => useWardBoard({ view: 'by-patient' }), { wrapper: Wrapper });
   await tick(1);
   expect(result.current.isSuccess).toBe(true);
   connection.saveData = true;
   act(() => connection.dispatchEvent(new Event('change')));
-  await tick(59_999);
+  await tick(29_998);
   expect(read).toHaveBeenCalledTimes(1);
   await tick(1);
   expect(read).toHaveBeenCalledTimes(2);
   connection.effectiveType = '2g';
   act(() => connection.dispatchEvent(new Event('change')));
-  await tick(119_999);
+  await tick(29_999);
   expect(read).toHaveBeenCalledTimes(2);
   await tick(1);
   expect(read).toHaveBeenCalledTimes(3);
@@ -71,8 +71,12 @@ it('adapts active board polling without restarting the read or delaying manual r
   connection.saveData = false;
   connection.effectiveType = '4g';
   act(() => window.dispatchEvent(new Event('online')));
-  await tick(30_000);
+  await tick(1);
   expect(read).toHaveBeenCalledTimes(5);
+  await tick(29_998);
+  expect(read).toHaveBeenCalledTimes(5);
+  await tick(1);
+  expect(read).toHaveBeenCalledTimes(6);
 });
 
 it.each([
@@ -91,7 +95,7 @@ it.each([
   expect(wardBoardApi.getBoard).toHaveBeenCalledTimes(2);
 });
 
-it('keeps the adjusted HTTP deadline after realtime updates to both snapshots', async () => {
+it('preserves separate clinical and administrative deadlines across realtime patches', async () => {
   connection.effectiveType = '3g';
   const dashboardRead = dashboardsApi.getAdminDashboardV2.mockResolvedValue({ metrics: [] });
   const boardRead = wardBoardApi.getBoard;
@@ -110,10 +114,10 @@ it('keeps the adjusted HTTP deadline after realtime updates to both snapshots', 
   });
   await tick(14_999);
   expect(dashboardRead).toHaveBeenCalledTimes(1);
-  expect(boardRead).toHaveBeenCalledTimes(1);
+  expect(boardRead).toHaveBeenCalledTimes(2);
   await tick(1);
   expect(dashboardRead).toHaveBeenCalledTimes(2);
-  expect(boardRead).toHaveBeenCalledTimes(2);
+  expect(boardRead).toHaveBeenCalledTimes(3);
 });
 
 it('keeps dashboard polling off when live, and respects explicit intervals', async () => {

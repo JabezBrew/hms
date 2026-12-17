@@ -15,6 +15,7 @@ import { NetworkAccessBoundary } from '@/features/settings/network/NetworkAccess
 import { FactorLogin } from '../FactorLogin';
 import { __resetV2ApiClientForTests, getV2ClientScopeKey, performV2TokenRefresh, v2Request } from '@/lib/api/v2/session';
 import { getWriteUncertaintySnapshot } from '@/lib/api/v2/writeUncertainty';
+import { writeChallenge } from '@/tests/writeChallenge';
 import { clearWorkflowContinuity, getWorkflowContinuity } from '@/shared/lib/workflowContinuity';
 import { requestAuthorizationScope } from '@/shared/lib/authorizationScope';
 import { dismissFactorRequirement, publishFactorRequirement } from '@/shared/lib/factorRequiredSignal';
@@ -75,7 +76,7 @@ beforeEach(() => {
     }
     if (path.endsWith('/auth/refresh')) { const pendingRefresh = defer(); finishRefresh = pendingRefresh.resolve; return pendingRefresh.promise; }
     if (path.endsWith('/auth/me') || path.endsWith('/auth/logout')) return json({});
-    if (path.endsWith('/synthetic-delayed')) { const waiting = defer(); finishRequest = waiting.resolve; return waiting.promise; }
+    if (path.endsWith('/synthetic-delayed')) { const waiting = defer(); finishRequest = () => waiting.resolve(writeChallenge(input, request)); return waiting.promise; }
     if (path.endsWith('/admission-advisory-cases')) return new Response(JSON.stringify({ data: [caseRow()], page: { has_next: false, next_cursor: null } }), { status: 200 });
     if (path.endsWith('/advisories')) return json(context());
     if (path.endsWith('/fluid-observations/context')) return json({ patient_id: patientId, admission_case_id: caseId, status: 'admitted', can_record_observation: true });
@@ -146,7 +147,7 @@ it.each([{ factor_version: 2 }, { passkey_enrolled: false }, { passkey_required:
   await mount(); await fill('note'); Object.assign(upgraded.user.auth_security, change); await confirm(); expect(getWorkflowContinuity()).toBeNull(); expect(screen.queryByDisplayValue(privateDraft)).not.toBeInTheDocument();
 });
 it('does not replay a delayed old-token 401 after proof changes the strict authority', async () => {
-  await mount(); const request = v2Request({ method: 'POST', path: '/api/v2/synthetic-delayed', body: { value: 'Synthetic original command' } }).catch((error) => error); await waitFor(() => expect(finishRequest).toBeTypeOf('function')); await confirm(); await act(async () => finishRequest(failure('authentication_required', 401))); expect(await request).toMatchObject({ status: 403, data: { error: { code: 'request_scope_changed' } } }); expect(fetch.mock.calls.filter(([url]) => url.endsWith('/synthetic-delayed'))).toHaveLength(1); expect(finishRefresh).toBeNull();
+  await mount(); const request = v2Request({ method: 'POST', path: '/api/v2/synthetic-delayed', body: { value: 'Synthetic original command' } }).catch((error) => error); await waitFor(() => expect(finishRequest).toBeTypeOf('function')); await confirm(); await act(async () => finishRequest()); expect(await request).toMatchObject({ status: 403, data: { error: { code: 'request_scope_changed' } } }); expect(fetch.mock.calls.filter(([url]) => url.endsWith('/synthetic-delayed'))).toHaveLength(1); expect(finishRefresh).toBeNull();
 });
 it('does not install a late old refresh token over the newly verified same-session token', async () => {
   await mount(); const refresh = performV2TokenRefresh(); await waitFor(() => expect(finishRefresh).toBeTypeOf('function')); await confirm(); const strict = getV2ClientScopeKey(); await act(async () => finishRefresh(json({ ...initial, access_token: 'synthetic-late-old-refresh' }))); expect(await refresh).toBeNull(); expect(getV2ClientScopeKey()).toBe(strict);

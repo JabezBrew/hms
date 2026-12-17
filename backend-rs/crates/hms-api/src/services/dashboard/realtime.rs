@@ -480,12 +480,46 @@ impl Hub {
                 return;
             }
             let Some(state) = weak.upgrade() else { return };
-            let (tx, rx) = watch::channel(Changes::default());
-            tokio::select! {
-                _ = Self::listen(&state, tx) => {},
-                _ = state.realtime_hub().sample_loop(&state, &mut membership, rx) => {},
+            let hub = state.realtime_hub();
+            let outcome = hub
+                .run_sampler(async {
+                    let (tx, rx) = watch::channel(Changes::default());
+                    tokio::select! {
+                        _ = Self::listen(&state, tx) => {},
+                        _ = hub.sample_loop(&state, &mut membership, rx) => {},
+                    }
+                })
+                .await;
+            if outcome.is_err() {
+                // This is the sole driver. Do not spin on a persistent fault
+                // or hold the database pool open while waiting to restart.
+                drop(state);
+                time::sleep(SAMPLE_INTERVAL).await;
             }
         }
+    }
+
+    async fn run_sampler(
+        &self,
+        operation: impl std::future::Future<Output = ()>,
+    ) -> Result<(), hms_observability::TaskPanicked> {
+        let outcome = hms_observability::isolate_task(operation).await;
+        if outcome.is_err() {
+            // A heartbeat alone must not keep a stale stream alive. Wake old
+            // leases with Unavailable (1013) and require a fresh authorized
+            // join. Keep their capacity charged until the sockets close.
+            let mut registry = self.registry.lock().expect("realtime registry mutex");
+            for (_, source) in registry.sources.drain() {
+                // Publication may have unwound while holding this lock. Only
+                // overwrite the old value, never read or republish it.
+                let mut sample = source.sample.lock().unwrap_or_else(|err| err.into_inner());
+                *sample = Sample::Unavailable;
+                source.sample.clear_poison();
+                let _ = source.updates.send(());
+            }
+            self.membership.send_replace(0);
+        }
+        outcome
     }
 
     async fn listen(state: &AppState, tx: watch::Sender<Changes>) {
@@ -997,6 +1031,64 @@ mod tests {
         publish_sample(&source, None, || invalidations += 1);
         assert_eq!(invalidations, 4);
         assert!(matches!(source.snapshot(&mut slow), Sample::Unavailable));
+    }
+
+    #[tokio::test]
+    async fn sampler_panic_retires_old_subscriptions_before_replacement() {
+        let hub = Arc::new(Hub::default());
+        let session_id = Uuid::new_v4();
+        let scope = ProjectionScope::Notifications(Uuid::new_v4());
+        let source = Arc::new(Source::default());
+        publish_sample(&source, Some(Revision::Notifications("old".into())), || {});
+        let mut lease = StreamLease {
+            hub: Arc::clone(&hub),
+            session_id,
+            scope,
+            source: source.clone(),
+            receiver: Some(source.updates.subscribe()),
+        };
+        {
+            let mut registry = hub.registry.lock().unwrap();
+            registry.connections = 1;
+            registry.per_session.insert(session_id, 1);
+            registry.sources.insert(scope, source.clone());
+            hub.membership.send_replace(1);
+        }
+
+        let result = hub
+            .run_sampler(async {
+                tokio::task::yield_now().await;
+                publish_sample(&source, None, || panic!("synthetic publication failure"));
+            })
+            .await;
+        assert!(result.is_err());
+        let receiver = lease.receiver.as_mut().unwrap();
+        assert!(receiver.try_recv().is_ok());
+        assert!(matches!(source.snapshot(receiver), Sample::Unavailable));
+        assert_eq!(*hub.membership.borrow(), 0);
+        {
+            let registry = hub.registry.lock().unwrap();
+            assert!(registry.sources.is_empty());
+            assert_eq!(registry.connections, 1);
+            assert_eq!(registry.per_session.get(&session_id), Some(&1));
+        }
+
+        // The same scope cannot deliver later revisions to the old lease.
+        let replacement = Arc::new(Source::default());
+        let mut fresh = replacement.updates.subscribe();
+        hub.run_sampler(async {
+            publish_sample(
+                &replacement,
+                Some(Revision::Notifications("new".into())),
+                || {},
+            );
+        })
+        .await
+        .unwrap();
+        assert!(fresh.try_recv().is_ok());
+        assert!(matches!(source.snapshot(receiver), Sample::Unavailable));
+        drop(lease);
+        assert_eq!(hub.registry.lock().unwrap().connections, 0);
     }
 
     #[test]

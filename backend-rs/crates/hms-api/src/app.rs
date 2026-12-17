@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::body::Bytes;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::StatusCode;
@@ -7,7 +9,7 @@ use axum::routing::get;
 use axum::Router;
 
 use crate::error::ApiError;
-use crate::middleware::{deadline, request_id, telemetry};
+use crate::middleware::{admission::Admission, deadline, request_id, telemetry};
 use crate::openapi::openapi_bytes;
 use crate::routes;
 use crate::state::AppState;
@@ -15,7 +17,8 @@ use crate::state::AppState;
 pub fn build_app(state: AppState) -> Router {
     // Resolve once before accepting traffic. Route clones share the bytes.
     let document = openapi_bytes();
-    Router::new()
+    let admission = state.admission();
+    let router = Router::new()
         .nest("/api/v2/health", routes::health::routes())
         .nest("/api/v2/auth", routes::auth::routes())
         .nest("/api/v2/system", routes::system::routes())
@@ -55,19 +58,24 @@ pub fn build_app(state: AppState) -> Router {
             deadline::ReadDeadlines::new(&state),
             deadline::layer,
         ))
-        // Reject overload before access resolution or any database work.
-        // Keep request correlation and elapsed-time telemetry outside the queue.
+        .with_state(state);
+    with_request_layers(router, admission)
+}
+
+fn with_request_layers(router: Router, admission: Arc<Admission>) -> Router {
+    // Reject overload before access resolution or any database work.
+    // Keep correlation, telemetry and panic containment outside the queue.
+    router
         .route_layer(middleware::from_fn_with_state(
-            state.admission(),
+            admission,
             crate::middleware::admission::layer,
         ))
         .route_layer(middleware::from_fn(telemetry::layer))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            request_id::layer,
-        ))
-        .with_state(state)
+        .layer(middleware::from_fn(request_id::layer))
 }
+
+#[cfg(test)]
+mod panic_tests;
 
 async fn openapi_handler(document: Option<Bytes>) -> Response {
     match document {

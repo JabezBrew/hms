@@ -108,6 +108,57 @@ test('the loopback server has no API proxy, authenticated, arbitrary SPA or syml
   }
 })
 
+test('recovery probes have distinct responses, never proxy requests, send bodies or accept credentials', async t => {
+  const request = await serve(t)
+  for (const options of [{ method: 'POST' }, { headers: { Authorization: 'test' } }, { headers: { Cookie: 'test=1' } }]) {
+    assert.equal((await request('/api/offline-probe', options)).status, 404)
+  }
+  assert.equal((await request('/api/offline-probe?extra')).status, 404)
+  for (const count of ['1', '2']) {
+    const response = await request('/api/offline-probe')
+    assert.equal(response.status, 204)
+    assert.equal(response.headers.get('x-hms-probe'), count)
+    assert.equal(response.headers.get('cache-control'), 'private, no-store')
+    assert.equal(await response.text(), '')
+  }
+})
+
+test('disconnect stops the origin including persistent sockets and reconnect restores the same origin', async t => {
+  const server = await startPerfServer(await build(t))
+  t.after(server.close)
+  const probe = () => fetch(server.origin + '/api/offline-probe', { cache: 'no-store' })
+  assert.equal((await probe()).headers.get('x-hms-probe'), '1')
+  await server.disconnect()
+  await assert.rejects(probe())
+  await assert.rejects(fetch(server.origin + '/index.html'))
+  await server.reconnect()
+  assert.equal((await probe()).headers.get('x-hms-probe'), '2')
+})
+
+test('the paced origin applies latency to validators and shares one response budget across requests', async t => {
+  const server = await startPerfServer(await build(t))
+  t.after(server.close)
+  const url = server.origin + '/index.html'
+  const initial = await fetch(url)
+  await initial.text()
+  assert.throws(() => server.paceResponses({ latency: 0, downloadThroughput: 0 }))
+  const latency = 30
+  const downloadThroughput = 50_000
+  server.paceResponses({ latency, downloadThroughput })
+  const start = performance.now()
+  const response = await fetch(url, { headers: { 'If-None-Match': initial.headers.get('etag') } })
+  assert.equal(response.status, 304)
+  assert.equal(server.validations(), 1)
+  assert.ok(performance.now() - start >= latency)
+  const batch = performance.now()
+  const get = async () => {
+    const asset = await fetch(server.origin + '/assets/entry.js', { headers: { 'Accept-Encoding': 'identity' } })
+    assert.equal(await asset.text(), js)
+  }
+  await Promise.all([get(), get()])
+  assert.ok(performance.now() - batch >= latency + js.length * 2 * 1000 / downloadThroughput)
+})
+
 test('a build with a missing, misplaced or repeated deployment marker fails before listen', async t => {
   const dir = await build(t)
   for (const html of ['', '<head>' + marker + '</head>', marker + '\n' + marker]) {

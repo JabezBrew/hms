@@ -37,7 +37,13 @@ export function MedicationOutcomeDialog({ medication, canRecord, returnFocusTo, 
     const scope = getV2ClientScopeKey();
     const isCurrent = () => mounted.current && getV2ClientScopeKey() === scope;
     try {
-      await mutation.mutateAsync({ medicationId: medication.id, data: { status, reason_not_given: reason, administration_notes: notes } });
+      await mutation.mutateAsync({
+        medicationId: medication.id,
+        data: {
+          patient_id: medication.patient_id, admission_case_id: medication.admission_case_id,
+          status, reason_not_given: reason, administration_notes: notes,
+        },
+      });
       if (!isCurrent()) return;
       toast.success(`Dose outcome recorded: ${OUTCOMES[status].toLowerCase()}`);
       onClose();

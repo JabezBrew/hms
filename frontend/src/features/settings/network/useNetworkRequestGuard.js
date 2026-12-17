@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
+import { onlineManager } from '@tanstack/react-query';
 import { bindNetworkAccessGuard } from '@/lib/api/v2/networkAccessGuard';
 import { activateWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { networkEditorIdentity } from './model';
@@ -27,8 +28,13 @@ export function useNetworkRequestGuard(user, snapshot) {
   useLayoutEffect(() => {
     activateWriteUncertainty(principal, { authority: authorityScope, transport: transportScope });
     const current = bindNetworkAccessGuard({ transportScope, authorityScope, principal }); binding.current = current;
-    return () => { current.release(); activateWriteUncertainty(null); binding.current = null; };
+    // Close preflight in the event itself. A pending callback can run before
+    // React commits the hidden workspace. Only the boundary reopens access.
+    const stop = onlineManager.subscribe(online => {
+      if (!online) current.update({ confirmed: false });
+    });
+    return () => { stop(); current.release(); activateWriteUncertainty(null); binding.current = null; };
   }, [transportScope, authorityScope, principal]);
   useLayoutEffect(() => { binding.current?.observeReadOwner(ownerValue); }, [ownerValue, transportScope, authorityScope, principal]);
-  useLayoutEffect(() => { binding.current?.update(snapshot); }, [snapshot, transportScope, authorityScope, principal]);
+  useLayoutEffect(() => { binding.current?.update(onlineManager.isOnline() ? snapshot : { confirmed: false }); }, [snapshot, transportScope, authorityScope, principal]);
 }

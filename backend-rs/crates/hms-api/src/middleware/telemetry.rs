@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, HttpBody};
 use axum::extract::{MatchedPath, Request};
-use axum::http::header::CONTENT_LENGTH;
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH};
 use axum::http::StatusCode;
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use hms_domain::auth::AuthUser;
 use tracing::{debug, info, warn};
 
+use crate::error::ApiError;
 use crate::middleware::admission::AdmissionRejected;
 use crate::middleware::request_id::{current_request_id, RequestId};
 
@@ -42,15 +43,17 @@ pub async fn layer(
         .unwrap_or_else(current_request_id);
     let started_at = Instant::now();
 
-    let ((mut response, facility), request_metrics) =
-        hms_observability::with_request_metrics_recorder(VERIFIED_FACILITY.scope(
-            Cell::new(None),
-            async move {
-                let response = next.run(request).await;
-                (response, VERIFIED_FACILITY.with(Cell::take))
-            },
-        ))
-        .await;
+    let ((outcome, facility), request_metrics) = hms_observability::with_request_metrics_recorder(
+        VERIFIED_FACILITY.scope(Cell::new(None), async move {
+            // Drop a panicking request, including its admission permit, in
+            // place. Spawning a separate task would detach it on disconnect.
+            let outcome = hms_observability::isolate_task(next.run(request)).await;
+            (outcome, VERIFIED_FACILITY.with(Cell::take))
+        }),
+    )
+    .await;
+    let panicked = outcome.is_err();
+    let mut response = outcome.unwrap_or_else(unknown_outcome);
     let status = response.status().as_u16();
     let status_bucket = hms_observability::status_bucket_from_code(status);
     let payload_bytes = response_payload_bytes(&response);
@@ -83,6 +86,15 @@ pub async fn layer(
         // The rejection counter records every shed request. Avoid a warning
         // storm and do not log the incoming request ID before admission.
         debug!(route = %route_pattern, duration_ms = elapsed.as_millis(), "request shed");
+    } else if panicked {
+        // Correlate the response, but omit caller-controlled IDs from panic logs.
+        warn!(
+            method = %method,
+            route = %route_pattern,
+            status = status,
+            duration_ms = elapsed.as_millis(),
+            "request outcome unknown"
+        );
     } else if matches!(
         response.status(),
         StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT
@@ -132,6 +144,22 @@ pub async fn layer(
     // contract tests without exposing diagnostics in the HTTP payload or headers.
     response.extensions_mut().insert(request_metrics);
     response
+}
+
+#[cold]
+fn unknown_outcome(_: hms_observability::TaskPanicked) -> Response {
+    // Publication may have already committed. Never mark this as a known
+    // rejection or send retry guidance. The caller needs its original receipt.
+    (
+        [(CACHE_CONTROL, "private, no-store")],
+        ApiError {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "request_outcome_unknown",
+            message: "The outcome of this request is unknown.",
+            details: serde_json::json!({}),
+        },
+    )
+        .into_response()
 }
 
 fn response_payload_bytes(response: &Response) -> Option<u64> {

@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 
 const TYPES = {
@@ -75,13 +76,51 @@ function acceptsGzip(header = '') {
   return wildcard
 }
 
+// Chromium can remove the worker's CDP network profile when the new
+// document commits. Keep a lower bound on every loopback response after
+// cold activation, including validators. The page's own CDP profile stays on.
+function responsePacer({ latency, downloadThroughput }) {
+  if (!Number.isSafeInteger(latency) || latency < 1 || !Number.isSafeInteger(downloadThroughput)
+      || downloadThroughput < 1) throw new Error('Invalid link profile')
+  let available = 0
+  async function waitUntil(deadline) {
+    while (performance.now() < deadline) await delay(Math.ceil(deadline - performance.now()))
+  }
+  return {
+    headers: () => waitUntil(performance.now() + latency),
+    async body(res, bytes) {
+      for (let offset = 0; offset < bytes.length; offset += 1500) {
+        const chunk = bytes.subarray(offset, offset + 1500)
+        available = Math.max(available, performance.now()) + chunk.length * 1000 / downloadThroughput
+        await waitUntil(available)
+        if (res.destroyed) return
+        res.write(chunk)
+      }
+      res.end()
+    },
+  }
+}
+
 export async function startPerfServer(dist = join(process.cwd(), 'dist')) {
   const files = await publicFiles(dist)
   const shell = await loadShell(files)
+  let probeSequence = 0
+  let validations = 0
+  let pacer
   const server = createServer(async (req, res) => {
+    const link = pacer
+    if (link) await link.headers()
+    if (res.destroyed) return
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline'; object-src 'none'")
     res.setHeader('X-Content-Type-Options', 'nosniff')
+    // No API proxy. An increasing, bodyless response lets the browser prove
+    // a new round trip after recovery and detect a cache hit while offline.
+    if (req.headers.host === host && !req.headers.authorization && !req.headers.cookie
+        && req.method === 'GET' && req.url === '/api/offline-probe') {
+      res.writeHead(204, { 'Cache-Control': 'private, no-store', 'X-Hms-Probe': ++probeSequence }).end()
+      return
+    }
     const url = req.url === '/' || req.url === '/login' ? '/index.html' : req.url
     const allowed = /^\/(?:index\.html|runtime-config\.js|hms-static-sw\.js|build-info\.json|favicon[\w.-]*|assets\/[\w.-]+)$/
     const type = TYPES[extname(url)]
@@ -97,6 +136,7 @@ export async function startPerfServer(dist = join(process.cwd(), 'dist')) {
     const cache = html || url === '/hms-static-sw.js' || url === '/build-info.json' ? REVALIDATE : IMMUTABLE
     res.setHeader('Vary', 'Accept-Encoding')
     if (html && req.headers['if-none-match'] === shell.etag) {
+      validations++
       res.writeHead(304, { 'Cache-Control': cache, ETag: shell.etag }).end()
       return
     }
@@ -110,19 +150,30 @@ export async function startPerfServer(dist = join(process.cwd(), 'dist')) {
       res.setHeader('Content-Length', bytes.length)
       if (html) res.setHeader('ETag', shell.etag)
       if (gzip) res.setHeader('Content-Encoding', 'gzip')
-      res.end(bytes)
+      if (link && req.method !== 'HEAD') await link.body(res, bytes)
+      else res.end(bytes)
     } catch {
       res.writeHead(500).end()
     }
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const host = '127.0.0.1:' + server.address().port
+  const { port } = server.address()
+  const host = '127.0.0.1:' + port
+  const close = () => new Promise(resolve => {
+    if (!server.listening) return resolve()
+    server.close(resolve)
+    server.closeAllConnections()
+  })
   return {
     origin: 'http://' + host,
-    close: () => new Promise(resolve => {
-      server.close(resolve)
-      server.closeAllConnections()
-    }),
+    validations: () => validations,
+    paceResponses(profile) { pacer = responsePacer(profile) },
+    disconnect: close,
+    async reconnect() {
+      server.listen(port, '127.0.0.1')
+      await once(server, 'listening')
+    },
+    close,
   }
 }

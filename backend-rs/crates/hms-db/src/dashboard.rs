@@ -353,7 +353,7 @@ pub async fn refresh_dashboard_projection_for_job(
                  WHERE id = $1 AND kind = $2 AND status = 'running'
                    AND attempts = $3 AND locked_by = $4
                    AND locked_at > clock_timestamp() - make_interval(secs => $5)
-                 FOR UPDATE
+                 FOR UPDATE SKIP LOCKED
              ), persisted_snapshot AS (
                  INSERT INTO dashboard_snapshots (
                      id, facility_id, snapshot_key, deployment_profile, metrics, generated_at
@@ -364,12 +364,13 @@ pub async fn refresh_dashboard_projection_for_job(
                      metrics = EXCLUDED.metrics,
                      generated_at = EXCLUDED.generated_at,
                      updated_at = clock_timestamp()
-                 RETURNING id
+                 RETURNING clock_timestamp() AS persisted_at
              )
              UPDATE jobs SET status = 'completed', locked_by = NULL, locked_at = NULL,
                  last_error = NULL, updated_at = clock_timestamp()
              FROM owned_job, persisted_snapshot
-             WHERE jobs.id = owned_job.id",
+             WHERE jobs.id = owned_job.id
+               AND jobs.locked_at > persisted_snapshot.persisted_at - make_interval(secs => $5)",
         )
         .bind(job.id)
         .bind(DASHBOARD_REFRESH_JOB_KIND)
@@ -384,8 +385,15 @@ pub async fn refresh_dashboard_projection_for_job(
         .execute(&mut *transaction),
     )
     .await?;
+    // The snapshot upsert can wait on another transaction past lease expiry.
+    // Its RETURNING clock is sampled after that wait. Roll the entire statement
+    // back if the final fence fails, including the upsert and its notification.
+    if result.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Ok(false);
+    }
     transaction.commit().await?;
-    Ok(result.rows_affected() == 1)
+    Ok(true)
 }
 
 async fn begin_projection_refresh(pool: &PgPool) -> anyhow::Result<Transaction<'_, Postgres>> {
@@ -459,10 +467,10 @@ pub async fn lock_next_dashboard_projection_refresh_job(
             SET status = CASE WHEN attempts >= $4 THEN 'failed' ELSE 'running' END,
                 attempts = CASE WHEN attempts >= $4 THEN attempts ELSE attempts + 1 END,
                 locked_by = CASE WHEN attempts >= $4 THEN NULL ELSE $2 END,
-                locked_at = CASE WHEN attempts >= $4 THEN NULL ELSE now() END,
+                locked_at = CASE WHEN attempts >= $4 THEN NULL ELSE clock_timestamp() END,
                 last_error = CASE WHEN attempts >= $4
                     THEN 'dashboard_projection_attempts_exhausted' ELSE last_error END,
-                updated_at = now()
+                updated_at = clock_timestamp()
             FROM next_job
             WHERE jobs.id = next_job.id
             RETURNING jobs.id, jobs.payload, jobs.attempts, jobs.status
@@ -490,15 +498,22 @@ pub async fn lock_next_dashboard_projection_refresh_job(
             hms_observability::observe_db_query(
                 "dashboard.reject_projection_refresh_job",
                 sqlx::query(
-                    "UPDATE jobs SET status = 'failed', locked_by = NULL, locked_at = NULL,
-                         last_error = 'invalid_dashboard_projection_payload', updated_at = now()
-                     WHERE id = $1 AND kind = $2 AND status = 'running'
-                       AND attempts = $3 AND locked_by = $4",
+                    "WITH owned_job AS (
+                         SELECT id FROM jobs
+                         WHERE id = $1 AND kind = $2 AND status = 'running'
+                           AND attempts = $3 AND locked_by = $4
+                           AND locked_at > clock_timestamp() - make_interval(secs => $5)
+                         FOR UPDATE SKIP LOCKED
+                     )
+                     UPDATE jobs SET status = 'failed', locked_by = NULL, locked_at = NULL,
+                         last_error = 'invalid_dashboard_projection_payload', updated_at = clock_timestamp()
+                     FROM owned_job WHERE jobs.id = owned_job.id",
                 )
                 .bind(job_id)
                 .bind(DASHBOARD_REFRESH_JOB_KIND)
                 .bind(attempt)
                 .bind(worker_id)
+                .bind(DASHBOARD_REFRESH_LEASE_SECONDS as f64)
                 .execute(pool),
             )
             .await?;
@@ -514,16 +529,20 @@ pub async fn complete_dashboard_projection_refresh_job(
     let result = hms_observability::observe_db_query(
         "dashboard.complete_projection_refresh_job",
         sqlx::query(
-            "UPDATE jobs
+            "WITH owned_job AS (
+                 SELECT id FROM jobs
+                 WHERE id = $1 AND kind = $2 AND status = 'running'
+                   AND attempts = $3 AND locked_by = $4
+                   AND locked_at > clock_timestamp() - make_interval(secs => $5)
+                 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE jobs
              SET status = 'completed',
                  locked_by = NULL,
                  locked_at = NULL,
                  last_error = NULL,
-                 updated_at = now()
-             WHERE id = $1
-               AND kind = $2 AND status = 'running'
-               AND attempts = $3 AND locked_by = $4
-               AND locked_at > now() - make_interval(secs => $5)",
+                 updated_at = clock_timestamp()
+             FROM owned_job WHERE jobs.id = owned_job.id",
         )
         .bind(job.id)
         .bind(DASHBOARD_REFRESH_JOB_KIND)
@@ -544,23 +563,27 @@ pub async fn fail_dashboard_projection_refresh_job(
     let result = hms_observability::observe_db_query(
         "dashboard.fail_projection_refresh_job",
         sqlx::query(
-            "UPDATE jobs
+            "WITH owned_job AS (
+                 SELECT id FROM jobs
+                 WHERE id = $1 AND kind = $4 AND status = 'running'
+                   AND attempts = $5 AND locked_by = $6
+                   AND locked_at > clock_timestamp() - make_interval(secs => $7)
+                 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE jobs
              SET status = CASE
                      WHEN attempts >= $3 THEN 'failed'
                      ELSE 'queued'
                  END,
                  available_at = CASE
                      WHEN attempts >= $3 THEN available_at
-                     ELSE now() + INTERVAL '30 seconds'
+                     ELSE clock_timestamp() + INTERVAL '30 seconds'
                  END,
                  locked_by = NULL,
                  locked_at = NULL,
                  last_error = $2,
-                 updated_at = now()
-             WHERE id = $1
-               AND kind = $4 AND status = 'running'
-               AND attempts = $5 AND locked_by = $6
-               AND locked_at > now() - make_interval(secs => $7)",
+                 updated_at = clock_timestamp()
+             FROM owned_job WHERE jobs.id = owned_job.id",
         )
         .bind(job.id)
         .bind(failure.as_str())

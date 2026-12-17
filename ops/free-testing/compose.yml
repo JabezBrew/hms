@@ -70,7 +70,7 @@ services:
       - -c
       - min_wal_size=${POSTGRES_MIN_WAL_SIZE:-128MB}
       - -c
-      - wal_compression=zstd
+      - wal_compression=${POSTGRES_WAL_COMPRESSION:-zstd}
       - -c
       - random_page_cost=1.1
       - -c

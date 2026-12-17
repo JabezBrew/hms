@@ -55,6 +55,10 @@ describe('Rust V2 dashboard action bridge', () => {
           patient_id: 'patient-1',
           medication_name: 'Paracetamol',
           status: 'administered',
+          administered_at: '2026-05-12T10:05:00Z',
+          prescription_held: false,
+          outcome_recorded_at: '2026-05-12T10:05:00Z',
+          outcome_recorded_by_user_id: 'synthetic-clinician',
         },
         meta: {},
       }))

@@ -1,10 +1,11 @@
-import { Fragment, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/auth';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { userHasCapability } from '@/shared/lib/access';
+import { PortalVisibility } from '@/contexts/PortalVisibility';
 import { ReadOnlyModeProvider } from '@/contexts/ReadOnlyModeContext';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -38,9 +39,9 @@ function AuthoritativeBoundary({ user, login, logout, sessionReady, children }) 
   const canManage = userHasCapability(user, NETWORK_ADMIN_CAPABILITY);
   const policyWorkspace = pathname === '/settings/network-access' && canManage;
   const verified = (value) => { client.setQueryData(networkKeys.current(networkAccessScope(user, getV2ClientScopeKey())), value); setConfirming(false); };
-  return <ReadOnlyModeProvider network={network}>{!policyWorkspace && !denied && (canRead || retained) && <div hidden={!canRead} aria-hidden={!canRead || undefined} {...(!canRead ? { inert: '' } : {})}><Fragment key={canRead ? workflowProof : retained}>{children}</Fragment></div>}{(!canRead || policyWorkspace) && <div className="min-h-svh bg-background"><WriteRecoveryNotice />
-    {policyWorkspace ? <Suspense fallback={<PageState variant="loading" title="Loading network administration" />}><NetworkPolicyPage /></Suspense> : <PageShell><PageHeader title="Network access" description="The server must confirm this connection before clinical workspaces can open." /><div className="mx-auto grid w-full max-w-2xl gap-5 p-4 sm:p-6"><NetworkAccessNotice decision={decision} loading={!query.isFetchedAfterMount || query.isPending} error={query.isError} onRefresh={() => query.refetch()} onReauthenticate={() => setConfirming(true)} />{canManage && <Button asChild variant="outline"><Link to="/settings/network-access">Review facility network policy</Link></Button>}</div></PageShell>}
-    <div className="mx-auto flex max-w-2xl flex-wrap gap-3 p-4 sm:p-6"><Button type="button" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>Refresh connection</Button>{policyWorkspace && decision?.reauth_required && <Button type="button" onClick={() => setConfirming(true)}>Confirm current password</Button>}<Button type="button" variant="ghost" onClick={logout}>Sign out</Button>{pathname === '/settings/network-access' && <Button asChild variant="ghost"><Link to="/">Return to workspace</Link></Button>}</div>
+  return <ReadOnlyModeProvider network={network}>{!policyWorkspace && !denied && (canRead || retained) && <div hidden={!canRead} aria-hidden={!canRead || undefined} {...(!canRead ? { inert: '' } : {})}><PortalVisibility.Provider key={canRead ? workflowProof : retained} value={canRead}>{children}</PortalVisibility.Provider></div>}{(!canRead || policyWorkspace) && <div className="min-h-svh bg-background"><WriteRecoveryNotice />
+    {policyWorkspace ? <Suspense fallback={<PageState variant="loading" title="Loading network administration" />}><NetworkPolicyPage /></Suspense> : <PageShell><PageHeader title="Network access" description="The server must confirm this connection before clinical workspaces can open." /><div className="mx-auto grid w-full max-w-2xl gap-5 p-4 sm:p-6"><NetworkAccessNotice decision={decision} offline={query.offline} loading={!query.isFetchedAfterMount || query.isPending} error={query.isError} onRefresh={() => query.refetch()} onReauthenticate={() => setConfirming(true)} />{canManage && <Button asChild variant="outline"><Link to="/settings/network-access">Review facility network policy</Link></Button>}</div></PageShell>}
+    <div className="mx-auto flex max-w-2xl flex-wrap gap-3 p-4 sm:p-6"><Button type="button" variant="outline" disabled={query.offline || query.isFetching} onClick={() => query.refetch()}>Refresh connection</Button>{policyWorkspace && !query.offline && decision?.reauth_required && <Button type="button" onClick={() => setConfirming(true)}>Confirm current password</Button>}<Button type="button" variant="ghost" onClick={logout}>Sign out</Button>{pathname === '/settings/network-access' && <Button asChild variant="ghost"><Link to="/">Return to workspace</Link></Button>}</div>
   </div>}{confirming && <NetworkSessionConfirmation user={user} reauthenticate={login} onVerified={verified} onClose={() => setConfirming(false)} />}</ReadOnlyModeProvider>;
 }
 export function NetworkAccessBoundary({ children }) {

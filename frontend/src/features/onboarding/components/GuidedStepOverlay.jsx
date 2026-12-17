@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { usePortalVisible } from '@/contexts/PortalVisibility'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
@@ -141,11 +142,12 @@ export default function GuidedStepOverlay({
   currentStepNumber,
   totalSteps,
 }) {
+  const visible = usePortalVisible()
   const isClient = useSyncExternalStore(
     subscribeToClientReady,
     getClientReadySnapshot,
     getServerClientReadySnapshot
-  )
+  ) && visible
   const [targetRect, setTargetRect] = useState(null)
   const [tooltipSize, setTooltipSize] = useState(DEFAULT_TOOLTIP_SIZE)
 

@@ -233,7 +233,19 @@ export async function v2RequestWithDispatchObserver(requestConfig, observeDispat
   return rawV2Request(requestConfig, true, observeDispatch);
 }
 
-async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispatch = null) {
+// Fetch failures and JSON parse errors can contain URLs or response fragments.
+// Keep only cancellation semantics and the opaque handle for later review.
+function unconfirmedWrite(attempt, error) {
+  markWriteAttemptUncertain(attempt);
+  const failure = error?.name === 'AbortError' ? error : apiErrorFromEnvelope(0, { error: {
+    code: 'write_response_unconfirmed',
+    message: 'The change may already be saved, but its response could not be confirmed. Review the affected workflow before making another change.',
+  } });
+  attachWriteResponseMetadata(failure, attempt);
+  return failure;
+}
+
+async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispatch = null, searchRetry = null) {
   const {
     method = 'GET',
     path,
@@ -300,20 +312,32 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   const tracked = isNetworkWorkflowWrite(method, path)
     && !(method === 'POST' && resolvedPath.startsWith('/api/v2/admin/audit-exports/')
       && (await import('./auditExportWriteScope')).isAuditExportDownload(method, resolvedPath));
+  // Classification and hashing can span an account switch and return.
+  const writeOwner = tracked ? observeReadOwner() : null;
   const attempt = tracked && originPrincipal?.id ? await beginWriteAttempt({ method, path, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot, unsupportedBody: body instanceof FormData }, { principal: originPrincipal, authority: originAuthority, transport: originTransport }) : null;
   // A hover never counts as the user's review of an uncertain write. Denials
   // still invalidate any prior evidence, even on a speculative transport.
-  const readEvidence = !tracked && !speculative && originPrincipal?.id ? captureWriteRecoveryRead() : [];
+  const readEvidence = searchRetry?.readEvidence ?? (!tracked && !speculative && originPrincipal?.id ? captureWriteRecoveryRead() : []);
+  // This exact POST is a read in both network guards and Rust's deadline
+  // middleware. Its sole UI query disables retries and aborts superseded terms.
+  const search = method === 'POST' && path === '/api/v2/search/omni'
+    && !tracked && !speculative && !observeDispatch && !onReadDenied && !validateResponse
+    && !requestHeaders && !pathParams && !query && !skipAuthRefresh && includeCsrf
+    && signal && typeof bodySnapshot?.q === 'string' && bodySnapshot.q.trim().length >= 2
+    && originalNetwork && originalSession
+    && originReadOwnerValue !== null && originAuthority && originPrincipal?.id;
+  if (searchRetry && (!search || !searchRetry.current())) throw new DOMException('Search cancelled.', 'AbortError');
   const headers = { ...headerSnapshot };
   let dispatchId;
   try {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    if (currentNetworkAuthorityScope() !== originAuthority || getV2ClientScopeKey() !== originTransport) throw apiErrorFromEnvelope(403, { error: { code: 'request_scope_changed', message: 'The request context changed. Review this workflow before submitting it again.' } });
+    if ((tracked && writeOwner !== observeReadOwner()) || currentNetworkAuthorityScope() !== originAuthority
+      || getV2ClientScopeKey() !== originTransport) throw apiErrorFromEnvelope(403, { error: { code: 'request_scope_changed', message: 'The request context changed. Review this workflow before submitting it again.' } });
     assertNetworkRequestAllowed({ method, path, transportScope: originTransport });
     assertSessionReady();
     // Bind any pre-handler rejection to this dispatch, including an explicit
     // retry of an earlier command. A caller-provided ID cannot prove freshness.
-    if (attempt && typeof crypto?.randomUUID === 'function' && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
+    if ((attempt || search) && typeof globalThis.crypto?.randomUUID === 'function' && !Object.keys(headers).some(name => name.toLowerCase() === 'x-request-id')) {
       dispatchId = crypto.randomUUID();
       headers['X-Request-ID'] = dispatchId;
     }
@@ -351,21 +375,23 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   let response;
   try { assertSessionReady(); assertWriteAttemptDispatchAllowed(attempt); } catch (error) { rejectWriteAttempt(attempt); throw error; }
   const clockStarted = clockNow(); const clockEpoch = clockGeneration(); const admittedReadOwner = observeReadOwner();
+  const searchGeneration = search && conditionalReads.generation();
   try {
     if (observeDispatch) { try { observeDispatch(); } catch { /* Observation cannot change established transport behavior. */ } }
     response = await fetch(url, {
       method,
       headers,
       credentials: 'include',
+      // A browser can otherwise resend the body on 307/308 before we
+      // receive a response or verify any renewed authority.
+      ...(tracked || searchRetry ? { redirect: 'error' } : {}),
       ...(method === 'GET' ? { cache: 'no-store' } : {}),
       signal,
       body: serializedBody,
     });
   } catch (error) {
-    markWriteAttemptUncertain(attempt);
-    const failure = error?.name === 'AbortError' ? error : apiErrorFromEnvelope(0, { message: error?.message || 'Network error' });
-    attachWriteResponseMetadata(failure, attempt);
-    throw failure;
+    if (attempt) throw unconfirmedWrite(attempt, error);
+    throw error?.name === 'AbortError' ? error : apiErrorFromEnvelope(0, { message: error?.message || 'Network error' });
   }
 
   // Use only the dispatch-to-headers duration, before body parsing, retry or
@@ -403,14 +429,17 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
   // Authorization denial invalidates earlier review even if its body is malformed.
   if (forbidden && !signal?.aborted) { try { await recordWriteRecoveryRead({ method, resolvedPath }, null, { denied: true, readEvidence, isCurrentScope: currentRequestScope }); } catch { /* A denial must not depend on recovery bookkeeping. */ } }
   const currentRead = () => currentRequestScope() && originalSessionCurrent() && originalNetworkCurrent()
+    && (!searchRetry || searchRetry.current())
     && Boolean(currentConfirmedNetworkDecision(originTransport, originAuthority))
     && (!conditional || (admittedReadOwner === observeReadOwner() && conditional.current() && sameReadOwner()));
   const revalidated = method === 'GET' && response.status === 304;
+  const refusedAt = search && response.status === 503 && { monotonic: clockNow(), wall: Date.now() };
   let data;
   let rejectedBeforeHandler = false;
   try {
     if (revalidated && (!conditional || !currentRead())) throw new DOMException('The response context changed.', 'AbortError');
-    if (dispatchId && response.status === 503 && response.headers.get('content-type') === 'application/json') {
+    if (dispatchId && (response.status === 503 || (attempt && response.status === 401))
+      && response.headers.get('content-type') === 'application/json') {
       const text = await response.text();
       data = JSON.parse(text);
       const { isPreHandlerRejection } = await import('./writeReplayPolicy');
@@ -420,7 +449,25 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     }
   } catch (error) {
     if (forbidden) data = { error: { code: 'request_denied', message: 'This request is not permitted in the current access context.' } };
-    else { markWriteAttemptUncertain(attempt); attachWriteResponseMetadata(error, attempt); throw error; }
+    else throw attempt ? unconfirmedWrite(attempt, error) : error;
+  }
+  if (search && signal.aborted) throw new DOMException('Search cancelled.', 'AbortError');
+  if (refusedAt && retryWithRefresh && rejectedBeforeHandler && data.error.code === 'admission_rejected') {
+    // Keep the original owner, proof lifetime and review order through the
+    // wait and the entire response. A replacement proof cannot renew this read.
+    const current = () => admittedReadOwner === observeReadOwner() && sameReadOwner() && currentRead()
+      && clockEpoch === clockGeneration() && searchGeneration === conditionalReads.generation()
+      && activeTokenClock(token) === originalSession
+      && currentConfirmedNetworkDecision(originTransport, originAuthority) === originalNetwork
+      && (headers['X-HMS-CSRF'] ?? null) === readCookie('hms_v2_csrf') && buildV2ApiUrl(path) === url;
+    const { reserveOmniSearchRetry } = await import('./omniSearchAdmission');
+    const release = await reserveOmniSearchRetry(signal, current, refusedAt);
+    if (release) {
+      // Share the one extra dispatch with 401 recovery. Rebuild only from
+      // captured values, re-running admission, auth, CSRF and network checks.
+      try { return await rawV2Request({ method, path, signal, body: bodySnapshot }, false, null, { current, readEvidence }); }
+      finally { release(); }
+    }
   }
   // Chronicle's typed patient denial still conceals the record and revokes
   // recovery evidence. The current network proof lets the patient access screen
@@ -429,11 +476,8 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     && currentRequestScope() && admittedReadOwner === observeReadOwner()) invalidateServerClockReads(true);
   if (response.ok || revalidated) {
     if (conditional && !currentRead()) throw new DOMException('The response context changed.', 'AbortError');
-    if (attempt && (!data || typeof data !== 'object' || !('data' in data))) {
-      markWriteAttemptUncertain(attempt);
-      const failure = apiErrorFromEnvelope(0, { error: { code: 'write_response_unconfirmed', message: 'The change may already be saved, but its response could not be confirmed. Review the affected workflow before making another change.' } });
-      attachWriteResponseMetadata(failure, attempt);
-      throw failure;
+    if (attempt && (!data || typeof data !== 'object' || !('data' in data) || 'error' in data)) {
+      throw unconfirmedWrite(attempt);
     }
     // Opt-in pure projection validation precedes both write confirmation and
     // recovery-read bookkeeping. Never acknowledge an unvalidated HTTP200.
@@ -445,12 +489,9 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
         const validation = validateResponse(conditional ? structuredClone(data) : data);
         if (validation && typeof validation.then === 'function') throw new TypeError();
       } catch {
-        markWriteAttemptUncertain(attempt);
-        const failure = apiErrorFromEnvelope(0, { error: { code: tracked ? 'write_response_unconfirmed' : 'laboratory_observation_unavailable', message: tracked
-          ? 'The change may already be saved, but its response could not be confirmed. Review the affected workflow before making another change.'
-          : 'The recorded laboratory definition could not be confirmed. Refresh this view before continuing.' } });
-        attachWriteResponseMetadata(failure, attempt);
-        throw failure;
+        if (tracked) throw unconfirmedWrite(attempt);
+        throw apiErrorFromEnvelope(0, { error: { code: 'laboratory_observation_unavailable',
+          message: 'The recorded laboratory definition could not be confirmed. Refresh this view before continuing.' } });
       }
     }
     // Pin the validated representation before any asynchronous recovery
@@ -461,7 +502,7 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     }
     confirmWriteAttempt(attempt, data);
     if (!tracked && !speculative) { try { await recordWriteRecoveryRead({ method, resolvedPath, pathParams: pathSnapshot, query: querySnapshot, body: bodySnapshot }, data, { principal: originPrincipal, readEvidence, isCurrentScope: currentRead }); } catch { /* Recovery storage failures must not prevent authorized reads. */ } }
-    if (!tracked && signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if ((!tracked && signal?.aborted) || (searchRetry && !currentRead())) throw new DOMException('Aborted', 'AbortError');
     if (speculative) {
       if (!currentRead() || !sameReadOwner() || admittedReadOwner !== observeReadOwner()) throw new DOMException('The response context changed.', 'AbortError');
       return data;
@@ -476,6 +517,9 @@ async function rawV2Request(requestConfig, retryWithRefresh = true, observeDispa
     return data;
   }
 
+  // A proxy challenge or contradictory reply is not proof that the workflow
+  // rejected this write. Do not clear the marker or enter the refresh retry.
+  if (attempt && response.status === 401 && !rejectedBeforeHandler) throw unconfirmedWrite(attempt);
   if ((response.status >= 500 && !rejectedBeforeHandler) || String(data?.error?.code || '').endsWith('_unconfirmed')) markWriteAttemptUncertain(attempt);
   else rejectWriteAttempt(attempt);
 

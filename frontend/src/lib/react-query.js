@@ -79,7 +79,9 @@ export const queryClient = new QueryClient({
       refetchInterval: false,
     },
     mutations: {
-      ...edgeTransport,
+      // Even with retry disabled, the default pauses an offline submission
+      // until reconnect. Check the current user's guarded transport now.
+      networkMode: 'always',
       // A failed response may follow a committed change. Retry only when the
       // individual workflow has an explicit, reviewed idempotency protocol.
       retry: false,

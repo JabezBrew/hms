@@ -14,7 +14,7 @@ describe('explicit Rust medication outcomes',()=>{
   beforeEach(()=>{window.__HMS_RUNTIME_CONFIG__={apiMode:'rust-v2',v2ApiBaseUrl:'http://localhost:8080/api/v2'}; globalThis.fetch=vi.fn();__resetV2ApiClientForTests();configureV2ApiClient({getAccessToken:()=> 'synthetic-token',getFacilityCode:()=> 'HMS'});});
   afterEach(()=>{globalThis.fetch=originalFetch;window.__HMS_RUNTIME_CONFIG__=originalConfig;__resetV2ApiClientForTests();});
   it.each(['missed','refused','held'])('sends %s and its reason to the explicit outcome route without converting it to administered',async(status)=>{
-    globalThis.fetch.mockResolvedValueOnce(object({id:'dose-one',status,patient_id:'selected-patient',dose:'1 tablet',frequency:'q6h',reason_not_given:'Synthetic reason',outcome_recorded_at:'2026-10-15T08:00:00Z'}));
+    globalThis.fetch.mockResolvedValueOnce(object({id:'dose-one',status,patient_id:'selected-patient',dose:'1 tablet',frequency:'q6h',admission_case_id:'selected-admission',prescription_held:false,reason_not_given:'Synthetic reason',administration_notes:'Synthetic note',outcome_recorded_by_user_id:'synthetic-clinician',outcome_recorded_at:'2026-10-15T08:00:00Z'}));
     const client=new QueryClient({defaultOptions:{mutations:{retry:1}}});const {result}=renderHook(()=>useAdministerMedication(),{wrapper:wrapper(client)});
     await act(async()=>{await result.current.mutateAsync({medicationId:'dose-one',data:{status,reason_not_given:' Synthetic reason ',administration_notes:'Synthetic note'}});});
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);expect(globalThis.fetch.mock.calls[0][0]).toBe('http://localhost:8080/api/v2/nursing/medication-administrations/dose-one/outcome');

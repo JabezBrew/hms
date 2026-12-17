@@ -2,6 +2,7 @@ import * as React from "react"
 import XIcon from 'lucide-react/dist/esm/icons/x.js';
 import * as SheetPrimitive from "@radix-ui/react-dialog"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 
 function Sheet({
@@ -25,6 +26,7 @@ function SheetClose({
 function SheetPortal({
   ...props
 }) {
+  if (!usePortalVisible()) return null;
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
 }
 

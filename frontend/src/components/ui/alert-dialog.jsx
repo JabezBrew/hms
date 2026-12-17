@@ -4,6 +4,7 @@
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 import { forwardRef } from "react"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button-variants"
 
@@ -22,6 +23,7 @@ function AlertDialogTrigger({
 function AlertDialogPortal({
   ...props
 }) {
+  if (!usePortalVisible()) return null;
   return (<AlertDialogPrimitive.Portal data-slot="alert-dialog-portal" {...props} />);
 }
 

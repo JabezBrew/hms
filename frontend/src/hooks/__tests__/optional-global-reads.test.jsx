@@ -8,6 +8,7 @@ import { adaptV2AuthTokenResponse } from '@/lib/api/auth';
 import { providerUser } from '@/features/auth/providerUser';
 import { token, json, failure, jwtFor } from '@/features/auth/__tests__/fixtures';
 import { useInboxCount } from '../useInboxCount';
+import * as realtime from '@/hooks/websocket/useRustRealtime';
 import CriticalAlertsMonitor from '@/components/dashboard/CriticalAlertsMonitor';
 import LoginInboxToaster from '@/features/inbox/components/LoginInboxToaster';
 import NotificationCenter from '@/components/layout/NotificationCenter';
@@ -114,7 +115,8 @@ it('runs authorized notification preview requests and does not turn a denied unr
   await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications unavailable' })).toBeInTheDocument());
   expect(client.getQueryCache().getAll().some(q => q.queryKey[0] === 'referralNotificationCount' && q.state.status === 'error')).toBe(true);
 });
-it.each([['4g', 30_000], ['3g', 60_000], ['2g', 120_000]])('polls bounded Rust referral previews on %s only while the authorized bell is open and active', async (effectiveType, interval) => {
+it.each(['4g', '3g', '2g'])('polls bounded Rust referral previews on %s only while the authorized bell is open and active', async effectiveType => {
+  const interval = 30_000;
   vi.stubGlobal('navigator', { connection: { effectiveType }, onLine: true, userAgent: navigator.userAgent });
   grantNotifications();
   setAuthJSON('user', user);
@@ -126,32 +128,34 @@ it.each([['4g', 30_000], ['3g', 60_000], ['2g', 120_000]])('polls bounded Rust r
     }
     return json([]);
   });
-  const view = mount(<NotificationCenter />);
-  await waitFor(() => expect(requests).toHaveLength(2));
-  expect(requests).toEqual(expect.arrayContaining([['20', false], ['100', true]]));
-
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   try {
-    await act(async () => vi.advanceTimersByTimeAsync(interval));
+    const view = mount(<NotificationCenter />);
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests).toEqual(expect.arrayContaining([['20', false], ['100', true]]));
+    await act(async () => vi.advanceTimersByTimeAsync(4 * interval));
     expect(requests).toHaveLength(2);
 
+    // A previously closed preview may already be overdue when opened.
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
-    await act(async () => vi.advanceTimersByTimeAsync(interval - 1));
-    expect(requests).toHaveLength(2);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(requests).toHaveLength(4);
     expect(requests.slice(2)).toEqual(expect.arrayContaining([['20', false], ['100', true]]));
+    await act(async () => vi.advanceTimersByTimeAsync(interval - 1));
+    expect(requests).toHaveLength(4);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(requests).toHaveLength(6);
 
     isPageActive = false;
     view.rerender(tree(<NotificationCenter />));
-    await act(async () => vi.advanceTimersByTimeAsync(interval));
-    expect(requests).toHaveLength(4);
+    await act(async () => vi.advanceTimersByTimeAsync(4 * interval));
+    expect(requests).toHaveLength(6);
 
     user = { ...user, adminAccess: { ...user.adminAccess, capabilities: ['patient.demographics.view'] } };
     isPageActive = true;
     view.rerender(tree(<NotificationCenter />));
-    await act(async () => vi.advanceTimersByTimeAsync(interval));
-    expect(requests).toHaveLength(4);
+    await act(async () => vi.advanceTimersByTimeAsync(4 * interval));
+    expect(requests).toHaveLength(6);
   } finally {
     vi.useRealTimers();
   }
@@ -300,4 +304,47 @@ it('a cancelled old request403 cannot hide a newer authorized count for the same
   fresh = true; await act(async () => { await client.invalidateQueries({ queryKey: ['inbox'] }); }); await waitFor(() => expect(latestCount.count).toBe(6));
   await act(async () => { pending(failure('cancelled_old_request_denied', 403)); await oldRefresh; });
   expect(latestCount.count).toBe(6); expect(latestCount.available).toBe(true); expect(currentOptionalNetwork()).not.toBeNull();
+});
+
+it('replaces the in-flight open referral preview and count when a hint arrives', async () => {
+  grantNotifications();
+  setAuthJSON('user', user);
+  const socket = vi.spyOn(realtime, 'useRustRealtime').mockReturnValue(true);
+  const pending = [];
+  let calls = 0;
+  vi.mocked(fetch).mockImplementation(async (url, { signal }) => {
+    if (!new URL(url).pathname.endsWith('/notifications')) return json([]);
+    calls++;
+    if (calls <= 2) return json([]);
+    if (calls <= 4) {
+      const stale = Promise.withResolvers();
+      pending.push({ signal, resolve: stale.resolve });
+      return stale.promise;
+    }
+    return json([notificationRow('Updated referral')]);
+  });
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  try {
+    mount(<NotificationCenter />);
+    await waitFor(() => expect(calls).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(pending).toHaveLength(2);
+    const [, enabled, refresh] = socket.mock.calls.find(([kind]) => kind === 'notifications');
+    expect(enabled).toBe(true);
+    act(refresh);
+    await screen.findByText(/Updated referral/);
+    expect(calls).toBe(6);
+    await act(async () => {
+      for (const item of pending) {
+        expect(item.signal.aborted).toBe(true);
+        item.resolve(json([]));
+      }
+    });
+    expect(screen.getByText(/Updated referral/)).toBeVisible();
+    const query = client.getQueryCache().getAll().find(q => q.isActive() && q.queryKey[0] === 'referralNotificationCount');
+    expect(query.state.data).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

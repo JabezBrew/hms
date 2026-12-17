@@ -32,6 +32,38 @@ Existing legacy `/tmp/hms-deploy.lock` state fails closed for operator review;
 no PID-based stale-lock deletion runs. Use one reviewed deployment identity on
 the host; ownership mismatches are not silently repaired.
 
+## Crash dump privacy
+
+Core dumps can contain patient data and credentials. Compose sets the soft
+and hard `RLIMIT_CORE` limits to zero for `hms-api`, `hms-worker` and
+`hms-migrator`. This prevents ordinary Linux core files for those processes.
+[Linux ignores that limit for piped dumps](https://man7.org/linux/man-pages/man5/core.5.html).
+
+Before deployment, inspect `/proc/sys/kernel/core_pattern` privately on the
+Linux host running the containers. A leading `|` sends dumps to a program.
+Check the host collector and any forwarding agents. Verify that HMS memory,
+arguments and environment values cannot be retained or forwarded. Use an
+isolated host with synthetic data for crash drills. Never crash a live
+service or attach dumps or full container configurations to a report.
+
+After deployment or rollback, verify both limits on the recreated services.
+Use the exact Compose files, image pins, environment and profiles from the
+deployment. These examples assume the base kit and an already loaded image.
+The last command checks a one-off container without invoking migrations.
+
+```bash
+for service in hms-api hms-worker; do
+  docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml \
+    exec -T "$service" grep '^Max core file size' /proc/1/limits
+done
+docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml \
+  run --rm --no-deps --pull never -T --entrypoint /bin/grep hms-migrator \
+  '^Max core file size' /proc/1/limits
+```
+
+Expect `0` in both limit columns on all three lines. Hold cutover if a
+limit is missing or nonzero, or if host collection remains unverified.
+
 ## Direct TLS and optional Linux network tuning
 
 Caddy serves HTTP/1.1 and HTTP/2 on TCP 443 and HTTP/3 on UDP 443. Allow

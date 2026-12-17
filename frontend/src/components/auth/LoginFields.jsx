@@ -2,11 +2,11 @@ import Eye from 'lucide-react/dist/esm/icons/eye.js';
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js';
 import LogIn from 'lucide-react/dist/esm/icons/log-in.js';
 import { isRustV2ApiMode } from "../../lib/api/v2/runtime"
-import { Button } from "../ui/button"
-import { Input } from "../ui/input"
-import { Label } from "../ui/label"
+import { Root as Label } from "@radix-ui/react-label"
+import styles from "../ui/public-control-styles.js"
 import { getDefaultFacilityCode, isMultiFacilityModeEnabled } from "../../lib/runtime-config"
-import { useReducer, useRef } from "react"
+import { useReducer, useRef, useSyncExternalStore } from "react"
+import { isLoginOffline, subscribeLoginConnection } from './loginConnection'
 
 function createInitialLoginFormState() {
   return {
@@ -27,7 +27,14 @@ function loginFormReducer(state, action) {
   }
 }
 
-export function LoginFields({ submit, authError, onInputFocus }) {
+export function LoginFields(props) {
+  // Unmount the fields on link loss so credentials cannot survive reconnect.
+  const offline = useSyncExternalStore(subscribeLoginConnection, isLoginOffline)
+  if (offline) return <p role="status" className="text-center">You’re offline. Reconnect to sign in.</p>
+  return <Credentials {...props} />
+}
+
+function Credentials({ submit, authError, onInputFocus }) {
   const [state, dispatch] = useReducer(loginFormReducer, null, createInitialLoginFormState)
   const { email, password, facilityCode, showPassword, isLoading } = state
   const isSubmittingRef = useRef(false)
@@ -35,7 +42,7 @@ export function LoginFields({ submit, authError, onInputFocus }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isSubmittingRef.current) {
+    if (isSubmittingRef.current || isLoginOffline()) {
       return;
     }
     isSubmittingRef.current = true;
@@ -75,10 +82,11 @@ export function LoginFields({ submit, authError, onInputFocus }) {
         {isRustV2ApiMode() && authError && <p role="alert" className="text-sm text-destructive">{authError}</p>}
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="email" className="text-sm font-medium">
+            <Label data-slot="label" htmlFor="email" className={styles.label}>
               Email Address
             </Label>
-            <Input
+            <input
+              data-slot="input"
               id="email"
               placeholder="name@example.com"
               type="email"
@@ -90,16 +98,17 @@ export function LoginFields({ submit, authError, onInputFocus }) {
               value={email}
               onChange={(e) => dispatch({ type: "patch", patch: { email: e.target.value } })}
               required
-              className="h-11"
+              className={styles.email}
             />
           </div>
 
           {showFacilityCode && (
             <div className="space-y-2">
-              <Label htmlFor="facility-code" className="text-sm font-medium">
+              <Label data-slot="label" htmlFor="facility-code" className={styles.label}>
                 Facility Code
               </Label>
-              <Input
+              <input
+                data-slot="input"
                 id="facility-code"
                 placeholder="HMS"
                 type="text"
@@ -111,14 +120,14 @@ export function LoginFields({ submit, authError, onInputFocus }) {
                 value={facilityCode}
                 onChange={(e) => dispatch({ type: "patch", patch: { facilityCode: e.target.value.toUpperCase() } })}
                 required
-                className="h-11 font-mono uppercase"
+                className={styles.facility}
               />
             </div>
           )}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <Label htmlFor="password" className="text-sm font-medium">
+              <Label data-slot="label" htmlFor="password" className={styles.label}>
                 Password
               </Label>
               <a
@@ -129,7 +138,8 @@ export function LoginFields({ submit, authError, onInputFocus }) {
               </a>
             </div>
             <div className="relative">
-              <Input
+              <input
+                data-slot="input"
                 id="password"
                 type={showPassword ? "text" : "password"}
                 autoCapitalize="none"
@@ -138,7 +148,7 @@ export function LoginFields({ submit, authError, onInputFocus }) {
                 disabled={isLoading}
                 value={password}
                 onChange={(e) => dispatch({ type: "patch", patch: { password: e.target.value } })}
-                className="h-11 pr-10"
+                className={styles.password}
                 required
               />
               <button
@@ -157,14 +167,15 @@ export function LoginFields({ submit, authError, onInputFocus }) {
           </div>
         </div>
 
-        <Button
+        <button
+          data-slot="button"
           type="submit"
           disabled={isLoading}
-          className="w-full h-11 font-medium"
+          className={styles.signIn}
         >
           {isLoading ? "Signing in..." : "Sign In"}
-        </Button>
-        {isRustV2ApiMode() && <Button type="submit" name="intent" value="setup" variant="outline" className="w-full" disabled={isLoading}>Set up first passkey</Button>}
+        </button>
+        {isRustV2ApiMode() && <button data-slot="button" type="submit" name="intent" value="setup" className={styles.setup} disabled={isLoading}>Set up first passkey</button>}
       </form>
 
     </div>

@@ -4,6 +4,7 @@
 import { forwardRef } from "react"
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 
+import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 import { UI_Z_INDEX } from "@/components/ui/zIndex"
 
@@ -25,6 +26,7 @@ const PopoverContent = forwardRef(function PopoverContent({
   sideOffset = 4,
   ...props
 }, ref) {
+  if (!usePortalVisible()) return null;
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content

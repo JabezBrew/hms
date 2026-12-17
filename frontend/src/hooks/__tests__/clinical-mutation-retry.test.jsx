@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { queryClient } from '@/lib/react-query';
@@ -37,11 +37,38 @@ beforeEach(() => {
   activateWriteUncertainty(principal);
 });
 afterEach(() => {
-  cleanup(); queryClient.clear(); queryClient.setDefaultOptions(oldDefaults);
+  cleanup(); onlineManager.setOnline(true); queryClient.clear(); queryClient.setDefaultOptions(oldDefaults);
   __resetV2ApiClientForTests(); vi.unstubAllGlobals(); window.__HMS_RUNTIME_CONFIG__ = oldRuntime;
 });
 
 describe.each(cases)('%s uses the production mutation policy', (_name, hook, payload, prefix, path) => {
+  it('handles a disconnected submission immediately and never sends it on reconnect', async () => {
+    const dispatches = [];
+    fetch.mockImplementation(async () => {
+      dispatches.push(onlineManager.isOnline() ? 'reconnected' : 'disconnected');
+      throw new TypeError('Synthetic network loss');
+    });
+    const { result } = renderHook(hook, { wrapper });
+    onlineManager.setOnline(false);
+    let completion;
+    await act(async () => {
+      completion = result.current.mutateAsync(payload).then(() => 'saved', () => 'failed');
+    });
+    // Observe both outcomes so a regression records the delayed dispatch
+    // instead of just hanging until the test harness times out.
+    await waitFor(() => expect(result.current.isPaused || result.current.isError).toBe(true));
+    const paused = result.current.isPaused;
+    await act(async () => {
+      onlineManager.setOnline(true);
+      await queryClient.resumePausedMutations();
+      expect(await completion).toBe('failed');
+    });
+    expect({ paused, dispatches }).toEqual({ paused: false, dispatches: ['disconnected'] });
+    expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
+    await act(async () => { await expect(result.current.mutateAsync(payload)).rejects.toBeDefined(); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('does not automatically repeat a dispatched write after a definite error', async () => {
     fetch.mockImplementation(() => Promise.resolve(reply(409, `${prefix}_failed`)));
     const { result } = renderHook(hook, { wrapper });
@@ -67,6 +94,21 @@ describe.each(cases)('%s uses the production mutation policy', (_name, hook, pay
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
   });
+});
+
+it('rejects an unconfirmed session before dispatch and cannot resume it as a newly confirmed session', async () => {
+  let confirmed = false;
+  configureV2ApiClient({ canUseSession: () => confirmed });
+  const { result } = renderHook(useCreateConsentGrant, { wrapper });
+  onlineManager.setOnline(false);
+  await act(async () => {
+    await expect(result.current.mutateAsync(cases[0][2])).rejects.toThrow('Current session access is being checked');
+  });
+  confirmed = true;
+  onlineManager.setOnline(true);
+  await queryClient.resumePausedMutations();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(getWriteUncertaintySnapshot().entries).toEqual([]);
 });
 
 it('preserves the production retry for reads', async () => {

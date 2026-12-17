@@ -24,6 +24,28 @@ runtimes.
 - New route families should update route normalization so ops dashboards remain
   useful without leaking identifiers.
 
+## Panics
+
+The API and worker install a process-wide panic hook when tracing starts.
+Watch increases in `hms_process_panics_total` on each instance. This counter
+includes caught and uncaught panics and resets on restart. The hook attempts
+to write the fixed `hms_process_panic` event to stderr without the payload,
+thread name or backtrace. A process that exits before the next scrape can
+lose the observation. Monitor process restarts separately.
+
+The release profile requires unwinding. A panic while polling an admitted
+request before response creation returns HTTP 500 (`request_outcome_unknown`)
+with no retry guidance. A clinical write may already have committed. Check
+the original receipt or the workflow's authorized recovery view before any
+further action. The sampler retires affected realtime subscriptions on
+panic. Clients must obtain a fresh authorized subscription. Worker polls
+resume on schedule and leave outstanding claims to durable lease recovery.
+
+These protections cannot recover a process kill, stack overflow, double
+panic or an interrupted response already in flight. Cargo tests exercise
+the test profile. Verify the release artifacts and restart behavior before
+rolling out.
+
 ## API admission rejections
 
 `hms_api_admission_rejected_total` counts each HTTP 503 issued by the API

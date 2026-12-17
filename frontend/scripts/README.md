@@ -14,6 +14,8 @@ Scope: frontend build, API generation, performance, and quality helper scripts.
 | `measure-runtime-perf.mjs` | Playwright probe for authenticated routes or the standalone Slow 3G public shell gate. |
 | `perf-server.mjs` | Serves production assets and inline same-origin configuration on an ephemeral loopback port. |
 | `slow-3g.mjs` | Applies CDP throttles, observes completed transfers and checks shell timing, cache sources and initial byte limits. |
+| `sw-transport.mjs` | Measures the worker’s background validation after the cold install. |
+| `offline-resilience.mjs` | Verifies actual loss of page and worker connectivity, safe offline returns, cache scope and recovery. |
 | `react-doctor-summary.mjs` | summarizes React Doctor output. |
 | `react-quality-gate.mjs` | React quality gate and diff mode. |
 
@@ -47,3 +49,9 @@ session provider (`initial_bytes`). The gate checks the full set of compressed
 JS and CSS response bodies against the bundle budget. It counts
 runtime configuration requests at dispatch, including failed requests.
 Missing evidence, timeouts and threshold violations all fail the command.
+
+The public probe uses the project Chromium and an isolated browser context.
+The worker’s separate CDP session must acknowledge the rule. The origin
+also paces every response after the uncached worker preflight, including
+conditional responses. Report the repeat measurement as combined shaping.
+Only aggregate counts, timings and outcomes leave the probe.

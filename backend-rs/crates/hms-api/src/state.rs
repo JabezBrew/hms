@@ -2904,12 +2904,14 @@ impl AppState {
             .await
             .context("password work limiter closed")?;
         let password = password.to_owned();
+        // A JoinError may contain the panic payload. Never retain it in
+        // the error chain of a password operation.
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             hash_password(&password)
         })
         .await
-        .context("password hash task failed")?
+        .map_err(|_| anyhow::anyhow!("password hash task failed"))?
     }
 
     async fn verify_password_bounded(&self, hash: &str, password: &str) -> Result<bool> {
@@ -2927,7 +2929,7 @@ impl AppState {
             verify_password(&hash, &password)
         })
         .await
-        .context("password verify task failed")
+        .map_err(|_| anyhow::anyhow!("password verify task failed"))
     }
 
     pub(crate) async fn verify_login_password_bounded(
@@ -2961,7 +2963,7 @@ impl AppState {
             (verify_password(&hash, &password), permit, reservation)
         })
         .await
-        .context("password verify task failed")?;
+        .map_err(|_| anyhow::anyhow!("password verify task failed"))?;
         if !hms_db::auth::complete_login_attempt(&self.inner.pool, reservation, !matches).await? {
             return Ok(None);
         }

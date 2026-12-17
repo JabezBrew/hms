@@ -141,10 +141,41 @@ shared buffers and a 2GB planner cache estimate. The generated file includes
 commented overrides. Measure peak use including concurrent sorts, backups,
 other containers and the OS before trying `POSTGRES_SHARED_BUFFERS=2GB`
 with a higher `POSTGRES_MEM_LIMIT` such as `5120m`. Keep the defaults if
-headroom is uncertain. Follow the [database restart and rollback checks](../compose-v2/README.md#database-resources-and-private-diagnostics)
-before invoking the wrapper. Verify a current backup and zstd support on
-the host's pinned image. The database can restart before the wrapper reaches
-its backup step. Retain the existing volume and upgrade seed settings.
+headroom is uncertain.
+
+The Oracle profile keeps `zstd` compression for WAL full-page images. An
+absent or blank `POSTGRES_WAL_COMPRESSION` retains that default. The
+[local comparison and recovery drill](wal/README.md) measured more WAL
+with LZ4 and variable throughput. Select `POSTGRES_WAL_COMPRESSION=lz4`
+in the **private file only** if a matched test on the intended CPU and
+storage improves the target workload and leaves enough
+[disk reserve](PREBUILT_RELEASES.md#capacity-policy). The wrapper only
+accepts `lz4` and `zstd` as explicit codecs. Clear shell overrides and
+use the generated file format with uppercase keys and no `export` prefix.
+Other profiles retain their existing settings.
+
+Before switching, check the pinned PostgreSQL image and each recovery or
+rollback image using the [maintenance procedure](../compose-v2/README.md#database-maintenance).
+Require both `--with-lz4` and `--with-zstd` in `pg_config --configure`
+for [mixed WAL replay](https://www.postgresql.org/docs/16/runtime-config-wal.html#GUC-WAL-COMPRESSION).
+The prebuilt verifier checks the selected setting and image identity.
+Check codec support separately for each pinned image ID. This must print
+both build flags. Test restart and recovery in isolation first.
+
+```sh
+docker run --rm --pull=never --network=none --entrypoint pg_config \
+  "${POSTGRES_IMAGE_ID:?set the checked image ID}" --configure |
+  grep -Eo -- '--with-(lz4|zstd)'
+```
+
+Schedule a maintenance window, drain writers and verify a recoverable backup
+**before** invoking the wrapper. It can recreate the database container
+before its backup step. Retain the volume and upgrade seed settings.
+Prepare a fresh verified model. Before restoring traffic, check
+`SHOW wal_compression` against the selection, verify `fsync`,
+`full_page_writes` and `synchronous_commit` remain on and check API
+readiness. To roll back, set `POSTGRES_WAL_COMPRESSION=zstd` and repeat
+the same maintenance procedure. Retain both codecs for recovery.
 
 For an optional Linux trial of BBR with fq, follow the
 [host checks and rollback procedure](../compose-v2/README.md#direct-tls-and-optional-linux-network-tuning)

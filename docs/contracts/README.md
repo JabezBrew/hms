@@ -309,16 +309,13 @@ Adapters must preserve:
 - feature gating
 - PHI-safe, scoped query keys and browser events
 
-Automatic mutation retry is disabled globally; reads retain their own retry
-policy. A workflow may opt into replay only through its reviewed idempotency
-protocol. Unexpected persistence or commit errors use an explicit
-`*_unconfirmed` code and preserve the central opaque recovery barrier, including
-HTTP 409 responses. Known validation, authority and business conflicts remain
-definite. A status read never silently confirms an uncertain command: the user
-must review the saved workflow and explicitly acknowledge its recovery notice
-before a new non-idempotent change. Failed staff setup delivery is definite only
-after confirmed account removal; failed or skipped compensation stays
-unconfirmed.
+The shared mutation client disables automatic retries and checks access at
+submission time without queuing offline writes for reconnect. Reads retain
+their own retry policy. Tracked writes refuse redirects. Only a matching
+`authentication_required` challenge for this dispatch can enter the normal
+401 refresh path, which rechecks authority before resubmission. A known
+validation, authorization or business refusal settles only that attempt.
+Preserve any earlier [unconfirmed write](#recovering-an-interrupted-write).
 
 Chronicle context handoff must preserve real workflow context. OPD and
 Emergency links may set `visit=<encounter_id>` only when the list row carries a
@@ -349,6 +346,53 @@ scope such as facility, user/profile, feature set, permission version, patient o
 ward scope, and query params. Use opaque/sanitized scope values; do not key
 patient or ward data only by route name, MRN, patient name, raw URL, or free-text
 identifier.
+
+## Recovering an interrupted write
+
+A write can commit before the response fails. A caught request panic before
+response creation returns HTTP 500 `request_outcome_unknown` with
+`private, no-store` and no retry guidance. Reconcile after a disconnect,
+post-dispatch cancellation, unreadable or contradictory success response,
+unmatched 401 challenge, or 5xx without a proven
+[pre-handler refusal](#admission-and-overload). Treat `*_unconfirmed` as
+unresolved even with HTTP 409. Failed staff setup delivery remains unresolved
+until account removal is confirmed.
+
+Never replay an uncertain write automatically. Reopen the workflow with
+current access under the original account, facility and profile. Reloading
+the tab preserves the opaque marker but discards prior review evidence.
+Never persist clinical inputs for replay or clear storage to bypass review.
+
+- For a **triage clinic handoff**, select **Check original booking**. Review the
+  original appointment before choosing **Acknowledge original booking**.
+  The receipt must match the actor, facility, triage, patient, visit,
+  request UUID and reviewed input digest. A current booking or a missing
+  receipt cannot establish the outcome.
+- For a **medication outcome**, refresh the medication administration record and
+  review the exact visible dose for that patient and admission. An incomplete
+  multi-page load cannot enable review. A prescription hold alone cannot
+  confirm a recorded dose outcome.
+
+Reconcile the record and acknowledge the notice before a new non-idempotent
+change. Acknowledgment never submits a command or proves rollback. Escalate
+unresolved cases to the responsible team. Only a workflow with a reviewed
+idempotency protocol can offer explicit replay of the unchanged command
+and key. **Retry exact booking** can create the booking if the first
+attempt never committed.
+
+## Worker recovery
+
+After a [caught panic](../../backend-rs/crates/hms-observability/README.md#panics),
+other worker polls can continue. Check process restarts and job state
+separately. A healthy worker cannot confirm an interrupted clinical write.
+
+For [dashboard refreshes](../../backend-rs/crates/hms-worker/README.md#invariants),
+an abandoned claim becomes eligible for recovery after its 120-second lease
+expires. A recorded transient failure waits 30 seconds. Both paths share a
+three-attempt limit. Check failed jobs after exhaustion. Only the current
+worker and attempt can publish the snapshot and complete the job together.
+If a wait for the snapshot outlasts the lease, the transaction rolls back.
+Other job families follow their own recovery rules.
 
 ## External I/O And FHIR Rules
 
