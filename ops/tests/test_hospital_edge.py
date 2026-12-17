@@ -52,16 +52,28 @@ def cli(kit, *args, accepted=True):
             pytest.fail("Private profile CLI exposed a protected value", pytrace=False)
 
 
-def initialize(kit, ram, redis):
+def initialize(kit, ram, redis, configuration=None):
     cli(kit, "init", "--build-sha", REVISION, "--domain", DOMAIN, "--lan-ip", LAN_IP,
         "--onsite-cidr", ONSITE[0], "--onsite-cidr", ONSITE[1], "--webhook-ip", "192.168.42.11",
         "--facility-code", "TEST", "--facility-name", "Example Hospital",
-        "--ram-gib", str(ram), *(["--redis"] if redis else []))
+        "--ram-gib", str(ram), *(["--redis"] if redis else []),
+        *(["--configuration", configuration] if configuration else []))
     assert stat.S_IMODE((kit / ".env").stat().st_mode) == 0o600
     cli(kit, "check")
 
 
+@pytest.mark.parametrize("configuration,profile", [
+    (None, "hospital"), ("hospital", "hospital"), ("outpatient", "clinic"),
+])
+def test_initializer_maps_starting_configuration_and_preserves_existing_default(kit, configuration, profile):
+    initialize(kit, 8, False, configuration)
+    edge = runpy.run_path(str(kit / "edge_config.py"))
+    actual = edge["load_config"](kit / ".env")["HMS_DEPLOYMENT_PROFILE"]
+    assert actual == profile
+
+
 @pytest.mark.parametrize("edits", [
+    {"HMS_DEPLOYMENT_PROFILE": "hospital_network"},
     {"HMS_DIRECT_DATABASE_URL": "postgres://external.example.test"},
     {"COMPOSE_PROFILES": "redis-scale"},
     {"HMS_EDGE_ONSITE_CIDRS": "172.30.241.0/29,192.168.42.0/24",
@@ -69,7 +81,7 @@ def initialize(kit, ram, redis):
     {"HMS_EDGE_WEBHOOK_IP": "172.30.241.21"},
     {"HMS_EDGE_CADDY_CIDRS": "192.168.0.0/16"},
     {"HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL": WEBHOOK.replace("https:", "http:")},
-], ids=["external-listener", "profile", "bridge", "internal-delivery", "proxy-mismatch", "plaintext-delivery"])
+], ids=["multi-facility", "external-listener", "profile", "bridge", "internal-delivery", "proxy-mismatch", "plaintext-delivery"])
 def test_check_refuses_unsafe_edits_to_generated_profile(kit, edits):
     initialize(kit, 8, False)
     private = kit / ".env"
@@ -84,6 +96,7 @@ def render(kit, pins=None, *, base_only=False):
     # conflicting shell settings. The JSON contains credentials, so keep it in memory.
     ambient = {
         "PATH": os.environ["PATH"], "COMPOSE_PROFILES": "redis-scale",
+        "HMS_DEPLOYMENT_PROFILE": "hospital_network",
         "HMS_EDGE_LAN_IP": "0.0.0.0", "HMS_REDIS_ADDR": "external.example.test:6379",
         "HMS_DIRECT_DATABASE_URL": "postgres://external.example.test",
         "HMS_SEED_DEMO_DATA": "true", "POSTGRES_SHARED_BUFFERS": "1MB",
@@ -191,8 +204,9 @@ def test_base_frontend_does_not_enable_edge_behavior(kit):
 @requires_compose
 @pytest.mark.parametrize("ram", [8, 16])
 @pytest.mark.parametrize("redis", [False, True], ids=["standalone", "redis-scale"])
-def test_offline_compose_model(kit, ram, redis):
-    initialize(kit, ram, redis)
+@pytest.mark.parametrize("configuration,profile", [("outpatient", "clinic"), ("hospital", "hospital")])
+def test_offline_compose_model(kit, ram, redis, configuration, profile):
+    initialize(kit, ram, redis, configuration)
     model = render(kit)
     services = model["services"]
     assert model["name"] == "hms-hospital-edge"
@@ -206,6 +220,8 @@ def test_offline_compose_model(kit, ram, redis):
         assert set(services["redis"]["networks"]) == {"internal"}
     check_network(model, kit)
     check_application(services, redis)
+    for name in ("hms-api", "hms-migrator", "hms-worker"):
+        assert services[name]["environment"]["HMS_DEPLOYMENT_PROFILE"] == profile
 
     db = services["db"]
     assert int(db["mem_limit"]) == ram * 1024**3 // 2

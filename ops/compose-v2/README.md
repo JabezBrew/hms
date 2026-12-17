@@ -92,9 +92,39 @@ can increase bursts. Compare tail latency, loss and retransmits before keeping
 the change. These TCP settings do not tune QUIC. To roll back, remove the
 trial file and restore the recorded values, then check new connections.
 
-## Supported Profiles
+## Starting configurations
 
-Set `HMS_DEPLOYMENT_PROFILE` to one of:
+Choose **Outpatient** for a facility without inpatient admissions, or
+**Hospital** for a facility that admits patients. Both use this kit, the same
+release, one database per installation and the same backup and upgrade steps.
+The initializer writes `clinic` for Outpatient and `hospital` for Hospital.
+It runs only when preparing a new single-facility VPS.
+
+Set `HMS_FACILITY_CODE` on the server when provisioning the site. On startup,
+the API resolves that code to the installed facility ID. Staff use their email
+and password. Login and password recovery
+take no facility code. The browser has no facility selector.
+
+For a private LAN installation, use [Hospital Edge](../hospital-edge/README.md).
+For Oracle synthetic testing, use the [testing wrapper](../free-testing/README.md).
+Each has its own host setup.
+
+### Existing installations
+
+Keep the original private file, project name, facility identity, secrets and
+`HMS_DEPLOYMENT_PROFILE` for upgrades and recovery. Keep the existing database
+volume and verify a recoverable backup before migration. Never run the
+initializer as an upgrade step. All existing profile values remain supported.
+
+Before stopping production writers, verify that the existing private
+configuration sets `HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL` to an approved
+HTTPS endpoint. The API requires it at startup. Upgrade the committed
+reconciliation witness schema (`202612170081`) through service write guards
+(`202612170082`) and staff service assignments (`202612170083`). Restart
+writers only after the migrator confirms the matching runtime epoch.
+If a development database already contains the unpublished 079 or 080
+migration, review its history separately. Do not edit its migration records
+or bypass the compatibility check.
 
 | Profile | Default product surface |
 | --- | --- |
@@ -105,7 +135,7 @@ Set `HMS_DEPLOYMENT_PROFILE` to one of:
 | `district_hospital` | District hospital workflows. |
 | `regional_hospital` | Regional referral workflows. |
 | `teaching_hospital` | Teaching hospital workflows. |
-| `hospital_network` | Multi-facility network workflows. |
+| `hospital_network` | Hospital services at the configured site. |
 
 The backend seeds deployment-profile features and permissions from the Rust
 capability registry. The frontend consumes `/api/v2/system/deployment-capabilities`
@@ -121,27 +151,44 @@ steps](#database-resources-and-private-diagnostics) before deployment.
 For all manual Compose commands with bundled Redis, including validation
 and recovery, use the [Redis profile options](#optional-redis-on-a-single-vm).
 
-On the VPS:
+On a clean VPS, use a dedicated deployment account. Replace the sample
+hostname and facility details with the reviewed site values. Use
+`hospital` in place of `outpatient` for inpatient care.
 
 ```bash
 sudo mkdir -p /opt/hms
 sudo chown deploy:deploy /opt/hms
 git clone https://github.com/JabezBrew/hms.git /opt/hms
 cd /opt/hms
-cp ops/compose-v2/env.example ops/compose-v2/.env
-chmod 600 ops/compose-v2/.env
+python3 ops/compose-v2/init-facility.py outpatient \
+  --domain hms.facility.example --facility-code MAIN --facility-name 'Example Clinic'
 ```
 
-Fill every `CHANGE_ME` value in `ops/compose-v2/.env`, then validate:
+The initializer creates `ops/compose-v2/.env` once with mode 0600 and fresh
+JWT, database, bootstrap and Grafana secrets. It refuses existing files.
+It does not start services or inspect any database. Use a private editor
+to complete these fields before deploying.
+
+- Set `ACME_EMAIL`, `HMS_BOOTSTRAP_ADMIN_EMAIL` and the administrator's name.
+- For forwarded client addresses, set `HMS_TRUSTED_PROXY_CIDRS` to the
+  reviewed, stable proxy peers that connect to the API. An empty list trusts
+  no forwarded headers. Keep these addresses separate from facility onsite
+  ranges and verify that the chosen proxy addresses survive container recreation.
+- Set `HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL` to the approved private HTTPS
+  endpoint for staff account and password recovery links. Production requires
+  delivery. Only the API receives this setting. The public link origin defaults
+  to HTTPS on `CLIENT_DOMAIN`. Verify delivery before opening staff access.
+- Fill every remaining `CHANGE_ME` value for [off-server backups](#backups-and-restore).
+  Keep the generated credentials private and store a recovery copy securely.
+
+Use a clean shell without settings that override the private file. Validate
+without displaying the resolved configuration.
 
 ```bash
 docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml config -q
 ```
 
-Use URL-safe values for `DB_PASSWORD` because Rust services receive Postgres as
-`HMS_DATABASE_URL`; `openssl rand -hex 32` is the expected format.
-
-Deploy:
+Deploy with the existing wrapper.
 
 ```bash
 ops/compose-v2/deploy.sh
@@ -201,8 +248,54 @@ ops/compose-v2/deploy.sh
   `HMS_BOOTSTRAP_ADMIN_NAME`, and `HMS_BOOTSTRAP_ADMIN_PASSWORD`
 - minimum operational catalogs/read models required by the completed V2 slices
 
-Production provisioning does not seed demo patients unless
-`HMS_SEED_DEMO_DATA=true`.
+Production rejects demo data. Keep `HMS_SEED_DEMO_DATA=false`. After the first
+successful setup, set `HMS_PROVISION_BASELINE=false` in the new site's private
+file for routine upgrades. Verify the configured services, staff access and
+actual ward and bed inventory before admitting patients.
+
+### Enable writes at a new site
+
+An unconfigured network policy leaves the facility read-only. After provisioning,
+follow the [network policy contract](../../docs/v2/2026-10-16-trusted-network-policy-scope.md).
+For a new site with no existing policy, replace the placeholders below with the
+installed facility code, approved client range, one retained request UUID and a
+private review-reason file. This example keeps offsite access read-only.
+
+```bash
+docker compose --env-file ops/compose-v2/.env -f ops/compose-v2/compose.yml \
+  run --rm -T hms-migrator hms-migrator configure-network \
+  --facility-code FACILITY_CODE --onsite-cidr REVIEWED_ONSITE_CIDR \
+  --offsite-mode readonly --expected-version 0 --request-id RETAINED_UUID \
+  --reason-stdin < /private/path/network-policy-reason.txt
+```
+
+Repeat `--onsite-cidr` for each approved range. If the outcome is uncertain,
+retry with the same UUID and inputs. Verify onsite writes and offsite denials
+using a synthetic case before admitting staff. Do not use proxy addresses to
+classify clients as onsite.
+
+### Changing services after installation
+
+1. Sign in as a named facility administrator. Open **Settings → Facility
+   services** and review the change. Inpatient care changes admissions, wards
+   and nursing together. Emergency care has its own switch. Enabling NHIS also
+   enables billing. Enabling pharmacy also enables inventory. The original
+   facility type and records are preserved.
+2. Use **Access grants** to give another active staff member the required
+   permissions. Check the services, patient visibility and expiry for each
+   grant. Clinical service assignments require a linked practitioner. Turning
+   on a service does not appoint staff. Existing valid grants can become
+   effective again when a service is restored.
+3. For inpatient care, give the person setting up capacity ward viewing and
+   bed management access. Create the actual wards and beds, then assign the
+   ward staff. A staffing administrator can choose a ward without opening
+   its patient board. Verify access with an assigned clinician before intake.
+
+Before switching a service off, pause new work and resolve its open queues.
+The database coordinates protected writes with service changes. If a writer
+gets there first, its work is checked before shutdown. A delayed write to a
+disabled service is rejected. If a change cannot be confirmed, refresh the
+service list and reconcile outstanding work before retrying.
 
 ## Health and Metrics
 

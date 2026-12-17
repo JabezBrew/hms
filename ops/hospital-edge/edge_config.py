@@ -23,8 +23,10 @@ RFC1918 = tuple(ipaddress.IPv4Network(cidr) for cidr in
 # The proxy, frontend and database bridges occupy this contiguous block.
 BRIDGES = ipaddress.IPv4Network("172.30.241.0/27")
 SECRET_BYTES = {"DB_PASSWORD": 32, "HMS_JWT_SECRET": 64, "HMS_BOOTSTRAP_ADMIN_PASSWORD": 24}
+# These are the same two new-install choices as the single-VM Compose kit.
+PROFILES = {"outpatient": "clinic", "hospital": "hospital"}
 INPUTS = {
-    "HMS_BUILD_SHA", "CLIENT_DOMAIN", "HMS_FACILITY_CODE", "HMS_FACILITY_NAME",
+    "HMS_BUILD_SHA", "CLIENT_DOMAIN", "HMS_FACILITY_CODE", "HMS_FACILITY_NAME", "HMS_DEPLOYMENT_PROFILE",
     "HMS_EDGE_LAN_IP", "HMS_EDGE_ONSITE_CIDRS", "HMS_EDGE_RAM_GIB", "HMS_REDIS_ADDR",
     "HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL", "HMS_EDGE_WEBHOOK_IP", *SECRET_BYTES,
 }
@@ -83,6 +85,8 @@ def postgres_size(mib: int) -> str:
 def complete_config(inputs: dict[str, str]) -> dict[str, str]:
     if set(inputs) != INPUTS:
         raise ConfigError("Missing or unsupported configuration fields.")
+    if inputs["HMS_DEPLOYMENT_PROFILE"] not in PROFILES.values():
+        raise ConfigError("Hospital Edge supports only clinic and hospital profiles.")
     domain = inputs["CLIENT_DOMAIN"]
     if not hostname(domain):
         raise ConfigError("Use a lowercase facility DNS hostname.")
@@ -105,7 +109,6 @@ def complete_config(inputs: dict[str, str]) -> dict[str, str]:
         **inputs,
         "COMPOSE_PROJECT_NAME": "hms-hospital-edge",
         "ACME_EMAIL": "unused@example.invalid",  # Required by base interpolation only.
-        "HMS_DEPLOYMENT_PROFILE": "hospital",
         "HMS_BOOTSTRAP_ADMIN_EMAIL": "admin@" + domain,
         "HMS_BOOTSTRAP_ADMIN_NAME": "HMS Administrator",
         "HMS_EDGE_WEBHOOK_HOST": webhook_host(inputs["HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL"], domain),
@@ -173,6 +176,7 @@ def read_webhook() -> str:
 def initialize(args: argparse.Namespace) -> None:
     config = complete_config({
         "HMS_BUILD_SHA": args.build_sha,
+        "HMS_DEPLOYMENT_PROFILE": PROFILES[args.configuration],
         "CLIENT_DOMAIN": args.domain,
         "HMS_FACILITY_CODE": args.facility_code,
         "HMS_FACILITY_NAME": args.facility_name,
@@ -212,6 +216,8 @@ def main() -> int:
     for option in ("build-sha", "domain", "facility-code", "facility-name", "lan-ip", "ram-gib", "webhook-ip"):
         init.add_argument("--" + option, required=True)
     init.add_argument("--onsite-cidr", action="append", required=True, help="Repeat for each approved subnet.")
+    init.add_argument("--configuration", choices=PROFILES, default="hospital",
+                      help="Starting services for a new facility (default hospital).")
     init.add_argument("--redis", action="store_true", help="Enable the bundled Redis profile explicitly.")
     args = parser.parse_args()
     try:

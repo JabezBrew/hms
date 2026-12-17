@@ -108,8 +108,6 @@ services:
       HMS_API_MODE: rust-v2
       V2_API_BASE_URL: /api/v2
       WS_URL: ${FRONTEND_WS_URL:-}
-      DEFAULT_FACILITY_CODE: ${HMS_FACILITY_CODE:?set HMS_FACILITY_CODE in ops/compose-v2/.env}
-      MULTI_FACILITY_MODE: ${MULTI_FACILITY_MODE:-false}
       RUM_ENABLED: ${HMS_RUM_ENABLED:-false}
       OPS_DASHBOARD_HOSTS: ${OPS_DOMAIN:-localhost}
     expose:
@@ -138,6 +136,9 @@ services:
     command: ["hms-api"]
     environment:
       <<: [*rust-environment, *api-pools]
+      # Only the API handles account setup and password recovery links.
+      HMS_PUBLIC_APP_URL: https://${CLIENT_DOMAIN:?set CLIENT_DOMAIN}
+      HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL: ${HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL:-}
       HMS_DATABASE_POOL_MODE: transaction
       # LISTEN needs one session on the local PostgreSQL server. The unset-only
       # default lets a deliberately empty value select the sampler instead.

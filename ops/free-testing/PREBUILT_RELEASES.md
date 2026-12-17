@@ -111,6 +111,13 @@ prepare the model again after changing the private selection. Migration
 Review the [listener and recovery checks](../compose-v2/README.md#realtime-database-sessions)
 before upgrading.
 
+After the reconciliation witness migration (`202612170081`), migration
+`202612170082` introduces independent emergency access and service write
+guards. Migration `202612170083` adds staff service and visibility assignments.
+Keep a verified pre-upgrade backup and deploy the matching API, worker,
+migrator and web assets together. The runtime requires epoch `202612170083`.
+An earlier runtime cannot run against the upgraded schema.
+
 The verified source must include the PgBouncer entrypoint and pool validator.
 Preparation checks the read-only mount, local routes, matching API and proxy
 settings and [connection budget](../compose-v2/README.md#api-pool-limits-and-deadlines)

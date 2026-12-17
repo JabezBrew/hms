@@ -31,6 +31,7 @@ class FakeHost:
             ("db", "pgbouncer", "hms-api", "hms-worker", "frontend", "hms-migrator", "caddy", "redis"))}
         self.events = []
         self.fail = None
+        self.stored_profile = None
         self.containers = b""
         self.ca_volume = False
 
@@ -141,6 +142,8 @@ class FakeHost:
                 assert "default_transaction_read_only=on" in " ".join(args)
                 if b"pg_class" not in input:
                     assert b"hospital_edge.provisioned" in input
+                    assert b"deployment_profile = :'profile'" in input
+                    assert "profile=" + self.config["HMS_DEPLOYMENT_PROFILE"] in args
                 if b"pg_class" in input:
                     step = "blank"
                 elif b"facility_network_policies" in input:
@@ -152,6 +155,8 @@ class FakeHost:
                     assert b"count(*) FROM users" in input and b"NOT EXISTS (SELECT 1 FROM patients)" in input
                 self.events.append(step)
                 output = b"f" if self.fail == step else b"t"
+                if step != "blank" and self.stored_profile and "profile=" + self.stored_profile not in args:
+                    output = b"f"
             elif action == "ps":
                 output = self.ids[args[-1]].encode()
             elif action == "up":
@@ -197,7 +202,9 @@ def host(tmp_path, monkeypatch, capsys):
     return runtime
 
 
-def test_new_install_only_provisions_an_empty_database_then_checks_active_policy_before_writers(host):
+@pytest.mark.parametrize("profile", ["clinic", "hospital"])
+def test_new_install_only_provisions_an_empty_database_then_checks_active_policy_before_writers(host, profile):
+    host.config["HMS_DEPLOYMENT_PROFILE"] = profile
     assert host.start("--bootstrap", "--request-id", REQUEST, empty=True) == 0
     assert host.events == [
         "quiesced", "db", "pgbouncer", "check-db", "schema-compatibility", "blank", "quiesced",
@@ -206,11 +213,22 @@ def test_new_install_only_provisions_an_empty_database_then_checks_active_policy
     ]
 
 
-def test_subsequent_start_with_opt_in_redis_never_provisions_or_writes_policy(host):
+@pytest.mark.parametrize("profile", ["clinic", "hospital"])
+def test_subsequent_start_with_opt_in_redis_never_provisions_or_writes_policy(host, profile):
+    host.config["HMS_DEPLOYMENT_PROFILE"] = profile
     host.config["HMS_REDIS_ADDR"] = "redis:6379"
     assert host.start() == 0
     assert host.events[1:7] == ["db", "pgbouncer", "redis", "check-db", "schema-compatibility", "policy"]
     assert "provision-edge" not in host.events and "configure-network" not in host.events
+
+
+@pytest.mark.parametrize("configured,stored", [("clinic", "hospital"), ("hospital", "clinic")])
+def test_restart_refuses_changed_site_profile_before_exposing_api(host, configured, stored):
+    host.config["HMS_DEPLOYMENT_PROFILE"] = configured
+    host.stored_profile = stored
+    assert host.start() != 0
+    assert "policy" in host.events
+    assert not {"provision-edge", "configure-network", "hms-api", "hms-worker", "caddy"} & set(host.events)
 
 
 @pytest.mark.parametrize("failure", ["image", "writer", "stale-project", "orphan-volume", "blank", "schema", "owner", "cas", "policy"])

@@ -30,6 +30,10 @@ def inputs():
 
 @pytest.mark.parametrize("key,invalid", [
     ("HMS_BUILD_SHA", "latest"),
+    ("HMS_DEPLOYMENT_PROFILE", "hospital_network"),
+    ("HMS_DEPLOYMENT_PROFILE", "outpatient"),
+    ("HMS_DEPLOYMENT_PROFILE", "clinic "),
+    ("HMS_DEPLOYMENT_PROFILE", ""),
     ("HMS_FACILITY_CODE", "MAIN\nCOMPOSE_PROFILES=redis-scale"),
     ("HMS_FACILITY_NAME", "Invalid $HOME"),
     ("CLIENT_DOMAIN", "hms.hospital.local:443"),
@@ -113,8 +117,15 @@ def test_init_never_replaces_private_config_or_echoes_rejected_input(tmp_path):
                "--domain", "hms.hospital.local", "--facility-code", "MAIN", "--facility-name", "Example",
                "--lan-ip", "192.168.42.10", "--webhook-ip", "192.168.42.11", "--onsite-cidr", "192.168.42.0/24"]
     private = tmp_path / ".env"
+    rejected = subprocess.run([*command, "--configuration", "rejected"],
+                              input="https://delivery.example.test/hook", text=True,
+                              capture_output=True, timeout=10)
+    assert rejected.returncode != 0 and not private.exists()
+    if "rejected" in rejected.stderr or "Traceback" in rejected.stderr or rejected.stdout:
+        pytest.fail("Unexpected configuration output withheld")
     private.write_text("preserve")
     for extra, url in [([], "https://delivery.example.test/hook"), ([], "http://rejected.example.test/"),
+                       (["--configuration", "outpatient"], "https://delivery.example.test/hook"),
                        (["--unexpected", "rejected"], "")]:
         result = subprocess.run([*command, *extra], input=url, text=True, capture_output=True, timeout=10)
         assert result.returncode != 0

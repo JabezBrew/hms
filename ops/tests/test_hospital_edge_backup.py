@@ -34,7 +34,9 @@ data = b"PGDMPfixture-private" + bytes(range(256)) * 600
 if tool == "docker":
     assert args[0] == "compose" and "hms-hospital-edge" in args
     if "psql" in args:
-        assert b"FROM facilities" in sys.stdin.buffer.read()
+        query = sys.stdin.buffer.read()
+        assert b"FROM facilities" in query and b"deployment_profile = :'profile'" in query
+        assert "profile=" + os.environ["HMS_DEPLOYMENT_PROFILE"] in args
         secret = b"wrong" if fail == "wrong-db" else os.environ["DB_PASSWORD"].encode()
         print(hashlib.sha256(secret).hexdigest(), "-")
         print("f" if fail == "wrong-site" else "t")
@@ -80,7 +82,7 @@ def private(path, content):
 
 
 @pytest.fixture
-def jobs(tmp_path):
+def jobs(tmp_path, request):
     root = tmp_path / "app"
     kit = root / "ops/hospital-edge"
     for source in ("backup_retention.py", "hospital-edge/backup.py", "hospital-edge/edge_config.py",
@@ -100,7 +102,8 @@ def jobs(tmp_path):
         [sys.executable, str(kit / "edge_config.py"), "init", "--build-sha", "a"*40,
          "--domain", "hms.hospital.local", "--lan-ip", "192.168.42.10", "--onsite-cidr",
          "192.168.42.0/24", "--facility-code", "TEST", "--facility-name", "Example Hospital",
-         "--ram-gib", "8", "--webhook-ip", "192.168.42.11"],
+         "--ram-gib", "8", "--webhook-ip", "192.168.42.11",
+         "--configuration", getattr(request, "param", "hospital")],
         capture_output=True, env=environment, input=b"https://setup.hospital.example/hooks\n",
         timeout=10)
     assert result.returncode == 0
@@ -118,6 +121,7 @@ def jobs(tmp_path):
     return run, state, state / "spool"
 
 
+@pytest.mark.parametrize("jobs", ["outpatient", "hospital"], indirect=True)
 def test_capture_offline_queue_retries_verified_readback_and_skips_completed(jobs, tmp_path):
     run, state, spool = jobs
     run("capture")

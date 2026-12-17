@@ -1,10 +1,10 @@
 # Hospital Edge
 
-Run one hospital on a dedicated Linux mini-PC. Workstations reach Caddy
+Run one clinic or hospital on a dedicated Linux mini-PC. Workstations reach Caddy
 directly over the facility LAN. The React frontend, Rust API and worker,
 PgBouncer and PostgreSQL stay on the node. A WAN outage leaves this path
 intact **only while the node, local network, DNS, time and required local
-services remain available**. Loss of the LAN or server requires the hospital's
+services remain available**. Loss of the LAN or server requires the facility's
 downtime procedure. Clients cannot authorize reads or queue clinical writes
 offline. The matched frontend uses `HMS_HOSPITAL_EDGE=true` so a browser
 reporting no Internet connection can still issue requests to the same-origin
@@ -17,6 +17,22 @@ Use this runbook for a **new installation or a same-schema restart**. It uses
 Keep the node isolated until the [acceptance drill](#acceptance-drill) passes.
 A successful startup alone does not establish performance, disaster recovery
 or clinical readiness.
+
+## Choose starting services
+
+Both configurations use the same verified bundle, network policy, backups
+and restart procedure. Choose once on a fresh installation.
+
+| Care provided | Initializer option | Stored profile |
+| --- | --- | --- |
+| Outpatient visits without inpatient admissions | `--configuration outpatient` | `clinic` |
+| Outpatient visits and inpatient care | `--configuration hospital` | `hospital` |
+
+An omitted option preserves the existing hospital default. Keep the original
+private configuration for restarts and restores. Startup checks the facility
+code and profile against the database before serving staff. Use **Settings →
+Facility services** for later service changes. Do not reinitialize the site
+or change the stored profile.
 
 ## Prepare the site
 
@@ -54,7 +70,7 @@ or clinical readiness.
   proxy to the facility's onsite networks.
   The [facility policy](../../docs/v2/2026-10-16-trusted-network-policy-scope.md)
   is a separate check. All ordinary authorization rules still apply.
-- Supply the hospital's **local HTTPS account-delivery webhook** and an
+- Supply the facility's **local HTTPS account-delivery webhook** and an
   offline-capable way to deliver its links to verified recipients. The
   production API requires this configuration. Use a separate stable DNS name
   and private IP. Allow the API to reach it on TCP 443. The API pins the
@@ -62,7 +78,7 @@ or clinical readiness.
   client's WebPKI roots. Caddy's local CA does not add trust to this client.
   Stage renewals before expiry, including during extended outages.
 
-The hospital supplies the webhook receiver. It must accept the API's JSON
+The facility supplies the webhook receiver. It must accept the API's JSON
 POSTs for `staff_account_setup`, `staff_password_reset` and `password_reset`,
 protect the recipient and single-use link, and acknowledge with 2xx without
 redirects. Restrict callers, suppress logs of URLs, headers and bodies, and
@@ -85,11 +101,11 @@ Use a private Bash session from the verified release root, with tracing and
 session recording off. Set `edge_bundle` to the absolute bundle directory,
 `edge_manifest_sha256` to the independently approved manifest digest and
 `edge_revision` to the approved full lowercase Git SHA. Replace the example
-domain, facility, memory size and addresses with reviewed site values.
+configuration, domain, facility, memory size and addresses with reviewed site values.
 
 ```bash
 umask 077
-python3 ops/hospital-edge/edge_config.py init \
+python3 ops/hospital-edge/edge_config.py init --configuration hospital \
   --build-sha "${edge_revision:?}" --domain hms.hospital.example \
   --facility-code MAIN --facility-name 'Example Hospital' --ram-gib 8 \
   --lan-ip 192.168.42.10 --onsite-cidr 192.168.42.0/24 \
@@ -183,8 +199,10 @@ The local HTTPS check binds to the node's LAN address. If Linux rewrites
 that source to a bridge address, correct the network path before continuing.
 Do not add the bridge to the onsite list.
 
-**Review the baseline before use.** It includes example reference data.
-Have the responsible teams review wards, clinical templates, laboratory
+**Review the baseline before use.** Neither configuration creates simulated
+wards or beds. For inpatient care, set up the facility's actual capacity and
+staff assignments before admissions. Have the responsible teams review
+the initial clinic, clinical templates, laboratory
 definitions, insurance, prices, supplier contacts and item links. Correct
 or retire inappropriate entries before enabling the affected workflows.
 
@@ -215,7 +233,7 @@ setup tokens are disabled. Use named, least-privilege accounts for staff.
 
 ## Acceptance drill
 
-Use a synthetic installation and representative ward devices. Keep the
+Use a synthetic installation and representative staff devices. Keep the
 local infrastructure running and disconnect the ISP upstream of the LAN.
 Repeat the drill before, during and after the outage, including a cold reboot
 with WAN absent. Also interrupt WAN during a signed-in session while
@@ -257,11 +275,15 @@ the server. Capture only aggregate results.
    classification on each accepted subnet via authenticated
    `/api/v2/auth/network-access`.
    Investigate source translation instead of broadening trust.
-4. With fresh clients, sign in with staff passwords, verify staff setup
-   and reset via local delivery, then exercise authorized Registry, Chronicle,
-   Ward Board, realtime updates and a persisted write visible after reload.
-   Confirm denied accounts cannot see records. Reconcile any unconfirmed
-   writes before retry. Verify logout and a different user's sign-in.
+4. With fresh clients, sign in with staff passwords and verify staff setup
+   and reset via local delivery. Register a synthetic patient, start an
+   outpatient visit, open Chronicle from the waiting room, save a note and
+   confirm it persists after reload. Verify realtime updates on another device.
+   On an outpatient-only site, confirm inpatient navigation is absent and
+   direct admission attempts are denied. On a hospital site, admit the patient
+   using a configured test bed, confirm Ward Board placement and complete
+   discharge. Confirm denied accounts cannot see records. Reconcile any
+   unconfirmed writes before retry. Verify logout and a different user's sign-in.
 5. Rehearse recovery from clock drift, CA loss or expiry and a lost password
    in isolation. Use independently verified time, restore the protected CA or
    replace trust on managed clients, and verify the password recovery process.
@@ -280,7 +302,7 @@ the server. Capture only aggregate results.
   Keep independent off-node copies, with restore keys separate from the node.
   Back up the private environment, release manifest, CA state and site network
   configuration separately under encryption. Agree acceptable data loss and
-  recovery time with the hospital. Restore in isolation and time the full
+  recovery time with the facility. Restore in isolation and time the full
   drill before accepting the installation or any change.
 - Optional [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh)
   is for approved maintenance only. Keep a physical console fallback. Use a
@@ -345,12 +367,14 @@ python3 scripts/test-rust.py --target-dir "${HMS_CARGO_TARGET:?}" -- \
   -p hms-migrator --test provision_edge -- --include-ignored
 ```
 
-The API test uses a synthetic trusted proxy and a software authenticator.
-It checks onsite access, offsite denials and a saved change after the API
-router restarts. The opt-in recovery test uses the local Docker socket and
-the `hms-postgres` container's own dump and restore tools. It transfers a
-newly provisioned synthetic installation through a private pipe between two
-disposable databases. The [encrypted backup drill](BACKUPS.md#isolated-recovery-drill)
+The API tests use a synthetic trusted proxy and a software authenticator.
+Both profiles check onsite access, offsite denials and a saved change after
+the API router restarts. Outpatient also checks that authorized staff can use
+triage after enabling Emergency while inpatient services remain off.
+The opt-in recovery tests use the local Docker socket and
+the `hms-postgres` container's own dump and restore tools. Each starting
+configuration is provisioned independently and transferred through a private
+pipe between two disposable databases. The [encrypted backup drill](BACKUPS.md#isolated-recovery-drill)
 and [onsite outage drill](#acceptance-drill) remain separate release checks.
 
 During release preparation on a dedicated test machine with pytest, Docker,

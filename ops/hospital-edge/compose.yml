@@ -47,7 +47,6 @@ services:
       <<: *no-proxy
       HMS_HOSPITAL_EDGE: "true"
       WS_URL: ""
-      MULTI_FACILITY_MODE: "false"
       RUM_ENABLED: "false"
     # Nginx can include request paths in error output even with access logs
     # disabled. Keep readiness checks without retaining raw proxy traffic.
