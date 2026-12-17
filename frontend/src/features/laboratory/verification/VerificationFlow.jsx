@@ -1,5 +1,4 @@
 import { createContext, useContext, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuth } from '@/lib/auth';
@@ -71,7 +70,7 @@ function ScopedVerificationFlow({ access, children }) {
         {workflow.busy && <p role="status" className="text-sm text-muted-foreground">{workflow.phase === 'writing' ? 'Submitting verification…' : 'Confirming the exact record and current access…'}</p>}
         {workflow.reviewValue && selected.purpose === 'result' && <ResultReview value={workflow.reviewValue} />}
         {deniedSelf && <Alert><AlertDescription>The server refused self-verification. Another authorized reviewer must verify this result or order.</AlertDescription></Alert>}
-        {!access.canWrite && access.canReview && <Alert><AlertDescription>Verification requires an enrolled passkey, fresh passkey verification and current credentials on a writable connection. Eligibility alone does not authorize submission.</AlertDescription><div className="col-start-2 mt-3 flex flex-wrap gap-2">{access.passkeyEnrolled && access.requestReauthentication && <Button type="button" variant="outline" disabled={workflow.busy} onClick={access.requestReauthentication}>Confirm current credentials</Button>}<Button asChild variant="link"><Link to="/settings/security">Review security settings</Link></Button></div></Alert>}
+        {!access.canWrite && access.canReview && <Alert><AlertDescription>To verify results, confirm your password and use a connection that allows changes.</AlertDescription><div className="col-start-2 mt-3 flex flex-wrap gap-2">{access.requestReauthentication && <Button type="button" variant="outline" disabled={workflow.busy} onClick={access.requestReauthentication}>Confirm current credentials</Button>}</div></Alert>}
         {workflow.phase === 'saved' && <p role="status" className="text-sm">Verification completed.{workflow.error ? ' The saved records could not refresh; refresh them before continuing.' : ' Review the refreshed saved records for their current status.'}</p>}
       </div>
       {workflow.phase === 'saved' ? <Button type="button" variant="outline" onClick={close}>Close</Button> : <VerificationReviewActions workflow={workflow} onCancel={close} onRefresh={() => prepare(selected.purpose, selected.id)} onConfirm={() => { void workflow.confirm().catch(() => {}); }} />}

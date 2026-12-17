@@ -91,6 +91,7 @@ async fn password_login_and_confirmation_share_the_same_durable_failure_budget()
     assert_eq!(confirmation_state(&app, &token).await, before);
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn existing_enrollment_and_privileged_policy_never_use_password_only_confirmation() {
     let (app, token, _, _) = ordinary().await;
@@ -273,7 +274,7 @@ async fn confirmation_preserves_exact_whitespace_and_unicode_password_bytes() {
 }
 
 #[tokio::test]
-async fn malformed_enrollment_and_forced_password_lifecycle_remain_closed() {
+async fn malformed_enrollment_is_only_consulted_when_mfa_is_enabled() {
     let (app, token, _, _) = ordinary().await;
     let user = access_claims(&token).sub;
     enroll_test_passkey(&app, user).await;
@@ -287,9 +288,21 @@ async fn malformed_enrollment_and_forced_password_lifecycle_remain_closed() {
         json!({"current_password":PASSWORD}),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(confirmation_state(&app, &enrolled).await, before);
+    if hms_domain::auth::MFA_ENABLED {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(confirmation_state(&app, &enrolled).await, before);
+    } else {
+        assert_eq!(response.status(), StatusCode::OK);
+        let result = json_body(response).await;
+        let security = &result["data"]["user"]["auth_security"];
+        assert_eq!(security["passkey_required"], false);
+        assert_eq!(security["passkey_enrolled"], false);
+        assert!(security["session_assurance"]["method"].is_null());
+    }
+}
 
+#[tokio::test]
+async fn forced_password_change_blocks_confirmation() {
     let (app, token, _, _) = ordinary().await;
     sqlx::query("UPDATE users SET password_change_required=true WHERE id=$1")
         .bind(access_claims(&token).sub)

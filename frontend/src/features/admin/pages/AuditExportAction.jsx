@@ -7,7 +7,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
-import { hasFreshPasskey } from '@/features/auth/model';
+import { tokenClaims } from '@/features/auth/clock';
 import { useAuth } from '@/lib/auth';
 import { getV2ClientScopeKey, subscribeV2ClientScope, v2Api, v2ApiWithResponseValidation } from '@/lib/api/v2/client';
 import {
@@ -84,7 +84,7 @@ function saveCsv(contents, receipt) {
   }
 }
 
-function AuditExportDialog({ enabled, authority, transport, getAccessToken, factor }) {
+function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
   const [open, setOpen] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -138,7 +138,8 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken, fact
         const clock = current();
         if (!clock) return;
         const contents = csvContents(data, original, clock);
-        if (!(current()?.remaining(original.expires_at) > 0) || !hasFreshPasskey(factor)) {
+        const passwordDeadline = new Date((tokenClaims(token).auth_time + 900) * 1000).toISOString();
+        if (!(current()?.remaining(original.expires_at) > 0) || !(clock.remaining(passwordDeadline) > 0)) {
           throw new Error('Export authorization expired');
         }
         saveCsv(contents, original);
@@ -329,5 +330,5 @@ export function AuditExportAction() {
     access.session_version, access.permission_version]));
   const enabled = Boolean(sessionReady && network?.networkConfirmed && !network.isReadOnly && getAccessToken);
   return <AuditExportDialog key={principalKey} enabled={enabled} authority={authorizationIdentity(user)}
-    transport={transport} getAccessToken={getAccessToken} factor={access.auth_security?.session_assurance} />;
+    transport={transport} getAccessToken={getAccessToken} />;
 }

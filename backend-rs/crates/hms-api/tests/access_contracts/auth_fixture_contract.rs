@@ -94,5 +94,12 @@ async fn independent_api_states_share_only_the_real_isolated_database_authentica
     assert_ne!(access_claims(&a).session_id, access_claims(&b).session_id);
     let pool = second.db_pool().await;
     let (keys,proofs):(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM auth_webauthn_credentials WHERE disabled_at IS NULL),(SELECT count(*) FROM auth_session_assurance WHERE method='passkey')").fetch_one(&pool).await.unwrap();
-    assert_eq!((keys, proofs), (1, 2));
+    assert_eq!(
+        (keys, proofs),
+        if hms_domain::auth::MFA_ENABLED {
+            (1, 2)
+        } else {
+            (0, 0)
+        }
+    );
 }

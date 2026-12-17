@@ -5,6 +5,10 @@ use uuid::Uuid;
 
 use crate::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
 
+/// Release-wide authentication policy. A request, facility or stored credential
+/// cannot enable a second factor in a password-only build.
+pub const MFA_ENABLED: bool = cfg!(feature = "mfa");
+
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AuthUser {
     pub id: Uuid,
@@ -46,14 +50,18 @@ impl AuthSecurityState {
         recovery_codes_remaining: i64,
     ) -> Self {
         let privileged_user = permissions.iter().any(is_privileged_permission);
-        let passkey_required = privileged_user;
+        let passkey_required = MFA_ENABLED && privileged_user;
         Self {
             auth_clock: None,
             privileged_user,
             passkey_required,
-            passkey_enrolled,
+            passkey_enrolled: MFA_ENABLED && passkey_enrolled,
             privileged_actions_allowed: !passkey_required,
-            recovery_codes_remaining: recovery_codes_remaining.max(0),
+            recovery_codes_remaining: if MFA_ENABLED {
+                recovery_codes_remaining.max(0)
+            } else {
+                0
+            },
             session_assurance: Default::default(),
             factor_version: 0,
             assurance_version: 0,
@@ -257,6 +265,16 @@ mod tests {
             AuthSecurityState::from_permissions(&[PermissionCode::AdminStaffManage], false, 0);
 
         assert!(state.privileged_user);
+        if !MFA_ENABLED {
+            let existing =
+                AuthSecurityState::from_permissions(&[PermissionCode::AdminStaffManage], true, 4);
+            assert!(existing.privileged_user);
+            assert!(!existing.passkey_required && !existing.passkey_enrolled);
+            assert_eq!(existing.recovery_codes_remaining, 0);
+            assert!(existing.privileged_actions_allowed);
+            assert!(existing.session_assurance.method.is_none());
+            return;
+        }
         assert!(state.passkey_required);
         assert!(!state.passkey_enrolled);
         assert!(!state.privileged_actions_allowed);

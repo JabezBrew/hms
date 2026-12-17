@@ -14,8 +14,8 @@ pub async fn confirm_password(
     .await
     .map_err(error)?
     .ok_or_else(ApiError::unauthorized)?;
-    // This route preserves login's enrolled/privileged factor policy. There is
-    // no fallback to password-only confirmation after a passkey refusal.
+    // Use the same release policy as login. In password-only builds the
+    // account projection suppresses both factor flags, including for admins.
     if account.auth_security.passkey_required || account.auth_security.passkey_enrolled {
         return Err(error(FactorError::FactorRequired.into()));
     }

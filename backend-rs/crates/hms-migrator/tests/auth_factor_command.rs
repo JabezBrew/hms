@@ -79,6 +79,19 @@ async fn actual_operator_readiness_bootstrap_and_retirement_preserve_evidence_wi
         ],
         None,
     );
+    if !hms_domain::auth::MFA_ENABLED {
+        assert!(!issued.status.success());
+        assert!(!path.exists());
+        let ready = invoke(
+            database.database_url(),
+            &["auth-readiness", "--facility-code", "HMS"],
+            None,
+        );
+        assert!(ready.status.success());
+        let status: serde_json::Value = serde_json::from_slice(&ready.stdout).unwrap();
+        assert_eq!(status["mfa_enabled"], false);
+        return;
+    }
     assert!(
         issued.status.success(),
         "explicit synthetic operator bootstrap succeeds"

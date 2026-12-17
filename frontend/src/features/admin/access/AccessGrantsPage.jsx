@@ -43,7 +43,7 @@ export default function AccessGrantsPage() {
   const rows = query.data?.data || [];
   const canReadAppointments = sessionReady === true && network?.networkConfirmed === true && network.canRead === true;
   const canWriteAppointments = canReadAppointments && network.isReadOnly === false
-    && user?.accessContext?.auth_security?.passkey_enrolled === true && typeof reauthenticate === 'function';
+    && typeof reauthenticate === 'function';
   const next = () => { const cursor = query.data?.page?.next_cursor; if (cursor) setPagination((current) => ({ ...current, cursors: [...current.cursors.slice(0, current.page + 1), cursor], page: current.page + 1 })); };
   if (!enabled) return <PageShell><PageState variant="error" title="Access administration unavailable" description={isRustV2ApiMode() ? 'Your account needs permission to manage authority grants.' : 'This access workflow is available with the Rust backend.'} /></PageShell>;
   return <PageShell><PageHeader title="Access grants" description="Review temporary permissions, delegated authority and appointments. Revoke grants while retaining their history and independently assigned access." actions={<>

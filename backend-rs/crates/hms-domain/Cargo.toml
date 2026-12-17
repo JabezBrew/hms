@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+mfa = []
+
 [dependencies]
 chrono.workspace = true
 ipnet.workspace = true

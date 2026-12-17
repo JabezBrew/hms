@@ -11,6 +11,7 @@ rust-version.workspace = true
 path = "src/lib.rs"
 
 [features]
+mfa = ["hms-domain/mfa"]
 lab-orders-trial = ["hms-db/lab-orders-trial"]
 
 [[example]]

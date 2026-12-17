@@ -7,17 +7,21 @@ import { orderVerificationHint, resultVerificationHint } from '../hints';
 import { integrationResult, orderId } from './integration-fixtures';
 const admitted = vi.hoisted(() => new WeakSet());
 vi.mock('../../ordered-definition/readScope', () => ({ observationAdmitted: value => Boolean(value && admitted.has(value)), useObservationScope: vi.fn(), readObservation: vi.fn() }));
-function credential({ method = 'passkey', password = 5000, factor = 5000 } = {}) {
-  const value = { password_fresh_until: 'synthetic-password-deadline', assurance: { method, credential_id: 'synthetic-model-key', expires_at: 'synthetic-factor-deadline' } };
-  bindServerClock(value, { tokenRemaining: () => 5000, remaining: deadline => deadline === value.password_fresh_until ? password : factor });
-  bindServerClock(value.assurance, { remaining: () => factor }); admitted.add(value); return value;
+function credential({ age = 1000, span = 6000, token = 5000 } = {}) {
+  const start = Date.parse('2026-12-17T12:00:00Z');
+  const value = { password_verified_at: new Date(start).toISOString(),
+    password_fresh_until: new Date(start + span).toISOString(), assurance: { method: null } };
+  bindServerClock(value, { database: BigInt(start + age) * 1000000n, assertResponse() {},
+    tokenRemaining: () => token, remaining: deadline => Date.parse(deadline) - start - age });
+  admitted.add(value);
+  return value;
 }
 it('requires actual attached clock and admission rather than copied credential flags', () => {
   const proof = credential(); expect(verificationCredentialBudget(proof)).toBe(5000);
   const copy = { ...proof }; admitted.add(copy); expect(verificationCredentialBudget(copy)).toBe(0);
   const raw = { password_fresh_until: proof.password_fresh_until, assurance: { ...proof.assurance } }; admitted.add(raw); expect(verificationCredentialBudget(raw)).toBe(0);
 });
-it.each([{ method: 'recovery' }, { password: 0 }, { factor: 0 }])('keeps recovery or expired evidence from authorizing verification %j', options => {
+it.each([{ age: -1 }, { age: 6000 }, { span: 900001 }, { token: 0 }])('rejects invalid or expired password and token evidence %j', options => {
   expect(verificationCredentialBudget(credential(options))).toBe(0);
 });
 it('requires current demographic/laboratory/session/network access without a clinical-role shortcut', () => {

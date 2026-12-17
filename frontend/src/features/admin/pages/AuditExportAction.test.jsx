@@ -25,6 +25,7 @@ vi.mock('@/lib/api/v2/networkAccessGuard', () => ({
   currentConfirmedNetworkDecision: () => ({ read_only: false }), currentNetworkReadOwnerValue: () => 'synthetic-owner',
 }));
 vi.mock('@/lib/api/v2/writeUncertainty', () => ({ auditExportRecoveryCandidate: async () => null }));
+vi.mock('@/features/auth/clock', () => ({ tokenClaims: () => ({ auth_time: 1797508800 }) }));
 vi.mock('@/shared/lib/serverClock', () => ({ serverClock: () => ({ remaining: () => 60_000 }) }));
 
 const occurredAt = '2026-12-10T07:00:00Z';

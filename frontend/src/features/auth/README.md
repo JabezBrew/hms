@@ -1,36 +1,15 @@
 # Rust authentication and account security
 
-Password login returns either a validated authenticated token or a restricted
-factor/setup grant. Restricted grants and entered credentials remain in RAM;
-they never become an AuthUser or enter browser storage. A new account login
-first ends the prior server session. A failed logout prevents the new exchange.
-Leaving, cancelling, switching facility or starting another attempt aborts the
-old operation and prevents its late result from authenticating the browser.
+Staff sign in with their email and password. This applies to administrators
+and users with sensitive permissions. The login form has no enrollment action.
+Security settings expose password changes and session management.
 
-First-key setup requires a facility administrator's one-time operator token.
-Registration is followed by a separate genuine assertion. Recovery completes a
-recovery sign-in, and never substitutes for a passkey-required privilege. Rust
-does not expose the legacy TOTP workflow. A forced password change follows the
-server's restricted authenticated state and requires another real sign-in after
-the existing password-change operation revokes the session.
-
-`api.js` uses a fixed prelogin route allowlist with the configured API origin,
-JSON, credentials and AbortSignal. It sends no bearer or automatic refresh for
-restricted grant exchanges. Authenticated assurance and key management use the
-ordinary V2 transport. Enrollment, verification and network access are distinct
-server facts. Security settings load bounded key metadata and live assurance;
-one-time recovery codes stay local, remain visible after a refresh failure, and
-are removed on scope change. Lost or malformed security writes are explicitly
-unconfirmed and do not automatically repeat.
-
-Same-session identity verification uses the generated ordinary password-confirmation
-operation only when the current server says both passkey-required and
-passkey-enrolled are false. It sends exact password bytes in the current session
-without refreshing, logging in again or falling back after failure. Enrolled or
-privileged accounts retain assurance options/verify and an existing passkey.
-Password confirmation is explicit; passkey-only proof cannot renew its timestamp. A coarse opaque factor-required signal offers a manual ceremony and
-never retries the denied clinical/admin mutation. Security and signal scopes
-always use the strict current request identity.
+The server projects both passkey flags as false. Same-session confirmation
+uses POST /auth/reauthenticate with the exact current password. A new login
+ends the previous session first. Confirmation never retries a business write.
+Protected workflows check the server password deadline, access-token lifetime
+and network decision. A mandatory password change still revokes the session.
+The existing factor modules are inactive in this release.
 
 ## Clock observations and session readiness
 

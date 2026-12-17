@@ -1,9 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PageMetaProvider } from '@/shared/hooks/usePageMeta';
+import { MemoryRouter } from 'react-router-dom';
+import SecuritySettingsPage from '@/features/settings/pages/SecuritySettingsPage';
 import MFAStatus from '../MFAStatus';
+import { authApi } from '@/lib/api/auth';
 import { AuthContext } from '@/lib/auth/AuthContext';
-import { __resetV2ApiClientForTests, configureV2ApiClient } from '@/lib/api/v2/session';
+import { __resetV2ApiClientForTests, configureV2ApiClient, v2Request } from '@/lib/api/v2/session';
 import { challengeId, credential, failure, fixtureClock, json, jwtFor, keyId, options, token } from '@/features/auth/__tests__/fixtures';
 
 let runtime; let client; let handler; let proof; let reauthenticate; let create; let copy; let currentUser; let bearer;
@@ -26,7 +30,35 @@ afterEach(() => { cleanup(); client.clear(); __resetV2ApiClientForTests(); windo
 async function fresh() { render(<Wrap />); await screen.findByDisplayValue('Synthetic key'); await waitFor(() => expect(screen.getByText('Add passkey')).toBeEnabled()); }
 async function replace() { fireEvent.change(screen.getByLabelText('Current password (when confirmation is required)'), { target: { value: 'Synthetic current password' } }); fireEvent.click(screen.getByRole('button', { name: 'Replace recovery codes' })); fireEvent.click(screen.getByRole('button', { name: 'Replace codes' })); }
 
-describe('actual Rust current-factor security management', () => {
+it('offers passwords and active sessions without querying or displaying factors', async () => {
+  handler = async () => json([]);
+  render(
+    <MemoryRouter>
+      <AuthContext.Provider value={{ user: currentUser }}>
+        <QueryClientProvider client={client}><PageMetaProvider><SecuritySettingsPage /></PageMetaProvider></QueryClientProvider>
+      </AuthContext.Provider>
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('heading', { name: 'Change Password' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Active Sessions' })).toBeVisible();
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/v2/auth/sessions']);
+  expect(screen.queryByText(/passkey|multi.factor|recovery codes|authenticator/i)).toBeNull();
+});
+
+describe('inactive passkey component with a simulated factor service', () => {
+  // These three operations are absent from the password-only client. Keep
+  // exercising the dormant component without enabling the production bridge.
+  beforeEach(() => {
+    const post = async (path, body, signal) => (await v2Request({ method: 'POST', path, body, signal })).data;
+    vi.spyOn(authApi, 'mfaWebAuthnRegistrationOptions').mockImplementation((session, { signal }) =>
+      post('/api/v2/auth/mfa/webauthn/register/options', { mfa_session: session }, signal));
+    vi.spyOn(authApi, 'mfaWebAuthnRegistrationVerify').mockImplementation((value, session, { signal }) =>
+      post('/api/v2/auth/mfa/webauthn/register/verify', { credential: value, mfa_session: session }, signal));
+    vi.spyOn(authApi, 'mfaRecoveryGenerate').mockImplementation(({ currentPassword, signal }) =>
+      post('/api/v2/auth/mfa/recovery-codes', { current_password: currentPassword }, signal));
+  });
+  afterEach(() => vi.restoreAllMocks());
   it('separates recovery assurance from enrolled keys and offers no TOTP or password-only key setup', async () => { proof = token('recovery').user.auth_security.session_assurance; render(<Wrap />); await screen.findByText('Signed in using recovery. Passkey-required changes remain unavailable.'); expect(screen.getByText('Add passkey')).toBeDisabled(); expect(screen.queryByText(/Set Up App/)).not.toBeInTheDocument(); expect(screen.getByText(/First-key setup uses an identity-checked operator token/)).toBeInTheDocument(); });
   it('uses current-session assertion and explicit password confirmation without a new login', async () => { await fresh(); fireEvent.change(screen.getByLabelText('Current password (when confirmation is required)'), { target: { value: 'Synthetic password ' } }); fireEvent.click(screen.getByText('Verify an existing passkey')); await waitFor(() => expect(reauthenticate).toHaveBeenCalledWith(currentUser.email, 'Synthetic password ', 'HMS', { signal: expect.any(AbortSignal) })); expect(screen.getByLabelText('Current password (when confirmation is required)')).toHaveValue(''); expect(fetch.mock.calls.some(([url]) => url.endsWith('/auth/login'))).toBe(false); });
   it('registers against the exact challenge only after current fresh proof', async () => { await fresh(); fireEvent.click(screen.getByText('Add passkey')); await screen.findByText('The security change was confirmed.'); const body = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/register/verify'))[1].body); expect(body).toMatchObject({ mfa_session: challengeId, credential: { id: 'synthetic-browser-credential' } }); expect(create).toHaveBeenCalledTimes(1); });

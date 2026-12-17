@@ -36,9 +36,9 @@ export function readReconciliationReview(review, id, actorId) {
   const receipt = review.receipt;
   if (receipt !== null && (!validReconciliationId(receipt?.entry_id)
     || receipt.witness_user_id !== input.witness_user_id
-    || !recordedAt(receipt.approved_at) || !recordedAt(receipt.witness_passkey_verified_at)
-    || Date.parse(receipt.witness_passkey_verified_at) < Date.parse(review.prepared_at)
-    || Date.parse(receipt.witness_passkey_verified_at) > Date.parse(receipt.approved_at)
+    || !recordedAt(receipt.approved_at) || !recordedAt(receipt.witness_verified_at)
+    || Date.parse(receipt.witness_verified_at) < Date.parse(review.prepared_at)
+    || Date.parse(receipt.witness_verified_at) > Date.parse(receipt.approved_at)
     || Date.parse(receipt.approved_at) > Date.parse(review.expires_at)
     || receipt.balance_after !== input.counted_quantity
     || receipt.quantity_delta !== input.counted_quantity - basis.register_balance)) {

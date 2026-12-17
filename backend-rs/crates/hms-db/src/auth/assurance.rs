@@ -36,9 +36,9 @@ impl std::error::Error for FactorError {}
 pub struct PrivilegedDeadline {
     authority: DateTime<Utc>,
     password: DateTime<Utc>,
-    factor: DateTime<Utc>,
-    password_verified_at: DateTime<Utc>,
-    factor_verified_at: DateTime<Utc>,
+    pub(crate) password_verified_at: DateTime<Utc>,
+    // Only an actual passkey assertion has a second verification window.
+    factor: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 /// Business publication composes network authority with the exact factor proof.
@@ -55,10 +55,12 @@ impl PrivilegedDeadline {
         self
     }
     pub fn expires_at(self) -> DateTime<Utc> {
-        self.authority.min(self.password).min(self.factor)
+        self.authority
+            .min(self.password)
+            .min(self.factor.map_or(self.password, |(_, end)| end))
     }
-    pub(crate) fn factor_verified_at(self) -> DateTime<Utc> {
-        self.factor_verified_at
+    pub(crate) fn factor_verified_at(self) -> Option<DateTime<Utc>> {
+        self.factor.map(|(start, _)| start)
     }
     pub(crate) fn check_at(self, at: DateTime<Utc>) -> Result<(), FactorError> {
         if at >= self.authority {
@@ -67,10 +69,9 @@ impl PrivilegedDeadline {
         if at < self.password_verified_at || at >= self.password {
             return Err(FactorError::PasswordConfirmationRequired);
         }
-        if at < self.factor_verified_at
-            || at >= self.factor
-            || self.factor > self.factor_verified_at + Duration::minutes(15)
-        {
+        if self.factor.is_some_and(|(start, end)| {
+            at < start || at >= end || end > start + Duration::minutes(15)
+        }) {
             return Err(FactorError::FactorRequired);
         }
         Ok(())
@@ -811,14 +812,17 @@ pub async fn require_privileged_tx(
     if point < password || point >= password + Duration::minutes(15) {
         return Err(FactorError::PasswordConfirmationRequired.into());
     }
-    let factor:Option<(DateTime<Utc>,DateTime<Utc>)>=sqlx::query_as("SELECT a.verified_at,a.expires_at FROM auth_session_assurance a JOIN auth_webauthn_credentials k ON k.id=a.credential_id AND k.facility_id=a.facility_id AND k.user_id=a.user_id AND k.disabled_at IS NULL WHERE a.session_id=$1 AND a.facility_id=$2 AND a.user_id=$3 AND a.session_version=$4 AND a.permission_version=$5 AND a.factor_version=$6 AND a.active_profile=$7 AND a.method='passkey' AND a.verified_at<=$8 AND a.expires_at>$8 AND a.expires_at<=a.verified_at+interval '15 minutes' FOR SHARE OF a,k").bind(actor.session_id).bind(actor.facility_id).bind(actor.user_id).bind(actor.session_version).bind(actor.permission_version).bind(epoch).bind(codec::encode(actor.active_profile)?).bind(point).fetch_optional(&mut **tx).await?;
-    let (factor_verified_at, factor) = factor.ok_or(FactorError::FactorRequired)?;
+    let factor = if hms_domain::auth::MFA_ENABLED {
+        let proof: Option<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as("SELECT a.verified_at,a.expires_at FROM auth_session_assurance a JOIN auth_webauthn_credentials k ON k.id=a.credential_id AND k.facility_id=a.facility_id AND k.user_id=a.user_id AND k.disabled_at IS NULL WHERE a.session_id=$1 AND a.facility_id=$2 AND a.user_id=$3 AND a.session_version=$4 AND a.permission_version=$5 AND a.factor_version=$6 AND a.active_profile=$7 AND a.method='passkey' AND a.verified_at<=$8 AND a.expires_at>$8 AND a.expires_at<=a.verified_at+interval '15 minutes' FOR SHARE OF a,k").bind(actor.session_id).bind(actor.facility_id).bind(actor.user_id).bind(actor.session_version).bind(actor.permission_version).bind(epoch).bind(codec::encode(actor.active_profile)?).bind(point).fetch_optional(&mut **tx).await?;
+        Some(proof.ok_or(FactorError::FactorRequired)?)
+    } else {
+        None
+    };
     let end = PrivilegedDeadline {
         authority: actor.valid_until,
         password: password + Duration::minutes(15),
         factor,
         password_verified_at: password,
-        factor_verified_at,
     };
     check_privileged_deadline_tx(tx, end).await?;
     Ok(end)
@@ -829,7 +833,12 @@ pub async fn status(
 ) -> anyhow::Result<FactorAssuranceStatus> {
     let mut tx = pool.begin().await?;
     let (epoch, password) = session_locked(&mut tx, &mut actor, false).await?;
-    let row:Option<(String,DateTime<Utc>,DateTime<Utc>,Option<Uuid>)>=sqlx::query_as("SELECT a.method,a.verified_at,a.expires_at,a.credential_id FROM auth_session_assurance a LEFT JOIN auth_webauthn_credentials k ON k.id=a.credential_id AND k.facility_id=a.facility_id AND k.user_id=a.user_id WHERE a.session_id=$1 AND a.facility_id=$2 AND a.user_id=$3 AND a.session_version=$4 AND a.permission_version=$5 AND a.factor_version=$6 AND a.active_profile=$7 AND (a.method='recovery' OR k.disabled_at IS NULL AND k.id IS NOT NULL) AND a.expires_at>clock_timestamp()").bind(actor.session_id).bind(actor.facility_id).bind(actor.user_id).bind(actor.session_version).bind(actor.permission_version).bind(epoch).bind(codec::encode(actor.active_profile)?).fetch_optional(&mut *tx).await?;
+    let row: Option<(String, DateTime<Utc>, DateTime<Utc>, Option<Uuid>)> =
+        if hms_domain::auth::MFA_ENABLED {
+            sqlx::query_as("SELECT a.method,a.verified_at,a.expires_at,a.credential_id FROM auth_session_assurance a LEFT JOIN auth_webauthn_credentials k ON k.id=a.credential_id AND k.facility_id=a.facility_id AND k.user_id=a.user_id WHERE a.session_id=$1 AND a.facility_id=$2 AND a.user_id=$3 AND a.session_version=$4 AND a.permission_version=$5 AND a.factor_version=$6 AND a.active_profile=$7 AND (a.method='recovery' OR k.disabled_at IS NULL AND k.id IS NOT NULL) AND a.expires_at>clock_timestamp()").bind(actor.session_id).bind(actor.facility_id).bind(actor.user_id).bind(actor.session_version).bind(actor.permission_version).bind(epoch).bind(codec::encode(actor.active_profile)?).fetch_optional(&mut *tx).await?
+        } else {
+            None
+        };
     let assurance = if let Some((method, at, end, key)) = row {
         SessionAssurance {
             method: Some(codec::decode(&method)?),
@@ -916,6 +925,9 @@ pub async fn change_key(
     }
     let mut tx = pool.begin().await?;
     identity(&mut tx, actor.facility_id, actor.user_id).await?;
+    if !hms_domain::auth::MFA_ENABLED {
+        return Err(FactorError::ManagementRequired.into());
+    }
     let end = require_privileged_tx(&mut tx, &mut actor).await?;
     let keys = bounded_credentials(&mut tx, actor.facility_id, actor.user_id).await?;
     let selected = keys
@@ -975,6 +987,9 @@ pub async fn replace_codes_authorized(
     }
     let mut tx = pool.begin().await?;
     identity(&mut tx, actor.facility_id, actor.user_id).await?;
+    if !hms_domain::auth::MFA_ENABLED {
+        return Err(FactorError::ManagementRequired.into());
+    }
     let end = require_privileged_tx(&mut tx, &mut actor).await?;
     let actual: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
         .bind(actor.user_id)
@@ -1004,6 +1019,9 @@ pub async fn replace_codes_authorized(
 pub async fn registration_proof(pool: &PgPool, mut actor: WebAuthnActor) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
     identity(&mut tx, actor.facility_id, actor.user_id).await?;
+    if !hms_domain::auth::MFA_ENABLED {
+        return Err(FactorError::ManagementRequired.into());
+    }
     let end = require_privileged_tx(&mut tx, &mut actor).await?;
     if bounded_credentials(&mut tx, actor.facility_id, actor.user_id)
         .await?
@@ -1098,10 +1116,19 @@ pub async fn insert_password_session(
         || i.session_version != user.session_version
         || i.permission_version != user.permission_version
         || i.profile != codec::encode(user.active_profile)?
-        || user.auth_security.privileged_user
-        || !bounded_credentials(&mut tx, user.facility_id, user.id)
-            .await?
-            .is_empty()
+        || i.auth_factor_version != user.auth_security.factor_version
+        || s.user_id != user.id
+        || s.facility_id != user.facility_id
+        || s.session_version != user.session_version
+        || s.permission_version_at_issue != user.permission_version
+    {
+        return Err(FactorError::AuthorizationExpired.into());
+    }
+    if hms_domain::auth::MFA_ENABLED
+        && (user.auth_security.privileged_user
+            || !bounded_credentials(&mut tx, user.facility_id, user.id)
+                .await?
+                .is_empty())
     {
         return Err(FactorError::FactorRequired.into());
     }
@@ -1369,9 +1396,8 @@ mod strict_deadline_tests {
         let deadline = PrivilegedDeadline {
             authority: at + Duration::hours(1),
             password: at + Duration::minutes(15),
-            factor: at + Duration::minutes(15),
+            factor: Some((at, at + Duration::minutes(15))),
             password_verified_at: at,
-            factor_verified_at: at,
         };
         assert!(deadline.check_at(at).is_ok());
         assert_eq!(
@@ -1383,17 +1409,17 @@ mod strict_deadline_tests {
             Err(FactorError::PasswordConfirmationRequired)
         );
         let future_factor = PrivilegedDeadline {
-            factor_verified_at: at + Duration::nanoseconds(1),
+            factor: Some((at + Duration::nanoseconds(1), at + Duration::minutes(15))),
             ..deadline
         };
         assert_eq!(future_factor.check_at(at), Err(FactorError::FactorRequired));
         let overlong = PrivilegedDeadline {
-            factor: at + Duration::minutes(16),
+            factor: Some((at, at + Duration::minutes(16))),
             ..deadline
         };
         assert_eq!(overlong.check_at(at), Err(FactorError::FactorRequired));
         let expired = PrivilegedDeadline {
-            factor: at,
+            factor: Some((at - Duration::minutes(15), at)),
             ..deadline
         };
         assert_eq!(expired.check_at(at), Err(FactorError::FactorRequired));

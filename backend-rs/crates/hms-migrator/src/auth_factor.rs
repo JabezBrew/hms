@@ -70,6 +70,9 @@ async fn facility(pool: &hms_db::PgPool, code: &str) -> anyhow::Result<Uuid> {
         .context("The named active facility was not found")
 }
 pub async fn run(command: &str, args: impl IntoIterator<Item = String>) -> anyhow::Result<()> {
+    if command != "auth-readiness" && !hms_domain::auth::MFA_ENABLED {
+        bail!("Factor management is disabled in this release");
+    }
     let o = parse(args)?;
     if command == "auth-readiness"
         && (o.user.is_some()
@@ -90,6 +93,12 @@ async fn run_inner(command: &str, o: Options) -> anyhow::Result<()> {
     let pool = hms_db::pool::connect_with_max_connections(&url, max).await?;
     let facility = facility(&pool, o.facility.as_deref().unwrap()).await?;
     match command {
+        "auth-readiness" if !hms_domain::auth::MFA_ENABLED => {
+            println!(
+                "{}",
+                serde_json::json!({"mfa_enabled":false,"authentication":"password"})
+            );
+        }
         "auth-readiness" => {
             let counts = hms_db::auth::assurance::readiness_counts(&pool, facility).await?;
             let (mut after, mut invalid) = (None, 0_u64);

@@ -216,36 +216,43 @@ async fn auth_login_writes_admin_visible_audit_event() {
         .await
         .expect("login request succeeds");
     assert_eq!(login_response.status(), StatusCode::OK);
-    assert!(!login_response.headers().contains_key(SET_COOKIE));
-    let login_body = json_body(login_response).await;
-    assert_eq!(login_body["data"]["status"], "factor_required");
-    assert!(login_body["data"]["access_token"].is_null());
-    let pool = app.db_pool().await;
-    let premature: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_events WHERE event_type='auth.login.created'",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("minimal audit count reads");
-    assert_eq!(
-        premature, 0,
-        "accepted password alone is not an authenticated session"
-    );
-    let options = fixture_json_post(
-        &app,
-        None,
-        "/api/v2/auth/login/passkey/options",
-        json!({"login_grant":login_body["data"]["login_grant"]}),
-    )
-    .await;
-    assert_eq!(options.status(), StatusCode::OK);
-    let options = json_body(options).await;
-    let verified=app.clone().oneshot(Request::builder().method(Method::POST).uri("/api/v2/auth/login/passkey/verify")
+    let login_body = if hms_domain::auth::MFA_ENABLED {
+        assert!(!login_response.headers().contains_key(SET_COOKIE));
+        let login_body = json_body(login_response).await;
+        assert_eq!(login_body["data"]["status"], "factor_required");
+        assert!(login_body["data"]["access_token"].is_null());
+        let pool = app.db_pool().await;
+        let premature: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_events WHERE event_type='auth.login.created'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("minimal audit count reads");
+        assert_eq!(
+            premature, 0,
+            "accepted password alone is not an authenticated session"
+        );
+        let options = fixture_json_post(
+            &app,
+            None,
+            "/api/v2/auth/login/passkey/options",
+            json!({"login_grant":login_body["data"]["login_grant"]}),
+        )
+        .await;
+        assert_eq!(options.status(), StatusCode::OK);
+        let options = json_body(options).await;
+        let verified=app.clone().oneshot(Request::builder().method(Method::POST).uri("/api/v2/auth/login/passkey/verify")
         .header("content-type","application/json").header("x-request-id","auth-login-audit-test")
         .body(Body::from(json!({"login_grant":login_body["data"]["login_grant"],"challenge_id":options["data"]["challenge_id"],"credential":fixture_assertion(&app,Uuid::from_u128(hms_db::provision::OWNER_USER_ID),&options["data"])}).to_string())).unwrap()).await.unwrap();
-    assert_eq!(verified.status(), StatusCode::OK);
-    assert!(verified.headers().contains_key(SET_COOKIE));
-    let login_body = json_body(verified).await;
+        assert_eq!(verified.status(), StatusCode::OK);
+        assert!(verified.headers().contains_key(SET_COOKIE));
+        json_body(verified).await
+    } else {
+        assert!(login_response.headers().contains_key(SET_COOKIE));
+        let body = json_body(login_response).await;
+        assert_eq!(body["data"]["status"], "authenticated");
+        body
+    };
     let owner_token = login_body["data"]["access_token"]
         .as_str()
         .expect("access token exists");
@@ -697,6 +704,7 @@ async fn access_tokens_without_authentication_evidence_do_not_grant_fresh_reauth
     assert_eq!(json_body(response).await["reauth_fresh"], false);
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn recovery_code_generation_requires_password_and_returns_usable_one_time_codes() {
     let app = app().await;
@@ -1365,6 +1373,7 @@ async fn high_risk_admin_actions_reject_stale_reauth_context() {
     assert_eq!(body["error"]["code"], "reauth_required");
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn privileged_unenrolled_login_requires_setup_before_any_session_or_admin_action() {
     let app = app().await;

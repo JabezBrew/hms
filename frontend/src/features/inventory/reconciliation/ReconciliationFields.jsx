@@ -106,7 +106,7 @@ export function SavedReconciliation({ review, actorId, count, onCountChange, onA
           if (count !== '' && Number(count) === review.input.counted_quantity) onApprove(Number(count));
         }}>
           <CountField label="Your physical count" value={count} onChange={onCountChange} />
-          <p className="text-sm text-muted-foreground">Approval requires a fresh passkey verification for your account.</p>
+          <p className="text-sm text-muted-foreground">Confirm your password after the review starts to approve this count.</p>
           <Button type="submit" className="justify-self-end"
             disabled={busy || count === '' || Number(count) !== review.input.counted_quantity}>
             {busy ? 'Recording…' : 'Approve reconciliation'}

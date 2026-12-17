@@ -109,3 +109,8 @@ facility and projection kind after commit. The transaction number identifies
 the write and cannot order concurrent commits. The listener must reread the
 current scoped projection and authorize delivery. A hint alone cannot supply
 client data or authorize access.
+
+Migration `202612170081` renames the controlled-stock witness timestamp
+to `witness_verified_at`. The insert trigger still verifies the distinct
+witness, reviewed count, underlying entry and confirmation after preparation.
+The runtime and deployment guard require epoch `202612170081`.

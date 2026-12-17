@@ -36,7 +36,8 @@ async fn checked(response: axum::response::Response, status: StatusCode) -> Valu
 }
 
 #[tokio::test]
-async fn dedicated_type_only_controlled_receipt_requires_real_factor_and_preserves_coupling() {
+async fn dedicated_type_only_controlled_receipt_requires_current_credentials_and_preserves_coupling(
+) {
     let item = Uuid::new_v4();
     let imported = app_with_imported_inventory(&[(
         item,
@@ -63,7 +64,11 @@ async fn dedicated_type_only_controlled_receipt_requires_real_factor_and_preserv
     let mut payload = movement(&matrix, 7, Some(witness(app).await));
     payload["item_id"] = json!(item);
     let claims = access_claims(&token);
-    sqlx::query("DELETE FROM auth_session_assurance WHERE session_id=$1")
+    sqlx::query(if hms_domain::auth::MFA_ENABLED {
+        "DELETE FROM auth_session_assurance WHERE session_id=$1"
+    } else {
+        "UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '16 minutes' WHERE session_id=$1"
+    })
         .bind(claims.session_id)
         .execute(&pool)
         .await
@@ -188,7 +193,7 @@ async fn controlled_movements_cannot_impersonate_counts_or_reverse_their_quantit
 }
 
 #[tokio::test]
-async fn controlled_reconciliation_requires_the_named_witness_and_a_new_passkey_assertion() {
+async fn controlled_reconciliation_requires_the_named_witness_and_new_witness_verification() {
     let matrix = Matrix::new().await;
     let app = &matrix.app;
     let pool = app.db_pool().await;
@@ -274,7 +279,14 @@ async fn controlled_reconciliation_requires_the_named_witness_and_a_new_passkey_
         StatusCode::FORBIDDEN,
     )
     .await;
-    assert_eq!(denied["error"]["code"], "passkey_verification_required");
+    assert_eq!(
+        denied["error"]["code"],
+        if hms_domain::auth::MFA_ENABLED {
+            "passkey_verification_required"
+        } else {
+            "password_confirmation_required"
+        }
+    );
     let witness_token = step_up_test_session(app, &witness_token, None).await;
     let mut different_count = approval.clone();
     different_count["witnessed_count"] = json!(7);
@@ -293,7 +305,7 @@ async fn controlled_reconciliation_requires_the_named_witness_and_a_new_passkey_
     assert_eq!(receipt["quantity_delta"], -2);
     assert_eq!(receipt["balance_after"], 8);
     assert_eq!(receipt["witness_user_id"], json!(witness_id));
-    assert!(receipt["witness_passkey_verified_at"].is_string());
+    assert!(receipt["witness_verified_at"].is_string());
     assert_balances(app, &stock, 8).await;
     let final_evidence = evidence(app).await;
     assert_eq!(final_evidence["movements"], initial_evidence["movements"]);

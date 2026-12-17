@@ -1,6 +1,7 @@
 # Password and factor authentication policy
 
-Status: implementation in progress; phase-twelve acceptance is not complete.
+**Historical MFA policy.** The default release uses [password-only staff sign-in](../../backend-rs/README.md#staff-sign-in).
+The following describes the optional factor implementation.
 Active source: Rust V2. This document does not claim full Python feature parity.
 
 ## Sign-in and first enrollment

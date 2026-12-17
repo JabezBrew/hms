@@ -556,10 +556,7 @@ async fn genuinely_factor_verified_lab_source_wait_has_one_policy_publication_or
     let genuine: bool = must(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM auth_session_assurance WHERE facility_id=$1 AND user_id=$2 AND session_id=$3 AND method='passkey' AND credential_id IS NOT NULL AND verified_at<=clock_timestamp() AND expires_at>clock_timestamp())")
         .bind(app.state().facility_id()).bind(owner).bind(claims.session_id).fetch_one(&pool).await,
         "real signed passkey session evidence reads");
-    assert!(
-        genuine,
-        "privileged positive uses actual runtime assertion, not enrollment/password/recovery"
-    );
+    assert_eq!(genuine, hms_domain::auth::MFA_ENABLED);
     let path = format!("/api/v2/laboratory/results/{}", m.result);
     checked(
         send(app, &token, Method::GET, path.clone(), None).await,

@@ -86,17 +86,10 @@ and `HMS_DEMO_SEED_PROFILE=off` together in the private env file. Keep that
 pair for upgrades to retain existing records. The migrator still applies
 schema changes, provisions the baseline and rebuilds search when configured.
 
-The factor-authentication rollout changes privileged sign-in: the bootstrap
-password alone returns a restricted setup grant, without an ordinary session.
-Run the migrator's aggregate `auth-readiness` command in the private migration
-environment and arrange named-user operator bootstrap plus real passkey
-registration and a separate assertion. Raw bootstrap tokens belong only in new
-private files and the reviewed delivery channel. Never automatically enroll a
-test signer onto the tester's normal account. Existing enrolled accounts require
-their existing factor. Readiness, a password response, or a pushed build cannot
-replace authenticated browser acceptance. See the
-[authentication policy](../../docs/v2/2026-10-17-authentication-policy.md) and
-[operator commands](../../backend-rs/crates/hms-migrator/README.md).
+This release uses [password-only sign-in](../../backend-rs/README.md#staff-sign-in)
+for all HMS accounts. Confirm successful sign-in, password change, privileged
+authorization and logout on isolated synthetic accounts. Keep external access
+controls and HTTPS origin validation in place.
 
 Before publishing DNS, validate and deploy locally. If the private file uses
 `HMS_REDIS_ADDR=redis:6379`, include `--env-file ops/free-testing/redis-scale.defaults`

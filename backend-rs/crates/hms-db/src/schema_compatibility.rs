@@ -106,7 +106,8 @@ pub const REFERRAL_DESTINATIONS_BREAKING_EPOCH: i64 = 202612100076;
 pub const DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH: i64 = 202612110077;
 /// Notification-driven readers must not stop sampling with missing producers.
 pub const REALTIME_NOTIFICATIONS_BREAKING_EPOCH: i64 = 202612160078;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = REALTIME_NOTIFICATIONS_BREAKING_EPOCH;
+pub const PASSWORD_WITNESS_BREAKING_EPOCH: i64 = 202612170081;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = PASSWORD_WITNESS_BREAKING_EPOCH;
 
 pub(crate) use realtime_notifications::require_realtime_layout;
 
@@ -400,6 +401,17 @@ async fn committed_extended_epochs(
         (
             REALTIME_NOTIFICATIONS_BREAKING_EPOCH,
             realtime_notifications::layout(tx).await?,
+        ),
+        (
+            PASSWORD_WITNESS_BREAKING_EPOCH,
+            sqlx::query_as::<_, (bool, bool)>(
+                "SELECT count(*) > 0, count(*) FILTER (WHERE atttypid = 'timestamptz'::regtype
+                    AND attnotnull AND NOT atthasdef AND attgenerated = '') = 1
+                 FROM pg_attribute WHERE attrelid = to_regclass('public.controlled_stock_reconciliation_receipts')
+                 AND attname = 'witness_verified_at' AND NOT attisdropped",
+            )
+            .fetch_one(&mut **tx)
+            .await?,
         ),
     ];
     let mut applied = applied.iter().peekable();

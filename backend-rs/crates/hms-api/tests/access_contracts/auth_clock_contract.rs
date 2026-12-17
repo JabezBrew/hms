@@ -37,6 +37,7 @@ async fn real_cached_context_uses_fresh_existing_probe_without_added_query() {
     println!("actual cache hit: queries=1, fresh_db_observation=true, proof_and_deadlines_unchanged=true");
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn future_at_database_and_expired_genuine_factor_are_refused_by_projection_and_retained_proof(
 ) {
@@ -87,6 +88,7 @@ async fn future_at_database_and_expired_genuine_factor_are_refused_by_projection
     }
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn intact_schema_rejects_overlong_factor_window_and_real_current_factor_remains_valid() {
     let app = app().await;
@@ -283,6 +285,7 @@ async fn scoped_ordinary_retained_and_final_lower_bounds_preserve_clinical_defau
     );
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn clock_output_contract_setup_pending_forwards_actual_grant_observation() {
     let app = app().await;
@@ -297,6 +300,7 @@ async fn clock_output_contract_setup_pending_forwards_actual_grant_observation()
     );
     assert!(body["data"]["auth_clock"]["access_token_remaining_ms"].is_null());
 }
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn clock_output_contract_factor_pending_forwards_actual_grant_observation() {
     let app = app().await;
@@ -368,6 +372,7 @@ async fn clock_output_contract_me_cache_hit_has_actual_current_bearer_observatio
     me_clock(false).await;
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn controlled_final_publication_points_roll_back_real_proof_and_audit_rows() {
     // The invalid future point is a controlled transaction fixture. This does

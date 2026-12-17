@@ -31,6 +31,7 @@ MIGRATIONS = [
     '202612100076_referral_destinations.sql',
     '202612110077_discharge_billing_review.sql',
     '202612160078_realtime_projection_notifications.sql',
+    '202612170081_reconciliation_witness.sql',
 ]
 LATEST_MIGRATION = MIGRATIONS[-1]
 LATEST_EPOCH = LATEST_MIGRATION[:12]

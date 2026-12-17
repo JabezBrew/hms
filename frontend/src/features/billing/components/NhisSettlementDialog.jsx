@@ -1,6 +1,5 @@
 import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -22,11 +21,10 @@ const submissionIssues = {
 
 export function NhisSettlementCredential({ access, onVerify }) {
   if (access.checking) return <p role="status">Checking current identity…</p>;
-  if (!access.enrolled) return <p className="text-sm">An enrolled passkey is required. <Link to="/settings/security" className="text-primary underline">Open account security</Link></p>;
   if (access.readOnly) return <p className="text-sm">This connection has read-only access.</p>;
   return (
     <div className="space-y-2">
-      <p className="text-sm">Confirm your identity with a passkey to continue.</p>
+      <p className="text-sm">Confirm your password to continue.</p>
       <Button type="button" variant="outline" onClick={onVerify}>Verify identity</Button>
     </div>
   );

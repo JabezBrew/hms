@@ -1,5 +1,6 @@
 use crate::support::*;
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn ordinary_privileged_fixture_completes_real_setup_and_assertion() {
     let app = app().await;
@@ -39,6 +40,7 @@ async fn ordinary_privileged_fixture_completes_real_setup_and_assertion() {
     );
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn explicit_fixture_enrollment_still_requires_actual_factor_at_login() {
     let app = app().await;
@@ -65,6 +67,7 @@ async fn explicit_fixture_enrollment_still_requires_actual_factor_at_login() {
 mod auth_factor_matrix;
 use auth_factor_matrix::Matrix;
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn admission_only_actor_can_choose_real_first_factor_without_restricting_ordinary_closure() {
     use crate::support::webauthn_signing::{Ceremony, SoftwareAuthenticator};
@@ -218,70 +221,82 @@ async fn admission_only_actor_can_choose_real_first_factor_without_restricting_o
 }
 
 #[tokio::test]
-async fn privileged_route_matrix_requires_actual_fresh_passkey_not_enrollment_password_or_recovery()
-{
+async fn privileged_route_matrix_enforces_current_credential_policy() {
     let matrix = Matrix::new().await;
     let app = &matrix.app;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
     let pool = app.db_pool().await;
-    // A real registered key is present, but this session has no signed proof.
-    sqlx::query("DELETE FROM auth_session_assurance WHERE session_id=$1")
-        .bind(claims.session_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    app.state().invalidate_auth_cache_for_session(
-        claims.facility_id,
-        claims.sub,
-        claims.session_id,
-    );
-    matrix
-        .deny_all(&token, "enrolled without session proof")
-        .await;
+    if hms_domain::auth::MFA_ENABLED {
+        // A real registered key is present, but this session has no signed proof.
+        sqlx::query("DELETE FROM auth_session_assurance WHERE session_id=$1")
+            .bind(claims.session_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        app.state().invalidate_auth_cache_for_session(
+            claims.facility_id,
+            claims.sub,
+            claims.session_id,
+        );
+        matrix
+            .deny_all(&token, "enrolled without session proof")
+            .await;
 
-    // Only age genuine assertion evidence; never fabricate fresh factor state.
-    step_up_test_session(app, &token, None).await;
-    sqlx::query("WITH captured AS (SELECT clock_timestamp() AS at) UPDATE auth_session_assurance SET verified_at=captured.at-interval '16 minutes',expires_at=captured.at-interval '1 minute' FROM captured WHERE session_id=$1").bind(claims.session_id).execute(&pool).await.unwrap_or_else(|_|panic!("synthetic assurance fixture update succeeds"));
-    app.state().invalidate_auth_cache_for_session(
-        claims.facility_id,
-        claims.sub,
-        claims.session_id,
-    );
-    matrix.deny_all(&token, "expired passkey proof").await;
+        // Only age genuine assertion evidence; never fabricate fresh factor state.
+        step_up_test_session(app, &token, None).await;
+        sqlx::query("WITH captured AS (SELECT clock_timestamp() AS at) UPDATE auth_session_assurance SET verified_at=captured.at-interval '16 minutes',expires_at=captured.at-interval '1 minute' FROM captured WHERE session_id=$1").bind(claims.session_id).execute(&pool).await.unwrap_or_else(|_|panic!("synthetic assurance fixture update succeeds"));
+        app.state().invalidate_auth_cache_for_session(
+            claims.facility_id,
+            claims.sub,
+            claims.session_id,
+        );
+        matrix.deny_all(&token, "expired passkey proof").await;
 
-    step_up_test_session(app, &token, None).await;
-    let codes = fixture_json_post(
-        app,
-        Some(&token),
-        "/api/v2/auth/mfa/recovery-codes",
-        json!({"current_password":"ChangeMe123!"}),
-    )
-    .await;
-    assert_eq!(codes.status(), StatusCode::OK);
-    let codes = json_body(codes).await;
-    let code = codes["data"]["codes"][0]
-        .as_str()
-        .expect("actual recovery replacement returns its one-time codes");
-    let pending = raw_password_login(app, "owner@hms.local", "ChangeMe123!", None).await;
-    assert_eq!(pending.status(), StatusCode::OK);
-    assert!(!pending.headers().contains_key(SET_COOKIE));
-    let pending = json_body(pending).await;
-    let recovered = fixture_json_post(
-        app,
-        None,
-        "/api/v2/auth/login/recovery",
-        json!({"login_grant":pending["data"]["login_grant"],"code":code}),
-    )
-    .await;
-    assert_eq!(recovered.status(), StatusCode::OK);
-    let recovered = json_body(recovered).await;
-    let recovery_token = recovered["data"]["access_token"]
-        .as_str()
-        .expect("actual recovery login establishes a limited ordinary session");
-    matrix
-        .deny_all(recovery_token, "recovery-only session")
+        step_up_test_session(app, &token, None).await;
+        let codes = fixture_json_post(
+            app,
+            Some(&token),
+            "/api/v2/auth/mfa/recovery-codes",
+            json!({"current_password":"ChangeMe123!"}),
+        )
         .await;
+        assert_eq!(codes.status(), StatusCode::OK);
+        let codes = json_body(codes).await;
+        let code = codes["data"]["codes"][0]
+            .as_str()
+            .expect("actual recovery replacement returns its one-time codes");
+        let pending = raw_password_login(app, "owner@hms.local", "ChangeMe123!", None).await;
+        assert_eq!(pending.status(), StatusCode::OK);
+        assert!(!pending.headers().contains_key(SET_COOKIE));
+        let pending = json_body(pending).await;
+        let recovered = fixture_json_post(
+            app,
+            None,
+            "/api/v2/auth/login/recovery",
+            json!({"login_grant":pending["data"]["login_grant"],"code":code}),
+        )
+        .await;
+        assert_eq!(recovered.status(), StatusCode::OK);
+        let recovered = json_body(recovered).await;
+        let recovery_token = recovered["data"]["access_token"]
+            .as_str()
+            .expect("actual recovery login establishes a limited ordinary session");
+        matrix
+            .deny_all(recovery_token, "recovery-only session")
+            .await;
+    } else {
+        sqlx::query("UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '16 minutes' WHERE session_id=$1")
+            .bind(claims.session_id).execute(&pool).await.unwrap();
+        app.state().invalidate_auth_cache_for_session(
+            claims.facility_id,
+            claims.sub,
+            claims.session_id,
+        );
+        matrix
+            .deny_all(&token, "expired password verification")
+            .await;
+    }
 
     let (fresh, _, _) = login(app.clone(), "owner@hms.local").await;
     for operation in &matrix.operations {
@@ -297,7 +312,7 @@ async fn privileged_route_matrix_requires_actual_fresh_passkey_not_enrollment_pa
         assert_eq!(
             status,
             StatusCode::OK,
-            "fresh real assertion permits {}; error code {}; aggregate proof facts {}",
+            "fresh verified credentials permit {}; error code {}; aggregate proof facts {}",
             operation.name,
             body["error"]["code"].as_str().unwrap_or("none"),
             diagnostics
@@ -382,7 +397,11 @@ async fn actual_lab_source_wait_past_factor_deadline_rolls_back_verification_and
         .fetch_one(&mut *blocker)
         .await
         .unwrap();
-    let end:chrono::DateTime<Utc>=sqlx::query_scalar("UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '4 seconds' WHERE session_id=$1 RETURNING expires_at").bind(claims.session_id).fetch_one(&pool).await.unwrap();
+    let end:chrono::DateTime<Utc>=sqlx::query_scalar(if hms_domain::auth::MFA_ENABLED {
+        "UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '4 seconds' WHERE session_id=$1 RETURNING expires_at"
+    } else {
+        "UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '15 minutes'+interval '4 seconds' WHERE session_id=$1 RETURNING password_verified_at + interval '15 minutes'"
+    }).bind(claims.session_id).fetch_one(&pool).await.unwrap();
     app.state().invalidate_auth_cache_for_session(
         claims.facility_id,
         claims.sub,

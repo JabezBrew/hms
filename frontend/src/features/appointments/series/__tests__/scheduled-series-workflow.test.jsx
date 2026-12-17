@@ -24,7 +24,7 @@ const actor = {
   accessContext: { facility_id: 'facility', active_profile: 'hospital', permission_version: 2, session_version: 4 },
   adminAccess: { capabilities: ['appointment.manage'] },
 };
-const admin = { ...actor, accessContext: { ...actor.accessContext, auth_security: { passkey_enrolled: true, session_assurance: { method: 'passkey' } } }, adminAccess: { capabilities: ['admin.authority.manage'] } };
+const admin = { ...actor, accessContext: { ...actor.accessContext, auth_security: { passkey_enrolled: false, privileged_actions_allowed: true, session_assurance: { method: null } } }, adminAccess: { capabilities: ['admin.authority.manage'] } };
 const serviceIdentity = '00000000-0000-4000-8000-000000000001';
 const patient = { patientId: 'patient', patientName: 'Synthetic patient' };
 const context = { ...patient, clinicId: 'clinic', clinicName: 'Clinic', serviceId: 'service', serviceName: 'Review', practitionerId: 'doctor', practitionerName: 'Dr Synthetic' };
@@ -230,11 +230,11 @@ describe('facility opt-in', () => {
   async function reviewEnable() {
     fireEvent.change(await screen.findByLabelText('Scheduler service identity UUID'), { target: { value: serviceIdentity } });
     fireEvent.click(screen.getByRole('button', { name: 'Review enabling scheduled booking' }));
-    fireEvent.change(screen.getByLabelText('Current password (if required)'), { target: { value: 'Synthetic password' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Verify passkey and enable' })); });
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'Synthetic password' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm and enable' })); });
   }
 
-  it('requires the capability and sends the reviewed version only after passkey verification', async () => {
+  it('requires the capability and sends the reviewed version only after password confirmation', async () => {
     scheduledSeriesApi.automation.mockResolvedValue({ version: 0, enabled: false, service_identity_id: null });
     scheduledSeriesApi.updateAutomation.mockResolvedValue({ version: 1, enabled: true, service_identity_id: serviceIdentity });
     const authenticate = vi.fn().mockResolvedValue(admin);

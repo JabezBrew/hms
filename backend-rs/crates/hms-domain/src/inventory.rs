@@ -134,7 +134,7 @@ pub struct ApproveControlledStockReconciliation {
 pub struct ControlledStockReconciliationReceipt {
     pub entry_id: Uuid,
     pub witness_user_id: Uuid,
-    pub witness_passkey_verified_at: DateTime<Utc>,
+    pub witness_verified_at: DateTime<Utc>,
     pub approved_at: DateTime<Utc>,
     pub quantity_delta: i64,
     pub balance_after: i64,

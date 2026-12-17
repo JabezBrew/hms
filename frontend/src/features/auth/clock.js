@@ -128,12 +128,29 @@ export function observePendingGrant(value) {
   if (proof.remaining(value.expires_at) <= 0) return fail();
   return value;
 }
+// The password deadline comes from the exact session read. Token renewal
+// cannot extend it. Never infer freshness from client wall time.
+export function passwordProofBudget(value) {
+  const proof = serverClock(value);
+  if (!proof) return 0;
+  try {
+    proof.assertResponse();
+    const start = clockInstant(value.password_verified_at);
+    const end = clockInstant(value.password_fresh_until);
+    if (start > proof.database || end <= start || end - start > FIFTEEN_MINUTES) return 0;
+    const budget = Math.min(proof.tokenRemaining(), proof.remaining(value.password_fresh_until));
+    return Number.isFinite(budget) && budget > 0 ? budget : 0;
+  } catch { return 0; }
+}
+
 export function observeAssurance(value) {
   const source = serverClockSource(value);
   if (source?.method !== 'GET' || source.path !== '/api/v2/auth/assurance') return fail();
   const proof = observation(value, value?.auth_clock);
   factor(value?.assurance, proof.database);
-  if (clockInstant(value.password_verified_at) > proof.database || clockInstant(value.password_fresh_until) < clockInstant(value.password_verified_at)) return fail();
+  const start = clockInstant(value.password_verified_at);
+  const end = clockInstant(value.password_fresh_until);
+  if (start > proof.database || end < start || end - start > FIFTEEN_MINUTES) return fail();
   bindServerClock(value.assurance, proof);
   activeTokenClock(proof.token)?.shorten(proof);
   return value;

@@ -1911,7 +1911,30 @@ fn generate_document() -> Result<Bytes, &'static str> {
         .name("hms-openapi".into())
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
-            let document = serde_json::to_value(HmsV2OpenApi::openapi())?;
+            let mut document = serde_json::to_value(HmsV2OpenApi::openapi())?;
+            if !hms_domain::auth::MFA_ENABLED {
+                document["paths"]
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|path, _| {
+                        ![
+                            "/api/v2/auth/mfa/",
+                            "/api/v2/auth/setup/",
+                            "/api/v2/auth/login/",
+                            "/api/v2/auth/assurance/",
+                        ]
+                        .iter()
+                        .any(|prefix| path.starts_with(prefix))
+                    });
+                document["components"]["schemas"]["AuthLoginResponse"]["oneOf"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|item| {
+                        item["allOf"][0]["$ref"] == "#/components/schemas/AuthTokenResponse"
+                    });
+                document["paths"]["/api/v2/auth/login"]["post"]["responses"]["200"]
+                    ["description"] = Value::String("Authenticated password session".to_owned());
+            }
             serde_json::to_vec(&document).map(Bytes::from)
         })
         .map_err(|_| "generator thread unavailable")?

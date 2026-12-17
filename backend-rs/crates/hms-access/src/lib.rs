@@ -905,6 +905,13 @@ pub fn require_high_risk_reauth(
 }
 
 pub fn require_privileged_action_allowed(ctx: &RequestContext) -> Result<(), AccessError> {
+    if !hms_domain::auth::MFA_ENABLED {
+        return require_high_risk_reauth(ctx, Utc::now());
+    }
+    require_fresh_passkey(ctx)
+}
+
+fn require_fresh_passkey(ctx: &RequestContext) -> Result<(), AccessError> {
     if !ctx.user.auth_security.passkey_enrolled {
         return Err(AccessError::PasskeyRequired);
     }
@@ -1001,7 +1008,7 @@ mod tests {
         ctx.user.auth_security.session_assurance.expires_at =
             Some(database_at + Duration::minutes(15));
         assert_eq!(
-            require_privileged_action_allowed(&ctx),
+            require_fresh_passkey(&ctx),
             Ok(()),
             "DB-current proof must use its trusted DB observation"
         );
@@ -1040,7 +1047,7 @@ mod tests {
                 require_high_risk_reauth(&ctx, database_at + Duration::seconds(host_offset)),
                 Ok(())
             );
-            assert_eq!(require_privileged_action_allowed(&ctx), Ok(()));
+            assert_eq!(require_fresh_passkey(&ctx), Ok(()));
             for (start, end) in [
                 (
                     database_at + Duration::seconds(1),
@@ -1055,7 +1062,7 @@ mod tests {
                 ctx.user.auth_security.session_assurance.verified_at = Some(start);
                 ctx.user.auth_security.session_assurance.expires_at = Some(end);
                 assert_eq!(
-                    require_privileged_action_allowed(&ctx),
+                    require_fresh_passkey(&ctx),
                     Err(AccessError::FactorVerificationRequired)
                 );
             }
@@ -1065,7 +1072,7 @@ mod tests {
             ctx.user.auth_security.session_assurance.method =
                 Some(hms_domain::auth_assurance::FactorMethod::Recovery);
             assert_eq!(
-                require_privileged_action_allowed(&ctx),
+                require_fresh_passkey(&ctx),
                 Err(AccessError::FactorVerificationRequired)
             );
         }
@@ -1087,7 +1094,7 @@ mod tests {
             Err(AccessError::ReauthRequired)
         );
         assert_eq!(
-            require_privileged_action_allowed(&ctx),
+            require_fresh_passkey(&ctx),
             Err(AccessError::FactorVerificationRequired)
         );
         // Even though projected time has advanced beyond this future proof,
@@ -1102,7 +1109,7 @@ mod tests {
             Err(AccessError::ReauthRequired)
         );
         assert_eq!(
-            require_privileged_action_allowed(&ctx),
+            require_fresh_passkey(&ctx),
             Err(AccessError::FactorVerificationRequired)
         );
     }
@@ -1152,6 +1159,7 @@ mod tests {
         // Unit access subjects model proof facts resolved by the server; HTTP
         // integration fixtures establish these with actual signed assertions.
         let verified_at = Utc::now();
+        user.auth_security.passkey_enrolled = true;
         user.auth_security.session_assurance = hms_domain::auth_assurance::SessionAssurance {
             method: Some(hms_domain::auth_assurance::FactorMethod::Passkey),
             verified_at: Some(verified_at),
@@ -1691,7 +1699,7 @@ mod tests {
     }
 
     #[test]
-    fn high_risk_facility_permission_requires_privileged_passkey_enrollment() {
+    fn high_risk_facility_permission_obeys_release_authentication_policy() {
         let mut ctx = make_ctx();
         ctx.user.auth_security = AuthSecurityState::from_permissions(&ctx.permissions, false, 0);
         assert_eq!(
@@ -1701,18 +1709,22 @@ mod tests {
                 PermissionCode::AdminAuthorityManage,
                 Utc::now(),
             ),
-            Err(AccessError::PasskeyRequired)
+            if hms_domain::auth::MFA_ENABLED {
+                Err(AccessError::PasskeyRequired)
+            } else {
+                Ok(())
+            }
         );
     }
 
     #[test]
     fn privileged_actions_require_fresh_passkey_proof_beyond_enrollment() {
         let mut ctx = make_ctx();
-        assert_eq!(require_privileged_action_allowed(&ctx), Ok(()));
+        assert_eq!(require_fresh_passkey(&ctx), Ok(()));
         ctx.user.auth_security.session_assurance.method =
             Some(hms_domain::auth_assurance::FactorMethod::Recovery);
         assert_eq!(
-            require_privileged_action_allowed(&ctx),
+            require_fresh_passkey(&ctx),
             Err(AccessError::FactorVerificationRequired)
         );
         ctx.user.auth_security.session_assurance.method =
@@ -1720,7 +1732,7 @@ mod tests {
         ctx.user.auth_security.session_assurance.expires_at =
             Some(Utc::now() - chrono::Duration::seconds(1));
         assert_eq!(
-            require_privileged_action_allowed(&ctx),
+            require_fresh_passkey(&ctx),
             Err(AccessError::FactorVerificationRequired)
         );
     }

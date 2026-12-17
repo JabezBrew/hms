@@ -29,7 +29,7 @@ it('keeps the public sign-in controls equivalent to their shared UI primitives',
     expectPrimitive(field.labels[0], <Label className="text-sm font-medium">{name}</Label>)
   }
   expectPrimitive(form.getByRole('button', { name: 'Sign In' }), <Button className="w-full h-11 font-medium" />)
-  expectPrimitive(form.getByRole('button', { name: 'Set up first passkey' }), <Button variant="outline" className="w-full" />)
+  expect(form.queryByRole('button', { name: /passkey/i })).toBeNull()
 })
 
 it('keeps the public update actions styled and dismissible before the workspace loads', () => {

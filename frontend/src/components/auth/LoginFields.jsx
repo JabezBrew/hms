@@ -49,9 +49,8 @@ function Credentials({ submit, authError, onInputFocus }) {
     dispatch({ type: "patch", patch: { isLoading: true } })
 
     try {
-      const setup = e.nativeEvent?.submitter?.value === 'setup'
       const facility = showFacilityCode ? facilityCode.trim().toUpperCase() : undefined
-      await submit(email.trim(), password, facility, setup)
+      await submit(email.trim(), password, facility)
     } catch {
       // Error is already handled in the auth provider
     } finally {
@@ -175,7 +174,6 @@ function Credentials({ submit, authError, onInputFocus }) {
         >
           {isLoading ? "Signing in..." : "Sign In"}
         </button>
-        {isRustV2ApiMode() && <button data-slot="button" type="submit" name="intent" value="setup" className={styles.setup} disabled={isLoading}>Set up first passkey</button>}
       </form>
 
     </div>

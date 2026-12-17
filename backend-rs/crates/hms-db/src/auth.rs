@@ -3014,7 +3014,9 @@ fn hydrate_request_context_facts(
                 );
                 security.factor_version = row.auth_factor_version;
                 security.assurance_version = row.assurance_version;
-                security.session_assurance = serde_json::from_value(row.session_assurance)?;
+                if hms_domain::auth::MFA_ENABLED {
+                    security.session_assurance = serde_json::from_value(row.session_assurance)?;
+                }
                 security.privileged_actions_allowed = !security.passkey_required
                     || authorization_clock
                         .now()

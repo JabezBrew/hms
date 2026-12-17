@@ -685,31 +685,12 @@ export const operations = {
     "queryParamNames": [],
     "hasBody": false
   },
-  "getAuthMfaStatus": {
-    "operationId": "getAuthMfaStatus",
-    "method": "GET",
-    "path": "/api/v2/auth/mfa/status",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": false
-  },
   "getAuthNetworkAccess": {
     "operationId": "getAuthNetworkAccess",
     "method": "GET",
     "path": "/api/v2/auth/network-access",
     "pathParamNames": [],
     "queryParamNames": [],
-    "hasBody": false
-  },
-  "getAuthPasskeys": {
-    "operationId": "getAuthPasskeys",
-    "method": "GET",
-    "path": "/api/v2/auth/mfa/passkeys",
-    "pathParamNames": [],
-    "queryParamNames": [
-      "cursor",
-      "limit"
-    ],
     "hasBody": false
   },
   "getAuthSessions": {
@@ -4701,16 +4682,6 @@ export const operations = {
     "queryParamNames": [],
     "hasBody": true
   },
-  "patchAuthPasskey": {
-    "operationId": "patchAuthPasskey",
-    "method": "PATCH",
-    "path": "/api/v2/auth/mfa/passkeys/{id}",
-    "pathParamNames": [
-      "id"
-    ],
-    "queryParamNames": [],
-    "hasBody": true
-  },
   "patchClinicalAllergy": {
     "operationId": "patchClinicalAllergy",
     "method": "PATCH",
@@ -5193,66 +5164,10 @@ export const operations = {
     "queryParamNames": [],
     "hasBody": true
   },
-  "postAuthAssuranceOptions": {
-    "operationId": "postAuthAssuranceOptions",
-    "method": "POST",
-    "path": "/api/v2/auth/assurance/options",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthAssuranceVerify": {
-    "operationId": "postAuthAssuranceVerify",
-    "method": "POST",
-    "path": "/api/v2/auth/assurance/verify",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
   "postAuthLogin": {
     "operationId": "postAuthLogin",
     "method": "POST",
     "path": "/api/v2/auth/login",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthLoginPasskeyOptions": {
-    "operationId": "postAuthLoginPasskeyOptions",
-    "method": "POST",
-    "path": "/api/v2/auth/login/passkey/options",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthLoginPasskeyVerify": {
-    "operationId": "postAuthLoginPasskeyVerify",
-    "method": "POST",
-    "path": "/api/v2/auth/login/passkey/verify",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthLoginRecovery": {
-    "operationId": "postAuthLoginRecovery",
-    "method": "POST",
-    "path": "/api/v2/auth/login/recovery",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthLoginSetupOptions": {
-    "operationId": "postAuthLoginSetupOptions",
-    "method": "POST",
-    "path": "/api/v2/auth/login/setup/options",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthLoginSetupVerify": {
-    "operationId": "postAuthLoginSetupVerify",
-    "method": "POST",
-    "path": "/api/v2/auth/login/setup/verify",
     "pathParamNames": [],
     "queryParamNames": [],
     "hasBody": true
@@ -5264,16 +5179,6 @@ export const operations = {
     "pathParamNames": [],
     "queryParamNames": [],
     "hasBody": false
-  },
-  "postAuthPasskeyDisable": {
-    "operationId": "postAuthPasskeyDisable",
-    "method": "POST",
-    "path": "/api/v2/auth/mfa/passkeys/{id}/disable",
-    "pathParamNames": [
-      "id"
-    ],
-    "queryParamNames": [],
-    "hasBody": true
   },
   "postAuthPassword": {
     "operationId": "postAuthPassword",
@@ -5307,14 +5212,6 @@ export const operations = {
     "queryParamNames": [],
     "hasBody": true
   },
-  "postAuthRecoveryCodes": {
-    "operationId": "postAuthRecoveryCodes",
-    "method": "POST",
-    "path": "/api/v2/auth/mfa/recovery-codes",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
   "postAuthRefresh": {
     "operationId": "postAuthRefresh",
     "method": "POST",
@@ -5337,46 +5234,6 @@ export const operations = {
     "operationId": "postAuthSessionsRevokeAll",
     "method": "POST",
     "path": "/api/v2/auth/sessions/revoke-all",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthSetupStart": {
-    "operationId": "postAuthSetupStart",
-    "method": "POST",
-    "path": "/api/v2/auth/setup/start",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthWebauthnAuthenticateOptions": {
-    "operationId": "postAuthWebauthnAuthenticateOptions",
-    "method": "POST",
-    "path": "/api/v2/auth/mfa/webauthn/authenticate/options",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthWebauthnAuthenticateVerify": {
-    "operationId": "postAuthWebauthnAuthenticateVerify",
-    "method": "POST",
-    "path": "/api/v2/auth/mfa/webauthn/authenticate/verify",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthWebauthnRegisterOptions": {
-    "operationId": "postAuthWebauthnRegisterOptions",
-    "method": "POST",
-    "path": "/api/v2/auth/mfa/webauthn/register/options",
-    "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "postAuthWebauthnRegisterVerify": {
-    "operationId": "postAuthWebauthnRegisterVerify",
-    "method": "POST",
-    "path": "/api/v2/auth/mfa/webauthn/register/verify",
     "pathParamNames": [],
     "queryParamNames": [],
     "hasBody": true

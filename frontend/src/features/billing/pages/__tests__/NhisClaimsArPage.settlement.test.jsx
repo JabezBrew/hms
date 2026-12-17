@@ -23,7 +23,7 @@ const date = '2026-01-15';
 const recordedAt = `${date}T12:00:00Z`;
 const user = {
   id: actorId, facilityCode: 'HMS', adminAccess: { capabilities: ['nhis.claim.manage'] },
-  accessContext: { facility_id: facilityId, active_profile: 'hospital', auth_security: { passkey_enrolled: true } },
+  accessContext: { facility_id: facilityId, active_profile: 'hospital', auth_security: { passkey_enrolled: false } },
 };
 const principal = { id: actorId, facility_id: facilityId, facility_code: 'HMS', active_profile: 'hospital' };
 const page = (rows) => ({ data: rows, page: { limit: 20, has_next: false, next_cursor: null } });
@@ -54,7 +54,7 @@ describe('NHIS settlement through the active billing workspace', () => {
     vi.stubGlobal('crypto', webcrypto);
     __resetV2ApiClientForTests();
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2' };
-    const token = clockToken({ method: 'passkey' });
+    const token = clockToken({ method: null });
     status = 'submitted';
     reference = 'SUBMISSION-FROM-PAYER';
     mode = 'normal';
@@ -72,9 +72,9 @@ describe('NHIS settlement through the active billing workspace', () => {
       const path = pathname.replace('/api/v2', '');
       if (path === '/auth/network-access') return record(clockNetwork());
       if (path === '/auth/assurance') return record({
-        assurance: proofEnabled ? token.user.auth_security.session_assurance : { method: null, credential_id: null, verified_at: null, expires_at: null },
+        assurance: { method: null, credential_id: null, verified_at: null, expires_at: null },
         password_verified_at: new Date(databaseNow - 30_000).toISOString(),
-        password_fresh_until: new Date(databaseNow + 60_000).toISOString(),
+        password_fresh_until: new Date(databaseNow + (proofEnabled ? 60_000 : -1000)).toISOString(),
         auth_clock: clockObservation(),
       });
       if (path === '/nhis/batches') return json(page([{ id: batchId, batch_number: 'SYNTHETIC-BATCH', status, currency: 'GHS', claim_count: 1, total_amount_minor: 15000, created_at: recordedAt }]));
@@ -213,7 +213,7 @@ describe('NHIS settlement through the active billing workspace', () => {
     await waitFor(() => expect(getWriteUncertaintySnapshot().entries).toHaveLength(0));
   });
 
-  it('requires fresh passkey proof for posting', async () => {
+  it('requires fresh password confirmation for posting', async () => {
     proofEnabled = false;
     const person = mount();
     await person.click(await screen.findByRole('button', { name: 'Post remittance' }));

@@ -54,7 +54,7 @@ export function AppointmentCredentialAction({ user, disabled, reauthenticate, re
       onInteractOutside={event => { if (pending.current) event.preventDefault(); }}>
       <DialogHeader>
         <DialogTitle>Confirm appointment credentials</DialogTitle>
-        <DialogDescription>Confirm your password and passkey, then open a new authority appointment.</DialogDescription>
+        <DialogDescription>Confirm your password, then open a new authority appointment.</DialogDescription>
       </DialogHeader>
       <form onSubmit={confirm} className="grid gap-4">
         <div className="grid gap-2">

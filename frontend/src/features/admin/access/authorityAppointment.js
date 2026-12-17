@@ -1,6 +1,5 @@
-import { hasFreshPasskey } from '@/features/auth/model';
+import { passwordProofBudget } from '@/features/auth/clock';
 import { userHasCapability } from '@/shared/lib/access';
-import { serverClock } from '@/shared/lib/serverClock';
 import { validId } from '../organization/model';
 
 export const AUTHORITY_CAPABILITY = 'admin.authority.manage';
@@ -23,16 +22,10 @@ export function sameAppointmentAuthority(before, after) {
 
 export function freshAppointmentProof(user) {
   const security = user.accessContext.auth_security;
-  return security?.passkey_enrolled === true && security.privileged_actions_allowed === true
-    && hasFreshPasskey(security.session_assurance);
+  return security?.privileged_actions_allowed === true && security.session_assurance?.method === null;
 }
 
-export function appointmentProofBudget(value) {
-  if (!hasFreshPasskey(value?.assurance)) return 0;
-  const clock = serverClock(value);
-  return clock ? Math.min(clock.tokenRemaining(), clock.remaining(value.password_fresh_until),
-    clock.remaining(value.assurance.expires_at)) : 0;
-}
+export const appointmentProofBudget = passwordProofBudget;
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const time = value => typeof value === 'string' ? Date.parse(value) : NaN;

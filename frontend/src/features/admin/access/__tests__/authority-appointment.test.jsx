@@ -4,9 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
-import { bindServerClock } from '@/shared/lib/serverClock';
 import { clockObservation, clockToken, databaseNow } from '@/features/auth/__tests__/clock-fixtures';
-import { keyId } from '@/features/auth/__tests__/fixtures';
 import AccessGrantsPage from '../AccessGrantsPage';
 
 const seams = vi.hoisted(() => ({ network: null }));
@@ -15,7 +13,7 @@ vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => seams.
 const actor = {
   id: 'actor', email: 'synthetic@example.com', facilityCode: 'HMS',
   accessContext: { facility_id: 'facility', active_profile: 'hospital', session_version: 1, permission_version: 2,
-    features: ['admin'], auth_security: { passkey_enrolled: true } },
+    features: ['admin'], auth_security: { passkey_required: false, passkey_enrolled: false } },
   adminAccess: { capabilities: ['admin.authority.manage'] },
 };
 const unitId = '7f1f187c-10de-4aae-a442-142db1d508cd';
@@ -50,10 +48,9 @@ beforeEach(() => {
   configureV2ApiClient({ getAccessToken: () => token, getFacilityCode: () => 'HMS' });
   seams.network = { networkConfirmed: true, canRead: true, isReadOnly: false };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const assurance = { method: 'passkey', credential_id: 'synthetic-credential', expires_at: '2026-12-14T08:00:00Z' };
-  bindServerClock(assurance, { remaining: () => 30_000 });
+  const assurance = { method: null, credential_id: null, verified_at: null, expires_at: null };
   credentials = { ...actor, accessContext: { ...actor.accessContext,
-    auth_security: { passkey_enrolled: true, privileged_actions_allowed: true, session_assurance: assurance } } };
+    auth_security: { passkey_required: false, passkey_enrolled: false, privileged_actions_allowed: true, session_assurance: assurance } } };
   reauthenticate = vi.fn(async () => credentials);
   result = json({ data: saved });
   freshUnit = unit;
@@ -67,9 +64,8 @@ beforeEach(() => {
     if (pathname.endsWith('/access-grants')) return wrote && refreshFailure ? json({}, 500) : json(paged([]));
     if (pathname.endsWith('/auth/assurance')) return json({ data: {
       password_verified_at: new Date(databaseNow - 60_000).toISOString(),
-      password_fresh_until: new Date(databaseNow + (passwordFresh ? 60_000 : -1000)).toISOString(),
-      assurance: proofAvailable ? { method: 'passkey', credential_id: keyId, verified_at: new Date(databaseNow).toISOString(),
-        expires_at: new Date(databaseNow + 90_000).toISOString() } : { method: null, credential_id: null, verified_at: null, expires_at: null },
+      password_fresh_until: new Date(databaseNow + (passwordFresh && proofAvailable ? 60_000 : -1000)).toISOString(),
+      assurance: { method: null, credential_id: null, verified_at: null, expires_at: null },
       auth_clock: clockObservation(),
     } });
     if (pathname.endsWith('/positions')) {
@@ -181,8 +177,8 @@ it('confirms credentials before opening the appointment draft and sends no write
 
 it.each([
   ['changed facility', credentials => ({ ...credentials, facilityCode: 'OTHER' })],
-  ['missing fresh passkey', credentials => ({ ...credentials, accessContext: { ...credentials.accessContext,
-    auth_security: { passkey_enrolled: true, privileged_actions_allowed: true } } })],
+  ['missing session evidence', credentials => ({ ...credentials, accessContext: { ...credentials.accessContext,
+    auth_security: { passkey_required: false, passkey_enrolled: false, privileged_actions_allowed: true } } })],
 ])('refuses credential confirmation when there is a %s', async (_case, change) => {
   proofAvailable = false;
   credentials = change(credentials);

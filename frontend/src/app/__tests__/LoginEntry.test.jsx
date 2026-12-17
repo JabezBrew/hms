@@ -92,16 +92,13 @@ it('admits a single early submit through the real provider and requires the actu
   expect(await screen.findByLabelText('Password')).toHaveValue('')
 })
 
-it('preserves the explicit setup intent and clears the password after rejection', async () => {
+it('offers password sign-in without passkey enrollment before and after loading', async () => {
   const view = render(entry())
-  completeForm()
-  fireEvent.click(screen.getByRole('button', { name: 'Set up first passkey' }))
+  expect(screen.queryByRole('button', { name: /passkey/i })).toBeNull()
   view.rerender(entry(App))
-  await waitFor(() => expect(requests).toHaveLength(1))
-  expect(requests[0]).toBe('/api/v2/auth/setup/start')
-  expect(await screen.findByRole('alert')).toBeVisible()
-  expect(screen.getByLabelText('Password')).toHaveValue('')
-  expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
+  expect(await screen.findByRole('button', { name: 'Sign In' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: /passkey/i })).toBeNull()
+  expect(requests).toHaveLength(0)
 })
 
 it.each(['pagehide', 'download failure', 'unmount'])('does not replay an early submit after %s', async reason => {
@@ -128,7 +125,7 @@ it('leaves a restoring session to the normal provider', () => {
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
 
-it.each(['Sign In', 'Set up first passkey'])('retires a pending %s on a brief outage before the provider connects', async name => {
+it.each(['Sign In'])('retires a pending %s on a brief outage before the provider connects', async name => {
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   const view = render(entry())
   completeForm()

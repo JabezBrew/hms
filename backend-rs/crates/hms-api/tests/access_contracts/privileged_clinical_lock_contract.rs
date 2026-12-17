@@ -34,6 +34,7 @@ async fn retired_commit_never_joins_a_privileged_discharge_override_lock_queue()
     discharge_lock_queue(false).await;
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn queued_key_withdrawal_and_discharge_override_remain_independent_of_retired_commit() {
     discharge_lock_queue(true).await;
@@ -61,12 +62,15 @@ async fn discharge_lock_queue(queue_key_withdrawal: bool) {
     sqlx::query("INSERT INTO patient_contexts(id,facility_id,user_id,patient_id,context_kind) VALUES(gen_random_uuid(),$1,$2,$3,'inpatient') ON CONFLICT DO NOTHING")
         .bind(app.state().facility_id()).bind(owner).bind(patient).execute(&pool).await.unwrap();
     let (mut token, _, _) = login(app.clone(), "owner@hms.local").await;
-    let first_key: Uuid =
+    let first_key: Uuid = if queue_key_withdrawal {
         sqlx::query_scalar("SELECT credential_id FROM auth_session_assurance WHERE session_id=$1")
             .bind(access_claims(&token).session_id)
             .fetch_one(&pool)
             .await
-            .unwrap();
+            .unwrap()
+    } else {
+        Uuid::nil()
+    };
     if queue_key_withdrawal {
         let added = SoftwareAuthenticator::new();
         let options = ok(fixture_json_post(

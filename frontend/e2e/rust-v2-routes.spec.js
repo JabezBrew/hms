@@ -350,7 +350,7 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
   });
   await expect(profile).toBeVisible();
   await expect(page.getByRole('button', {
-    name: 'Security: Password, passkeys, recovery codes, and active sessions',
+    name: 'Security: Password and active sessions',
     exact: true,
   })).toBeVisible();
   await expect(page.getByRole('button', {
@@ -374,20 +374,13 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
     response.url().endsWith('/api/v2/auth/sessions') &&
     response.request().method() === 'GET'
   ));
-  const assuranceResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith('/api/v2/auth/assurance') &&
-    response.request().method() === 'GET'
-  ));
   await page.goto('/settings/security');
-  const [sessionsResponse, assuranceResponse] = await Promise.all([sessionsResponsePromise, assuranceResponsePromise]);
+  const sessionsResponse = await sessionsResponsePromise;
   expect(sessionsResponse.status()).toBeLessThan(300);
-  expect(assuranceResponse.status()).toBeLessThan(300);
   await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Change Password' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Active Sessions' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Passkeys & Recovery', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Verify an existing passkey', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Replace recovery codes', exact: true })).toBeVisible();
+  await expect(page.getByText(/passkey|recovery codes/i)).toHaveCount(0);
 
   await page.goto('/settings/preferences');
   await expect(page.getByRole('heading', { name: 'Preferences', exact: true })).toBeVisible();

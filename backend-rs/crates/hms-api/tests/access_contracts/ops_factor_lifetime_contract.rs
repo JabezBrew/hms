@@ -97,6 +97,7 @@ async fn ops_read_publishes_collected_snapshot_with_unchanged_live_proof() {
     assert!(body["data"]["runtime"].is_object());
     server.abort();
 }
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn ops_read_rechecks_natural_factor_expiry_after_external_collection() {
     let (app, actor, gate, server) = fixture().await;

@@ -20,19 +20,13 @@ pub async fn confirm_ordinary_password(
     }
     let mut tx = pool.begin().await?;
     let (factor_version, prior_password) = session(&mut tx, &mut actor).await?;
-    let privileged = PRIVILEGED_PERMISSIONS
-        .iter()
-        .map(codec::encode)
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    // session() already retains this exact current user and session. The
-    // effective permission view matches login policy; the original request
-    // deadline fences every intervening managed-authority time boundary.
-    let (hash, forced, privileged): (String, bool, bool) = sqlx::query_as(
-        "SELECT password_hash,password_change_required,EXISTS(SELECT 1 FROM effective_user_permissions WHERE user_id=$2 AND permission_code=ANY($3)) FROM users WHERE facility_id=$1 AND id=$2 AND is_active",
+    // session() locks this user and session. Only factor-enabled builds
+    // need the additional permission lookup for password confirmation.
+    let (hash, forced): (String, bool) = sqlx::query_as(
+        "SELECT password_hash,password_change_required FROM users WHERE facility_id=$1 AND id=$2 AND is_active",
     )
     .bind(actor.facility_id)
     .bind(actor.user_id)
-    .bind(privileged)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(FactorError::AuthorizationExpired)?;
@@ -42,12 +36,25 @@ pub async fn confirm_ordinary_password(
     {
         return Err(FactorError::AuthorizationExpired.into());
     }
-    if privileged
-        || !bounded_credentials(&mut tx, actor.facility_id, actor.user_id)
-            .await?
-            .is_empty()
-    {
-        return Err(FactorError::FactorRequired.into());
+    if hms_domain::auth::MFA_ENABLED {
+        let permissions = PRIVILEGED_PERMISSIONS
+            .iter()
+            .map(codec::encode)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let privileged: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM effective_user_permissions WHERE user_id=$1 AND permission_code=ANY($2))",
+        )
+        .bind(actor.user_id)
+        .bind(permissions)
+        .fetch_one(&mut *tx)
+        .await?;
+        if privileged
+            || !bounded_credentials(&mut tx, actor.facility_id, actor.user_id)
+                .await?
+                .is_empty()
+        {
+            return Err(FactorError::FactorRequired.into());
+        }
     }
     let at = now(&mut tx).await?;
     if admitted_at > at || prior_password > at {

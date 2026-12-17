@@ -3,7 +3,7 @@
 Status: active
 Owner: Frontend/User Settings
 Last reviewed: 2026-10-16
-Scope: profile, security, preferences, session, password, MFA, and feature entitlement settings.
+Scope: profile, security, preferences, session, password, and feature entitlement settings.
 
 ## Routes
 
@@ -19,7 +19,7 @@ Scope: profile, security, preferences, session, password, MFA, and feature entit
 - `/api/v2/auth/me`
 - `/api/v2/auth/password`
 - `/api/v2/auth/sessions/*`
-- `/api/v2/auth/mfa/*`
+- `/api/v2/auth/reauthenticate`
 - `/api/v2/admin/features/*`
 - `/api/v2/auth/network-access`
 - `/api/v2/admin/network-policy` and `/preview`
@@ -36,4 +36,4 @@ Scope: profile, security, preferences, session, password, MFA, and feature entit
 - Rust network policy uses a fresh authoritative current-request decision,
   explicit canonical network review, current-connection lockout protection and
   versioned idempotent publication. Operator bootstrap and trusted proxies stay
-  outside the browser. Credential reauthentication does not assert fresh MFA.
+  outside the browser. Staff confirm their current password to publish changes.

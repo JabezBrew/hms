@@ -54,7 +54,7 @@ const SettingsHubPage = () => {
     {
       id: 'security',
       title: 'Security',
-      description: 'Password, passkeys, recovery codes, and active sessions',
+      description: 'Password and active sessions',
       icon: Shield,
       color: 'rose',
       route: '/settings/security',

@@ -9,17 +9,16 @@ import { LoginFields } from './LoginFields'
 const MFAChallenge = lazy(() => import('./MFAChallenge').then(({ MFAChallenge }) => ({ default: MFAChallenge })))
 
 export function LoginForm({ connect, onInputFocus }) {
-  const { login, startPasskeySetup, mfaSession, pendingFactor, cancelPendingLogin, error } = useAuth()
+  const { login, mfaSession, pendingFactor, cancelPendingLogin, error } = useAuth()
   const navigate = useNavigate()
-  const submit = useCallback(async (email, password, facility, setup) => {
-    const authenticate = setup ? startPasskeySetup : login
+  const submit = useCallback(async (email, password, facility) => {
     const response = facility === undefined
       ? await login(email, password)
-      : await authenticate(email, password, facility)
+      : await login(email, password, facility)
     if (response?.mfaRequired) return
     notifications.success('Logged in successfully')
     navigate('/')
-  }, [login, navigate, startPasskeySetup])
+  }, [login, navigate])
 
   useLayoutEffect(() => () => cancelPendingLogin?.(), [cancelPendingLogin])
   useLayoutEffect(() => {

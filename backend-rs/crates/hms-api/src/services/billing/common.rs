@@ -619,6 +619,7 @@ mod tests {
         missing_factor.user.auth_security.session_assurance = Default::default();
         assert!(
             require_billing_high_risk_access(&missing_factor, missing_factor.facility_id).is_err()
+                == hms_domain::auth::MFA_ENABLED
         );
 
         let mut missing_permission = ctx();

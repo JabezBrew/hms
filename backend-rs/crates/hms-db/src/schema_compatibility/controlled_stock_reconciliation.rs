@@ -10,6 +10,21 @@ pub(super) async fn committed_epoch(
     history: bool,
     predecessor: i64,
 ) -> anyhow::Result<i64> {
+    let password_witness = if history {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM public._sqlx_migrations WHERE version=$1 AND success)",
+        )
+        .bind(super::PASSWORD_WITNESS_BREAKING_EPOCH)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        false
+    };
+    let witness_column = if password_witness {
+        "witness_verified_at"
+    } else {
+        "witness_passkey_verified_at"
+    };
     let (any, complete): (bool, bool) = sqlx::query_as(
         r#"
 WITH relations AS (
@@ -31,7 +46,7 @@ columns(relation,name,kind) AS (VALUES
     ('receipts','id','uuid'::regtype),
     ('receipts','entry_id','uuid'::regtype),
     ('receipts','witness_user_id','uuid'::regtype),
-    ('receipts','witness_passkey_verified_at','timestamptz'::regtype),
+    ('receipts',$1::text,'timestamptz'::regtype),
     ('receipts','approved_at','timestamptz'::regtype),
     ('receipts','quantity_delta','bigint'::regtype),
     ('receipts','balance_after','bigint'::regtype)
@@ -65,7 +80,7 @@ checks(relation,expression) AS (VALUES
     ('reviews','(expires_at > prepared_at)'),
     ('receipts','(quantity_delta <> 0)'),
     ('receipts','(balance_after >= 0)'),
-    ('receipts','(witness_passkey_verified_at <= approved_at)')
+    ('receipts','(' || $1::text || ' <= approved_at)')
 ),
 targets(relation,oid) AS (SELECT 'reviews',reviews FROM relations
     UNION ALL SELECT 'receipts',receipts FROM relations
@@ -147,6 +162,7 @@ found AS (
 SELECT has_objects, complete FROM found
 "#,
     )
+    .bind(witness_column)
     .fetch_one(&mut **tx)
     .await?;
     let applied: Option<(bool, Vec<u8>)> = if history {
@@ -165,7 +181,7 @@ SELECT has_objects, complete FROM found
                     CONTROLLED_STOCK_RECONCILIATION_BREAKING_EPOCH,
                     &checksum,
                 )
-                && exact_bodies(tx).await? =>
+                && exact_bodies(tx, password_witness).await? =>
         {
             Ok(CONTROLLED_STOCK_RECONCILIATION_BREAKING_EPOCH)
         }
@@ -173,8 +189,11 @@ SELECT has_objects, complete FROM found
     }
 }
 
-async fn exact_bodies(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<bool> {
-    let expected: std::collections::BTreeMap<_, _> =
+async fn exact_bodies(
+    tx: &mut Transaction<'_, Postgres>,
+    password_witness: bool,
+) -> anyhow::Result<bool> {
+    let mut expected: std::collections::BTreeMap<_, _> =
         include_str!("../../../../migrations/202612100043_controlled_stock_reconciliation.sql")
             .split("CREATE FUNCTION ")
             .skip(1)
@@ -184,6 +203,14 @@ async fn exact_bodies(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<bool
                 (name, body)
             })
             .collect();
+    if password_witness {
+        let migration =
+            include_str!("../../../../migrations/202612170081_reconciliation_witness.sql");
+        expected.insert(
+            "controlled_stock_reconciliation_validate_receipt",
+            migration.split("$$").nth(1).unwrap(),
+        );
+    }
     let actual: Vec<(String, String)> = sqlx::query_as(
         "SELECT p.proname::text, p.prosrc FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
          WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text = ANY($1)

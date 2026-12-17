@@ -906,6 +906,30 @@ pub(crate) async fn step_up_test_session(
     token: &str,
     current_password: Option<&str>,
 ) -> String {
+    if !hms_domain::auth::MFA_ENABLED {
+        let claims = access_claims(token);
+        let password = app
+            .authenticators
+            .passwords
+            .lock()
+            .unwrap()
+            .get(&(claims.facility_id, claims.sub))
+            .map(|(_, current)| current.clone())
+            .unwrap_or_else(|| current_password.unwrap_or("ChangeMe123!").to_owned());
+        let response = fixture_json_post(
+            app,
+            Some(token),
+            "/api/v2/auth/reauthenticate",
+            json!({"current_password":password}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        assert!(body["data"]["user"]["auth_security"]["session_assurance"]["method"].is_null());
+        let renewed = body["data"]["access_token"].as_str().unwrap();
+        assert_eq!(access_claims(renewed).session_id, claims.session_id);
+        return renewed.to_owned();
+    }
     let claims = access_claims(token);
     let lock = app.authenticator_lock(claims.sub);
     let _guard = lock.lock().await;

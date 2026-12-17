@@ -347,10 +347,7 @@ pub async fn put_automation(
         .await
         .map_err(|error| {
             if error.is::<hms_db::auth::assurance::FactorError>() {
-                return ApiError::forbidden(
-                    "passkey_verification_required",
-                    "Verify your passkey again to change automatic booking settings.",
-                );
+                return super::auth_factor::error(error);
             }
             schedule_error(error, true)
         })?;

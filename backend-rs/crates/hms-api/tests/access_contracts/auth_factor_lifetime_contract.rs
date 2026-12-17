@@ -1,6 +1,7 @@
 use crate::support::*;
 #[path = "../auth_factor_matrix/mod.rs"]
 mod matrix;
+#[cfg(feature = "mfa")]
 use crate::support::webauthn_signing::{Ceremony, SoftwareAuthenticator};
 use matrix::Matrix;
 
@@ -34,6 +35,7 @@ async fn assert_denied(response: axum::response::Response) -> Value {
     body
 }
 
+#[cfg(feature = "mfa")]
 #[tokio::test]
 async fn actual_key_disable_wins_before_discharge_parent_waiting_factor_proof() {
     let matrix = Matrix::new().await;

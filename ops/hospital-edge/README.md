@@ -38,7 +38,7 @@ or clinical readiness.
   every device type. Avoid public fallback records, stale AAAA records and
   names intercepted by multicast DNS. Set up a battery-backed clock and local
   time synchronization for the server and workstations. The hostname binds
-  TLS, passkeys, account links and the WebSocket origin.
+  TLS, account links and the WebSocket origin.
 - Admit only the reviewed clinical VLANs to that address on TCP **and** UDP
   443. Apply upstream ACLs and [Docker-aware host filtering](https://docs.docker.com/engine/network/firewall-iptables/)
   for published ports. Deny guest, WAN and management access to the clinical
@@ -208,42 +208,10 @@ normal verification. Never bypass TLS warnings. Protect the named volume
 Monitor expiry. A planned CA change requires managed enrollment of the new
 root and removal of the old one. Isolate a suspected compromise immediately.
 
-Run `auth-readiness` privately. Check the HTTPS origin and relying party
-configuration. For a fresh installation only, select the sole active owner
-confirmed by bootstrap. Replace `MAIN` throughout. Stop if the owner is
-missing, another account is active or the identity is in doubt.
-
-```bash
-hms_edge_compose run --rm --no-deps --pull never -T hms-migrator \
-  hms-migrator auth-readiness --facility-code MAIN
-edge_owner_id=$(hms_edge_compose exec -T db sh -c \
-  'exec psql -XAtq -v ON_ERROR_STOP=1 -v facility=MAIN -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
-SELECT u.id FROM users u JOIN facilities f ON f.id = u.facility_id
-WHERE u.is_active AND f.is_active AND f.code = :'facility'
-  AND (SELECT count(*) FROM users WHERE is_active) = 1;
-SQL
-)
-```
-
-Verify the named administrator's identity in person before acknowledging
-`--identity-checked`. Use a new private directory outside the release on an
-encrypted local filesystem and issue one short-lived setup token.
-
-```bash
-edge_setup_dir=$(mktemp -d "$HOME/edge-setup.XXXXXXXX")
-hms_edge_compose run --rm --no-deps --pull never -T \
-  --user "$(id -u):$(id -g)" --volume "${edge_setup_dir:?}:/handoff" \
-  hms-migrator hms-migrator bootstrap-factor --facility-code MAIN \
-  --user-id "${edge_owner_id:?}" --identity-checked --token-file /handoff/setup
-```
-
-Give the named recipient the token from `$edge_setup_dir/setup` via a secure
-handoff separate from the bootstrap password. Retrieve initial credentials in
-a private editor. Complete [first enrollment](../../docs/v2/2026-10-17-authentication-policy.md)
-at the trusted hostname, including a separate passkey assertion. Change the
-initial password, verify a fresh sign-in, retire the handoff file securely
-and repeat readiness. Never share a privileged login. Prove onboarding with
-separate least-privilege staff identities before accepting workflows.
+Verify the administrator’s identity before handing over the initial password
+through a private channel. Sign in at the verified HTTPS hostname, change the
+initial password and verify a fresh sign-in. Passkey enrollment and operator
+setup tokens are disabled. Use named, least-privilege accounts for staff.
 
 ## Acceptance drill
 
@@ -289,16 +257,14 @@ the server. Capture only aggregate results.
    classification on each accepted subnet via authenticated
    `/api/v2/auth/network-access`.
    Investigate source translation instead of broadening trust.
-4. With fresh clients, sign in using real authenticators, verify staff setup
+4. With fresh clients, sign in with staff passwords, verify staff setup
    and reset via local delivery, then exercise authorized Registry, Chronicle,
    Ward Board, realtime updates and a persisted write visible after reload.
    Confirm denied accounts cannot see records. Reconcile any unconfirmed
    writes before retry. Verify logout and a different user's sign-in.
-5. Rehearse recovery from clock drift, CA loss or expiry, delivery certificate
-   expiry and an unavailable authenticator in isolation. Use independently
-   verified time, restore the protected CA or replace trust on managed clients,
-   and test the reviewed [factor recovery procedure](../../backend-rs/crates/hms-migrator/README.md#commands).
-   Never disable certificate, password or passkey checks.
+5. Rehearse recovery from clock drift, CA loss or expiry and a lost password
+   in isolation. Use independently verified time, restore the protected CA or
+   replace trust on managed clients, and verify the password recovery process.
 6. Measure LAN round-trip time separately from HTTP elapsed time. Target
    **1–5 ms LAN RTT** under representative load. Compare sample counts,
    loss, p95/p99, response sizes, errors and pool waits against the

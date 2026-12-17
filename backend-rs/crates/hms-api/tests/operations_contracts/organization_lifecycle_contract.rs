@@ -458,7 +458,11 @@ async fn final_audit_wait_cannot_outlive_privileged_factor_and_rolls_back_every_
         .execute(&mut *gate)
         .await
         .unwrap();
-    let end:chrono::DateTime<Utc>=sqlx::query_scalar("UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '3 seconds' WHERE session_id=$1 RETURNING expires_at").bind(claims.session_id).fetch_one(&pool).await.unwrap();
+    let end:chrono::DateTime<Utc>=sqlx::query_scalar(if hms_domain::auth::MFA_ENABLED {
+        "UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '3 seconds' WHERE session_id=$1 RETURNING expires_at"
+    } else {
+        "UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '15 minutes'+interval '3 seconds' WHERE session_id=$1 RETURNING password_verified_at + interval '15 minutes'"
+    }).bind(claims.session_id).fetch_one(&pool).await.unwrap();
     let before = effects(&app).await;
     let copied = app.clone();
     let pending = tokio::spawn(async move {

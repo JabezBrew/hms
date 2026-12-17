@@ -2,25 +2,21 @@ import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
 import Key from 'lucide-react/dist/esm/icons/key.js';
 import Monitor from 'lucide-react/dist/esm/icons/monitor.js';
-import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js';
 import { useNavigate } from 'react-router-dom';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
 import { Button } from '@/components/ui/button';
 import ChangePasswordForm from '@/components/settings/ChangePasswordForm';
 import SessionManagement from '@/components/settings/SessionManagement';
-import MFAStatus from '@/components/settings/MFAStatus';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
-import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 /**
- * SecuritySettingsPage - Password, MFA, and session management
+ * SecuritySettingsPage - Password and session management
  * Chronicle Design: Rose accent for security, editorial typography
  */
 const SecuritySettingsPage = () => {
   const navigate = useNavigate();
-  const passkeySettings = isRustV2ApiMode();
 
   const pageMeta = usePageMeta({
     title: 'Security Settings | HMS',
@@ -92,26 +88,6 @@ const SecuritySettingsPage = () => {
               </p>
               <div className="ml-11">
                 <SessionManagement />
-              </div>
-            </section>
-
-            {/* MFA Section */}
-            <section className="bg-card border border-border rounded-2xl p-5 sm:p-6 animate-chronicle-enter" style={{ animationDelay: '150ms' }}>
-              <div className="flex items-center gap-3 mb-2">
-                <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                  <Smartphone className="size-4 text-emerald-400" aria-hidden="true" />
-                </div>
-                <h2 className="font-display text-lg text-foreground">
-                  {passkeySettings ? 'Passkeys & Recovery' : 'Multi-Factor Authentication'}
-                </h2>
-              </div>
-              <p className="text-sm text-muted-foreground mb-5 ml-11">
-                {passkeySettings
-                  ? 'Register and test a passkey, and manage stored recovery codes.'
-                  : 'Add an extra layer of security by requiring a verification code in addition to your password.'}
-              </p>
-              <div className="ml-11">
-                <MFAStatus />
               </div>
             </section>
           </div>

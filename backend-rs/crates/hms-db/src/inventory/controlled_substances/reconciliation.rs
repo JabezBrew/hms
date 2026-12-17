@@ -109,7 +109,7 @@ impl ReviewRow {
 struct ReceiptRow {
     entry_id: Uuid,
     witness_user_id: Uuid,
-    witness_passkey_verified_at: DateTime<Utc>,
+    witness_verified_at: DateTime<Utc>,
     approved_at: DateTime<Utc>,
     quantity_delta: i64,
     balance_after: i64,
@@ -120,7 +120,7 @@ impl From<ReceiptRow> for ControlledStockReconciliationReceipt {
         Self {
             entry_id: row.entry_id,
             witness_user_id: row.witness_user_id,
-            witness_passkey_verified_at: row.witness_passkey_verified_at,
+            witness_verified_at: row.witness_verified_at,
             approved_at: row.approved_at,
             quantity_delta: row.quantity_delta,
             balance_after: row.balance_after,
@@ -283,7 +283,7 @@ async fn load_receipt(
     id: Uuid,
 ) -> anyhow::Result<Option<ReceiptRow>> {
     Ok(sqlx::query_as(
-        "SELECT entry_id, witness_user_id, witness_passkey_verified_at, approved_at,
+        "SELECT entry_id, witness_user_id, witness_verified_at, approved_at,
                 quantity_delta, balance_after
          FROM controlled_stock_reconciliation_receipts WHERE facility_id = $1 AND id = $2",
     )
@@ -435,8 +435,15 @@ pub async fn approve(
         tx.commit().await?;
         return Ok(row.view(Some(saved)));
     }
-    if witness_end.factor_verified_at() <= row.prepared_at {
-        return Err(FactorError::FactorRequired.into());
+    let passkey = witness_end.factor_verified_at();
+    let witness_verified_at = passkey.unwrap_or(witness_end.password_verified_at);
+    if witness_verified_at <= row.prepared_at {
+        return Err(if passkey.is_some() {
+            FactorError::FactorRequired
+        } else {
+            FactorError::PasswordConfirmationRequired
+        }
+        .into());
     }
     if database_now(&mut tx).await? >= row.expires_at {
         return Err(ReconciliationError::ReviewExpired.into());
@@ -462,7 +469,7 @@ pub async fn approve(
     let saved = ReceiptRow {
         entry_id: Uuid::new_v4(),
         witness_user_id: user,
-        witness_passkey_verified_at: witness_end.factor_verified_at(),
+        witness_verified_at,
         approved_at: at,
         quantity_delta: basis.recorded_stock - basis.register_balance,
         balance_after: basis.recorded_stock,
@@ -486,7 +493,7 @@ pub async fn approve(
     .await?;
     sqlx::query(
         "INSERT INTO controlled_stock_reconciliation_receipts (
-            facility_id, id, entry_id, witness_user_id, witness_passkey_verified_at,
+            facility_id, id, entry_id, witness_user_id, witness_verified_at,
             approved_at, quantity_delta, balance_after
          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
@@ -494,7 +501,7 @@ pub async fn approve(
     .bind(id)
     .bind(saved.entry_id)
     .bind(user)
-    .bind(saved.witness_passkey_verified_at)
+    .bind(saved.witness_verified_at)
     .bind(at)
     .bind(saved.quantity_delta)
     .bind(saved.balance_after)
@@ -505,7 +512,8 @@ pub async fn approve(
         &witness,
         id,
         "controlled_stock.reconciliation.approved",
-        json!({ "entry_id": saved.entry_id, "quantity_delta": saved.quantity_delta }),
+        json!({ "entry_id": saved.entry_id, "quantity_delta": saved.quantity_delta,
+            "witness_method": if passkey.is_some() { "passkey" } else { "password" } }),
     )
     .await?;
     check_privileged_deadline_tx(&mut tx, initiator_end).await?;

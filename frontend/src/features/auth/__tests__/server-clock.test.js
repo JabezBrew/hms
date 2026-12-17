@@ -66,7 +66,7 @@ it.each(['expired issuer', 'configuredTTL substitute', 'malformed fraction'])('r
   expect(() => observeTokenResponse(delivered, { ordinary: true })).toThrow();
 });
 it('accepts retained assurance proof within its server window without inventing new-command admission', async () => {
-  const data = { auth_clock: rawClock(), password_verified_at: '2026-10-18T09:59:00Z', password_fresh_until: '2026-10-18T10:29:00Z', assurance: { method: 'passkey', verified_at: '2026-10-18T09:56:00Z', expires_at: '2026-10-18T10:11:00Z', credential_id: keyId } };
+  const data = { auth_clock: rawClock(), password_verified_at: '2026-10-18T09:59:00Z', password_fresh_until: '2026-10-18T10:14:00Z', assurance: { method: 'passkey', verified_at: '2026-10-18T09:56:00Z', expires_at: '2026-10-18T10:11:00Z', credential_id: keyId } };
   const value = await original(data, { path: '/api/v2/auth/assurance', method: 'GET' });
   expect(observeAssurance(value)).toBe(value);
   expect(serverClock(value.assurance).remaining(value.assurance.expires_at)).toBeGreaterThan(0);

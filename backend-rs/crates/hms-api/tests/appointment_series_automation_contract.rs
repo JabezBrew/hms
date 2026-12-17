@@ -370,10 +370,15 @@ async fn absent_facility_opt_in_cannot_stage_or_publish_an_exact_plan() {
 }
 
 #[tokio::test]
-async fn an_active_authority_manager_session_requires_fresh_passkey_proof_to_enable_automation() {
+async fn an_active_authority_manager_session_requires_fresh_credential_proof_to_enable_automation()
+{
     let mut fixture = SchedulingFixture::new().await;
     let claims = access_claims(&fixture.token);
-    let removed = sqlx::query("DELETE FROM auth_session_assurance WHERE session_id=$1")
+    let removed = sqlx::query(if hms_domain::auth::MFA_ENABLED {
+        "DELETE FROM auth_session_assurance WHERE session_id=$1"
+    } else {
+        "UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '16 minutes' WHERE session_id=$1"
+    })
         .bind(claims.session_id)
         .execute(&fixture.app.db_pool().await)
         .await
@@ -393,7 +398,14 @@ async fn an_active_authority_manager_session_requires_fresh_passkey_proof_to_ena
         .contains(&json!("admin.authority.manage")));
     let (status, denied) = fixture.change_automation(0, true).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(denied["error"]["code"], "passkey_verification_required");
+    assert_eq!(
+        denied["error"]["code"],
+        if hms_domain::auth::MFA_ENABLED {
+            "passkey_verification_required"
+        } else {
+            "reauth_required"
+        }
+    );
     let (status, settings) = fixture.send(Method::GET, AUTOMATION, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(settings["data"]["version"], 0);

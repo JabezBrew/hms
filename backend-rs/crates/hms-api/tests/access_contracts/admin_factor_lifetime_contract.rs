@@ -45,7 +45,12 @@ async fn assert_factor_denial(response: axum::response::Response) {
     );
     assert!(matches!(
         body["error"]["code"].as_str(),
-        Some("factor_authorization_expired" | "passkey_verification_required")
+        Some(
+            "factor_authorization_expired"
+                | "passkey_verification_required"
+                | "password_confirmation_required"
+                | "reauth_required"
+        )
     ));
 }
 
@@ -125,7 +130,11 @@ async fn admin_audit_wait_cannot_outlive_factor_deadline_and_rolls_back_every_ef
         .execute(&mut *gate)
         .await
         .unwrap();
-    let end:chrono::DateTime<Utc>=sqlx::query_scalar("UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '3 seconds' WHERE session_id=$1 RETURNING expires_at")
+    let end:chrono::DateTime<Utc>=sqlx::query_scalar(if hms_domain::auth::MFA_ENABLED {
+        "UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '3 seconds' WHERE session_id=$1 RETURNING expires_at"
+    } else {
+        "UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '15 minutes'+interval '3 seconds' WHERE session_id=$1 RETURNING password_verified_at + interval '15 minutes'"
+    })
         .bind(claims.session_id).fetch_one(&pool).await.unwrap();
     let before: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_events WHERE event_type='admin.position_template.created'",
@@ -240,7 +249,11 @@ async fn network_publication_audit_wait_cannot_outlive_its_exact_factor_proof() 
         .execute(&mut *gate)
         .await
         .unwrap();
-    let end: chrono::DateTime<Utc> = sqlx::query_scalar("UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '3 seconds' WHERE session_id=$1 RETURNING expires_at")
+    let end: chrono::DateTime<Utc> = sqlx::query_scalar(if hms_domain::auth::MFA_ENABLED {
+        "UPDATE auth_session_assurance SET expires_at=clock_timestamp()+interval '3 seconds' WHERE session_id=$1 RETURNING expires_at"
+    } else {
+        "UPDATE refresh_sessions SET password_verified_at=clock_timestamp()-interval '15 minutes'+interval '3 seconds' WHERE session_id=$1 RETURNING password_verified_at + interval '15 minutes'"
+    })
         .bind(claims.session_id).fetch_one(&pool).await.unwrap();
     let request_app = app.clone();
     let pending = tokio::spawn(async move {

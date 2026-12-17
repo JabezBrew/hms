@@ -646,7 +646,7 @@ active same-facility unit/parent. No cascade, physical deletion, reparenting,
 membership, leadership or coverage capability is implied by this slice.
 
 Writes and original receipts require current AdminAuthorityManage and Admin,
-with existing retained privileged session/factor/network proof and final database
+with retained privileged session, password and network proof and final database
 time. Ordinary bounded directory reads keep their existing read authority.
 Migration027 requires coordinated runtime/schema/ops deployment; supported
 rollback to026 is refused after027 commits. See checkpoint20 verification and
@@ -668,8 +668,7 @@ available for evidence and closure. InventoryView protects administration reads;
 InventoryManage, Inventory feature, real demographics visibility, fresh
 credential proof and retained facility/session/network authority protect commands
 and original receipts through final database time. Admin role is not substituted
-for existing inventory policy, and privileged-account factor policy still
-applies independently.
+for existing inventory policy.
 
 Directory/detail/stock reads cannot confirm an unknown command. Exact
 actor-bound original receipts may establish review; a separate acknowledgment
@@ -679,11 +678,12 @@ denial, cancellation, scope transition or uncertainty-identity change. No raw
 command body survives reload. Migration028 requires coordinated runtime/schema/ops
 deployment; supported rollback to027 is refused after028 commits.
 
-## Ordinary same-session credential confirmation
+## Password-only sign-in and same-session credential confirmation
 
-POST/auth/reauthenticate accepts only current_password for an authenticated live
-ordinary session with no current privileged policy or active/malformed enrolled
-credential. It shares the existing durable login attempt/crypto admission budget.
+In the current release, all staff use their own password, including administrators.
+Passkey setup, challenge, recovery-code and management routes are disabled.
+POST /auth/reauthenticate accepts only current_password for a live session.
+It shares the existing durable login attempt and crypto admission budget.
 Exact password bytes are verified outside the database transaction; finalization
 retains current account/session/version/profile/factor and original authority
 proof. Original database admission time becomes monotonic password proof, with
@@ -692,8 +692,11 @@ cookie/material, family and idle/absolute horizons remain unchanged. No factor
 evidence is manufactured. Older JWTs retain their older credential freshness.
 
 The exact own-auth network exception grants no business-write authority and
-does not relax mandatory password change. Enrolled/privileged users retain
-passkey confirmation with no ordinary fallback after failure or cancellation.
+does not relax mandatory password change. Authorization still checks the exact
+facility, current permissions and the 15-minute password window on protected
+operations. Controlled-stock approval requires a distinct named witness with
+verification after preparation. Migration 081 records witness_verified_at and
+the audit event identifies the verification method.
 Token/session validity and optional workflow continuity are distinct checks:
 ordinary continuity requires unchanged factor evidence, while a genuine expired
 evidence downgrade may require fresh review. Invalid session, revision or

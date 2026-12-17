@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { factorApi } from '@/features/auth/api';
-import { hasFreshPasskey } from '@/features/auth/model';
+import { passwordProofBudget } from '@/features/auth/clock';
 import { useV2TransportScope } from '@/features/settings/network/hooks';
 import { useAuth } from '@/lib/auth';
 import { currentConfirmedNetworkDecision } from '@/lib/api/v2/networkAccessGuard';
@@ -20,7 +20,6 @@ export function useNhisSettlementAccess(checkCredential = false) {
   const identity = authorizationIdentity(user);
   const scope = requestAuthorizationScope(user, transport);
   const canRead = Boolean(user?.id && sessionReady !== false && userHasCapability(user, 'nhis.claim.manage') && network?.canRead);
-  const enrolled = user?.accessContext?.auth_security?.passkey_enrolled === true;
   const assertRead = () => {
     const decision = currentConfirmedNetworkDecision(transport, identity);
     if (!canRead || !decision) throw new Error('Current NHIS access could not be confirmed.');
@@ -34,19 +33,14 @@ export function useNhisSettlementAccess(checkCredential = false) {
       assertRead();
       return value;
     },
-    enabled: canRead && enrolled && checkCredential,
+    enabled: canRead && checkCredential,
     gcTime: 0,
     retry: false,
     structuralSharing: false,
     refetchOnMount: 'always',
   });
   const proof = assurance.isFetchedAfterMount && !assurance.isError && !assurance.isFetching ? assurance.data : null;
-  const budget = () => {
-    const clock = serverClock(proof);
-    if (!clock || !hasFreshPasskey(proof.assurance)) return 0;
-    const available = Math.min(clock.tokenRemaining(), clock.remaining(proof.password_fresh_until), clock.remaining(proof.assurance.expires_at));
-    return available > 0 && Number.isFinite(available) ? available : 0;
-  };
+  const budget = () => passwordProofBudget(proof);
   const remaining = budget();
   const credentialReady = canRead && remaining > 0 && network?.isReadOnly === false;
   const clock = serverClock(proof);
@@ -62,7 +56,6 @@ export function useNhisSettlementAccess(checkCredential = false) {
     actorId: user?.id,
     scope,
     canRead,
-    enrolled,
     checking: assurance.isFetching,
     readOnly: network?.isReadOnly !== false,
     canRecover: credentialReady,

@@ -25,7 +25,7 @@ export const pageAliases = new Map([
   ['/billing/invoices', ['bills', 'patient bills']],
   ['/billing/payments', ['receipts', 'cashier']],
   ['/billing/claims', ['insurance claims']],
-  ['/settings/security', ['password', 'passkeys', 'mfa', 'two factor authentication']],
+  ['/settings/security', ['password', 'active sessions']],
   ['/settings/preferences', ['theme', 'dark mode']],
   ['/settings/profile', ['my account']],
   ['/staff', ['employees', 'staff directory']],

@@ -327,10 +327,7 @@ impl FinalizationFixture {
             let genuine: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM auth_session_assurance a JOIN auth_webauthn_credentials k ON k.id=a.credential_id AND k.user_id=a.user_id AND k.facility_id=a.facility_id WHERE a.session_id=$1 AND a.method='passkey' AND a.expires_at>clock_timestamp() AND k.disabled_at IS NULL)",
             ).bind(claims.session_id).fetch_one(&pool).await.unwrap();
-            assert!(
-                genuine,
-                "each actor has its own genuinely signed live factor proof"
-            );
+            assert_eq!(genuine, hms_domain::auth::MFA_ENABLED);
         }
         Self {
             matrix,

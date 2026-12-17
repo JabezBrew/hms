@@ -62,6 +62,7 @@ fn every_exported_path_parameter_exactly_matches_a_real_route_token() {
 fn reviewed_optional_query_filters_match_the_actual_http_query_extractors() {
     let doc = document();
     let expected: &[(&str, &[&str])] = &[
+        #[cfg(feature = "mfa")]
         ("getAuthPasskeys", &["cursor", "limit"]),
         (
             "getClinicalNoteTemplates",

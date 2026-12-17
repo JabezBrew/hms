@@ -62,7 +62,7 @@ it('uses the witness receipt to recover only the same approval and independent c
   saved.receipt = {
     entry_id: correction,
     witness_user_id: witness,
-    witness_passkey_verified_at: '2026-12-10T09:01:00Z',
+    witness_verified_at: '2026-12-10T09:01:00Z',
     approved_at: '2026-12-10T09:02:00Z',
     quantity_delta: -2,
     balance_after: 8,

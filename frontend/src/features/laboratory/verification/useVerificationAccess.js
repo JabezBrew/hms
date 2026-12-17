@@ -6,8 +6,7 @@ import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client
 import { networkClockCurrent } from '@/lib/api/v2/networkAccessGuard';
 import { userHasCapability } from '@/shared/lib/access';
 import { authorizationScope } from '@/shared/lib/authorizationScope';
-import { serverClock } from '@/shared/lib/serverClock';
-import { hasFreshPasskey } from '@/features/auth/model';
+import { passwordProofBudget } from '@/features/auth/clock';
 import { factorApi } from '@/features/auth/api';
 import { observationAdmitted, readObservation, useObservationScope } from '../ordered-definition/readScope';
 import { verificationTransportReady } from './transport';
@@ -23,9 +22,7 @@ export function verificationReadAccess(user, sessionReady, budget, network) {
     && network?.networkConfirmed === true && network.canRead === true && networkClockCurrent(network.networkDecision));
 }
 export function verificationCredentialBudget(value) {
-  if (!observationAdmitted(value) || !hasFreshPasskey(value?.assurance)) return 0;
-  const proof = serverClock(value);
-  return proof ? Math.min(proof.tokenRemaining(), proof.remaining(value.password_fresh_until), proof.remaining(value.assurance.expires_at)) : 0;
+  return observationAdmitted(value) ? passwordProofBudget(value) : 0;
 }
 export function useVerificationAccess() {
   const { user, sessionReady, getSessionBudget } = useAuth(), network = useReadOnlyMode({ optional: true });
@@ -50,8 +47,7 @@ export function useVerificationAccess() {
     const timer = setTimeout(() => refreshDeadline(value => value + 1), Math.min(remaining, 60000));
     return () => clearTimeout(timer);
   }, [remaining]);
-  const canWrite = Boolean(canReview && remaining > 0 && user.accessContext.auth_security?.passkey_enrolled === true
+  const canWrite = Boolean(canReview && remaining > 0
     && user.accessContext.auth_security?.privileged_actions_allowed === true && network.isReadOnly === false);
-  return { scope, canRead, canReview, canWrite, observation, requestReauthentication: network?.requestReauthentication,
-    passkeyEnrolled: user?.accessContext?.auth_security?.passkey_enrolled === true };
+  return { scope, canRead, canReview, canWrite, observation, requestReauthentication: network?.requestReauthentication };
 }

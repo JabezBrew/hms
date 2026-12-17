@@ -4,7 +4,6 @@ import { getDefaultFacilityCode } from '../runtime-config';
 import { isRustV2ApiMode } from './v2/runtime';
 import { handleV2ApiError } from './v2/errors';
 import { performV2TokenRefresh, v2Request } from './v2/session';
-import { v2Api } from './v2/client';
 import { projectAuthSecurity, transferServerClock } from '@/shared/lib/serverClock';
 
 function splitDisplayName(displayName, email) {
@@ -484,10 +483,8 @@ export const authApi = {
   mfaStatus: async (mfaSession = null, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.getAuthMfaStatus({
-          signal: options.signal,
-        });
-        return response?.data || response;
+        options.signal?.throwIfAborted();
+        throw new Error('Multi-factor authentication is disabled.');
       }
       const headers = mfaSession ? { 'X-MFA-Session': mfaSession } : undefined;
       return await apiClient.get('/auth/mfa/status/', { headers });
@@ -545,13 +542,8 @@ export const authApi = {
   mfaRecoveryGenerate: async (options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postAuthRecoveryCodes(
-          {
-            current_password: options.currentPassword,
-          },
-          { signal: options.signal },
-        );
-        return response?.data || response;
+        options.signal?.throwIfAborted();
+        throw new Error('Multi-factor authentication is disabled.');
       }
       return await apiClient.post('/auth/mfa/recovery/', {});
     } catch (error) {
@@ -580,11 +572,8 @@ export const authApi = {
   mfaWebAuthnRegistrationOptions: async (mfaSession, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postAuthWebauthnRegisterOptions(
-          { mfa_session: mfaSession || null },
-          { signal: options.signal },
-        );
-        return response?.data || response;
+        options.signal?.throwIfAborted();
+        throw new Error('Multi-factor authentication is disabled.');
       }
       return await apiClient.post('/auth/mfa/webauthn/registration/options/', { mfa_session: mfaSession });
     } catch (error) {
@@ -599,14 +588,8 @@ export const authApi = {
   mfaWebAuthnRegistrationVerify: async (credential, mfaSession, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postAuthWebauthnRegisterVerify(
-          {
-            credential,
-            mfa_session: mfaSession || null,
-          },
-          { signal: options.signal },
-        );
-        return response?.data || response;
+        options.signal?.throwIfAborted();
+        throw new Error('Multi-factor authentication is disabled.');
       }
       return await apiClient.post('/auth/mfa/webauthn/registration/verify/', {
         credential,
@@ -624,11 +607,8 @@ export const authApi = {
   mfaWebAuthnAuthOptions: async (mfaSession, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postAuthWebauthnAuthenticateOptions(
-          { mfa_session: mfaSession || null },
-          { signal: options.signal },
-        );
-        return response?.data || response;
+        options.signal?.throwIfAborted();
+        throw new Error('Multi-factor authentication is disabled.');
       }
       return await apiClient.post('/auth/mfa/webauthn/authentication/options/', { mfa_session: mfaSession });
     } catch (error) {
@@ -643,14 +623,8 @@ export const authApi = {
   mfaWebAuthnAuthVerify: async (credential, mfaSession, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postAuthWebauthnAuthenticateVerify(
-          {
-            credential,
-            mfa_session: mfaSession || null,
-          },
-          { signal: options.signal },
-        );
-        return response?.data || response;
+        options.signal?.throwIfAborted();
+        throw new Error('Multi-factor authentication is disabled.');
       }
       return await apiClient.post('/auth/mfa/webauthn/authentication/verify/', {
         credential,

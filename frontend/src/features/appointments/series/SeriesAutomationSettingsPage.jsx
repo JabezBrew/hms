@@ -44,13 +44,13 @@ function AutomationEditor({ user, authenticate, scope }) {
   const network = useReadOnlyMode({ optional: true });
   const currentNetwork = useRef(network);
   const canChange = canWriteSeriesOnNetwork(network) && network.networkDecision.classification === 'onsite';
-  const canVerify = Boolean(authenticate && user.accessContext.auth_security?.passkey_enrolled === true);
+  const canVerify = typeof authenticate === 'function';
   useLayoutEffect(() => () => active.current?.abort(), []);
   useLayoutEffect(() => { currentNetwork.current = network; }, [network]);
 
   async function confirm(event) {
     event.preventDefault();
-    if (active.current || unknown || !review || review.expected_version !== automation?.version || !canVerify
+    if (active.current || !password || unknown || !review || review.expected_version !== automation?.version || !canVerify
       || !canChange || !canWriteSeriesOnNetwork(currentNetwork.current)) return;
     const controller = new AbortController(); active.current = controller;
     setBusy(true); setMessage(null); setReceipt(null);
@@ -64,8 +64,8 @@ function AutomationEditor({ user, authenticate, scope }) {
         setMessage('Your account or access changed. Review the facility setting again.');
         return;
       }
-      if (authenticated.accessContext.auth_security?.session_assurance?.method !== 'passkey') {
-        setMessage('A current passkey could not be verified. Review the facility setting again.');
+      if (authenticated.accessContext.auth_security?.privileged_actions_allowed !== true) {
+        setMessage('Your password could not be verified. Review the facility setting again.');
         return;
       }
       if (!canWriteSeriesOnNetwork(currentNetwork.current) || currentNetwork.current.networkDecision.classification !== 'onsite') {
@@ -84,7 +84,7 @@ function AutomationEditor({ user, authenticate, scope }) {
       setUnknown(unconfirmed);
       if (unconfirmed) setMessage('The change may have been saved. Refresh the facility setting to check its current status.');
       else if (code === 'appointment_series_automation_onsite_required') setMessage('Use the facility network to change scheduled booking settings.');
-      else if (!dispatched || code === 'passkey_verification_required') setMessage('Passkey verification could not be completed. Confirm your password too if needed.');
+      else if (!dispatched || code === 'password_confirmation_required') setMessage('Check your current password and try again.');
       else setMessage('The facility setting could not be updated. Refresh its current status before reviewing another change.');
       if (dispatched && !unconfirmed) { setReview(null); void query.refetch(); }
     } finally {
@@ -99,7 +99,7 @@ function AutomationEditor({ user, authenticate, scope }) {
       {query.isError ? <Alert variant="destructive"><AlertDescription>The facility setting could not be loaded.</AlertDescription></Alert> : automation ? <p role="status">Scheduled booking is {automation.enabled ? 'enabled' : 'disabled'}.</p> : <p role="status">Checking the current facility setting…</p>}
       {receipt && <p role="status">Saved · Scheduled booking {receipt.enabled ? 'enabled' : 'disabled'}.</p>}
       {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
-      {automation && (!canVerify || !canChange) && <p className="text-sm text-muted-foreground">Use an enrolled passkey on the facility network to change this setting.</p>}
+      {automation && (!canVerify || !canChange) && <p className="text-sm text-muted-foreground">Confirm your password on the facility network to change this setting.</p>}
       {automation && !review && !unknown && canChange && <>
         <div className="grid gap-2"><Label htmlFor={`${id}-identity`}>Scheduler service identity UUID</Label><Input id={`${id}-identity`} value={currentIdentity} onChange={(event) => setDraftIdentity(event.target.value)} disabled={automation.enabled} autoComplete="off" />{!automation.service_identity_id && <p className="text-sm text-muted-foreground">Get the configured scheduler service identity from your deployment operator.</p>}</div>
         <Button type="button" disabled={!validSchedulerIdentity(currentIdentity.trim()) || !canVerify} className="justify-self-start" onClick={() => { setReceipt(null); setMessage(null); setReview({ expected_version: automation.version, enabled: !automation.enabled, service_identity_id: currentIdentity.trim() }); }}>
@@ -112,8 +112,8 @@ function AutomationEditor({ user, authenticate, scope }) {
           <p className="break-all text-sm text-muted-foreground">Scheduler service identity {review.service_identity_id}</p>
           {!review.enabled && <p className="text-sm text-muted-foreground">The service will stop processing scheduled booking plans for this facility.</p>}
         </div>
-        <div className="grid gap-2"><Label htmlFor={`${id}-password`}>Current password (if required)</Label><Input id={`${id}-password`} type="password" autoComplete="current-password" value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} /></div>
-        <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => { setReview(null); setPassword(''); }}>Back</Button><Button type="submit" disabled={busy || !canVerify || review.expected_version !== automation?.version}>{busy ? 'Verifying and saving…' : review.enabled ? 'Verify passkey and enable' : 'Verify passkey and disable'}</Button></div>
+        <div className="grid gap-2"><Label htmlFor={`${id}-password`}>Current password</Label><Input id={`${id}-password`} type="password" required autoComplete="current-password" value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} /></div>
+        <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => { setReview(null); setPassword(''); }}>Back</Button><Button type="submit" disabled={busy || !password || !canVerify || review.expected_version !== automation?.version}>{busy ? 'Verifying and saving…' : review.enabled ? 'Confirm and enable' : 'Confirm and disable'}</Button></div>
       </form>}
       <Button type="button" variant="outline" className="justify-self-start" disabled={query.isFetching || busy} onClick={() => query.refetch()}>Refresh facility setting</Button>
     </CardContent>

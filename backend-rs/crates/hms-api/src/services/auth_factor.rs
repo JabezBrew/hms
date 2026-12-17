@@ -414,7 +414,7 @@ pub fn error(e: anyhow::Error) -> ApiError {
       Some(FactorError::ManagementRequired)=>ApiError::conflict("factor_management_required","A stored passkey needs operator review. No key was omitted or password fallback enabled."),
       Some(FactorError::CredentialLimit)=>ApiError::conflict("passkey_limit_reached","Review the existing passkeys before adding another."),
       Some(FactorError::IssueLimit)=>ApiError::too_many_requests("factor_attempt_limit","Authentication attempts are temporarily limited. Keep the current request or retry later."),
-      Some(FactorError::PasswordConfirmationRequired)=>ApiError::forbidden("password_confirmation_required","Confirm your current password and passkey to continue."),
+      Some(FactorError::PasswordConfirmationRequired)=>ApiError::forbidden("password_confirmation_required","Confirm your current password to continue."),
       Some(FactorError::FactorRequired)=>ApiError::forbidden("passkey_verification_required","A fresh verification with an existing passkey is required."),
       Some(FactorError::LastCredential)=>ApiError::conflict("last_passkey_required","Add another passkey before disabling the last active passkey."),
       Some(FactorError::NotFound)=>ApiError::not_found("passkey_not_found","The passkey was not found in this account."),
