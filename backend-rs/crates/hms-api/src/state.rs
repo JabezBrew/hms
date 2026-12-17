@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use chrono::{DateTime, Utc};
+use hms_db::auth::assurance::FactorError;
 use hms_db::auth::{
     NewAuthAuditEvent, NewRefreshSession, RequestContextAuthFacts, UserAccount, UserAuthVersions,
     UserSessionRow,
@@ -2686,64 +2687,46 @@ impl AppState {
             csrf_token,
         } = material;
         let session_id = session.session_id;
-        let (password_verified_at, _, _, _) = hms_db::auth::assurance::token_facts(
-            &self.inner.pool,
-            user.facility_id,
-            user.id,
-            session_id,
-        )
-        .await?;
-        let active_profile = serde_json::to_value(user.active_profile)?
-            .as_str()
-            .unwrap_or("hospital")
-            .to_owned();
+        // The session write has committed. Read the password proof and current
+        // authorization together on the auth pool. A redundant clinical-pool read
+        // can time out after commit and leave a valid login without a response.
+        let facts = self
+            .request_context_facts(user.id, user.facility_id, session_id)
+            .await?
+            .ok_or(FactorError::AuthorizationExpired)?;
+        let Some(password_verified_at) = session_password_proof(&facts)? else {
+            return Ok(None);
+        };
+        let Some(cache_key) = AuthCacheKey::from_user_account(user, session_id) else {
+            return Ok(None);
+        };
         let access_token = issue_access_token(
             &self.inner.config.jwt_secret,
             user.id,
             session_id,
             user.facility_id,
-            active_profile,
+            cache_key.active_profile.clone(),
             user.permission_version,
             user.session_version,
             password_verified_at,
             self.inner.config.access_token_ttl,
         )
         .context("failed to issue access token")?;
-
-        let mut auth_user = user.to_auth_user();
-        if let Some(cache_key) = AuthCacheKey::from_user_account(user, session_id) {
-            if let Some(facts) = self
-                .request_context_facts(user.id, user.facility_id, session_id)
-                .await?
-            {
-                if facts.password_verified_at > facts.authorization_clock.observed_at() {
-                    return Ok(None);
-                }
-                auth_user = facts.user.clone();
-                let claims = self.verify_access_token(&access_token)?;
-                let window = crate::auth_clock::window(&claims)
-                    .ok_or_else(|| anyhow::anyhow!("Authentication clock unavailable"))?;
-                auth_user.auth_security.auth_clock = Some(
-                    crate::auth_clock::observation(
-                        facts.authorization_clock.observed_at(),
-                        Some(window),
-                    )
-                    .ok_or_else(|| anyhow::anyhow!("Authentication clock unavailable"))?,
-                );
-                if let Some(ttl) =
-                    self.auth_cache_ttl_until(facts.cache_expires_at, facts.authorization_clock)
-                {
-                    self.inner
-                        .auth_cache
-                        .put_user(cache_key.clone(), auth_user.clone(), ttl);
-                    self.inner
-                        .auth_cache
-                        .put_request_context(cache_key, facts, ttl);
-                }
-            }
-        }
-        if auth_user.auth_security.auth_clock.is_none() {
+        let claims = self.verify_access_token(&access_token)?;
+        if !auth_user_matches_claims(&facts.user, &claims) {
             return Ok(None);
+        }
+        let mut auth_user = facts.user.clone();
+        install_response_clock(&mut auth_user, facts.authorization_clock, &claims)?;
+        if let Some(ttl) =
+            self.auth_cache_ttl_until(facts.cache_expires_at, facts.authorization_clock)
+        {
+            self.inner
+                .auth_cache
+                .put_user(cache_key.clone(), auth_user.clone(), ttl);
+            self.inner
+                .auth_cache
+                .put_request_context(cache_key, facts, ttl);
         }
 
         Ok(Some(LoginOutcome {
@@ -2932,6 +2915,21 @@ fn can_separate_policy_read(error: &anyhow::Error) -> bool {
         Some(sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) => true,
         _ => error.is::<serde_json::Error>(),
     }
+}
+
+fn session_password_proof(
+    facts: &RequestContextAuthFacts,
+) -> Result<Option<DateTime<Utc>>, FactorError> {
+    // Count time spent reading against the hard session deadline. Factor
+    // evidence may expire earlier without ending ordinary access.
+    facts
+        .authorization_clock
+        .remaining_until(facts.session_expires_at)
+        .ok_or(FactorError::AuthorizationExpired)?;
+    // Elapsed query time cannot make a future proof admissible.
+    Ok(facts
+        .password_verified_at_admitted
+        .then_some(facts.password_verified_at))
 }
 
 fn auth_user_matches_claims(user: &AuthUser, claims: &AccessClaims) -> bool {
@@ -3264,6 +3262,125 @@ fn refresh_security_clock(
 mod clock_cache_tests {
     use super::*;
     use hms_domain::authorization_clock::AuthorizationClock;
+
+    #[test]
+    fn session_issuance_uses_original_password_admission_and_aged_session_deadline() {
+        let observed = DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap();
+        let mut facts = RequestContextAuthFacts {
+            authorization_clock: AuthorizationClock::new(
+                observed,
+                Instant::now() - Duration::from_secs(2),
+            ),
+            user: AuthUser {
+                id: Uuid::from_u128(1),
+                facility_id: Uuid::from_u128(2),
+                email: String::new(),
+                display_name: String::new(),
+                facility_code: String::new(),
+                active_profile: DeploymentProfile::Hospital,
+                permissions: vec![],
+                features: vec![],
+                patient_visibility: vec![],
+                session_version: 1,
+                permission_version: 1,
+                password_change_required: false,
+                auth_security: hms_domain::auth::AuthSecurityState::from_permissions(&[], false, 0),
+            },
+            feature_flags: HashMap::new(),
+            active_authorities: vec![],
+            feature_entitlements_updated_at: None,
+            session_expires_at: observed + chrono::Duration::minutes(30),
+            cache_expires_at: observed + chrono::Duration::seconds(1),
+            password_verified_at: observed,
+            password_verified_at_admitted: true,
+        };
+        // An expired factor cache cannot terminate an otherwise live session.
+        assert_eq!(session_password_proof(&facts), Ok(Some(observed)));
+        // Query time cannot turn a future password into valid evidence.
+        facts.password_verified_at = observed + chrono::Duration::microseconds(1);
+        facts.password_verified_at_admitted = false;
+        assert_eq!(session_password_proof(&facts), Ok(None));
+        // The session expired while the query was in flight.
+        facts.password_verified_at = observed;
+        facts.password_verified_at_admitted = true;
+        facts.session_expires_at = facts.cache_expires_at;
+        assert_eq!(
+            session_password_proof(&facts),
+            Err(FactorError::AuthorizationExpired)
+        );
+    }
+
+    #[tokio::test]
+    async fn committed_login_uses_live_auth_pool_when_clinical_pool_is_unavailable() {
+        let (database, pool) =
+            hms_db::test_support::TestDatabase::provisioned(DeploymentProfile::Hospital)
+                .await
+                .unwrap();
+        let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+        config.auto_migrate = false;
+        config.provision_baseline = false;
+        let state = AppState::new(config).await.unwrap();
+        let account =
+            hms_db::auth::user_by_id(&pool, Uuid::from_u128(hms_db::provision::LIMITED_USER_ID))
+                .await
+                .unwrap()
+                .unwrap();
+        let verified_at = sqlx::query_scalar("SELECT clock_timestamp() - interval '2 minutes'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let material = state
+            .prepare_session(&account, None, None, None, None, None, None)
+            .unwrap()
+            .unwrap();
+        let session = material.session.clone();
+        hms_db::auth::assurance::insert_password_session(
+            state.db_pool(),
+            &account,
+            &session,
+            None,
+            verified_at,
+        )
+        .await
+        .unwrap();
+
+        // Lose the clinical pool only after the session and audit have committed.
+        state.db_pool().close().await;
+        assert!(!state.auth_pool().is_closed());
+        let outcome = state
+            .finish_session(&account, material)
+            .await
+            .unwrap()
+            .expect("live session can be hydrated from the independent auth pool");
+        let claims = state.verify_access_token(&outcome.access_token).unwrap();
+        assert_eq!(claims.auth_time, Some(verified_at.timestamp() as usize));
+        assert!(claims.session_id == session.session_id);
+        assert!(outcome.user.password_change_required);
+
+        // A warm cache cannot stand in for the live read after a remote logout.
+        assert!(hms_db::auth::revoke_refresh_session(
+            &pool,
+            &session.token_hash,
+            &session.csrf_token_hash,
+            "logout",
+        )
+        .await
+        .unwrap());
+        let stale = SessionMaterial {
+            session,
+            refresh_token: outcome.refresh_token,
+            csrf_token: outcome.csrf_token,
+        };
+        assert!(matches!(
+            state.finish_session(&account, stale).await,
+            Err(error) if matches!(
+                error.downcast_ref::<FactorError>(),
+                Some(FactorError::AuthorizationExpired)
+            )
+        ));
+        state.close_pools().await;
+        pool.close().await;
+    }
 
     #[tokio::test]
     async fn cold_user_waiter_rejects_a_session_revoked_before_hydration_finishes() {

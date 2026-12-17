@@ -724,7 +724,15 @@ pub(crate) async fn login_with_password_and_device(
         .filter(|(original, _)| original == password)
         .map(|(_, current)| current.clone())
         .unwrap_or_else(|| password.to_owned());
-    let result = complete_test_login(&app, user, email, &actual_password, device_label).await;
+    let result = complete_test_login(
+        &app,
+        user,
+        email,
+        &actual_password,
+        device_label,
+        LoginPhase::Initial,
+    )
+    .await;
     let forced: bool = sqlx::query_scalar(
         "SELECT password_change_required FROM users WHERE facility_id=$1 AND id=$2",
     )
@@ -758,7 +766,61 @@ pub(crate) async fn login_with_password_and_device(
             (app.state.facility_id(), user),
             (password.to_owned(), replacement.clone()),
         );
-    complete_test_login(&app, user, email, &replacement, device_label).await
+    complete_test_login(
+        &app,
+        user,
+        email,
+        &replacement,
+        device_label,
+        LoginPhase::AfterPasswordChange,
+    )
+    .await
+}
+
+#[derive(Debug)]
+enum LoginPhase {
+    Initial,
+    AfterPasswordChange,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LoginAuditOutcome {
+    Rejected,
+    Created,
+    NoEvent,
+    Unavailable,
+}
+
+// A successful login audit commits with the session, before the final readback.
+// Keep the lookup off the success path and never retry a possibly committed login.
+pub(crate) async fn login_audit_outcome(
+    pool: &hms_db::PgPool,
+    facility: Uuid,
+    headers: &HeaderMap,
+) -> LoginAuditOutcome {
+    let Some(request_id) = headers
+        .get(hms_api::middleware::request_id::REQUEST_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return LoginAuditOutcome::Unavailable;
+    };
+    let events = sqlx::query_scalar::<_, String>(
+        "SELECT event_type FROM audit_events
+         WHERE facility_id = $1 AND request_id = $2
+           AND event_type IN ('auth.login.created', 'auth.login.failed') LIMIT 2",
+    )
+    .bind(facility)
+    .bind(request_id)
+    .fetch_all(pool);
+    match tokio::time::timeout(std::time::Duration::from_secs(1), events).await {
+        Ok(Ok(rows)) => match rows.as_slice() {
+            [event] if event == "auth.login.created" => LoginAuditOutcome::Created,
+            [event] if event == "auth.login.failed" => LoginAuditOutcome::Rejected,
+            [] => LoginAuditOutcome::NoEvent,
+            _ => LoginAuditOutcome::Unavailable,
+        },
+        _ => LoginAuditOutcome::Unavailable,
+    }
 }
 
 async fn complete_test_login(
@@ -767,16 +829,18 @@ async fn complete_test_login(
     email: &str,
     password: &str,
     device_label: Option<&str>,
+    phase: LoginPhase,
 ) -> (String, String, String) {
     let pool = app.db_pool().await;
     let response = raw_password_login(app, email, password, device_label).await;
     if response.status() != StatusCode::OK {
-        let status = response.status();
-        let error = json_body(response).await;
-        panic!(
-            "fixture password login status {status}, error code {}",
-            error["error"]["code"].as_str().unwrap_or("none")
-        );
+        let status = response.status().as_u16();
+        let queries = response
+            .extensions()
+            .get::<hms_observability::RequestMetricsSnapshot>()
+            .map(|metrics| metrics.db_query_count);
+        let audit = login_audit_outcome(&pool, app.state.facility_id(), response.headers()).await;
+        panic!("fixture password login failed: phase={phase:?} status={status} audit={audit:?} observed_queries={queries:?}");
     }
     let has_session = response.headers().contains_key(SET_COOKIE);
     if has_session {

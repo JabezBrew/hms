@@ -2006,3 +2006,97 @@ async fn password_reset_is_single_use_and_revokes_existing_sessions() {
         .expect("token reuse request succeeds");
     assert_eq!(reused_token.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn fixture_distinguishes_rejected_rolled_back_and_revoked_logins_without_disclosure() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "the revocation trigger requires an isolated test database"
+    );
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let facility_id = app.state().facility_id();
+    let email = "limited@hms.local";
+    let rejected = raw_password_login(&app, email, "incorrect", None).await;
+
+    // Reject the audit write after password verification. The session insert
+    // must roll back, leaving no recorded outcome for this specific request.
+    sqlx::query(
+        "ALTER TABLE audit_events ADD CONSTRAINT fixture_reject_created
+         CHECK (event_type <> 'auth.login.created') NOT VALID",
+    )
+    .execute(&pool)
+    .await
+    .expect("isolated audit failure installs");
+    let rolled_back = raw_password_login(&app, email, "ChangeMe123!", None).await;
+    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_reject_created")
+        .execute(&pool)
+        .await
+        .expect("isolated audit failure removed");
+
+    // Revoke exactly the newly audited session before the post-commit read.
+    sqlx::raw_sql(
+        r#"
+        CREATE FUNCTION revoke_fixture_login() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE refresh_sessions
+               SET revoked_at = clock_timestamp(), revoked_reason = 'fixture_revocation'
+             WHERE facility_id = NEW.facility_id AND user_id = NEW.actor_user_id
+               AND session_id = NEW.resource_id AND revoked_at IS NULL;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'fixture login did not create a live session';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER revoke_fixture_login AFTER INSERT ON audit_events
+        FOR EACH ROW WHEN (NEW.event_type = 'auth.login.created' AND NEW.resource_type = 'auth_session')
+        EXECUTE FUNCTION revoke_fixture_login();
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .expect("isolated revocation trigger installs");
+    let revoked = raw_password_login(&app, email, "ChangeMe123!", None).await;
+    let (created, revoked_count): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(revoked_at) FROM refresh_sessions
+         WHERE facility_id = $1 AND user_id = $2",
+    )
+    .bind(facility_id)
+    .bind(Uuid::from_u128(hms_db::provision::LIMITED_USER_ID))
+    .fetch_one(&pool)
+    .await
+    .expect("isolated login session counts");
+    assert_eq!((created, revoked_count), (1, 1));
+    assert_eq!(
+        login_audit_outcome(&pool, facility_id, &HeaderMap::new()).await,
+        LoginAuditOutcome::Unavailable
+    );
+    assert_eq!(
+        login_audit_outcome(&pool, Uuid::new_v4(), revoked.headers()).await,
+        LoginAuditOutcome::NoEvent
+    );
+
+    for (response, expected) in [
+        (rejected, LoginAuditOutcome::Rejected),
+        (revoked, LoginAuditOutcome::Created),
+        (rolled_back, LoginAuditOutcome::NoEvent),
+    ] {
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(!response.headers().contains_key(SET_COOKIE));
+        assert_eq!(
+            login_audit_outcome(&pool, facility_id, response.headers()).await,
+            expected
+        );
+        let body = json_body(response).await;
+        assert!(body.get("data").is_none());
+        assert!(
+            body["error"]
+                == json!({
+                    "code": "authentication_required",
+                    "message": "Authentication is required.",
+                    "details": {}
+                }),
+            "the public error must not disclose the failure stage"
+        );
+    }
+}
