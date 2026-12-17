@@ -185,7 +185,12 @@ async fn proof_revision_invalidates_the_other_instance_cache_but_old_jwt_stays_s
     let rotated = json_body(response).await;
     let claims = access_claims(rotated["data"]["access_token"].as_str().unwrap());
     assert_ne!(claims.session_id, session);
-    assert_eq!(claims.auth_time, access_claims(fresh).auth_time);
+    // Each issuer caps the same database proof at its own signed issue time.
+    // Confirmation and refresh can fall on opposite sides of that second.
+    let confirmed = access_claims(fresh);
+    let proof_second = usize::try_from(password.timestamp()).expect("valid proof time");
+    assert_eq!(confirmed.auth_time, Some(proof_second.min(confirmed.iat)));
+    assert_eq!(claims.auth_time, Some(proof_second.min(claims.iat)));
     let retained: chrono::DateTime<Utc> =
         sqlx::query_scalar("SELECT password_verified_at FROM refresh_sessions WHERE session_id=$1")
             .bind(claims.session_id)

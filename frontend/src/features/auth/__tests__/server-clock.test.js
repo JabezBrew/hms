@@ -70,6 +70,8 @@ it('accepts retained assurance proof within its server window without inventing 
   const value = await original(data, { path: '/api/v2/auth/assurance', method: 'GET' });
   expect(observeAssurance(value)).toBe(value);
   expect(serverClock(value.assurance).remaining(value.assurance.expires_at)).toBeGreaterThan(0);
+  const extended = await original({ ...data, password_fresh_until: '2026-10-18T10:29:00Z' }, { path: '/api/v2/auth/assurance', method: 'GET' });
+  expect(() => observeAssurance(extended)).toThrow();
   const created = responseToken(); created.ordinary_confirmation = null; created.user.auth_security.session_assurance = data.assurance;
   const result = await original(created, { path: '/api/v2/auth/assurance/verify' });
   expect(() => observeTokenResponse(result, { newFactor: 'passkey' })).toThrow();
