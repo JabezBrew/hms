@@ -130,27 +130,20 @@ source wins. Start with [`CONTEXT.md`](CONTEXT.md) and
 
 ## Deployment
 
-For a single-VM production-style deploy:
+For Oracle staging, complete the [one-time operator setup](ops/oracle/README.md)
+and test and commit the revision you want to release. Preview it locally with
+`./deploy --dry-run`. To release the committed revision, run
 
 ```bash
-git clone https://github.com/JabezBrew/hms.git /opt/hms
-cd /opt/hms
-cp ops/compose-v2/env.example ops/compose-v2/.env
-chmod 600 ops/compose-v2/.env
-# fill every CHANGE_ME value, then:
-ops/compose-v2/deploy.sh
+./deploy
 ```
 
-Health check:
+The Mac builds Linux ARM64 images for the [prebuilt release process](ops/free-testing/PREBUILT_RELEASES.md).
+Use `./deploy status` and `./deploy verify` to inspect the running release.
+Keep operator settings, keys and private environment files outside Git.
 
-```text
-https://<your-domain>/api/v2/health/ready
-```
-
-See [`ops/compose-v2/README.md`](ops/compose-v2/README.md) for profiles
-(`clinic`, `hospital`, `district_hospital`, …), backups, and rollback.
-`ops/gcp-staging/` documents one example staging topology with placeholder
-values — replace them with your own project/network before use.
+For a facility on a private LAN, use the separate [Hospital Edge runbook](ops/hospital-edge/README.md).
+Both environments use the [Rust V2 Compose kit](ops/compose-v2/README.md).
 
 ## Documentation map
 

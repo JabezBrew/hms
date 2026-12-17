@@ -126,11 +126,12 @@ Do not create standalone clinical patient-data pages such as
   Tailscale SSH. Use `ops/free-testing/PREBUILT_RELEASES.md` for routine
   offline Mac-built ARM64 prebuilt releases and `ops/free-testing/README.md`
   for host/tunnel reference.
-- `ops/gcp-staging/` is inactive/historical GCP staging documentation.
+- Use `./deploy --dry-run` for local release planning. Only run `./deploy`
+  when an Oracle release is explicitly requested.
 - `ops/compose-v2/` is the reusable Rust V2 single-VM Compose kit used by the
   Oracle profile and generic client VPS shapes.
-- `ops/hetzner-v2/` is deprecated compatibility forwarding to `compose-v2/`.
-- `ops/hetzner-client-vps/` is legacy Django deployment material.
+- Hospital Edge has a separate offline installation and recovery workflow in
+  `ops/hospital-edge/`. Keep it separate from Oracle staging.
 - Never commit private Tailscale hostnames/IPs, SSH config, or private env files.
 - Verify real remote commit, public `/api/v2/health/ready`, `/build-info.json`,
   container state, and rollback anchors after deploys.

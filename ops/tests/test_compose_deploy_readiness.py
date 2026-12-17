@@ -85,7 +85,14 @@ elif tool == 'docker':
         service = args[-1]
         print(os.environ.get('TEST_WORKER_HEALTH', 'healthy') if service == 'hms-worker' else 'healthy')
     elif args[0] == 'ps':
-        pass  # No stale local containers for the external-database tests.
+        mode = os.environ.get('TEST_ORACLE_MIGRATOR')
+        if mode:
+            assert 'label=com.docker.compose.project=hms-free-test' in args
+            assert 'label=com.docker.compose.service=hms-migrator' in args
+            if mode == 'unknown':
+                sys.exit(1)
+            if mode == 'busy' or 'check-db' in Path(os.environ['TEST_COMMAND_LOG']).read_text():
+                print('abc012345678')
     elif args[0] == 'compose':
         if os.environ.get('TEST_EXPECT_SAMPLER') == 'true' and os.environ.get('HMS_DIRECT_DATABASE_URL') != '':
             sys.exit('External deployment inherited the local realtime listener')
@@ -97,6 +104,8 @@ elif tool == 'docker':
                     for name in ('hms-api', 'hms-worker', 'hms-migrator')}
         if os.environ.get('TEST_REDIS_ENABLED') == 'true':
             services['redis'] = {}
+        if os.environ.get('TEST_TUNNEL_OVERLAY') == 'true':
+            services['caddy'] = {'environment': {'HMS_TUNNEL_PROXY_IPV4': 'fixture'}}
         if command == ['config', '--format', 'json']:
             print(json.dumps({'services': services}))
             sys.exit(int(os.environ.get('TEST_MODEL_STATUS', '0')))

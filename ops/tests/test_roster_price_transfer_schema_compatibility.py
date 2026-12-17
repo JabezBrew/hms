@@ -1,7 +1,5 @@
 """Isolated process checks for the 053–055 deployment fence."""
 
-import tarfile
-
 import pytest
 
 from test_current_workflow_schema_compatibility import (
@@ -12,8 +10,10 @@ from test_current_workflow_schema_compatibility import (
     current_release,
 )
 from test_laboratory_catalog_schema_compatibility import shell
-from test_laboratory_ordered_definition_schema_compatibility import snapshot_archive_fixture
-from test_schema_compatibility_deploy import calls, deploy, environment, install
+from test_laboratory_ordered_definition_schema_compatibility import snapshot_release_pair
+from test_schema_compatibility_deploy import (
+    assert_failed_upgrade_stays_stopped, calls, deploy, environment,
+)
 
 
 ROSTER_EPOCH = '202612100053'
@@ -105,29 +105,11 @@ def test_055_replaces_drained_writers_only_after_exact_post_migration_proof(tmp_
 
 
 def test_055_post_commit_failure_keeps_previous_runtime_stopped(tmp_path):
-    live, archive, installer, env = snapshot_archive_fixture(tmp_path)
+    live, candidate = snapshot_release_pair(tmp_path)
     for migration in PREDECESSORS:
         (live / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
     add_current_migrations(live, RECONCILIATION_EPOCH)
     add_migrations(live, PRICE_EPOCH)
-    candidate = tmp_path / 'candidate'
     add_current_migrations(candidate, RECONCILIATION_EPOCH)
     add_migrations(candidate, EXCEPTIONS_EPOCH)
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    docker = tmp_path / 'bin/docker'
-    code = docker.read_text()
-    old_write = "write_text('202611040034')"
-    assert code.count(old_write) == 1
-    docker.write_text(code.replace(old_write, f"write_text('{EXCEPTIONS_EPOCH}')"))
-    env.update(PROBE_OUTPUT=PRICE_EPOCH, FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    log = calls(tmp_path)
-    assert 'run --rm hms-migrator\n' in log
-    assert 'old-runtime-started' not in log
-    assert 'up -d --no-deps hms-api' not in log
-    assert 'pg_restore' not in log
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
+    assert_failed_upgrade_stays_stopped(live, candidate, EXCEPTIONS_EPOCH)

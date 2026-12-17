@@ -76,6 +76,12 @@ frontend/.lighthouseci/
 frontend/playwright-report/
 frontend/test-results/
 
+# Keep any local operator files from retired deployments private.
+/ops/gcp-staging/
+/ops/hetzner-v2/
+/ops/hetzner-client-vps/
+/ops/oracle/config.json
+
 # Load-test artifacts
 summary.json
 tests/load/summary*.json

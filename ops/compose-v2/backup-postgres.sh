@@ -3,12 +3,7 @@ set -eu
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 COMPOSE_FILE="${COMPOSE_FILE:-$ROOT_DIR/ops/compose-v2/compose.yml}"
-DEFAULT_ENV_FILE="$ROOT_DIR/ops/compose-v2/.env"
-if [ -z "${ENV_FILE+x}" ] && [ ! -f "$DEFAULT_ENV_FILE" ] && [ -f "$ROOT_DIR/ops/hetzner-v2/.env" ]; then
-  ENV_FILE="$ROOT_DIR/ops/hetzner-v2/.env"
-else
-  ENV_FILE="${ENV_FILE:-$DEFAULT_ENV_FILE}"
-fi
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/ops/compose-v2/.env}"
 BACKUP_DIR="${BACKUP_DIR:-$ROOT_DIR/ops/compose-v2/backups}"
 
 # Nested invocations retain the same kernel lease as deploy and restore.

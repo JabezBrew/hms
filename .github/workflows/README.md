@@ -15,9 +15,10 @@ verification commands, and [`ops/tests/README.md`](../../ops/tests/README.md)
 for deployment checks. Automated CodeQL and dependency-review runs are no
 longer provided by this repository.
 
-The application is deployed separately using the maintained
-[`operations runbooks`](../../ops/README.md). Disabling GitHub Actions does
-not stop the running application.
+An operator runs `./deploy` from the repository root to release a verified
+local commit to Oracle staging. A Git push does not deploy HMS. See the
+[operations runbooks](../../ops/README.md) for setup and the separate
+Hospital Edge procedure.
 
 To restore Actions later, review the workflows from Git history, select the
 required checks and budget, and explicitly re-enable Actions in repository

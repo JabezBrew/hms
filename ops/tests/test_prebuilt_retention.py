@@ -99,6 +99,7 @@ class Host:
         for name in ("prebuilt_release.py", "prebuilt_retention.py", "prebuilt_state.py"):
             shutil.copy2(ROOT / "ops" / name, root / "ops" / name)
         helper = copy_lease_helper(root, self.lease_path)
+        helper.chmod(0o644)  # Match the synthetic archive regardless of umask.
         if self.fd is None:
             spec = importlib.util.spec_from_file_location("retention_test_lease", helper)
             lease = importlib.util.module_from_spec(spec)

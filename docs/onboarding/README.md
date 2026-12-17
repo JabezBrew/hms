@@ -22,7 +22,7 @@ Skim after that:
 - `docs/v2/rust-v2-backend-spec.md`
 - `docs/v2/v2-cutover-scope.md`
 - `docs/performance/performance-budget.md`
-- `ops/gcp-staging/README.md`
+- `ops/README.md`
 - `frontend/CHRONICLE_DESIGN_SYSTEM.md`
 
 ## Local Setup
@@ -74,7 +74,8 @@ Frontend:
 
 Operations:
 
-- `ops/gcp-staging/README.md`
+- `ops/free-testing/PREBUILT_RELEASES.md` for Oracle staging via `./deploy`
+- `ops/hospital-edge/README.md` for onsite installations
 - `ops/compose-v2/README.md`
 - `tests/load/scripts/run-rust-v2-regression.sh`
 

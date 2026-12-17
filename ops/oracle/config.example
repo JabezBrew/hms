@@ -1,0 +1,11 @@
+{
+  "host": "<verified Oracle Tailscale IPv4 address>",
+  "user": "ubuntu",
+  "identity_file": "~/.ssh/oracle_staging",
+  "known_hosts_file": "~/.ssh/oracle_staging_known_hosts",
+  "host_key_alias": "oracle-staging",
+  "domain": "staging.thehms.systems",
+  "public": false,
+  "env_file": "/opt/hms-private/free-testing.env",
+  "stage_tool": "/opt/hms/ops/free-testing/stage-release.py"
+}

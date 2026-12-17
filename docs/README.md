@@ -32,8 +32,6 @@ also read [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
 - Monitoring map: [`../monitoring/README.md`](../monitoring/README.md)
 - Test/load map: [`../tests/README.md`](../tests/README.md)
 - CI policy and local validation: [`../.github/workflows/README.md`](../.github/workflows/README.md)
-- Docker legacy reference: [`../docker/README.md`](../docker/README.md)
-- Kubernetes legacy reference: [`../k8s/README.md`](../k8s/README.md)
 - Top-level scripts: [`../scripts/README.md`](../scripts/README.md)
 - Legacy backend reference: [`../backend/README.md`](../backend/README.md)
 
@@ -109,6 +107,8 @@ also read [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
 - Rust V2 in `backend-rs/` is active.
 - React/Vite in `frontend/` is active.
 - Django in `backend/` is legacy reference only.
-- GCP is the current staging/performance-validation path.
-- Hetzner remains rollback and reusable Rust V2 Compose reference.
+- Use `./deploy` for [Oracle synthetic staging](../ops/README.md). The operator
+  builds an ARM64 release from the reviewed commit.
+- Follow the separate [Hospital Edge runbook](../ops/hospital-edge/README.md)
+  for onsite installations. Both use the Rust V2 Compose kit.
 - Patient Chronicle is the product home for patient clinical data.

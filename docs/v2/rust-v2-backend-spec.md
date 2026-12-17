@@ -44,9 +44,9 @@ The system must support one codebase that can be deployed for different facility
 
 ## 2. Hard Assumptions
 
-- One client per isolated deployment is the product target. Current staging and
-  performance validation run on GCP; the Hetzner VPS Compose kit remains
-  rollback/reusable deployment reference.
+- One client per isolated deployment is the product target. Oracle staging
+  uses synthetic data. Hospital Edge provides a separate onsite LAN deployment.
+  Both share the Rust V2 Compose kit.
 - A deployment may contain one facility or multiple facilities/branches for that one client.
 - True multi-tenant SaaS is not a V2 requirement.
 - PostgreSQL is the source of truth.
@@ -78,8 +78,7 @@ Auth: short-lived access JWT plus refresh session cookie
 Password hashing: argon2
 Logging/tracing: tracing with JSON logs
 Metrics: Prometheus-compatible /metrics endpoint
-Deployment: Docker Compose stack; current staging/performance path is GCP, with
-single-VM Compose retained as rollback/reusable reference.
+Deployment: Docker Compose on Oracle staging or an isolated Hospital Edge node.
 ```
 
 <a id="crate-layout"></a>
@@ -1686,8 +1685,8 @@ bulk patient export requires re-auth
 
 ## 20. Performance and Scalability Architecture
 
-Deployment hardware can be modest in both the current GCP path and the reusable
-single-client Compose path, so the design must be efficient by default.
+Oracle and onsite hardware can have limited resources, so the design must
+be efficient by default.
 
 Target budgets:
 
@@ -1986,8 +1985,8 @@ The seed path must be idempotent.
 14. Billing, NHIS, cash drawer, payments, remittances.
 15. Dashboards, notifications, realtime.
 16. TypeScript API client generation from OpenAPI.
-17. GCP staging/performance validation, Hetzner rollback validation, and
-    production hardening.
+17. Oracle staging and performance validation, compatible release recovery,
+    Hospital Edge acceptance drills and production hardening.
 
 <a id="non-negotiable-tests"></a>
 

@@ -233,7 +233,6 @@ def select(root, base=None):
         elif path.is_relative_to("backend-rs/crates") and path.name != "Cargo.toml":
             rust.append(path)
         elif (path.is_relative_to("backend-rs") or path.is_relative_to(".cargo")
-              or path.is_relative_to("docker/postgres")
               or name in {"compose.yml", "rust-toolchain", "rust-toolchain.toml", "scripts/test-rust.py",
                           "ops/compose-v2/runtime-schema-epoch"}):
             plan.workspace = True

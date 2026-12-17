@@ -7,16 +7,17 @@ Scope: operational entry points for deploys, rollback, smoke tests, performance 
 
 ## Environment Model
 
-HMS currently uses GCP for staging and performance validation, with Hetzner kept
-as rollback while GCP proves out.
+After local verification and one-time operator setup, use `./deploy` from
+the repository root to release the reviewed commit to Oracle staging.
+Use `./deploy --dry-run` to inspect the plan first. Hospital Edge has its
+own onsite installation and recovery procedure.
 
 | Environment | Current role | Primary docs |
 | --- | --- | --- |
 | Local dev | Developer loop with Docker Postgres/Redis | root `README.md`, `backend-rs/`, `frontend/` |
-| GCP staging | Current staging and perf-lab direction | `ops/gcp-staging/README.md` |
-| Single-VM Compose | Rollback/client VPS deployment shape | `ops/compose-v2/README.md` |
-| Hetzner staging | Historical rollback environment | `ops/gcp-staging/README.md`, `ops/compose-v2/README.md` |
-| Legacy Django VPS kit | Historical only | `ops/hetzner-client-vps/README.md` |
+| Oracle staging | Synthetic testing through Cloudflare Tunnel | [Operator guide](../../ops/README.md), [prebuilt releases](../../ops/free-testing/PREBUILT_RELEASES.md) |
+| Hospital Edge | Isolated facility LAN | [Onsite runbook](../../ops/hospital-edge/README.md) |
+| Single-VM Compose | Shared runtime and database tooling | [Base kit](../../ops/compose-v2/README.md) |
 
 ## Deploy Runbook Shape
 
@@ -87,12 +88,14 @@ During incidents:
 - check health, container status, restart count, CPU, memory, and disk first
 - separate infrastructure pressure from code regressions
 - inspect logs with route templates, not raw URLs containing identifiers
-- prefer rollback when patient workflow safety is affected
+- check the live schema against the recovery release before rollback. If
+  compatibility is unknown, keep writers stopped and follow the recovery runbook.
 - record the exact final health outcome
 
 ## Related Runbooks
 
-- GCP staging: `ops/gcp-staging/README.md`
+- Oracle staging and recovery: `ops/free-testing/PREBUILT_RELEASES.md`
+- Facility LAN: `ops/hospital-edge/README.md`
 - Rust V2 single-VM Compose deployment: `ops/compose-v2/README.md`
 - Load tests: `tests/load/README.md`
 - Ops dashboard: `docs/performance/ops-dashboard.md`

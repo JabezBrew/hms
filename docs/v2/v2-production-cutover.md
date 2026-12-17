@@ -1,81 +1,65 @@
 # HMS V2 Production Cutover Readiness
 
-HMS V2 production cutover uses the Rust backend in `backend-rs/`, the
-maintained React/Vite frontend in `frontend/`, generated JavaScript `/api/v2`
-helpers, and the current staging/performance path documented in
-`ops/gcp-staging/README.md`.
+HMS V2 uses the Rust backend in `backend-rs/`, the React/Vite frontend in
+`frontend/` and generated JavaScript `/api/v2` helpers.
 
-The Rust V2 Compose kit in `ops/compose-v2/` remains the rollback and reusable
-single-client Compose reference. Do not treat Hetzner as the current staging
-authority while GCP is active.
+Use [Oracle staging](../../ops/README.md) to exercise releases with synthetic
+data. A passing staging run does not establish onsite readiness.
+[Hospital Edge](../../ops/hospital-edge/README.md) has a separate installation,
+restart and recovery procedure. Keep staging and facility hosts separate.
 
 ## Required Services
 
-- `hms-api`: Rust Axum API serving `/api/v2/*`.
-- `hms-worker`: Rust worker process for background jobs and operational
-  heartbeats.
-- `hms-migrator`: one-shot sqlx migration and provisioning runner.
-- `frontend`: Nginx-served React/Vite build from `frontend/`.
-- `caddy`: public TLS edge.
-- `redis`: durable Redis baseline for asynchronous/realtime infrastructure.
-
-Current GCP staging uses Cloud SQL PostgreSQL over private IP instead of the
-Compose `db` service. The Compose `db` and `pgbouncer` services are required
-for the single-VM rollback shape, but they are not proof of the active
-GCP staging database path.
+- `hms-api` serves `/api/v2/*`.
+- `hms-worker` runs background jobs and operational heartbeats.
+- `hms-migrator` handles migrations and provisioning.
+- `frontend` serves the React/Vite build.
+- `db` and `pgbouncer` provide PostgreSQL and connection pooling.
+- `caddy` routes frontend and API traffic. Oracle uses Cloudflare Tunnel
+  for external access. Hospital Edge terminates private HTTPS on the LAN.
+- Include Redis when the selected runtime profile requires it.
 
 ## Cutover Gates
 
-1. Review the current environment runbook in `ops/gcp-staging/README.md`.
-2. Generate and review private runtime env from the active environment's
-   approved env example.
-3. Replace all `CHANGE_ME` values and keep private env mode at `0600`.
-4. Validate the Compose file used by the active environment.
-5. Run the active environment deploy command, including its pre-migration
-   database connectivity gate.
-6. Verify `/api/v2/health/ready` publicly.
-7. For GCP staging, verify the redacted `HMS_DATABASE_URL` host/port inside
-   `hms-api` and `hms-worker` points at Cloud SQL private IP.
-8. Verify internal `/api/v2/metrics` through the private network; it must not be
-   public.
-9. Run or prove a successful Postgres backup.
-10. Complete a restore drill before first real-client cutover.
+1. Follow the [prebuilt release guide](../../ops/free-testing/PREBUILT_RELEASES.md)
+   for Oracle or the onsite runbook for Hospital Edge.
+2. Validate the private environment and effective Compose model. Replace any
+   placeholders during initial setup, keep private configuration at mode
+   `0600` and preserve existing credentials and records on upgrades.
+3. Confirm the intended host identity, database connectivity, current schema,
+   candidate runtime compatibility and recovery anchors. Verify a PostgreSQL
+   backup before migrating an existing installation.
+4. Verify the API and worker database routes using redacted host and port
+   checks. Keep internal metrics private.
+5. Complete a restore drill before first real-client cutover. Use a safe,
+   isolated target with explicit authorization and verify post-restore readiness.
 
 ## Deployment Proof Sequence
 
-Run this proof from a clean, pushed branch after local backend/frontend checks
-pass. Use the host, SSH path, and deploy command from the current environment
-runbook. Do not paste deployment secrets into shell history or repo files.
+Run local checks on the reviewed commit first. For Oracle, run
+`./deploy --dry-run` to inspect the plan. Once the release is authorized,
+run `./deploy` from the repository root. The release uses the local Git
+archive and verified ARM64 images. A push and a server-side Git checkout
+are unnecessary. For Hospital Edge, follow its installation and acceptance
+drills on the facility LAN.
 
-For current staging, start with `ops/gcp-staging/README.md`. If using Hetzner as
-rollback, use `ops/compose-v2/README.md` and explicitly label the run as
-rollback validation.
+Collect the following evidence without secrets, request bodies or patient data.
 
-The proof sequence is environment-independent:
-
-1. Verify local branch and remote branch/commit.
-2. Verify remote checkout branch and commit.
-3. Validate Compose/env for that environment.
-4. Deploy.
-5. Verify public `/api/v2/health/ready`.
-6. Capture container status and active image/tag/digest.
-7. Capture a successful backup path.
-8. Run smoke checks.
-9. Run a restore drill only with explicit confirmation and a safe target.
-
-Proof is complete only when the record contains:
-
-- deployed Git commit and branch
-- successful Compose validation
-- successful pre-migration database connectivity check from the migrator
-- successful environment deploy command
-- public `/api/v2/health/ready` success
-- `docker compose ps` showing `hms-api`, `hms-worker`, `frontend`, `caddy`,
-  and `redis` healthy or running as expected. For single-VM rollback, also
-  verify `db` and `pgbouncer`. For GCP staging, verify Cloud SQL is the active
-  database host.
-- successful Postgres backup with backup file path
-- staging restore drill completion and post-restore readiness check
+1. Record the source branch and full commit. Compare the release manifest,
+   actual container image identities and served frontend build with the
+   reviewed release.
+2. Record successful Compose validation, migrator connectivity and schema
+   checks, the deploy result and verified backup location in the private
+   operations record.
+3. Confirm the required containers are healthy or running as expected,
+   including the tunnel for Oracle staging and Redis when selected.
+4. Verify `/api/v2/health/ready` through the intended access path. Confirm
+   anonymous requests to protected endpoints are denied and perform the
+   [authenticated smoke checks](../runbooks/README.md#standard-smoke-checks).
+5. Record restore drill evidence, post-restore readiness and the compatible
+   recovery release. If the schema is incompatible or unknown, preserve
+   backups and release artifacts and follow the recovery procedure before
+   restarting writers.
 
 ## Contract Boundary
 

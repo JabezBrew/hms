@@ -9,7 +9,7 @@ Scope: top-level helper scripts.
 
 | Script | Role |
 | --- | --- |
-| `../deploy` | root deploy front door; forwards to `ops/deploy.sh`. |
+| [`../deploy`](../deploy) | Oracle staging releases and operational checks using [the Oracle runner](../ops/oracle/README.md). |
 | `../test-dev` | Select Rust development tests from Git changes, preview with `--plan`, or run an explicit target. See [backend testing](../backend-rs/TESTING.md). |
 | `seed_prod_test_users.py` | historical/support helper for seeding test users. |
 | `cargo-budget.py` | shared-target Cargo admission, cross-worktree lock, sampled storage budgets, and owned-session cleanup; see [`../ops/CARGO_BUDGET.md`](../ops/CARGO_BUDGET.md). |

@@ -403,30 +403,6 @@ hms_candidate_breaking_epoch_through_034() {
   fi
 }
 
-hms_stop_migration_oneoffs() {
-  migration_project="$1"
-  case "$migration_project" in
-    ''|*[!a-z0-9_-]*) return 1 ;;
-  esac
-  migration_ids="$(docker ps -q \
-    --filter "label=com.docker.compose.project=$migration_project" \
-    --filter 'label=com.docker.compose.service=hms-migrator' \
-    --filter 'label=com.docker.compose.oneoff=True' 2>/dev/null)" || return 1
-  migration_count=0
-  for migration_id in $migration_ids; do
-    case "$migration_id" in *[!a-fA-F0-9]*|'') return 1 ;; esac
-    case "${#migration_id}" in 12|64) ;; *) return 1 ;; esac
-    migration_count=$((migration_count + 1))
-    [ "$migration_count" -le 32 ] || return 1
-    docker stop --time 60 "$migration_id" >/dev/null 2>&1 || return 1
-  done
-  remaining_migrations="$(docker ps -q \
-    --filter "label=com.docker.compose.project=$migration_project" \
-    --filter 'label=com.docker.compose.service=hms-migrator' \
-    --filter 'label=com.docker.compose.oneoff=True' 2>/dev/null)" || return 1
-  [ -z "$remaining_migrations" ]
-}
-
 hms_require_runtime_compatible() {
   runtime_epoch="$(hms_runtime_schema_epoch "$1")" || return 1
   hms_validate_database_epoch "$2" || return 1

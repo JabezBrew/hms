@@ -1,8 +1,8 @@
 # ops/compose-v2/monitoring
 
-Status: rollback/reference for Rust V2 Compose deployments
+Status: optional Rust V2 Compose monitoring
 Owner: Operations/Performance Engineering
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-17
 Scope: single-VM Compose Prometheus configuration.
 
 ## File Map
@@ -13,6 +13,6 @@ Scope: single-VM Compose Prometheus configuration.
 
 ## Invariants
 
-- This path is for the single-VM rollback/reusable Compose profile, not the
-  current GCP staging authority.
+- This configuration supports the single-VM Compose monitoring profile.
+- Oracle staging disables monitoring sidecars.
 - Metrics must remain private and PHI-safe.

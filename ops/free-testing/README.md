@@ -1,26 +1,24 @@
 # HMS free solo-testing deployment
 
-Status: Oracle origin, public HTTPS/API, and scoped browser workflows verified
+Status: Oracle staging host preparation and operator checks
 Owner: Operations
-Last reviewed: 2026-10-15
+Last reviewed: 2026-12-17
 Scope: synthetic data, public HMS login with existing accounts, $0 hosting target.
 
 Use one Oracle Cloud Always Free Ubuntu ARM64 VM for the complete Rust V2
 Compose stack, with Cloudflare Tunnel on `staging.thehms.systems`. The default
 requires Cloudflare Access; explicit `--public` mode uses HMS login alone.
 Postgres and PgBouncer run on the VM. Redis is optional. This path requires
-no Cloud SQL or paid load balancer. The existing domain's renewal remains a separate cost.
-The wrapper participates in the same host-wide deployment lease as GCP,
-standalone Compose and archive installs, retaining it through tunnel changes.
+no external database or paid load balancer. The existing domain's renewal remains a separate cost.
+The wrapper holds the same host-wide deployment lease as standalone Compose
+through migration, readiness checks and tunnel changes.
 Python 3 and the private canonical lease under `/opt/.hms-deploy-state/` are
 required; unsafe ownership or a pre-existing legacy deployment lock fails closed.
 See the [runtime schema compatibility contract](../../docs/v2/2026-10-17-runtime-schema-compatibility-scope.md).
 
-For routine releases, use the [offline ARM64 release workflow](PREBUILT_RELEASES.md)
-to build on the Mac and deploy finished images. Its explicit prebuilt mode
-verifies source, images, runtime configuration and disk headroom, and refuses a
-build or pull fallback. The source-build instructions below remain available
-for initial preparation and explicit legacy operation.
+For routine releases run [`./deploy`](../oracle/README.md) on the Mac.
+The host requires a [verified offline ARM64 bundle](PREBUILT_RELEASES.md).
+No application images are built or pulled on the target.
 
 ## 1. Obtain the host
 
@@ -39,41 +37,31 @@ work around capacity without reviewing its cost. Oracle signup requires card
 verification; the free tier has no SLA.
 [Oracle Free Tier FAQ](https://www.oracle.com/cloud/free/faq/).
 
-Install Git, Python 3, Docker Engine and its Compose plugin using
-[Docker's current Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/).
-The override uses Compose tags requiring **Compose 2.24.4 or newer**. Allow SSH
-only from your operator address. Do not open inbound web or database ports;
-the tunnel carries web traffic outbound from the host.
-
-If Oracle has no capacity, the same kit can run on an existing computer with
-Docker. That computer must remain running and connected for remote access;
-electricity and Internet costs still apply.
+Install Python 3, curl, Tailscale, OpenSSH, Docker Engine and the Compose
+plugin. The override requires **Compose 2.24.4 or newer**. Restrict SSH to
+approved operators over Tailscale. Keep inbound web and database ports
+closed. The tunnel connects outbound from the host. Follow the
+[private SSH and directory setup](../oracle/README.md#one-time-setup).
+Prepare the selected infrastructure images locally on the VM through a
+reviewed process before the first deployment.
 
 ## 2. Prepare HMS privately
 
-The kit must be present in the reviewed remote commit/branch before cloning
-it on the VM. Commit and push that reviewed revision from the operator checkout
-first, then verify the remote branch and select that exact revision on the host.
-From its root:
+Use a verified copy of the reviewed operations tree under `/opt/hms` for
+bootstrap tooling. Keep it separate from every staged release. On a **new**
+host only, create private settings as the deployment operator.
 
 ```bash
-git clone https://github.com/JabezBrew/hms.git
-cd hms
-git status --short
-git rev-parse HEAD
+cd /opt/hms
 python3 ops/free-testing/prepare-env.py \
-  --domain staging.thehms.systems --admin-email YOUR_EMAIL
+  --domain staging.thehms.systems --admin-email YOUR_EMAIL \
+  --output /opt/hms-private/free-testing.env
 ```
 
-Alternatively, transfer a Git archive of the reviewed commit into a user-owned
-`/opt/hms`. An archive has no `.git`, so set `HMS_BUILD_SHA` to that commit's
-full SHA in the shell before running the deploy wrapper.
-
-Replace `YOUR_EMAIL` with your tester email. The helper creates ignored
-`ops/free-testing/.env` with mode `600` and unique database, JWT and bootstrap
-admin secrets. It does not print secrets or overwrite an existing env file.
-Inspect that file in a private editor to obtain your bootstrap login. Keep it
-off Git, logs, screenshots and chat.
+Replace `YOUR_EMAIL` with the operator's email. The helper writes a new
+mode 0600 file including generated database, JWT and administrator secrets.
+Read bootstrap credentials privately. Keep settings outside Git, logs,
+screenshots and chat. Retain the existing private file on upgrades.
 
 This profile uses `HMS_ENV=staging`, the `hospital` deployment profile, and a
 small synthetic smoke dataset of 50 patients. Account-setup delivery is
@@ -91,22 +79,28 @@ for all HMS accounts. Confirm successful sign-in, password change, privileged
 authorization and logout on isolated synthetic accounts. Keep external access
 controls and HTTPS origin validation in place.
 
-Before publishing DNS, validate and deploy locally. If the private file uses
-`HMS_REDIS_ADDR=redis:6379`, include `--env-file ops/free-testing/redis-scale.defaults`
-**before** the private env file and add `--profile redis-scale` alongside any
-tunnel profile for every manual Compose command below, including network
-configuration, status and shutdown. The deployment wrapper does this for you.
+For initial loopback validation before publishing DNS, follow the
+[offline build, transfer and staging instructions](PREBUILT_RELEASES.md).
+On the VM, use the exact staged revision and the reviewed bundle.
+This step starts services and can migrate the database.
 
 ```bash
-docker compose --env-file ops/free-testing/.env \
-  -f ops/compose-v2/compose.yml -f ops/free-testing/compose.yml config -q
-ops/free-testing/deploy.sh --local-only
+cd "/opt/hms-releases/${revision:?set the full staged SHA}"
+PYTHONDONTWRITEBYTECODE=1 ENV_FILE=/opt/hms-private/free-testing.env \
+  sh ops/free-testing/deploy.sh --local-only \
+  --prebuilt-bundle "/opt/hms-bundles/$revision"
 ```
 
-The wrapper uses the reviewed local checkout without pulling another revision,
-runs the existing database/migration/application deploy, and checks Caddy
-readiness at `127.0.0.1:8088`. The loopback listener is HTTP for local checks;
-the eventual browser URL is HTTPS through Cloudflare.
+Verify Caddy readiness at `127.0.0.1:8088` or the configured loopback port.
+After fresh initialization, change the seed settings to `false` and `off`
+before enabling the tunnel. On the VM, rerun the **same staged bundle**
+without `--local-only` after completing section 3. Add `--public` only for
+explicit public login. Use the root command on the Mac for subsequent releases.
+
+For manual Compose inspection or shutdown in the active release tree, if
+`HMS_REDIS_ADDR=redis:6379`, add `--env-file ops/free-testing/redis-scale.defaults`
+before the private env file and `--profile redis-scale` alongside the tunnel
+profile. The wrapper handles these options for deployments.
 
 ### Database and optional Linux tuning
 
@@ -213,12 +207,17 @@ For bootstrap or an operator recovery, prepare a private review-reason file and
 retain one UUID with the exact original options. Read the current policy version
 first; a new facility uses version zero. Supply reviewed facility onsite CIDRs
 and the chosen offsite mode explicitly, then run the migrator command inside the
-existing merged Compose kit:
+verified release model. Under the canonical deployment lease, prepare and
+check a fresh private pinned override for the current bundle using
+`ops/prebuilt_release.py`. Set `VERIFIED_OVERRIDE` to that checked path,
+select the same profiles as the active release and use its release directory.
+Do not invoke a migrator from an unpinned model.
 
 ```bash
-docker compose --env-file ops/free-testing/.env \
+docker compose --env-file /opt/hms-private/free-testing.env \
   -f ops/compose-v2/compose.yml -f ops/free-testing/compose.yml \
-  run --rm -T hms-migrator hms-migrator configure-network \
+  -f "${VERIFIED_OVERRIDE:?verified private override required}" --profile tunnel \
+  run --rm --pull never --no-deps -T hms-migrator hms-migrator configure-network \
   --facility-code FACILITY_CODE \
   --onsite-cidr REVIEWED_ONSITE_CIDR \
   --offsite-mode readonly \
@@ -247,8 +246,10 @@ For an openly reachable login page, omit the Access application and leave
 and `staging.thehms.systems` route to `http://caddy:80` as below, but leave
 **Protect with Access** disabled. Publish DNS only after the local stack passes
 readiness and anonymous `/api/v2/auth/me` and `/api/v2/patients` requests return
-401. Run `ops/free-testing/deploy.sh --public` to check these authentication
-requirements locally before starting the connector and again over HTTPS.
+401. For initial activation add `--public` to the prebuilt wrapper command
+in section 2 in place of `--local-only`. Set `public` to true in the Mac
+configuration for subsequent releases. The wrapper checks these authentication
+requirements before starting the connector and again over HTTPS.
 Public reachability does not enable registration or account-setup email;
 users still need individual HMS accounts. Keep bootstrap credentials private.
 Do not expose database, metrics, ops or application container ports.
@@ -265,7 +266,7 @@ In the Cloudflare account that owns `thehms.systems`:
    Create this protection before publishing the route. Keep HMS login enabled
    behind Access. Follow the
    [Access application guide](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
-2. Create a remotely managed Cloudflare Tunnel. In the private `.env` file,
+2. Create a remotely managed Cloudflare Tunnel. In the private server env file,
    set `CLOUDFLARE_TUNNEL_TOKEN` to its token and
    `HMS_TEST_ACCESS_TEAM_DOMAIN` to your `my-team.cloudflareaccess.com` hostname
    (without `https://`). The kit runs the Docker connector; do not install a
@@ -281,11 +282,8 @@ In the Cloudflare account that owns `thehms.systems`:
    route protected or remove it. See
    [origin Access settings](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access).
 
-Start or update the stack with the tunnel:
-
-```bash
-ops/free-testing/deploy.sh
-```
+For first activation, use the staged bundle from section 2 without
+`--local-only`. Leave `public` false on the Mac for subsequent releases.
 
 Before changing Docker services, the default wrapper requires anonymous
 requests to both `/` and `/api/v2/health/ready` to redirect to that Access team.
@@ -299,19 +297,13 @@ preparation from the subsequent live deployment.
 
 ## 4. Verify before calling it live
 
-Check containers and the protected domain:
-
-```bash
-docker compose --env-file ops/free-testing/.env \
-  -f ops/compose-v2/compose.yml -f ops/free-testing/compose.yml \
-  --profile tunnel ps
-```
-
-Confirm the checkout SHA, successful migrator exit, healthy API/worker, and a
-healthy tunnel. In the browser, sign in through Access and then HMS. Verify
-`https://staging.thehms.systems/api/v2/health/ready`, patient registry,
-Patient Chronicle, ward board and one synthetic workflow. Confirm an
-unauthorized/incognito session is stopped by Access before HMS loads.
+Run `./deploy status` and `./deploy verify` on the Mac.
+Confirm the expected release SHA, successful migrator exit, healthy API,
+worker and tunnel. In a browser, sign in through Access when enabled and then
+HMS. Verify `https://staging.thehms.systems/api/v2/health/ready`,
+`/build-info.json`, patient registry, Patient Chronicle, ward board and one
+synthetic workflow. Confirm an incognito visitor is challenged by Access or,
+in public mode, denied protected API access before login.
 
 A redirect to the Access login page proves only that Access is responding;
 it does not prove HMS readiness. The wrapper checks this protection and tunnel
@@ -323,61 +315,20 @@ smoke remain required before calling the deployment live.
 Stop the stack while preserving its volumes:
 
 ```bash
-docker compose --env-file ops/free-testing/.env \
+docker compose --env-file /opt/hms-private/free-testing.env \
   -f ops/compose-v2/compose.yml -f ops/free-testing/compose.yml \
   --profile tunnel stop
 ```
 
-Do not use `down -v`. For an update, record the current SHA, preserve a private
-backup of test state if needed, select the new reviewed revision, then run
-`ops/free-testing/deploy.sh` again. Migrations can prevent code-only rollback;
-use a matching database backup when required. Disconnecting the tunnel or
-removing its published route stops public access; restoring old DNS does not
-revive a stopped GCP/Hetzner deployment.
+Do not use `down -v`. For updates, record the current SHA, verify the
+backup and rollback anchors, then run `./deploy` from the Mac. A previous
+release may be incompatible after migration. Follow the
+[recovery procedure](PREBUILT_RELEASES.md#deployment-admission-and-recovery).
+Disconnecting the tunnel or removing its published route stops public access.
 
 ## Verification status
 
-Local native ARM64 Docker validation passed: the Rust 1.88 release image and
-frontend image built, fresh migrations and the 50-patient smoke seed completed,
-and API, worker, frontend, Caddy, Postgres, Redis and PgBouncer became healthy.
-Bootstrap login, authenticated identity, bounded patient registry, dashboard
-and Patient Chronicle returned successful responses. Anonymous patient access
-returned 401; metrics and ops routes returned 404. Caddy configuration validation,
-frontend generated-client/build/bundle checks and Rust formatting also passed.
-
-The initial ops suite passed: 79 tests in the working checkout and the clean-checkout-only
-GCP dry-run test in an isolated clean checkout. The deployment security review
-found no material issue.
-
-On 2026-10-14, the Oracle Casablanca ARM64 origin and the remotely managed
-Cloudflare Tunnel were deployed. `staging.thehms.systems` now uses the tunnel
-instead of its former GCP A record; a private copy of the prior DNS record and
-VM configuration was retained for rollback. There is no Cloudflare Access gate.
-The public-mode ops tests passed (14 tests). Public HTTPS checks returned 200
-for the home/login pages, frontend JavaScript, readiness, administrator login,
-authenticated identity, bounded registry and dashboard. Anonymous identity and
-patient-list requests returned 401; metrics and ops returned 404. The tunnel
-reported healthy with four connections. Administrator credentials remain private.
-The application image is from `8a820c09b`; public-mode deployment scripts are
-from `57d91d300`. Public self-registration remains unimplemented. At that point,
-interactive browser workflows, passkeys, WebSockets and remote latency were unverified.
-This runbook is a testing deployment path, not production or clinical approval.
-
-On 2026-10-15, code release `88f800ccb18c5f324b130b875e763895ccff3a5c` was
-pushed and deployed from a checksum-verified Git archive. Native ARM64 Rust 1.88
-and frontend images built successfully. Both phase migrations applied; API,
-worker, frontend, gateway, and tunnel checks passed, and runtime build identity
-matches the archived release. Private source/environment/database/image rollback
-anchors were retained before each phase replacement. DNS and paid resources
-were unchanged.
-
-Public readiness returns 200; anonymous identity/registry return 401; metrics
-and ops routes return 404. Authenticated registry, Chronicle, dashboard,
-templates, and synthetic medication create/update/stop pass. A public browser
-also verified login, registry, prescription create/stop and active-summary
-refresh. Laptop/mobile layout, navigation-sheet closure and persisted dark
-appearance passed scoped checks. A 100-request origin read smoke at concurrency
-five had no failures (p50 4.30 ms, p99 9.14 ms); it excludes edge/client latency
-and does not establish capacity. Passkey enforcement and continuous realtime
-remain incomplete. See the full [phase evidence](../../docs/v2/2026-10-15-phase-one-verification.md)
-for local test counts, security/performance scope, and remaining feature gaps.
+The [historical phase evidence](../../docs/v2/2026-10-15-phase-one-verification.md)
+describes earlier synthetic checks. Verify the current release independently
+after each deployment. This staging profile does not establish production
+capacity or clinical acceptance.

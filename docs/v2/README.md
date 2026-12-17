@@ -51,8 +51,8 @@ Scope: Rust V2 backend architecture, seed behavior, cutover scope, and productio
 ## Invariants
 
 - `backend-rs/` and generated `/api/v2` contracts are the active backend path.
-- Current synthetic solo testing uses `ops/free-testing/README.md`; GCP
-  staging/performance runbooks remain available for that deployment shape.
-- Single-VM Compose remains rollback/reusable reference.
+- Use `./deploy` for Oracle synthetic staging. See `ops/README.md` for setup.
+- Oracle and Hospital Edge share `ops/compose-v2/`. Follow
+  `ops/hospital-edge/README.md` for LAN installations and recovery.
 - Django behavior is reference only unless a task explicitly asks for legacy
   maintenance or parity research.

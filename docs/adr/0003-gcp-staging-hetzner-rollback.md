@@ -1,43 +1,37 @@
 # ADR 0003: GCP Staging With Hetzner Rollback
 
-Status: accepted
+Status: superseded
 Owner: Operations
 Last reviewed: 2026-06-01
-Scope: current staging and performance-validation operating model.
+Scope: historical staging and performance-validation operating model.
+
+The following decision records the earlier deployment model. GCP and
+Hetzner deployment tools have been retired. Follow the
+[current operations guide](../../ops/README.md) for Oracle staging or
+Hospital Edge. Recovery requires a schema-compatible release.
 
 ## Context
 
-HMS previously used a Hetzner VPS staging path. The project is currently using
-GCP for staging and performance validation while preserving Hetzner as rollback.
-Docs that call Hetzner the active staging path mislead deploy and incident work.
+HMS originally used a Hetzner VPS for staging. During the transition to GCP,
+operators needed to distinguish the active staging host from the retained
+rollback environment.
 
 ## Decision
 
-GCP is the current staging and performance-validation path. The current runbook
-entry point is `ops/gcp-staging/README.md`.
-
-Current GCP staging uses the GCP global external HTTPS Load Balancer and Cloud
-SQL PostgreSQL over private IP. The reusable Compose kit remains useful, but on
-GCP it must be paired with the Cloud SQL override documented in
-`ops/gcp-staging/README.md`.
-
-Hetzner remains an environment rollback option. The reusable Rust V2 Compose
-kit lives at `ops/compose-v2/README.md` until a future ADR changes the
-production/staging direction.
+GCP hosted staging and performance validation behind the global external
+HTTPS Load Balancer. Its private Cloud SQL connection required a separate
+Compose override. Hetzner remained a rollback option and the Rust V2
+Compose kit became the reusable base in `ops/compose-v2/`.
 
 ## Rejected Alternatives
 
-- Delete Hetzner guidance immediately. Rejected because Hetzner is still a
-  rollback anchor.
-- Keep Hetzner as the primary doc path while GCP is active. Rejected because it
-  causes wrong smoke, SSH, DNS, and performance assumptions.
+- Removing Hetzner guidance immediately would have obscured the rollback
+  procedure during the transition.
+- Keeping Hetzner as the primary staging reference would have directed smoke
+  checks, SSH access and DNS changes to the wrong host.
 
 ## Consequences
 
-- Runbooks should name GCP first for staging.
-- GCP staging docs and deploy commands must distinguish Cloud SQL from the
-  Docker `db`/`pgbouncer` rollback shape.
-- Hetzner docs should be framed as environment rollback material unless
-  production direction changes; the reusable kit should be named Compose.
-- Deploy reports must verify the real remote environment, branch/commit, health,
-  smoke, and rollback evidence.
+The staging runbooks needed to distinguish Cloud SQL from the Compose
+`db` and `pgbouncer` services. Operators had to verify the remote environment,
+deployed revision, health, smoke checks and rollback evidence.

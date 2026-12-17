@@ -27,6 +27,15 @@ def deployment(tmp_path):
     shutil.copy2(ROOT / "ops/free-testing/redis-scale.defaults", free)
     (free / "compose.yml").write_text("services: {}\n")
     (root / "ops/compose-v2/compose.yml").write_text("services: {}\n")
+    backup = root / "ops/compose-v2/backup-postgres.sh"
+    backup.write_text('''#!/bin/sh
+set -eu
+printf '["backup","%s","%s"]\\n' "$BACKUP_PIN" "$BACKUP_DIR" >> "$TEST_COMMAND_LOG"
+test "${TEST_PREBUILT_FAIL:-}" != backup
+''')
+    backup.chmod(0o755)
+    value.env.pop("BACKUP_DIR", None)
+    value.env.pop("COMPOSE_PROJECT_NAME", None)
     value.env.update(HMS_PREBUILT_BUNDLE=str(tmp_path / "bundle"),
                      HMS_PREBUILT_PROFILE="free-testing", HMS_PREBUILT_TUNNEL="false",
                      HMS_BUILD_SHA=REVISION,
@@ -40,6 +49,8 @@ def deployment(tmp_path):
     helper.write_text('''import json, os, sys
 from pathlib import Path
 args=sys.argv[1:]
+if args[0] in ('prepare','headroom'):
+    assert os.environ['BACKUP_DIR'] == os.environ['HMS_PREBUILT_STATE_DIR'] + '/backups'
 with Path(os.environ['TEST_COMMAND_LOG']).open('a') as f:
     f.write(json.dumps(['prebuilt', *args])+'\\n')
 if args[0] == os.environ.get('TEST_PREBUILT_FAIL'):
@@ -76,8 +87,33 @@ def test_prebuilt_flow_never_builds_or_pulls_and_keeps_migration_fence(deploymen
     migration = next(index for index, item in enumerate(commands)
                      if item[-3:] == ["run", "--rm", "hms-migrator"] or
                      ("run" in item and item[-2:] == ["--rm", "hms-migrator"]))
-    assert stop < migration
+    backup = commands.index(["backup", "true", str(Path(deployment.env["HMS_SCHEMA_FENCE_FILE"]).parent / "backups")])
+    headroom = next(i for i, command in enumerate(commands) if command[:2] == ["prebuilt", "headroom"])
+    assert backup < headroom < stop < migration
     assert Path(deployment.env["HMS_SCHEMA_FENCE_FILE"]).exists()
+
+
+def test_staging_backup_failure_blocks_quiescence_and_migration(deployment):
+    deployment.env.update(TEST_PREBUILT_FAIL="backup", BACKUP_PIN="false")
+    result = deployment.run()
+    assert result.returncode != 0
+    commands = deployment.commands()
+    assert any(item[:2] == ["backup", "true"] for item in commands)
+    assert not any("stop" in item or "run" in item for item in commands)
+
+
+@pytest.mark.parametrize("failure", ["busy", "unknown", "late"])
+def test_oracle_active_migrator_refuses_transition_without_stopping_it(deployment, failure):
+    deployment.env["TEST_ORACLE_MIGRATOR"] = failure
+    result = deployment.run()
+    assert result.returncode != 0
+    assert "migration" in result.stderr
+    commands = deployment.commands()
+    assert not any("stop" in item or item[-1:] == ["hms-migrator"] for item in commands)
+    if failure == "late":
+        assert any("check-db" in item for item in commands)
+    else:
+        assert not mutations(commands)
 
 
 @pytest.mark.parametrize("phase", ["revision", "prepare", "check-compose"])
@@ -108,7 +144,8 @@ def test_second_disk_check_refuses_before_quiesce(deployment):
 
 
 @pytest.mark.parametrize("setting,value", [
-    ("HMS_PREBUILT_PROFILE", "gcp"), ("DATABASE_MODE", "external-postgres"),
+    ("HMS_PREBUILT_PROFILE", "unknown"), ("DATABASE_MODE", "external-postgres"),
+    ("BACKUP_DIR", "/unexpected"),
     ("DB_CONNECTIVITY_CHECK", "false"), ("SKIP_BACKUP", "true"),
     ("COMPOSE_FILES", "/unexpected.yml"), ("HMS_BUILD_SHA", "b" * 40),
 ])
@@ -197,9 +234,35 @@ def test_sigterm_during_preparation_exits_before_any_docker_transition(deploymen
             process.communicate(timeout=10)
 
 
+def select_source(deployment):
+    deployment.env.pop("HMS_PREBUILT_BUNDLE")
+    deployment.env.pop("HMS_PREBUILT_PROFILE")
+    deployment.env["COMPOSE_FILES"] = str(deployment.compose_file)
+
+
+@pytest.mark.parametrize("selector", ["overlay", "profile", "env", "project", "model"])
+def test_fresh_oracle_project_cannot_use_source_build(deployment, selector):
+    overlay = deployment.env["COMPOSE_FILES"]
+    select_source(deployment)
+    if selector == "overlay":
+        deployment.env["COMPOSE_FILES"] = overlay
+    elif selector == "profile":
+        deployment.env["HMS_PREBUILT_PROFILE"] = "free-testing"
+    elif selector == "env":
+        deployment.write_env(COMPOSE_PROJECT_NAME="hms-free-test")
+    elif selector == "project":
+        deployment.env["COMPOSE_PROJECT_NAME"] = "hms-free-test"
+    else:
+        deployment.env["TEST_TUNNEL_OVERLAY"] = "true"
+    result = deployment.run()
+    assert result.returncode != 0
+    assert "Oracle requires a verified prebuilt bundle" in result.stderr
+    assert not mutations(deployment.commands() if deployment.log_file.exists() else [])
+
+
 @pytest.mark.parametrize("marker", ["schema-compatibility", "deploy-attempt", "releases/current.json"])
 def test_durable_prebuilt_project_cannot_fall_back_to_source_build(deployment, marker):
-    deployment.env.pop("HMS_PREBUILT_BUNDLE")
+    select_source(deployment)
     state = Path(deployment.env["HMS_SCHEMA_FENCE_FILE"]).parent
     state.mkdir(parents=True, mode=0o700)
     state.parent.chmod(0o700)
@@ -218,7 +281,7 @@ def test_durable_prebuilt_project_cannot_fall_back_to_source_build(deployment, m
 
 
 def test_source_mode_guard_preserves_unrelated_projects(deployment):
-    deployment.env.pop("HMS_PREBUILT_BUNDLE")
+    select_source(deployment)
     state = Path(deployment.env["HMS_SCHEMA_FENCE_FILE"]).parent
     state.mkdir(parents=True, mode=0o700)
     state.parent.chmod(0o700)

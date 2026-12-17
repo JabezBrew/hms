@@ -18,7 +18,7 @@ Scope: durable Interfaces that code, tests, deploys, and frontend integrations r
 | Events and jobs | `backend-rs/crates/hms-events/`, `hms-worker` | Backend/worker owner | async workflows, projections, audits | worker tests and event contract tests |
 | Realtime subscriptions | Rust V2 WebSocket/realtime modules and `hms-access` guards | Security/backend owner | frontend realtime hooks, ward/patient dashboards, alerts | subscription authorization tests and PHI-safe channel tests |
 | Performance metrics | `docs/performance/performance-budget.md` | Performance owner | load harness, ops dashboard, deploy gates | `tests/load/scripts/run-rust-v2-regression.sh` |
-| Deployment runtime | `ops/free-testing/README.md`, `ops/gcp-staging/README.md`, `ops/compose-v2/README.md`, compose/env files | Operations owner | synthetic testing with optional public login, staging, rollback, smoke, incident response | config/ops tests, local readiness, public or Access-protected health, anonymous API denial, authenticated workflow smoke, rollback evidence |
+| Deployment runtime | `./deploy`, `ops/free-testing/PREBUILT_RELEASES.md`, `ops/hospital-edge/README.md`, `ops/compose-v2/README.md`, compose/env files | Operations owner | Oracle synthetic staging, Hospital Edge, rollback, smoke, incident response | config/ops tests, local readiness, build identity, public or Access-protected health on Oracle, LAN health on Edge, anonymous API denial, authenticated workflow smoke, rollback evidence |
 
 ## HTTP Contract Rules
 

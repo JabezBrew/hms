@@ -1,8 +1,8 @@
 # ops/compose-v2/grafana
 
-Status: rollback/reference for Rust V2 Compose deployments
+Status: optional Rust V2 Compose monitoring
 Owner: Operations/Performance Engineering
-Last reviewed: 2026-06-01
+Last reviewed: 2026-12-17
 Scope: single-VM Compose Grafana provisioning.
 
 ## File Map
@@ -13,7 +13,6 @@ Scope: single-VM Compose Grafana provisioning.
 
 ## Invariants
 
-- This path supports the single-VM rollback/reusable Compose profile.
-- Current GCP staging behavior is controlled by the GCP runbook, not this
-  provisioning file.
+- This configuration supports the single-VM Compose monitoring profile.
+- Oracle staging disables monitoring sidecars.
 - Do not commit datasource credentials.

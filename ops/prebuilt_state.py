@@ -115,32 +115,12 @@ def state_directory(root):
     return state
 
 
-def require_source_mode_allowed(root):
-    """Read-only refusal of source compilation after prebuilt adoption."""
-    lease = host_lease(root)
-    parent = lease.LEASE_PATH.parent / "prebuilt"
-    state = parent / "hms-free-test"
-    for path in (parent, state, state / "releases"):
-        if os.path.lexists(path):
-            info = path.lstat()
-            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
-                    and stat.S_IMODE(info.st_mode) == 0o700,
-                    "Persistent prebuilt state is unsafe; source deployment is refused.")
-    require(not any(os.path.lexists(path) for path in (
-        state / "schema-compatibility", state / "deploy-attempt", state / "releases/current.json")),
-        "This project has durable prebuilt deployment state; a verified bundle is required.")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--check-source-mode", action="store_true")
     args = parser.parse_args()
     try:
-        if args.check_source_mode:
-            require_source_mode_allowed(args.root)
-        else:
-            print(state_directory(args.root))
+        print(state_directory(args.root))
     except (StateError, OSError, UnicodeError, ValueError):
         parser.exit(1, "Shared prebuilt recovery state is unavailable or requires operator review.\n")
 

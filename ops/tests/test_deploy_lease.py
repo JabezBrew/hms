@@ -11,7 +11,7 @@ import time
 import pytest
 
 from deployment_fixtures import copy_lease_helper
-from test_schema_compatibility_deploy import REPO, calls, deploy, environment, executable, install, install_fixture, release
+from test_schema_compatibility_deploy import REPO, calls, deploy, environment, release
 
 
 def wait_for(path: Path, process: subprocess.Popen) -> None:
@@ -88,61 +88,27 @@ def test_legacy_lock_is_rejected_without_pid_inference_deletion_or_new_lease(tmp
     assert not (tmp_path / '.hms-deploy-state').exists()
 
 
-def test_actual_generated_remote_runner_acquires_new_lease_without_creating_legacy_lock(tmp_path):
-    helper = copy_lease_helper(tmp_path / 'release', tmp_path / '.hms-deploy-state/deploy.lock')
-    shutil.copy2(helper, tmp_path / 'deploy-lease.py')
-    executable(tmp_path / 'install-archive.sh', '''#!/bin/sh
-printf '%s\n' "$2" > installed-revision
-exec python3 ./deploy-lease.py -- /bin/sh -c 'python3 ./deploy-lease.py --check && touch started'
-''')
-    source = (REPO / 'ops/deploy.sh').read_text()
-    start = source.index("  {\n    printf '#!/usr/bin/env sh\\n'")
-    end = source.index('  } >"$runner"', start) + len('  } >"$runner"')
-    env = os.environ.copy()
-    env.update(runner=str(tmp_path / 'runner.sh'), remote_tmp=str(tmp_path),
-               archive_name='fixture.tgz', commit='a' * 40, GCP_REMOTE_ROOT='/opt/hms')
-    generated = subprocess.run(['/bin/sh', '-c', source[start:end]], env=env, capture_output=True, text=True)
-    assert generated.returncode == 0
-    executed = subprocess.run(['/bin/sh', str(tmp_path / 'runner.sh')], capture_output=True, text=True, timeout=10)
-    assert executed.returncode == 0, executed.stderr
-    assert 'REMOTE_INSTALL_EXIT_STATUS=0' in executed.stdout
-    assert (tmp_path / 'started').exists()
-    assert (tmp_path / 'installed-revision').read_text().strip() == 'a' * 40
-    assert not (tmp_path / 'legacy-deploy.lock').exists()
-
-
-@pytest.mark.parametrize('entrypoint', ['compose', 'gcp', 'frontdoor', 'installer', 'free_testing', 'legacy_forwarder'])
+@pytest.mark.parametrize('entrypoint', ['compose', 'free_testing'])
 def test_all_advertised_host_entrypoints_reject_a_concurrent_kernel_lease_before_mutation(tmp_path, entrypoint):
-    live, archive, installer, env = install_fixture(tmp_path)
-    for relative in ['ops/gcp-staging/deploy.sh', 'ops/free-testing/deploy.sh',
-                     'ops/hetzner-v2/deploy.sh', 'ops/deploy.sh', 'deploy']:
-        target = live / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPO / relative, target)
+    live = tmp_path / 'release'
+    release(live)
+    env = environment(tmp_path)
     env['ENV_FILE'] = str(live / 'ops/compose-v2/.env')
-    if entrypoint == 'gcp':
-        with Path(env['ENV_FILE']).open('a') as output:
-            output.write('HMS_DATABASE_URL=postgres://synthetic:fixture@10.216.13.2/synthetic\n')
-        env['DATABASE_MODE'] = 'external-postgres'
     if entrypoint == 'free_testing':
-        # Preflight dependency only: its production no-write check is covered by
-        # the existing free-testing suite. Execute the actual wrapper/lease here.
-        (live / 'ops/free-testing/prepare-env.py').write_text('raise SystemExit(0)\n')
-    commands = {
-        'compose': [str(live / 'ops/compose-v2/deploy.sh'), '--skip-pull'],
-        'gcp': [str(live / 'ops/gcp-staging/deploy.sh'), '--skip-pull'],
-        'frontdoor': [str(live / 'deploy'), 'compose', '--in-place', '--skip-pull'],
-        'installer': [str(installer), str(archive), 'synthetic-build', str(live)],
-        'free_testing': [str(live / 'ops/free-testing/deploy.sh'), '--local-only'],
-        'legacy_forwarder': [str(live / 'ops/hetzner-v2/deploy.sh'), '--skip-pull'],
-    }
+        wrapper = live / 'ops/free-testing/deploy.sh'
+        wrapper.parent.mkdir()
+        shutil.copy2(REPO / 'ops/free-testing/deploy.sh', wrapper)
+        # Isolate the lease from the separate no-write configuration checks.
+        (wrapper.parent / 'prepare-env.py').write_text('raise SystemExit(0)\n')
+        command = [str(wrapper), '--local-only', '--prebuilt-bundle', str(live / 'bundle')]
+    else:
+        command = [str(live / 'ops/compose-v2/deploy.sh'), '--skip-pull']
     _, process, finish = holder(tmp_path)
     try:
-        result = subprocess.run(commands[entrypoint], env=env, capture_output=True, text=True, timeout=8)
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=8)
         assert result.returncode == 75
         assert calls(tmp_path) == '', 'no container, migration or runtime mutation occurs while another deployment owns the lease'
-        assert (live / 'identity.txt').read_text() == 'old'
-        assert not list(tmp_path.glob('hms.pre-deploy-*'))
+        assert not (live / '.hms-deploy-attempt.local').exists()
     finally:
         finish.touch()
         assert process.wait(timeout=5) == 0
@@ -183,52 +149,47 @@ def test_killed_supervisor_cannot_unlock_a_still_running_deployment_child(tmp_pa
         time.sleep(.01)
 
 
-def test_competing_actual_compose_deploy_cannot_migrate_between_rollback_probe_and_restart(tmp_path):
-    live, archive, installer, env = install_fixture(tmp_path)
+def test_competing_compose_deploy_cannot_migrate_during_recovery(tmp_path):
+    live = tmp_path / 'previous'
+    release(live)
     candidate = tmp_path / 'competitor'
     release(candidate)
-    Path(env['DATABASE_EPOCH_FILE']).write_text('0')
-    env['FAIL_STAGE'] = 'migrate'
-    executable(live / 'deploy', '''#!/bin/sh
-case "${1:-}" in --help) printf '%s\\n' '--skip-migrations'; exit 0 ;; esac
-printf 'old-runtime-started epoch=' >> "$DOCKER_LOG"
-cat "$DATABASE_EPOCH_FILE" >> "$DOCKER_LOG"
-printf '\\n' >> "$DOCKER_LOG"
-''')
-    executable(tmp_path / 'bin/mv', f'''#!{sys.executable}
-import os,pathlib,subprocess,sys
-if any('hms.failed-deploy-' in arg for arg in sys.argv[1:]):
-    env=os.environ.copy()
-    env.pop('HMS_DEPLOY_LEASE_FD',None)
-    env.pop('FAIL_STAGE',None)
-    env.pop('HMS_DEPLOY_ATTEMPT_FILE',None)
-    env.pop('HMS_SCHEMA_FENCE_FILE',None)
-    env['ADVANCE_SCHEMA']='1'
-    attempt=subprocess.run([{str(candidate / 'ops/compose-v2/deploy.sh')!r},'--skip-pull','--skip-healthcheck'],env=env,capture_output=True,timeout=8)
-    pathlib.Path({str(tmp_path / 'competitor-status')!r}).write_text(str(attempt.returncode))
-raise SystemExit(subprocess.run(['/bin/mv',*sys.argv[1:]]).returncode)
-''')
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    assert (tmp_path / 'competitor-status').read_text() == '75'
-    assert 'old-runtime-started epoch=0' in calls(tmp_path)
-    assert Path(env['DATABASE_EPOCH_FILE']).read_text() == '0'
+    env = environment(tmp_path)
+    env.update(PROBE_OUTPUT='202610170028', HMS_ROLLBACK_SKIP_MIGRATIONS_ALLOWED='true')
+    docker = tmp_path / 'bin/docker'
+    # Launch a competing deployment from within the actual probe window.
+    script = docker.read_text().replace("if 'schema-compatibility' in a:", f"""
+if 'schema-compatibility' in a and not os.getenv('COMPETING'):
+    import subprocess
+    env = os.environ.copy()
+    env.pop('HMS_DEPLOY_LEASE_FD', None)
+    env.update(COMPETING='1', ADVANCE_SCHEMA='1')
+    result = subprocess.run([{str(candidate / 'ops/compose-v2/deploy.sh')!r}, '--skip-pull', '--skip-healthcheck'],
+                            env=env, capture_output=True, timeout=8)
+    with open({str(tmp_path / 'competitor-status')!r}, 'a') as status:
+        print(result.returncode, file=status)
+if 'schema-compatibility' in a:""")
+    docker.write_text(script)
+    result = deploy(live, env, '--skip-migrations')
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'competitor-status').read_text().splitlines() == ['75', '75']
+    assert 'up -d --no-deps hms-api' in calls(tmp_path)
+    assert not Path(env['DATABASE_EPOCH_FILE']).exists()
 
 
-def test_skip_migration_runtime_replacement_failure_uses_guarded_recovery_not_untouched_claim(tmp_path):
-    live, archive, installer, env = install_fixture(tmp_path)
-    env.update(SKIP_MIGRATIONS='true', HMS_ROLLBACK_SKIP_MIGRATIONS_ALLOWED='true', PROBE_OUTPUT='202610170028')
+def test_skip_migration_runtime_replacement_failure_records_durable_intent(tmp_path):
+    live = tmp_path / 'release'
+    release(live)
+    env = environment(tmp_path)
+    env.update(HMS_ROLLBACK_SKIP_MIGRATIONS_ALLOWED='true', PROBE_OUTPUT='202610170028')
     docker = tmp_path / 'bin/docker'
     source = docker.read_text()
     source = source.replace("if 'config' in a:", "if 'up' in a and 'hms-api' in a: sys.exit(17)\nif 'config' in a:")
     docker.write_text(source)
-    result = install(live, archive, installer, env)
+    result = deploy(live, env, '--skip-migrations')
     assert result.returncode != 0
     assert 'up -d --no-deps hms-api hms-worker frontend' in calls(tmp_path)
-    assert 'Pre-quiesce failure' not in result.stderr
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert 'old-runtime-started' not in calls(tmp_path)
-    assert [p.read_text().strip() for p in (tmp_path / '.hms-deploy-state').glob('attempt-*')] == ['quiescing']
+    assert (live / '.hms-deploy-attempt.local').read_text().strip() == 'quiescing'
 
 
 @pytest.mark.parametrize('missing_migration', ['202610170023_treatment_course_windows.sql', '202610170024_referral_response_records.sql', '202610170025_admission_moves.sql', '202610170026_referral_consultation_starts.sql', '202610170027_organization_unit_lifecycle.sql', '202610170028_storage_location_lifecycle.sql'])

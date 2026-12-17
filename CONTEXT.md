@@ -24,7 +24,8 @@ inventory, billing, and administration.
 - Current API family: `/api/v2`.
 - Current deployment direction: Oracle Cloud Always Free ARM64 VM +
   Cloudflare Tunnel (`ops/free-testing/` and `ops/free-testing/PREBUILT_RELEASES.md`),
-  operated over Tailscale SSH. GCP (`ops/gcp-staging/`) and Hetzner are inactive.
+  operated over Tailscale SSH using `./deploy` for prebuilt releases.
+  Hospital Edge uses its own offline workflow in `ops/hospital-edge/`.
 
 Rust V2 is the backend source of truth. The old Django backend is reference
 material only unless a task explicitly asks for legacy maintenance or parity

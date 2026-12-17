@@ -5,10 +5,11 @@ This kit deploys the Rust HMS V2 API and the maintained React/Vite frontend in
 frontend, `hms-api`, `hms-worker`, one-shot `hms-migrator`, Postgres,
 and PgBouncer. Redis is optional on single-replica hosts.
 
-The Oracle synthetic profile supports an explicit
-[prebuilt ARM64 release mode](../free-testing/PREBUILT_RELEASES.md). Use its
-wrapper for that mode; the GCP archive installer and generic source-build path
-do not acquire prebuilt recovery guarantees.
+The Oracle synthetic profile requires a [prebuilt ARM64 release](../free-testing/PREBUILT_RELEASES.md).
+Use [the root deployment command](../oracle/README.md) for staging. The
+generic commands below apply only to standalone Compose installations.
+[Hospital Edge](../hospital-edge/README.md) has its own offline delivery,
+startup and recovery procedures.
 
 The stack serves only `/api/v2/*` from Rust. It does not include Django admin,
 Django sessions, old API shapes, old data migration, or AI shell modules.
@@ -471,7 +472,7 @@ proxy, API and private settings together within the schema recovery rules.
 
 External PostgreSQL overlays must set `HMS_DATABASE_POOL_MODE: direct`
 on the API and provide a direct connection for the application pools.
-The Cloud SQL override sets this mode. The API uses PostgreSQL startup
+The API uses PostgreSQL startup
 options on these connections. Budget for the three API maxima, worker,
 startup, migration and any listener on the external server separately.
 Do not route direct mode through a transaction pooler.
@@ -495,7 +496,7 @@ To use the three-second sampler, add an empty `HMS_DIRECT_DATABASE_URL=`
 to the private file and recreate the API. Remove that line to re-enable
 the local listener. Clear any shell override first. The source deployment
 wrapper selects the sampler for an explicit `HMS_DATABASE_URL` in a custom
-or external database deployment. The Cloud SQL overlay does too. When
+or external database deployment. When
 using a custom external Compose override manually, set the API's
 `HMS_DIRECT_DATABASE_URL` to `""` in that override too.
 

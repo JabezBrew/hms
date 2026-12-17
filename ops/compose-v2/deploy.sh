@@ -5,12 +5,7 @@ ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 KIT_DIR="$ROOT_DIR/ops/compose-v2"
 COMPOSE_FILE="${COMPOSE_FILE:-$KIT_DIR/compose.yml}"
 COMPOSE_FILES="${COMPOSE_FILES:-$COMPOSE_FILE}"
-DEFAULT_ENV_FILE="$KIT_DIR/.env"
-if [ -z "${ENV_FILE+x}" ] && [ ! -f "$DEFAULT_ENV_FILE" ] && [ -f "$ROOT_DIR/ops/hetzner-v2/.env" ]; then
-  ENV_FILE="$ROOT_DIR/ops/hetzner-v2/.env"
-else
-  ENV_FILE="${ENV_FILE:-$DEFAULT_ENV_FILE}"
-fi
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/ops/compose-v2/.env}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
 HEALTH_INTERVAL="${HEALTH_INTERVAL:-5}"
 PUBLIC_HEALTH_TIMEOUT="${PUBLIC_HEALTH_TIMEOUT:-}"
@@ -54,7 +49,7 @@ Options:
 
 Environment overrides:
   ENV_FILE             Default: ops/compose-v2/.env
-  COMPOSE_FILE         Legacy single Compose file. Default: ops/compose-v2/compose.yml
+  COMPOSE_FILE         Single Compose file. Default: ops/compose-v2/compose.yml
   COMPOSE_FILES        Space-separated Compose files. Default: $COMPOSE_FILE
   HMS_REDIS_ADDR       Private env: blank disables Redis, redis:6379 selects redis-scale
   DATABASE_MODE        compose-postgres|external-postgres. Default: compose-postgres
@@ -257,6 +252,21 @@ validate_migration_versions() {
   done
   printf 'Refusing deploy before database migrations so schema history cannot be partially advanced.\n' >&2
   exit 1
+}
+
+# An interrupted CLI can leave a migration container alive after its host
+# lease was released. Never race or automatically stop an in-flight migration.
+require_idle_oracle_migrator() {
+  active_migrations="$(docker ps -q \
+    --filter 'label=com.docker.compose.project=hms-free-test' \
+    --filter 'label=com.docker.compose.service=hms-migrator' 2>/dev/null)" || {
+      printf 'Cannot check Oracle migration activity.\n' >&2
+      exit 1
+    }
+  if [ -n "$active_migrations" ]; then
+    printf 'Oracle migrator still running. Resolve the existing migration before deploying.\n' >&2
+    exit 1
+  fi
 }
 
 compose_config_file() {
@@ -480,8 +490,24 @@ require_file "$ENV_FILE"
 require_file "$ROOT_DIR/ops/schema-compatibility.sh"
 . "$ROOT_DIR/ops/schema-compatibility.sh"
 if [ -z "$HMS_PREBUILT_BUNDLE" ]; then hms_validate_schema_fence "$HMS_SCHEMA_FENCE_FILE"; fi
+# Reserve the Oracle overlay and project even before the first release.
+# Reject explicit selectors before a source deployment can pull a revision.
+refuse_oracle_source() {
+  printf 'Oracle requires a verified prebuilt bundle. Use ./deploy.\n' >&2
+  exit 1
+}
+if [ -z "$HMS_PREBUILT_BUNDLE" ]; then
+  if [ "${HMS_PREBUILT_PROFILE:-}" = free-testing ] ||
+     [ "${COMPOSE_PROJECT_NAME:-}" = hms-free-test ] ||
+     [ "$(env_value COMPOSE_PROJECT_NAME)" = hms-free-test ]; then
+    refuse_oracle_source
+  fi
+fi
 for compose_file in $COMPOSE_FILES; do
   require_file "$compose_file"
+  if [ -z "$HMS_PREBUILT_BUNDLE" ] && [ "$compose_file" -ef "$ROOT_DIR/ops/free-testing/compose.yml" ]; then
+    refuse_oracle_source
+  fi
 done
 
 PUBLIC_HEALTH_TIMEOUT="${PUBLIC_HEALTH_TIMEOUT:-$(env_value PUBLIC_HEALTH_TIMEOUT)}"
@@ -554,6 +580,15 @@ if [ -n "$HMS_PREBUILT_BUNDLE" ]; then
   export HMS_DEPLOYED_AT
   require_file "$ROOT_DIR/ops/prebuilt_state.py"
   prebuilt_state="$(python3 "$ROOT_DIR/ops/prebuilt_state.py" --root "$ROOT_DIR")"
+  require_idle_oracle_migrator
+  # Pin backups outside the release trees. Both headroom checks must charge
+  # the same filesystem that receives the dump.
+  if [ "${BACKUP_DIR-$prebuilt_state/backups}" != "$prebuilt_state/backups" ]; then
+    printf 'Oracle backup directory cannot be redirected.\n' >&2
+    exit 1
+  fi
+  BACKUP_DIR="$prebuilt_state/backups"
+  export BACKUP_DIR
   HMS_SCHEMA_FENCE_FILE="$prebuilt_state/schema-compatibility"
   HMS_DEPLOY_ATTEMPT_FILE="$prebuilt_state/deploy-attempt"
   HMS_PREBUILT_STATE_DIR="$prebuilt_state"
@@ -603,9 +638,8 @@ export HMS_BUILD_SHA HMS_DEPLOYED_AT
 step 'Validating Compose configuration'
 . "$KIT_DIR/redis-profile.sh"
 compose_config_file
-if [ -z "$HMS_PREBUILT_BUNDLE" ] && [ "$(compose_project_name)" = hms-free-test ]; then
-  require_file "$ROOT_DIR/ops/prebuilt_state.py"
-  python3 "$ROOT_DIR/ops/prebuilt_state.py" --root "$ROOT_DIR" --check-source-mode
+if [ -z "$HMS_PREBUILT_BUNDLE" ] && [ "$(strip_wrapping_quotes "$(compose_project_name)")" = hms-free-test ]; then
+  refuse_oracle_source
 fi
 if [ "$DATABASE_MODE" = "external-postgres" ]; then
   validate_external_postgres_compose_contract
@@ -635,7 +669,7 @@ if [ "$redis_bundled" = true ]; then
   wait_for_service redis "$HEALTH_TIMEOUT"
 fi
 
-if [ "$hms_env" = "production" ]; then
+if [ -n "$HMS_PREBUILT_BUNDLE" ] || [ "$hms_env" = "production" ]; then
   if [ "$DATABASE_MODE" = "external-postgres" ]; then
     if [ "$SKIP_BACKUP" = "true" ]; then
       if [ "$ALLOW_UNSAFE_SKIP_EXTERNAL_DB_BACKUP" = "true" ]; then
@@ -662,7 +696,7 @@ if [ "$hms_env" = "production" ]; then
   elif [ "$SKIP_BACKUP" = "true" ]; then
     printf 'WARNING: skipping production backup gate because --skip-backup was passed.\n' >&2
   else
-    step 'Running required production backup before migrations'
+    step 'Running required pinned backup before migrations'
     BACKUP_PIN=true COMPOSE_FILES="$COMPOSE_FILES" COMPOSE_FILE="$COMPOSE_FILE" ENV_FILE="$ENV_FILE" "$KIT_DIR/backup-postgres.sh"
   fi
 fi
@@ -691,6 +725,7 @@ database_epoch="$(compose run --rm -T hms-migrator hms-migrator schema-compatibi
 hms_require_runtime_compatible "$ROOT_DIR" "$database_epoch"
 hms_require_runtime_compatible "$ROOT_DIR" "$(hms_candidate_breaking_epoch "$ROOT_DIR")"
 
+if [ -n "$HMS_PREBUILT_BUNDLE" ]; then require_idle_oracle_migrator; fi
 step 'Running database migrations and baseline provisioning'
 if [ "$SKIP_MIGRATIONS" = "true" ]; then
   printf 'Skipped database migrations because SKIP_MIGRATIONS=true.\n'

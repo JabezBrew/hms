@@ -41,7 +41,7 @@ Until then, this table is the review router and escalation map.
 | Feature API adapters and generated client | Frontend/backend integration owner | contract freshness, AbortSignal, error mapping |
 | Realtime/WebSocket subscriptions | Security/backend owner | authenticated connections, PHI-safe channels, facility/patient/ward authorization |
 | Performance budgets and load harnesses | Performance owner | p95/p99, query count, payload, pool wait, evidence quality |
-| GCP/Hetzner deploys and rollback | Operations owner | health, logs, secrets, backups, rollback anchor |
+| Oracle and Hospital Edge releases and recovery | Operations owner | health, logs, secrets, backups, rollback anchor |
 | Billing/NHIS/cash workflows | Product/backend owner | ledger integrity, reversal rules, reauth, audit |
 | Inventory/controlled substances | Product/backend owner | stock integrity, discrepancy audit, witness/reauth |
 
@@ -74,7 +74,7 @@ Require operations review when a change touches:
 - compose files
 - env variables
 - public domains
-- Cloudflare/GCP/Hetzner routing
+- Cloudflare Tunnel, Tailscale SSH, or facility LAN routing
 - backups or restore commands
 - metrics/logging availability
 

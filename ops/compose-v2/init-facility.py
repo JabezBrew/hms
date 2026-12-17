@@ -69,7 +69,7 @@ def main() -> None:
     parser.add_argument("--facility-code", required=True)
     parser.add_argument("--facility-name", required=True)
     args = parser.parse_args()
-    # The deploy and backup wrappers otherwise fall back to the old Hetzner file.
+    # An abandoned settings file still signals an existing installation.
     if ("ENV_FILE" in os.environ or any(os.path.lexists(KIT.parent / kit / ".env")
             for kit in ("hetzner-v2", "free-testing", "hospital-edge"))):
         parser.error("Another deployment configuration is present. Use a clean installation directory.")

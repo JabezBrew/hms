@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tarfile
 
 import pytest
 from deployment_fixtures import copy_lease_helper
@@ -44,11 +43,6 @@ def release(root: Path, *, declared: bool = True) -> None:
     (migrations / f'{EPOCH}_storage_location_lifecycle.sql').write_text('-- fixture only\n')
     if declared:
         (root / 'ops/compose-v2/runtime-schema-epoch').write_text(EPOCH + '\n')
-    (root / 'identity.txt').write_text('candidate')
-    executable(root / 'deploy', '#!/bin/sh\nexec ops/compose-v2/deploy.sh --skip-pull --skip-healthcheck\n')
-    executable(root / 'ops/deploy.sh', '#!/bin/sh\nexit 0\n')
-    executable(root / 'ops/gcp-staging/deploy.sh', '#!/bin/sh\nexit 0\n')
-    executable(root / 'ops/gcp-staging/verify-edge.sh', '#!/bin/sh\nexit 0\n')
 
 
 def environment(tmp: Path, *, target_epoch: str = EPOCH) -> dict[str, str]:
@@ -64,14 +58,6 @@ def fail(stage):
         sys.exit(17)
 if a[0] == 'inspect':
     print('healthy'); sys.exit(0)
-if a[0] == 'ps':
-    if os.environ.get('ORPHAN') and (os.environ.get('ORPHAN_STILL_RUNNING') or not pathlib.Path(os.environ['DATABASE_EPOCH_FILE'] + '.stopped').exists()):
-        print('abcdef123456')
-    sys.exit(0)
-if a[0] == 'stop':
-    if os.environ.get('ORPHAN_STOP_FAIL'): sys.exit(19)
-    pathlib.Path(os.environ['DATABASE_EPOCH_FILE'] + '.stopped').write_text('stopped')
-    sys.exit(0)
 if a[-3:] == ['config', '--format', 'json']:
     import json
     print(json.dumps(dict(services=dict.fromkeys(('hms-api', 'hms-worker', 'hms-migrator'), dict()))))
@@ -83,10 +69,6 @@ if 'build' in a:
 if 'up' in a and 'caddy' in a:
     fail('edge'); sys.exit(0)
 if 'stop' in a:
-    if os.environ.get('DELETE_INTENT'):
-        pathlib.Path(os.environ['HMS_DEPLOY_ATTEMPT_FILE']).unlink(missing_ok=True)
-    if os.environ.get('CORRUPT_INTENT'):
-        pathlib.Path(os.environ['HMS_DEPLOY_ATTEMPT_FILE']).write_text('unknown-stage')
     fail('stop'); sys.exit(0)
 if 'ps' in a:
     if '--status' in a:
@@ -229,171 +211,35 @@ def test_skip_migrations_cannot_start_new_runtime_before_required_schema(tmp_pat
     assert 'up -d --no-deps hms-api' not in calls(tmp_path)
 
 
-def install_fixture(tmp: Path, *, old_epoch: str | None = None):
-    live = tmp / 'hms'
-    release(live)
-    (live / 'identity.txt').write_text('old')
-    declaration = live / 'ops/compose-v2/runtime-schema-epoch'
-    if old_epoch is None:
-        declaration.unlink()
-    else:
-        declaration.write_text(old_epoch + '\n')
-    executable(live / 'deploy', '''#!/bin/sh
-case "${1:-}" in
-  --help) printf '%s\\n' '--skip-migrations'; exit 0 ;;
-esac
-printf '%s\\n' old-runtime-started >> "$DOCKER_LOG"
-''')
-    candidate = tmp / 'candidate'
+def release_pair(tmp: Path, *, old_epoch: str):
+    """Stage independent trees and use a single simulated database across both."""
+    previous, candidate = tmp / 'previous', tmp / 'candidate'
+    release(previous)
     release(candidate)
-    archive = tmp / 'release.tgz'
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    installer = tmp / 'install.sh'
-    script = (REPO / 'ops/gcp-staging/install-archive.sh').read_text()
-    # Test the actual installer only in the temporary managed-root substitute.
-    original = 'if [ "$DEPLOY_ROOT" != "/opt/hms" ]; then'
-    assert script.count(original) == 1
-    executable(installer, script.replace(original, f'if [ "$DEPLOY_ROOT" != "{live}" ]; then'))
-    shutil.copy2(live / 'ops/deploy-lease.py', tmp / 'deploy-lease.py')
-    env = environment(tmp)
-    env.update(EXTERNAL_DB_BACKUP_CONFIRMED='true',
-               COMPOSE_FILES=str(live / 'ops/compose-v2/compose.yml'))
-    return live, archive, installer, env
+    (previous / 'ops/compose-v2/runtime-schema-epoch').write_text(old_epoch + '\n')
+    return previous, candidate
 
 
-def install(live, archive, installer, env):
-    return subprocess.run([str(installer), str(archive), 'synthetic-build', str(live)],
-                          env=env, text=True, capture_output=True, timeout=20)
+def assert_failed_upgrade_stays_stopped(previous, candidate, target_epoch, **probe):
+    """Failure after commit must fence an explicit attempt to restart the old release."""
+    tmp = candidate.parent
+    env = environment(tmp, target_epoch=target_epoch)
+    env.update(PROBE_OUTPUT=(previous / 'ops/compose-v2/runtime-schema-epoch').read_text().strip(),
+               FAIL_STAGE='migrate', ADVANCE_SCHEMA='1', **probe)
+    assert deploy(candidate, env).returncode != 0
+    assert Path(env['DATABASE_EPOCH_FILE']).read_text() == target_epoch
+    assert (candidate / '.hms-deploy-attempt.local').read_text() == 'quiescing\n'
+    assert (candidate / '.hms-schema-compatibility.local').read_text() == (
+        candidate / 'ops/compose-v2/runtime-schema-epoch'
+    ).read_text()
 
-
-def test_archive_prequiesce_failure_restores_source_only_without_touching_running_containers(tmp_path):
-    live, archive, installer, env = install_fixture(tmp_path)
-    env['FAIL_STAGE'] = 'build'
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    assert (live / 'identity.txt').read_text() == 'old'
-    assert 'stop --timeout' not in calls(tmp_path)
-    assert 'old-runtime-started' not in calls(tmp_path)
-    assert 'Pre-quiesce failure' in result.stderr
-
-
-def fail_archive_rename(tmp_path, env, operation):
-    executable(tmp_path / 'bin/sudo', '#!/bin/sh\nexit 1\n')
-    executable(tmp_path / 'bin/mv', f'''#!{sys.executable}
-import os, sys
-from pathlib import Path
-
-source, target = (Path(argument).name for argument in sys.argv[1:])
-failure = os.environ['FAIL_ARCHIVE_MOVE']
-if (
-    (failure == 'save-old' and target.startswith('hms.pre-deploy-'))
-    or (failure == 'install-candidate' and source == 'hms-next')
-    or (failure == 'retain-candidate' and target.startswith('hms.failed-deploy-'))
-    or (failure == 'restore-old' and source.startswith('hms.pre-deploy-'))
-):
-    sys.exit(17)
-os.execv('/bin/mv', ['mv', *sys.argv[1:]])
-''')
-    env['FAIL_ARCHIVE_MOVE'] = operation
-
-
-@pytest.mark.parametrize('operation,saved', [('save-old', False), ('install-candidate', True)])
-def test_archive_rename_failure_keeps_old_source_live_without_touching_containers(tmp_path, operation, saved):
-    live, archive, installer, env = install_fixture(tmp_path)
-    fail_archive_rename(tmp_path, env, operation)
-
-    result = install(live, archive, installer, env)
-
-    assert result.returncode != 0
-    assert (live / 'identity.txt').read_text() == 'old'
-    assert (tmp_path / 'hms-next/identity.txt').read_text() == 'candidate'
-    assert not list(tmp_path.glob('hms.pre-deploy-*'))
-    assert ('Previous tree restored' in result.stderr) is saved
-    assert calls(tmp_path) == ''
-
-
-@pytest.mark.parametrize('operation', ['retain-candidate', 'restore-old'])
-def test_archive_recovery_rename_failure_retains_both_trees_without_restarting_runtime(tmp_path, operation):
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=EPOCH)
-    fail_archive_rename(tmp_path, env, operation)
-    env.update(FAIL_STAGE='edge', ADVANCE_SCHEMA='1')
-
-    result = install(live, archive, installer, env)
-
-    assert result.returncode != 0
-    assert list(tmp_path.glob('hms.pre-deploy-*/identity.txt'))[0].read_text() == 'old'
-    if operation == 'retain-candidate':
-        assert (live / 'identity.txt').read_text() == 'candidate'
-        assert not list(tmp_path.glob('hms.failed-deploy-*'))
-    else:
-        assert not live.exists()
-        assert list(tmp_path.glob('hms.failed-deploy-*/identity.txt'))[0].read_text() == 'candidate'
-    assert 'manual source recovery required' in result.stderr
-    assert 'Previous tree restored' not in result.stderr
-    log = calls(tmp_path)
-    assert log.count('hms-migrator schema-compatibility') == 3
-    assert log.count('stop --timeout 60 hms-api hms-worker') == 2
-    assert log.rindex('stop --timeout 60 hms-api hms-worker') > log.index('up -d --no-deps --force-recreate caddy')
-    assert 'old-runtime-started' not in log
-    assert log.count('up -d --no-deps hms-api') == 1
-
-
-@pytest.mark.parametrize('failure', ['incompatible', 'older_runtime_023', 'older_runtime_024', 'older_runtime_025', 'older_runtime_026', 'older_runtime_027', 'probe_error', 'probe_malformed', 'missing_intent', 'malformed_intent', 'malformed_old_declaration'])
-def test_archive_postquiesce_uncertainty_never_restores_or_restarts_old_runtime(tmp_path, failure):
-    prior = {'malformed_old_declaration': 'unknown', 'older_runtime_023': TREATMENT_EPOCH, 'older_runtime_024': REFERRAL_EPOCH, 'older_runtime_025': ADMISSION_EPOCH, 'older_runtime_026': CONSULTATION_EPOCH, 'older_runtime_027': OLD_EPOCH}.get(failure)
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=prior)
-    env.update(FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
-    if failure == 'probe_error': env['ROLLBACK_PROBE_FAIL'] = '1'
-    if failure == 'probe_malformed': env['ROLLBACK_PROBE_OUTPUT'] = EPOCH + '\nextra'
-    if failure == 'missing_intent': env['DELETE_INTENT'] = '1'
-    if failure == 'malformed_intent': env['CORRUPT_INTENT'] = '1'
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
-    assert 'old-runtime-started' not in calls(tmp_path)
-    assert 'up -d --no-deps hms-api' not in calls(tmp_path)
-    assert 'No database restore was attempted' in result.stderr
-
-
-@pytest.mark.parametrize('old_epoch,advance', [(EPOCH, True), (OLD_EPOCH, False), (CONSULTATION_EPOCH, False), (ADMISSION_EPOCH, False), (REFERRAL_EPOCH, False), (TREATMENT_EPOCH, False), (None, False)])
-def test_archive_uses_authoritative_db_epoch_before_known_compatible_runtime_recovery(tmp_path, old_epoch, advance):
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=old_epoch)
-    env['FAIL_STAGE'] = 'migrate'
-    if old_epoch in (TREATMENT_EPOCH, REFERRAL_EPOCH, ADMISSION_EPOCH, CONSULTATION_EPOCH, OLD_EPOCH):
-        env['PROBE_OUTPUT'] = old_epoch
-    if advance: env['ADVANCE_SCHEMA'] = '1'
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    assert (live / 'identity.txt').read_text() == 'old'
-    assert calls(tmp_path).count('old-runtime-started') == 1
-    assert len(list(tmp_path.glob('hms.failed-deploy-*'))) == 1
-    assert (tmp_path / '.hms-deploy-state/schema-compatibility.local').read_text() == EPOCH + '\n'
-
-
-@pytest.mark.parametrize('failure', ['stop', 'still_running'])
-def test_archive_orphan_migrator_failure_prevents_probe_and_old_runtime_restart(tmp_path, failure):
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=EPOCH)
-    env.update(FAIL_STAGE='migrate', ADVANCE_SCHEMA='1', ORPHAN='1')
-    env['ORPHAN_STOP_FAIL' if failure == 'stop' else 'ORPHAN_STILL_RUNNING'] = '1'
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    log = calls(tmp_path)
-    assert log.count('hms-migrator schema-compatibility') == 1, 'no recovery probe runs while an orphan may still migrate'
-    assert 'old-runtime-started' not in log
-    assert 'label=com.docker.compose.project=synthetic-test' in log
-    assert 'label=com.docker.compose.service=hms-migrator' in log
-    assert 'label=com.docker.compose.oneoff=True' in log
-
-
-def test_archive_stops_only_label_scoped_orphan_before_authoritative_probe(tmp_path):
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=EPOCH)
-    env.update(FAIL_STAGE='migrate', ADVANCE_SCHEMA='1', ORPHAN='1')
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    log = calls(tmp_path)
-    assert log.index('stop --time 60 abcdef123456') < log.rindex('hms-migrator schema-compatibility') < log.index('old-runtime-started')
-    assert (live / 'identity.txt').read_text() == 'old'
+    # Explicit recovery probes the database before it may start any writers.
+    env.pop('FAIL_STAGE')
+    env.pop('ADVANCE_SCHEMA')
+    env['HMS_ROLLBACK_SKIP_MIGRATIONS_ALLOWED'] = 'true'
+    assert deploy(previous, env, '--skip-migrations').returncode != 0
+    log = calls(tmp)
+    assert log.count('run --rm hms-migrator\n') == 1
+    assert log.index('run --rm hms-migrator\n') < log.rindex('hms-migrator schema-compatibility')
+    assert 'up -d --no-deps hms-api' not in log
+    assert 'pg_restore' not in log

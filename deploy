@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-exec /bin/sh "$ROOT_DIR/ops/deploy.sh" "$@"
+umask 077
+unset PYTHONPATH PYTHONHOME
+ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
+exec python3 -B "$ROOT_DIR/ops/oracle/deploy.py" "$@"

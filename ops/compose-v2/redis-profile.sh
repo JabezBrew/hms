@@ -24,14 +24,9 @@ for compose_file in $COMPOSE_FILES; do
         *) printf 'Unexpected Redis selector for free-testing.\n' >&2; exit 1 ;;
       esac
       ;;
-    */ops/gcp-staging/compose.cloudsql.yml|ops/gcp-staging/compose.cloudsql.yml)
-      # The historical Cloud SQL archive contract always starts Redis.
-      redis_bundled=true
-      redis_addr="${redis_addr:-redis:6379}"
-      ;;
   esac
 done
-if [ "$redis_bundled" = false ] && [ "$redis_addr" = redis:6379 ]; then
+if [ "$redis_addr" = redis:6379 ]; then
   redis_bundled=true
   redis_defaults="$redis_kit/redis-scale.defaults"
 fi
@@ -63,7 +58,14 @@ hms_validate_service_model() {
   HMS_EXPECTED_REDIS_ADDR="$redis_addr" python3 -c '
 import json, os, sys
 try:
-    services = json.load(sys.stdin)["services"]
+    model = json.load(sys.stdin)
+    services = model["services"]
+    # Catch renamed overlays and project overrides even on a fresh host.
+    if not sys.argv[3] and (
+        model.get("name") == "hms-free-test"
+        or "HMS_TUNNEL_PROXY_IPV4" in services.get("caddy", {}).get("environment", {})
+    ):
+        sys.exit("Oracle requires a verified prebuilt bundle.")
     if ("redis" in services) != (sys.argv[1] == "true"):
         raise ValueError
     for name in ("hms-api", "hms-worker", "hms-migrator"):
@@ -80,7 +82,7 @@ try:
         raise ValueError
 except (ValueError, KeyError, TypeError, AttributeError, OSError):
     sys.exit("Check the API pool mode, connection budgets and timeout settings before deployment.")
-' "$redis_bundled" "$ROOT_DIR/ops/compose-v2/database_pools.py"
+' "$redis_bundled" "$ROOT_DIR/ops/compose-v2/database_pools.py" "${HMS_PREBUILT_BUNDLE:+prebuilt}"
 }
 
 # Capture the exit code separately. POSIX pipelines otherwise ignore a

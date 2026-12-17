@@ -1,10 +1,9 @@
 """Exercise proposed034 deployment fences with isolated process fixtures only.
 
 These mocks do not apply SQL, establish actual layout/guard acceptance or prove
-that an already-built033 runtime knows a future epoch. Keep033/032 suites intact.
+that an already-built033 runtime knows a future epoch. Preserve the 033/032 migration checks.
 """
 from pathlib import Path
-import tarfile
 
 import pytest
 
@@ -16,7 +15,9 @@ from test_laboratory_catalog_schema_compatibility import (
     shell,
 )
 from test_inventory_supplier_schema_compatibility import SUPPLIER_EPOCH
-from test_schema_compatibility_deploy import calls, deploy, environment, install, install_fixture
+from test_schema_compatibility_deploy import (
+    assert_failed_upgrade_stays_stopped, calls, deploy, environment, release_pair,
+)
 
 
 SNAPSHOT_EPOCH = '202611040034'
@@ -171,54 +172,38 @@ def test_skip_migrations_requires_positive034_probe_before_runtime_start(tmp_pat
     assert log.index('hms-migrator schema-compatibility') < log.index('up -d --no-deps hms-api')
 
 
-def snapshot_archive_fixture(tmp_path):
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=LABORATORY_EPOCH)
-    candidate = tmp_path / 'candidate'
+def snapshot_release_pair(tmp_path):
+    live, candidate = release_pair(tmp_path, old_epoch=LABORATORY_EPOCH)
     for migration in LABORATORY_PREDECESSORS:
         (live / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
     for migration in PREDECESSORS:
         (candidate / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
     (candidate / 'ops/compose-v2/runtime-schema-epoch').write_text(SNAPSHOT_EPOCH + '\n')
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    docker = tmp_path / 'bin/docker'
-    source = docker.read_text()
-    previous = "write_text('202610170028')"
-    assert source.count(previous) == 1
-    docker.write_text(source.replace(previous, "write_text('202611040034')"))
-    env['PROBE_OUTPUT'] = LABORATORY_EPOCH
-    return live, archive, installer, env
+    return live, candidate
 
 
 @pytest.mark.parametrize('failure', ['committed034', 'probe_error', 'probe_malformed'])
-def test034_archive_postcommit_failure_keeps033_runtime_stopped_and_never_restores_DB(tmp_path, failure):
-    live, archive, installer, env = snapshot_archive_fixture(tmp_path)
-    env.update(FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
+def test034_upgrade_postcommit_failure_keeps033_runtime_stopped_and_never_restores_DB(tmp_path, failure):
+    live, candidate = snapshot_release_pair(tmp_path)
+    probe = {}
     if failure == 'probe_error':
-        env['ROLLBACK_PROBE_FAIL'] = '1'
+        probe['ROLLBACK_PROBE_FAIL'] = '1'
     if failure == 'probe_malformed':
-        env['ROLLBACK_PROBE_OUTPUT'] = SNAPSHOT_EPOCH + '\nextra'
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    log = calls(tmp_path)
-    assert 'run --rm hms-migrator\n' in log
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
-    assert 'old-runtime-started' not in log
-    assert 'up -d --no-deps hms-api' not in log
-    assert 'No database restore was attempted' in result.stderr
-    assert 'pg_restore' not in log
+        probe['ROLLBACK_PROBE_OUTPUT'] = SNAPSHOT_EPOCH + '\nextra'
+    assert_failed_upgrade_stays_stopped(live, candidate, SNAPSHOT_EPOCH, **probe)
 
 
-def test034_archive_precommit_failure_recovers_only_verified_compatible033_source_without_DB_restore(tmp_path):
-    live, archive, installer, env = snapshot_archive_fixture(tmp_path)
-    env['FAIL_STAGE'] = 'migrate'
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
+def test034_precommit_failure_allows_explicit_verified_033_recovery_without_restore(tmp_path):
+    live, candidate = snapshot_release_pair(tmp_path)
+    env = environment(tmp_path, target_epoch=SNAPSHOT_EPOCH)
+    env.update(PROBE_OUTPUT=LABORATORY_EPOCH, FAIL_STAGE='migrate')
+    assert deploy(candidate, env).returncode != 0
+    assert 'up -d --no-deps hms-api' not in calls(tmp_path)
+    env.pop('FAIL_STAGE')
+    env['HMS_ROLLBACK_SKIP_MIGRATIONS_ALLOWED'] = 'true'
+    result = deploy(live, env, '--skip-migrations')
+    assert result.returncode == 0, result.stderr
     log = calls(tmp_path)
-    assert (live / 'identity.txt').read_text() == 'old'
-    assert log.count('old-runtime-started') == 1
     assert log.count('run --rm hms-migrator\n') == 1
+    assert log.index('run --rm hms-migrator\n') < log.rindex('hms-migrator schema-compatibility') < log.index('up -d --no-deps hms-api')
     assert 'pg_restore' not in log
-    assert len(list(tmp_path.glob('hms.failed-deploy-*'))) == 1

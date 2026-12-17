@@ -1,7 +1,6 @@
 """Exercise032 supported deployment fencing using isolated process fixtures."""
 from pathlib import Path
 import subprocess
-import tarfile
 
 import pytest
 
@@ -13,7 +12,9 @@ from test_inventory_category_schema_compatibility import (
 )
 from test_inventory_item_schema_compatibility import INVENTORY_MIGRATION
 from test_appointment_type_schema_compatibility import APPOINTMENT_MIGRATION
-from test_schema_compatibility_deploy import calls, deploy, environment, install, install_fixture
+from test_schema_compatibility_deploy import (
+    assert_failed_upgrade_stays_stopped, calls, deploy, environment, release_pair,
+)
 
 
 SUPPLIER_EPOCH = '202611020032'
@@ -129,30 +130,12 @@ def test_skip_migrations_cannot_bypass032_required_schema(tmp_path, database_epo
     assert 'up -d --no-deps hms-api' not in calls(tmp_path)
 
 
-def test032_archive_failure_after_commit_keeps031_runtime_stopped(tmp_path):
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=CATEGORY_EPOCH)
+def test032_upgrade_failure_after_commit_keeps031_runtime_stopped(tmp_path):
+    live, candidate = release_pair(tmp_path, old_epoch=CATEGORY_EPOCH)
     old_migrations = [APPOINTMENT_MIGRATION, INVENTORY_MIGRATION, CATEGORY_MIGRATION]
     for migration in old_migrations:
         (live / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
-    candidate = tmp_path / 'candidate'
     for migration in [*old_migrations, SUPPLIER_MIGRATION]:
         (candidate / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
     (candidate / 'ops/compose-v2/runtime-schema-epoch').write_text(SUPPLIER_EPOCH + '\n')
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    docker = tmp_path / 'bin/docker'
-    source = docker.read_text()
-    previous = "write_text('202610170028')"
-    assert source.count(previous) == 1
-    docker.write_text(source.replace(previous, "write_text('202611020032')"))
-    env.update(FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    log = calls(tmp_path)
-    assert 'run --rm hms-migrator\n' in log
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
-    assert 'old-runtime-started' not in log
-    assert 'up -d --no-deps hms-api' not in log
-    assert 'No database restore was attempted' in result.stderr
+    assert_failed_upgrade_stays_stopped(live, candidate, SUPPLIER_EPOCH)

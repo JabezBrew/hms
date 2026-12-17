@@ -228,7 +228,9 @@ def test_tempo_and_otlp_are_private_and_provisioned():
     assert tempo_datasource['access'] == 'proxy'
 
 
-def test_client_compose_defines_cross_stack_network_aliases():
-    compose = (REPO_ROOT / 'ops' / 'hetzner-client-vps' / 'compose.yml').read_text(encoding='utf-8')
+def test_compose_defines_api_network_alias():
+    compose = (REPO_ROOT / 'ops' / 'compose-v2' / 'compose.yml').read_text(encoding='utf-8')
 
-    assert 'hms-api' in compose
+    networks = yaml.safe_load(compose)['services']['hms-api']['networks']
+    for network in ('edge', 'internal'):
+        assert 'hms-api' in networks[network]['aliases']

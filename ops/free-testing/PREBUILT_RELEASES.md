@@ -2,8 +2,12 @@
 
 This path builds application images on the operator's Mac and runs finished
 Linux ARM64 images on the Oracle synthetic testing host. It needs no registry
-or GitHub Actions. The Rust API, worker and migrator share one image. GCP and
-the existing source-build Compose deployment remain separate entry points.
+or GitHub Actions. The Rust API, worker and migrator share one image.
+
+Run [`./deploy`](../oracle/README.md) on the Mac for routine upgrades.
+The individual commands below explain the underlying steps for first-time
+host preparation and reviewed recovery. Keep the operator configuration and
+server credentials outside the repository.
 
 The bundle is an operator-produced artifact, not a signed software supply-chain
 attestation. Transfer checksums detect corruption. Use a trusted builder and
@@ -73,15 +77,14 @@ leave writers stopped. Check the pair before deploying on the Linux host.
 
 ```sh
 cd "/opt/hms-releases/$revision"
-ENV_FILE=/opt/hms-private/free-testing.env \
-  sh ops/free-testing/deploy.sh --public \
+PYTHONDONTWRITEBYTECODE=1 ENV_FILE=/opt/hms-private/free-testing.env \
+  sh ops/free-testing/deploy.sh \
   --prebuilt-bundle "/opt/hms-bundles/$revision"
 ```
 
-Omit `--public` to retain Cloudflare Access, or use `--local-only` for loopback
-validation without a tunnel. Public mode still verifies anonymous API denial.
-Do not route this bundle through the GCP archive installer or its legacy build
-recovery path.
+This requires Cloudflare Access by default. Use `--local-only` for loopback
+validation without a tunnel. Add `--public` only for an explicitly configured
+public HMS login. Public mode still verifies anonymous API denial.
 
 ## Deployment admission and recovery
 
@@ -92,10 +95,8 @@ Caller redirection is refused. Known legacy state in the selected tree or prior
 `/opt/hms` install is conservatively copied: the highest observed fence and any
 quiescing intent survive. Original files remain untouched. Unknown or unsafe
 state requires review before services change.
-Once this project's persistent prebuilt fence, attempt or current release exists,
-the source-build entry point is refused too. Omitting the bundle flag cannot
-bypass adoption or restart an older unpinned runtime. Other Compose projects
-retain their existing source-build path.
+Every Oracle release requires a verified bundle. Do not use a generic
+Compose deployment to replace a pinned Oracle runtime.
 Before infrastructure changes, the verifier checks exact source bytes/modes,
 schema declaration, Linux ARM64 host/engine, image-archive identity, private
 configuration and disk budgets. Infrastructure images for the selected profile
@@ -140,6 +141,11 @@ The effective private configuration is checked before any transition. Missing
 images, mismatched provenance, ambient profile/configuration conflicts and
 unsupported Compose merge semantics refuse deployment. There is no compile or
 pull fallback.
+
+Oracle deployment and on-demand backups use the private shared directory
+`/opt/.hms-deploy-state/prebuilt/hms-free-test/backups` outside all release
+trees. Keep prior release-local backups and their receipts and holds intact
+until recovery coverage has been reviewed. Do not redirect the backup path.
 
 Backup, authoritative database schema probes, durable quiescing intent, writer
 drain, migration fences and post-migration readiness remain required. A second
@@ -213,22 +219,12 @@ prevents cleanup. No historical private environment is copied into the ledger:
 preserve a private configuration snapshot separately before changing settings,
 and validate it again for recovery.
 
-Inspect a scoped image-retention plan under the host lease:
-
-```sh
-python3 ops/deploy-lease.py -- python3 ops/prebuilt_retention.py plan \
-  --root "$PWD" \
-  --state /opt/.hms-deploy-state/prebuilt/hms-free-test/releases
-```
-
-After reviewing its exact `digest`, apply that same plan:
-
-```sh
-python3 ops/deploy-lease.py -- python3 ops/prebuilt_retention.py apply \
-  --root "$PWD" \
-  --state /opt/.hms-deploy-state/prebuilt/hms-free-test/releases \
-  --plan-digest REVIEWED_EXACT_DIGEST --apply
-```
+The default command requests a read-only cleanup plan after verification.
+Use `./deploy cleanup` on the Mac to review current eligibility. Apply only
+the reviewed plan with `./deploy cleanup --apply DIGEST`. No automatic image
+removal takes place. Verify the current and compatible rollback releases
+before approving removal. A blocked or empty plan does not authorize any
+deletion. A changed digest requires a new review.
 
 Apply recomputes the plan and checks every image/container reference again.
 Only exact recorded obsolete HMS transport tags with exclusive ownership are

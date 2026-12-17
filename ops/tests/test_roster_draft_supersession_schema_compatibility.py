@@ -1,7 +1,5 @@
 """Isolated process checks for the roster draft supersession deployment fence."""
 
-import tarfile
-
 import pytest
 
 from test_current_workflow_schema_compatibility import (
@@ -10,14 +8,16 @@ from test_current_workflow_schema_compatibility import (
     add_current_migrations,
 )
 from test_laboratory_catalog_schema_compatibility import shell
-from test_laboratory_ordered_definition_schema_compatibility import snapshot_archive_fixture
+from test_laboratory_ordered_definition_schema_compatibility import snapshot_release_pair
 from test_roster_price_transfer_schema_compatibility import (
     BREAKING_MIGRATIONS,
     EXCEPTIONS_EPOCH,
     add_migrations,
     release,
 )
-from test_schema_compatibility_deploy import calls, deploy, environment, install
+from test_schema_compatibility_deploy import (
+    assert_failed_upgrade_stays_stopped, calls, deploy, environment,
+)
 
 
 PREREQUISITE_MIGRATION = '202612100056_laboratory_order_clinical_notes.sql'
@@ -80,30 +80,11 @@ def test_057_drains_055_writers_and_requires_exact_post_migration_proof(tmp_path
 
 
 def test_057_post_commit_failure_keeps_055_writers_stopped(tmp_path):
-    live, archive, installer, env = snapshot_archive_fixture(tmp_path)
+    live, candidate = snapshot_release_pair(tmp_path)
     for migration in PREDECESSORS:
         (live / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
-    for tree in (live, tmp_path / 'candidate'):
+    for tree in (live, candidate):
         add_current_migrations(tree, RECONCILIATION_EPOCH)
         add_migrations(tree, EXCEPTIONS_EPOCH)
-    candidate = tmp_path / 'candidate'
     add_supersession(candidate)
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    docker = tmp_path / 'bin/docker'
-    code = docker.read_text()
-    old_write = "write_text('202611040034')"
-    assert code.count(old_write) == 1
-    docker.write_text(code.replace(old_write, f"write_text('{SUPERSESSION_EPOCH}')"))
-    env.update(PROBE_OUTPUT=EXCEPTIONS_EPOCH, FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    log = calls(tmp_path)
-    assert 'run --rm hms-migrator\n' in log
-    assert 'old-runtime-started' not in log
-    assert 'up -d --no-deps hms-api' not in log
-    assert 'pg_restore' not in log
-    assert 'No database restore was attempted' in result.stderr
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
+    assert_failed_upgrade_stays_stopped(live, candidate, SUPERSESSION_EPOCH)

@@ -1,7 +1,5 @@
 """Synthetic deployment checks for the migration sequence from 061 onward."""
 
-import tarfile
-
 import pytest
 
 from test_current_workflow_schema_compatibility import RECONCILIATION_EPOCH, add_current_migrations
@@ -9,7 +7,9 @@ from test_laboratory_catalog_schema_compatibility import shell
 from test_laboratory_ordered_definition_schema_compatibility import PREDECESSORS
 from test_medical_discharge_summary_schema_compatibility import SUMMARY_MIGRATION, add_summary
 from test_roster_price_transfer_schema_compatibility import EXCEPTIONS_EPOCH, add_migrations, release
-from test_schema_compatibility_deploy import EPOCH, REPO, calls, deploy, environment, install, install_fixture
+from test_schema_compatibility_deploy import (
+    REPO, assert_failed_upgrade_stays_stopped, calls, deploy, environment, release_pair,
+)
 
 
 MIGRATIONS = [
@@ -160,33 +160,13 @@ def test_deploy_drains_writers_and_checks_committed_epoch_before_restart(tmp_pat
     (SUMMARY_MIGRATION, '202612100063'),
     (MIGRATIONS[-2], LATEST_EPOCH),
 ])
-def test_failed_archive_after_migration_keeps_previous_writers_stopped(tmp_path, prior_migration, committed_epoch):
+def test_failed_upgrade_after_migration_keeps_previous_writers_stopped(tmp_path, prior_migration, committed_epoch):
     old_epoch = prior_migration[:12]
-    live, archive, installer, env = install_fixture(tmp_path, old_epoch=old_epoch)
-    candidate = tmp_path / 'candidate'
+    live, candidate = release_pair(tmp_path, old_epoch=old_epoch)
     for tree, through in ((live, prior_migration), (candidate, LATEST_MIGRATION)):
         for migration in PREDECESSORS:
             (tree / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
         add_current_migrations(tree, RECONCILIATION_EPOCH)
         add_migrations(tree, EXCEPTIONS_EPOCH)
         add_checkpoint_migrations(tree, through)
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    docker = tmp_path / 'bin/docker'
-    script = docker.read_text()
-    previous_write = f"write_text('{EPOCH}')"
-    assert script.count(previous_write) == 1
-    docker.write_text(script.replace(previous_write, f"write_text('{committed_epoch}')"))
-    env.update(PROBE_OUTPUT=old_epoch, FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
-
-    result = install(live, archive, installer, env)
-    log = calls(tmp_path)
-    assert result.returncode != 0
-    assert 'run --rm hms-migrator\n' in log
-    assert 'old-runtime-started' not in log
-    assert 'up -d --no-deps hms-api' not in log
-    assert 'pg_restore' not in log
-    assert 'No database restore was attempted' in result.stderr
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
+    assert_failed_upgrade_stays_stopped(live, candidate, committed_epoch)

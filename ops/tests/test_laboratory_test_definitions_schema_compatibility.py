@@ -1,17 +1,17 @@
 """Local process tests for epoch 035 admission and rollback decisions."""
 
-import tarfile
-
 import pytest
 
 from test_laboratory_catalog_schema_compatibility import shell
 from test_laboratory_ordered_definition_schema_compatibility import (
     PREDECESSORS,
     SNAPSHOT_EPOCH,
-    snapshot_archive_fixture,
+    snapshot_release_pair,
     snapshot_release,
 )
-from test_schema_compatibility_deploy import calls, deploy, environment, install
+from test_schema_compatibility_deploy import (
+    assert_failed_upgrade_stays_stopped, calls, deploy, environment,
+)
 
 
 DEFINITIONS_EPOCH = '202611050035'
@@ -90,28 +90,9 @@ def test_skip_migrations_still_requires_035(tmp_path):
 
 
 def test_035_post_commit_failure_never_restarts_034_or_restores_database(tmp_path):
-    live, archive, installer, env = snapshot_archive_fixture(tmp_path)
+    live, candidate = snapshot_release_pair(tmp_path)
     for migration in PREDECESSORS:
         (live / 'backend-rs/migrations' / migration).write_text('-- fixture only\n')
     (live / 'ops/compose-v2/runtime-schema-epoch').write_text(SNAPSHOT_EPOCH + '\n')
-    candidate = tmp_path / 'candidate'
     add_definitions_migration(candidate)
-    with tarfile.open(archive, 'w:gz') as bundle:
-        for item in candidate.iterdir():
-            bundle.add(item, arcname=item.name)
-    docker = tmp_path / 'bin/docker'
-    code = docker.read_text()
-    old_write = f"write_text('{SNAPSHOT_EPOCH}')"
-    assert code.count(old_write) == 1
-    docker.write_text(code.replace(old_write, f"write_text('{DEFINITIONS_EPOCH}')"))
-    env.update(PROBE_OUTPUT=SNAPSHOT_EPOCH, FAIL_STAGE='migrate', ADVANCE_SCHEMA='1')
-    result = install(live, archive, installer, env)
-    assert result.returncode != 0
-    log = calls(tmp_path)
-    assert 'run --rm hms-migrator\n' in log
-    assert 'old-runtime-started' not in log
-    assert 'up -d --no-deps hms-api' not in log
-    assert 'pg_restore' not in log
-    assert (live / 'identity.txt').read_text() == 'candidate'
-    assert len(list(tmp_path.glob('hms.pre-deploy-*'))) == 1
-    assert 'No database restore was attempted' in result.stderr
+    assert_failed_upgrade_stays_stopped(live, candidate, DEFINITIONS_EPOCH)

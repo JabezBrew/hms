@@ -59,6 +59,11 @@ live deployment acceptance remain separate; declarations do not establish them.
 
 ## Single-host deployment lease
 
+This dated scope records the earlier archive installer and legacy entrypoints.
+For current deployment lease, schema fence and recovery procedures see
+[Oracle prebuilt releases](../../ops/free-testing/PREBUILT_RELEASES.md)
+and [Hospital Edge](../../ops/hospital-edge/README.md).
+
 Every supported host deployment entrypoint uses the same kernel `flock` lease at
 `/opt/.hms-deploy-state/deploy.lock`. Frontdoor in-place, direct GCP/Compose,
 free-testing, legacy forwarding and archive installation all acquire it before

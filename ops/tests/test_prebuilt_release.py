@@ -705,6 +705,7 @@ def test_output_requires_private_directory_and_never_overwrites_existing_artifac
     docker = FakeDocker(bundle, monkeypatch)
     parent = bundle.root / 'public-output'
     parent.mkdir(mode=0o755)
+    parent.chmod(0o755)  # Keep the negative case public even under umask 077.
     with pytest.raises(MODULE.VerificationError, match='private directory'):
         MODULE.prepare(bundle.path, bundle.root, bundle.env, parent / 'override.yml')
     assert not docker.loaded
@@ -836,6 +837,7 @@ def test_real_process_cli_preparation_binds_model_without_build_pull_or_runtime_
     # and filesystem capacity are deterministic fixtures; every Docker command
     # crosses the actual process Interface into an isolated executable.
     lease = copy_lease_helper(bundle.root, tmp_path / 'lease-state/deploy.lock')
+    lease.chmod(0o644)  # Match the synthetic archive regardless of umask.
     candidate_module = bundle.root / 'ops/prebuilt_release.py'
     shutil.copy2(ROOT / 'ops/prebuilt_release.py', candidate_module)
     bundle.members = [(name, (bundle.root / name).read_bytes(), kind) for name, _, kind in bundle.members]
@@ -925,6 +927,7 @@ def test_git_replace_refs_cannot_substitute_committed_source_objects(bundle):
     replacement = subprocess.run(['git', '-C', str(bundle.root), 'rev-parse', 'HEAD'],
                                  check=True, capture_output=True, text=True).stdout.strip()
     subprocess.run(['git', '-C', str(bundle.root), 'reset', '--hard', revision], check=True, capture_output=True)
+    path.chmod(0o644)  # Git recreates the fixture using the caller's umask.
     subprocess.run(['git', '-C', str(bundle.root), 'replace', revision, replacement], check=True, capture_output=True)
     assert MODULE.verify_source(bundle.path, bundle.value, bundle.root) > 0
 
