@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--timeout-seconds", type=int, default=3600)
     parser.add_argument("--min-free-gib", type=float, help="explicit storage floor for the Cargo guard")
     parser.add_argument("--log-file", help="new private Cargo test log (see ops/CARGO_BUDGET.md)")
+    parser.add_argument("--setup-log-file", help="new private Cargo log for template preparation")
     parser.add_argument("cargo_args", nargs=argparse.REMAINDER, help="-- followed by cargo test arguments")
     args = parser.parse_args()
     test_args = args.cargo_args
@@ -79,7 +80,8 @@ def main():
     pg(["createdb", *server, "--maintenance-db=postgres", template])
     try:
         print("Preparing the Hospital template", flush=True)
-        status = guarded(["--", "run", "-p", "hms-db", "--example", "seed_hospital_template"])
+        setup_log = ["--log-file", args.setup_log_file] if args.setup_log_file else []
+        status = guarded(setup_log + ["--", "run", "-p", "hms-db", "--example", "seed_hospital_template"])
         if status:
             return status
         # Only our generated identifier reaches SQL. Freeze before publishing to the test processes.
