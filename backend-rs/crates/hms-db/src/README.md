@@ -28,7 +28,7 @@ Scope: SQLx repositories and database infrastructure.
 
 ## Session-bound credential ceremonies
 
-`auth/webauthn.rs` owns exact-session challenge binding, canonical facility/user/session proof locks, post-wait database-clock expiry and atomic credential/consume/audit persistence. The public enrollment/assertion endpoints retain their existing assurance semantics. See [ceremony scope](../../../../docs/v2/2026-10-16-webauthn-ceremony-scope.md).
+`auth/webauthn.rs` owns exact-session challenge binding, canonical facility/user/session proof locks, post-wait database-clock expiry and atomic credential/consume/audit persistence. The public enrollment/assertion endpoints retain their existing assurance semantics.
 
 - `laboratory_catalog.rs` and `laboratory_catalog/`: mandatory ordinary no-patient
   catalog purpose, current metadata and immutable availability originals.

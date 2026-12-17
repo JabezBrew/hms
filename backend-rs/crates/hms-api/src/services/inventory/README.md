@@ -99,8 +99,3 @@ directory/create, exact detail, correction, retire/reactivate, scalar history an
 own command receipt. Existing `GET /inventory/suppliers` remains the separate
 eight-field compatibility list. Supplier assignment, preferred/alternative
 suppliers, typed purchase-order identity and analytics remain separate work.
-[Checkpoint 26B verification](../../../../../../docs/v2/2026-11-04-checkpoint-26b-verification.md)
-records the complete local suites, frozen producer/client and finite runtime
-checks without a full-parity or deployment claim.
-Finite public-SDK/native, guarded-browser, visual and exact fixture-cleanup
-checks pass within that separately recorded local scope.

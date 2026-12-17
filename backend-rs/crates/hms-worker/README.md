@@ -56,8 +56,7 @@ worker health and metrics.
 - Each poll also performs best-effort bounded cleanup of authentication grants,
   ceremony challenges and issue budgets expired for more than a day. Child-first
   `SKIP LOCKED` batches and local database timeouts limit work; credentials,
-  sessions, audit and reviewed operator evidence are retained. See
-  `docs/v2/2026-10-17-session-factor-assurance-scope.md` at the repository root.
+  sessions, audit and reviewed operator evidence are retained.
 - Each poll prunes up to 100 expired administrative audit export payloads.
   Unexpired payloads and the original preparation audit events are retained.
   `SKIP LOCKED` and local timeouts keep cleanup from waiting on active exports.

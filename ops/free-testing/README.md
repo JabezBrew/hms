@@ -295,6 +295,25 @@ if a host firewall prevents it connecting. Preserve the rest of the domain's
 DNS records. Follow the verification evidence below to distinguish local
 preparation from the subsequent live deployment.
 
+### Cloudflare edge caching and ETag rules
+
+Live WAN checks through Cloudflare require two zone settings so deploys and
+conditional shell revalidation work as designed on challenged links:
+
+1. **Bypass cache for `/hms-static-sw.js` and `/build-info.json`:** In
+   Cloudflare **Caching → Cache Rules**, bypass edge caching for URI paths
+   `/hms-static-sw.js` and `/build-info.json`, and set **Browser Cache TTL**
+   to **Respect Existing Headers**. Otherwise Cloudflare's default 4-hour
+   Browser Cache TTL rewrites Nginx's `no-cache, must-revalidate` to
+   `max-age=14400` and can serve a stale Service Worker after a deploy.
+2. **Preserve weak HTML `ETag`s on `GET /`:** Disable Cloudflare **Scrape
+   Shield → Email Address Obfuscation** (and any HTML-rewriting feature) for
+   `staging.thehms.systems` so Caddy's `ETag: W/"..."` header on `GET /`
+   survives the edge and enables `304 Not Modified` shell revalidation.
+3. **Keep immutable `/assets/*` cached at the edge:** Hashed JS/CSS/font assets
+   carry `Cache-Control: public, max-age=31536000, immutable` and should serve
+   `cf-cache-status: HIT` from the nearest PoP.
+
 ## 4. Verify before calling it live
 
 Run `./deploy status` and `./deploy verify` on the Mac.
@@ -328,7 +347,7 @@ Disconnecting the tunnel or removing its published route stops public access.
 
 ## Verification status
 
-The [historical phase evidence](../../docs/v2/2026-10-15-phase-one-verification.md)
-describes earlier synthetic checks. Verify the current release independently
-after each deployment. This staging profile does not establish production
-capacity or clinical acceptance.
+Verify the current release independently after each deployment via
+`./deploy status`, `./deploy verify`, `/api/v2/health/ready`, and
+`/build-info.json`. This staging profile does not establish production capacity
+or clinical acceptance.

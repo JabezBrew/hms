@@ -124,8 +124,7 @@ cargo test -p hms-db
 `clinical/stock_basis.rs` owns explicit scheduled inventory units, immutable unit
 validation, active admission fences, checked quantity multiplication and shared
 actor-deadline checks. Migration016 preserves unknown legacy evidence; reviewed
-replacement courses provide the supported recovery. See
-[scope and compatibility](../../../docs/v2/2026-10-16-scheduled-stock-basis-scope.md).
+replacement courses provide the supported recovery.
 Focused tests are `scheduled_stock_basis`, `medication_lifecycle`, `prn_doses`,
 `mar_outcomes`, and `prescription_courses`; inventory/standing suites cover shared
 stock writers.
@@ -142,9 +141,8 @@ See the [retirement checks](../../../docs/v2/ward-round-retirement.md).
 `ward/admission_advisories.rs` owns proof-bearing nonblocking case follow-up and
 immutable actor-bound command recovery. Migration020 preserves separate manual
 and canonical closure outcomes; cancellation/discharge retire Pending children
-inside the existing parent transaction. See the
-[scope and compatibility](../../../docs/v2/2026-10-16-admission-advisory-scope.md)
-and focused `admission_advisories` repository tests.
+inside the existing parent transaction. Covered by focused `admission_advisories`
+repository tests.
 
 ## Clinical note evidence
 
@@ -152,8 +150,7 @@ and focused `admission_advisories` repository tests.
 commands, immutable note/template revisions and lean paged history/catalog reads.
 Migration017 preserves unknown legacy authors and owners instead of inferring
 provenance. Public API writers use these proof-bearing repositories; older plain
-helpers are limited to trusted fixture/provisioning compatibility. See the
-[note evidence scope](../../../docs/v2/2026-10-16-clinical-note-evidence-scope.md).
+helpers are limited to trusted fixture/provisioning compatibility.
 
 ## Patient Chronicle timeline
 
@@ -219,16 +216,7 @@ Retained demo evidence still refuses reset, and unavailable exact sources cause 
 whole optional seed laboratory journey to skip rather than a partial publication.
 
 Epoch 033 does not retain historical ordered-definition snapshots. The optional
-nested order result summary remains NULL; public result detail is separate and a
-selection policy for multiple specimens is queued. Snapshot capture and normal
-migrator live-layout admission before all writes remain checkpoint 28 proposals.
-See the [scope](../../../docs/v2/2026-11-04-laboratory-catalog-governance-scope.md)
-and [verification](../../../docs/v2/2026-11-04-checkpoint-27-verification.md).
-Source-confirmed self-verification, aggregate completion and malformed result/order
-facility-patient ownership gaps remain checkpoint 28 work. Reviewed source-only
-repairs and regressions await compilation, genuine baseline reproduction and
-correction validation. They are not resolved by availability governance. Final documentation supplements
-are separate from the tested component maps.
+nested order result summary remains NULL; public result detail is separate.
 
 ## Phase 28 source proposal (uncompiled and unaccepted)
 

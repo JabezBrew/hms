@@ -109,15 +109,55 @@ Do not create standalone clinical patient-data pages such as
 
 ## Performance Rules
 
-- Clinical hot paths target p99 under 200 ms unless the contract says otherwise.
+HMS is designed to stay fast on challenged, high-RTT, lossy links and low-end
+clinical workstations. Treat every extra round trip, uncached payload, or
+blocked clinical query as a regression:
+
+- Clinical hot paths target p99 under 200 ms unless `docs/performance/performance-budget.md`
+  specifies otherwise (`medium-ci-v2` is the active medium-scale CI gate).
 - List endpoints must be bounded and O(1) queries per page.
-- Select only columns needed for list DTOs.
+- Select only columns needed for list DTOs; never duplicate overlapping slices
+  or aliases on the wire (project compatibility shapes in frontend adapters).
 - Avoid N+1 queries and per-row existence/count follow-ups.
 - Use `[start, end)` timestamp ranges. Do not use `DATE(column)` filters.
 - Prefer `EXISTS` or indexed search projections over `distinct()` on join-heavy
   search.
-- Defer heavy frontend widgets, virtualize large lists, and avoid render-time
-  side effects.
+- **Conditional HTTP & hot-read caching:** Use `CachedJsonBytes::into_response_for`
+  in `backend-rs/crates/hms-api/src/response.rs` (`private, no-cache`,
+  `Vary: Authorization, Accept-Encoding`) for cacheable hot GETs and catalogs.
+  Always run full auth, session/permission, network-policy, and resource access
+  checks *before* returning `304 Not Modified`. Publish `HotReadCache` entries
+  through the `generation` fence so stale reads cannot overwrite mutations, and
+  keep frontend `conditionalReads` strictly in RAM and owner-epoch-scoped.
+- **DB bulkheads, PgBouncer & admission control:** Route heavy search,
+  analytics, and dashboard queries to `background_pool()` (`hms_background`) so
+  they never starve clinical hot paths (`hms_clinical` / `hms_auth`). Never
+  issue session-level `SET statement_timeout` through PgBouncer transaction
+  pooling — timeouts belong on the PgBouncer aliases verified in
+  `backend-rs/crates/hms-db/src/pool.rs` or transaction-scoped
+  `limit_transaction`. Classify every new `/api/v2` route in
+  `backend-rs/crates/hms-api/src/middleware/admission/classify.rs` and
+  `backend-rs/crates/hms-api/src/middleware/deadline.rs`.
+- **Rust release profile:** Keep `panic = "unwind"` in `backend-rs/Cargo.toml`
+  so per-request panic isolation contains handler failures without terminating
+  the API or worker process. Avoid `codegen-units = 1` combined with
+  `lto = "thin"` unless builder RAM exceeds 8 GiB (single-CGU ThinLTO on
+  `hms-api` OOM-kills 8 GiB Docker Desktop ARM64 VMs).
+- **Event-driven realtime:** PostgreSQL `LISTEN/NOTIFY` (`hms_realtime_v2`)
+  must emit strictly facility-scoped, zero-PHI wakeups (< 512 B) only — never
+  patient, clinical, or user data. Re-authorize every WebSocket delivery and
+  prefer exact delta patching per `docs/performance/realtime-delta-optimistic-ui-policy.md`.
+- **Frontend boot, SW & challenged-network UX:** Keep runtime config inlined
+  into `frontend/index.html` at container startup (never re-introduce a
+  render-blocking `/runtime-config.js` script tag). Keep
+  `frontend/public/hms-static-sw.js` strictly non-PHI (never intercept or cache
+  `/api/*` or authenticated payloads) and keep initial transfer within
+  `frontend/scripts/check-bundle-budget.mjs` (`175 KiB` gzip / `150 KiB` Brotli
+  including `modulepreload` and startup assets, with ECharts/zrender lazy).
+  Virtualize large lists, debounce/abort server searches, gate speculative
+  prefetching behind `useIntentPrefetch` + `useNetworkProfile`, store only
+  non-PHI loading geometry in `cockpit-cache.js`, and keep Ward Board fallback
+  polling at 30 s (backed by 0-byte `304`s) rather than delaying clinical alerts.
 
 ## Deployment And Ops
 
@@ -201,8 +241,9 @@ Frontend:
 cd frontend
 npm run lint
 npm run test:run
-npm run build
+npm run perf:ci
 npm run api:v2:generate:check
+npm run test:proxy-privacy
 ```
 
 Legacy Django tests only when explicitly working on legacy behavior:

@@ -96,7 +96,7 @@ also read [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
 - [`v2/README.md`](v2/README.md): Rust V2 spec, seed, cutover scope, and
   production-readiness files.
 - [`performance/README.md`](performance/README.md): performance budgets,
-  baseline evidence, slow-SQL follow-up, and realtime UI policy.
+  baseline evidence, ops dashboard, and realtime UI policy.
 - [`ownership/README.md`](ownership/README.md): path ownership and review
   triggers.
 - [`runbooks/README.md`](runbooks/README.md): current staging, rollback, smoke,

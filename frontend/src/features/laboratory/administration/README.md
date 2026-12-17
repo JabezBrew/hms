@@ -113,14 +113,6 @@ completion content column without changing dispatch, consent or UUID policy;
 the final rendered flow opens the newly completed note and shows its narrative.
 
 Epoch 033 does not capture historical ordered definitions. Public creation,
-definition editing/reset, composition, price, ranges and TAT remain queued.
-The optional nested order result summary remains NULL and needs a later selection
-policy; public result detail remains separate. Snapshot capture and the normal
-migrator live-layout check before all writes are checkpoint 28 proposals only.
-See [scope](../../../../../docs/v2/2026-11-04-laboratory-catalog-governance-scope.md)
-and [verification](../../../../../docs/v2/2026-11-04-checkpoint-27-verification.md).
-This documentation supplement is separate from the tested 1,819-file release map;
-the 13 existing local frontend files remain untouched and excluded from that map.
-Source-confirmed self-verification, aggregate completion and malformed result/order
-ownership gaps remain checkpoint 28 work. Reviewed source-only repairs are
-uncompiled and unrun; this availability slice does not resolve them.
+definition editing/reset, composition, price, ranges and TAT remain separate work.
+The optional nested order result summary remains NULL; public result detail
+remains separate.

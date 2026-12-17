@@ -249,5 +249,5 @@ Local schema/protocol tests do not establish a live migration or rollback drill.
 The final fresh local ops collection passes 196 tests with four existing opt-in
 skips. Actual native migration proves the100-checksum028 chain upgrades to101
 migrations/029, preserving pre-existing service and booked-care rows and repeated
-default provisioning. Full release acceptance is recorded separately in
-`2026-10-18-phase-twenty-three-verification.md`.
+default provisioning. Full release acceptance is tracked separately from this
+schema-compatibility scope.

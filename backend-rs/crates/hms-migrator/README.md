@@ -46,8 +46,8 @@ for local development, staging, demo data, and performance data.
   `--onsite-cidr`, `--offsite-mode`, `--expected-version`, `--request-id`, and
   `--reason-stdin`; none has an implicit access-granting default. Output contains
   only version, range count, and replay status. See
-  `docs/v2/2026-10-16-trusted-network-policy-scope.md` at the repository root for
-  the full reviewed operator contract.
+  [access contract rules](../../../docs/contracts/README.md#access-contract-rules)
+  for the reviewed operator contract.
 - `hms-migrator auth-readiness --facility-code ...` confirms the facility
   and reports password authentication with MFA disabled.
 - `bootstrap-factor` and `retire-factor` are unavailable in this release.

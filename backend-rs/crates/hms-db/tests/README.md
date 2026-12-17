@@ -43,17 +43,7 @@ The 618 ops cases and 25 separately executed canonical storage-guard cases total
 without reducing any required suite. Actual Cargo admission and original-six
 runner adoption remain separate pending gates.
 
-Final native attempt 17 and protected timing pass, with 326 catalog and 80 Ward
-browser checks. Selected visuals were inspected; exact cleanup removed only the
-three owned databases and conserved all 63 unrelated entries. It measures the known one-owner
-`laboratory.catalog.manage` baseline delta before asserting retained demo-refusal conservation. The optional nested
-order result remains NULL, and historical ordered-definition snapshots and normal
-migrator live-layout admission before all writes are later checkpoint 28 proposals.
-Source-confirmed self-verification, aggregate completion and malformed result/order
-ownership repairs also remain uncompiled/unrun checkpoint 28 work.
-These documentation changes supplement the tested source maps separately. See
-[scope](../../../../docs/v2/2026-11-04-laboratory-catalog-governance-scope.md) and
-[verification](../../../../docs/v2/2026-11-04-checkpoint-27-verification.md).
+The optional nested order result remains NULL; public result detail is separate.
 
 ## Phase 28 source proposal (uncompiled and unaccepted)
 

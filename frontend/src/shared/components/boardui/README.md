@@ -28,11 +28,3 @@ controlled build-size comparison are retained in local release evidence. The
 scoped positioning context retains horizontal scrolling and prevents the hidden
 Actions label from using an ancestor outside the scroll container as its
 containing block. No global overflow mask or content removal is used.
-
-[Checkpoint 26B verification](../../../../../docs/v2/2026-11-04-checkpoint-26b-verification.md)
-records actual full frontend checks and separately bounded keyboard, narrow
-viewport and visual evidence. Doctor is maintainability feedback, not security
-or accessibility certification.
-Actual keyboard/action navigation, cancel/finish focus, 320/375px contained
-scrolling/action reachability and finite light/dark visual checks pass. The
-verification retains the exact scope; it is not whole-app certification.

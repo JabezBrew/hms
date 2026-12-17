@@ -32,11 +32,9 @@ Commands bind exact actor, request UUID and current CAS state. Replay validates
 the original input before later current CAS/lifecycle and returns its original
 observations without rejoining current supplier state. Noops still append their
 receipt/audit. Definite projection lock/ownership rollback cannot publish partial
-supplier/audit/receipt changes. The configured managed budgets are 100ms lock and 1000ms statement. Measured
-query plans and loopback timing are separate from these configured limits; see
-[checkpoint 26B verification](../../../../../../docs/v2/2026-11-04-checkpoint-26b-verification.md).
-Finite native/HTTP/persistence, default-plan and conservation checks pass.
-Measured timing is loopback evidence, not a production latency promise.
+supplier/audit/receipt changes. The configured managed budgets are 100ms lock
+and 1000ms statement. Measured query plans and loopback timing are separate from
+these configured limits and are not a production latency promise.
 
 Every new non-NULL item pointer retains the exact active local supplier SHARE lock;
 supplier lifecycle uses the conflicting row lock plus the global leading UUID

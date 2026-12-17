@@ -18,6 +18,5 @@ changes discard copied clinical state; the shared opaque write-review barrier
 remains. Unknown outcomes only permit original recovery/exact retry. No automatic
 mutation retry or raw clinical query key is used. Current403 hides cached text.
 
-See `docs/v2/2026-10-16-patient-handover-scope.md` for access, persistence and
-release limitations. Focused tests are in `__tests__/`; actual generated fetch
+Focused tests are in `__tests__/`; actual generated fetch
 and Host behavior are exercised, not just mocked hook calls.

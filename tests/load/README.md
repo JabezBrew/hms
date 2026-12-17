@@ -404,13 +404,10 @@ the fixture. Other profiles cannot use it.
 
 The [May stress baseline](baselines/rust-v2-vps-edge-https-stress-after-auth-invalidation-cache.json)
 allows zero database queries for warm `GET /api/v2/auth/me` and zero
-`auth.user_auth_versions_for_facility` queries across the run. The
-[current access contract](../../docs/v2/2026-10-15-phase-three-verification.md)
-requires a durable version lookup even on a cache hit. The
+`auth.user_auth_versions_for_facility` queries across the run. The current
+access contract requires a durable version lookup even on a cache hit. The
 [auth clock test](../../backend-rs/crates/hms-api/tests/access_contracts/auth_clock_contract.rs)
 checks that lookup. Warming each session preserves the probe. The
-[Phase 2 comparison](../../docs/performance/2026-12-16-challenged-networks-phase-2.md#doctor-smoke-comparison)
-also found query overages on several routes. The
 [performance contract](../../docs/performance/performance-budget.md#regression-status-rules)
 retains the historical failures alongside the separate v2 decision.
 

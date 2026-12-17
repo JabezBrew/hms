@@ -14,11 +14,10 @@ mismatches. The 100 dashboard snapshots had p95 4.54 ms and p99 5.49 ms
 with no read-triggered refreshes. All seven roles ran against 2,500
 synthetic patients and 8,000 clinical notes.
 
-The [matched comparison](2026-12-16-phase-4-query-budgets.md) records
-5,706 → 4,206 query events and 5,906 → 3,706 checkouts across nine
-groups. The May stress comparison still fails on the warm session,
-session-version count and laboratory average. Its limits remain unchanged.
-Continue to use the May artifact for staging stress comparisons.
+The matched comparison recorded 5,706 → 4,206 query events and 5,906 → 3,706
+checkouts across nine groups. The May stress comparison still fails on the warm
+session, session-version count and laboratory average. Its limits remain
+unchanged. Continue to use the May artifact for staging stress comparisons.
 
 ## Initial 16 December 2026 medium regression check
 
@@ -33,7 +32,7 @@ dashboard trend. The local comparison differs in traffic, data and network.
 Seven query averages and the global session-version count exceeded historical
 limits. Even a warm session requires a current database version check.
 Do not disable it or replace the accepted artifact with this candidate.
-See the [Phase 4 measurements](2026-12-16-challenged-networks-phase-4.md#medium-load-and-baseline-decision)
+See [performance-budget.md](performance-budget.md#medium-ci-v2)
 and the [isolated load procedure](../../tests/load/README.md). The new
 pool-wait measurement includes validation and connection creation on
 successful SQLx checkouts. Older notes about instrumentation do not

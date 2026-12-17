@@ -257,7 +257,7 @@ actual ward and bed inventory before admitting patients.
 ### Enable writes at a new site
 
 An unconfigured network policy leaves the facility read-only. After provisioning,
-follow the [network policy contract](../../docs/v2/2026-10-16-trusted-network-policy-scope.md).
+follow the [access contract](../../docs/contracts/README.md#access-contract-rules).
 For a new site with no existing policy, replace the placeholders below with the
 installed facility code, approved client range, one retained request UUID and a
 private review-reason file. This example keeps offsite access read-only.

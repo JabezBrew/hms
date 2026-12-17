@@ -49,9 +49,8 @@ These timings cannot establish clinical latency or production capacity.
 
 The initial comparison used PostgreSQL 16.15 on an ARM64 Mac with Docker
 Desktop and other work running. Four rounds completed 448,000 measured
-transactions with zero failures. The [Phase 1 trial](../../../docs/performance/2026-12-16-challenged-networks-phase-1.md)
-also changed memory, timing and buffers and used tmpfs. Use the matched
-zstd rows here as the baseline.
+transactions with zero failures. Earlier tmpfs trials also varied memory,
+timing and buffers. Use the matched zstd rows here as the baseline.
 
 | Workload | Batch | Codec | Commits | WAL bytes | Median tx/s | p99 ms | CPU µs/tx |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |

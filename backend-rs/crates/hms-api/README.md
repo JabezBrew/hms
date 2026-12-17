@@ -249,8 +249,8 @@ CIDRs. Runtime `HMS_TRUSTED_PROXY_CIDRS` defaults to empty; forwarding headers
 never establish trust without a matching real socket peer. The central route
 guard shares its resolved context with handlers and reads the current facility
 policy once per protected request. Credential freshness does not imply strong
-MFA. See `docs/v2/2026-10-16-trusted-network-policy-scope.md` at the repository
-root for exact operations, exceptions, deadlines, bootstrap, and verification.
+MFA. See [access contract rules](../../../docs/contracts/README.md#access-contract-rules)
+for exact operations, exceptions, deadlines, and bootstrap behavior.
 
 ## Staff Onboarding Delivery
 
@@ -296,8 +296,7 @@ Public linked scheduled prescribing requires an explicit reviewed inventory-unit
 policy. MAR generation, physical issue, actual dose outcomes, stock receipt and
 catalog correction carry server-derived current authority proofs into their
 transactions. `tests/clinical_contracts/medication_stock_contract.rs` exercises real routes and
-lock-wait expiry/revocation. See the
-[scope and compatibility contract](../../../docs/v2/2026-10-16-scheduled-stock-basis-scope.md).
+lock-wait expiry/revocation.
 
 ## Clinical note evidence
 
@@ -305,8 +304,7 @@ lock-wait expiry/revocation. See the
 `services/clinical/note_records.rs` expose strict note/template command receipts,
 protected exact detail/version reads and bounded history/catalogs. Existing note
 and template GET entrypoints delegate to the same current-proof workflows; retired
-mutation shapes return typed migration guidance. See the
-[note evidence scope](../../../docs/v2/2026-10-16-clinical-note-evidence-scope.md).
+mutation shapes return typed migration guidance.
 
 ### Laboratory historical definition projection
 

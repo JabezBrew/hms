@@ -53,16 +53,7 @@ discovery locates one retained same-scope opaque request identifier, stores no
 body and requires a separate shared acknowledgment; missing/denied/ambiguous
 results preserve the barrier. Confirmed success survives refresh failure.
 
-The actual frozen Rust OpenAPI and generated client expose all eight supplier
-operations, within the 540-operation API. One complete final frontend run passes
-3,856 tests in 392 files, alongside all six gate groups/thirteen serial commands.
 The scoped BoardUI scroll container establishes a local positioning context so
 its absolute screen-reader label cannot escape into page-level overflow. The
 accessible label and real horizontal scrolling are retained.
-
-See [checkpoint 26B verification](../../../../../docs/v2/2026-11-04-checkpoint-26b-verification.md)
-for the exact source, wire, build, dependency and runtime evidence.
-Finite native/HTTP, guarded browser, visual and exact fixture-cleanup checks
-pass; see the verification for the precise local scope and retained limits.
-This is finite supplier administration, not complete procurement or Python/UI
-parity; source and component checks alone are not native or deployment acceptance.
+This is finite supplier administration, not complete procurement parity.

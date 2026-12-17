@@ -68,7 +68,7 @@ or change the stored profile.
   caller forwarding headers. The API accepts forwarding evidence only from
   Caddy at `172.30.241.2/32`. Never add an entire bridge, gateway, VPN or
   proxy to the facility's onsite networks.
-  The [facility policy](../../docs/v2/2026-10-16-trusted-network-policy-scope.md)
+  The [facility network policy](../../docs/contracts/README.md#access-contract-rules)
   is a separate check. All ordinary authorization rules still apply.
 - Supply the facility's **local HTTPS account-delivery webhook** and an
   offline-capable way to deliver its links to verified recipients. The

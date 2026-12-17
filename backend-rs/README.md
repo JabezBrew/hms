@@ -149,21 +149,10 @@ Selected visuals were inspected; exact three-database cleanup conserves all 63
 unrelated entries. These documentation supplements are separately bound to the
 executed source maps; they do not establish Linux, hardware or deployment proof.
 
-Migration 033 requires matching API/worker/migrator binaries and the deployment
+Migration 033+ requires matching API/worker/migrator binaries and the deployment
 quiesce/no-old-restart fence. API and worker check live layout before provisioning
-or serving. A live-layout check before all normal migrator provisioning/seeding/
-search work is a checkpoint 28 proposal, not a 033 guarantee. Historical ordered
-facts are not snapshotted in 033; creation, definition editing/reset, composition,
-price, ranges and TAT remain queued public features. Source-confirmed
-self-verification, aggregate completion and malformed result/order ownership gaps
-have checkpoint 28 source proposals only; no compiled/runtime fix is claimed here.
-
-See the [catalog scope](../docs/v2/2026-11-04-laboratory-catalog-governance-scope.md)
-and [checkpoint 27 verification](../docs/v2/2026-11-04-checkpoint-27-verification.md)
-for the finite contract, executed checks and remaining acceptance gates.
-Local Cargo compilation follows the [shared-target storage policy](../ops/CARGO_BUDGET.md).
-The guard has canonical lightweight test evidence; actual Cargo admission and the
-versioned original-six runner integration remain pending.
+or serving. Local Cargo compilation follows the
+[shared-target storage policy](../ops/CARGO_BUDGET.md).
 
 ## Phase 28 source proposal (uncompiled and unaccepted)
 

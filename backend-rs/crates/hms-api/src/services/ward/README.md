@@ -97,7 +97,6 @@ Patient access is checked before repository reads/writes; DTOs require an explic
 source, stable UUID and actual indication. Typed clinical denials are definite;
 generic storage/commit failures use `prn_request_unconfirmed` for refresh/review.
 PRN administration uses the existing explicit outcome workflow and recorded supply.
-See `docs/v2/2026-10-15-prn-scope.md` for lifecycle and compatibility boundaries.
 
 `fluid.rs` owns rich fluid observations, source/history authorization,
 correction/void commands, complete category summaries, server assessments, and
@@ -109,23 +108,20 @@ Treatment-header and nursing-alert reads use typed patient/admission/ward scope
 before bounded cursor pages. Handoff-header queries support only actual ward,
 shift, status and creation-time fields; no patient association is inferred.
 The critical alert preview filters open high/critical state in SQL before LIMIT.
-See `docs/v2/2026-10-16-scoped-nursing-lists.md` for access and paging semantics.
 
 Patient handover reads and writes require FullClinical plus Nursing workflow and
 original-ward assignment/all-ward authority. Every HTTP path carries a locked
 actor/session/deadline proof through the protected transaction. Lists remain lean;
 history expands one immutable revision. Intended recipient is documentation only.
-See `docs/v2/2026-10-16-patient-handover-scope.md`.
 
-General nursing task, vital, alert and monitoring APIs apply actual ward relationships before paging, explicit clinical data classes and mandatory live authority proofs. Terminal task decisions preserve first actor/time. See `docs/v2/2026-10-16-nursing-scope-and-decisions.md` for captured/current ward semantics and compatibility limits.
+General nursing task, vital, alert and monitoring APIs apply actual ward relationships before paging, explicit clinical data classes and mandatory live authority proofs. Terminal task decisions preserve first actor/time.
 
-Fluid services require `NetworkContext` deadlines on current and legacy routes. Full visibility protects rows, metadata, category totals, assessment and writes; ClinicalSummary deliberately permits only legacy scalar totals/trends. The minimal context GET verifies the selected patient/admission and returns current status/can-record facts without broader admission management access. Rule publication uses a separate explicit Admin authority proof. See [fluid access and lifetime](../../../../../../docs/v2/2026-10-16-fluid-access-lifetime-scope.md).
+Fluid services require `NetworkContext` deadlines on current and legacy routes. Full visibility protects rows, metadata, category totals, assessment and writes; ClinicalSummary deliberately permits only legacy scalar totals/trends. The minimal context GET verifies the selected patient/admission and returns current status/can-record facts without broader admission management access. Rule publication uses a separate explicit Admin authority proof.
 
 Medication services pass mandatory `NetworkContext` proof to authorized MAR/PRN
 repositories. Full bedside medication access includes ordinary patient and actual
 current ward scope. Dated treatment headers remain lean demographic metadata;
 central pharmacy retains its separate Prescription-purpose facility workflow.
-See [medication access and lifetime](../../../../../../docs/v2/2026-10-17-medication-access-scope.md).
 
 Generated medication courses are implemented in `treatment_courses.rs`. The
 workflow requires an explicit patient/admission pair and exposes protected

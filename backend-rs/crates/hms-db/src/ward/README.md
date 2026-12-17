@@ -65,8 +65,7 @@ Fluid evidence revisions and monitoring live in `fluid.rs` and `fluid/`. New
 commands append immutable paired observations/actions, reserve exact client
 requests, lock the source root, and update effective daily projections with the
 audit in one transaction. `include_closed` is a bounded review mode for voided
-roots; aggregates always use effective rows. See
-`docs/v2/2026-10-16-fluid-observation-scope.md` for policy and acceptance boundaries.
+roots; aggregates always use effective rows.
 
 Scoped treatment-header, nursing-alert and handoff queries apply typed predicates
 before deterministic timestamp/ID cursors. Patient-bearing source joins require
@@ -78,14 +77,13 @@ Patient narratives use migration015 separate from shift headers. Root→actor/se
 →ward-assignment locks fence protected reads and revisions; all API reads carry a
 DB-clock deadline. Root/revision/hashed command/PHI-free audit persist atomically.
 Selected-patient and recipient pages use one shaped data query plus a constant
-proof cost. See `docs/v2/2026-10-16-patient-handover-scope.md`.
+proof cost.
 
-General nursing task, vital, alert and monitoring APIs apply actual ward relationships before paging, explicit clinical data classes and mandatory live authority proofs. Terminal task decisions preserve first actor/time. See `docs/v2/2026-10-16-nursing-scope-and-decisions.md` for captured/current ward semantics and compatibility limits.
+General nursing task, vital, alert and monitoring APIs apply actual ward relationships before paging, explicit clinical data classes and mandatory live authority proofs. Terminal task decisions preserve first actor/time.
 
-Fluid HTTP workflows use the mandatory `FluidActor` live nursing proof and the protected helpers in `fluid/access.rs`, including legacy scalar reads. Actual admission ward predicates apply before page bounds and totals; pool-only helpers are trusted fixture/import compatibility, not HTTP authorization. See [fluid access and lifetime](../../../../../docs/v2/2026-10-16-fluid-access-lifetime-scope.md).
+Fluid HTTP workflows use the mandatory `FluidActor` live nursing proof and the protected helpers in `fluid/access.rs`, including legacy scalar reads. Actual admission ward predicates apply before page bounds and totals; pool-only helpers are trusted fixture/import compatibility, not HTTP authorization.
 
 MAR/PRN HTTP callers use authorized repository variants backed by
 `clinical::medication_access`. Rich bedside records require ordinary patient and
 current ward scope; lean dated treatment headers retain their demographic data
-class. Central pharmacy uses its distinct prescription-purpose policy. See
-[medication access and lifetime](../../../../../docs/v2/2026-10-17-medication-access-scope.md).
+class. Central pharmacy uses its distinct prescription-purpose policy.
