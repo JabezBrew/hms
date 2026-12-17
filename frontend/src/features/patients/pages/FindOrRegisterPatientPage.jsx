@@ -2,7 +2,7 @@ import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -342,6 +342,7 @@ function useFindOrRegisterPatientWorkflow() {
   const wardId = searchParams.get('ward_id') || null;
   const lookupId = searchParams.get(LOOKUP_ID_PARAM) || null;
   const [form, setForm] = useState(EMPTY_FORM);
+  const lookupRevision = useRef(0);
   const [lookupResult, setLookupResult] = useState(null);
   const [overrideReasonCode, setOverrideReasonCode] = useState('');
   const [overrideReasonNote, setOverrideReasonNote] = useState('');
@@ -355,7 +356,7 @@ function useFindOrRegisterPatientWorkflow() {
   const inpatientIntake = useInpatientIntake();
   const emergencyIntake = useEmergencyIntake();
 
-  const activeLookupResult = lookupResult || lookupSessionQuery.data || null;
+  const activeLookupResult = lookupResult || (lookupId && lookupSessionQuery.data) || null;
   const candidates = Array.isArray(activeLookupResult?.candidates) ? activeLookupResult.candidates : [];
   const hasLookup = Boolean(activeLookupResult);
   const intentLabel = intent ? INTENT_LABELS[intent] : null;
@@ -411,19 +412,27 @@ function useFindOrRegisterPatientWorkflow() {
   };
 
   const setField = (field, value) => {
+    lookupRevision.current += 1;
     setForm((current) => ({ ...current, [field]: value }));
     clearLookupSession();
   };
 
   const runLookup = async (event) => {
     event.preventDefault();
-    const result = await lookupMutation.mutateAsync({
-      ...form,
-      limit: 10,
-    });
+    const revision = ++lookupRevision.current;
+    // A failed repeat check must not leave a previous match usable for intake.
+    clearLookupSession();
+    let result;
+    try {
+      result = await lookupMutation.mutateAsync({ ...form, limit: 10 });
+    } catch {
+      if (revision === lookupRevision.current) {
+        toast.error('Patient lookup failed. Check the details and try again.');
+      }
+      return;
+    }
+    if (revision !== lookupRevision.current) return;
     setLookupResult(result);
-    setOverrideReasonCode('');
-    setOverrideReasonNote('');
     if (result?.lookup_id) {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.set(LOOKUP_ID_PARAM, result.lookup_id);

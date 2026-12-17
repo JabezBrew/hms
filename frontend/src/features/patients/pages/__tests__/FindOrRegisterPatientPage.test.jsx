@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -118,6 +118,48 @@ describe('FindOrRegisterPatientPage', () => {
     mocks.lookupSessionFetching = false;
     mocks.lookupSessionError = false;
     mocks.userRole = 'receptionist';
+  });
+
+  it('keeps the search details after a 409, discards stale matches and permits a fresh lookup', async () => {
+    const user = userEvent.setup();
+    mocks.lookupMutateAsync
+      .mockResolvedValueOnce({
+        lookup_id: 'lookup-old',
+        candidates: [{ patient_id: 'patient-1', display_name: 'Prior match' }],
+      })
+      .mockRejectedValueOnce({ status: 409, code: 'patient_identity_lookup_failed', message: 'Internal failure details' });
+    renderPage('/patients/find-or-register?intent=outpatient&clinic_id=clinic-1');
+    const code = screen.getByLabelText(/MRN \/ Hospital Number/i);
+    const check = screen.getByRole('button', { name: /Check for Existing Patient/i });
+    await user.type(code, 'MRN-001');
+    await user.click(check);
+    expect(await screen.findByText('Prior match')).toBeVisible();
+    await user.click(check);
+    expect(mocks.toastError).toHaveBeenCalledWith('Patient lookup failed. Check the details and try again.');
+    expect(code).toHaveValue('MRN-001');
+    expect(screen.queryByText('Prior match')).toBeNull();
+    expect(screen.queryByText('New Patient Registration')).toBeNull();
+    expect(mocks.outpatientMutateAsync).not.toHaveBeenCalled();
+    expect(mocks.registerMutateAsync).not.toHaveBeenCalled();
+    await user.click(check);
+    expect(await screen.findByText(/No matching records/)).toBeVisible();
+    expect(mocks.lookupMutateAsync).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores lookup responses after the search details change', async () => {
+    const user = userEvent.setup();
+    let finish;
+    mocks.lookupMutateAsync.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderPage();
+    const code = screen.getByLabelText(/MRN \/ Hospital Number/i);
+    await user.type(code, 'MRN-001');
+    await user.click(screen.getByRole('button', { name: /Check for Existing Patient/i }));
+    await user.clear(code);
+    await act(async () => {
+      finish({ lookup_id: 'lookup-old', candidates: [{ patient_id: 'patient-1', display_name: 'Prior match' }] });
+    });
+    expect(screen.queryByText('Prior match')).toBeNull();
+    expect(screen.queryByText('New Patient Registration')).toBeNull();
   });
 
   it('uses an existing outpatient candidate in the selected clinic context', async () => {

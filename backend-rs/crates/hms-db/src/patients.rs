@@ -970,7 +970,9 @@ pub async fn find_identity_candidates(
     query.push(" AND lower(last_name) = ");
     query.push_bind(last_name.as_deref().unwrap_or(""));
     query.push(" AND date_of_birth = ");
-    query.push_bind(filters.date_of_birth.unwrap_or(NaiveDate::MIN));
+    // A code-only search has no demographic match to rank. PostgreSQL cannot
+    // encode chrono's minimum date, and NULL already makes this CASE fall through.
+    query.push_bind(filters.date_of_birth);
     query.push(" THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT ");
     query.push_bind(filters.limit.clamp(1, 25));
 
