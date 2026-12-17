@@ -486,21 +486,21 @@ async fn upgrade_classifies_ambiguous_existing_copies_without_removing_direct_ac
     // Simulate the old ON CONFLICT copy: owner already held this permission,
     // whereas the limited user's row was inserted solely for a managed grant.
     for user in [owner, limited] {
-        create_permission_assignment(
-            &pool,
-            NewPermissionAssignment {
-                facility_id: facility,
-                grantee_user_id: user,
-                permission_code: PermissionCode::AdminAuthorityManage,
-                scope_type: "facility".into(),
-                scope_id: None,
-                granted_by_user_id: owner,
-                starts_at: Utc::now() - Duration::minutes(1),
-                ends_at: None,
-                reason_code: "historical_cover".into(),
-            },
-            None,
+        // Seed the pre-007 shape directly. The current assignment writer
+        // requires staff service columns introduced by migration 083.
+        sqlx::query(
+            "INSERT INTO permission_assignments (
+                id, facility_id, grantee_user_id, permission_code, scope_type,
+                granted_by_user_id, starts_at, status, reason_code
+             ) VALUES ($1, $2, $3, 'admin.authority.manage', 'facility',
+                       $4, $5, 'active', 'historical_cover')",
         )
+        .bind(Uuid::new_v4())
+        .bind(facility)
+        .bind(user)
+        .bind(owner)
+        .bind(Utc::now() - Duration::minutes(1))
+        .execute(&pool)
         .await
         .unwrap();
         sqlx::query("INSERT INTO user_permissions(user_id,permission_code) VALUES($1,'admin.authority.manage') ON CONFLICT DO NOTHING").bind(user).execute(&pool).await.unwrap();

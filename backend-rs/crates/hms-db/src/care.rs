@@ -2134,8 +2134,47 @@ pub async fn list_triage(
     rows.into_iter().map(triage_from_row).collect()
 }
 
+async fn authorize_triage_tx(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    actor: &mut lifecycle::CareActor,
+    facility_id: Uuid,
+) -> anyhow::Result<()> {
+    use hms_domain::deployment::{FeatureKey, PermissionCode};
+    if actor.identity.facility_id != facility_id {
+        return Err(lifecycle::CareLifecycleError::Unavailable.into());
+    }
+    lifecycle::purpose(
+        actor,
+        PermissionCode::NursingTaskManage,
+        FeatureKey::Emergency,
+    )?;
+    lifecycle::authority_tx(tx, actor).await
+}
+
 pub async fn create_triage(pool: &PgPool, triage: NewTriage) -> anyhow::Result<TriageListItem> {
+    create_triage_impl(pool, None, triage).await
+}
+
+pub async fn create_triage_authorized(
+    pool: &PgPool,
+    actor: lifecycle::CareActor,
+    triage: NewTriage,
+) -> anyhow::Result<TriageListItem> {
+    if actor.identity.user_id != triage.created_by_user_id {
+        return Err(lifecycle::CareLifecycleError::Unavailable.into());
+    }
+    create_triage_impl(pool, Some(actor), triage).await
+}
+
+async fn create_triage_impl(
+    pool: &PgPool,
+    mut actor: Option<lifecycle::CareActor>,
+    triage: NewTriage,
+) -> anyhow::Result<TriageListItem> {
     let mut transaction = pool.begin().await?;
+    if let Some(actor) = actor.as_mut() {
+        authorize_triage_tx(&mut transaction, actor, triage.facility_id).await?;
+    }
     let row = sqlx::query_as::<_, TriageRow>(
         r#"
         WITH inserted AS (
@@ -2212,15 +2251,24 @@ pub async fn create_triage(pool: &PgPool, triage: NewTriage) -> anyhow::Result<T
     .execute(&mut *transaction)
     .await?;
 
+    if let Some(actor) = actor.as_ref() {
+        lifecycle::deadline_tx(&mut transaction, actor).await?;
+    }
     transaction.commit().await?;
     triage_from_row(row)
 }
 
 pub async fn create_emergency_visit_with_triage(
     pool: &PgPool,
+    mut actor: lifecycle::CareActor,
     visit: NewVisit,
     triage: NewTriage,
 ) -> anyhow::Result<(VisitListItem, TriageListItem)> {
+    if actor.identity.user_id != triage.created_by_user_id
+        || actor.identity.user_id != visit.created_by_user_id
+    {
+        return Err(lifecycle::CareLifecycleError::Unavailable.into());
+    }
     if visit.id != triage.visit_id
         || visit.facility_id != triage.facility_id
         || visit.patient_id != triage.patient_id
@@ -2230,6 +2278,7 @@ pub async fn create_emergency_visit_with_triage(
 
     let clinic_id = resolve_visit_clinic_id(pool, visit.facility_id, visit.clinic_id).await?;
     let mut transaction = pool.begin().await?;
+    authorize_triage_tx(&mut transaction, &mut actor, triage.facility_id).await?;
     let mut visit_row = sqlx::query_as::<_, VisitRow>(
         r#"
         WITH inserted AS (
@@ -2341,6 +2390,7 @@ pub async fn create_emergency_visit_with_triage(
     .await?;
 
     visit_row.status = codec::encode(VisitStatus::InTriage)?;
+    lifecycle::deadline_tx(&mut transaction, &actor).await?;
     transaction.commit().await?;
     Ok((visit_from_row(visit_row)?, triage_from_row(triage_row)?))
 }
@@ -2351,6 +2401,30 @@ pub async fn assess_triage(
     triage_id: Uuid,
     assessment: TriageAssessmentRequest,
 ) -> anyhow::Result<Option<TriageListItem>> {
+    assess_triage_impl(pool, None, facility_id, triage_id, assessment).await
+}
+
+pub async fn assess_triage_authorized(
+    pool: &PgPool,
+    actor: lifecycle::CareActor,
+    triage_id: Uuid,
+    assessment: TriageAssessmentRequest,
+) -> anyhow::Result<Option<TriageListItem>> {
+    let facility_id = actor.identity.facility_id;
+    assess_triage_impl(pool, Some(actor), facility_id, triage_id, assessment).await
+}
+
+async fn assess_triage_impl(
+    pool: &PgPool,
+    mut actor: Option<lifecycle::CareActor>,
+    facility_id: Uuid,
+    triage_id: Uuid,
+    assessment: TriageAssessmentRequest,
+) -> anyhow::Result<Option<TriageListItem>> {
+    let mut transaction = pool.begin().await?;
+    if let Some(actor) = actor.as_mut() {
+        authorize_triage_tx(&mut transaction, actor, facility_id).await?;
+    }
     let acuity = assessment.acuity.map(codec::encode).transpose()?;
     let row = sqlx::query_as::<_, TriageRow>(
         r#"
@@ -2408,9 +2482,13 @@ pub async fn assess_triage(
     .bind(codec::encode(TriageStatus::Waiting)?)
     .bind(codec::encode(TriageStatus::Assigned)?)
     .bind(codec::encode(TriageStatus::Completed)?)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await?;
 
+    if let Some(actor) = actor.as_ref() {
+        lifecycle::deadline_tx(&mut transaction, actor).await?;
+    }
+    transaction.commit().await?;
     row.map(triage_from_row).transpose()
 }
 
@@ -2427,12 +2505,14 @@ impl std::error::Error for TriageAssigneeUnavailable {}
 
 pub async fn assign_triage(
     pool: &PgPool,
-    facility_id: Uuid,
+    mut actor: lifecycle::CareActor,
     triage_id: Uuid,
     patient_id: Uuid,
     assigned_to_user_id: Uuid,
 ) -> anyhow::Result<Option<TriageListItem>> {
+    let facility_id = actor.identity.facility_id;
     let mut tx = pool.begin().await?;
+    authorize_triage_tx(&mut tx, &mut actor, facility_id).await?;
     let assignee = sqlx::query_scalar::<_, Uuid>(
         r#"
         SELECT users.id
@@ -2453,6 +2533,7 @@ pub async fn assign_triage(
         return Err(TriageAssigneeUnavailable.into());
     }
 
+    lifecycle::triage_assignee_tx(&mut tx, &mut actor, assigned_to_user_id).await?;
     let row = sqlx::query_as::<_, TriageRow>(
         r#"
         WITH updated AS (
@@ -2523,6 +2604,7 @@ pub async fn assign_triage(
         return Ok(None);
     };
     let triage = triage_from_row(row)?;
+    lifecycle::deadline_tx(&mut tx, &actor).await?;
     tx.commit().await?;
     Ok(Some(triage))
 }
@@ -2532,7 +2614,28 @@ pub async fn cancel_triage(
     facility_id: Uuid,
     triage_id: Uuid,
 ) -> anyhow::Result<Option<TriageListItem>> {
+    cancel_triage_impl(pool, None, facility_id, triage_id).await
+}
+
+pub async fn cancel_triage_authorized(
+    pool: &PgPool,
+    actor: lifecycle::CareActor,
+    triage_id: Uuid,
+) -> anyhow::Result<Option<TriageListItem>> {
+    let facility_id = actor.identity.facility_id;
+    cancel_triage_impl(pool, Some(actor), facility_id, triage_id).await
+}
+
+async fn cancel_triage_impl(
+    pool: &PgPool,
+    mut actor: Option<lifecycle::CareActor>,
+    facility_id: Uuid,
+    triage_id: Uuid,
+) -> anyhow::Result<Option<TriageListItem>> {
     let mut transaction = pool.begin().await?;
+    if let Some(actor) = actor.as_mut() {
+        authorize_triage_tx(&mut transaction, actor, facility_id).await?;
+    }
     let row = sqlx::query_as::<_, TriageRow>(
         r#"
         WITH updated AS (
@@ -2605,6 +2708,9 @@ pub async fn cancel_triage(
         .await?;
     }
 
+    if let Some(actor) = actor.as_ref() {
+        lifecycle::deadline_tx(&mut transaction, actor).await?;
+    }
     transaction.commit().await?;
     row.map(triage_from_row).transpose()
 }

@@ -102,10 +102,14 @@ async fn provision_edge() -> anyhow::Result<()> {
     // This explicit command must never fall through to the ordinary baseline.
     // Validate all seed controls before connecting, including the legacy demo
     // toggle even when an explicit, disabled profile takes precedence over it.
+    let profile = match env::var("HMS_DEPLOYMENT_PROFILE")?.as_str() {
+        "clinic" => DeploymentProfile::Clinic,
+        "hospital" => DeploymentProfile::Hospital,
+        _ => bail!("Invalid hospital edge provisioning profile"),
+    };
     if env::args_os().len() != 2
         || env::var("HMS_ENV")? != "production"
         || env::var("HMS_PROVISION_BASELINE")? != "true"
-        || env::var("HMS_DEPLOYMENT_PROFILE")? != "hospital"
         || env::var("HMS_FACILITY_CODE")?.trim().is_empty()
         || env::var("HMS_FACILITY_NAME")?.trim().is_empty()
         || performance_seed_scale_from_env()?.is_some()
@@ -115,7 +119,7 @@ async fn provision_edge() -> anyhow::Result<()> {
     {
         bail!("Invalid hospital edge provisioning settings");
     }
-    let baseline = baseline_from_env(DeploymentProfile::Hospital)?;
+    let baseline = baseline_from_env(profile)?;
     let (url, max) = database_settings_from_env()?;
     let pool = hms_db::pool::connect_with_max_connections(&url, max).await?;
     hms_db::provision::provision_empty_hospital_edge(&pool, &baseline).await

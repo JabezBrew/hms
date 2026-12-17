@@ -117,6 +117,52 @@ async fn lock_identity_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyhow::Res
 
 pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyhow::Result<()> {
     lock_identity_tx(tx, actor).await?;
+    let user = actor.identity.user_id;
+    require_current_grants(tx, actor, user).await?;
+    // Credential freshness also depends on the current session's verification
+    // time. Every caller still checks the publication deadline after its work.
+    if actor
+        .identity
+        .authorization
+        .as_ref()
+        .is_some_and(|proof| proof.ordinary_reauth_required)
+    {
+        deadline_tx(tx, actor).await?;
+    }
+    Ok(())
+}
+
+/// Assignment checks the recipient's eligibility independently of the
+/// requester's authority. Both users must remain eligible through commit.
+pub(super) async fn triage_assignee_tx(
+    tx: &mut Tx<'_>,
+    actor: &mut CareActor,
+    assignee: Uuid,
+) -> anyhow::Result<()> {
+    purpose(
+        actor,
+        PermissionCode::NursingTaskManage,
+        FeatureKey::Emergency,
+    )?;
+    if assignee == actor.identity.user_id {
+        return Ok(());
+    }
+    require_current_grants(tx, actor, assignee)
+        .await
+        .map_err(|error| {
+            if error.is::<CareLifecycleError>() {
+                TriageAssigneeUnavailable.into()
+            } else {
+                error
+            }
+        })
+}
+
+async fn require_current_grants(
+    tx: &mut Tx<'_>,
+    actor: &mut CareActor,
+    user: Uuid,
+) -> anyhow::Result<()> {
     let proof = actor
         .identity
         .authorization
@@ -149,8 +195,8 @@ pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyh
         ), decision AS MATERIALIZED (
           SELECT NOT EXISTS (SELECT 1 FROM unnest($3::text[]) r(code)
             WHERE NOT EXISTS (SELECT 1 FROM effective e WHERE e.permission_code=r.code))
-            AND EXISTS (SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
-            AND EXISTS (SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key=$4)
+            AND EXISTS (SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+            AND EXISTS (SELECT 1 FROM effective_user_features WHERE user_id=$2 AND feature_key=$4)
             AND COALESCE((SELECT enabled FROM facility_feature_entitlements
               WHERE facility_id=$1 AND feature_key=$4), $5) AS allowed,
             (SELECT min(boundary) FROM user_authority_boundaries b
@@ -159,7 +205,7 @@ pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyh
         )
         SELECT allowed AND clock_timestamp() < LEAST($6::timestamptz, boundary), boundary
         FROM decision
-        "#).bind(actor.identity.facility_id).bind(actor.identity.user_id)
+        "#).bind(actor.identity.facility_id).bind(user)
             .bind(required).bind(feature).bind(feature_default).bind(proof.valid_until)
             .fetch_one(&mut **tx),
     ).await?;
@@ -169,10 +215,34 @@ pub(crate) async fn authority_tx(tx: &mut Tx<'_>, actor: &mut CareActor) -> anyh
     if let Some(boundary) = boundary {
         proof.valid_until = proof.valid_until.min(boundary);
     }
-    // Credential freshness also depends on the current session's verification
-    // time. Every caller still checks the publication deadline after its work.
-    if proof.ordinary_reauth_required {
-        deadline_tx(tx, actor).await?;
+    Ok(())
+}
+
+/// The ordinary encounter endpoint can also start emergency care. Recheck
+/// that second purpose while the session, facility and user locks are held.
+/// Historical encounter reads and completion do not start a new service.
+async fn encounter_service_tx(
+    tx: &mut Tx<'_>,
+    actor: &CareActor,
+    kind: Option<EncounterType>,
+) -> anyhow::Result<()> {
+    if !matches!(kind, Some(EncounterType::Emergency | EncounterType::Triage)) {
+        return Ok(());
+    }
+    let proof = actor
+        .identity
+        .authorization
+        .as_ref()
+        .ok_or(CareLifecycleError::Unavailable)?;
+    let default = hms_domain::capabilities::feature_flags_for_profile(proof.active_profile)
+        [&FeatureKey::Emergency];
+    let allowed: bool = observe_db_query("care.lifecycle.emergency", sqlx::query_scalar(
+        "SELECT COALESCE((SELECT enabled FROM facility_feature_entitlements
+          WHERE facility_id=$1 AND feature_key='emergency'), $3)
+          AND EXISTS (SELECT 1 FROM effective_user_features WHERE user_id=$2 AND feature_key='emergency')"
+    ).bind(actor.identity.facility_id).bind(actor.identity.user_id).bind(default).fetch_one(&mut **tx)).await?;
+    if !allowed {
+        return Err(CareLifecycleError::Unavailable.into());
     }
     Ok(())
 }
@@ -423,6 +493,13 @@ pub(crate) async fn update_encounter(
     )
     .await?;
     if let Some(actor) = actor.as_ref() {
+        // Retyping an emergency encounter and changing its visit must protect
+        // the original service as well as the requested destination.
+        let service = match current.encounter_type.as_str() {
+            "triage" | "emergency" => Some(EncounterType::Emergency),
+            _ => input.encounter_type,
+        };
+        encounter_service_tx(&mut tx, actor, service).await?;
         deadline_tx(&mut tx, actor).await?;
     }
     let visit = input.visit_id.or(current.visit_id);
@@ -549,6 +626,7 @@ pub(crate) async fn create_encounter(
     let mut tx = pool.begin().await?;
     if let Some(actor) = actor.as_mut() {
         authority_tx(&mut tx, actor).await?;
+        encounter_service_tx(&mut tx, actor, Some(input.encounter_type)).await?;
     }
     local_patient_tx(&mut tx, input.facility_id, input.patient_id).await?;
     let visit = if let Some(id) = input.visit_id {

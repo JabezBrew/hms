@@ -42,6 +42,8 @@ struct GrantRow {
     user_id: Uuid,
     display_name: String,
     permission_code: Option<String>,
+    service_features: Vec<String>,
+    patient_visibility: Option<String>,
     position_title: Option<String>,
     scope_type: String,
     starts_at: DateTime<Utc>,
@@ -57,16 +59,18 @@ SELECT pa.id, 'permission_assignment'::text AS kind, pa.grantee_user_id AS user_
        u.display_name, pa.permission_code, NULL::text AS position_title, pa.scope_type,
        pa.starts_at, pa.ends_at, pa.status, pa.revoked_at, pa.created_at,
        EXISTS (SELECT 1 FROM user_permissions up WHERE up.user_id = pa.grantee_user_id AND up.permission_code = pa.permission_code AND up.origin = 'legacy_unresolved') AS reconciliation_required,
-       pa.facility_id
+       pa.facility_id, pa.service_features, pa.patient_visibility
 FROM permission_assignments pa JOIN users u ON u.id = pa.grantee_user_id AND u.facility_id = pa.facility_id
 UNION ALL
 SELECT d.id, 'delegation', d.delegate_user_id, u.display_name, d.permission_code, NULL::text, 'facility',
        d.starts_at, d.ends_at, d.status, d.revoked_at, d.created_at,
-       EXISTS (SELECT 1 FROM user_permissions up WHERE up.user_id = d.delegate_user_id AND up.permission_code = d.permission_code AND up.origin = 'legacy_unresolved'), d.facility_id
+       EXISTS (SELECT 1 FROM user_permissions up WHERE up.user_id = d.delegate_user_id AND up.permission_code = d.permission_code AND up.origin = 'legacy_unresolved'), d.facility_id,
+       '{}'::text[], NULL::text
 FROM delegations d JOIN users u ON u.id = d.delegate_user_id AND u.facility_id = d.facility_id
 UNION ALL
 SELECT a.id, 'authority_appointment', a.user_id, u.display_name, NULL::text, p.title, 'organization_unit',
-       a.starts_at, a.ends_at, a.status, a.revoked_at, a.created_at, false, a.facility_id
+       a.starts_at, a.ends_at, a.status, a.revoked_at, a.created_at, false, a.facility_id,
+       '{}'::text[], NULL::text
 FROM authority_appointments a JOIN users u ON u.id = a.user_id AND u.facility_id = a.facility_id
 JOIN positions p ON p.id = a.position_id AND p.facility_id = a.facility_id
 "#;
@@ -105,6 +109,16 @@ pub async fn list_access_grants(
                 user_id: r.user_id,
                 display_name: r.display_name,
                 permission_code: r.permission_code.map(|v| codec::decode(&v)).transpose()?,
+                service_features: r
+                    .service_features
+                    .iter()
+                    .map(|v| codec::decode(v))
+                    .collect::<anyhow::Result<_>>()?,
+                patient_visibility: r
+                    .patient_visibility
+                    .as_deref()
+                    .map(codec::decode)
+                    .transpose()?,
                 position_title: r.position_title,
                 scope_type: r.scope_type,
                 starts_at: r.starts_at,

@@ -154,7 +154,7 @@ pub(super) async fn retain_payment_authority(
             GROUP BY permission_code
         )
         SELECT count(*)=2 AND EXISTS (
-            SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics'
+            SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics'
         ), NULLIF(min(ends_at), 'infinity'::timestamptz)
         FROM required
         "#,

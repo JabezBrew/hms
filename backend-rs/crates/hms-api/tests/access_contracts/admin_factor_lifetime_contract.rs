@@ -119,7 +119,7 @@ async fn admin_facility_wait_rechecks_feature_publication_before_persisting() {
 
 #[tokio::test]
 async fn admin_audit_wait_cannot_outlive_factor_deadline_and_rolls_back_every_effect() {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
     let pool = app.db_pool().await;
@@ -235,7 +235,7 @@ async fn policy_evidence(pool: &hms_db::PgPool, facility: Uuid) -> Value {
 
 #[tokio::test]
 async fn network_publication_audit_wait_cannot_outlive_its_exact_factor_proof() {
-    let app = app().await;
+    let app = app_with_expiry_wait().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let claims = access_claims(&token);
     let pool = app.db_pool().await;

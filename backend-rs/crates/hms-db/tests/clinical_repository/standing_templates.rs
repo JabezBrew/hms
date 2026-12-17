@@ -259,6 +259,66 @@ async fn standing_scheduler_does_not_resolve_a_template_in_another_facility() {
 }
 
 #[tokio::test]
+async fn disabled_inventory_rejects_template_edits_and_ineligible_retry_updates() {
+    let f = Fixture::new().await;
+    let due = f.create().await.summary.id;
+    let paused = f.create().await.summary.id;
+    let future = f.create().await.summary.id;
+    let cooling = f.create().await.summary.id;
+    sqlx::query("UPDATE inventory_standing_order_templates SET status='paused' WHERE id=$1")
+        .bind(paused)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE inventory_standing_order_templates SET next_run_on=current_date+7 WHERE id=$1",
+    )
+    .bind(future)
+    .execute(f.db.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE inventory_standing_order_templates SET automatic_retry_at=now()+interval '20 minutes' WHERE id=$1")
+        .bind(cooling)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO facility_feature_entitlements(facility_id,feature_key,enabled)
+         VALUES($1,'inventory',false)
+         ON CONFLICT (facility_id,feature_key) DO UPDATE SET enabled=false",
+    )
+    .bind(f.db.facility_id())
+    .execute(f.db.pool())
+    .await
+    .unwrap();
+
+    // A retry must never carry a template edit, extend a cooldown or defer future work.
+    for (id, edit_notes, hours) in [
+        (due, true, 1),
+        (due, false, 2),
+        (paused, false, 1),
+        (future, false, 1),
+        (cooling, false, 1),
+    ] {
+        let error = sqlx::query(
+            "UPDATE inventory_standing_order_templates
+             SET automatic_retry_at=now()+make_interval(hours => $3),
+                 notes=CASE WHEN $2 THEN NULL ELSE notes END
+             WHERE id=$1",
+        )
+        .bind(id)
+        .bind(edit_notes)
+        .bind(hours)
+        .execute(f.db.pool())
+        .await
+        .unwrap_err();
+        let db = error.as_database_error().unwrap();
+        assert_eq!(db.code().as_deref(), Some("23514"));
+        assert_eq!(db.constraint(), Some("hms_service_unavailable"));
+    }
+}
+
+#[tokio::test]
 async fn standing_scheduler_respects_facility_entitlement_and_reuses_the_retry_job() {
     let f = Fixture::new().await;
     let due = f.create().await;

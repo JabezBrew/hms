@@ -111,7 +111,7 @@ async fn authorize(
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM effective_user_permissions WHERE user_id = $1 AND permission_code = $2)
              AND EXISTS (SELECT 1 FROM effective_user_permissions WHERE user_id = $1 AND permission_code = 'patient.demographics.view')
-             AND EXISTS (SELECT 1 FROM user_patient_visibility WHERE user_id = $1 AND visibility = 'demographics')",
+             AND EXISTS (SELECT 1 FROM effective_user_patient_visibility WHERE user_id = $1 AND visibility = 'demographics')",
     )
     .bind(actor.identity.user_id)
     .bind(codec::encode(permission)?)

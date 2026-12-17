@@ -1508,24 +1508,64 @@ async fn foreign_child_rejects_complete_review_and_writes(table: &str) {
     } else {
         Fixture::new().await
     };
-    let detail = f.detail().await;
     let foreign = Uuid::new_v4();
     sqlx::query("INSERT INTO facilities SELECT (jsonb_populate_record(NULL::facilities,to_jsonb(f)||jsonb_build_object('id',$2::uuid,'code',$3::text))).* FROM facilities f WHERE f.id=$1")
         .bind(f.db.facility_id()).bind(foreign).bind(format!("SYN{}",foreign.simple())).execute(f.db.pool()).await.unwrap();
-    match table {
+    let detail = match table {
         "mar" => {
+            let detail = f.detail().await;
             sqlx::query("INSERT INTO medication_administrations SELECT (jsonb_populate_record(NULL::medication_administrations,to_jsonb(m)||jsonb_build_object('id',gen_random_uuid(),'facility_id',$2::uuid,'medication_name','Synthetic foreign-only medication'))).* FROM (SELECT * FROM medication_administrations WHERE medication_course_id=$1 LIMIT 1) m")
             .bind(f.course).bind(foreign).execute(f.db.pool()).await.unwrap();
+            detail
         }
         "fulfillment" => {
-            sqlx::query("INSERT INTO pharmacy_fulfillments SELECT (jsonb_populate_record(NULL::pharmacy_fulfillments,to_jsonb(f)||jsonb_build_object('id',gen_random_uuid(),'facility_id',$2::uuid,'medication_name','Synthetic foreign-only medication'))).* FROM pharmacy_fulfillments f WHERE f.id=$1")
-            .bind(f.initial).bind(foreign).execute(f.db.pool()).await.unwrap();
+            // Import the foreign fulfillment under its own course before 030
+            // starts enforcing local inventory references. Current review needs
+            // the effective visibility view introduced in 083.
+            let staging_course: Uuid = sqlx::query_scalar(
+                "INSERT INTO medication_courses
+                 SELECT (jsonb_populate_record(NULL::medication_courses, to_jsonb(c) ||
+                     jsonb_build_object('id',gen_random_uuid(),'facility_id',$2::uuid))).*
+                 FROM medication_courses c WHERE c.id=$1 RETURNING id",
+            )
+            .bind(f.course)
+            .bind(foreign)
+            .fetch_one(f.db.pool())
+            .await
+            .unwrap();
+            let child: Uuid = sqlx::query_scalar(
+                "INSERT INTO pharmacy_fulfillments
+                 SELECT (jsonb_populate_record(NULL::pharmacy_fulfillments, to_jsonb(p) ||
+                     jsonb_build_object('id',gen_random_uuid(),'facility_id',$2::uuid,
+                         'medication_course_id',$3::uuid,'medication_name','Synthetic foreign-only medication'))).*
+                 FROM pharmacy_fulfillments p WHERE p.id=$1 RETURNING id",
+            )
+            .bind(f.initial)
+            .bind(foreign)
+            .bind(staging_course)
+            .fetch_one(f.db.pool())
+            .await
+            .unwrap();
+            hms_db::migrate::run(f.db.pool()).await.unwrap();
+            let detail = f.detail().await;
+            // Introduce only the broken course link after a genuine clean
+            // review, retaining the historical facility and stock evidence.
+            let linked = sqlx::query(
+                "UPDATE pharmacy_fulfillments SET medication_course_id=$1
+                 WHERE id=$2 AND facility_id=$3 AND medication_course_id=$4",
+            )
+            .bind(f.course)
+            .bind(child)
+            .bind(foreign)
+            .bind(staging_course)
+            .execute(f.db.pool())
+            .await
+            .unwrap();
+            assert_eq!(linked.rows_affected(), 1);
+            detail
         }
         _ => unreachable!(),
-    }
-    if table == "fulfillment" {
-        hms_db::migrate::run(f.db.pool()).await.unwrap();
-    }
+    };
     let before = f.evidence().await;
     let read = repo::get_treatment_course(
         f.db.pool(),

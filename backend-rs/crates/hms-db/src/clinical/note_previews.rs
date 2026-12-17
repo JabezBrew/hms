@@ -79,9 +79,9 @@ async fn authority(
               AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at))
           )
         )
-        AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
-        AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
-        AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key=ANY($4))=2,
+        AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
+        AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+        AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key=ANY($4))=2,
         (SELECT min(boundary) FROM user_authority_boundaries b
           CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) boundaries(boundary) CROSS JOIN point n
           WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)

@@ -57,9 +57,9 @@ pub(super) async fn authority(tx: &mut Tx<'_>, a: &mut ConsultationActor) -> any
  UNION SELECT permission_code FROM permission_assignments p CROSS JOIN point n WHERE p.facility_id=$1 AND p.grantee_user_id=$2 AND p.scope_type='facility' AND p.scope_id IS NULL AND p.status='active' AND p.starts_at<=n.at AND(p.ends_at IS NULL OR p.ends_at>n.at)
  UNION SELECT permission_code FROM delegations d CROSS JOIN point n WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.status='active' AND d.starts_at<=n.at AND(d.ends_at IS NULL OR d.ends_at>n.at))
  SELECT (SELECT count(*) FROM effective WHERE permission_code IN('encounter.view','patient.demographics.view'))=2
- AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
- AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
- AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key IN('patients','referrals','encounters'))=3,
+ AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+ AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
+ AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key IN('patients','referrals','encounters'))=3,
  (SELECT count(*) FROM effective WHERE permission_code IN('encounter.manage','referral.manage'))=2,
  EXISTS(SELECT 1 FROM effective WHERE permission_code='patient.update'),
  EXISTS(SELECT 1 FROM effective WHERE permission_code='clinical_documentation.view'),

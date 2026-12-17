@@ -15,7 +15,7 @@ const OPTIONS: &str = r#"
         JOIN staff_profiles s ON (s.facility_id, s.user_id) = (u.facility_id, u.id)
         JOIN practitioner_profiles p ON (p.facility_id, p.staff_id) = (s.facility_id, s.id)
         WHERE $2 = 'clinician' AND u.facility_id = $1 AND u.is_active
-          AND EXISTS (SELECT 1 FROM user_features f WHERE f.user_id = u.id AND f.feature_key = 'referrals')
+          AND EXISTS (SELECT 1 FROM effective_user_features f WHERE f.user_id = u.id AND f.feature_key = 'referrals')
           AND (EXISTS (SELECT 1 FROM user_permissions g WHERE g.user_id = u.id AND g.permission_code = 'referral.manage')
             OR EXISTS (SELECT 1 FROM permission_assignments g WHERE (g.facility_id, g.grantee_user_id) = (u.facility_id, u.id)
                 AND g.scope_type = 'facility' AND g.scope_id IS NULL AND g.permission_code = 'referral.manage'

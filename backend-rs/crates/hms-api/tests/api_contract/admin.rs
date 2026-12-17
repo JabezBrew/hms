@@ -102,6 +102,26 @@ async fn feature_entitlements_are_admin_scoped_and_reflected_in_capabilities() {
         .iter()
         .any(|item| item["feature"] == "nursing" && item["enabled"] == true));
 
+    for companion in ["nursing", "wards"] {
+        let denied = set_service(
+            &app,
+            &access_token,
+            companion,
+            Some(false),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(denied["error"]["code"], "feature_dependency_conflict");
+    }
+    set_service(
+        &app,
+        &access_token,
+        "admissions",
+        Some(false),
+        StatusCode::OK,
+    )
+    .await;
+
     let update_response = app
         .clone()
         .oneshot(
@@ -1071,3 +1091,124 @@ async fn scripted_account_setup_webhook_url(statuses: Vec<u16>) -> String {
     });
     format!("http://{addr}/account-setup")
 }
+
+async fn set_service(
+    app: &TestApp,
+    token: &str,
+    feature: &str,
+    enabled: Option<bool>,
+    expected: StatusCode,
+) -> Value {
+    let request = Request::builder()
+        .method(if enabled.is_some() {
+            Method::PATCH
+        } else {
+            Method::DELETE
+        })
+        .uri(format!("/api/v2/admin/features/{feature}"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(match enabled {
+            Some(value) => Body::from(json!({ "enabled": value }).to_string()),
+            None => Body::empty(),
+        })
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), expected, "changing {feature}");
+    json_body(response).await
+}
+
+#[tokio::test]
+async fn feature_inpatient_group_preserves_clinic_identity_and_independent_emergency_work() {
+    let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
+    let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+    config.deployment_profile = DeploymentProfile::Clinic;
+    let app = app_with_config(config, database).await;
+    enroll_owner_test_passkey(&app).await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let pool = app.db_pool().await;
+    let facility = app.state().facility_id();
+    set_service(&app, &token, "admissions", Some(true), StatusCode::OK).await;
+    let enabled = app.state().deployment_capabilities().await.unwrap();
+    assert_eq!(enabled.deployment_profile, DeploymentProfile::Clinic);
+    for key in [
+        FeatureKey::Admissions,
+        FeatureKey::Wards,
+        FeatureKey::Nursing,
+    ] {
+        assert!(enabled.features[&key]);
+    }
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT metadata->>'feature') FROM audit_events
+         WHERE facility_id=$1 AND event_type='admin.feature_entitlement.updated'
+         AND metadata->>'feature' IN ('admissions','nursing','wards')",
+    )
+    .bind(facility)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_count, 3);
+
+    assert!(!enabled.features[&FeatureKey::Emergency]);
+    set_service(&app, &token, "emergency", Some(true), StatusCode::OK).await;
+    let inserted = sqlx::query(
+        "WITH intake AS (
+             INSERT INTO visits (id,facility_id,patient_id,status)
+             SELECT gen_random_uuid(),facility_id,id,'waiting' FROM patients WHERE facility_id=$1 LIMIT 1
+             RETURNING id,facility_id,patient_id
+         )
+         INSERT INTO triage_queue (id,facility_id,visit_id,patient_id,acuity,status)
+         SELECT gen_random_uuid(),facility_id,id,patient_id,'urgent','waiting' FROM intake"
+    ).bind(facility).execute(&pool).await.unwrap();
+    assert_eq!(inserted.rows_affected(), 1);
+    for value in [Some(false), None] {
+        let denied = set_service(&app, &token, "emergency", value, StatusCode::CONFLICT).await;
+        assert_eq!(denied["error"]["code"], "feature_open_work");
+    }
+    set_service(&app, &token, "admissions", Some(false), StatusCode::OK).await;
+    let current = app.state().deployment_capabilities().await.unwrap();
+    assert!(current.features[&FeatureKey::Emergency]);
+    for key in [
+        FeatureKey::Wards,
+        FeatureKey::Admissions,
+        FeatureKey::Nursing,
+    ] {
+        assert!(!current.features[&key]);
+    }
+}
+
+#[tokio::test]
+async fn feature_nhis_requires_billing_and_restores_it_on_activation() {
+    let app = app().await;
+    enroll_owner_test_passkey(&app).await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let denied = set_service(&app, &token, "billing", Some(false), StatusCode::CONFLICT).await;
+    assert_eq!(denied["error"]["code"], "feature_dependency_conflict");
+    set_service(&app, &token, "nhis", Some(false), StatusCode::OK).await;
+    set_service(&app, &token, "billing", Some(false), StatusCode::OK).await;
+    let denied = set_service(&app, &token, "nhis", None, StatusCode::CONFLICT).await;
+    assert_eq!(denied["error"]["code"], "feature_dependency_conflict");
+    set_service(&app, &token, "nhis", Some(true), StatusCode::OK).await;
+    let enabled = app.state().deployment_capabilities().await.unwrap();
+    assert!(enabled.features[&FeatureKey::Billing]);
+    assert!(enabled.features[&FeatureKey::Nhis]);
+}
+
+#[tokio::test]
+async fn feature_pharmacy_keeps_inventory_available_for_dispensing() {
+    let app = app().await;
+    enroll_owner_test_passkey(&app).await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let denied = set_service(&app, &token, "inventory", Some(false), StatusCode::CONFLICT).await;
+    assert_eq!(denied["error"]["code"], "feature_dependency_conflict");
+    set_service(&app, &token, "pharmacy", Some(false), StatusCode::OK).await;
+    set_service(&app, &token, "inventory", Some(false), StatusCode::OK).await;
+    set_service(&app, &token, "pharmacy", None, StatusCode::CONFLICT).await;
+    set_service(&app, &token, "pharmacy", Some(true), StatusCode::OK).await;
+    let enabled = app.state().deployment_capabilities().await.unwrap();
+    assert!(enabled.features[&FeatureKey::Inventory]);
+    assert!(enabled.features[&FeatureKey::Pharmacy]);
+}
+
+#[path = "service_shutdown.rs"]
+mod feature_shutdown;

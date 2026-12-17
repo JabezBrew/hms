@@ -191,13 +191,21 @@ pub async fn get_order_detail_authorized(
     lifecycle::authority_tx(&mut tx, &mut actor).await?;
     let facility = actor.identity.facility_id;
     let viewer = actor.identity.user_id;
+    // Direct grants retain their own row lock. The authority check above
+    // holds the user's lock and bounds this transaction by assignment expiry.
     let visibility: Option<String> = hms_observability::observe_db_query(
         "laboratory.order.clinical_visibility",
         sqlx::query_scalar(
-            "SELECT visibility FROM user_patient_visibility WHERE user_id=$1 AND visibility IN ('laboratory', 'full_clinical') ORDER BY visibility LIMIT 1 FOR SHARE NOWAIT",
+            "SELECT COALESCE(
+                (SELECT visibility FROM user_patient_visibility
+                 WHERE user_id=$1 AND visibility IN ('laboratory', 'full_clinical')
+                 ORDER BY visibility LIMIT 1 FOR SHARE NOWAIT),
+                (SELECT patient_visibility FROM active_staff_service_assignments
+                 WHERE user_id=$1 AND patient_visibility='full_clinical' LIMIT 1)
+            )",
         )
         .bind(viewer)
-        .fetch_optional(&mut *tx),
+        .fetch_one(&mut *tx),
     )
     .await?;
     if visibility.is_none() {

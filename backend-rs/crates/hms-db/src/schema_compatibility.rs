@@ -35,6 +35,8 @@ mod published_team_roster_amendments;
 mod realtime_notifications;
 mod referral_consultations;
 mod service_price_versions;
+mod service_write_guards;
+mod staff_service_assignments;
 mod stock_transfer_custody;
 mod stock_transfer_exceptions;
 mod storage_locations;
@@ -107,7 +109,9 @@ pub const DISCHARGE_BILLING_REVIEW_BREAKING_EPOCH: i64 = 202612110077;
 /// Notification-driven readers must not stop sampling with missing producers.
 pub const REALTIME_NOTIFICATIONS_BREAKING_EPOCH: i64 = 202612160078;
 pub const PASSWORD_WITNESS_BREAKING_EPOCH: i64 = 202612170081;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = PASSWORD_WITNESS_BREAKING_EPOCH;
+pub const SERVICE_WRITE_GUARDS_BREAKING_EPOCH: i64 = 202612170082;
+pub const STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH: i64 = 202612170083;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH;
 
 pub(crate) use realtime_notifications::require_realtime_layout;
 
@@ -412,6 +416,14 @@ async fn committed_extended_epochs(
             )
             .fetch_one(&mut **tx)
             .await?,
+        ),
+        (
+            SERVICE_WRITE_GUARDS_BREAKING_EPOCH,
+            service_write_guards::layout(tx).await?,
+        ),
+        (
+            STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH,
+            staff_service_assignments::layout(tx).await?,
         ),
     ];
     let mut applied = applied.iter().peekable();

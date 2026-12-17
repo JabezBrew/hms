@@ -130,13 +130,13 @@ async fn lost_handoff_response_recovers_once_after_restart_and_rechecks_authorit
         api_patch_json(
             reopened.clone(),
             &owner,
-            "/api/v2/admin/features/nursing",
+            "/api/v2/admin/features/emergency",
             json!({"enabled":false}),
         )
         .await,
     )
     .await;
-    assert!(withdrawn["data"]["feature"] == "nursing" && withdrawn["data"]["enabled"] == false);
+    assert!(withdrawn["data"]["feature"] == "emergency" && withdrawn["data"]["enabled"] == false);
     for denied in [
         api_get(reopened.clone(), &owner, &handoff.receipt_path).await,
         api_post_json(
@@ -149,7 +149,7 @@ async fn lost_handoff_response_recovers_once_after_restart_and_rechecks_authorit
     ] {
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);
         let error = json_body(denied).await;
-        assert!(error["data"].is_null() && error["error"]["code"] == "permission_denied");
+        assert!(error["data"].is_null() && error["error"]["code"] == "feature_disabled");
     }
     handoff.assert_counts(&observer, facility, 1).await;
     observer.close().await;

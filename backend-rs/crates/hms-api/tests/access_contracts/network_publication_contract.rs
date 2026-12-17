@@ -179,11 +179,11 @@ async fn join_released<T>(mut task: JoinHandle<T>, message: &'static str) -> T {
 // Query only backend relationships in the current isolated database. The PIDs
 // and query text stay in RAM; all diagnostics are static. A timeout is a harness
 // failure, not evidence that a particular lock/publication order was observed.
-async fn source_waiter(
+async fn source_waiter<T>(
     pool: &hms_db::PgPool,
     blocker_pid: i32,
     query_fragment: &'static str,
-    command: &JoinHandle<Response>,
+    command: &JoinHandle<T>,
 ) -> i32 {
     must(
         tokio::time::timeout(WallDuration::from_secs(3), async {
@@ -824,7 +824,51 @@ async fn handover_sibling_rich_read_cannot_publish_after_policy_wins_its_parent_
     .await;
 }
 
+// Encounters is a required service. Even the verified administrator cannot
+// switch it off through facility settings.
+async fn assert_encounters_required(f: &ClinicalFixture) {
+    let rejected = checked(
+        send(
+            &f.app,
+            &f.token,
+            Method::PATCH,
+            "/api/v2/admin/features/encounters".into(),
+            Some(json!({"enabled":false})),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(rejected["error"]["code"] == "feature_dependency_conflict");
+}
+
+// Exercise a concurrent withdrawal with the single-key repository fixture.
+// It uses the same facility lock, version update and audit as the admin writer.
+// The prescribing requests still cross the real HTTP and clinical interfaces.
+async fn withdraw_encounters_for_fixture(app: &TestApp, owner: Uuid) -> bool {
+    let state = app.state();
+    let facility = state.facility_id();
+    state.invalidate_auth_cache_for_facility(facility);
+    let result = hms_db::admin::update_feature_entitlement(
+        &app.db_pool().await,
+        facility,
+        FeatureKey::Encounters,
+        false,
+        owner,
+        None,
+    )
+    .await;
+    state.invalidate_auth_cache_for_facility(facility);
+    matches!(result, Ok(Some(item)) if item.feature == FeatureKey::Encounters
+        && !item.enabled && item.override_enabled == Some(false)
+        && item.updated_by_user_id == Some(owner))
+}
+
 async fn prescribing_source_feature_wait(replacement: bool) {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "changing feature entitlements requires an isolated test database"
+    );
     let mut f = ClinicalFixture::new(false).await;
     let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
     grant_test_permission(
@@ -835,6 +879,7 @@ async fn prescribing_source_feature_wait(replacement: bool) {
     .await;
     grant_test_feature(&f.app, owner, FeatureKey::Admin).await;
     f.token = login(f.app.clone(), "owner@hms.local").await.0;
+    assert_encounters_required(&f).await;
     let source = f.prescription().await;
     let source_id = id(&source, "id");
     let before = rx_evidence(&f, source_id).await;
@@ -883,22 +928,17 @@ async fn prescribing_source_feature_wait(replacement: bool) {
         .await
     });
     source_waiter(&pool, pid, "prescriptions", &command).await;
-    // Genuine privileged HTTP publication, not direct entitlement SQL. It wins
-    // while the prescribing transaction has not yet acquired its facility proof.
-    let publication = send(
-        &f.app,
-        &f.token,
-        Method::PATCH,
-        "/api/v2/admin/features/encounters".into(),
-        Some(json!({"enabled":false})),
-    )
-    .await;
+    // The withdrawal wins before the prescribing transaction takes its facility proof.
+    let withdrawn = withdraw_encounters_for_fixture(&f.app, owner).await;
     must(
         held.commit().await,
         "release source before feature assertions/joins",
     );
     let response = join_released(command, "feature-wait documentation joins").await;
-    checked(publication, StatusCode::OK).await;
+    assert!(
+        withdrawn,
+        "encounters withdrawal committed before source release"
+    );
     let after = rx_evidence(&f, source_id).await;
     eprintln!("prescribing_feature_publication replacement={} feature_disabled_before_source_release=true command_status={} business_unchanged={}", replacement, response.status().as_u16(), before == after);
     let error = checked(response, StatusCode::FORBIDDEN).await;
@@ -920,6 +960,10 @@ async fn replacement_source_wait_rechecks_feature_without_stopping_source_or_add
 
 #[tokio::test]
 async fn documented_create_retains_its_live_feature_proof_through_care_context_wait() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "changing feature entitlements requires an isolated test database"
+    );
     let mut f = ClinicalFixture::new(false).await;
     let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
     grant_test_permission(
@@ -930,6 +974,7 @@ async fn documented_create_retains_its_live_feature_proof_through_care_context_w
     .await;
     grant_test_feature(&f.app, owner, FeatureKey::Admin).await;
     f.token = login(f.app.clone(), "owner@hms.local").await.0;
+    assert_encounters_required(&f).await;
     let pool = f.app.db_pool().await;
     let encounter: Uuid = must(sqlx::query_scalar("INSERT INTO encounters(id,facility_id,patient_id,encounter_type,status,created_by_user_id) VALUES(gen_random_uuid(),$1,$2,'outpatient','in_progress',$3) RETURNING id").bind(f.app.state().facility_id()).bind(f.patient).bind(owner).fetch_one(&pool).await, "actual selected encounter created");
     let mut held = must(pool.begin().await, "documented create care barrier begins");
@@ -965,17 +1010,8 @@ async fn documented_create_retains_its_live_feature_proof_through_care_context_w
     });
     let command_pid = source_waiter(&pool, pid, "encounters", &command).await;
     let copy = f.app.clone();
-    let token = f.token.clone();
-    let publisher = tokio::spawn(async move {
-        send(
-            &copy,
-            &token,
-            Method::PATCH,
-            "/api/v2/admin/features/encounters".into(),
-            Some(json!({"enabled":false})),
-        )
-        .await
-    });
+    let publisher =
+        tokio::spawn(async move { withdraw_encounters_for_fixture(&copy, owner).await });
     source_waiter(&pool, command_pid, "facilities", &publisher).await;
     must(
         held.commit().await,
@@ -986,15 +1022,14 @@ async fn documented_create_retains_its_live_feature_proof_through_care_context_w
         StatusCode::OK,
     )
     .await;
-    checked(
+    assert!(
         join_released(
             publisher,
             "feature writer joins after prescribing proof release",
         )
         .await,
-        StatusCode::OK,
-    )
-    .await;
+        "encounters withdrawal committed after prescribing proof release"
+    );
     assert!(
         saved["data"]["instructions"] == RX_MARKER,
         "documented create persisted reviewed narrative before feature disable"

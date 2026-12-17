@@ -110,7 +110,39 @@ the write and cannot order concurrent commits. The listener must reread the
 current scoped projection and authorize delivery. A hint alone cannot supply
 client data or authorize access.
 
+## Controlled-stock reconciliation, epoch 081
+
 Migration `202612170081` renames the controlled-stock witness timestamp
 to `witness_verified_at`. The insert trigger still verifies the distinct
 witness, reviewed count, underlying entry and confirmation after preparation.
-The runtime and deployment guard require epoch `202612170081`.
+
+## Facility services and staff assignments, epochs 082 and 083
+
+An installation at epoch 081 applies 082 and then 083. Keep the existing
+078 and 081 migration files and their recorded checksums unchanged.
+
+Migration `202612170082` carries the previous nursing-based triage settings
+forward once. It preserves facility overrides and staff eligibility where
+triage was enabled. Emergency care and inpatient nursing can then change
+independently. The service write triggers lock the facility in shared mode
+and recheck the active services. A privileged service change takes the
+exclusive lock before checking for open work.
+
+When inventory is disabled, the standing stock scheduler can still set
+`automatic_retry_at` to exactly one hour after the transaction starts on a
+due, active template whose previous cooldown has expired or was never set.
+Every other field must stay unchanged. Creating a requisition still requires
+inventory access.
+
+Migration `202612170083` links selected service and visibility rights to
+their permission assignment. Existing grants start with an empty service
+list and no added visibility. The effective access views combine independent
+direct grants with currently eligible staff assignments. Revoking or expiring
+an assignment leaves other valid sources intact.
+
+The runtime and deployment guard require epoch `202612170083`. Pause writers
+and deploy the matching runtime components together. Validate the upgrade
+with `schema_compatibility`, `service_shutdown`, `service_provisioning` and
+the `standing_templates` cases in `clinical_repository`. Use the current
+rollback checks and a verified backup before considering a return to the
+previous schema.

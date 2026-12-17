@@ -97,8 +97,8 @@ async fn actor_practitioner(tx: &mut Tx<'_>, actor: &mut NoteActor) -> anyhow::R
                 WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.status='active'
                   AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at)
          ) SELECT (SELECT count(*) FROM permissions WHERE permission_code IN ('clinical_documentation.view','clinical_documentation.manage','patient.demographics.view'))=3
-             AND (SELECT count(*) FROM user_patient_visibility WHERE user_id=$2 AND visibility IN ('demographics','full_clinical'))=2
-             AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key IN ('patients','encounters','admissions'))=3,
+             AND (SELECT count(*) FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility IN ('demographics','full_clinical'))=2
+             AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key IN ('patients','encounters','admissions'))=3,
              (SELECT min(boundary) FROM user_authority_boundaries b
                 CROSS JOIN LATERAL (VALUES(b.starts_at),(b.ends_at)) boundaries(boundary)
                 CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)",

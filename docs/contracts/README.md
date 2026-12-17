@@ -14,7 +14,7 @@ Scope: durable Interfaces that code, tests, deploys, and frontend integrations r
 | Request context and access | `backend-rs/crates/hms-access/` | Security/backend owner | handlers, services, repositories, audits | from `backend-rs/`: `cargo test -p hms-access` |
 | Repository behavior | `backend-rs/crates/hms-db/` | Database owner | services, migrator, worker | focused `hms-db` tests |
 | API handler/DTO behavior | `backend-rs/crates/hms-api/tests/` | Backend owner | frontend bridge, external clients, smoke checks | focused `hms-api` contract tests |
-| Migrations and provisioning | `backend-rs/migrations/`, `hms-migrator` | Database/operations owner | deploys, seeds, restores | fresh-database migration/provisioning checks |
+| Migrations and provisioning | `backend-rs/migrations/`, `hms-migrator` | Database/operations owner | deploys, seeds, restores | fresh installation and populated upgrade checks |
 | Events and jobs | `backend-rs/crates/hms-events/`, `hms-worker` | Backend/worker owner | async workflows, projections, audits | worker tests and event contract tests |
 | Realtime subscriptions | Rust V2 WebSocket/realtime modules and `hms-access` guards | Security/backend owner | frontend realtime hooks, ward/patient dashboards, alerts | subscription authorization tests and PHI-safe channel tests |
 | Performance metrics | `docs/performance/performance-budget.md` | Performance owner | load harness, ops dashboard, deploy gates | `tests/load/scripts/run-rust-v2-regression.sh` |
@@ -76,6 +76,11 @@ Scope: durable Interfaces that code, tests, deploys, and frontend integrations r
   not be persisted in domain events, audit logs, or response bodies. Forced
   reset tokens must remain unusable until the finalization transaction commits
   session revocation, audit, and token activation.
+- The API determines the facility from the installation. Sign-in accepts
+  email and password. Public password-reset requests accept email alone.
+  Both reject a client-supplied `facility_code`, even when it matches the site.
+  An account at another facility cannot sign in or receive a reset link
+  through this installation.
 - Public password-reset requests use the configured trusted account-setup
   delivery adapter with purpose `password_reset`. Disabled delivery accepts
   generically without issuing unreachable tokens. Webhook delivery is off the
@@ -143,6 +148,29 @@ is the house-board path and requires `ward_board.view_all` or admin
 staff/authority permission; enabling the Wards feature alone must not grant
 house-board access. The `/api/v2/wards/my-board-context` resolver is the
 frontend source of truth for redirects and assigned-ward choices.
+
+The Facility services page reads effective deployment capabilities after
+each confirmed change. A `PATCH` to admissions updates wards and nursing
+in one transaction. Emergency triage retains its own feature check.
+Explicitly enabling NHIS also enables billing. Enabling pharmacy enables
+inventory. A `DELETE` resets only the named override. Incompatible
+dependencies or outstanding work return `feature_dependency_conflict` or
+`feature_open_work` respectively. The service change and guarded writes
+serialize on the facility row. See `service_shutdown`,
+`admin_contract::cases::feature_` and `facility_journeys` for the regression
+tests across both starting configurations.
+
+For access grants, `POST /api/v2/admin/permission-assignments` accepts
+explicit `service_features` and optional `patient_visibility` on compatible
+facility permissions. Assigning service or visibility rights requires
+`admin.authority.manage` and `admin.staff.manage`. Administrators cannot
+assign these rights to themselves. The rights follow the grant's effective
+dates and revocation.
+Permission-only grants retain their prior meaning. Staffing uses the bounded
+`GET /api/v2/admin/staff/ward-options` lookup for active local ward IDs,
+codes and names. It requires the Admin feature, staff management permission
+and an enabled facility ward service. Ward-board scope remains independent.
+See the `staff_service_` cases in `access_contracts`.
 
 Authorization-sensitive cache keys must include all visibility-changing scope:
 facility, user/profile, patient or ward scope, feature set, permission version,
@@ -236,6 +264,13 @@ or order identity from a frame. See the
 
 Repository Interfaces should describe product intent. SQL details should remain
 inside `hms-db`.
+
+The [facility service migrations](../../backend-rs/migrations/README.md#facility-services-and-staff-assignments-epochs-082-and-083)
+follow the committed 078 → 081 sequence. Migration 082 carries existing triage
+eligibility forward once and guards service writes. Migration 083 links staff
+assignments to service and visibility rights. Verify upgrades from populated
+078 and 081 databases with the `service_shutdown` suite. The new runtime
+requires 083 before accepting work.
 
 Invoice finalization preserves the first finalizer, named reviewer and time
 evidence and emits one finalization event. A valid repeat returns the protected
@@ -472,11 +507,13 @@ reconciliation before any retry of a possibly committed command.
 ### Hospital Edge
 
 [Hospital Edge](../../ops/hospital-edge/README.md) serves a matched release
-directly on the clinical LAN. The fresh-install provisioner admits only an
-empty database and a single bootstrap owner. Require the edge provisioning
-marker and the explicit on-site policy before serving. Trust the facility
-CA only after independent verification. Local DNS, time, TLS, authorization
-and the database remain necessary when the ISP is down.
+directly on the clinical LAN. The fresh-install provisioner accepts Outpatient
+(`clinic`) or Hospital (`hospital`) on an empty database and creates a single
+bootstrap owner. Preserve the facility code and profile across restarts and
+restores. Change services through facility settings. Require the matching
+facility, edge provisioning marker and explicit on-site policy before serving.
+Trust the facility CA only after independent verification. Local DNS, time,
+TLS, authorization and the database remain necessary when the ISP is down.
 
 On a pinned same-origin deployment, the anonymous liveness probe can keep
 the UI connected to the LAN when the browser reports a WAN outage. It
@@ -506,9 +543,11 @@ average of V2 request time to response headers. The average has no route,
 patient or request labels. It never changes network admission, server time,
 write permissions, or session validity.
 
-Clinical speculation runs only on a fast link. Routine polling intervals
+Clinical speculation runs only on a fast link. Non-urgent polling intervals
 double on constrained connections, quadruple on poor connections and pause
-offline. Keep urgent monitoring, explicit refreshes, WebSocket authorization
+offline. While online and authorized, the visible Ward Board, My Work
+clinical preview and open referral previews keep a maximum 30-second polling
+interval even on a slow link. Keep explicit refreshes, WebSocket authorization
 and reconnect checks independent of this adjustment. Numeric summaries and
 actions must remain available while optional charts wait to mount.
 

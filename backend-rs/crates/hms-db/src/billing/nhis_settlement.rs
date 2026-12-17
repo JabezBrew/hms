@@ -113,7 +113,7 @@ async fn authorize(
              SELECT 1 FROM effective_user_permissions
              WHERE user_id = $1 AND permission_code = 'patient.demographics.view'
          ) AND EXISTS (
-             SELECT 1 FROM user_patient_visibility
+             SELECT 1 FROM effective_user_patient_visibility
              WHERE user_id = $1 AND visibility = 'demographics'
          )",
     )

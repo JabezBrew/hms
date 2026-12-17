@@ -774,8 +774,8 @@ async fn admit_patient_inner(
           UNION SELECT d.permission_code FROM delegations d CROSS JOIN point n WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.status='active' AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at))
         SELECT EXISTS(SELECT 1 FROM effective WHERE permission_code='admission.manage')
           AND EXISTS(SELECT 1 FROM effective WHERE permission_code='patient.demographics.view')
-          AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
-          AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key IN('patients','admissions'))=2,
+          AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+          AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key IN('patients','admissions'))=2,
           (SELECT min(boundary) FROM user_authority_boundaries b CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) v(boundary) CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)
         "#).bind(admission.facility_id).bind(actor.user_id).fetch_one(&mut *transaction)).await?;
         if !allowed {

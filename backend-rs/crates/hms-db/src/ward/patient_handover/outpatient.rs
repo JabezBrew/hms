@@ -118,9 +118,9 @@ async fn verify_clinical(tx: &mut Tx<'_>, actor: &mut HandoverActor) -> anyhow::
                   AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at)
          ) SELECT NOT EXISTS (SELECT 1 FROM unnest($3::text[]) required(code)
              WHERE NOT EXISTS (SELECT 1 FROM effective e WHERE e.permission_code=required.code))
-             AND (SELECT count(*) FROM user_patient_visibility WHERE user_id=$2
+             AND (SELECT count(*) FROM effective_user_patient_visibility WHERE user_id=$2
                     AND visibility IN ('demographics','full_clinical'))=2
-             AND (SELECT count(*) FROM user_features WHERE user_id=$2
+             AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2
                     AND feature_key IN ('patients','encounters','nursing'))=3,
              (SELECT min(boundary) FROM user_authority_boundaries b
                 CROSS JOIN LATERAL (VALUES(b.starts_at),(b.ends_at)) boundaries(boundary)

@@ -112,8 +112,8 @@ async fn inbox_roles(
                           AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at)
                 )
                 SELECT ARRAY(SELECT permission_code FROM effective),
-                       ARRAY(SELECT feature_key FROM user_features WHERE user_id=$2),
-                       (SELECT count(*)=2 FROM user_patient_visibility WHERE user_id=$2
+                       ARRAY(SELECT feature_key FROM effective_user_features WHERE user_id=$2),
+                       (SELECT count(*)=2 FROM effective_user_patient_visibility WHERE user_id=$2
                            AND visibility IN ('demographics','full_clinical')),
                        (SELECT min(boundary) FROM user_authority_boundaries b
                           CROSS JOIN LATERAL (VALUES(b.starts_at),(b.ends_at)) bounds(boundary)

@@ -85,6 +85,10 @@ pub fn routes() -> Router<AppState> {
             get(admin::staff_filter_facets),
         )
         .route(
+            "/api/v2/admin/staff/ward-options",
+            get(admin::list_staff_ward_options),
+        )
+        .route(
             "/api/v2/admin/staff/:id",
             get(admin::get_staff).patch(admin::update_staff),
         )

@@ -9,18 +9,23 @@ Frontend code should consume `/api/v2/system/deployment-capabilities` in
 `VITE_HMS_API_MODE=rust-v2` instead of duplicating profile logic. The older
 Django implementation under `backend/` is legacy reference code only.
 
-## Profiles
+## Starting configurations and profiles
+
+For a new installation, choose **Outpatient** (`clinic`) or **Hospital**
+(`hospital`). Outpatient starts with emergency care, inpatient care and
+department rosters off. Hospital starts with all services enabled. Existing
+installations keep their profile and terminology when services change.
 
 | Profile | Facility scope | Intended deployment |
 | --- | --- | --- |
-| `chps_compound` | Single facility | CHPS compound with core patient, encounter, pharmacy, inventory, referral, and dashboard workflows. |
+| `chps_compound` | Single facility | Outpatient defaults with billing, NHIS, laboratory and administration off until enabled. |
 | `health_center` | Single facility | Health center deployment with outpatient workflows, billing/NHIS, lab, pharmacy, inventory, referrals, dashboards, and admin. |
 | `clinic` | Single facility | Lean outpatient clinic. Inpatient, wards, bed management, and roster requirements are off by default. |
 | `hospital` | Single facility | Full single-hospital deployment. Rosters, inpatient, wards, billing, labs, pharmacy, and clinical workflows are on by default. |
 | `district_hospital` | Single facility | Full hospital deployment tuned for district hospital operations. |
 | `regional_hospital` | Single facility | Full hospital deployment tuned for regional hospital operations. |
 | `teaching_hospital` | Single facility | Full hospital deployment tuned for teaching hospital operations. |
-| `hospital_network` | Network | Multi-facility hospital group. Enables facility switching, network admin access, cross-facility referrals, and record exchange by default. |
+| `hospital_network` | Single facility | Hospital services at the site configured on the server. Staff cannot switch sites. |
 
 ## Configuration
 
@@ -49,8 +54,9 @@ active Rust V2 capability matrix:
 
 New Rust backend code should model profile, feature, permission, and navigation
 changes in `hms-domain`, then enforce permissions and feature entitlement access
-through `hms-access`. New frontend code should use `useSystemCapabilities()`
-and check the returned `features`, `permissions`, and `navigation` objects.
+through `hms-access`. Frontend code should use `useSystemCapabilities()`
+for facility services and navigation. Check the signed-in user's access
+separately. The facility's `permissions` list grants no staff access.
 
 ## Enforcement
 
@@ -71,17 +77,19 @@ Frontend route arrays are tagged with feature metadata in
 direct navigation to `/feature-unavailable` when a module is off. Sidebar groups
 also check the same capability response before rendering module links.
 
-Admins can inspect and manage runtime overrides at:
+## Changing facility services
 
-```text
-/settings/feature-entitlements
-/api/v2/admin/features
-/api/v2/admin/features/{key}
-```
+Open **Settings → Facility services** (`/settings/feature-entitlements`).
+Changes require the Admin service, `admin.feature_entitlements.manage`
+and fresh authentication. Assign staff and configure wards and beds separately.
 
-The deployment capabilities endpoint includes effective features, feature
-sources, the active facility code, and the feature manifest:
-
-```text
-/api/v2/system/deployment-capabilities
-```
+- Inpatient care changes admissions, wards and inpatient nursing together.
+  Emergency care is independent.
+- Enabling NHIS also enables billing. Enabling pharmacy also enables inventory.
+  Resolve open work and dependent services before switching a service off.
+- `GET /api/v2/system/deployment-capabilities` returns the effective features,
+  active facility, profile and navigation. Use `GET /api/v2/admin/features`
+  to compare defaults with overrides.
+- `PATCH /api/v2/admin/features/{key}` sets an override. Use `admissions`
+  for the inpatient group. `DELETE` resets only the named override and
+  still checks service dependencies.

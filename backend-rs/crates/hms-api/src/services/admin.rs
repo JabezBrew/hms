@@ -17,8 +17,8 @@ use hms_domain::admin::{
     FeatureEntitlementListItem, OrganizationUnitListItem, OrganizationUnitListQuery,
     PermissionAssignmentListItem, PositionListItem, PositionTemplateListItem, PractitionerListItem,
     PractitionerListQuery, StaffDirectoryItem, StaffFilterFacetQuery, StaffFilterFacets, StaffKind,
-    StaffListItem, StaffListQuery, UpdateFeatureEntitlementRequest, UpdateStaffRequest,
-    UpsertPractitionerProfileRequest,
+    StaffListItem, StaffListQuery, StaffWardOption, UpdateFeatureEntitlementRequest,
+    UpdateStaffRequest, UpsertPractitionerProfileRequest,
 };
 use hms_domain::deployment::{FeatureKey, PermissionCode};
 use uuid::Uuid;
@@ -45,6 +45,19 @@ fn privileged_write_error(
 ) -> ApiError {
     if super::auth_factor::is_authority_error(&error) {
         return super::auth_factor::error(error);
+    }
+    if let Some(conflict) = error.downcast_ref::<hms_db::admin::FeatureChangeConflict>() {
+        use hms_db::admin::FeatureChangeConflict;
+        return match conflict {
+            FeatureChangeConflict::Dependency => ApiError::conflict(
+                "feature_dependency_conflict",
+                "This change would leave a required service unavailable.",
+            ),
+            FeatureChangeConflict::OpenWork => ApiError::conflict(
+                "feature_open_work",
+                "Resolve outstanding work before turning off this service.",
+            ),
+        };
     }
     let unique_conflict = error
         .downcast_ref::<sqlx::Error>()
@@ -569,6 +582,27 @@ impl AdminService {
         ensure_supported_permissions(&self.state, &[payload.permission_code]).await?;
         let facility_id = self.facility_id();
         let grantee_user_id = payload.grantee_user_id;
+        let services = hms_db::admin::ServiceAssignment {
+            features: payload.service_features.unwrap_or_default(),
+            visibility: payload.patient_visibility,
+        };
+        require_grant_authority(
+            ctx,
+            facility_id,
+            grantee_user_id,
+            payload.permission_code,
+            !services.is_empty(),
+        )?;
+        if !services.is_empty()
+            && (payload.scope_type != "facility"
+                || payload.scope_id.is_some()
+                || !services.matches(payload.permission_code))
+        {
+            return Err(ApiError::bad_request(
+                "invalid_service_assignment",
+                "Service access must match the facility permission.",
+            ));
+        }
         self.state
             .invalidate_auth_cache_for_user(facility_id, grantee_user_id);
         let assignment = hms_db::admin::create_permission_assignment_authorized(
@@ -584,6 +618,7 @@ impl AdminService {
                 ends_at: payload.ends_at,
                 reason_code: payload.reason_code,
             },
+            services,
             Some(ctx.request_id.clone()),
             super::auth_factor::privileged_actor(ctx)?,
         )
@@ -1063,6 +1098,46 @@ impl AdminService {
         Ok(object(staff))
     }
 
+    pub async fn list_staff_ward_options(
+        &self,
+        ctx: &hms_access::RequestContext,
+        query: AdminListQuery,
+    ) -> Result<ListResponse<StaffWardOption>, ApiError> {
+        require_staff_access(ctx, self.facility_id())?;
+        let capabilities =
+            self.state.deployment_capabilities().await.map_err(|_| {
+                ApiError::conflict("capabilities_load_failed", "Capabilities failed.")
+            })?;
+        if capabilities.features.get(&FeatureKey::Wards) != Some(&true) {
+            return Err(ApiError::forbidden(
+                "feature_disabled",
+                "Wards are unavailable.",
+            ));
+        }
+        let page = page_request(query)?;
+        let limit = page.fetch_limit();
+        let rows = hms_db::admin::list_staff_ward_options(
+            self.pool(),
+            self.facility_id(),
+            page.cursor,
+            limit,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "staff_ward_options_failed",
+                "Ward choices could not be loaded.",
+            )
+        })?;
+        let result = page_response(rows, page.limit, |(created_at, option)| {
+            encode_cursor(*created_at, option.id)
+        });
+        Ok(list(
+            result.data.into_iter().map(|(_, option)| option).collect(),
+            result.page,
+        ))
+    }
+
     pub async fn list_practitioners(
         &self,
         ctx: &hms_access::RequestContext,
@@ -1202,6 +1277,13 @@ impl AdminService {
         ensure_supported_permissions(&self.state, &[payload.permission_code]).await?;
         let facility_id = self.facility_id();
         let delegate_user_id = payload.delegate_user_id;
+        require_grant_authority(
+            ctx,
+            facility_id,
+            delegate_user_id,
+            payload.permission_code,
+            false,
+        )?;
         self.state
             .invalidate_auth_cache_for_user(facility_id, delegate_user_id);
         let delegation = hms_db::admin::create_delegation_authorized(
@@ -1338,6 +1420,27 @@ fn require_admin_access(
     facility_id: Uuid,
 ) -> Result<(), ApiError> {
     hms_access::require_admin_authority_access(ctx, facility_id).map_err(ApiError::from)
+}
+
+fn require_grant_authority(
+    ctx: &hms_access::RequestContext,
+    facility_id: Uuid,
+    target: Uuid,
+    permission: PermissionCode,
+    includes_service: bool,
+) -> Result<(), ApiError> {
+    // A temporary authority manager must not be able to create or extend
+    // their own powers or acquire the second role through a delegation.
+    if target == ctx.user_id {
+        return Err(ApiError::forbidden(
+            "service_self_assignment_denied",
+            "Another authorized administrator must assign your access.",
+        ));
+    }
+    if includes_service || permission == PermissionCode::AdminStaffManage {
+        require_high_risk_admin_access(ctx, facility_id, PermissionCode::AdminStaffManage)?;
+    }
+    Ok(())
 }
 
 fn audit_timestamp_desc(ordering: Option<&str>) -> Result<bool, ApiError> {

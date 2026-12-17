@@ -32,7 +32,7 @@ pub(super) async fn identity(
     .await?;
     let (permissions,full): (Vec<String>, bool) = hms_observability::observe_db_query(
         "treatment_courses.proof.permissions",
-        sqlx::query_as("SELECT ARRAY(SELECT permission_code FROM effective_user_permissions WHERE user_id=$1),EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$1 AND visibility='full_clinical')")
+        sqlx::query_as("SELECT ARRAY(SELECT permission_code FROM effective_user_permissions WHERE user_id=$1),EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$1 AND visibility='full_clinical')")
             .bind(actor.identity.user_id).fetch_one(&mut **tx)
     ).await?;
     let has = |permission| -> anyhow::Result<bool> {

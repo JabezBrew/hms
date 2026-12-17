@@ -1,7 +1,7 @@
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use hms_access::require_patient_demographics_access;
 use hms_access::AccessSubject;
+use hms_access::{require_emergency_access, require_patient_demographics_access};
 use hms_db::care::{
     ActiveTriageCursor, AppointmentFilters, AppointmentUpdate, CareAreaIntakeIdempotencyRecord,
     CareAreaIntakeKind, CareCursor, ClinicUpdate, CompleteCareAreaIntakeIdempotencyKey,
@@ -18,13 +18,13 @@ use hms_domain::care::{
     CareTeamAssignment, CheckInVisitRequest, ClinicListItem, CreateAppointmentRequest,
     CreateCareTeamAssignmentRequest, CreateClinicRequest, CreateEncounterRequest,
     CreateTriageRequest, CursorListQuery, EmergencyIntakeRequest, EmergencyIntakeResponse,
-    EncounterListItem, EncounterListQuery, EncounterStatus, InpatientIntakeRequest,
+    EncounterListItem, EncounterListQuery, EncounterStatus, EncounterType, InpatientIntakeRequest,
     InpatientIntakeResponse, OutpatientIntakeRequest, OutpatientIntakeResponse,
     SpecialRecordOverride, TriageAssessmentRequest, TriageListItem, TriageListQuery,
     TriageQueueView, TriageStatus, UpdateAppointmentRequest, UpdateClinicRequest,
     UpdateEncounterRequest, VisitListItem, VisitListQuery, VisitStatus,
 };
-use hms_domain::deployment::PermissionCode;
+use hms_domain::deployment::{FeatureKey, PermissionCode};
 use hms_domain::patients::{PatientRecord, PatientRecordStatus, PatientVitalStatus};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -83,8 +83,7 @@ impl CareService {
         let facility_id = self.facility_id();
         let can_outpatient = can_access_workflow(ctx, facility_id, PermissionCode::AppointmentView);
         let can_inpatient = can_access_workflow(ctx, facility_id, PermissionCode::WardView);
-        let can_emergency =
-            can_access_workflow(ctx, facility_id, PermissionCode::NursingTaskManage);
+        let can_emergency = require_emergency_access(ctx, facility_id).is_ok();
         let can_patient_context =
             can_access_workflow(ctx, facility_id, PermissionCode::PatientDemographicsView);
 
@@ -553,7 +552,7 @@ impl CareService {
         ctx: &hms_access::RequestContext,
         payload: EmergencyIntakeRequest,
     ) -> Result<ObjectResponse<EmergencyIntakeResponse>, ApiError> {
-        require_action_permission(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let patient = load_patient_for_intake(
             &self.state,
             ctx,
@@ -662,6 +661,7 @@ impl CareService {
         let visit_id = Uuid::new_v4();
         let (visit, triage) = hms_db::care::create_emergency_visit_with_triage(
             self.pool(),
+            care_actor(ctx, PermissionCode::NursingTaskManage)?,
             NewVisit {
                 id: visit_id,
                 facility_id: self.facility_id(),
@@ -680,8 +680,9 @@ impl CareService {
             },
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
+        .map_err(|error| {
+            triage_write_error(
+                error,
                 "emergency_intake_failed",
                 "Emergency intake could not be created.",
             )
@@ -1185,7 +1186,7 @@ impl CareService {
         ctx: &hms_access::RequestContext,
         query: TriageListQuery,
     ) -> Result<ListResponse<TriageListItem>, ApiError> {
-        require_workflow_list_access(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let view = query.view.unwrap_or_default();
         let cursor = query
             .cursor
@@ -1249,10 +1250,11 @@ impl CareService {
         ctx: &hms_access::RequestContext,
         payload: CreateTriageRequest,
     ) -> Result<ObjectResponse<TriageListItem>, ApiError> {
-        require_action_permission(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let visit = load_visit_for_access(&self.state, ctx, payload.visit_id).await?;
-        let triage = hms_db::care::create_triage(
+        let triage = hms_db::care::create_triage_authorized(
             self.pool(),
+            care_actor(ctx, PermissionCode::NursingTaskManage)?,
             NewTriage {
                 id: Uuid::new_v4(),
                 facility_id: self.facility_id(),
@@ -1263,8 +1265,12 @@ impl CareService {
             },
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict("triage_create_failed", "Triage item could not be created.")
+        .map_err(|error| {
+            triage_write_error(
+                error,
+                "triage_create_failed",
+                "Triage item could not be created.",
+            )
         })?;
 
         Ok(object(triage))
@@ -1275,7 +1281,7 @@ impl CareService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<ObjectResponse<TriageListItem>, ApiError> {
-        require_action_permission(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let triage = load_triage_for_access(&self.state, ctx, id).await?;
 
         Ok(object(triage))
@@ -1287,7 +1293,7 @@ impl CareService {
         id: Uuid,
         mut payload: TriageAssessmentRequest,
     ) -> Result<ObjectResponse<TriageListItem>, ApiError> {
-        require_action_permission(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let _existing = load_triage_for_access(&self.state, ctx, id).await?;
         if let Some(notes) = payload.notes.take() {
             let notes = notes.trim().to_owned();
@@ -1299,15 +1305,21 @@ impl CareService {
             }
             payload.notes = if notes.is_empty() { None } else { Some(notes) };
         }
-        let triage = hms_db::care::assess_triage(self.pool(), self.facility_id(), id, payload)
-            .await
-            .map_err(|_| {
-                ApiError::conflict(
-                    "triage_assessment_failed",
-                    "Triage assessment could not be saved.",
-                )
-            })?
-            .ok_or_else(|| ApiError::not_found("triage_not_found", "Triage item was not found."))?;
+        let triage = hms_db::care::assess_triage_authorized(
+            self.pool(),
+            care_actor(ctx, PermissionCode::NursingTaskManage)?,
+            id,
+            payload,
+        )
+        .await
+        .map_err(|error| {
+            triage_write_error(
+                error,
+                "triage_assessment_failed",
+                "Triage assessment could not be saved.",
+            )
+        })?
+        .ok_or_else(|| ApiError::not_found("triage_not_found", "Triage item was not found."))?;
 
         Ok(object(triage))
     }
@@ -1318,7 +1330,7 @@ impl CareService {
         id: Uuid,
         payload: AssignTriageRequest,
     ) -> Result<ObjectResponse<TriageListItem>, ApiError> {
-        require_action_permission(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let existing = load_triage_for_access(&self.state, ctx, id).await?;
         if !matches!(
             existing.status,
@@ -1331,21 +1343,18 @@ impl CareService {
         }
         let triage = hms_db::care::assign_triage(
             self.pool(),
-            self.facility_id(),
+            care_actor(ctx, PermissionCode::NursingTaskManage)?,
             id,
             existing.patient_id,
             payload.assigned_to_user_id,
         )
         .await
         .map_err(|error| {
-            if error.is::<hms_db::care::TriageAssigneeUnavailable>() {
-                ApiError::conflict(
-                    "triage_assignee_unavailable",
-                    "The selected staff member is unavailable for assignment.",
-                )
-            } else {
-                ApiError::conflict("triage_assign_failed", "Triage item could not be assigned.")
-            }
+            triage_write_error(
+                error,
+                "triage_assign_failed",
+                "Triage item could not be assigned.",
+            )
         })?
         .ok_or_else(|| {
             ApiError::conflict(
@@ -1362,7 +1371,7 @@ impl CareService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<ObjectResponse<TriageListItem>, ApiError> {
-        require_action_permission(ctx, self.facility_id(), PermissionCode::NursingTaskManage)?;
+        require_emergency_access(ctx, self.facility_id())?;
         let existing = load_triage_for_access(&self.state, ctx, id).await?;
         if existing.status != TriageStatus::Waiting {
             return Err(ApiError::conflict(
@@ -1371,15 +1380,20 @@ impl CareService {
             ));
         }
 
-        let triage = hms_db::care::cancel_triage(self.pool(), self.facility_id(), id)
-            .await
-            .map_err(|_| {
-                ApiError::conflict(
-                    "triage_cancel_failed",
-                    "Triage item could not be cancelled.",
-                )
-            })?
-            .ok_or_else(|| ApiError::not_found("triage_not_found", "Triage item was not found."))?;
+        let triage = hms_db::care::cancel_triage_authorized(
+            self.pool(),
+            care_actor(ctx, PermissionCode::NursingTaskManage)?,
+            id,
+        )
+        .await
+        .map_err(|error| {
+            triage_write_error(
+                error,
+                "triage_cancel_failed",
+                "Triage item could not be cancelled.",
+            )
+        })?
+        .ok_or_else(|| ApiError::not_found("triage_not_found", "Triage item was not found."))?;
 
         Ok(object(triage))
     }
@@ -1427,6 +1441,12 @@ impl CareService {
         payload: CreateEncounterRequest,
     ) -> Result<ObjectResponse<EncounterListItem>, ApiError> {
         require_action_permission(ctx, self.facility_id(), PermissionCode::EncounterManage)?;
+        if matches!(
+            payload.encounter_type,
+            EncounterType::Emergency | EncounterType::Triage
+        ) {
+            hms_access::require_feature(ctx, FeatureKey::Emergency)?;
+        }
         let _patient = load_patient_for_access(&self.state, ctx, payload.patient_id).await?;
         if let Some(visit_id) = payload.visit_id {
             let visit = load_visit_for_access(&self.state, ctx, visit_id).await?;
@@ -1482,6 +1502,15 @@ impl CareService {
         let encounter =
             load_encounter_for_access(&self.state, ctx, id, PermissionCode::EncounterManage)
                 .await?;
+        if matches!(
+            encounter.encounter_type,
+            EncounterType::Emergency | EncounterType::Triage
+        ) || matches!(
+            payload.encounter_type,
+            Some(EncounterType::Emergency | EncounterType::Triage)
+        ) {
+            hms_access::require_feature(ctx, FeatureKey::Emergency)?;
+        }
         if let Some(visit_id) = payload.visit_id {
             let visit = load_visit_for_access(&self.state, ctx, visit_id).await?;
             if visit.patient_id != encounter.patient_id {
@@ -2112,16 +2141,37 @@ pub(crate) fn care_actor(
         },
         permission,
         feature: match permission {
-            PermissionCode::AppointmentManage => hms_domain::deployment::FeatureKey::Appointments,
-            PermissionCode::AdmissionManage => hms_domain::deployment::FeatureKey::Admissions,
-            _ => hms_domain::deployment::FeatureKey::Encounters,
+            PermissionCode::AppointmentManage => FeatureKey::Appointments,
+            PermissionCode::NursingTaskManage => FeatureKey::Emergency,
+            PermissionCode::AdmissionManage => FeatureKey::Admissions,
+            _ => FeatureKey::Encounters,
         },
     })
 }
 
+fn triage_write_error(error: anyhow::Error, code: &'static str, message: &'static str) -> ApiError {
+    if let Some(denied) =
+        ApiError::disabled_service(&error).or_else(|| ApiError::network_publication(&error))
+    {
+        return denied;
+    }
+    if error.is::<hms_db::care::lifecycle::CareLifecycleError>() {
+        return care_lifecycle_write_error(error);
+    }
+    if error.is::<hms_db::care::TriageAssigneeUnavailable>() {
+        return ApiError::conflict(
+            "triage_assignee_unavailable",
+            "The selected staff member is unavailable for assignment.",
+        );
+    }
+    ApiError::conflict(code, message)
+}
+
 fn care_lifecycle_write_error(error: anyhow::Error) -> ApiError {
     use hms_db::care::lifecycle::CareLifecycleError as E;
-    if let Some(error) = ApiError::network_publication(&error) {
+    if let Some(error) =
+        ApiError::disabled_service(&error).or_else(|| ApiError::network_publication(&error))
+    {
         return error;
     }
     match error.downcast_ref::<E>() {

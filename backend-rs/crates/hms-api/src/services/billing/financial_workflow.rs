@@ -31,7 +31,8 @@ fn payment_authority_expired() -> ApiError {
 }
 
 fn payment_authority_error(error: &anyhow::Error) -> Option<ApiError> {
-    ApiError::network_publication(error)
+    ApiError::disabled_service(error)
+        .or_else(|| ApiError::network_publication(error))
         .or_else(|| error.is::<FactorError>().then(payment_authority_expired))
 }
 
@@ -287,6 +288,9 @@ impl FinancialWorkflowService {
         .await
         .map_err(|error| {
             use hms_db::billing::price_versions::PriceVersionError;
+            if let Some(denied) = ApiError::disabled_service(&error) {
+                return denied;
+            }
             if matches!(
                 error.downcast_ref::<PriceVersionError>(),
                 Some(PriceVersionError::QuoteChanged)

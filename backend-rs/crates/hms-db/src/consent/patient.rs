@@ -80,7 +80,7 @@ async fn authorize(
             SELECT count(*) FROM effective_user_permissions
             WHERE user_id = $1 AND permission_code IN ('consent.manage', 'patient.demographics.view')
          ) = 2 AND EXISTS (
-            SELECT 1 FROM user_patient_visibility WHERE user_id = $1 AND visibility = 'demographics'
+            SELECT 1 FROM effective_user_patient_visibility WHERE user_id = $1 AND visibility = 'demographics'
          )), (
             SELECT min(boundary)
             FROM user_authority_boundaries

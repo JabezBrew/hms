@@ -3,7 +3,6 @@ use hms_db::care::triage_handoff::{self as db, HandoffError};
 use hms_domain::care::{
     TriageClinicHandoffOriginalReceipt, TriageClinicHandoffReceipt, TriageClinicHandoffRequest,
 };
-use hms_domain::deployment::FeatureKey;
 
 use super::*;
 
@@ -59,21 +58,10 @@ impl CareService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<(CareActor, CareActor, Uuid), ApiError> {
-        for permission in [
-            PermissionCode::NursingTaskManage,
-            PermissionCode::AppointmentManage,
-        ] {
-            require_action_permission(ctx, self.facility_id(), permission)?;
-        }
-        for feature in [
-            FeatureKey::Nursing,
-            FeatureKey::Appointments,
-            FeatureKey::Encounters,
-        ] {
-            hms_access::require_feature(ctx, feature)?;
-        }
-        let mut triage_actor = care_actor(ctx, PermissionCode::NursingTaskManage)?;
-        triage_actor.feature = FeatureKey::Nursing;
+        require_emergency_access(ctx, self.facility_id())?;
+        require_action_permission(ctx, self.facility_id(), PermissionCode::AppointmentManage)?;
+        hms_access::require_feature(ctx, FeatureKey::Encounters)?;
+        let triage_actor = care_actor(ctx, PermissionCode::NursingTaskManage)?;
         let booking_actor = care_actor(ctx, PermissionCode::AppointmentManage)?;
         let triage = load_triage_for_access(&self.state, ctx, id).await?;
         Ok((triage_actor, booking_actor, triage.patient_id))
@@ -81,7 +69,9 @@ impl CareService {
 }
 
 fn handoff_error(error: anyhow::Error, write: bool) -> ApiError {
-    if let Some(error) = ApiError::network_publication(&error) {
+    if let Some(error) =
+        ApiError::disabled_service(&error).or_else(|| ApiError::network_publication(&error))
+    {
         return error;
     }
     if error.is::<hms_db::care::BookingRejection>() {

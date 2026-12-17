@@ -35,6 +35,15 @@ fn refuse(command: &mut Command) {
 
 #[tokio::test]
 async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_owner() {
+    verify_first_install("hospital", true).await;
+}
+
+#[tokio::test]
+async fn outpatient_edge_requires_the_same_guards_and_omits_inpatient_access() {
+    verify_first_install("clinic", false).await;
+}
+
+async fn verify_first_install(profile: &str, inpatient: bool) {
     assert!(
         std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
         "first installation requires an isolated database"
@@ -42,10 +51,17 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
     let database = TestDatabase::create().unwrap();
     let pool = hms_db::connect(database.database_url()).await.unwrap();
     let password = generated_password();
+    let setup = || {
+        let mut command = edge(&database, &password);
+        command.env("HMS_DEPLOYMENT_PROFILE", profile);
+        command
+    };
     for (key, value) in [
         ("HMS_ENV", "development"),
         ("HMS_PROVISION_BASELINE", "false"),
-        ("HMS_DEPLOYMENT_PROFILE", "clinic"),
+        ("HMS_DEPLOYMENT_PROFILE", "hospital_network"),
+        ("HMS_DEPLOYMENT_PROFILE", "outpatient"),
+        ("HMS_DEPLOYMENT_PROFILE", "hospital "),
         ("HMS_BOOTSTRAP_ADMIN_EMAIL", ""),
         ("HMS_BOOTSTRAP_ADMIN_PASSWORD", ""),
         ("HMS_BOOTSTRAP_ADMIN_PASSWORD", &"0".repeat(48)),
@@ -53,12 +69,13 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
         ("HMS_PERF_SEED_SCALE", "medium"),
         ("HMS_OPS_OPERATOR_EMAILS", "admin@edge.example.invalid"),
     ] {
-        refuse(edge(&database, &password).env(key, value));
+        refuse(setup().env(key, value));
     }
-    refuse(edge(&database, &password).env_remove("HMS_PROVISION_BASELINE"));
-    refuse(edge(&database, &password).arg("--extra"));
+    refuse(setup().env_remove("HMS_PROVISION_BASELINE"));
+    refuse(setup().env_remove("HMS_DEPLOYMENT_PROFILE"));
+    refuse(setup().arg("--extra"));
     refuse(
-        edge(&database, &password)
+        setup()
             .env("HMS_DEMO_SEED_PROFILE", "none")
             .env("HMS_SEED_DEMO_DATA", "true"),
     );
@@ -67,7 +84,7 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
         .execute(&mut *other_bootstrap)
         .await
         .unwrap();
-    refuse(&mut edge(&database, &password));
+    refuse(&mut setup());
     other_bootstrap.rollback().await.unwrap();
     let untouched: bool =
         sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NULL")
@@ -76,7 +93,7 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
             .unwrap();
     assert!(untouched);
 
-    let outcome = edge(&database, &password).output().unwrap();
+    let outcome = setup().output().unwrap();
     assert!(outcome.status.success() && outcome.stdout.is_empty() && outcome.stderr.is_empty());
     hms_db::schema_compatibility::require_runtime_schema(&pool)
         .await
@@ -98,6 +115,14 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
         r#"
         SELECT (SELECT count(*) FROM users) = 1
            AND NOT EXISTS (SELECT 1 FROM patients)
+           AND EXISTS (SELECT 1 FROM facilities WHERE id = $1 AND is_active AND deployment_profile = $2)
+           AND EXISTS (SELECT 1 FROM clinics WHERE facility_id = $1 AND is_active)
+           AND NOT EXISTS (SELECT 1 FROM wards)
+           AND NOT EXISTS (SELECT 1 FROM beds)
+           AND (SELECT count(*) FROM user_features WHERE user_id = $3
+                AND feature_key IN ('patients','appointments','encounters','admin')) = 4
+           AND (SELECT count(*) FROM user_features WHERE user_id = $3
+                AND feature_key IN ('admissions','wards','nursing')) = $4
            AND EXISTS (SELECT 1 FROM search_documents WHERE facility_id = $1)
            AND (SELECT count(*) FROM audit_events WHERE facility_id = $1
                 AND request_id = 'hospital_edge.provisioned'
@@ -106,6 +131,9 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
         "#,
     )
     .bind(facility)
+    .bind(profile)
+    .bind(Uuid::from_u128(OWNER_USER_ID))
+    .bind(if inpatient { 3_i64 } else { 0 })
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -122,14 +150,20 @@ async fn edge_requires_opt_in_and_an_empty_database_then_provisions_only_the_own
         .execute(&pool)
         .await
         .unwrap();
-    refuse(&mut edge(&database, &generated_password()));
-    let preserved: bool =
-        sqlx::query_scalar("SELECT NOT is_active AND password_hash = $1 FROM users WHERE id = $2")
-            .bind(hash)
-            .bind(Uuid::from_u128(OWNER_USER_ID))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    // Neither a repeat setup nor changing the starting choice can take over an existing site.
+    for requested in ["clinic", "hospital"] {
+        refuse(edge(&database, &generated_password()).env("HMS_DEPLOYMENT_PROFILE", requested));
+    }
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT NOT u.is_active AND u.password_hash = $1 AND f.deployment_profile = $3
+         FROM users u JOIN facilities f ON u.facility_id = f.id WHERE u.id = $2",
+    )
+    .bind(hash)
+    .bind(Uuid::from_u128(OWNER_USER_ID))
+    .bind(profile)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert!(preserved);
     pool.close().await;
 }
@@ -252,6 +286,16 @@ fn transfer_database(source: &TestDatabase, destination: &TestDatabase) {
 #[tokio::test]
 #[ignore = "requires the repository's local Docker Compose PostgreSQL container"]
 async fn edge_database_restore_preserves_authority_and_synthetic_registration() {
+    verify_restore("hospital").await;
+}
+
+#[tokio::test]
+#[ignore = "requires the repository's local Docker Compose PostgreSQL container"]
+async fn outpatient_edge_restore_preserves_clinic_profile_authority_and_synthetic_registration() {
+    verify_restore("clinic").await;
+}
+
+async fn verify_restore(profile: &str) {
     use hms_db::patients::{create_patient, get_patient, NewPatient};
     use hms_domain::{network::NetworkOffsiteMode, patients::Sex};
 
@@ -263,7 +307,12 @@ async fn edge_database_restore_preserves_authority_and_synthetic_registration() 
     let destination = TestDatabase::create().unwrap();
     let password = generated_password();
     assert!(
-        edge(&source, &password).output().unwrap().status.success(),
+        edge(&source, &password)
+            .env("HMS_DEPLOYMENT_PROFILE", profile)
+            .output()
+            .unwrap()
+            .status
+            .success(),
         "provision-edge failed"
     );
     let operation = Uuid::new_v4();
@@ -301,7 +350,7 @@ async fn edge_database_restore_preserves_authority_and_synthetic_registration() 
         .unwrap();
     let hash: String = sqlx::query_scalar(
         r#"SELECT u.password_hash FROM users u JOIN facilities f ON f.id = u.facility_id
-            WHERE f.id = $1 AND f.code = 'EDGE' AND f.is_active AND f.deployment_profile = 'hospital'
+            WHERE f.id = $1 AND f.code = 'EDGE' AND f.is_active AND f.deployment_profile = $3
               AND u.id = $2 AND u.is_active AND (SELECT count(*) FROM users) = 1
               AND (SELECT count(*) FROM facilities) = 1
               AND (SELECT count(*) FROM audit_events WHERE facility_id = $1
@@ -310,6 +359,7 @@ async fn edge_database_restore_preserves_authority_and_synthetic_registration() 
     )
     .bind(facility)
     .bind(owner)
+    .bind(profile)
     .fetch_one(&restored)
     .await
     .unwrap_or_else(|_| panic!("missing owner or setup evidence"));

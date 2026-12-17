@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::auth::PatientDataVisibility;
 use crate::deployment::{FeatureKey, PermissionCode};
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
@@ -273,6 +274,8 @@ pub struct PermissionAssignmentListItem {
     pub grantee_user_id: Uuid,
     pub grantee_display_name: String,
     pub permission_code: PermissionCode,
+    pub service_features: Vec<FeatureKey>,
+    pub patient_visibility: Option<PatientDataVisibility>,
     pub scope_type: String,
     pub scope_id: Option<Uuid>,
     pub starts_at: DateTime<Utc>,
@@ -294,6 +297,13 @@ pub struct FeatureEntitlementListItem {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct UpdateFeatureEntitlementRequest {
     pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct StaffWardOption {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -403,6 +413,10 @@ pub struct UpdateStaffRequest {
 pub struct CreatePermissionAssignmentRequest {
     pub grantee_user_id: Uuid,
     pub permission_code: PermissionCode,
+    /// Explicit service access with the same scope and lifetime as this grant.
+    pub service_features: Option<Vec<FeatureKey>>,
+    /// Optional patient data access, restricted to the matching view permission.
+    pub patient_visibility: Option<PatientDataVisibility>,
     pub scope_type: String,
     pub scope_id: Option<Uuid>,
     pub starts_at: Option<DateTime<Utc>>,

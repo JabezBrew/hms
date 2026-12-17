@@ -598,6 +598,24 @@ pub fn require_patient_workflow_access(
     if let Some(feature) = feature_for_permission(permission) {
         require_feature(ctx, feature)?;
     }
+    require_patient_workflow_authority(ctx, facility_id, permission)
+}
+
+/// Triage shares a permission with ward nursing. The service entitlement
+/// must still be granted for the specific work being performed.
+pub fn require_emergency_access(
+    ctx: &RequestContext,
+    facility_id: Uuid,
+) -> Result<(), AccessError> {
+    require_feature(ctx, FeatureKey::Emergency)?;
+    require_patient_workflow_authority(ctx, facility_id, PermissionCode::NursingTaskManage)
+}
+
+fn require_patient_workflow_authority(
+    ctx: &RequestContext,
+    facility_id: Uuid,
+    permission: PermissionCode,
+) -> Result<(), AccessError> {
     require_auth(ctx)?;
     require_facility(ctx, facility_id)?;
     if !ctx.has_facility_permission(facility_id, permission) {
@@ -1280,6 +1298,43 @@ mod tests {
         assert_eq!(
             require_laboratory_catalog_access(&ctx, ctx.facility_id),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn emergency_and_ward_nursing_grants_are_independent() {
+        let mut ctx = make_ctx();
+        ctx.permissions = vec![
+            PermissionCode::PatientDemographicsView,
+            PermissionCode::NursingTaskManage,
+        ];
+        ctx.enabled_features = vec![FeatureKey::Emergency];
+        ctx.patient_visibility = vec![PatientDataVisibility::Demographics];
+        let ward = |ctx: &RequestContext| {
+            require_patient_workflow_access(ctx, ctx.facility_id, PermissionCode::NursingTaskManage)
+        };
+        assert_eq!(require_emergency_access(&ctx, ctx.facility_id), Ok(()));
+        assert_eq!(ward(&ctx), Err(AccessError::FeatureDisabled));
+        assert_eq!(
+            require_emergency_access(&ctx, Uuid::new_v4()),
+            Err(AccessError::WrongFacility)
+        );
+        ctx.enabled_features = vec![FeatureKey::Nursing];
+        assert_eq!(ward(&ctx), Ok(()));
+        assert_eq!(
+            require_emergency_access(&ctx, ctx.facility_id),
+            Err(AccessError::FeatureDisabled)
+        );
+        ctx.enabled_features.push(FeatureKey::Emergency);
+        ctx.patient_visibility.clear();
+        assert_eq!(
+            require_emergency_access(&ctx, ctx.facility_id),
+            Err(AccessError::PatientWorkflowAccessDenied)
+        );
+        ctx.permissions.pop();
+        assert_eq!(
+            require_emergency_access(&ctx, ctx.facility_id),
+            Err(AccessError::MissingPermission)
         );
     }
 

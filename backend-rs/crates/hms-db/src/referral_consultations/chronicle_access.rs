@@ -60,9 +60,9 @@ pub async fn ordinary_evidence(
               AND d.starts_at<=n.at AND(d.ends_at IS NULL OR d.ends_at>n.at))
         SELECT NOT EXISTS(SELECT 1 FROM unnest($3::text[]) required(code)
             WHERE NOT EXISTS(SELECT 1 FROM effective e WHERE e.permission_code=required.code))
-          AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
-          AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
-          AND(SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key IN('patients','referrals','encounters'))=3,
+          AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
+          AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+          AND(SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key IN('patients','referrals','encounters'))=3,
           (SELECT min(boundary) FROM user_authority_boundaries b
             CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) boundaries(boundary) CROSS JOIN point n
             WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)

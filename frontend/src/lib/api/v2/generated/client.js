@@ -427,6 +427,17 @@ export const operations = {
     ],
     "hasBody": false
   },
+  "getAdminStaffWardOptions": {
+    "operationId": "getAdminStaffWardOptions",
+    "method": "GET",
+    "path": "/api/v2/admin/staff/ward-options",
+    "pathParamNames": [],
+    "queryParamNames": [
+      "cursor",
+      "limit"
+    ],
+    "hasBody": false
+  },
   "getAdmissionAdvisoryInbox": {
     "operationId": "getAdmissionAdvisoryInbox",
     "method": "GET",

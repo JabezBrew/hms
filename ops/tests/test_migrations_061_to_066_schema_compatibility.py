@@ -32,6 +32,8 @@ MIGRATIONS = [
     '202612110077_discharge_billing_review.sql',
     '202612160078_realtime_projection_notifications.sql',
     '202612170081_reconciliation_witness.sql',
+    '202612170082_service_write_guards.sql',
+    '202612170083_staff_service_assignments.sql',
 ]
 LATEST_MIGRATION = MIGRATIONS[-1]
 LATEST_EPOCH = LATEST_MIGRATION[:12]
@@ -125,13 +127,19 @@ def test_deploy_with_stale_runtime_declaration_preserves_running_writers(tmp_pat
     assert 'run --rm hms-migrator\n' not in log
 
 
-@pytest.mark.parametrize('reported_epoch', [LATEST_EPOCH, PREVIOUS_EPOCH])
-def test_deploy_drains_writers_and_checks_committed_epoch_before_restart(tmp_path, reported_epoch):
+@pytest.mark.parametrize('initial_epoch, reported_epoch', [
+    (PREVIOUS_EPOCH, LATEST_EPOCH),
+    (PREVIOUS_EPOCH, PREVIOUS_EPOCH),
+    # Upgrade the committed witness schema directly and refuse a partial service upgrade.
+    ('202612170081', LATEST_EPOCH),
+    ('202612170081', '202612170082'),
+])
+def test_deploy_drains_writers_and_checks_committed_epoch_before_restart(tmp_path, initial_epoch, reported_epoch):
     root = tmp_path / 'release'
     release(root, EXCEPTIONS_EPOCH)
     add_checkpoint_migrations(root, LATEST_MIGRATION)
     env = environment(tmp_path, target_epoch=LATEST_EPOCH)
-    env.update(PROBE_OUTPUT=PREVIOUS_EPOCH, ADVANCE_SCHEMA='1', ROLLBACK_PROBE_OUTPUT=reported_epoch)
+    env.update(PROBE_OUTPUT=initial_epoch, ADVANCE_SCHEMA='1', ROLLBACK_PROBE_OUTPUT=reported_epoch)
 
     result = deploy(root, env)
     log = calls(tmp_path)

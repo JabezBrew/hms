@@ -116,11 +116,11 @@ async fn retain_authority(
                 WHERE NOT EXISTS (SELECT 1 FROM effective WHERE permission_code = required.code)
             )
             AND EXISTS (
-                SELECT 1 FROM user_patient_visibility
+                SELECT 1 FROM effective_user_patient_visibility
                 WHERE user_id = $2 AND visibility = 'demographics'
             )
             AND EXISTS (
-                SELECT 1 FROM user_features
+                SELECT 1 FROM effective_user_features
                 WHERE user_id = $2 AND feature_key = 'patients'
             ),
             (

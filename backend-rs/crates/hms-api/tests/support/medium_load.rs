@@ -42,7 +42,11 @@ const ROLES: &[Role] = &[
             Permission::AppointmentView,
             Permission::NursingTaskManage,
         ],
-        features: &[Feature::Encounters, Feature::Appointments, Feature::Nursing],
+        features: &[
+            Feature::Encounters,
+            Feature::Appointments,
+            Feature::Emergency,
+        ],
         visibility: &[Visibility::Demographics, Visibility::FullClinical],
     },
     Role {

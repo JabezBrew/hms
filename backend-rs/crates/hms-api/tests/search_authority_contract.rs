@@ -277,7 +277,19 @@ async fn authorized_global_queries_still_share_one_hydration_across_ordinary_use
     }
 }
 
-async fn entitlement(app: &TestApp, token: &str, feature: &str, enabled: Option<bool>) {
+fn require_isolated_entitlement_database() {
+    assert!(
+        std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
+        "changing feature entitlements requires an isolated test database"
+    );
+}
+
+async fn entitlement_response(
+    app: &TestApp,
+    token: &str,
+    feature: &str,
+    enabled: Option<bool>,
+) -> axum::response::Response {
     let mut request = Request::builder()
         .method(if enabled.is_some() {
             Method::PATCH
@@ -292,11 +304,14 @@ async fn entitlement(app: &TestApp, token: &str, feature: &str, enabled: Option<
     } else {
         Body::empty()
     };
-    let response = app
-        .clone()
+    app.clone()
         .oneshot(request.body(body).unwrap())
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn entitlement(app: &TestApp, token: &str, feature: &str, enabled: Option<bool>) {
+    let response = entitlement_response(app, token, feature, enabled).await;
     assert_eq!(
         response.status(),
         StatusCode::OK,
@@ -327,10 +342,12 @@ async fn assert_inventory_feature(app: &TestApp, token: &str, ids: [Uuid; 3], en
 
 #[tokio::test]
 async fn public_search_cold_and_warm_filters_effective_features_on_the_same_instance() {
+    require_isolated_entitlement_database();
     let app = app().await;
     let (_, reader) = ordinary_reader(&app, 1).await;
     let ids = feature_documents(&app).await;
     let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    entitlement(&app, &owner, "pharmacy", Some(false)).await;
     entitlement(&app, &owner, "inventory", Some(false)).await;
     assert_inventory_feature(&app, &reader, ids, false).await;
     entitlement(&app, &owner, "inventory", None).await;
@@ -351,10 +368,12 @@ async fn public_search_cold_and_warm_filters_effective_features_on_the_same_inst
 
 #[tokio::test]
 async fn a_second_instances_warm_search_observes_real_entitlement_publications() {
+    require_isolated_entitlement_database();
     let (publisher, reader_app) = two_instances().await;
     let (_, reader) = ordinary_reader(&reader_app, 1).await;
     let ids = feature_documents(&reader_app).await;
     let (owner, _, _) = login(publisher.clone(), "owner@hms.local").await;
+    entitlement(&publisher, &owner, "pharmacy", Some(false)).await;
     assert_inventory_feature(&reader_app, &reader, ids, true).await;
     entitlement(&publisher, &owner, "inventory", Some(false)).await;
     assert_inventory_feature(&reader_app, &reader, ids, false).await;
@@ -374,9 +393,11 @@ async fn entitlement_max(pool: &hms_db::PgPool, facility: Uuid) -> chrono::DateT
 
 #[tokio::test]
 async fn cross_instance_admission_detects_nonmax_override_deletion() {
+    require_isolated_entitlement_database();
     let (publisher, reader_app) = two_instances().await;
     let ids = feature_documents(&reader_app).await;
     let (owner, _, _) = login(publisher.clone(), "owner@hms.local").await;
+    entitlement(&publisher, &owner, "pharmacy", Some(false)).await;
     entitlement(&publisher, &owner, "inventory", Some(false)).await;
     entitlement(&publisher, &owner, "billing", Some(true)).await;
     let pool = reader_app.db_pool().await;
@@ -412,10 +433,12 @@ async fn cross_instance_admission_detects_nonmax_override_deletion() {
 
 #[tokio::test]
 async fn cross_instance_admission_detects_a_publication_below_the_retained_max_timestamp() {
+    require_isolated_entitlement_database();
     let (publisher, reader_app) = two_instances().await;
     let (_, reader) = ordinary_reader(&reader_app, 1).await;
     let ids = feature_documents(&reader_app).await;
     let (owner, _, _) = login(publisher.clone(), "owner@hms.local").await;
+    entitlement(&publisher, &owner, "pharmacy", Some(false)).await;
     entitlement(&publisher, &owner, "billing", Some(true)).await;
     let pool = reader_app.db_pool().await;
     assert_inventory_feature(&reader_app, &reader, ids, true).await;
@@ -496,6 +519,7 @@ async fn cross_instance_admission_detects_a_publication_below_the_retained_max_t
 
 #[tokio::test]
 async fn personal_recent_search_also_filters_the_current_patients_feature() {
+    require_isolated_entitlement_database();
     let (publisher, reader_app) = two_instances().await;
     let (reader_id, reader) = ordinary_reader(&reader_app, 1).await;
     let patient = personal_recents(&reader_app, &[reader_id]).await[0];
@@ -504,7 +528,38 @@ async fn personal_recent_search_also_filters_the_current_patients_feature() {
         group_ids(&search(&reader_app, &reader, None).await, "recent_patients"),
         vec![patient]
     );
-    entitlement(&publisher, &owner, "patients", Some(false)).await;
+    // Patients is mandatory. Exercise the real refusal before simulating a
+    // withdrawal with the isolated repository fixture and its version update.
+    let denied = entitlement_response(&publisher, &owner, "patients", Some(false)).await;
+    assert_eq!(denied.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(denied).await["error"]["code"],
+        "feature_dependency_conflict"
+    );
+    assert_eq!(
+        group_ids(&search(&reader_app, &reader, None).await, "recent_patients"),
+        vec![patient]
+    );
+    let state = publisher.state();
+    let facility = state.facility_id();
+    let actor = access_claims(&owner).sub;
+    state.invalidate_auth_cache_for_facility(facility);
+    let withdrawn = hms_db::admin::update_feature_entitlement(
+        &publisher.db_pool().await,
+        facility,
+        FeatureKey::Patients,
+        false,
+        actor,
+        None,
+    )
+    .await;
+    state.invalidate_auth_cache_for_facility(facility);
+    assert!(
+        matches!(withdrawn, Ok(Some(item)) if item.feature == FeatureKey::Patients
+        && !item.enabled && item.override_enabled == Some(false)
+        && item.updated_by_user_id == Some(actor))
+    );
+
     for _ in 0..2 {
         assert!(group_ids(&search(&reader_app, &reader, None).await, "recent_patients").is_empty());
     }

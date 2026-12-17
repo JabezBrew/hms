@@ -117,7 +117,7 @@ async fn require_demographics(tx: &mut Tx<'_>, user: Uuid) -> anyhow::Result<()>
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM effective_user_permissions
                        WHERE user_id=$1 AND permission_code='patient.demographics.view')
-             AND EXISTS(SELECT 1 FROM user_patient_visibility
+             AND EXISTS(SELECT 1 FROM effective_user_patient_visibility
                         WHERE user_id=$1 AND visibility='demographics')",
     )
     .bind(user)

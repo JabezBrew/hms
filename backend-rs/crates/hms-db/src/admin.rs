@@ -8,7 +8,7 @@ use hms_domain::admin::{
     OrganizationUnitListItem, PermissionAssignmentListItem, PermissionAssignmentStatus,
     PositionListItem, PositionStatus, PositionTemplateListItem, PractitionerListItem,
     PractitionerProfileSummary, StaffDirectoryItem, StaffFilterFacetOption, StaffFilterFacets,
-    StaffKind, StaffListItem, UpdateStaffRequest,
+    StaffKind, StaffListItem, StaffWardOption, UpdateStaffRequest,
 };
 use hms_domain::auth::{ActiveAuthority, AuthorityScope, AuthoritySource};
 use hms_domain::capabilities::{feature_flags_for_profile, ALL_FEATURES};
@@ -23,8 +23,12 @@ use crate::auth::assurance::BusinessFactorActor;
 use crate::{codec, PgPool};
 
 pub mod audit_exports;
+mod feature_changes;
+pub use feature_changes::FeatureChangeConflict;
 pub mod organization_units;
 pub(crate) mod privileged;
+mod service_assignments;
+pub use service_assignments::ServiceAssignment;
 
 const EMPLOYEE_IDENTIFIER_TYPE: &str = "employee";
 const EMPLOYEE_ID_SEQUENCE_WIDTH: usize = 7;
@@ -259,6 +263,8 @@ struct PermissionAssignmentRow {
     grantee_user_id: Uuid,
     grantee_display_name: String,
     permission_code: String,
+    service_features: Vec<String>,
+    patient_visibility: Option<String>,
     scope_type: String,
     scope_id: Option<Uuid>,
     starts_at: DateTime<Utc>,
@@ -1214,27 +1220,40 @@ pub async fn create_permission_assignment(
     assignment: NewPermissionAssignment,
     request_id: Option<String>,
 ) -> anyhow::Result<PermissionAssignmentListItem> {
-    create_permission_assignment_with_proof(pool, assignment, request_id, None).await
+    create_permission_assignment_with_proof(
+        pool,
+        assignment,
+        ServiceAssignment::default(),
+        request_id,
+        None,
+    )
+    .await
 }
 
 /// Mandatory same-transaction proof for HTTP/service callers.
 pub async fn create_permission_assignment_authorized(
     pool: &PgPool,
     assignment: NewPermissionAssignment,
+    services: ServiceAssignment,
     request_id: Option<String>,
     actor: BusinessFactorActor,
 ) -> anyhow::Result<PermissionAssignmentListItem> {
-    create_permission_assignment_with_proof(pool, assignment, request_id, Some(actor)).await
+    create_permission_assignment_with_proof(pool, assignment, services, request_id, Some(actor))
+        .await
 }
 
 async fn create_permission_assignment_with_proof(
     pool: &PgPool,
     assignment: NewPermissionAssignment,
+    services: ServiceAssignment,
     request_id: Option<String>,
     mut proof: Option<BusinessFactorActor>,
 ) -> anyhow::Result<PermissionAssignmentListItem> {
     let id = Uuid::new_v4();
     let permission_code = codec::encode(assignment.permission_code)?;
+    if proof.is_some() && assignment.grantee_user_id == assignment.granted_by_user_id {
+        return Err(AdminCommandConflict::InvalidScope.into());
+    }
     let mut tx = pool.begin().await?;
     let proof_deadline = privileged::begin_business(
         &mut tx,
@@ -1270,12 +1289,33 @@ async fn create_permission_assignment_with_proof(
         }
         _ => return Err(AdminCommandConflict::InvalidScope.into()),
     }
+    services
+        .validate(&mut tx, &assignment, proof.as_ref())
+        .await?;
+    let mut feature_keys = codec::encode_slice(&services.features)?;
+    feature_keys.sort_unstable();
+    let visibility = services.visibility.map(codec::encode).transpose()?;
+    // The active-only unique index still covers grants whose clock window
+    // has closed. Retain expired evidence when replacing a facility grant.
+    if assignment.scope_type == "facility" {
+        sqlx::query(
+            "UPDATE permission_assignments SET status='expired', updated_at=statement_timestamp()
+             WHERE facility_id=$1 AND grantee_user_id=$2 AND permission_code=$3
+               AND scope_type='facility' AND scope_id IS NULL AND status='active'
+               AND ends_at<=statement_timestamp()",
+        )
+        .bind(assignment.facility_id)
+        .bind(assignment.grantee_user_id)
+        .bind(&permission_code)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "INSERT INTO permission_assignments (
             id, facility_id, grantee_user_id, permission_code, scope_type, scope_id,
-            granted_by_user_id, starts_at, ends_at, status, reason_code
+            granted_by_user_id, starts_at, ends_at, status, reason_code, service_features, patient_visibility
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(id)
     .bind(assignment.facility_id)
@@ -1288,6 +1328,8 @@ async fn create_permission_assignment_with_proof(
     .bind(assignment.ends_at)
     .bind(codec::encode(PermissionAssignmentStatus::Active)?)
     .bind(assignment.reason_code)
+    .bind(&feature_keys)
+    .bind(&visibility)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE users SET permission_version = permission_version + 1, updated_at = now() WHERE id = $1 AND facility_id = $2")
@@ -1304,13 +1346,27 @@ async fn create_permission_assignment_with_proof(
             event_type: "admin.permission_assignment.created".to_owned(),
             resource_type: "permission_assignment".to_owned(),
             resource_id: Some(id),
-            metadata: json!({ "permission_code": permission_code }),
+            metadata: json!({
+                "permission_code": permission_code,
+                "service_features": feature_keys,
+                "patient_visibility": visibility,
+            }),
         },
     )
     .await?;
     let response = get_permission_assignment(&mut *tx, assignment.facility_id, id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("permission assignment was not found after write"))?;
+    if !services.is_empty()
+        || (proof.is_some() && assignment.permission_code == PermissionCode::AdminStaffManage)
+    {
+        service_assignments::check_publication(
+            &mut tx,
+            assignment.facility_id,
+            assignment.granted_by_user_id,
+        )
+        .await?;
+    }
     privileged::finish(&mut tx, proof_deadline).await?;
     tx.commit().await?;
     Ok(response)
@@ -1375,6 +1431,8 @@ pub(crate) fn effective_feature_flags_from_rows(
     Ok(flags)
 }
 
+/// Raw single-key publication for internal repository fixtures only.
+/// Administrative commands must use the authorized variant.
 pub async fn update_feature_entitlement(
     pool: &PgPool,
     facility_id: Uuid,
@@ -1383,11 +1441,11 @@ pub async fn update_feature_entitlement(
     actor_user_id: Uuid,
     request_id: Option<String>,
 ) -> anyhow::Result<Option<FeatureEntitlementListItem>> {
-    update_feature_entitlement_with_proof(
+    feature_changes::publish(
         pool,
         facility_id,
         feature,
-        enabled,
+        Some(enabled),
         actor_user_id,
         request_id,
         None,
@@ -1405,11 +1463,11 @@ pub async fn update_feature_entitlement_authorized(
     request_id: Option<String>,
     actor: BusinessFactorActor,
 ) -> anyhow::Result<Option<FeatureEntitlementListItem>> {
-    update_feature_entitlement_with_proof(
+    feature_changes::publish(
         pool,
         facility_id,
         feature,
-        enabled,
+        Some(enabled),
         actor_user_id,
         request_id,
         Some(actor),
@@ -1417,86 +1475,8 @@ pub async fn update_feature_entitlement_authorized(
     .await
 }
 
-async fn update_feature_entitlement_with_proof(
-    pool: &PgPool,
-    facility_id: Uuid,
-    feature: FeatureKey,
-    enabled: bool,
-    actor_user_id: Uuid,
-    request_id: Option<String>,
-    mut proof: Option<BusinessFactorActor>,
-) -> anyhow::Result<Option<FeatureEntitlementListItem>> {
-    let feature_key = codec::encode(feature)?;
-    let mut tx = pool.begin().await?;
-    let proof_deadline = privileged::begin_business(
-        &mut tx,
-        proof.as_mut(),
-        facility_id,
-        actor_user_id,
-        &[],
-        PermissionCode::AdminFeatureEntitlementsManage,
-        true,
-    )
-    .await?;
-    // Serialize effective-feature publication with protected nursing transactions,
-    // including creation/removal of a previously absent override row.
-    let profile: Option<String> = sqlx::query_scalar(
-        "SELECT deployment_profile FROM facilities WHERE id=$1 AND is_active FOR UPDATE",
-    )
-    .bind(facility_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(profile) = profile else {
-        return Ok(None);
-    };
-    let profile = codec::decode(&profile)?;
-    sqlx::query(
-        r#"
-        INSERT INTO facility_feature_entitlements (
-            facility_id,
-            feature_key,
-            enabled,
-            updated_by_user_id
-        )
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (facility_id, feature_key) DO UPDATE
-        SET enabled = EXCLUDED.enabled,
-            updated_by_user_id = EXCLUDED.updated_by_user_id,
-            updated_at = now()
-        "#,
-    )
-    .bind(facility_id)
-    .bind(&feature_key)
-    .bind(enabled)
-    .bind(actor_user_id)
-    .execute(&mut *tx)
-    .await?;
-
-    insert_audit_event_tx(
-        &mut tx,
-        NewAuditEvent {
-            facility_id,
-            actor_user_id: Some(actor_user_id),
-            request_id,
-            event_type: "admin.feature_entitlement.updated".to_owned(),
-            resource_type: "feature_entitlement".to_owned(),
-            resource_id: None,
-            metadata: json!({
-                "feature": feature_key,
-                "enabled": enabled,
-            }),
-        },
-    )
-    .await?;
-
-    let defaults = feature_flags_for_profile(profile);
-    let overrides = feature_entitlement_overrides(&mut *tx, facility_id).await?;
-    let response = feature_entitlement_item(feature, &defaults, &overrides);
-    privileged::finish(&mut tx, proof_deadline).await?;
-    tx.commit().await?;
-    Ok(Some(response))
-}
-
+/// Raw single-key reset for internal repository fixtures only.
+/// Administrative commands must use the authorized variant.
 pub async fn delete_feature_entitlement(
     pool: &PgPool,
     facility_id: Uuid,
@@ -1504,10 +1484,11 @@ pub async fn delete_feature_entitlement(
     actor_user_id: Uuid,
     request_id: Option<String>,
 ) -> anyhow::Result<Option<FeatureEntitlementListItem>> {
-    delete_feature_entitlement_with_proof(
+    feature_changes::publish(
         pool,
         facility_id,
         feature,
+        None,
         actor_user_id,
         request_id,
         None,
@@ -1524,83 +1505,16 @@ pub async fn delete_feature_entitlement_authorized(
     request_id: Option<String>,
     actor: BusinessFactorActor,
 ) -> anyhow::Result<Option<FeatureEntitlementListItem>> {
-    delete_feature_entitlement_with_proof(
+    feature_changes::publish(
         pool,
         facility_id,
         feature,
+        None,
         actor_user_id,
         request_id,
         Some(actor),
     )
     .await
-}
-
-async fn delete_feature_entitlement_with_proof(
-    pool: &PgPool,
-    facility_id: Uuid,
-    feature: FeatureKey,
-    actor_user_id: Uuid,
-    request_id: Option<String>,
-    mut proof: Option<BusinessFactorActor>,
-) -> anyhow::Result<Option<FeatureEntitlementListItem>> {
-    let feature_key = codec::encode(feature)?;
-    let mut tx = pool.begin().await?;
-    let proof_deadline = privileged::begin_business(
-        &mut tx,
-        proof.as_mut(),
-        facility_id,
-        actor_user_id,
-        &[],
-        PermissionCode::AdminFeatureEntitlementsManage,
-        true,
-    )
-    .await?;
-    // Serialize effective-feature publication with protected nursing transactions,
-    // including creation/removal of a previously absent override row.
-    let profile: Option<String> = sqlx::query_scalar(
-        "SELECT deployment_profile FROM facilities WHERE id=$1 AND is_active FOR UPDATE",
-    )
-    .bind(facility_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(profile) = profile else {
-        return Ok(None);
-    };
-    let profile = codec::decode(&profile)?;
-    sqlx::query(
-        r#"
-        DELETE FROM facility_feature_entitlements
-        WHERE facility_id = $1
-          AND feature_key = $2
-        "#,
-    )
-    .bind(facility_id)
-    .bind(&feature_key)
-    .execute(&mut *tx)
-    .await?;
-
-    insert_audit_event_tx(
-        &mut tx,
-        NewAuditEvent {
-            facility_id,
-            actor_user_id: Some(actor_user_id),
-            request_id,
-            event_type: "admin.feature_entitlement.deleted".to_owned(),
-            resource_type: "feature_entitlement".to_owned(),
-            resource_id: None,
-            metadata: json!({
-                "feature": feature_key,
-            }),
-        },
-    )
-    .await?;
-
-    let defaults = feature_flags_for_profile(profile);
-    let overrides = feature_entitlement_overrides(&mut *tx, facility_id).await?;
-    let response = feature_entitlement_item(feature, &defaults, &overrides);
-    privileged::finish(&mut tx, proof_deadline).await?;
-    tx.commit().await?;
-    Ok(Some(response))
 }
 
 pub async fn list_staff_accounts(
@@ -2522,6 +2436,31 @@ pub async fn reactivate_staff_account_authorized(
     .await
 }
 
+/// Assignment choices omit occupancy, bed details and clinical activity.
+pub async fn list_staff_ward_options(
+    pool: &PgPool,
+    facility_id: Uuid,
+    cursor: Option<AdminCursor>,
+    limit: i64,
+) -> anyhow::Result<Vec<(DateTime<Utc>, StaffWardOption)>> {
+    let mut query = QueryBuilder::new(
+        "SELECT created_at, id, code, name FROM wards WHERE status='active' AND facility_id = ",
+    );
+    query.push_bind(facility_id);
+    append_cursor(&mut query, "created_at", "id", cursor);
+    query
+        .push(" ORDER BY created_at, id LIMIT ")
+        .push_bind(limit);
+    let rows = query
+        .build_query_as::<(DateTime<Utc>, Uuid, String, String)>()
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(created_at, id, code, name)| (created_at, StaffWardOption { id, code, name }))
+        .collect())
+}
+
 pub async fn list_practitioners(
     pool: &PgPool,
     facility_id: Uuid,
@@ -2681,6 +2620,9 @@ async fn create_delegation_with_proof(
 ) -> anyhow::Result<DelegationListItem> {
     let id = Uuid::new_v4();
     let permission_code = codec::encode(delegation.permission_code)?;
+    if proof.is_some() && delegation.delegate_user_id == delegation.actor_user_id {
+        return Err(AdminCommandConflict::InvalidScope.into());
+    }
     let mut tx = pool.begin().await?;
     let proof_deadline = privileged::begin_business(
         &mut tx,
@@ -2754,6 +2696,14 @@ async fn create_delegation_with_proof(
     let response = get_delegation(&mut *tx, delegation.facility_id, id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("delegation was not found after write"))?;
+    if proof.is_some() && delegation.permission_code == PermissionCode::AdminStaffManage {
+        service_assignments::check_publication(
+            &mut tx,
+            delegation.facility_id,
+            delegation.actor_user_id,
+        )
+        .await?;
+    }
     privileged::finish(&mut tx, proof_deadline).await?;
     tx.commit().await?;
     Ok(response)
@@ -3484,6 +3434,8 @@ fn permission_assignment_query() -> &'static str {
             permission_assignments.grantee_user_id,
             users.display_name AS grantee_display_name,
             permission_assignments.permission_code,
+            permission_assignments.service_features,
+            permission_assignments.patient_visibility,
             permission_assignments.scope_type,
             permission_assignments.scope_id,
             permission_assignments.starts_at,
@@ -3619,6 +3571,16 @@ fn permission_assignment_from_row(
         grantee_user_id: row.grantee_user_id,
         grantee_display_name: row.grantee_display_name,
         permission_code: codec::decode(&row.permission_code)?,
+        service_features: row
+            .service_features
+            .iter()
+            .map(|v| codec::decode(v))
+            .collect::<anyhow::Result<_>>()?,
+        patient_visibility: row
+            .patient_visibility
+            .as_deref()
+            .map(codec::decode)
+            .transpose()?,
         scope_type: row.scope_type,
         scope_id: row.scope_id,
         starts_at: row.starts_at,

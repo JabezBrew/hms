@@ -866,7 +866,7 @@ pub async fn provision_baseline(
     seed_baseline(pool, baseline, BaselineMode::Standard).await
 }
 
-/// One-time setup on a quiescent, empty hospital database. Never replay the
+/// One-time setup on a quiescent, empty facility database. Never replay the
 /// ordinary seed UPSERTs against an existing facility or an interrupted setup.
 pub async fn provision_empty_hospital_edge(
     pool: &PgPool,
@@ -875,8 +875,10 @@ pub async fn provision_empty_hospital_edge(
     // Match the 24-byte, hex-encoded bootstrap secret from edge_config.py.
     let password = &baseline.owner_password;
     ensure!(
-        baseline.deployment_profile == DeploymentProfile::Hospital
-            && !baseline.seed_demo_patients
+        matches!(
+            baseline.deployment_profile,
+            DeploymentProfile::Clinic | DeploymentProfile::Hospital
+        ) && !baseline.seed_demo_patients
             && baseline.ops_operator_emails.is_empty()
             && baseline
                 .owner_email
@@ -934,6 +936,8 @@ pub async fn provision_empty_hospital_edge(
         INSERT INTO audit_events (id, facility_id, request_id, event_type, resource_type, resource_id)
         SELECT gen_random_uuid(), $1, 'hospital_edge.provisioned', 'hospital_edge.provisioned', 'facility', $1
         WHERE (SELECT count(*) FROM facilities) = 1
+          AND EXISTS (SELECT 1 FROM facilities WHERE id = $1 AND is_active
+                       AND code = $3 AND deployment_profile = $4)
           AND (SELECT count(*) FROM users) = 1
           AND EXISTS (SELECT 1 FROM users WHERE facility_id = $1 AND id = $2 AND is_active)
           AND NOT EXISTS (SELECT 1 FROM patients)
@@ -941,6 +945,8 @@ pub async fn provision_empty_hospital_edge(
     )
     .bind(baseline.facility_id)
     .bind(Uuid::from_u128(OWNER_USER_ID))
+    .bind(&baseline.facility_code)
+    .bind(codec::encode(baseline.deployment_profile)?)
     .execute(pool)
     .await?;
     ensure!(
@@ -967,20 +973,53 @@ async fn seed_baseline(
         .await;
     seed_deployment_profiles(pool).await?;
     seed_facility(pool, baseline).await?;
-    seed_default_clinic(pool, baseline).await?;
-    seed_default_appointment_types(pool, baseline).await?;
-    seed_default_ward(pool, baseline).await?;
-    seed_clinical_templates(pool, baseline).await?;
-    seed_lab_catalog(pool, baseline).await?;
-    seed_inventory_baseline(pool, baseline).await?;
-    seed_billing_baseline(pool, baseline).await?;
+    // Upgrades must respect the same facility overrides as the running API.
+    // Skipping a service never deletes its configuration or historical records.
+    let features = crate::admin::effective_feature_flags(
+        pool,
+        baseline.facility_id,
+        baseline.deployment_profile,
+    )
+    .await?;
+    let enabled = |feature| features.get(&feature) == Some(&true);
+    if enabled(FeatureKey::Appointments) || enabled(FeatureKey::Encounters) {
+        seed_default_clinic(pool, baseline).await?;
+    }
+    if enabled(FeatureKey::Appointments) {
+        seed_default_appointment_types(pool, baseline).await?;
+    }
+    // Only local fixtures have synthetic capacity. A live facility must
+    // configure real wards and beds through the authorised ward workflow.
+    if baseline.seed_demo_patients
+        && enabled(FeatureKey::Wards)
+        && enabled(FeatureKey::Admissions)
+        && enabled(FeatureKey::Nursing)
+    {
+        seed_default_ward(pool, baseline.facility_id).await?;
+    }
+    if enabled(FeatureKey::Encounters) {
+        seed_clinical_templates(pool, baseline).await?;
+    }
+    if enabled(FeatureKey::Laboratory) {
+        seed_lab_catalog(pool, baseline).await?;
+    }
+    if enabled(FeatureKey::Inventory) {
+        seed_inventory_baseline(pool, baseline).await?;
+    }
+    if enabled(FeatureKey::Billing) {
+        seed_billing_baseline(pool, baseline, enabled).await?;
+    }
     seed_owner(pool, baseline).await?;
     if mode == BaselineMode::Standard {
-        seed_limited_user(pool, baseline).await?;
+        if baseline.seed_demo_patients {
+            seed_limited_user(pool, baseline).await?;
+        }
         seed_ops_operator_permissions(pool, baseline).await?;
     }
-    seed_admin_authority_baseline(pool, baseline).await?;
-    seed_notifications(pool, baseline).await?;
+    seed_admin_authority_baseline(pool, baseline, enabled).await?;
+    if enabled(FeatureKey::Dashboards) {
+        seed_notifications(pool, baseline).await?;
+    }
     seed_patient_validation_rules(pool, baseline).await?;
     if baseline.seed_demo_patients {
         seed_patients(pool, baseline).await?;
@@ -7283,23 +7322,35 @@ async fn seed_deployment_profiles(pool: &PgPool) -> anyhow::Result<()> {
 }
 
 async fn seed_facility(pool: &PgPool, baseline: &BaselineProvisioning) -> anyhow::Result<()> {
-    sqlx::query(
+    let profile = codec::encode(baseline.deployment_profile)?;
+    let inserted = sqlx::query(
         r#"
         INSERT INTO facilities (id, code, name, deployment_profile)
         VALUES ($1, $2, $3, $4)
-        ON CONFLICT (code) DO UPDATE
-        SET id = EXCLUDED.id,
-            name = EXCLUDED.name,
-            deployment_profile = EXCLUDED.deployment_profile,
-            is_active = TRUE
+        ON CONFLICT DO NOTHING
         "#,
     )
     .bind(baseline.facility_id)
     .bind(&baseline.facility_code)
     .bind(&baseline.facility_name)
-    .bind(codec::encode(baseline.deployment_profile)?)
+    .bind(&profile)
     .execute(pool)
     .await?;
+
+    // Changing startup settings must not reactivate a site or switch its
+    // permissions and service defaults when applying a software upgrade.
+    if inserted.rows_affected() == 0 {
+        let matches: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM facilities
+             WHERE id = $1 AND code = $2 AND deployment_profile = $3 AND is_active)",
+        )
+        .bind(baseline.facility_id)
+        .bind(&baseline.facility_code)
+        .bind(profile)
+        .fetch_one(pool)
+        .await?;
+        ensure!(matches, "baseline_facility_configuration_review_required");
+    }
 
     Ok(())
 }
@@ -7308,11 +7359,9 @@ async fn seed_default_clinic(pool: &PgPool, baseline: &BaselineProvisioning) -> 
     sqlx::query(
         r#"
         INSERT INTO clinics (id, facility_id, code, name)
-        VALUES ($1, $2, 'general', 'General Clinic')
-        ON CONFLICT (facility_id, code) DO UPDATE
-        SET id = EXCLUDED.id,
-            name = EXCLUDED.name,
-            is_active = TRUE
+        SELECT $1, $2, 'general', 'General Clinic'
+        WHERE NOT EXISTS (SELECT 1 FROM clinics WHERE facility_id = $2)
+        ON CONFLICT (facility_id, code) DO NOTHING
         "#,
     )
     .bind(Uuid::from_u128(DEFAULT_CLINIC_ID))
@@ -7348,35 +7397,25 @@ async fn seed_default_appointment_types(
     Ok(())
 }
 
-async fn seed_default_ward(pool: &PgPool, baseline: &BaselineProvisioning) -> anyhow::Result<()> {
+/// Fixture replays preserve the entire layout, including inactive wards.
+async fn seed_default_ward(pool: &PgPool, facility_id: Uuid) -> anyhow::Result<()> {
     sqlx::query(
         r#"
-        INSERT INTO wards (id, facility_id, code, name, status)
-        VALUES ($1, $2, 'general', 'General Ward', $3)
-        ON CONFLICT (facility_id, code) DO UPDATE
-        SET id = EXCLUDED.id,
-            name = EXCLUDED.name,
-            status = EXCLUDED.status
-        "#,
-    )
-    .bind(Uuid::from_u128(DEFAULT_WARD_ID))
-    .bind(baseline.facility_id)
-    .bind(codec::encode(WardStatus::Active)?)
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
+        WITH starter AS (
+            INSERT INTO wards (id, facility_id, code, name, status)
+            SELECT $1, $2, 'general', 'General Ward', $3
+            WHERE NOT EXISTS (SELECT 1 FROM wards WHERE facility_id = $2)
+            ON CONFLICT (facility_id, code) DO NOTHING
+            RETURNING id, facility_id
+        )
         INSERT INTO beds (id, facility_id, ward_id, bed_code, status)
-        VALUES ($1, $2, $3, 'G-01', $4)
-        ON CONFLICT (ward_id, bed_code) DO UPDATE
-        SET id = EXCLUDED.id,
-            status = EXCLUDED.status
+        SELECT $4, facility_id, id, 'G-01', $5 FROM starter
         "#,
     )
-    .bind(Uuid::from_u128(DEFAULT_BED_ID))
-    .bind(baseline.facility_id)
     .bind(Uuid::from_u128(DEFAULT_WARD_ID))
+    .bind(facility_id)
+    .bind(codec::encode(WardStatus::Active)?)
+    .bind(Uuid::from_u128(DEFAULT_BED_ID))
     .bind(codec::encode(BedStatus::Available)?)
     .execute(pool)
     .await?;
@@ -7864,6 +7903,7 @@ async fn seed_base_price_id(
 async fn seed_billing_baseline(
     pool: &PgPool,
     baseline: &BaselineProvisioning,
+    enabled: impl Fn(FeatureKey) -> bool,
 ) -> anyhow::Result<()> {
     let mut catalog_seed = pool.begin().await?;
     for (id, code, name, service_kind, price_id, amount_minor) in [
@@ -7892,6 +7932,11 @@ async fn seed_billing_baseline(
             1_500_i64,
         ),
     ] {
+        match service_kind {
+            ServiceKind::Laboratory if !enabled(FeatureKey::Laboratory) => continue,
+            ServiceKind::Pharmacy if !enabled(FeatureKey::Pharmacy) => continue,
+            _ => {}
+        }
         let inserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO service_catalog (id, facility_id, code, name, service_kind)
              VALUES ($1, $2, $3, $4, $5)
@@ -7945,15 +7990,14 @@ async fn seed_billing_baseline(
             BillingRuleType::NhisCovered,
         ),
     ] {
+        if rule_type == BillingRuleType::NhisCovered && !enabled(FeatureKey::Nhis) {
+            continue;
+        }
         sqlx::query(
             r#"
             INSERT INTO billing_rules (id, facility_id, code, name, rule_type)
             VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (facility_id, code) DO UPDATE
-            SET id = EXCLUDED.id,
-                name = EXCLUDED.name,
-                rule_type = EXCLUDED.rule_type,
-                active = TRUE
+            ON CONFLICT (facility_id, code) DO NOTHING
             "#,
         )
         .bind(Uuid::from_u128(id))
@@ -7969,10 +8013,7 @@ async fn seed_billing_baseline(
         r#"
         INSERT INTO cash_drawers (id, facility_id, code, name)
         VALUES ($1, $2, 'MAIN', 'Main Cash Drawer')
-        ON CONFLICT (facility_id, code) DO UPDATE
-        SET id = EXCLUDED.id,
-            name = EXCLUDED.name,
-            active = TRUE
+        ON CONFLICT (facility_id, code) DO NOTHING
         "#,
     )
     .bind(Uuid::from_u128(DEFAULT_CASH_DRAWER_ID))
@@ -7994,6 +8035,9 @@ async fn seed_billing_baseline(
             "commercial",
         ),
     ] {
+        if id == DEFAULT_INSURANCE_PROVIDER_NHIS_ID && !enabled(FeatureKey::Nhis) {
+            continue;
+        }
         sqlx::query(
             r#"
             INSERT INTO insurance_providers (id, facility_id, code, name, payer_type)
@@ -8026,6 +8070,9 @@ async fn seed_billing_baseline(
             80_i32,
         ),
     ] {
+        if id == DEFAULT_INSURANCE_PLAN_NHIS_ID && !enabled(FeatureKey::Nhis) {
+            continue;
+        }
         sqlx::query(
             r#"
             INSERT INTO insurance_plans (
@@ -8048,6 +8095,10 @@ async fn seed_billing_baseline(
         .await?;
     }
 
+    if !baseline.seed_demo_patients {
+        return Ok(());
+    }
+
     for (id, patient_id, plan_code, policy_number, member_id, valid_until, is_active) in [
         (
             DEFAULT_PATIENT_INSURANCE_ONE_ID,
@@ -8068,6 +8119,9 @@ async fn seed_billing_baseline(
             false,
         ),
     ] {
+        if id == DEFAULT_PATIENT_INSURANCE_ONE_ID && !enabled(FeatureKey::Nhis) {
+            continue;
+        }
         sqlx::query(
             r#"
             INSERT INTO patient_insurances (
@@ -8106,6 +8160,7 @@ async fn seed_billing_baseline(
 async fn seed_admin_authority_baseline(
     pool: &PgPool,
     baseline: &BaselineProvisioning,
+    enabled: impl Fn(FeatureKey) -> bool,
 ) -> anyhow::Result<()> {
     let mut organization_tx = pool.begin().await?;
     organization_units::retain(
@@ -8152,6 +8207,15 @@ async fn seed_admin_authority_baseline(
         ),
         (DEFAULT_ORG_UNIT_MEDICINE_ID, "MEDICINE", "General Medicine"),
     ] {
+        match id {
+            DEFAULT_ORG_UNIT_EMERGENCY_ID
+                if !enabled(FeatureKey::Encounters) || !enabled(FeatureKey::Emergency) =>
+            {
+                continue
+            }
+            DEFAULT_ORG_UNIT_MEDICINE_ID if !enabled(FeatureKey::Admissions) => continue,
+            _ => {}
+        }
         organization_units::retain(
             &mut organization_tx,
             Uuid::from_u128(id),
@@ -8222,15 +8286,17 @@ async fn seed_admin_authority_baseline(
     .execute(pool)
     .await?;
 
+    if !enabled(FeatureKey::Admin)
+        || hms_domain::capabilities::starting_configuration_for_profile(baseline.deployment_profile)
+            == hms_domain::capabilities::StartingConfiguration::Outpatient
+    {
+        return Ok(());
+    }
     sqlx::query(
         r#"
         INSERT INTO committees (id, facility_id, code, name, mandate, status)
         VALUES ($1, $2, 'CLINICAL_GOVERNANCE', 'Clinical Governance Committee', 'Oversees clinical safety, audit, and policy adoption.', $3)
-        ON CONFLICT (facility_id, code) DO UPDATE
-        SET id = EXCLUDED.id,
-            name = EXCLUDED.name,
-            mandate = EXCLUDED.mandate,
-            status = EXCLUDED.status
+        ON CONFLICT (facility_id, code) DO NOTHING
         "#,
     )
     .bind(Uuid::from_u128(DEFAULT_COMMITTEE_ID))

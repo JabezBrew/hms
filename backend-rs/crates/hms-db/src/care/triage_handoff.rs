@@ -326,7 +326,7 @@ async fn authorize(
     lifecycle::purpose(
         triage_actor,
         PermissionCode::NursingTaskManage,
-        FeatureKey::Nursing,
+        FeatureKey::Emergency,
     )?;
     lifecycle::purpose(
         booking_actor,
@@ -370,7 +370,7 @@ async fn authorize(
         }
     })?;
     let user_entitled: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM user_features WHERE user_id=$1 AND feature_key='encounters')",
+        "SELECT EXISTS(SELECT 1 FROM effective_user_features WHERE user_id=$1 AND feature_key='encounters')",
     )
     .bind(identity.user_id)
     .fetch_one(&mut **tx)

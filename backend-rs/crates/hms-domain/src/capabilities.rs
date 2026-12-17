@@ -20,7 +20,7 @@ pub const ALL_PROFILES: [DeploymentProfile; 8] = [
     DeploymentProfile::HospitalNetwork,
 ];
 
-pub const ALL_FEATURES: [FeatureKey; 15] = [
+pub const ALL_FEATURES: [FeatureKey; 16] = [
     FeatureKey::Patients,
     FeatureKey::Appointments,
     FeatureKey::Encounters,
@@ -36,6 +36,7 @@ pub const ALL_FEATURES: [FeatureKey; 15] = [
     FeatureKey::Dashboards,
     FeatureKey::Admin,
     FeatureKey::DepartmentRosters,
+    FeatureKey::Emergency,
 ];
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -74,23 +75,18 @@ pub fn deployment_capabilities_from_features(
         facility_id,
         facility_code: facility_code.to_owned(),
         features: features.clone(),
-        capabilities: operational_capabilities_for_profile(profile),
+        capabilities: operational_capabilities(),
         permissions,
         terminology: terminology_for_profile(profile),
         navigation: navigation_for_features(&features),
     }
 }
 
-fn operational_capabilities_for_profile(profile: DeploymentProfile) -> HashMap<String, bool> {
-    let mut capabilities = HashMap::new();
-    let multi_facility = matches!(profile, DeploymentProfile::HospitalNetwork);
-    capabilities.insert("facility_switcher".to_owned(), multi_facility);
-    capabilities.insert("multi_facility_mode".to_owned(), multi_facility);
-    capabilities.insert(
+fn operational_capabilities() -> HashMap<String, bool> {
+    HashMap::from([(
         "outpatient_requires_active_clinic_schedule".to_owned(),
         false,
-    );
-    capabilities
+    )])
 }
 
 pub fn enabled_features_for_profile(profile: DeploymentProfile) -> Vec<FeatureKey> {
@@ -141,7 +137,7 @@ fn permissions_for_features(features: &HashMap<FeatureKey, bool>) -> Vec<Permiss
     if enabled(&features, FeatureKey::Admissions) {
         permissions.push(PermissionCode::AdmissionManage);
     }
-    if enabled(&features, FeatureKey::Nursing) {
+    if enabled(&features, FeatureKey::Nursing) || enabled(features, FeatureKey::Emergency) {
         permissions.push(PermissionCode::NursingTaskManage);
     }
     if enabled(&features, FeatureKey::Encounters) {
@@ -194,18 +190,32 @@ fn permissions_for_features(features: &HashMap<FeatureKey, bool>) -> Vec<Permiss
     permissions
 }
 
-pub fn feature_flags_for_profile(profile: DeploymentProfile) -> HashMap<FeatureKey, bool> {
-    let enabled_features: &[FeatureKey] = match profile {
-        DeploymentProfile::ChpsCompound => &[
-            FeatureKey::Patients,
-            FeatureKey::Appointments,
-            FeatureKey::Encounters,
-            FeatureKey::Pharmacy,
-            FeatureKey::Inventory,
-            FeatureKey::Referrals,
-            FeatureKey::Dashboards,
-        ],
-        DeploymentProfile::HealthCenter | DeploymentProfile::Clinic => &[
+/// Initial service selection. Keep the original profile for facility identity,
+/// local terminology, and session scope. Runtime access uses effective features.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartingConfiguration {
+    Outpatient,
+    Hospital,
+}
+
+pub fn starting_configuration_for_profile(profile: DeploymentProfile) -> StartingConfiguration {
+    match profile {
+        DeploymentProfile::ChpsCompound
+        | DeploymentProfile::HealthCenter
+        | DeploymentProfile::Clinic => StartingConfiguration::Outpatient,
+        DeploymentProfile::Hospital
+        | DeploymentProfile::DistrictHospital
+        | DeploymentProfile::RegionalHospital
+        | DeploymentProfile::TeachingHospital
+        | DeploymentProfile::HospitalNetwork => StartingConfiguration::Hospital,
+    }
+}
+
+pub fn feature_flags_for_configuration(
+    configuration: StartingConfiguration,
+) -> HashMap<FeatureKey, bool> {
+    let enabled_features: &[FeatureKey] = match configuration {
+        StartingConfiguration::Outpatient => &[
             FeatureKey::Patients,
             FeatureKey::Appointments,
             FeatureKey::Encounters,
@@ -218,17 +228,31 @@ pub fn feature_flags_for_profile(profile: DeploymentProfile) -> HashMap<FeatureK
             FeatureKey::Dashboards,
             FeatureKey::Admin,
         ],
-        DeploymentProfile::Hospital
-        | DeploymentProfile::DistrictHospital
-        | DeploymentProfile::RegionalHospital
-        | DeploymentProfile::TeachingHospital
-        | DeploymentProfile::HospitalNetwork => &ALL_FEATURES,
+        StartingConfiguration::Hospital => &ALL_FEATURES,
     };
 
     ALL_FEATURES
         .into_iter()
         .map(|feature| (feature, enabled_features.contains(&feature)))
         .collect()
+}
+
+/// Defaults used before applying the facility's explicit service overrides.
+pub fn feature_flags_for_profile(profile: DeploymentProfile) -> HashMap<FeatureKey, bool> {
+    let mut flags = feature_flags_for_configuration(starting_configuration_for_profile(profile));
+    // Existing CHPS installations rely on these services being opt-in. Changing
+    // the shared outpatient template must not grant them on upgrade.
+    if profile == DeploymentProfile::ChpsCompound {
+        for feature in [
+            FeatureKey::Billing,
+            FeatureKey::Nhis,
+            FeatureKey::Laboratory,
+            FeatureKey::Admin,
+        ] {
+            flags.insert(feature, false);
+        }
+    }
+    flags
 }
 
 fn navigation_for_features(features: &HashMap<FeatureKey, bool>) -> NavigationManifest {
@@ -274,6 +298,15 @@ fn navigation_for_features(features: &HashMap<FeatureKey, bool>) -> NavigationMa
             "/v2/encounters",
             FeatureKey::Encounters,
             PermissionCode::EncounterView,
+        ));
+    }
+    if enabled(features, FeatureKey::Emergency) {
+        care_items.push(nav_item(
+            "emergency",
+            "Emergency",
+            "/v2/triage",
+            FeatureKey::Emergency,
+            PermissionCode::NursingTaskManage,
         ));
     }
     if enabled(features, FeatureKey::Referrals) {

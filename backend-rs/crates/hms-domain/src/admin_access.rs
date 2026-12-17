@@ -1,4 +1,5 @@
-use crate::deployment::PermissionCode;
+use crate::auth::PatientDataVisibility;
+use crate::deployment::{FeatureKey, PermissionCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -26,6 +27,8 @@ pub struct AccessGrantListItem {
     pub user_id: Uuid,
     pub display_name: String,
     pub permission_code: Option<PermissionCode>,
+    pub service_features: Vec<FeatureKey>,
+    pub patient_visibility: Option<PatientDataVisibility>,
     pub position_title: Option<String>,
     pub scope_type: String,
     pub starts_at: DateTime<Utc>,

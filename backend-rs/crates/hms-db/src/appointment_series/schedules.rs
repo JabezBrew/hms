@@ -771,8 +771,8 @@ async fn current_authority(
         )
         SELECT EXISTS(SELECT 1 FROM effective WHERE permission_code='appointment.manage')
           AND EXISTS(SELECT 1 FROM effective WHERE permission_code='patient.demographics.view')
-          AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
-          AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='appointments'),
+          AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+          AND EXISTS(SELECT 1 FROM effective_user_features WHERE user_id=$2 AND feature_key='appointments'),
           (SELECT at<$3 FROM point)"#,
     ).bind(facility).bind(user).bind(plan.expires_at.min(grant.expires_at))
         .fetch_one(&mut **tx).await?;

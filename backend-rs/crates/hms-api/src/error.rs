@@ -31,6 +31,15 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    /// A service was disabled after the request was authorized. Map only the
+    /// named database guard and never disclose any clinical write details.
+    pub(crate) fn disabled_service(error: &anyhow::Error) -> Option<Self> {
+        let db = error.downcast_ref::<sqlx::Error>()?.as_database_error()?;
+        (db.code().as_deref() == Some("23514")
+            && db.constraint() == Some("hms_service_unavailable"))
+        .then(|| hms_access::AccessError::FeatureDisabled.into())
+    }
+
     /// An unavailable proof store cannot grant access or establish that the
     /// caller's credentials were revoked. Never send driver messages to clients.
     pub(crate) fn access_check_unavailable(error: &anyhow::Error) -> Option<Self> {

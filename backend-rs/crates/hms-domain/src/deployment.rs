@@ -34,6 +34,7 @@ pub enum FeatureKey {
     Dashboards,
     Admin,
     DepartmentRosters,
+    Emergency,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ToSchema)]

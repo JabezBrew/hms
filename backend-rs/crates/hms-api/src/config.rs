@@ -326,6 +326,10 @@ impl Config {
             Ok(value) => parse_bool(&value, "HMS_PROVISION_BASELINE")?,
             Err(_) => false,
         };
+        // API startup uses local fixtures. Only the migrator provisions a real facility.
+        if provision_baseline && environment.eq_ignore_ascii_case("production") {
+            bail!("Use hms-migrator for production setup and disable HMS_PROVISION_BASELINE on the API");
+        }
         let search_index_rebuild_on_start = match env::var("HMS_SEARCH_INDEX_REBUILD_ON_START") {
             Ok(value) => parse_bool(&value, "HMS_SEARCH_INDEX_REBUILD_ON_START")?,
             Err(_) => false,

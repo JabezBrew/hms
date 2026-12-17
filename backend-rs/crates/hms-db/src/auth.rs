@@ -423,12 +423,12 @@ pub async fn user_by_id(pool: &PgPool, user_id: Uuid) -> anyhow::Result<Option<U
         ) user_permissions ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(feature_key ORDER BY feature_key) AS feature_keys
-            FROM user_features
+            FROM effective_user_features
             WHERE user_id = users.id
         ) user_features ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(visibility ORDER BY visibility) AS visibility_codes
-            FROM user_patient_visibility
+            FROM effective_user_patient_visibility
             WHERE user_id = users.id
         ) user_patient_visibility ON TRUE
         LEFT JOIN LATERAL (
@@ -537,12 +537,12 @@ pub async fn user_by_id_for_facility_session_with_deadline(
         ) user_permissions ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(feature_key ORDER BY feature_key) AS feature_keys
-            FROM user_features
+            FROM effective_user_features
             WHERE user_id = users.id
         ) user_features ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(visibility ORDER BY visibility) AS visibility_codes
-            FROM user_patient_visibility
+            FROM effective_user_patient_visibility
             WHERE user_id = users.id
         ) user_patient_visibility ON TRUE
         LEFT JOIN LATERAL (
@@ -611,12 +611,12 @@ async fn user_by_id_for_facility_with_session(
         ) user_permissions ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(feature_key ORDER BY feature_key) AS feature_keys
-            FROM user_features
+            FROM effective_user_features
             WHERE user_id = users.id
         ) user_features ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(visibility ORDER BY visibility) AS visibility_codes
-            FROM user_patient_visibility
+            FROM effective_user_patient_visibility
             WHERE user_id = users.id
         ) user_patient_visibility ON TRUE
         LEFT JOIN LATERAL (
@@ -961,12 +961,12 @@ pub async fn request_context_facts(
             ) user_permissions ON TRUE
             LEFT JOIN LATERAL (
                 SELECT array_agg(feature_key ORDER BY feature_key) AS feature_keys
-                FROM user_features
+                FROM effective_user_features
                 WHERE user_id = users.id
             ) user_features ON TRUE
             LEFT JOIN LATERAL (
                 SELECT array_agg(visibility ORDER BY visibility) AS visibility_codes
-                FROM user_patient_visibility
+                FROM effective_user_patient_visibility
                 WHERE user_id = users.id
             ) user_patient_visibility ON TRUE
             LEFT JOIN LATERAL (
@@ -1035,12 +1035,12 @@ pub async fn user_by_email_and_facility(
         ) user_permissions ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(feature_key ORDER BY feature_key) AS feature_keys
-            FROM user_features
+            FROM effective_user_features
             WHERE user_id = users.id
         ) user_features ON TRUE
         LEFT JOIN LATERAL (
             SELECT array_agg(visibility ORDER BY visibility) AS visibility_codes
-            FROM user_patient_visibility
+            FROM effective_user_patient_visibility
             WHERE user_id = users.id
         ) user_patient_visibility ON TRUE
         LEFT JOIN LATERAL (

@@ -55,8 +55,8 @@ pub(super) async fn authority(
  UNION SELECT p.permission_code FROM permission_assignments p CROSS JOIN point n WHERE p.facility_id=$1 AND p.grantee_user_id=$2 AND p.scope_type='facility' AND p.scope_id IS NULL AND p.status='active' AND p.starts_at<=n.at AND (p.ends_at IS NULL OR p.ends_at>n.at)
  UNION SELECT d.permission_code FROM delegations d CROSS JOIN point n WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.status='active' AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at))
  SELECT NOT EXISTS(SELECT 1 FROM unnest($3::text[]) r(code) WHERE NOT EXISTS(SELECT 1 FROM effective e WHERE e.permission_code=r.code))
- AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics') AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
- AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key IN('patients','admissions'))=2,
+ AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics') AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical')
+ AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key IN('patients','admissions'))=2,
  EXISTS(SELECT 1 FROM effective WHERE permission_code='ward_board.view_all'),EXISTS(SELECT 1 FROM effective WHERE permission_code='nursing.task.manage'),
  EXISTS(SELECT 1 FROM effective WHERE permission_code='encounter.manage'),
  (SELECT min(boundary) FROM user_authority_boundaries b CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) boundaries(boundary) CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)
@@ -71,9 +71,9 @@ pub(super) async fn authority(
         hms_domain::capabilities::feature_flags_for_profile(actor.authorization.active_profile);
     let (nursing, encounters): (bool, bool) = observe_db_query("ward.moves.proof.prerequisites",sqlx::query_as(r#"
         SELECT COALESCE((SELECT enabled FROM facility_feature_entitlements WHERE facility_id=$1 AND feature_key='nursing'),$3)
-                  AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='nursing'),
+                  AND EXISTS(SELECT 1 FROM effective_user_features WHERE user_id=$2 AND feature_key='nursing'),
                COALESCE((SELECT enabled FROM facility_feature_entitlements WHERE facility_id=$1 AND feature_key='encounters'),$4)
-                  AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='encounters')
+                  AND EXISTS(SELECT 1 FROM effective_user_features WHERE user_id=$2 AND feature_key='encounters')
         "#).bind(actor.facility_id).bind(actor.user_id).bind(defaults.get(&FeatureKey::Nursing).copied().unwrap_or(false))
          .bind(defaults.get(&FeatureKey::Encounters).copied().unwrap_or(false)).fetch_one(&mut **tx)).await?;
     let wards = if all_wards {

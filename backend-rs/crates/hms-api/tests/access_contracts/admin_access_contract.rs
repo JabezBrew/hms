@@ -1,6 +1,291 @@
 use crate::support::*;
 use hms_db::admin::{create_permission_assignment, NewPermissionAssignment};
 
+const ASSIGN_PERMISSION: &str = "/api/v2/admin/permission-assignments";
+
+fn clinical_service_request() -> Value {
+    json!({
+        "grantee_user_id": Uuid::from_u128(hms_db::provision::LIMITED_USER_ID),
+        "permission_code": "clinical_documentation.view",
+        "scope_type": "facility", "reason_code": "clinical_cover",
+        "service_features": ["encounters"], "patient_visibility": "full_clinical"
+    })
+}
+
+async fn assert_clinical_service(app: &TestApp, token: &str, active: bool) {
+    let response = get(app, token, "/api/v2/auth/me").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let me = json_body(response).await;
+    for (field, value, expected) in [
+        ("permissions", "clinical_documentation.view", active),
+        ("features", "encounters", active),
+        ("features", "patients", true),
+        ("patient_visibility", "full_clinical", active),
+        ("patient_visibility", "clinical_summary", false),
+    ] {
+        assert_eq!(
+            me["data"][field]
+                .as_array()
+                .unwrap()
+                .contains(&json!(value)),
+            expected,
+            "{field} {value}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn staff_service_assignment_requires_current_dual_authority_and_matching_practitioner() {
+    let app = app().await;
+    enroll_owner_test_passkey(&app).await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let request = clinical_service_request();
+    let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let limited_id = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    assert_eq!(
+        post(
+            &app,
+            &token_with_stale_reauth(&owner),
+            ASSIGN_PERMISSION,
+            request.clone()
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    for (field, value, expected) in [
+        ("grantee_user_id", json!(owner_id), StatusCode::FORBIDDEN),
+        (
+            "scope_type",
+            json!("organization_unit"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "service_features",
+            json!(["wards"]),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("service_features", json!([]), StatusCode::BAD_REQUEST),
+        (
+            "patient_visibility",
+            json!("laboratory"),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        assert_eq!(
+            post(&app, &owner, ASSIGN_PERMISSION, invalid)
+                .await
+                .status(),
+            expected,
+            "{field}"
+        );
+    }
+    let pool = app.db_pool().await;
+    sqlx::query("INSERT INTO staff_profiles(id,facility_id,user_id,employee_id,department,position,hire_date)
+        VALUES(gen_random_uuid(), $1, $2, 'SERVICE-STAFF', 'Admin', 'Clerk', CURRENT_DATE) ON CONFLICT (user_id) DO NOTHING")
+        .bind(app.state().facility_id()).bind(limited_id).execute(&pool).await.unwrap();
+    assert_eq!(
+        post(&app, &owner, ASSIGN_PERMISSION, request.clone())
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+
+    grant(&app, PermissionCode::AdminAuthorityManage, None).await;
+    enroll_test_passkey(&app, limited_id).await;
+    let (authority, _, _) = login(app.clone(), "limited@hms.local").await;
+    let mut unauthorized = request;
+    unauthorized["grantee_user_id"] = json!(owner_id);
+    assert_eq!(
+        post(&app, &authority, ASSIGN_PERMISSION, unauthorized)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    for target in [limited_id, owner_id] {
+        let unowned = json!({
+            "grantee_user_id":target, "permission_code":"admin.staff.manage",
+            "scope_type":"facility", "reason_code":"clinical_cover"
+        });
+        assert_eq!(
+            post(&app, &authority, ASSIGN_PERMISSION, unowned)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let delegated = json!({
+            "delegator_user_id":owner_id, "delegate_user_id":target,
+            "permission_code":"admin.staff.manage", "reason":"Clinical cover"
+        });
+        assert_eq!(
+            post(&app, &authority, "/api/v2/admin/delegations", delegated)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM permission_assignments WHERE cardinality(service_features)>0",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn staff_service_ward_options_are_paginated_active_local_labels_without_clinical_access() {
+    let app = app().await;
+    let path = "/api/v2/admin/staff/ward-options?limit=1";
+    let (limited, _, _) = login(app.clone(), "limited@hms.local").await;
+    assert_eq!(
+        get(&app, &limited, path).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    grant(&app, PermissionCode::AdminStaffManage, None).await;
+    let (staff_admin, _, _) = login(app.clone(), "limited@hms.local").await;
+    assert_eq!(
+        get(&app, &staff_admin, "/api/v2/wards").await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let pool = app.db_pool().await;
+    let [first, second, foreign] = std::array::from_fn(|_| Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO facilities(id, code, name, deployment_profile)
+        VALUES ($1, 'STAFF-WARD-FOREIGN', 'Synthetic foreign facility', 'hospital')",
+    )
+    .bind(foreign)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO wards(id, facility_id, code, name, status, created_at) VALUES
+        (gen_random_uuid(), $1, 'CLOSED', 'Closed ward', 'inactive', '1899-01-01'),
+        (gen_random_uuid(), $2, 'AWAY', 'Other facility', 'active', '1899-01-02'),
+        ($3, $1, 'WARD-ONE', 'First ward', 'active', '1900-01-01'),
+        ($4, $1, 'WARD-TWO', 'Second ward', 'active', '1900-01-02')",
+    )
+    .bind(app.state().facility_id())
+    .bind(foreign)
+    .bind(first)
+    .bind(second)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let response = get(&app, &staff_admin, path).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    let page = json_body(response).await;
+    assert_eq!(
+        page["data"],
+        json!([{"id":first, "code":"WARD-ONE", "name":"First ward"}])
+    );
+    let cursor = page["page"]["next_cursor"].as_str().unwrap();
+    let next = json_body(get(&app, &staff_admin, &format!("{path}&cursor={cursor}")).await).await;
+    assert_eq!(
+        next["data"],
+        json!([{"id":second, "code":"WARD-TWO", "name":"Second ward"}])
+    );
+}
+
+#[tokio::test]
+async fn staff_service_assignment_revokes_linked_rights_across_instances_and_keeps_direct_rights() {
+    let (a, b) = pair().await;
+    let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    create_test_practitioner_for_user(&a, user, "SERVICE-STAFF", "SERVICE-LICENSE").await;
+    enroll_owner_test_passkey(&a).await;
+    let (owner, _, _) = login(a.clone(), "owner@hms.local").await;
+    let (before, _, _) = login(b.clone(), "limited@hms.local").await;
+    assert_clinical_service(&b, &before, false).await;
+    let response = post(&a, &owner, ASSIGN_PERMISSION, clinical_service_request()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json_body(response).await;
+    let id: Uuid = serde_json::from_value(saved["data"]["id"].clone()).unwrap();
+    let page = json_body(
+        get(
+            &a,
+            &owner,
+            "/api/v2/admin/access-grants?kind=permission_assignment",
+        )
+        .await,
+    )
+    .await;
+    let row = page["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .unwrap();
+    for item in [&saved["data"], row] {
+        assert_eq!(item["service_features"], json!(["encounters"]));
+        assert_eq!(item["patient_visibility"], "full_clinical");
+    }
+    let audited:bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM audit_events WHERE resource_id=$1
+        AND event_type='admin.permission_assignment.created' AND metadata->>'patient_visibility'='full_clinical'
+        AND metadata->'service_features'=jsonb_build_array('encounters'))")
+        .bind(id).fetch_one(&a.db_pool().await).await.unwrap();
+    assert!(audited);
+    assert_eq!(
+        get(&b, &before, "/api/v2/auth/me").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let (active, _, _) = login(b.clone(), "limited@hms.local").await;
+    assert_clinical_service(&b, &active, true).await;
+    let revoke = format!("/api/v2/admin/access-grants/permission_assignment/{id}/revoke");
+    assert_eq!(
+        post(&a, &owner, &revoke, json!({})).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&b, &active, "/api/v2/auth/me").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let (fresh, _, _) = login(b.clone(), "limited@hms.local").await;
+    assert_clinical_service(&b, &fresh, false).await;
+}
+
+#[tokio::test]
+async fn staff_service_assignment_expires_with_permission_and_legacy_replacement_stays_narrow() {
+    let (a, b) = pair().await;
+    let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    create_test_practitioner_for_user(&a, user, "SERVICE-STAFF", "SERVICE-LICENSE").await;
+    enroll_owner_test_passkey(&a).await;
+    let (owner, _, _) = login(a.clone(), "owner@hms.local").await;
+    let mut request = clinical_service_request();
+    request["ends_at"] = json!(Utc::now() + Duration::seconds(3));
+    assert_eq!(
+        post(&a, &owner, ASSIGN_PERMISSION, request).await.status(),
+        StatusCode::OK
+    );
+    let (token, _, _) = login(a.clone(), "limited@hms.local").await;
+    for instance in [&a, &b] {
+        assert_clinical_service(instance, &token, true).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(3100)).await;
+    for instance in [&a, &b] {
+        assert_clinical_service(instance, &token, false).await;
+    }
+    let mut legacy = clinical_service_request();
+    legacy.as_object_mut().unwrap().remove("service_features");
+    legacy.as_object_mut().unwrap().remove("patient_visibility");
+    let response = post(&a, &owner, ASSIGN_PERMISSION, legacy).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (fresh, _, _) = login(b.clone(), "limited@hms.local").await;
+    let me = json_body(get(&b, &fresh, "/api/v2/auth/me").await).await;
+    assert!(me["data"]["permissions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("clinical_documentation.view")));
+    assert!(!me["data"]["features"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("encounters")));
+    assert_eq!(me["data"]["patient_visibility"], json!([]));
+}
+
 async fn get(app: &TestApp, token: &str, path: &str) -> axum::response::Response {
     app.clone()
         .oneshot(

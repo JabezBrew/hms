@@ -1257,7 +1257,7 @@ pub async fn require_current_feature_tx(
 ) -> anyhow::Result<()> {
     require_current_facility_feature_tx(tx, actor, feature).await?;
     let user_enabled: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM user_features WHERE user_id=$1 AND feature_key=$2)",
+        "SELECT EXISTS(SELECT 1 FROM effective_user_features WHERE user_id=$1 AND feature_key=$2)",
     )
     .bind(actor.user_id)
     .bind(codec::encode(feature)?)

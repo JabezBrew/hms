@@ -123,9 +123,9 @@ async fn begin_command<'a>(
                 )
                 SELECT
                     (SELECT count(*) FROM clinical)=3
-                    AND (SELECT count(*) FROM user_patient_visibility
+                    AND (SELECT count(*) FROM effective_user_patient_visibility
                          WHERE user_id=$2 AND visibility IN ('demographics','full_clinical'))=2
-                    AND (SELECT count(*) FROM user_features
+                    AND (SELECT count(*) FROM effective_user_features
                          WHERE user_id=$2 AND feature_key IN ('patients','encounters'))=2,
                     (SELECT min(expiry) FROM clinical),
                     EXISTS (SELECT 1 FROM ward),

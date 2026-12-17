@@ -71,7 +71,7 @@ async fn actors(db: &TestDb, user_id: Uuid) -> anyhow::Result<(CareActor, CareAc
         feature,
     };
     Ok((
-        actor(PermissionCode::NursingTaskManage, FeatureKey::Nursing),
+        actor(PermissionCode::NursingTaskManage, FeatureKey::Emergency),
         actor(PermissionCode::AppointmentManage, FeatureKey::Appointments),
     ))
 }
@@ -95,8 +95,10 @@ async fn recovery_binds_clinician_patient_key_and_live_session() -> anyhow::Resu
     let visit_id = Uuid::new_v4();
     let triage_id = Uuid::new_v4();
     let clinic_id = Uuid::from_u128(provision::DEFAULT_CLINIC_ID);
+    let original = actors(&db, created_by_user_id).await?;
     care::create_emergency_visit_with_triage(
         pool,
+        original.0.clone(),
         NewVisit {
             id: visit_id,
             facility_id,
@@ -115,9 +117,9 @@ async fn recovery_binds_clinician_patient_key_and_live_session() -> anyhow::Resu
         },
     )
     .await?;
-    care::assess_triage(
+    care::assess_triage_authorized(
         pool,
-        facility_id,
+        original.0.clone(),
         triage_id,
         TriageAssessmentRequest {
             acuity: Some(TriageAcuity::Urgent),
@@ -140,7 +142,6 @@ async fn recovery_binds_clinician_patient_key_and_live_session() -> anyhow::Resu
         overbook_reason: None,
         manual_booking_reason: Some("Synthetic handoff".into()),
     };
-    let original = actors(&db, created_by_user_id).await?;
     let book = |who: &(CareActor, CareActor)| {
         handoff::book(
             pool,
@@ -192,7 +193,7 @@ async fn recovery_binds_clinician_patient_key_and_live_session() -> anyhow::Resu
     .await?;
     sqlx::query(
         "INSERT INTO user_features(user_id,feature_key) VALUES
-        ($1,'nursing'),($1,'appointments'),($1,'encounters') ON CONFLICT DO NOTHING",
+        ($1,'emergency'),($1,'appointments'),($1,'encounters') ON CONFLICT DO NOTHING",
     )
     .bind(colleague_id)
     .execute(pool)

@@ -9,6 +9,9 @@ const LAN: &str = "192.168.42.20";
 const OFFSITE: &str = "192.0.2.23";
 const DECISION: &str = "/api/v2/auth/network-access";
 const REGISTRY: &str = "/api/v2/patients?limit=20";
+const BOARD: &str = "/api/v2/wards/board?limit=1";
+const TRIAGE: &str = "/api/v2/triage?limit=1";
+const CAPABILITIES: &str = "/api/v2/system/deployment-capabilities";
 
 async fn send(
     app: &TestApp,
@@ -32,6 +35,12 @@ async fn send(
 async fn read(app: &TestApp, token: &str, client: &str, path: &str) -> Value {
     let request = Request::get(path).header(AUTHORIZATION, format!("Bearer {token}"));
     send(app, client, request, Body::empty(), StatusCode::OK).await["data"].take()
+}
+
+async fn assert_denied(app: &TestApp, token: &str, path: &str) {
+    let request = Request::get(path).header(AUTHORIZATION, format!("Bearer {token}"));
+    let error = send(app, LAN, request, Body::empty(), StatusCode::FORBIDDEN).await;
+    assert!(error.get("data").is_none());
 }
 
 async fn install_lan_policy(app: &TestApp) {
@@ -67,19 +76,37 @@ async fn install_lan_policy(app: &TestApp) {
 
 #[tokio::test]
 async fn edge_lan_session_persists_changes_and_rechecks_network_access() {
+    verify_lan_session(DeploymentProfile::Hospital).await;
+}
+
+#[tokio::test]
+async fn outpatient_edge_lan_session_supports_emergency_without_inpatient_access() {
+    verify_lan_session(DeploymentProfile::Clinic).await;
+}
+
+async fn verify_lan_session(profile: DeploymentProfile) {
     assert!(
         std::env::var_os("HMS_TEST_DATABASE_URL").is_none(),
         "policy and patient changes require an isolated fixture"
     );
-    let (mut config, database) = hospital_app_database();
+    let (mut config, database) = if profile == DeploymentProfile::Clinic {
+        let database = Arc::new(hms_db::test_support::TestDatabase::create().unwrap());
+        let mut config = Config::for_tests_with_database_url(database.database_url().to_owned());
+        config.deployment_profile = profile;
+        (config, database)
+    } else {
+        hospital_app_database()
+    };
     config.trusted_proxy_cidrs = NetworkRanges::parse(&["172.30.241.2/32".into()], false).unwrap();
     let app = app_with_config(config.clone(), database.clone()).await;
-    grant_test_patient_visibility(
-        &app,
-        Uuid::from_u128(hms_db::provision::OWNER_USER_ID),
-        PatientDataVisibility::ClinicalSummary,
-    )
-    .await;
+    let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    grant_test_patient_visibility(&app, owner, PatientDataVisibility::ClinicalSummary).await;
+    if profile == DeploymentProfile::Clinic {
+        // Staff authority alone cannot activate a facility service.
+        grant_test_permission(&app, owner, PermissionCode::NursingTaskManage).await;
+        grant_test_feature(&app, owner, FeatureKey::Emergency).await;
+        enroll_owner_test_passkey(&app).await;
+    }
     let (token, cookie, csrf) = login(app.clone(), "owner@hms.local").await;
     install_lan_policy(&app).await;
 
@@ -114,8 +141,21 @@ async fn edge_lan_session_persists_changes_and_rechecks_network_access() {
     let chronicle = format!("{patient}/chronicle?limit=1");
     let startup = read(&app, &token, LAN, &chronicle).await;
     assert!(startup["patient"]["id"] == id && startup["patient"]["first_name"] != "Synthetic");
-    let board = read(&app, &token, LAN, "/api/v2/wards/board?limit=1").await;
-    assert!(board.as_array().is_some_and(|rows| rows.len() <= 1));
+    if profile == DeploymentProfile::Clinic {
+        assert_denied(&app, &token, TRIAGE).await;
+        assert_denied(&app, &token, BOARD).await;
+        let request = Request::patch("/api/v2/admin/features/emergency")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .header("content-type", "application/json");
+        let body = Body::from(json!({"enabled": true}).to_string());
+        send(&app, LAN, request, body, StatusCode::OK).await;
+        assert_denied(&app, &token, BOARD).await;
+    } else {
+        let board = read(&app, &token, LAN, BOARD).await;
+        assert!(board.as_array().is_some_and(|rows| rows.len() <= 1));
+    }
+    let triage = read(&app, &token, LAN, TRIAGE).await;
+    assert!(triage.as_array().is_some_and(|rows| rows.len() <= 1));
 
     let patch = || {
         Request::patch(patient.as_str())
@@ -153,4 +193,13 @@ async fn edge_lan_session_persists_changes_and_rechecks_network_access() {
         .expect("session refreshed");
     let current = read(&app, token, LAN, &chronicle).await;
     assert!(current["patient"]["id"] == id && current["patient"]["first_name"] == "Synthetic");
+    let capabilities = read(&app, token, LAN, CAPABILITIES).await;
+    assert_eq!(capabilities["deployment_profile"], json!(profile));
+    assert_eq!(capabilities["features"]["emergency"], true);
+    for service in ["wards", "admissions", "nursing"] {
+        assert_eq!(
+            capabilities["features"][service],
+            profile == DeploymentProfile::Hospital
+        );
+    }
 }

@@ -101,8 +101,8 @@ async fn authority(
  UNION SELECT permission_code FROM permission_assignments p CROSS JOIN point n WHERE p.facility_id=$1 AND p.grantee_user_id=$2 AND p.scope_type='facility' AND p.scope_id IS NULL AND p.status='active' AND p.starts_at<=n.at AND(p.ends_at IS NULL OR p.ends_at>n.at)
  UNION SELECT permission_code FROM delegations d CROSS JOIN point n WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.status='active' AND d.starts_at<=n.at AND(d.ends_at IS NULL OR d.ends_at>n.at))
  SELECT (SELECT count(*) FROM effective WHERE permission_code IN('appointment.manage','patient.demographics.view'))=2
- AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
- AND EXISTS(SELECT 1 FROM user_features WHERE user_id=$2 AND feature_key='appointments'),
+ AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+ AND EXISTS(SELECT 1 FROM effective_user_features WHERE user_id=$2 AND feature_key='appointments'),
  (SELECT min(boundary) FROM user_authority_boundaries b CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) boundaries(boundary) CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)
  "#).bind(a.facility_id).bind(a.user_id).fetch_one(&mut **tx)).await?;
     if !ok {

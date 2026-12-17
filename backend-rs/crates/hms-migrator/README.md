@@ -20,19 +20,21 @@ for local development, staging, demo data, and performance data.
 - `hms-migrator provision-edge`: first installation through the
   [Hospital Edge wrapper](../../../ops/hospital-edge/README.md) only. Requires
   an empty, quiescent database, two direct connections, `HMS_ENV=production`,
-  `HMS_DEPLOYMENT_PROFILE=hospital`, `HMS_PROVISION_BASELINE=true`, and the
-  generated facility and administrator settings. It omits fixture accounts,
+  `HMS_PROVISION_BASELINE=true`, and the generated facility and administrator
+  settings. The wrapper sets `HMS_DEPLOYMENT_PROFILE` to `clinic` for Outpatient
+  or `hospital` for Hospital. Other values are refused. It omits fixture accounts,
   rejects demo, performance and extra operator grants, and records
   `hospital_edge.provisioned` in the audit log after search initialization.
-  The wrapper checks this marker before configuring network access. Preserve
-  it when restoring. A failed or interrupted installation requires private
+  The wrapper checks this marker, facility code and deployment profile
+  before configuring network access. Preserve all three when restoring.
+  A failed or interrupted installation requires private
   review. Never run the ordinary baseline to resume an edge installation.
 - `hms-migrator check-db`: connect with `HMS_DATABASE_URL`, run `SELECT 1`, and
   print only a redacted target summary. Deploy scripts use this before
   migrations.
 - `hms-migrator schema-compatibility`: print only the committed, explicitly
   registered breaking-schema epoch (`0` or a registered epoch through
-  `202611030033`). The bounded read-only
+  `202612170083`). The bounded read-only
   probe takes SQLx's actual migration lock and fails closed on concurrent
   migration, incoherent metadata or timeout. It does not apply migrations,
   provision identities or declare a runtime compatible. Deployment compares this
@@ -83,18 +85,20 @@ cargo test -p hms-db --test provision_demo_seed
 cargo test -p hms-migrator --test provision_edge
 ```
 
-Laboratory epoch033 extends the explicit read-only epoch chain through
-`202611030033`; the current writer runtime requires that exact committed layout.
-The schema probe remains non-provisioning/read-only and is not itself permission
-to start an older runtime. Current fixtures preserve historical032 as an upgrade
-input.033 source-only authoring does not establish migration or rollback acceptance.
+### Current runtime and historical upgrades
+
+Use the [runtime schema declaration](../../../ops/compose-v2/runtime-schema-epoch)
+for the current release. The API and worker require the service write guards
+and staff assignment projections in epochs 082 and 083, plus their predecessors.
+The read-only probe can report a historical epoch during an upgrade. The
+deployment checks still decide whether a runtime can start.
+
+Laboratory epoch 033 extended the chain through `202611030033`. Fixtures
+retain epoch 032 as a historical upgrade input.
 
 ### Ordered-definition epoch
 
-The required runtime epoch advances to034 only when its committed checksum and
-complete additive snapshot columns/default/check/functions/row and statement
-guards match, after all predecessor proofs including033. API and worker startup
-share this requirement before provisioning/serving. Old033 runtimes are not
-assumed future-aware: deployment quiescence/skip/rollback fences remain required.
-The migration preserves original clinical rows and marks old links unknown; it
-never backfills today's catalog into historic observations.
+Epoch 034 requires matching checksums, snapshot columns, defaults, checks,
+functions and row and statement guards after all predecessor checks. It
+preserves original clinical rows and marks old links unknown. It never
+backfills today's catalog into historical observations.

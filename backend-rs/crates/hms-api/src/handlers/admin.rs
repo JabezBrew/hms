@@ -15,8 +15,8 @@ use hms_domain::admin::{
     FeatureEntitlementListItem, OrganizationUnitListItem, OrganizationUnitListQuery,
     PermissionAssignmentListItem, PositionListItem, PositionTemplateListItem, PractitionerListItem,
     PractitionerListQuery, PrepareAuditExport, StaffDirectoryItem, StaffFilterFacetQuery,
-    StaffFilterFacets, StaffListItem, StaffListQuery, UpdateFeatureEntitlementRequest,
-    UpdateStaffRequest, UpsertPractitionerProfileRequest,
+    StaffFilterFacets, StaffListItem, StaffListQuery, StaffWardOption,
+    UpdateFeatureEntitlementRequest, UpdateStaffRequest, UpsertPractitionerProfileRequest,
 };
 use hms_domain::deployment::FeatureKey;
 use uuid::Uuid;
@@ -275,7 +275,7 @@ pub async fn list_feature_entitlements(
     ))
 }
 
-#[utoipa::path(patch, path = "/api/v2/admin/features/{key}", operation_id = "patchAdminFeature", tag = "admin", security(("bearerAuth" = [])), params(("key" = FeatureKey, Path, description = "Feature key")), request_body = UpdateFeatureEntitlementRequest, responses((status = 200, body = ObjectResponse<FeatureEntitlementListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+#[utoipa::path(patch, path = "/api/v2/admin/features/{key}", operation_id = "patchAdminFeature", tag = "admin", security(("bearerAuth" = [])), params(("key" = FeatureKey, Path, description = "Feature key")), request_body = UpdateFeatureEntitlementRequest, responses((status = 200, body = ObjectResponse<FeatureEntitlementListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn update_feature_entitlement(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -290,7 +290,7 @@ pub async fn update_feature_entitlement(
     ))
 }
 
-#[utoipa::path(delete, path = "/api/v2/admin/features/{key}", operation_id = "deleteAdminFeature", tag = "admin", security(("bearerAuth" = [])), params(("key" = FeatureKey, Path, description = "Feature key")), responses((status = 200, body = ObjectResponse<FeatureEntitlementListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse)))]
+#[utoipa::path(delete, path = "/api/v2/admin/features/{key}", operation_id = "deleteAdminFeature", tag = "admin", security(("bearerAuth" = [])), params(("key" = FeatureKey, Path, description = "Feature key")), responses((status = 200, body = ObjectResponse<FeatureEntitlementListItem>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 404, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
 pub async fn delete_feature_entitlement(
     State(state): State<AppState>,
     RequestContext(user): RequestContext,
@@ -311,6 +311,29 @@ pub async fn list_staff(
     Query(query): Query<StaffListQuery>,
 ) -> Result<Json<ListResponse<StaffListItem>>, ApiError> {
     Ok(Json(state.admin_service().list_staff(&user, query).await?))
+}
+
+#[utoipa::path(get, path = "/api/v2/admin/staff/ward-options", operation_id = "getAdminStaffWardOptions", tag = "admin", security(("bearerAuth" = [])), params(AdminListQuery), responses((status = 200, body = ListResponse<StaffWardOption>), (status = 400, body = ApiErrorResponse), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse), (status = 409, body = ApiErrorResponse)))]
+pub async fn list_staff_ward_options(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Query(query): Query<AdminListQuery>,
+) -> Result<
+    (
+        [(HeaderName, &'static str); 1],
+        Json<ListResponse<StaffWardOption>>,
+    ),
+    ApiError,
+> {
+    Ok((
+        [(CACHE_CONTROL, "no-store")],
+        Json(
+            state
+                .admin_service()
+                .list_staff_ward_options(&user, query)
+                .await?,
+        ),
+    ))
 }
 
 #[utoipa::path(get, path = "/api/v2/admin/staff/filter-facets", operation_id = "getAdminStaffFilterFacets", tag = "admin", security(("bearerAuth" = [])), params(StaffFilterFacetQuery), responses((status = 200, body = ObjectResponse<StaffFilterFacets>), (status = 401, body = ApiErrorResponse), (status = 403, body = ApiErrorResponse)))]

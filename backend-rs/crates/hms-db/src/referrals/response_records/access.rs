@@ -63,9 +63,9 @@ pub(super) async fn authority(
  EXISTS(SELECT 1 FROM user_permissions p WHERE p.user_id=$2 AND p.permission_code=required.permission_code)
  OR EXISTS(SELECT 1 FROM permission_assignments p WHERE p.facility_id=$1 AND p.grantee_user_id=$2 AND p.permission_code=required.permission_code AND p.scope_type='facility' AND p.scope_id IS NULL AND p.status='active' AND p.starts_at<=n.at AND (p.ends_at IS NULL OR p.ends_at>n.at))
  OR EXISTS(SELECT 1 FROM delegations d WHERE d.facility_id=$1 AND d.delegate_user_id=$2 AND d.permission_code=required.permission_code AND d.status='active' AND d.starts_at<=n.at AND (d.ends_at IS NULL OR d.ends_at>n.at))))
- AND EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
- AND (NOT $5 OR EXISTS(SELECT 1 FROM user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical'))
- AND (SELECT count(*) FROM user_features WHERE user_id=$2 AND feature_key=ANY($4))=cardinality($4),
+ AND EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='demographics')
+ AND (NOT $5 OR EXISTS(SELECT 1 FROM effective_user_patient_visibility WHERE user_id=$2 AND visibility='full_clinical'))
+ AND (SELECT count(*) FROM effective_user_features WHERE user_id=$2 AND feature_key=ANY($4))=cardinality($4),
  (SELECT min(boundary) FROM user_authority_boundaries b CROSS JOIN LATERAL(VALUES(b.starts_at),(b.ends_at)) boundaries(boundary) CROSS JOIN point n WHERE b.facility_id=$1 AND b.user_id=$2 AND boundary>n.at)
  "#).bind(actor.facility_id).bind(actor.user_id).bind(permissions).bind(feature_names).bind(full).fetch_one(&mut **tx)).await?;
     if !allowed {
