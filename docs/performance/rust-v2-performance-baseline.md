@@ -5,6 +5,61 @@
 > environment. Raw k6 exports and Prometheus snapshots are never committed;
 > only aggregate values are summarized, with no patient data.
 
+## 17 December 2026 ARM64 release compiler comparison
+
+Three consecutive Rust image builds passed with Docker Desktop reporting
+7.65 GiB usable memory on the 18 GiB Mac. The only compiler change from
+`b9c2b209` was 16 release code generation units for `hms-api` in place of one.
+Thin LTO, panic unwinding, one Cargo job and the other crates' profiles stayed
+the same. All three builds produced the same local ARM64 image ID.
+
+| Build | Elapsed | Compile step peak | Largest sampled process RssAnon |
+| --- | ---: | ---: | ---: |
+| Original, 7.65 GiB | Killed at 4m 22s | Unavailable | 6.64 GiB at OOM |
+| Original, 11.67 GiB | 14m 57s | Unavailable | Unavailable |
+| Updated 1, 7.65 GiB | 12m 09s | 4.33 GiB | 3.04 GiB |
+| Updated 2, 7.65 GiB | 12m 25s | 3.97 GiB | 3.02 GiB |
+| Updated 3, 7.65 GiB | 12m 10s | 3.97 GiB | 3.04 GiB |
+
+The original timings come from BuildKit history and the OOM reading from
+the VM kernel. Each new run varied a measurement marker in the Dockerfile
+compile step to force workspace recompilation with the usual dependency
+cache. The probe sampled process anonymous resident memory every 0.5 s and
+read the compile step's cgroup `memory.peak` at exit. The latter includes
+file cache. The old and new process readings differ in sampling method.
+Build times include loading the Rust image and exclude frontend and transfer.
+The successful original used more VM memory, so elapsed times are descriptive.
+
+### Local runtime comparison
+
+The original image and third updated image ran against the same disposable
+PostgreSQL 16 medium fixture with 2,500 synthetic patients. Each API ran
+alone with two CPUs. A synthetic account with clinical visibility used one
+persistent HTTP connection on loopback. After a 120-sample pilot, the longer
+comparison alternated order across eight pairs (AB, BA, BA, AB, AB, BA, BA, AB).
+Each run warmed each workflow ten times and timed 1,000 requests per workflow,
+giving 144,000 timed requests. Each cell is the median of eight run-level
+percentiles in milliseconds. The combined row pools all nine workflows
+within each run before computing its percentiles.
+
+| Workflow | p95 original → updated | p99 original → updated |
+| --- | ---: | ---: |
+| Combined | 2.046 → 2.053 | 2.280 → 2.269 |
+| Account | 0.582 → 0.578 | 0.755 → 0.706 |
+| Patients | 0.596 → 0.588 | 0.878 → 0.949 |
+| Chronicle | 0.797 → 0.792 | 1.235 → 1.270 |
+| Omni search | 0.659 → 0.652 | 0.981 → 0.920 |
+| Ward Board | 0.680 → 0.677 | 1.207 → 1.200 |
+| Dashboard | 0.597 → 0.588 | 1.542 → 1.585 |
+| Laboratory orders | 2.327 → 2.320 | 2.807 → 2.722 |
+| Inventory items | 1.368 → 1.325 | 2.607 → 2.556 |
+| Billing invoices | 0.983 → 0.966 | 1.729 → 1.369 |
+
+Combined p99 rose in four pairs and fell in four. Patient list p99 had
+the largest increase (+0.071 ms, higher in five pairs). Interpret these
+as warm, sequential read timings only. They do not establish concurrent
+capacity, browser performance, WAN latency or a seven-role medium gate result.
+
 ## 16 December 2026 isolated medium baseline
 
 **Accepted for the fixed medium workload.** The [versioned aggregate](../../tests/load/baselines/rust-v2-medium-ci-v2-2026-12-16.json)

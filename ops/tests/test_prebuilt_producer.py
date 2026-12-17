@@ -288,6 +288,8 @@ def test_cli_builds_both_exact_source_images_and_publishes_private_complete_bund
     commands = [json.loads(row) for row in fake_docker.read_text().splitlines()]
     builds = [row for row in commands if row[:2] == ["buildx", "build"]]
     assert len(builds) == 2
+    rust_build, = (row for row in builds if Path(row[-1]).name == "backend-rs")
+    assert [arg for arg in rust_build if arg.startswith("CARGO_BUILD_JOBS=")] == ["CARGO_BUILD_JOBS=1"]
     assert all(row[row.index("--platform") + 1] == "linux/arm64" and "--load" in row for row in builds)
     assert all("--provenance=false" in row and "--sbom=false" in row for row in builds)
     assert all(row[row.index("--builder") + 1] == "fixture" for row in builds)

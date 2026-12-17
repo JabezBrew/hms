@@ -36,6 +36,13 @@ rejected; a persisted remote default cannot redirect compilation to Oracle.
 Keep one Cargo build job on the 18 GiB Mac. A failed build leaves no accepted
 manifest; do not transfer a partial bundle. Preserve its failed-check evidence.
 
+The [Rust release profile](../../backend-rs/Cargo.toml) splits `hms-api`
+into 16 code generation units. This limits how much code LLVM optimizes at
+once inside a single compiler process. Keep the package override when tuning
+the workspace profile. One Cargo job alone exhausted the 7.65 GiB Docker VM
+with a single API code generation unit. Thin LTO and panic unwinding stay
+enabled. Routine builds need no Docker Desktop memory change or restart.
+
 The completed directory contains `manifest.json`, `source.tar.gz` and
 `images.tar.gz`. The manifest binds full commit SHA, runtime schema epoch,
 archive checksums/sizes, platform, canonical image config digests and actual

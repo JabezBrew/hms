@@ -55,6 +55,11 @@ strip = "symbols"
 # API requests and worker polls must be able to unwind independently.
 panic = "unwind"
 
+# Keep the large API crate's LLVM working set within the ARM64 builder budget.
+# A single Cargo job alone does not bound the size of a code generation unit.
+[profile.release.package.hms-api]
+codegen-units = 16
+
 # Provisioning and HTTP login tests exercise the real password work factor.
 [profile.test.package.argon2]
 opt-level = 3
