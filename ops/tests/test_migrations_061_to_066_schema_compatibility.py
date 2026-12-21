@@ -34,6 +34,7 @@ MIGRATIONS = [
     '202612170081_reconciliation_witness.sql',
     '202612170082_service_write_guards.sql',
     '202612170083_staff_service_assignments.sql',
+    '202612210084_chronicle_access_policy.sql',
 ]
 LATEST_MIGRATION = MIGRATIONS[-1]
 LATEST_EPOCH = LATEST_MIGRATION[:12]
@@ -133,6 +134,7 @@ def test_deploy_with_stale_runtime_declaration_preserves_running_writers(tmp_pat
     # Upgrade the committed witness schema directly and refuse a partial service upgrade.
     ('202612170081', LATEST_EPOCH),
     ('202612170081', '202612170082'),
+    ('202612170081', '202612170083'),
 ])
 def test_deploy_drains_writers_and_checks_committed_epoch_before_restart(tmp_path, initial_epoch, reported_epoch):
     root = tmp_path / 'release'

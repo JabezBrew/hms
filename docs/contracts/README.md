@@ -160,6 +160,28 @@ serialize on the facility row. See `service_shutdown`,
 `admin_contract::cases::feature_` and `facility_journeys` for the regression
 tests across both starting configurations.
 
+### Patient Chronicle access
+
+In Settings → Facility services, **Require care team** controls the relationship
+check for Chronicle startup, timeline and summary reads. With the setting off,
+staff can read registered, non-deceased, non-superseded charts at their facility
+within their existing clinical visibility. They still need the relevant services,
+demographics and clinical documentation permissions. A demographics-only
+administrator cannot open a chart by changing this setting. Clinical writes,
+emergency grants, ward membership and other workflow checks remain independent.
+
+`GET /api/v2/admin/chronicle-access` returns `require_care_team` and `version`.
+An unconfigured facility requires a relationship and starts at version zero.
+The Admin feature and `admin.authority.manage` are required. Onsite administrators
+with fresh confirmation can `PUT` a boolean `require_care_team` and the
+`expected_version` they reviewed. The update and audit event commit together.
+A stale version returns 409. Read the current setting again after a conflict
+or uncertain response. Do not automatically resubmit a change.
+
+Chronicle reads check current facility policy alongside patient evidence
+before returning cached data or a conditional response. Enabling the
+requirement again takes effect on the next authorized request.
+
 For access grants, `POST /api/v2/admin/permission-assignments` accepts
 explicit `service_features` and optional `patient_visibility` on compatible
 facility permissions. Assigning service or visibility rights requires
@@ -269,8 +291,9 @@ The [facility service migrations](../../backend-rs/migrations/README.md#facility
 follow the committed 078 → 081 sequence. Migration 082 carries existing triage
 eligibility forward once and guards service writes. Migration 083 links staff
 assignments to service and visibility rights. Verify upgrades from populated
-078 and 081 databases with the `service_shutdown` suite. The new runtime
-requires 083 before accepting work.
+078 and 081 databases with the `service_shutdown` suite. Migration 084 adds
+the versioned Chronicle access policy and preserves the existing requirement.
+The runtime requires epoch 084 before accepting work.
 
 Invoice finalization preserves the first finalizer, named reviewer and time
 evidence and emits one finalization event. A valid repeat returns the protected

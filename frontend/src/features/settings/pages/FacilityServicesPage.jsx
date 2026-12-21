@@ -14,7 +14,8 @@ import { PageShell } from '@/shared/components/page/PageShell'
 import { PageState } from '@/shared/components/page/PageState'
 import { usePageMeta } from '@/shared/hooks/usePageMeta'
 import { canManageAccessGrants, canManageFacilityServices, canManageWardBeds } from '@/shared/lib/features'
-import { requestAuthorizationScope } from '@/shared/lib/authorizationScope'
+import { authorizationScope, requestAuthorizationScope, workflowAuthorizationIdentity } from '@/shared/lib/authorizationScope'
+import ChronicleAccessSetting from '../components/ChronicleAccessSetting'
 import { useV2TransportScope } from '../network/hooks'
 
 const INPATIENT = ['admissions', 'wards', 'nursing']
@@ -230,6 +231,9 @@ export default function FacilityServicesPage() {
     <PageShell>
       {meta}
       <PageHeader title="Facility services" description="Choose which services this facility offers." />
+      {allowed && canManageAccessGrants(user) && (
+        <ChronicleAccessSetting key={workflowAuthorizationIdentity(user, transport)} scope={authorizationScope(user, transport)} />
+      )}
       {allowed
         ? <FacilityServices key={requestAuthorizationScope(user, transport)} facilityId={facilityId} />
         : <PageState variant="denied" title="Facility administration access required" />}

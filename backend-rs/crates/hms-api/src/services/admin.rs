@@ -1,4 +1,5 @@
 mod audit_exports;
+pub mod chronicle_access;
 pub mod organization_units;
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Duration, Utc};

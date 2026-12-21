@@ -4,6 +4,7 @@ mod appointment_types;
 mod audit_exports;
 mod billing_catalog_metadata;
 mod cash_session_movements;
+mod chronicle_access_policy;
 mod clinical_note_template_governance;
 mod configured_chart_discontinuation_reason;
 mod controlled_stock_reconciliation;
@@ -111,7 +112,8 @@ pub const REALTIME_NOTIFICATIONS_BREAKING_EPOCH: i64 = 202612160078;
 pub const PASSWORD_WITNESS_BREAKING_EPOCH: i64 = 202612170081;
 pub const SERVICE_WRITE_GUARDS_BREAKING_EPOCH: i64 = 202612170082;
 pub const STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH: i64 = 202612170083;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH;
+pub const CHRONICLE_ACCESS_POLICY_BREAKING_EPOCH: i64 = 202612210084;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = CHRONICLE_ACCESS_POLICY_BREAKING_EPOCH;
 
 pub(crate) use realtime_notifications::require_realtime_layout;
 
@@ -424,6 +426,10 @@ async fn committed_extended_epochs(
         (
             STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH,
             staff_service_assignments::layout(tx).await?,
+        ),
+        (
+            CHRONICLE_ACCESS_POLICY_BREAKING_EPOCH,
+            chronicle_access_policy::layout(tx).await?,
         ),
     ];
     let mut applied = applied.iter().peekable();

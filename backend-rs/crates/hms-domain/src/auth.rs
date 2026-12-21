@@ -233,6 +233,8 @@ pub enum ClinicalPatientAccessSource {
 #[serde(rename_all = "snake_case")]
 pub enum ClinicalPatientAccessReason {
     ActiveClinicalRelationship,
+    /// A facility may waive the care relationship for ordinary Chronicle reads.
+    FacilityPolicy,
     WardOrTeamAssignment,
     ClinicSessionAssignment,
     ReferralOwnership,

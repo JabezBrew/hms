@@ -22,6 +22,7 @@ pub(super) fn classify(method: &Method, route: &str) -> Lane {
     match (verb, path) {
         ("GET", "health/alive") => Lane::Bypass,
         ("GET", "health/ready" | "metrics") => Lane::Probe,
+        ("GET" | "PUT", "admin/chronicle-access") => Lane::Operational,
         _ if critical(verb, path) => Lane::Critical,
         _ => Lane::Operational,
     }

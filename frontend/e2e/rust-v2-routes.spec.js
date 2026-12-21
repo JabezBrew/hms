@@ -2459,7 +2459,7 @@ test('Rust V2 patient Chronicle fails closed without patient-specific access', a
     return response;
   };
   expect((await openChronicle()).status()).toBe(403);
-  await expect(page.getByRole('heading', { name: 'Team-based access required' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Chart access restricted' })).toBeVisible();
   await expect(page.getByRole('heading', { name: patientName, exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Request Break-Glass Access' }).click();
   const emergencyReview = page.getByRole('dialog', { name: 'Emergency clinical access' });
@@ -2480,7 +2480,7 @@ test('Rust V2 patient Chronicle fails closed without patient-specific access', a
   const endGrantPayload = await postV2FromBrowser(page, `/api/v2/patients/${patientId}/break-glass/end`, {});
   expect(endGrantPayload?.data?.ended_count).toBeGreaterThanOrEqual(1);
   expect((await openChronicle()).status()).toBe(403);
-  await expect(page.getByRole('heading', { name: 'Team-based access required' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Chart access restricted' })).toBeVisible();
 
   expect(failures).toEqual([]);
 });

@@ -213,6 +213,14 @@ export const operations = {
     ],
     "hasBody": false
   },
+  "getAdminChronicleAccess": {
+    "operationId": "getAdminChronicleAccess",
+    "method": "GET",
+    "path": "/api/v2/admin/chronicle-access",
+    "pathParamNames": [],
+    "queryParamNames": [],
+    "hasBody": false
+  },
   "getAdminCommittees": {
     "operationId": "getAdminCommittees",
     "method": "GET",
@@ -7368,6 +7376,14 @@ export const operations = {
     "pathParamNames": [
       "panel_id"
     ],
+    "queryParamNames": [],
+    "hasBody": true
+  },
+  "putAdminChronicleAccess": {
+    "operationId": "putAdminChronicleAccess",
+    "method": "PUT",
+    "path": "/api/v2/admin/chronicle-access",
+    "pathParamNames": [],
     "queryParamNames": [],
     "hasBody": true
   },

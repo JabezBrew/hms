@@ -140,9 +140,18 @@ list and no added visibility. The effective access views combine independent
 direct grants with currently eligible staff assignments. Revoking or expiring
 an assignment leaves other valid sources intact.
 
-The runtime and deployment guard require epoch `202612170083`. Pause writers
-and deploy the matching runtime components together. Validate the upgrade
-with `schema_compatibility`, `service_shutdown`, `service_provisioning` and
-the `standing_templates` cases in `clinical_repository`. Use the current
-rollback checks and a verified backup before considering a return to the
-previous schema.
+Validate these migrations with `schema_compatibility`, `service_shutdown`,
+`service_provisioning` and the `standing_templates` cases in `clinical_repository`.
+
+## Chronicle access policy, epoch 084
+
+Migration `202612210084` adds the facility policy for the care relationship
+required to read a patient chart. A facility without a saved policy retains
+the existing requirement. Turning it off leaves individual clinical permissions
+and patient data visibility in effect. The migration grants no staff rights.
+
+Keep a verified backup, pause writers and deploy matching runtime components
+together. Once 084 commits, keep earlier writers stopped. Use a compatible
+release or a separately approved database restore for recovery. To restore
+the care relationship requirement, turn on **Require care team** in
+**Settings → Facility services** without rolling back the database.

@@ -462,7 +462,7 @@ function usePatientChroniclePageModel(defaultAction) {
       canRequestBreakGlass,
       isBreakGlassOpen,
       isSubmitting: isSubmittingBreakGlass,
-      pageMeta,
+      patientVisibility: user?.accessContext?.patient_visibility,
       patient,
       patientName,
       rustV2Mode,

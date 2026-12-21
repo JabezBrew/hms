@@ -5,6 +5,7 @@ pub mod appointment_types;
 pub mod auth;
 pub mod billing;
 pub mod care;
+pub mod chronicle_access_policy;
 pub mod clinical;
 pub mod codec;
 pub mod consent;

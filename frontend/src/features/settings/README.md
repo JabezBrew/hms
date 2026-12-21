@@ -22,6 +22,7 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
 - `/api/v2/auth/sessions/*`
 - `/api/v2/auth/reauthenticate`
 - `/api/v2/admin/features/*`
+- `GET` and `PUT /api/v2/admin/chronicle-access`
 - `/api/v2/auth/network-access`
 - `/api/v2/admin/network-policy` and `/preview`
 
@@ -39,6 +40,12 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
   The editor verifies updated services before reporting success. Staff access,
   ward setup and bed setup remain separate, with links for authorized users.
 - Session lists and device labels must avoid PHI.
+- Patient chart access appears in Facility services for administrators who can
+  manage both services and staff authority. The switch changes the facility's
+  care relationship requirement for opening active charts. Staff still need
+  permission and clinical visibility. Changes require onsite access, current
+  credentials and an explicit save against the reviewed version. Check the
+  current setting after a write and never automatically repeat a failed save.
 - Appearance supports light, dark, and the device preference, persists locally,
   and responds to device changes while the device option is selected.
 - The hub links clinical templates to their existing feature-gated manager;

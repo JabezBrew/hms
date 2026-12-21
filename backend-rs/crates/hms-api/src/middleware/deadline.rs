@@ -121,6 +121,8 @@ mod tests {
     fn budgets_follow_methods_and_route_templates() {
         for (method, path) in [
             (Method::GET, "/api/v2/wards/board"),
+            (Method::GET, "/api/v2/admin/chronicle-access"),
+            (Method::HEAD, "/api/v2/admin/chronicle-access"),
             (Method::HEAD, "/api/v2/triage"),
             (Method::POST, "/api/v2/wards/board/search"),
             (Method::POST, "/api/v2/patients/search"),
@@ -139,6 +141,7 @@ mod tests {
         }
         for (method, path) in [
             (Method::GET, realtime::ROUTE),
+            (Method::PUT, "/api/v2/admin/chronicle-access"),
             (Method::GET, "/api/v2/health/ready"),
             (Method::HEAD, "/api/v2/health/alive"),
             (Method::POST, "/api/v2/patients/identity/lookup"),

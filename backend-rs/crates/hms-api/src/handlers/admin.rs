@@ -1,3 +1,4 @@
+pub mod chronicle_access;
 pub mod organization_units;
 use axum::extract::{
     rejection::{JsonRejection, PathRejection, QueryRejection},

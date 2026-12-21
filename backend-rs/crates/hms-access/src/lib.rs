@@ -878,9 +878,10 @@ pub fn evaluate_clinical_patient_access(
     require_facility(ctx, patient.facility_id)?;
 
     if let Some(reason) = evidence.workflow_reason {
-        require_chronicle_read_access(ctx, patient.facility_id)?;
-        if ctx.has_patient_visibility(PatientDataVisibility::ClinicalSummary)
-            || ctx.has_patient_visibility(PatientDataVisibility::FullClinical)
+        let ordinary = require_chronicle_read_access(ctx, patient.facility_id);
+        if ordinary.is_ok()
+            && (ctx.has_patient_visibility(PatientDataVisibility::ClinicalSummary)
+                || ctx.has_patient_visibility(PatientDataVisibility::FullClinical))
         {
             return Ok(ClinicalPatientAccessDecision {
                 source: ClinicalPatientAccessSource::Workflow,
@@ -888,9 +889,12 @@ pub fn evaluate_clinical_patient_access(
                 read_only: ctx.offsite.is_read_only(),
             });
         }
-        // Relationship evidence does not turn demographic visibility into a
-        // clinical data grant. A separately governed emergency grant below
-        // retains its existing explicit, audited override semantics.
+        // A facility exception adds no permissions. For someone without an
+        // existing relationship it must not displace an emergency grant that
+        // would otherwise be checked below.
+        if reason != ClinicalPatientAccessReason::FacilityPolicy {
+            ordinary?;
+        }
     }
 
     if let Some(grant) = evidence.break_glass_grant.as_ref() {
@@ -1854,6 +1858,35 @@ mod tests {
     }
 
     #[test]
+    fn facility_policy_waives_only_the_chronicle_relationship() {
+        let mut ctx = make_ctx();
+        let record = patient(ctx.facility_id);
+        let evidence = ClinicalPatientAccessEvidence {
+            workflow_reason: Some(ClinicalPatientAccessReason::FacilityPolicy),
+            break_glass_grant: None,
+        };
+        let read = |ctx: &RequestContext, patient: &PatientRecord| {
+            evaluate_clinical_patient_access(ctx, patient, &evidence, Utc::now())
+        };
+        ctx.patient_visibility = vec![PatientDataVisibility::Demographics];
+        assert!(read(&ctx, &record).is_err());
+        ctx.patient_visibility
+            .push(PatientDataVisibility::ClinicalSummary);
+        assert_eq!(
+            read(&ctx, &record).unwrap().reason,
+            ClinicalPatientAccessReason::FacilityPolicy
+        );
+        assert!(read(&ctx, &patient(Uuid::new_v4())).is_err());
+        ctx.enabled_features
+            .retain(|feature| *feature != FeatureKey::Encounters);
+        assert!(read(&ctx, &record).is_err());
+        ctx.enabled_features.push(FeatureKey::Encounters);
+        ctx.permissions
+            .retain(|permission| *permission != PermissionCode::ClinicalDocumentationView);
+        assert!(read(&ctx, &record).is_err());
+    }
+
+    #[test]
     fn clinical_patient_access_reports_workflow_source_and_read_only_state() {
         let ctx = make_ctx();
         let patient = patient(ctx.facility_id);
@@ -1923,5 +1956,25 @@ mod tests {
             hms_domain::auth::ClinicalPatientAccessReason::BreakGlassEmergency
         );
         assert!(!decision.read_only);
+
+        // Waiving the relationship must not suppress or silently convert an
+        // independently authorized emergency read into ordinary access.
+        ctx.permissions
+            .retain(|permission| *permission != PermissionCode::ClinicalDocumentationView);
+        let emergency_only = ClinicalPatientAccessEvidence {
+            workflow_reason: Some(ClinicalPatientAccessReason::FacilityPolicy),
+            ..evidence
+        };
+        assert_eq!(
+            evaluate_clinical_patient_access(&ctx, &patient, &emergency_only, now),
+            Ok(decision)
+        );
+        assert!(evaluate_clinical_patient_access(
+            &ctx,
+            &patient,
+            &emergency_only,
+            now + Duration::hours(2)
+        )
+        .is_err());
     }
 }

@@ -69,6 +69,11 @@ pub fn routes() -> Router<AppState> {
             get(admin::list_permission_assignments).post(admin::create_permission_assignment),
         )
         .route(
+            "/api/v2/admin/chronicle-access",
+            get(admin::chronicle_access::get_chronicle_access)
+                .put(admin::chronicle_access::update_chronicle_access),
+        )
+        .route(
             "/api/v2/admin/features",
             get(admin::list_feature_entitlements),
         )

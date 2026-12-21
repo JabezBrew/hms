@@ -8,14 +8,9 @@ import { catalogFixture } from '@/tests/staticCatalogFixture'
 import { PageMetaProvider } from '@/shared/hooks/usePageMeta'
 import FacilityServicesPage from './FacilityServicesPage'
 
-let fixture, binding, capabilities, writes, reads, rejection, failRefresh
+let fixture, binding, capabilities, writes, reads, rejection, failRefresh, policy, chartReads
 const asJson = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-beforeEach(() => {
-  fixture = catalogFixture()
-  fixture.user.accessContext.features.push('admin')
-  fixture.user.adminAccess.capabilities.push('admin.feature_entitlements.manage')
-  // A workflow write needs the full authenticated principal, including the active profile.
-  fixture.binding.release()
+function bindUser() {
   const { user } = fixture
   binding = bindModeledNetworkGuard({
     transportScope: getV2ClientScopeKey(), authorityScope: authorizationIdentity(user),
@@ -23,6 +18,15 @@ beforeEach(() => {
     readOwnerValue: JSON.stringify([user.id, user.accessContext]),
   })
   binding.update(fixture.network)
+}
+
+beforeEach(() => {
+  fixture = catalogFixture()
+  fixture.user.accessContext.features.push('admin')
+  fixture.user.adminAccess.capabilities.push('admin.feature_entitlements.manage')
+  // A workflow write needs the full authenticated principal, including the active profile.
+  fixture.binding.release()
+  bindUser()
   capabilities = {
     facility_id: fixture.user.accessContext.facility_id, facility_code: 'QA', deployment_profile: 'hospital',
     profile_label: 'Hospital', features: {
@@ -33,6 +37,8 @@ beforeEach(() => {
   }
   writes = []
   reads = 0
+  chartReads = 0
+  policy = { require_care_team: true, version: 0 }
   rejection = null
   failRefresh = false
   vi.stubGlobal('fetch', vi.fn(async (url, init) => {
@@ -41,6 +47,20 @@ beforeEach(() => {
       reads += 1
       if (failRefresh && writes.length) return asJson({}, 503)
       return asJson({ data: capabilities })
+    }
+    if (path === '/api/v2/admin/chronicle-access') {
+      if (init.method === 'GET') {
+        chartReads++
+        if (!policy || (failRefresh && writes.length)) return asJson({}, 404)
+        return asJson({ data: policy })
+      }
+      if (init.method === 'PUT') {
+        const body = JSON.parse(init.body)
+        writes.push(['chart-access', body])
+        if (rejection) return asJson({ error: { code: rejection.code, message: 'Internal failure details' } }, rejection.status)
+        policy = { require_care_team: body.require_care_team, version: policy.version + 1 }
+        return asJson({ data: policy })
+      }
     }
     if (path.startsWith('/api/v2/admin/features/') && init.method === 'PATCH') {
       const id = path.split('/').at(-1)
@@ -78,6 +98,7 @@ it('changes the three inpatient services in one confirmed request and checks the
   open()
   expect(await screen.findByText('QA · Outpatient')).toBeVisible()
   expect(screen.getAllByRole('switch')).toHaveLength(7)
+  expect(chartReads).toBe(0)
   expect(screen.queryByText(/Toggle Scope|Global/)).toBeNull()
   const dialog = await review('Inpatient care')
   expect(dialog.getByText(/Emergency care stays as configured/)).toBeVisible()
@@ -223,4 +244,132 @@ it.each(['pharmacy', 'emergency'])('does not assume a missing %s service is off'
   open()
   await screen.findByText('Facility services unavailable')
   expect(screen.queryByRole('switch')).toBeNull()
+})
+
+function openChartAccess() {
+  binding.release()
+  fixture.user.adminAccess.capabilities.push('admin.authority.manage')
+  fixture.user.email = 'synthetic@example.test'
+  fixture.user.accessContext.auth_security = { privileged_actions_allowed: true }
+  fixture.auth.reauthenticate = vi.fn().mockResolvedValue(fixture.user)
+  bindUser()
+  open()
+}
+
+const chartSwitch = () => screen.findByRole('switch', { name: 'Require care team' })
+const saveChart = () => fireEvent.click(screen.getByRole('button', { name: 'Save change' }))
+
+it('reviews and verifies each direction of the care requirement without changing staff or services', async () => {
+  openChartAccess()
+  expect(await chartSwitch()).toBeChecked()
+  fireEvent.click(await chartSwitch())
+  expect(within(screen.getByRole('dialog')).getByText(/existing permissions still apply/i)).toBeVisible()
+  expect(screen.getByRole('dialog')).toHaveTextContent('This applies to QA.')
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(writes).toHaveLength(0)
+  fireEvent.click(await chartSwitch())
+  saveChart()
+  await screen.findByText('Chart access updated.')
+  expect(await chartSwitch()).not.toBeChecked()
+  fireEvent.click(await chartSwitch())
+  saveChart()
+  await screen.findByText('Chart access updated.')
+  expect(await chartSwitch()).toBeChecked()
+  expect(writes).toEqual([
+    ['chart-access', { require_care_team: false, expected_version: 0 }],
+    ['chart-access', { require_care_team: true, expected_version: 1 }],
+  ])
+  expect(chartReads).toBe(3)
+  expect(fixture.auth.reauthenticate).not.toHaveBeenCalled()
+})
+
+it('leaves services usable without guessing the policy on an older server', async () => {
+  policy = null
+  openChartAccess()
+  await screen.findByText('Chart access settings are unavailable.')
+  expect(screen.queryByRole('switch', { name: 'Require care team' })).toBeNull()
+  expect(await screen.findByRole('switch', { name: 'Laboratory' })).toBeEnabled()
+  policy = { require_care_team: false, version: 2 }
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh chart access' }))
+  expect(await chartSwitch()).not.toBeChecked()
+})
+
+it('does not offer a chart access change from an offsite connection with other write privileges', async () => {
+  fixture.network.decision.classification = 'offsite'
+  openChartAccess()
+  expect(await chartSwitch()).toBeDisabled()
+  expect(screen.getByText(/Connect to the facility network/)).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+it('does not allow a change when the server sends an invalid policy version', async () => {
+  policy = { version: -1, require_care_team: true }
+  openChartAccess()
+  await screen.findByText('Chart access settings are unavailable.')
+  expect(screen.queryByRole('switch', { name: 'Require care team' })).toBeNull()
+  expect(writes).toEqual([])
+})
+
+it('keeps an uncertain change distinct from an expired sign-in and never replays the change', async () => {
+  rejection = { status: 409, code: 'chronicle_access_write_unconfirmed' }
+  openChartAccess()
+  fireEvent.click(await chartSwitch())
+  saveChart()
+  await screen.findByText(/The change could not be confirmed/)
+  expect(screen.queryByText(/Chart access updated|Current password|Internal failure details/)).toBeNull()
+  expect(writes).toHaveLength(1)
+  expect(chartReads).toBe(2)
+})
+
+it('does not replay a refused change until the same administrator explicitly confirms it', async () => {
+  rejection = { status: 403, code: 'password_confirmation_required' }
+  openChartAccess()
+  fireEvent.click(await chartSwitch())
+  saveChart()
+  const password = await screen.findByLabelText('Current password')
+  expect(writes).toHaveLength(1)
+  expect(fixture.auth.reauthenticate).not.toHaveBeenCalled()
+  rejection = null
+  fireEvent.change(password, { target: { value: 'synthetic-confirmation' } })
+  saveChart()
+  await screen.findByText('Chart access updated.')
+  expect(fixture.auth.reauthenticate).toHaveBeenCalledOnce()
+  expect(writes).toHaveLength(2)
+})
+
+it('rejects a change in authority during credential confirmation', async () => {
+  rejection = { status: 403, code: 'password_confirmation_required' }
+  openChartAccess()
+  fixture.auth.reauthenticate.mockResolvedValue({ ...fixture.user, id: 'different-user' })
+  fireEvent.click(await chartSwitch())
+  saveChart()
+  const password = await screen.findByLabelText('Current password')
+  fireEvent.change(password, { target: { value: 'synthetic-confirmation' } })
+  saveChart()
+  await screen.findByText(/sign-in could not be confirmed/)
+  expect(writes).toHaveLength(1)
+  expect(password.value).toBe('')
+})
+
+it('shows a version conflict without retrying or exposing raw errors', async () => {
+  rejection = { status: 409, code: 'chronicle_access_version_conflict' }
+  openChartAccess()
+  fireEvent.click(await chartSwitch())
+  policy = { version: 1, require_care_team: false }
+  saveChart()
+  await screen.findByText(/Someone else changed/)
+  expect(await screen.findByText(/Existing permissions still apply/)).toBeVisible()
+  expect(screen.queryByText(/Internal failure details|Chart access updated/)).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+
+it('never reports success if the verification read fails', async () => {
+  failRefresh = true
+  openChartAccess()
+  fireEvent.click(await chartSwitch())
+  saveChart()
+  await screen.findByText(/current setting could not be verified/)
+  expect(screen.queryByText('Chart access updated.')).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Require care team' })).toBeNull()
+  expect(writes).toHaveLength(1)
 })

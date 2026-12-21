@@ -44,6 +44,20 @@ async fn workflow_rollout_recognizes_each_committed_fence_and_refuses_drift() {
     assert_eq!(committed_breaking_epoch(&pool).await.unwrap(), CURRENT);
     require_runtime_schema(&pool).await.unwrap();
 
+    // A relaxed default would change the treatment of new policy rows,
+    // even when the recorded migration checksum is still valid.
+    sqlx::query("ALTER TABLE chronicle_access_policies ALTER require_care_team SET DEFAULT false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(committed_breaking_epoch(&pool).await.is_err());
+    assert!(require_runtime_schema(&pool).await.is_err());
+    sqlx::query("ALTER TABLE chronicle_access_policies ALTER require_care_team SET DEFAULT true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    require_runtime_schema(&pool).await.unwrap();
+
     for (table, trigger) in [
         (
             "lab_orders",

@@ -887,11 +887,25 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     renderPage()
 
     expect(screen.queryByRole('button', { name: /request break-glass access/i })).not.toBeInTheDocument()
-    expect(screen.getByText(/Emergency access requires the dedicated break-glass permission/i)).toBeInTheDocument()
-    expect(screen.getByText(/assignment alone does not grant access/i)).toBeInTheDocument()
+    expect(screen.getByText(/Emergency access is unavailable for this account/i)).toBeInTheDocument()
+    expect(screen.getByText(/if required, your care team assignment/i)).toBeInTheDocument()
     expect(screen.queryByText('Unknown Patient')).not.toBeInTheDocument()
     expect(screen.queryByText(patientHookState.data.name)).not.toBeInTheDocument()
     expect(screen.queryByText(/MRN-001/)).not.toBeInTheDocument()
+  })
+
+  it('explains demographics-only visibility without blaming a missing care team', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    authState.user.accessContext.patient_visibility = ['demographics']
+    chronicleStartupState.error = { status: 403, message: 'Synthetic private denial detail' }
+
+    renderPage()
+
+    expect(screen.getByRole('heading', { name: 'Chart access restricted' })).toBeVisible()
+    expect(screen.getByText(/your account can view patient demographics only/i)).toBeVisible()
+    expect(screen.queryByText(/care team|Synthetic private denial detail|MRN-001/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(patientHookState.data.name)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Patient Directory' })).toHaveAttribute('href', '/patients')
   })
 
   it('keeps the old Ward Round link inert in legacy mode', async () => {
@@ -972,7 +986,7 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
       mode = 'denied'; renderPage(`/patients/${patientId}/chronicle?action=consultation&referral_id=${referralId}`); await screen.findByText('Consultation unavailable'); expect(screen.queryByText('Synthetic consultation patient')).not.toBeInTheDocument(); expect(screen.queryByTestId('clinical-summary')).not.toBeInTheDocument(); expect(writes).toHaveLength(0);
     });
     it.each(['action=add_note', 'consultation=true', 'action=consultation&referral_id=invalid'])('does not bypass Chronicle403 for a nonexplicit or invalid preparation action (%s)', async query => {
-      renderPage(`/patients/${patientId}/chronicle?${query}${query.includes('referral_id') ? '' : `&referral_id=${referralId}`}`); await screen.findByText('Team-based access required'); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); expect(globalThis.fetch).not.toHaveBeenCalled(); expect(screen.queryByLabelText('Consultation source')).not.toBeInTheDocument(); expect(writes).toHaveLength(0);
+      renderPage(`/patients/${patientId}/chronicle?${query}${query.includes('referral_id') ? '' : `&referral_id=${referralId}`}`); await screen.findByText('Chart access restricted'); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); expect(globalThis.fetch).not.toHaveBeenCalled(); expect(screen.queryByLabelText('Consultation source')).not.toBeInTheDocument(); expect(writes).toHaveLength(0);
     });
   });
 

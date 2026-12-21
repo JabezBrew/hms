@@ -262,6 +262,7 @@ struct ChroniclePatientRow {
     #[sqlx(flatten)]
     patient: PatientRow,
     has_workflow_access: bool,
+    facility_policy_allows_read: bool,
     break_glass_grant: Option<sqlx::types::Json<BreakGlassGrant>>,
 }
 
@@ -824,6 +825,13 @@ pub async fn get_patient_for_chronicle_access(
                              AND n.created_by_user_id = $2
                        )
                    ) AS has_workflow_access,
+                   p.record_status = 'registered' AND p.vital_status <> 'deceased'
+                   AND p.superseded_by_patient_id IS NULL
+                   AND EXISTS (
+                       SELECT 1 FROM chronicle_access_policies policy
+                       WHERE policy.facility_id = p.facility_id
+                         AND policy.require_care_team IS FALSE
+                   ) AS facility_policy_allows_read,
                    (
                        SELECT jsonb_build_object(
                            'id', g.id, 'facility_id', g.facility_id, 'user_id', g.user_id,
@@ -852,9 +860,15 @@ pub async fn get_patient_for_chronicle_access(
 
     row.map(|row| {
         let evidence = ClinicalPatientAccessEvidence {
-            workflow_reason: row
-                .has_workflow_access
-                .then_some(ClinicalPatientAccessReason::ActiveClinicalRelationship),
+            // This exception belongs only to the Chronicle query. It must not
+            // become a patient assignment or evidence for other workflows.
+            workflow_reason: if row.has_workflow_access {
+                Some(ClinicalPatientAccessReason::ActiveClinicalRelationship)
+            } else if row.facility_policy_allows_read {
+                Some(ClinicalPatientAccessReason::FacilityPolicy)
+            } else {
+                None
+            },
             break_glass_grant: row.break_glass_grant.map(|grant| grant.0),
         };
         Ok((patient_from_row(row.patient)?, evidence))

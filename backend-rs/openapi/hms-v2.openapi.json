@@ -7090,6 +7090,24 @@
         ],
         "type": "object"
       },
+      "ChronicleAccessPolicy": {
+        "properties": {
+          "require_care_team": {
+            "description": "A clinical relationship is required in addition to normal chart permissions.",
+            "type": "boolean"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "require_care_team",
+          "version"
+        ],
+        "type": "object"
+      },
       "ChronicleTimelineQuery": {
         "properties": {
           "cursor": {
@@ -36639,6 +36657,34 @@
         ],
         "type": "object"
       },
+      "ObjectResponse_ChronicleAccessPolicy": {
+        "properties": {
+          "data": {
+            "properties": {
+              "require_care_team": {
+                "description": "A clinical relationship is required in addition to normal chart permissions.",
+                "type": "boolean"
+              },
+              "version": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "require_care_team",
+              "version"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ObjectResponse_ClaimListItem": {
         "properties": {
           "data": {
@@ -63486,6 +63532,25 @@
         },
         "type": "object"
       },
+      "UpdateChronicleAccessRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "description": "Use the version shown when the administrator reviewed this change.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "require_care_team": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "require_care_team",
+          "expected_version"
+        ],
+        "type": "object"
+      },
       "UpdateClinicRequest": {
         "properties": {
           "code": {
@@ -67532,6 +67597,134 @@
             "description": ""
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v2/admin/chronicle-access": {
+      "get": {
+        "operationId": "getAdminChronicleAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_ChronicleAccessPolicy"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "putAdminChronicleAccess",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChronicleAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_ChronicleAccessPolicy"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {

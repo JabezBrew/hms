@@ -73,5 +73,10 @@ describe('Settings workflow links', () => {
     rerender(<SettingsHubPage />);
     fireEvent.click(screen.getByRole('button', { name: /^Facility services:/ }));
     expect(state.navigate).toHaveBeenCalledWith('/settings/feature-entitlements');
+    expect(screen.queryByRole('button', { name: /^Patient chart access:/ })).toBeNull();
+    state.user.adminAccess.capabilities.push('admin.authority.manage');
+    rerender(<SettingsHubPage />);
+    fireEvent.click(screen.getByRole('button', { name: /^Patient chart access:/ }));
+    expect(state.navigate).toHaveBeenCalledWith('/settings/feature-entitlements#chart-access');
   });
 });

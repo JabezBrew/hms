@@ -19,7 +19,7 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { ADMIN_CAPABILITIES } from '@/shared/constants/roles';
 import { userCanAccess } from '@/shared/lib/access';
 import { useSystemCapabilities } from '@/hooks/useSystemQueries';
-import { areFeaturesEnabled, canManageFacilityServices } from '@/shared/lib/features';
+import { areFeaturesEnabled, canManageAccessGrants, canManageFacilityServices } from '@/shared/lib/features';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { canOpenNoteTemplateCatalog, NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess';
 
@@ -43,6 +43,15 @@ const SettingsHubPage = () => {
   // Define all settings categories with role visibility
   const categories = [
     { id: 'network-access', title: 'Network Access', description: 'Review approved facility networks and offsite workflow access', icon: Shield, route: '/settings/network-access', roles: null, capabilities: ['admin.authority.manage'], rustV2Only: true },
+    {
+      id: 'chart-access',
+      title: 'Patient chart access',
+      description: 'Choose whether clinical staff need a care relationship to open charts',
+      icon: Lock,
+      route: '/settings/feature-entitlements#chart-access',
+      features: ['admin'],
+      rustV2Only: true,
+    },
     { id: 'scheduled-booking', title: 'Scheduled appointment booking', description: 'Manage automatic booking of reviewed plans', icon: CalendarClock, route: '/settings/scheduled-booking', roles: null, capabilities: ['admin.authority.manage'], rustV2Only: true },
     { id: 'fluid-monitoring', title: 'Fluid monitoring', description: 'Set daily intake, output and balance thresholds', icon: Activity, route: '/settings/fluid-monitoring', roles: rust ? [] : ['admin'], capabilities: ['admin.authority.manage'] },
     {
@@ -113,6 +122,7 @@ const SettingsHubPage = () => {
     if (category.route === NOTE_TEMPLATE_CATALOG_PATH) return canOpenNoteTemplateCatalog(user, deploymentCapabilities?.features);
     if (category.rustV2Only && !rust) return false;
     if (!areFeaturesEnabled(category.features, deploymentCapabilities?.features)) return false;
+    if (category.id === 'chart-access') return canManageFacilityServices(user) && canManageAccessGrants(user);
     if (rust && category.id === 'feature-entitlements') return canManageFacilityServices(user);
     if (!category.roles && !category.capabilities) return true; // Visible to all
     return userCanAccess(user, {

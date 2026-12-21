@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "patients/chronicle_access_policy.rs"]
+mod chronicle_access_policy;
 #[path = "patients/conditional_get.rs"]
 mod conditional_get;
 #[path = "patients/contact_details.rs"]

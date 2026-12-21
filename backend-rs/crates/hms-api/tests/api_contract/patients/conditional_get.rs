@@ -5,7 +5,12 @@ use sha2::{Digest, Sha256};
 
 const REGISTRY: &str = "/api/v2/patients?limit=1";
 
-async fn revalidate(app: &TestApp, actor: Option<&Actor>, path: &str, tag: &str) -> Response {
+pub(super) async fn revalidate(
+    app: &TestApp,
+    actor: Option<&Actor>,
+    path: &str,
+    tag: &str,
+) -> Response {
     let mut request = Request::builder()
         .method(Method::GET)
         .uri(path)
@@ -26,7 +31,7 @@ fn assert_private_validator(headers: &HeaderMap, tag: &str) {
     assert_eq!(headers[VARY], "Authorization, Accept-Encoding");
 }
 
-async fn representation(response: Response) -> (String, Value) {
+pub(super) async fn representation(response: Response) -> (String, Value) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
     let (parts, body) = response.into_parts();
