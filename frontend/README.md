@@ -11,6 +11,9 @@ Scope: React/Vite frontend under `frontend/`.
 operational workflows against the Rust V2 `/api/v2` backend through generated
 client helpers and feature API adapters.
 
+Use the [Ossal design system](CHRONICLE_DESIGN_SYSTEM.md) for shared styles,
+component choices, responsive worklists and Patient Chronicle workflows.
+
 ## Runtime Stack
 
 - React 18

@@ -9,15 +9,14 @@ BoardUI distributes this free component as copyable source. No SPDX license
 identifier or license notice was included in the registry component; no
 additional license is asserted here. React Aria Components is Apache-2.0.
 
-The original root composition and direct collection exports are retained.
-Adaptations: JavaScript instead of TypeScript; explicit React18 `forwardRef`;
-existing HMS `cn` for fixed layout classes; a uniquely scoped scroll container
-with a local positioning context for absolute accessible descendants;
-only the upstream Table CSS section mapped to existing HMS semantic colors,
-DM Sans, 14/20 and compact13/18 metrics. The header/body selectors distinguish
-row headers. There are no global resets, composite typography utilities, new
-fonts, forced animation or theme/framework changes. The component forwards its
-ref to the actual table, never to the scroll container.
+The adapter preserves the upstream root composition and direct React Aria
+collection exports. It uses JavaScript, React 18 `forwardRef` and the HMS `cn`
+helper. The ref points to the table inside [TableViewport](../../../components/ui/TableViewport.jsx).
+
+Only the Table CSS is adapted. It uses the shared semantic colors,
+[interface font](../../../../CHRONICLE_DESIGN_SYSTEM.md#type-and-density) and
+[table sizes](../../../../CHRONICLE_DESIGN_SYSTEM.md#tables). Scoped selectors
+distinguish column and row headers without changing global styles.
 
 The supplier pilot explicitly disables selection and offers no local sorting,
 filtering or pagination. Its server cursor/search and exact detail controls own

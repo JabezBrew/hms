@@ -78,13 +78,10 @@ Patient clinical data must be reachable from Patient Chronicle, not scattered
 across standalone clinical pages. Clinical features should appear as Chronicle
 timeline entries, panels, or slide-overs with the patient context visible.
 
-Use the Chronicle design system for clinical surfaces:
-
-- Fraunces for display
-- DM Sans for headings
-- IBM Plex Mono for data
-- editorial medical journal aesthetic
-- workflow-first UI with clear next actions
+Use the [Ossal design system](../../frontend/CHRONICLE_DESIGN_SYSTEM.md) for
+shared components, typography, colors and responsive behavior. Its
+[Patient Chronicle guidance](../../frontend/CHRONICLE_DESIGN_SYSTEM.md#patient-chronicle)
+covers identity, visit scope and the relationship between the chart and editor.
 
 ## Performance Contract
 

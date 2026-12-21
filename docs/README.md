@@ -67,6 +67,8 @@ also read [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
 
 ## Frontend Areas
 
+- [Ossal design system](../frontend/CHRONICLE_DESIGN_SYSTEM.md) covers shared
+  styles, worklists, forms and Patient Chronicle.
 - [`frontend/src/app`](../frontend/src/app/README.md): app shells, auth/public
   boot flow, route rendering, runtime guards, route preload.
 - [`frontend/src/features`](../frontend/src/features/README.md): domain feature
