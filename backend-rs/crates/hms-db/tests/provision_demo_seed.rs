@@ -53,6 +53,21 @@ async fn smoke_demo_seed_covers_archetypes_and_refuses_to_replace_clinical_evide
         .await
         .expect("demo seed provisions");
     let first_counts = demo_counts(&pool, baseline.facility_id).await;
+    for (code, indices) in [("FBC", 20), ("LFT", 9), ("U&E", 8)] {
+        let (reports, valid): (i64, bool) = sqlx::query_as(
+            "SELECT count(*), COALESCE(bool_and(r.unit IS NULL AND
+                cardinality(string_to_array(r.value, ', '))=$3), false)
+             FROM lab_results r JOIN lab_order_tests t ON t.order_id=r.order_id AND t.test_id=r.test_id
+             WHERE r.facility_id=$1 AND t.definition_code=$2",
+        )
+        .bind(baseline.facility_id)
+        .bind(code)
+        .bind(indices)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(reports > 0 && valid, "invalid volume demo {code} reports");
+    }
     let inconsistent: i64 = sqlx::query_scalar(
         "WITH courses AS (
             SELECT r.status, row_number() OVER (PARTITION BY r.patient_id ORDER BY r.prescribed_at DESC) AS n

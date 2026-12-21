@@ -96,7 +96,7 @@ struct Lab {
     at: i64,
     reason: String,
     // One specimen type per order. Null values mean awaiting collection.
-    tests: std::collections::BTreeMap<String, Option<String>>,
+    tests: std::collections::BTreeMap<String, Option<demo_panels::LabValue>>,
 }
 
 #[derive(Deserialize)]

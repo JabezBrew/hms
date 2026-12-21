@@ -11,7 +11,11 @@
         [96,"doctor","Results and medication reconciliation","Creatinine 76 µmol/L. Dipstick negative for protein and blood. Agreed to keep a spare strip in her travelling bag and bring a week's home readings to review in six weeks. Continue the current dose."]
       ],
       "labs":[
-        {"at":19,"reason":"Hypertension review • renal baseline","tests":{"CRE":"76"}},
+        {"at":19,"reason":"Hypertension review • baseline blood count, renal and liver profile","tests":{
+          "FBC":{"hb":12.9,"rbc":4.46,"mcv":87,"rdw":13.2,"platelets":254,"mpv":9.6,"differential":[3.92,2.02,0.46,0.16,0.04]},
+          "LFT":{"alt":21,"ast":23,"alp":85,"ggt":26,"bilirubin":10,"direct":3,"albumin":42,"globulin":30},
+          "U&E":{"sodium":140,"potassium":4.2,"chloride":103,"bicarbonate":25,"urea":4.8,"creatinine":76,"calcium":2.34,"phosphate":1.12}
+        }},
         {"at":20,"reason":"Screen for proteinuria","tests":{"URE":"Protein negative, blood negative, glucose negative"}}
       ],
       "drugs":[{"at":94,"name":"Amlodipine","dose":"5 mg","route":"oral","frequency":"once daily","days":60,"reason":"Hypertension"}]
@@ -29,7 +33,20 @@
         [1328,"nurse","Trial off oxygen","Maintained 95% in air at rest for 30 minutes. Walked a few steps to the chair. Still a little winded on standing but settled without restarting oxygen."],
         [1548,"doctor","Day 2 • reassess oxygen need","Slept propped on one pillow. Sputum less copious. No further chills. Now 96% on air at rest, RR 18, afebrile. Fewer right basal crackles and no new dullness. Taking medication reliably.\n\nImproving. Continue oral treatment. Check walking saturation before considering discharge. Discuss return for breathlessness, confusion or recurrent fever. Review persistent symptoms and need for interval imaging at follow-up."]
       ],
-      "labs":[{"at":24,"reason":"Focal chest signs with new oxygen requirement. Assess inflammatory response and renal function.","tests":{"FBC":"Hb 12.4 g/dL, WBC 15.8 ×10⁹/L, neutrophils 13.5 ×10⁹/L, platelets 284 ×10⁹/L","CRE":"82","CRP":"112"}}],
+      "labs":[
+        {"at":24,"reason":"Pneumonia with oxygen requirement • inflammatory markers and organ function","tests":{
+          "FBC":{"hb":12.4,"rbc":4.31,"mcv":86.8,"rdw":13.5,"platelets":284,"mpv":9.9,"differential":[13.5,1.24,0.98,0.04,0.04]},
+          "LFT":{"alt":56,"ast":63,"alp":119,"ggt":69,"bilirubin":22,"direct":8,"albumin":34,"globulin":36},
+          "U&E":{"sodium":132,"potassium":3.7,"chloride":98,"bicarbonate":21,"urea":7.8,"creatinine":82,"calcium":2.18,"phosphate":1.02},
+          "CRP":"112"
+        }},
+        {"at":1390,"reason":"Day two • repeat counts, electrolytes and liver profile after treatment","tests":{
+          "FBC":{"hb":12.1,"rbc":4.2,"mcv":87.1,"rdw":13.4,"platelets":296,"mpv":9.8,"differential":[8.32,1.94,0.79,0.11,0.04]},
+          "LFT":{"alt":45,"ast":42,"alp":109,"ggt":60,"bilirubin":16,"direct":5,"albumin":35,"globulin":35},
+          "U&E":{"sodium":136,"potassium":4,"chloride":101,"bicarbonate":24,"urea":5.9,"creatinine":78,"calcium":2.25,"phosphate":1.08},
+          "CRP":"81"
+        }}
+      ],
       "drugs":[{"at":49,"name":"Amoxicillin","dose":"500 mg","route":"oral","frequency":"every 8 hours","days":5,"reason":"Community-acquired pneumonia","given":[55,535,1015,1495]}]
     }
   ]

@@ -9,7 +9,7 @@ views. Counts reflect the small cohort. There is no separate dashboard dataset.
 
 | Case | What to try |
 | --- | --- |
-| Medical inpatient | Compare the previous hypertension visit with the current respiratory admission, examine oxygen trends, read the chest film interpretation in the medical note and check antibiotic administrations. |
+| Medical inpatient | Compare the previous hypertension visit with the current respiratory admission, compare serial blood counts, liver and renal profiles, examine oxygen trends, read the chest film interpretation in the medical note and check antibiotic administrations. |
 | Surgical inpatient | Follow the hernia clinic assessment through repair, recovery observations, analgesia and outstanding nursing review. |
 | Diabetes | Compare three visits, HbA1c results and medication tolerance. A future fasting sample is still awaiting collection. |
 | Antenatal | Compare gestational age, midwife observations, repeat blood pressure, urinalysis and the follow-up plan. |
@@ -53,9 +53,19 @@ to change a scenario. Each encounter starts a specified number of hours before
 seeding. Note rows contain minute offset, author role, title and body.
 Observations contain minute offset, systolic and diastolic pressure, pulse,
 respiratory rate, oxygen saturation and temperature in Celsius. One order
-groups tests of the same specimen type. Each result uses its catalog unit.
-A null result leaves the order uncollected. The blood count is a text report
-within one catalog test. The billing example covers outpatient consultation
+groups tests of the same specimen type. Scalar results use the catalog unit.
+A null result leaves the order uncollected.
+
+In the medical inpatient’s Chronicle, use **Recent Labs → History** and
+**Compare** on any blood count, liver profile or Urea and Electrolytes report.
+Each has three draws covering the outpatient baseline, admission and day two.
+The clinical and volume generators both write one report per catalog test.
+Each reading carries its own unit. The blood count includes red cell and
+platelet indices plus absolute and percentage white cell differentials
+(20 readings). Liver Function Tests include nine readings and Urea and
+Electrolytes include eight, including creatinine, calcium and phosphate.
+
+The billing example covers outpatient consultation
 fees only. The fictional chart content is for software tests, with no clinical
 decision support implied.
 

@@ -10,7 +10,7 @@
         [24,"doctor","First review at this facility","Moved to stay with sister. Booking results reviewed in hand-held record. No history of hypertension, diabetes or postpartum haemorrhage. No previous surgery. Taking antenatal supplements irregularly because of nausea. No pallor or oedema. Uterus non-tender, size matches dates. Check blood count and routine urine dipstick."],
         [107,"doctor","Results and follow-up","Hb 11.6 g/dL. No protein or glucose on dipstick. Discussed taking supplements after the evening meal and returning with her record book in four weeks. Reviewed danger signs and where to attend out of hours."]
       ],
-      "labs":[{"at":25,"reason":"Antenatal transfer • check haemoglobin and platelets","tests":{"FBC":"Hb 11.6 g/dL, MCV 84 fL, WBC 8.6 ×10⁹/L, platelets 236 ×10⁹/L"}},{"at":26,"reason":"Antenatal dipstick","tests":{"URE":"Protein negative, glucose negative, nitrite negative"}}],
+      "labs":[{"at":25,"reason":"Antenatal transfer • check haemoglobin and platelets","tests":{"FBC":{"hb":11.6,"rbc":4.14,"mcv":84,"rdw":14.2,"platelets":236,"mpv":10.4,"differential":[5.95,1.85,0.61,0.15,0.04]}}},{"at":26,"reason":"Antenatal dipstick","tests":{"URE":"Protein negative, glucose negative, nitrite negative"}}],
       "drugs":[{"at":101,"name":"Iron and folic acid","dose":"60 mg elemental iron + 400 micrograms folic acid","route":"oral","frequency":"once daily","days":56,"reason":"Routine antenatal supplementation"}]
     },
     {

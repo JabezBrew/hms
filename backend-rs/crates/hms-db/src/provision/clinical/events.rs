@@ -219,7 +219,15 @@ async fn laboratory(
             .bind(t+Duration::minutes(10))
             .bind(t+Duration::minutes(19))
             .execute(&mut **tx).await?;
-    for ((id, _, unit), value) in tests.into_iter().zip(lab.tests.values()) {
+    for ((id, _, unit), (code, value)) in tests.into_iter().zip(&lab.tests) {
+        let value = value
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing demo result"))?;
+        let unit = match value {
+            demo_panels::LabValue::Single(_) => unit,
+            _ => None,
+        };
+        let value = value.report(code)?;
         sqlx::query("INSERT INTO lab_results(id,facility_id,order_id,specimen_id,patient_id,test_id,value,unit,status,entered_by_user_id,entered_at,verified_by_user_id,verified_at,updated_at)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,'verified',$9,$10,$11,$12,$12)")
             .bind(Uuid::new_v4())

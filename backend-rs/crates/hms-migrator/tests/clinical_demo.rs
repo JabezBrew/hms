@@ -33,6 +33,28 @@ async fn clinical_demo_is_fresh_only_and_keeps_linked_events_without_network_pol
     assert!(!policy.configured);
     assert_eq!(policy.version, 0);
     assert!(policy.onsite_cidrs.is_empty());
+    // All three reports are comparable across baseline, admission and repeat.
+    // An aggregate panel unit would mislabel its mixed-unit components.
+    for (code, indices) in [("FBC", 20), ("LFT", 9), ("U&E", 8)] {
+        let series: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM (
+                SELECT r.patient_id, r.test_id FROM lab_results r
+                JOIN lab_order_tests t ON t.order_id=r.order_id AND t.test_id=r.test_id
+                JOIN lab_orders o ON o.id=r.order_id
+                WHERE t.definition_code=$1 AND r.unit IS NULL AND r.status='verified'
+                  AND cardinality(string_to_array(r.value, ', '))=$2
+                GROUP BY r.patient_id, r.test_id HAVING count(DISTINCT r.value)=3
+                  AND count(DISTINCT r.specimen_id)=3 AND count(DISTINCT r.verified_at)=3
+                  AND count(DISTINCT o.encounter_id)=2
+            ) AS reports",
+        )
+        .bind(code)
+        .bind(indices)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(series, 1, "missing serial {code} reports");
+    }
     for (sql,expected) in [
         ("SELECT count(*) FROM facility_network_policy_versions",0),
         ("SELECT count(*) FROM facility_network_policy_commands",0),
@@ -46,7 +68,7 @@ async fn clinical_demo_is_fresh_only_and_keeps_linked_events_without_network_pol
         ("SELECT count(*) FROM encounters",10),
         ("SELECT count(*) FROM clinical_notes n JOIN clinical_note_versions v ON v.note_id=n.id AND v.body=n.body AND v.created_by_user_id=n.created_by_user_id JOIN encounters e ON e.id=n.encounter_id AND e.patient_id=n.patient_id WHERE n.created_at BETWEEN e.started_at AND COALESCE(e.ended_at,now())",34),
         ("SELECT count(*) FROM lab_orders WHERE status='ordered'",1),
-        ("SELECT count(*) FROM lab_results r JOIN lab_orders o ON o.id=r.order_id JOIN lab_specimens s ON s.id=r.specimen_id AND s.order_id=o.id JOIN lab_order_tests t ON t.order_id=o.id AND t.test_id=r.test_id WHERE o.ordered_at<s.collected_at AND s.collected_at<r.entered_at AND r.entered_at<r.verified_at AND r.verified_at<=now() AND r.entered_by_user_id<>r.verified_by_user_id AND t.definition_code IS NOT NULL",17),
+        ("SELECT count(*) FROM lab_results r JOIN lab_orders o ON o.id=r.order_id JOIN lab_specimens s ON s.id=r.specimen_id AND s.order_id=o.id JOIN lab_order_tests t ON t.order_id=o.id AND t.test_id=r.test_id WHERE o.ordered_at<s.collected_at AND s.collected_at<r.entered_at AND r.entered_at<r.verified_at AND r.verified_at<=now() AND r.entered_by_user_id<>r.verified_by_user_id AND t.definition_code IS NOT NULL",24),
         ("SELECT count(*) FROM medication_administrations a JOIN prescriptions p ON p.id=a.prescription_id AND p.patient_id=a.patient_id WHERE a.administered_at>=p.prescribed_at AND a.administered_at<=now()",6),
     ] {
         let actual:i64=sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();

@@ -1,4 +1,5 @@
 mod clinical;
+mod demo_panels;
 mod organization_units;
 mod storage_locations;
 mod suppliers;
@@ -6181,10 +6182,7 @@ fn chronicle_demo_lab_value(
 ) -> (String, Option<&'static str>) {
     let seed = i32::try_from(journey.ordinal + sequence * 13).expect("demo seed fits i32");
     match code {
-        "FBC" => (
-            format!("{}.{}", 10 + seed.rem_euclid(5), seed.rem_euclid(9)),
-            Some("g/dL"),
-        ),
+        "FBC" | "LFT" | "U&E" => (demo_panels::generated(code, seed), None),
         "RBG" | "FBS" => (
             format!("{}.{}", 4 + seed.rem_euclid(8), seed.rem_euclid(9)),
             Some("mmol/L"),
@@ -6193,9 +6191,7 @@ fn chronicle_demo_lab_value(
             format!("{}.{}", 6 + seed.rem_euclid(4), seed.rem_euclid(9)),
             Some("%"),
         ),
-        "U&E" => ((3 + seed.rem_euclid(4)).to_string(), Some("mmol/L")),
         "CRE" => ((70 + seed.rem_euclid(90)).to_string(), Some("umol/L")),
-        "LFT" => ((20 + seed.rem_euclid(80)).to_string(), Some("U/L")),
         "LIPID" => (
             format!("{}.{}", 3 + seed.rem_euclid(4), seed.rem_euclid(9)),
             Some("mmol/L"),

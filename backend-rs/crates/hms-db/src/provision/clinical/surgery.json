@@ -9,7 +9,7 @@
         [19,"doctor","Surgical clinic • right groin swelling","Eight months of a lump above the right groin crease. Appears after lifting sacks at work and disappears when he lies down. Dull dragging discomfort by evening. No episode of persistent swelling, vomiting, distension or obstipation. No chronic cough, straining to pass urine or previous repair. No regular medication or known drug reactions.\n\nStanding examination with chaperone. Expansile cough impulse above and medial to right pubic tubercle. Fully reducible supine. Both testes palpable separately. Left groin normal.\n\nSymptomatic reducible right inguinal hernia. Discussed observation and elective mesh repair including recurrence, chronic groin pain and infection. Prefers repair because symptoms limit work."],
         [99,"doctor","Preoperative assessment","Hb 14.1 g/dL and platelets 231 ×10⁹/L. Referred for anaesthetic assessment. Explained to attend emergency immediately for a painful irreducible swelling or vomiting. Brother will accompany him for surgery."]
       ],
-      "labs":[{"at":21,"reason":"Preoperative counts before elective open repair","tests":{"FBC":"Hb 14.1 g/dL, WBC 6.2 ×10⁹/L, platelets 231 ×10⁹/L"}}]
+      "labs":[{"at":21,"reason":"Preoperative counts before elective open repair","tests":{"FBC":{"hb":14.1,"rbc":4.85,"mcv":88,"rdw":12.9,"platelets":231,"mpv":10.1,"differential":[3.38,2.06,0.48,0.24,0.04]}}}]
     },
     {
       "hours_ago":12,"bed":6,
