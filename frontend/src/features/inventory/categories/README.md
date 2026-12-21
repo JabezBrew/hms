@@ -55,8 +55,11 @@ Reload discovery locates one existing current-scope opaque UUID only; it stores
 no body and requires separate shared recovery acknowledgment. Missing, malformed,
 denied, ambiguous and unavailable receipts preserve the barrier.
 
-Server current-grant, credential and network checks remain authoritative. The
-central Auth flow handles credential renewal without automatic category submit.
+Server current-grant, credential and network checks remain authoritative.
+Review and receipt recovery check password freshness against the current
+session's server clock. Expired confirmation opens a path to the central
+password dialog. After renewal the operator must explicitly submit or look
+up the original result. Ordinary browsing adds no credential request.
 Confirmed original success survives failed current refresh, while a fresh edit
 stays blocked until current reads succeed. General history exposes recording time,
 before/after revisions and change flags only.

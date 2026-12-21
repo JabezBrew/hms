@@ -1780,7 +1780,8 @@ test('Rust V2 triage assesses a checked-in visit through the existing triage UI'
 
   await page.goto('/triage');
   await expect(page.getByRole('heading', { name: 'Triage Queue' })).toBeVisible();
-  const triageRow = page.getByRole('grid', { name: 'Triage queue' }).getByRole('row', { name: patientName, exact: true });
+  const triageRow = page.getByRole('grid', { name: 'Triage queue' }).getByRole('row')
+    .filter({ has: page.getByRole('link', { name: patientName, exact: true }) });
   await triageRow.getByRole('button', { name: 'Assess' }).click();
   const assessmentDialog = page.getByRole('dialog', { name: 'Triage Assessment' });
   await assessmentDialog.getByText('Emergency').click();
@@ -2541,7 +2542,7 @@ test('Rust V2 laboratory catalog order result workflow uses real specimen ids', 
   expect(createOrderResponse.status()).toBeLessThan(300);
   const createOrderPayload = await createOrderResponse.json();
   const orderId = createOrderPayload?.data?.id;
-  const orderNumber = createOrderPayload?.data?.order_number || orderId.slice(0, 8).toUpperCase();
+  const orderNumber = createOrderPayload?.data?.order_number || orderId;
   expect(orderId).toBeTruthy();
   expect(createOrderResponse.request().postDataJSON()).toEqual(expect.objectContaining({
     patient_id: patientId,
@@ -2738,13 +2739,9 @@ test('Rust V2 inventory stock procurement and controlled workflows use generated
     poDialog.getByRole('combobox').filter({ hasText: /Select supplier/i }),
     supplier.name,
   );
-  await selectByVisibleText(
-    page,
-    poDialog.getByRole('combobox').filter({ hasText: /Select item/i }),
-    stockItem.name,
-  );
-  await poDialog.getByPlaceholder('Qty').fill('3');
-  await poDialog.getByPlaceholder('Price').fill('1.50');
+  await expect(poDialog.getByText(/tracks a supplier and status only/i)).toBeVisible();
+  await expect(poDialog.getByRole('link', { name: 'Open Procurement' })).toHaveAttribute('href', '/inventory/procurement');
+  await expect(poDialog.getByPlaceholder('Price')).toHaveCount(0);
 
   const createPoResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/inventory/purchase-orders') &&
@@ -2774,14 +2771,14 @@ test('Rust V2 inventory stock procurement and controlled workflows use generated
   expect(approvePoResponse.status()).toBeLessThan(300);
   await expect(page.getByText(/^Approved$/i).first()).toBeVisible();
 
-  await page.getByRole('button', { name: 'Send to Supplier' }).click();
-  const sendDialog = page.getByRole('dialog', { name: 'Send to Supplier' });
+  await page.getByRole('button', { name: 'Mark as sent' }).click();
+  const sendDialog = page.getByRole('dialog', { name: 'Mark as sent' });
   await expect(sendDialog).toBeVisible();
   const sendPoResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith(`/api/v2/inventory/purchase-orders/${purchaseOrderId}/send`) &&
     response.request().method() === 'POST'
   ));
-  await sendDialog.getByRole('button', { name: 'Send to Supplier' }).click();
+  await sendDialog.getByRole('button', { name: 'Mark as sent' }).click();
   const sendPoResponse = await sendPoResponsePromise;
   expect(sendPoResponse.status()).toBeLessThan(300);
   await expect(page.getByText(/^Sent to Supplier$/i).first()).toBeVisible();
@@ -2789,18 +2786,9 @@ test('Rust V2 inventory stock procurement and controlled workflows use generated
   await page.goto(`/inventory/grns?action=create&po=${purchaseOrderId}`);
   const grnDialog = page.getByRole('dialog', { name: /New Goods Received Note/i });
   await expect(grnDialog).toBeVisible();
-  await selectByVisibleText(
-    page,
-    grnDialog.getByRole('combobox').filter({ hasText: /Select location/i }),
-    receivingLocation.name,
-  );
-  await selectByVisibleText(
-    page,
-    grnDialog.getByRole('combobox').filter({ hasText: /Select item/i }),
-    stockItem.name,
-  );
-  await grnDialog.getByPlaceholder('Qty').fill('3');
-  await grnDialog.getByPlaceholder('Batch #').fill(`GRN-${suffix}`);
+  await expect(grnDialog.getByRole('combobox', { name: 'Sent purchase order' })).toContainText(purchaseOrderId);
+  await expect(grnDialog.getByPlaceholder('Batch #')).toHaveCount(0);
+  await expect(grnDialog.getByRole('link', { name: 'Open Procurement' })).toHaveAttribute('href', '/inventory/procurement');
 
   const createGrnResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/inventory/goods-received-notes') &&

@@ -26,6 +26,14 @@ describe('Rust V2 inventory bridge', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('blocks missing locations and purchase lines on the stock header endpoint before dispatch', async () => {
+    await expect(inventoryApi.createRequisition({})).rejects.toThrow('Select a requesting location')
+    await expect(inventoryApi.createRequisition({
+      requesting_location_id: 'location-1', items: [{ item_id: 'item-1', quantity: 1 }],
+    })).rejects.toThrow('Use Purchase requisitions')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
   it('builds dashboard metrics from the Rust V2 inventory dashboard summary endpoint', async () => {
     const abortController = new AbortController();
     globalThis.fetch.mockResolvedValueOnce(
@@ -303,6 +311,29 @@ describe('Rust V2 inventory bridge', () => {
     await expect(
       inventoryApi.getStockMovements({ signal: new AbortController().signal }),
     ).rejects.toBe(abortError);
+  });
+
+  it('does not silently discard lines, delivery lots or a missing order on the standalone endpoints', async () => {
+    await expect(inventoryApi.createPurchaseOrder({
+      supplier_name: 'Synthetic supplier',
+      items: [{ item_id: 'i1', unit_price: 1, quantity: 1 }],
+    })).rejects.toThrow(/Use Procurement/);
+    await expect(inventoryApi.createGRN({ purchase_order: null })).rejects.toThrow(/sent purchase order/);
+    await expect(inventoryApi.createGRN({
+      purchase_order_id: 'po-1',
+      items: [{ item_id: 'i1', batch_number: 'batch-1', quantity_received: 1 }],
+    })).rejects.toThrow(/Use Procurement/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('identifies standalone orders and notes without inventing order totals or line counts', async () => {
+    const order = { id: 'po-1', supplier_name: 'Synthetic supplier', created_at: '2026-05-12T08:25:00Z' };
+    globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: order }))
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'grn-1', purchase_order_id: order.id } }));
+    const record = await inventoryApi.getPurchaseOrder(order.id);
+    expect(record).toMatchObject({ po_number: order.id, items_count: null, order_date: order.created_at });
+    expect(record.total_amount).toBeUndefined();
+    await expect(inventoryApi.getGRN('grn-1')).resolves.toMatchObject({ grn_number: 'grn-1', po_number: order.id });
   });
 
   it('threads AbortSignal into Rust V2 procurement list reads', async () => {

@@ -45,9 +45,14 @@ import {
 } from '@/components/inventory';
 import {
   useInventoryItems,
+  useStorageLocation,
   useInventoryCategories,
   useSuppliers,
 } from '@/features/inventory/hooks';
+import { useStorageLocationAccess } from '../locations/useStorageLocationAccess';
+import { validId } from '../locations/model';
+import { eligibleItem } from '../procurement/model';
+import { MAX_LINES, useRequisitionSelection } from '../procurement/useRequisitionSelection';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import Search from 'lucide-react/dist/esm/icons/search.js';
@@ -100,10 +105,11 @@ function InventoryItemActionsMenu({
   onEditItem,
   onCreateOrder,
 }) {
+  const canRequest = itemMutationsAvailable || eligibleItem(item);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild onClick={(event) => event.stopPropagation()}>
-        <Button variant="ghost" size="icon" className="size-8">
+        <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${item.name}`}>
           <MoreHorizontal className="size-4" />
         </Button>
       </DropdownMenuTrigger>
@@ -119,13 +125,14 @@ function InventoryItemActionsMenu({
           </DropdownMenuItem>
         )}
         <DropdownMenuItem
+          disabled={!canRequest}
           onClick={(event) => {
             event.stopPropagation();
-            onCreateOrder(item.id);
+            onCreateOrder(item);
           }}
         >
           <ShoppingCart className="size-4 mr-2" />
-          Create Order
+          {canRequest ? 'Create Order' : 'Not eligible for requisitions'}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -147,6 +154,7 @@ function createItemColumns({
       key: 'select',
       header: (
         <Checkbox
+          aria-label="Select all items on this page"
           checked={selectAll}
           onCheckedChange={onSelectAll}
           onClick={(event) => event.stopPropagation()}
@@ -154,36 +162,27 @@ function createItemColumns({
       ),
       width: '48px',
       render: (item) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <Checkbox
-            checked={selectedItems.has(item.id)}
-            onCheckedChange={() => onToggleItemSelection(item.id)}
-            onClick={(event) => event.stopPropagation()}
-          />
-        </div>
+        <Checkbox
+          aria-label={`Select ${item.name} (${item.sku || item.code})`}
+          checked={selectedItems.has(item.id)}
+          onCheckedChange={() => onToggleItemSelection(item)}
+          onKeyDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        />
       ),
     },
     {
       key: 'item',
-      header: 'Item',
+      header: 'Item / SKU',
       width: '220px',
       render: (item) => (
-        <div className="truncate">
-          <span className="font-medium">{item.name}</span>
-          {item.is_controlled && (
-            <Badge className="ml-2 bg-purple-500 hover:bg-purple-600 text-white text-xs">
-              Controlled
-            </Badge>
-          )}
+        <div className="grid min-w-0 gap-1">
+          <span className="break-words font-medium">{item.name}</span>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="break-all font-mono text-xs text-muted-foreground">{item.sku || item.code}</span>
+            {(item.is_controlled || item.controlled) && <Badge variant="secondary">Controlled</Badge>}
+          </div>
         </div>
-      ),
-    },
-    {
-      key: 'sku',
-      header: 'SKU',
-      width: '140px',
-      render: (item) => (
-        <span className="font-mono text-sm text-muted-foreground">{item.sku}</span>
       ),
     },
     {
@@ -302,17 +301,38 @@ function ItemsBodyPlaceholder() {
   );
 }
 
+function LocationFilterLabel({ id, scope }) {
+  const { data, isError } = useStorageLocation(id, { scope });
+  if (!isError && data?.id === id && data.name) {
+    return <span className="font-medium break-words">Stock at {data.name}</span>;
+  }
+  return <span className="break-all">Storage location {id}</span>;
+}
+
 function ItemsHeader({
   totalCount,
+  countExact,
+  pageCount,
+  hasActiveFilters,
+  locationFilter,
+  locationScope,
   isLoading,
   itemMutationsAvailable,
   onRefresh,
   onCreateItem,
 }) {
+  const count = countExact ? totalCount : pageCount;
+  const unit = count === 1 ? 'item' : 'items';
+  const description = countExact
+    ? (hasActiveFilters ? `${count} matching ${unit}` : `${count} ${unit} in catalog`)
+    : `${count} ${unit} on this page · More available`;
   return (
     <PageHeader
       title="Inventory Items"
-      description={isLoading ? 'Loading items…' : `${totalCount} item${totalCount !== 1 ? 's' : ''} in catalog`}
+      meta={locationFilter && (locationScope && validId(locationFilter)
+        ? <LocationFilterLabel id={locationFilter} scope={locationScope} />
+        : 'Filtered by storage location')}
+      description={isLoading ? 'Loading items…' : description}
       actions={(
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={onRefresh} disabled={isLoading}>
@@ -338,7 +358,7 @@ function ItemsHeader({
 function RustV2InventoryNotice() {
   return (
     <Alert role="note"><AlertDescription>
-      Use catalog administration to add ordinary items, review dated metadata corrections and manage eligible active selection. Stock levels, movement history and requisition workflows remain separate.
+      Use catalog administration to add ordinary items or correct item details.
     </AlertDescription></Alert>
   );
 }
@@ -375,8 +395,8 @@ function ItemsFilters({
   onClearFilters,
 }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-0 flex-[2_1_15rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
           aria-label="Search by name, SKU, or description"
@@ -388,7 +408,7 @@ function ItemsFilters({
       </div>
 
       <Select value={category || 'all'} onValueChange={onCategoryChange}>
-        <SelectTrigger className="w-full lg:w-[180px] font-mono text-sm">
+        <SelectTrigger aria-label="Category" className="min-w-0 flex-[1_1_9rem] text-sm">
           <Filter className="size-4 mr-2 text-muted-foreground" />
           <SelectValue placeholder="Category" />
         </SelectTrigger>
@@ -406,7 +426,7 @@ function ItemsFilters({
 
       {showSupplier && (
         <Select value={supplier || 'all'} onValueChange={onSupplierChange}>
-          <SelectTrigger className="w-full lg:w-[180px] font-mono text-sm">
+          <SelectTrigger aria-label="Supplier" className="min-w-0 flex-[1_1_9rem] text-sm">
             <SelectValue placeholder="Supplier" />
           </SelectTrigger>
           <SelectContent>
@@ -424,7 +444,7 @@ function ItemsFilters({
 
       {showSort && (
         <Select value={sortBy} onValueChange={onSortChange}>
-          <SelectTrigger className="w-full lg:w-[180px] font-mono text-sm">
+          <SelectTrigger aria-label="Sort by" className="min-w-0 flex-[1_1_9rem] text-sm">
             <ArrowUpDown className="size-4 mr-2 text-muted-foreground" />
             <SelectValue placeholder="Sort by" />
           </SelectTrigger>
@@ -453,9 +473,19 @@ function ItemsFilters({
   );
 }
 
+function requisitionSelectionError(rows) {
+  if (rows.length > MAX_LINES) return `Select up to ${MAX_LINES} items per requisition.`;
+  const invalid = rows.find(item => !eligibleItem(item));
+  if (invalid) return `${invalid.name} is not eligible. Select only non-controlled medications and supplies with recorded units.`;
+  return null;
+}
+
 function ItemsBulkToolbar({
   items,
   selectedItems,
+  hiddenItems,
+  selectionError,
+  onClearHidden,
   selectAll,
   pageSize,
   onSelectAll,
@@ -464,8 +494,20 @@ function ItemsBulkToolbar({
   onPageSizeChange,
 }) {
   return (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {selectionError && <p className="w-full text-sm" role="alert">{selectionError}</p>}
+      {hiddenItems.length > 0 && (
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
+          <div className="min-w-0 flex-1 text-sm" role="status">
+            <p className="font-medium">{hiddenItems.length} selected outside this page</p>
+            <ul className="max-h-24 overflow-y-auto break-words">
+              {hiddenItems.map(item => <li key={item.id}>{item.name} ({item.sku || item.code})</li>)}
+            </ul>
+          </div>
+          <Button variant="outline" size="sm" onClick={onClearHidden}>Remove hidden items</Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
         {items.length > 0 && (
           <div className="flex items-center gap-2">
             <Checkbox
@@ -474,7 +516,7 @@ function ItemsBulkToolbar({
               onCheckedChange={onSelectAll}
             />
             <label htmlFor="select-all" className="text-sm text-muted-foreground cursor-pointer">
-              Select all
+              Select page
             </label>
           </div>
         )}
@@ -488,8 +530,10 @@ function ItemsBulkToolbar({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem onClick={onBulkReorder} className="font-mono text-xs">
-                Create Requisition
+              <DropdownMenuItem disabled={Boolean(selectionError)} onClick={onBulkReorder} className="font-mono text-xs">
+                {hiddenItems.length
+                  ? `Create requisition including ${hiddenItems.length} hidden ${hiddenItems.length === 1 ? 'item' : 'items'}`
+                  : 'Create Requisition'}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -505,7 +549,7 @@ function ItemsBulkToolbar({
 
       <div className="flex items-center gap-2">
         <Select value={pageSize.toString()} onValueChange={onPageSizeChange}>
-          <SelectTrigger className="w-[100px] font-mono text-xs">
+          <SelectTrigger aria-label="Items per page" className="w-[100px] font-mono text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -532,19 +576,17 @@ function ItemsDisplay({
 }) {
   if (items.length > 0) {
     return (
-      <div className="overflow-x-auto">
-        <VirtualizedTable
-          rows={items}
-          rowKey={(item) => item.id}
-          rowHeight={64}
-          columns={itemColumns}
-          onRowClick={(item) => onItemClick(item.id)}
-          rowClassName="hover:bg-muted/50"
-          getRowClassName={(item) => (selectedItems.has(item.id) ? 'bg-muted/30' : null)}
-          className="min-w-[960px]"
-          headerClassName="bg-muted/50 border-b border-border"
-        />
-      </div>
+      <VirtualizedTable
+        stickyColumn={2}
+        rows={items}
+        rowKey={(item) => item.id}
+        rowHeight={64}
+        columns={itemColumns}
+        onRowClick={(item) => onItemClick(item.id)}
+        rowClassName="hover:bg-muted/50"
+        getRowClassName={(item) => (selectedItems.has(item.id) ? 'bg-muted/30' : null)}
+        headerClassName="bg-muted/50 border-b border-border"
+      />
     );
   }
 
@@ -799,18 +841,22 @@ function useInventoryItemsUrlState({
  * ItemsPage - Inventory items catalog page
  */
 export default function ItemsPage() {
+  const { scope, canRead } = useStorageLocationAccess();
+  return <ItemsWorkspace key={scope} scope={scope} canReadLocations={canRead} />;
+}
+
+function ItemsWorkspace({ scope, canReadLocations }) {
+  const rememberSelection = useRequisitionSelection();
   const navigate = useNavigate();
   const location = useLocation();
   const rustV2Mode = isRustV2ApiMode();
   const itemMutationsAvailable = !rustV2Mode;
 
   // Selection state for bulk actions
-  const [selectedItems, setSelectedItems] = useState(new Set());
-  const [selectAll, setSelectAll] = useState(false);
+  const [selectedItems, setSelectedItems] = useState(() => new Map());
 
   const handleClearSelection = useCallback(() => {
-    setSelectedItems(new Set());
-    setSelectAll(false);
+    setSelectedItems(new Map());
   }, []);
 
   const {
@@ -818,6 +864,7 @@ export default function ItemsPage() {
     tab,
     category,
     supplier,
+    location: locationFilter,
     sortBy,
     page,
     pageSize,
@@ -849,7 +896,7 @@ export default function ItemsPage() {
     isLoading: loadingItems,
     error,
     refetch,
-  } = useInventoryItems(searchPending ? null : queryParams);
+  } = useInventoryItems(searchPending ? null : queryParams, { scope });
   const isLoading = loadingItems || searchPending;
 
   const { data: categoriesData } = useInventoryCategories();
@@ -878,32 +925,48 @@ export default function ItemsPage() {
     timeoutMs: 450,
   });
 
-  // Selection handlers
-  const toggleItemSelection = useCallback((itemId) => {
-    setSelectedItems((prev) => {
-      const newSet = new Set(prev);
-      if (newSet.has(itemId)) {
-        newSet.delete(itemId);
-      } else {
-        newSet.add(itemId);
-      }
-      return newSet;
+  // A search can hide previously selected items. Keep the selection explicit
+  // and scope Select page to this page, even with a partially selected page.
+  const pageById = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
+  const selectedRows = [...selectedItems.values()].map(item => pageById.get(item.id) ?? item);
+  const hiddenItems = selectedRows.filter(item => !pageById.has(item.id));
+  const selectedHere = selectedItems.size - hiddenItems.length;
+  const selectAll = selectedHere > 0 && (selectedHere === items.length || 'indeterminate');
+  const selectionError = rustV2Mode && requisitionSelectionError(selectedRows);
+
+  const toggleItemSelection = useCallback((item) => {
+    setSelectedItems((previous) => {
+      const next = new Map(previous);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.set(item.id, item);
+      return next;
     });
   }, []);
 
-  const handleSelectAll = useCallback(() => {
-    if (selectAll) {
-      setSelectedItems(new Set());
-    } else {
-      setSelectedItems(new Set(items.map((item) => item.id)));
-    }
-    setSelectAll(!selectAll);
-  }, [items, selectAll]);
+  const handleSelectAll = useCallback((checked) => {
+    setSelectedItems((previous) => {
+      const next = new Map(previous);
+      for (const item of items) {
+        if (checked) next.set(item.id, item);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  }, [items]);
 
-  // Bulk actions
-  const handleBulkReorder = () => {
-    const itemIds = Array.from(selectedItems).join(',');
+  const clearHidden = () => {
+    setSelectedItems(new Map(items.filter(item => selectedItems.has(item.id)).map(item => [item.id, item])));
+  };
+
+  const createRequisition = useCallback((rows) => {
+    if (!rows.length || (rustV2Mode && requisitionSelectionError(rows))) return;
+    if (rustV2Mode) rememberSelection(rows);
+    const itemIds = rows.map(item => item.id).join(',');
     navigate(`/inventory/requisitions?action=create&items=${itemIds}`);
+  }, [navigate, rememberSelection, rustV2Mode]);
+
+  const handleBulkReorder = () => {
+    createRequisition(selectedRows);
   };
 
   // Navigate to item
@@ -929,9 +992,7 @@ export default function ItemsPage() {
     openCreateAction();
   };
 
-  const handleCreateOrder = useCallback((itemId) => {
-    navigate(`/inventory/requisitions?action=create&items=${itemId}`);
-  }, [navigate]);
+  const handleCreateOrder = useCallback(item => createRequisition([item]), [createRequisition]);
 
   const itemColumns = useMemo(() => {
     if (!showItemsBody) {
@@ -990,6 +1051,11 @@ export default function ItemsPage() {
     <PageShell>
       <div data-perf-ready={itemsData && !searchPending ? 'inventory-items' : undefined}>
         <ItemsHeader
+          countExact={countExact}
+          pageCount={items.length}
+          hasActiveFilters={hasActiveFilters}
+          locationFilter={locationFilter}
+          locationScope={rustV2Mode && canReadLocations ? scope : null}
           totalCount={totalCount}
           isLoading={isLoading}
           itemMutationsAvailable={itemMutationsAvailable}
@@ -999,7 +1065,7 @@ export default function ItemsPage() {
       </div>
 
       {showItemsBody ? (
-        <div className="p-4 sm:p-6 space-y-6">
+        <div className="min-w-0 space-y-3 p-3 lg:p-6">
           {!itemMutationsAvailable && <RustV2InventoryNotice />}
 
           <StatusTabs tab={tab} onTabChange={handleTabChange} />
@@ -1028,6 +1094,9 @@ export default function ItemsPage() {
           ) : (
             <>
               <ItemsBulkToolbar
+                hiddenItems={hiddenItems}
+                selectionError={selectionError}
+                onClearHidden={clearHidden}
                 items={items}
                 selectedItems={selectedItems}
                 selectAll={selectAll}

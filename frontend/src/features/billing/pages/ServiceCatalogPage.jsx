@@ -3,7 +3,7 @@ import Layers from 'lucide-react/dist/esm/icons/layers.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { billingKeys } from '@/hooks/useBillingQueries';
 import { BillingCatalogCategoryDirectory } from '../components/BillingCatalogCategoryDirectory';
@@ -56,6 +56,7 @@ import {
 } from '@/features/billing/hooks';
 
 const SERVICE_CATALOG_TABS = ['services', 'categories'];
+const SERVICE_TARGET_PARAMS = ['service'];
 
 function normalizeResults(data) {
   if (!data) return { results: [], count: 0 };
@@ -423,9 +424,10 @@ export default function ServiceCatalogPage() {
     param: 'tab',
     values: SERVICE_CATALOG_TABS,
     defaultValue: 'services',
+    resetParams: SERVICE_TARGET_PARAMS,
   });
-  const targetServiceId = searchParams.get('service') || null;
-  const [catalogState, setCatalogState] = useRouteTableState('billingServiceCatalog', {
+  const targetServiceId = tab === 'services' ? searchParams.get('service') : null;
+  const [catalogState, setCatalogState, tableNavigation] = useRouteTableState('billingServiceCatalog', {
     categorySearch: '',
     serviceSearch: '',
     activeFilter: 'active',
@@ -435,10 +437,11 @@ export default function ServiceCatalogPage() {
   const {
     categorySearch,
     serviceSearch,
-    activeFilter,
+    activeFilter: savedFilter,
     categoryPage,
     servicePage,
   } = catalogState;
+  const activeFilter = targetServiceId ? 'all' : savedFilter;
   const catalogMutationsAvailable = !isRustV2ApiMode();
   const access = useBillingConfigurationAccess();
   const queryClient = useQueryClient();
@@ -455,13 +458,6 @@ export default function ServiceCatalogPage() {
     void queryClient.invalidateQueries({ queryKey: billingCatalogMetadataKeys.lists() });
     void queryClient.invalidateQueries({ queryKey: billingKeys.services() });
   }
-
-  useEffect(() => {
-    if (!targetServiceId) return;
-    if (tab === 'services' && activeFilter === 'all') return;
-    setUrlTab('services');
-    setCatalogState({ activeFilter: 'all' });
-  }, [activeFilter, setCatalogState, setUrlTab, tab, targetServiceId]);
 
   // Categories query
   const debouncedCategorySearch = useDebounce(categorySearch, 250);
@@ -523,20 +519,21 @@ export default function ServiceCatalogPage() {
   };
 
   const setTab = (nextTab) => {
-    setUrlTab(nextTab);
+    setUrlTab(nextTab, tableNavigation({}));
   };
 
   const setCategorySearch = (nextSearch) => {
     setCatalogState({ categorySearch: nextSearch, categoryPage: 1 });
   };
 
-  const setServiceSearch = (nextSearch) => {
-    setCatalogState({ serviceSearch: nextSearch, servicePage: 1 });
+  const updateServiceFilters = (patch) => {
+    const next = { ...patch, servicePage: 1 };
+    if (targetServiceId) setUrlTab('services', tableNavigation(next));
+    else setCatalogState(next);
   };
 
-  const setActiveFilter = (nextFilter) => {
-    setCatalogState({ activeFilter: nextFilter, servicePage: 1 });
-  };
+  const setServiceSearch = (serviceSearch) => updateServiceFilters({ serviceSearch });
+  const setActiveFilter = (activeFilter) => updateServiceFilters({ activeFilter });
 
   const setServicePage = (nextPage) => {
     setCatalogState({ servicePage: nextPage });

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Form } from '@/components/ui/form';
+import { getEncounterActionState } from './encounterDetailUtils';
 import {
   EncounterErrorState,
   EncounterFormActions,
@@ -115,7 +116,12 @@ function formatPatientOption(patient) {
     id = patient.id;
   }
 
-  return { label: name, value: id };
+  const mrn = patient?.medical_record_number || patient?.mrn;
+  const detail = [
+    mrn && `MRN ${mrn}`,
+    patient?.date_of_birth && `DOB ${patient.date_of_birth}`,
+  ].filter(Boolean).join(' · ');
+  return { label: name, value: id, detail };
 }
 
 function formatPractitionerOption(practitioner) {
@@ -167,8 +173,26 @@ export function EncounterForm({ isEditing = false }) {
     return <EncounterLoadingState />;
   }
 
-  if (isEncounterError) {
+  if (isEditing && (isEncounterError || !encounterData)) {
     return <EncounterErrorState message={encounterError?.message || 'Failed to load encounter data'} />;
+  }
+
+  if (isEditing && isRustV2ApiMode() && !getEncounterActionState(encounterData, true).canEdit) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Encounter unavailable for editing</CardTitle>
+          <CardDescription>
+            {encounterData.encounter_type === 'inpatient'
+              ? 'Manage inpatient care through the admission.'
+              : 'This encounter cannot be edited here.'}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link className="text-primary underline" to={`/encounters/${id}`}>View encounter</Link>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (
@@ -236,8 +260,7 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
           onSuccess: () => {
             navigate(`/encounters/${encounterId}`);
           },
-          onError: (err) => {
-            console.error('Error updating encounter:', err);
+          onError: () => {
             setMutationError('Failed to update encounter. Please try again.');
             setSubmitting(false);
           },
@@ -252,8 +275,7 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
         onSuccess: (response) => {
           navigate(`/encounters/${response.id}`);
         },
-        onError: (err) => {
-          console.error('Error creating encounter:', err);
+        onError: () => {
           setMutationError('Failed to create encounter. Please try again.');
           setSubmitting(false);
         },
@@ -266,8 +288,9 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
     return prependSelectedOption(options, {
       label: encounterData?.patient_name,
       value: encounterData?.patient_id,
+      detail: encounterData?.patient_mrn && `MRN ${encounterData.patient_mrn}`,
     });
-  }, [encounterData?.patient_id, encounterData?.patient_name, patients]);
+  }, [encounterData?.patient_id, encounterData?.patient_name, encounterData?.patient_mrn, patients]);
 
   const practitionerOptions = useMemo(() => {
     const options = Array.isArray(practitioners) ? practitioners.map(formatPractitionerOption) : [];

@@ -14,6 +14,7 @@ import { PageHeader } from '@/shared/components/page/PageHeader'
 import { PageState } from '@/shared/components/page/PageState'
 import { usePageMeta } from '@/shared/hooks/usePageMeta'
 import { useAdmissionCases } from '@/features/admissions/hooks/useAdmissionCaseQueries'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { AdmissionStatusBadge } from '@/features/admissions/components/AdmissionStatusBadge'
 
 function formatDateTime(value) {
@@ -44,7 +45,7 @@ function scopeConfig(scope) {
     default:
       return {
         title: 'Admission Requests',
-        description: 'Open admission cases across clearance, placement, activation, and intake.',
+        description: 'Recent admission requests, active stays and closed cases.',
         icon: FileStack,
       }
   }
@@ -63,6 +64,7 @@ function caseMatchesScope(scope, admissionCase) {
 
 export function AdmissionCaseQueueView({ scope = 'general' }) {
   const navigate = useNavigate()
+  const rustV2Mode = isRustV2ApiMode()
   const { title, description, icon: Icon } = scopeConfig(scope)
   const { data: cases = [], isLoading, error, refetch } = useAdmissionCases()
 
@@ -115,7 +117,7 @@ export function AdmissionCaseQueueView({ scope = 'general' }) {
       >
         <div className="mt-3 flex items-center gap-2 text-muted-foreground">
           <Icon className="size-4" />
-          <span className="font-mono text-xs">{visibleCases.length} open cases</span>
+          <span className="font-mono text-xs">{visibleCases.length} cases shown</span>
         </div>
       </PageHeader>
 
@@ -124,14 +126,23 @@ export function AdmissionCaseQueueView({ scope = 'general' }) {
           <PageState
             variant="empty"
             title="No admission cases"
-            description="There are no open admission cases in this queue."
+            description="No cases match this view."
             action={<Button onClick={() => navigate('/admissions/new')}>Start Admission</Button>}
             fullHeight={false}
           />
         ) : (
           <div className="grid gap-4">
             {visibleCases.map((admissionCase) => {
-              const pendingBlockers = (admissionCase.blockers || []).filter((task) => task.status === 'pending')
+              const details = rustV2Mode
+                ? [
+                    ['Admitted', formatDateTime(admissionCase.admitted_at)],
+                    ['Discharged', formatDateTime(admissionCase.discharged_at)],
+                  ]
+                : [
+                    ['Activation Ready', formatDateTime(admissionCase.ready_for_activation_at)],
+                    ['Source', (admissionCase.admission_source || 'Not recorded').replaceAll('_', ' ')],
+                    ['Pending Blockers', (admissionCase.blockers || []).filter((task) => task.status === 'pending').length],
+                  ]
               return (
                 <Card key={admissionCase.id}>
                   <CardHeader className="pb-3">
@@ -162,23 +173,13 @@ export function AdmissionCaseQueueView({ scope = 'general' }) {
                       </div>
                     </div>
                   </CardHeader>
-                  <CardContent className="grid gap-4 md:grid-cols-4">
-                    <div>
-                      <p className="text-xs uppercase tracking-wide text-muted-foreground">Requested</p>
-                      <p className="mt-1 text-sm">{formatDateTime(admissionCase.requested_at)}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs uppercase tracking-wide text-muted-foreground">Activation Ready</p>
-                      <p className="mt-1 text-sm">{formatDateTime(admissionCase.ready_for_activation_at)}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs uppercase tracking-wide text-muted-foreground">Source</p>
-                      <p className="mt-1 text-sm capitalize">{(admissionCase.admission_source || 'direct').replaceAll('_', ' ')}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs uppercase tracking-wide text-muted-foreground">Pending Blockers</p>
-                      <p className="mt-1 text-sm">{pendingBlockers.length}</p>
-                    </div>
+                  <CardContent className={rustV2Mode ? 'grid gap-4 sm:grid-cols-3' : 'grid gap-4 md:grid-cols-4'}>
+                    {[['Requested', formatDateTime(admissionCase.requested_at)], ...details].map(([label, value]) => (
+                      <div key={label}>
+                        <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
+                        <p className="mt-1 text-sm">{value}</p>
+                      </div>
+                    ))}
                   </CardContent>
                 </Card>
               )

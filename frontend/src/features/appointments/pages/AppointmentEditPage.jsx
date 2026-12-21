@@ -1,6 +1,5 @@
-/* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
 import format from 'date-fns/format';
@@ -16,6 +15,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
 import { appointmentsApi } from '@/features/appointments/api';
+import { appointmentKeys, useAppointment, useUpdateAppointment } from '../hooks/useAppointmentQueries';
+import { useCatalogRequestScope } from '@/shared/hooks/useStaticCatalogQuery';
+import { seriesApi } from '../series/api';
+import { AppointmentDetailErrorState } from '@/components/appointments/AppointmentDetailErrorState';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 const safeDate = (value) => {
@@ -35,7 +38,7 @@ const dateKey = (value) => {
 
 const addDaysKey = (value, days) => {
   const date = safeDate(value) || new Date();
-  date.setDate(date.getDate() + days);
+  date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 };
 
@@ -52,14 +55,45 @@ const formatAppointmentTime = (value) => {
   return date ? format(date, 'EEEE, MMMM d, yyyy h:mm a') : 'Not scheduled';
 };
 
+function legacyFormValues(data) {
+  const participantId = type => data.participant?.find(person =>
+    person.actor?.reference?.startsWith(type + '/'))?.actor.reference.split('/')[1] || '';
+  return {
+    patientId: participantId('Patient'),
+    practitionerId: participantId('Practitioner'),
+    appointmentTypeId: '',
+    date: data.start,
+    description: data.description || '',
+    comment: data.comment || '',
+  };
+}
+
+// Match the server's half-open overlap rule. The final write also checks
+// bookings outside this group and reservations made while the form was open.
+async function groupConflicts(appointment, signal) {
+  if (!appointment.series_id) return [];
+  const series = await seriesApi.get(appointment.series_id, { signal });
+  if (series.patient_id !== appointment.patient_id ||
+      !series.appointments.some(member => member.id === appointment.id)) {
+    throw new Error('The appointment group could not be confirmed.');
+  }
+  return series.appointments
+    .filter(member => member.id !== appointment.id && ['scheduled', 'checked_in'].includes(member.status))
+    .map(member => ({ start: Date.parse(member.starts_at), end: Date.parse(member.ends_at) }));
+}
+
 const AppointmentEditPage = () => {
   const { id } = useParams();
+  const scope = useCatalogRequestScope();
+  return <EditForm key={JSON.stringify([scope, id])} id={id} scope={scope} />;
+};
+
+function EditForm({ id, scope }) {
   const navigate = useNavigate();
   const rustV2Mode = isRustV2ApiMode();
-  const [appointment, setAppointment] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { data: appointment, isPending: loading, isError } = useAppointment(id);
   const [selectedSlotId, setSelectedSlotId] = useState(null);
-  const [updating, setUpdating] = useState(false);
+  const { mutate, isPending: updating, isSuccess: saved } = useUpdateAppointment();
   const canReschedule = !rustV2Mode
     || appointment?.v2_status === 'scheduled'
     || appointment?.status === 'booked';
@@ -69,106 +103,72 @@ const AppointmentEditPage = () => {
     practitioner_user_id: practitionerId } = appointment ?? {};
   const {
     data: slots = [],
+    refetch: refreshSlots,
     isFetching: slotsLoading,
     isError: slotsError,
   } = useQuery({
-    queryKey: ['appointments', 'reschedule-slots', id, currentStart, clinicId, sessionId, serviceId, practitionerId],
+    queryKey: appointmentKeys.rescheduleSlots(scope, {
+      id, currentStart, clinicId, sessionId, serviceId, practitionerId, series: appointment?.series_id,
+    }),
     queryFn: async ({ signal }) => {
-      const data = await appointmentsApi.getAvailableSlots({
-        start_date: dateKey(currentStart),
-        end_date: addDaysKey(currentStart, 2),
-        clinic_id: clinicId,
-        service_id: serviceId,
-        practitioner_id: practitionerId,
-        signal,
-      });
+      const [data, conflicts] = await Promise.all([
+        appointmentsApi.getAvailableSlots({
+          start_date: dateKey(currentStart),
+          end_date: addDaysKey(currentStart, 2),
+          clinic_id: clinicId,
+          service_id: serviceId,
+          practitioner_id: practitionerId,
+          signal,
+        }),
+        groupConflicts(appointment, signal),
+      ]);
       const now = Date.now();
       return (Array.isArray(data) ? data : [])
         .filter((slot) => {
-          const startsAt = safeDate(slot.start)?.getTime();
+          const start = Date.parse(slot.start);
+          const end = Date.parse(slot.end);
           return (!sessionId || slot.session_id === sessionId)
             && slot.status === 'free' && slot.capacity?.remaining > 0
-            && startsAt > now && startsAt !== currentStartMs;
+            && start > now && end > start && start !== currentStartMs
+            && !conflicts.some(other => other.start < end && start < other.end);
         })
         .slice(0, 12);
     },
-    enabled: Boolean(rustV2Mode && appointment && canReschedule && currentStart),
-    staleTime: 30 * 1000,
+    // Publishing the confirmed appointment changes currentStart before the
+    // detail route takes over. Never fetch replacement slots for the new time
+    // on the way out. An unsuccessful save re-enables fresh availability.
+    enabled: Boolean(rustV2Mode && !updating && !saved && !isError && appointment && canReschedule && currentStart),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
   });
-  const selectedSlot = slotsLoading || slotsError ? null : slots.find((slot) => slot.id === selectedSlotId);
-  
-  // Load appointment data
-  useEffect(() => {
-    const loadAppointment = async () => {
-      try {
-        const data = await appointmentsApi.getAppointment(id);
-
-        if (rustV2Mode) {
-          setAppointment(data);
-          return;
-        }
-        
-        // Extract patient and practitioner IDs from participants
-        const patientParticipant = data.participant?.find(p => 
-          p.actor?.reference?.startsWith('Patient/'));
-        const practitionerParticipant = data.participant?.find(p => 
-          p.actor?.reference?.startsWith('Practitioner/'));
-        
-        const patientId = patientParticipant?.actor?.reference?.split('/')[1] || '';
-        const practitionerId = practitionerParticipant?.actor?.reference?.split('/')[1] || '';
-        
-        // Extract appointment type ID (this would need to be mapped to your local ID)
-        const appointmentTypeId = ''; // This would need to be determined based on your data model
-        
-        // Format data for the form
-        const formattedData = {
-          patientId,
-          practitionerId,
-          appointmentTypeId,
-          date: data.start,
-          description: data.description || '',
-          comment: data.comment || '',
-        };
-        
-        setAppointment(formattedData);
-      } catch (error) {
-        console.error('Error loading appointment:', error);
-        toast.error('Failed to load appointment details');
-        navigate('/appointments');
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    loadAppointment();
-  }, [id, navigate, rustV2Mode]);
+  const selectedSlot = saved || slotsLoading || slotsError ? null : slots.find((slot) => slot.id === selectedSlotId);
 
   // Handle successful appointment update
   const handleSuccess = (updatedAppointment) => {
     navigate(`/appointments/${updatedAppointment.id}`);
   };
 
-  const handleRustV2Submit = async () => {
-    if (!selectedSlot) {
-      toast.error('Please select a time slot');
+  const handleRustV2Submit = () => {
+    if (!selectedSlot || !canReschedule || updating) return;
+    if (Date.parse(selectedSlot.start) <= Date.now()) {
+      setSelectedSlotId(null);
+      void refreshSlots();
+      toast.error('That time has passed. Choose another slot.');
       return;
     }
-
-    setUpdating(true);
-    try {
-      const updated = await appointmentsApi.updateAppointment(id, {
-        start_time: selectedSlot.start,
-        end_time: selectedSlot.end,
-      });
-      toast.success('Appointment updated successfully');
-      navigate(`/appointments/${updated?.id || id}`);
-    } catch (error) {
-      toast.error(error.message || 'Failed to update appointment');
-    } finally {
-      setUpdating(false);
-    }
+    mutate({ id, patientId: appointment.patient_id, data: { start_time: selectedSlot.start, end_time: selectedSlot.end } }, {
+      onSuccess: (saved) => {
+        toast.success('Appointment updated successfully');
+        handleSuccess(saved);
+      },
+      onError: (error) => {
+        setSelectedSlotId(null);
+        toast.error(error.message || 'Failed to update appointment');
+      },
+    });
   };
-  
+
   // Handle back navigation
   const handleBack = () => {
     navigate(`/appointments/${id}`);
@@ -182,11 +182,15 @@ const AppointmentEditPage = () => {
     ],
   });
 
+  if (isError || (!loading && !appointment)) {
+    return <PageShell>{pageMeta}<AppointmentDetailErrorState onBack={() => navigate('/appointments')} /></PageShell>;
+  }
+
   return (
     <PageShell>
       {pageMeta}
       <div className="space-y-6 p-6">
-        <Button variant="ghost" onClick={handleBack} className="pl-0">
+        <Button variant="ghost" onClick={handleBack} disabled={updating} className="pl-0">
           <ArrowLeft className="mr-2 size-4" />
           Back to Appointment Details
         </Button>
@@ -218,14 +222,17 @@ const AppointmentEditPage = () => {
             ) : rustV2Mode ? (
               <div className="space-y-6">
                 <div className="rounded-lg border border-border bg-muted/30 p-4">
-                  <div className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                  <div className="break-words text-base font-medium text-foreground">
+                    {appointment.patient_name} {appointment.patient_mrn && <span>· {appointment.patient_mrn}</span>}
+                  </div>
+                  <div className="mt-1 text-sm text-muted-foreground">
                     Current appointment time
                   </div>
                   <div className="mt-2 font-display text-xl text-foreground">
                     {formatAppointmentTime(appointment.start_time || appointment.start)}
                   </div>
                   <p className="mt-1 font-mono text-xs text-muted-foreground">
-                    Select a new start time for this scheduled appointment.
+                    {sessionId ? 'Only future slots in the original clinic session are eligible.' : 'Choose a future start time.'}
                   </p>
                 </div>
 
@@ -235,21 +242,16 @@ const AppointmentEditPage = () => {
                   </div>
                 ) : (
                 <div className="space-y-3">
-                  <div>
-                    <h2 className="font-display text-lg text-foreground">Available reschedule slots</h2>
-                    <p className="font-mono text-xs text-muted-foreground">
-                      Choose a new appointment time.
-                    </p>
-                  </div>
+                  <h2 className="font-display text-lg text-foreground">Available reschedule slots</h2>
 
                   {slotsLoading ? (
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
                       {Array.from({ length: 6 }).map((_, index) => (
                         <Skeleton key={index} className="h-11 w-full" />
                       ))}
                     </div>
-                  ) : slots.length > 0 ? (
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  ) : !slotsError && slots.length > 0 ? (
+                    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
                       {slots.map((slot) => {
                         const active = selectedSlot?.id === slot.id;
                         return (
@@ -257,7 +259,7 @@ const AppointmentEditPage = () => {
                             key={slot.id}
                             type="button"
                             variant={active ? 'default' : 'outline'}
-                            className="justify-start font-mono text-xs"
+                            className="h-auto justify-start whitespace-normal text-left text-sm"
                             aria-pressed={active}
                             onClick={() => setSelectedSlotId(slot.id)}
                             disabled={updating}
@@ -269,9 +271,14 @@ const AppointmentEditPage = () => {
                     </div>
                   ) : (
                     <div className="rounded-lg border border-border p-4 font-mono text-sm text-muted-foreground">
-                      {slotsError
-                        ? 'Failed to load appointment slots.'
-                        : 'No reschedule slots are available for this appointment.'}
+                      {slotsError ? (
+                        <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+                          Could not confirm available times.
+                          <Button type="button" variant="outline" size="sm" onClick={() => refreshSlots()}>
+                            Refresh times
+                          </Button>
+                        </div>
+                      ) : 'No reschedule slots are available for this appointment.'}
                     </div>
                   )}
                 </div>
@@ -297,7 +304,7 @@ const AppointmentEditPage = () => {
               </div>
             ) : (
               <AppointmentForm 
-                initialData={appointment} 
+                initialData={legacyFormValues(appointment)}
                 onSuccess={handleSuccess}
                 isEditing={true}
               />
@@ -307,6 +314,6 @@ const AppointmentEditPage = () => {
       </div>
     </PageShell>
   );
-};
+}
 
 export default AppointmentEditPage;

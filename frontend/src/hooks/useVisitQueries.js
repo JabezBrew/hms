@@ -289,12 +289,18 @@ export function useTriageActions() {
   });
 
   const triagePatient = useMutation({
-    mutationFn: ({ id, priority, notes }) => triageApi.triage(id, { priority, notes }),
-    onSuccess: () => {
+    gcTime: 0,
+    mutationFn: ({ id, priority, notes, expected, isCurrent }) => {
+      if (isCurrent && !isCurrent()) throw new Error('Triage access changed.');
+      return triageApi.triage(id, { priority, notes }, { expected });
+    },
+    onSuccess: (_, { isCurrent }) => {
+      if (isCurrent && !isCurrent()) return;
       toast.success('Triage assessment saved');
       invalidateTriageQueries();
     },
-    onError: (error) => {
+    onError: (error, { isCurrent }) => {
+      if (isCurrent && !isCurrent()) return;
       toast.error(error.message || 'Failed to save triage assessment');
     },
   });

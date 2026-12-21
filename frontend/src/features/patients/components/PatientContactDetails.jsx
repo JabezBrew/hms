@@ -33,6 +33,13 @@ const contactGroups = [
     { name: 'emergency_contact_relationship', label: 'Relationship' },
   ] },
 ];
+const phoneFields = ['phone_number', 'emergency_contact_phone'];
+
+function contactFieldHint(type) {
+  if (type === 'email') return 'Enter a valid email address or clear the field.';
+  if (type === 'tel') return 'Enter a phone number containing digits or clear the field.';
+  return 'Enter shorter text using printable characters.';
+}
 const notices = {
   saved: 'Contact details saved.',
   conflict: 'Contact details changed since you opened the editor. Review the latest details before editing again.',
@@ -178,6 +185,12 @@ function ContactEditor({ record, patientId, capture, onCancel, onFinish }) {
     if (pending.current || !patch) return;
     const lease = capture();
     if (!lease.isCurrent()) return;
+    const invalidPhones = phoneFields.filter(name => patch[name] && !/[0-9]/.test(patch[name]));
+    if (invalidPhones.length) {
+      setInvalidFields(new Set(invalidPhones));
+      form.current?.elements.namedItem(invalidPhones[0])?.focus();
+      return;
+    }
     const controller = new AbortController();
     const isCurrent = () => !controller.signal.aborted && lease.isCurrent();
     pending.current = controller;
@@ -232,7 +245,7 @@ function ContactEditor({ record, patientId, capture, onCancel, onFinish }) {
                 <Label className="text-sm font-medium">{label}</Label>
                 <Input ref={name === 'email' ? firstField : undefined}
                   className="h-10 min-w-0 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-invalid:border-destructive md:text-sm" />
-                <FieldError className="text-sm text-destructive">{name === 'email' ? 'Enter a valid email address or clear the field.' : 'Enter shorter text using printable characters.'}</FieldError>
+                <FieldError className="text-sm text-destructive">{contactFieldHint(type)}</FieldError>
               </TextField>
             ))}
           </div>

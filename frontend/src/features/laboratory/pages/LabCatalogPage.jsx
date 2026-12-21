@@ -19,11 +19,9 @@ import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   LabEmptyState,
-  LabMetricGrid,
   LabSearchField,
   LabTableSkeleton,
   LabToolbar,
-  labTableClassName,
   labTableHeaderClassName,
 } from '@/features/laboratory/components';
 import {
@@ -68,19 +66,7 @@ const USD_CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
 const CATALOG_PAGE_SIZE = 24;
 const LAB_CATALOG_TABS = ['tests', 'panels'];
 
-function labCatalogTabFromSearchParams(searchParams) {
-  const tab = searchParams.get('tab');
-  if (tab === 'tests' || tab === 'panels') {
-    return tab;
-  }
-  if (searchParams.get('panel')) {
-    return 'panels';
-  }
-  if (searchParams.get('test')) {
-    return 'tests';
-  }
-  return null;
-}
+const CATALOG_TARGET_PARAMS = ['test', 'panel'];
 
 const CATALOG_CATEGORY_OPTIONS = [
   { value: "all", label: "All Categories" },
@@ -160,10 +146,10 @@ function createTestsColumns({
     {
       key: "name",
       header: "Test",
-      width: "260px",
+      width: "184px",
       render: (test) => (
         <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{test.name}</p>
+          <p className="break-words font-medium text-foreground">{test.name}</p>
           {!rustCatalog ? <p className="truncate text-xs text-muted-foreground">
             {test.description || "No description"}
           </p> : null}
@@ -260,10 +246,10 @@ function createPanelsColumns({
     {
       key: "name",
       header: "Panel",
-      width: "260px",
+      width: "184px",
       render: (panel) => (
         <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{panel.name}</p>
+          <p className="break-words font-medium text-foreground">{panel.name}</p>
           {!rustCatalog ? <p className="truncate text-xs text-muted-foreground">
             {panel.description || "No description"}
           </p> : null}
@@ -410,11 +396,11 @@ function LabCatalogView({
   isActiveFetching,
   itemToDelete,
   itemType,
-  metrics,
   openAddCatalogItem,
   page,
   panels,
   panelsColumns,
+  panelsError,
   panelsLoading,
   searchQuery,
   selectedItem,
@@ -440,12 +426,9 @@ function LabCatalogView({
         activeTab={activeTab}
         catalogMutationsAvailable={catalogMutationsAvailable}
         isActiveFetching={isActiveFetching}
-        metrics={metrics}
         onAdd={openAddCatalogItem}
         onRefresh={handleRefresh}
       />
-
-      {!catalogMutationsAvailable ? <LabCatalogReadonlyAlert /> : null}
 
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <LabCatalogTabs />
@@ -482,7 +465,6 @@ function LabCatalogView({
             isLoading={testsLoading}
             loadingRows={testsLoadingRows}
             itemLabel="test"
-            minWidthClass="min-w-[1260px]"
             onClearFilters={clearFilters}
             onCreate={() => openAddCatalogItem("test")}
             onRowCustomize={customizeCatalogItem}
@@ -497,9 +479,9 @@ function LabCatalogView({
             emptyIcon={FlaskConical}
             emptyTitle="No panels found"
             hasActiveFilters={hasActiveFilters}
+            isError={panelsError}
             isLoading={panelsLoading}
             itemLabel="panel"
-            minWidthClass="min-w-[1180px]"
             onClearFilters={clearFilters}
             onCreate={() => openAddCatalogItem("panel")}
             onRowCustomize={customizeCatalogItem}
@@ -554,14 +536,15 @@ function LabCatalogHeader({
   activeTab,
   catalogMutationsAvailable,
   isActiveFetching,
-  metrics,
   onAdd,
   onRefresh,
 }) {
   return (
     <PageHeader
       title="Lab Catalog"
-      description="Manage laboratory tests and panels for your facility"
+      description={catalogMutationsAvailable
+        ? "Manage laboratory tests and panels for your facility"
+        : "This catalog is read-only. You can browse tests and panels here."}
       actions={(
         <div className="flex items-center gap-2">
           <Button
@@ -590,22 +573,7 @@ function LabCatalogHeader({
           ) : null}
         </div>
       )}
-    >
-      <LabMetricGrid metrics={metrics} className="mt-4 sm:mt-6" />
-    </PageHeader>
-  );
-}
-
-function LabCatalogReadonlyAlert() {
-  return (
-    <div className="px-4 pt-4 sm:px-6">
-      <Alert>
-        <TestTube2 className="size-4" />
-        <AlertDescription>
-          Lab catalog editing is not available in Rust V2 mode yet. Existing tests and panels remain available for ordering.
-        </AlertDescription>
-      </Alert>
-    </div>
+    />
   );
 }
 
@@ -688,17 +656,19 @@ function LabCatalogFilters({
 }) {
   return (
     <LabToolbar>
-      <div className="flex flex-col gap-3 sm:flex-row">
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="lab-catalog-search" className="sr-only">Search by name or code</label>
         <LabSearchField
           id="lab-catalog-search"
-          placeholder="Search by name, code, or description..."
+          className="basis-56"
+          placeholder="Search by name or code"
           value={searchQuery}
           onChange={handleSearchChange}
         />
 
         {activeTab === "tests" ? (
           <Select value={categoryFilter} onValueChange={handleCategoryFilterChange}>
-            <SelectTrigger className="w-full sm:w-[180px] font-mono text-sm">
+            <SelectTrigger aria-label="Category" className="min-w-0 flex-1 basis-40 text-sm">
               <SelectValue placeholder="Category" />
             </SelectTrigger>
             <SelectContent>
@@ -712,7 +682,7 @@ function LabCatalogFilters({
         ) : null}
 
         <Select value={statusFilter} onValueChange={handleStatusFilterChange}>
-          <SelectTrigger className="w-full sm:w-[160px] font-mono text-sm">
+          <SelectTrigger aria-label="Status" className="min-w-0 flex-1 basis-36 text-sm">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
@@ -740,6 +710,20 @@ function LabCatalogFilters({
   );
 }
 
+function CatalogPageSummary({ rows, itemLabel }) {
+  let modified = 0;
+  let custom = 0;
+  for (const row of rows) {
+    if (!row.is_system_default) custom++;
+    else if (row.is_facility_modified) modified++;
+  }
+  return (
+    <p className="mb-3 text-sm text-muted-foreground" role="status">
+      {rows.length} {itemLabel}{rows.length === 1 ? '' : 's'} on this page · {modified} modified · {custom} custom
+    </p>
+  );
+}
+
 function CatalogTableTab({
   activeTab,
   catalogMutationsAvailable,
@@ -751,7 +735,6 @@ function CatalogTableTab({
   isLoading,
   itemLabel,
   loadingRows,
-  minWidthClass,
   onClearFilters,
   onCreate,
   onRowCustomize,
@@ -764,7 +747,7 @@ function CatalogTableTab({
     <TabsContent value={activeTab} className="m-0">
       {isError ? (
         <Alert variant="destructive">
-          <AlertDescription>The current test catalog could not be loaded. Refresh to try again.</AlertDescription>
+          <AlertDescription>The current {itemLabel} catalog could not be loaded. Refresh to try again.</AlertDescription>
         </Alert>
       ) : isLoading ? (
         <LabTableSkeleton rows={loadingRows} />
@@ -775,7 +758,7 @@ function CatalogTableTab({
           description={
             hasActiveFilters
               ? "Try adjusting your filters."
-              : `Add your first lab ${itemLabel} to get started.`
+              : `No ${pluralItemLabel} are available in this catalog.`
           }
           action={hasActiveFilters ? (
             <Button variant="outline" size="sm" onClick={onClearFilters} className="font-mono text-xs">
@@ -793,8 +776,10 @@ function CatalogTableTab({
           ) : null}
         />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="min-w-0">
+          <CatalogPageSummary rows={rows} itemLabel={itemLabel} />
           <VirtualizedTable
+            stickyColumn={1}
             rows={rows}
             rowKey={(item) => item.id}
             rowHeight={68}
@@ -806,7 +791,7 @@ function CatalogTableTab({
                 ? 'bg-primary/5 ring-1 ring-inset ring-primary/30'
                 : null
             }
-            className={cn(labTableClassName, minWidthClass)}
+            className="rounded-lg bg-card/70"
             headerClassName={labTableHeaderClassName}
             aria-label={`${pluralItemLabel} catalog`}
           />
@@ -898,72 +883,14 @@ function LabCatalogDeleteDialog({
   );
 }
 
-function useLabCatalogMetrics({
-  customPanelsData,
-  customTestsData,
-  modifiedPanelsData,
-  modifiedTestsData,
-  panelsSummaryData,
-  panelsSummaryLoading,
-  testsSummaryData,
-  testsSummaryLoading,
-}) {
-  return useMemo(() => ([
-    {
-      label: "Tests",
-      value: testsSummaryLoading ? "—" : testsSummaryData?.count ?? 0,
-      icon: TestTube2,
-      color: "sky",
-    },
-    {
-      label: "Panels",
-      value: panelsSummaryLoading ? "—" : panelsSummaryData?.count ?? 0,
-      icon: FlaskConical,
-      color: "amber",
-    },
-    {
-      label: "Modified",
-      value: (modifiedTestsData?.count ?? 0) + (modifiedPanelsData?.count ?? 0),
-      icon: RefreshCw,
-      color: "amber",
-    },
-    {
-      label: "Custom",
-      value: (customTestsData?.count ?? 0) + (customPanelsData?.count ?? 0),
-      icon: Plus,
-      color: "sky",
-    },
-  ]), [
-    customPanelsData,
-    customTestsData,
-    modifiedPanelsData,
-    modifiedTestsData,
-    panelsSummaryData,
-    panelsSummaryLoading,
-    testsSummaryData,
-    testsSummaryLoading,
-  ]);
-}
-
-/**
- * LabCatalogPage - Chronicle-styled lab test catalog management page
- *
- * Features:
- * - Tabbed interface for tests and panels
- * - Search and filter functionality
- * - Grid/list view toggle
- * - Customize/reset/delete actions
- * - Chronicle design system styling
- */
 const LabCatalogPage = () => {
   const { search: routeSearch } = useLocation();
   const routeSearchParams = useMemo(() => new URLSearchParams(routeSearch), [routeSearch]);
   const targetTestId = routeSearchParams.get("test") || "";
   const targetPanelId = routeSearchParams.get("panel") || "";
-  const targetCatalogTab = labCatalogTabFromSearchParams(routeSearchParams);
   const rustCatalog = isRustV2ApiMode();
   const catalogMutationsAvailable = !rustCatalog;
-  const [persistedCatalogState, setPersistedCatalogState] = useRouteTableState('laboratory:catalogTable', {
+  const [persistedCatalogState, setPersistedCatalogState, tableNavigation] = useRouteTableState('laboratory:catalogTable', {
     searchQuery: '',
     categoryFilter: 'all',
     statusFilter: 'all',
@@ -973,7 +900,9 @@ const LabCatalogPage = () => {
   const [activeTab, setActiveTab] = useUrlEnumParam({
     param: 'tab',
     values: LAB_CATALOG_TABS,
-    defaultValue: targetCatalogTab || "tests",
+    defaultValue: targetPanelId ? "panels" : "tests",
+    resetParams: CATALOG_TARGET_PARAMS,
+    omitDefault: false,
   });
 
   // Search and filters
@@ -1031,17 +960,11 @@ const LabCatalogPage = () => {
   );
   const {
     data: panelsData,
+    isError: panelsError,
     isLoading: panelsLoading,
     isFetching: panelsFetching,
     refetch: refetchPanels,
   } = useLabPanels({ ...catalogFilters, enabled: activeTab === "panels" });
-
-  const { data: testsSummaryData, isLoading: testsSummaryLoading } = useLabTests({ page_size: 1 });
-  const { data: panelsSummaryData, isLoading: panelsSummaryLoading } = useLabPanels({ page_size: 1 });
-  const { data: modifiedTestsData } = useLabTests({ page_size: 1, is_facility_modified: true });
-  const { data: modifiedPanelsData } = useLabPanels({ page_size: 1, is_facility_modified: true });
-  const { data: customTestsData } = useLabTests({ page_size: 1, is_system_default: false });
-  const { data: customPanelsData } = useLabPanels({ page_size: 1, is_system_default: false });
 
   const tests = useMemo(() => {
     const results = testsData?.results || [];
@@ -1063,12 +986,6 @@ const LabCatalogPage = () => {
   const targetItemLoading = activeTab === "panels" ? targetPanelLoading : targetTestLoading;
   const targetItemLabel = activeTab === "panels" ? "panel" : "test";
 
-  useEffect(() => {
-    if (!targetCatalogTab) {
-      return;
-    }
-    setPersistedCatalogState({ page: 1 });
-  }, [setPersistedCatalogState, targetCatalogTab]);
   const isActiveFetching = activeTab === "tests" ? testsFetching : panelsFetching;
 
   useEffect(() => {
@@ -1078,17 +995,6 @@ const LabCatalogPage = () => {
     }
   }, [activeData?.cursor_missing, page, resolvedPage, setPersistedCatalogState]);
 
-  const metrics = useLabCatalogMetrics({
-    customPanelsData,
-    customTestsData,
-    modifiedPanelsData,
-    modifiedTestsData,
-    panelsSummaryData,
-    panelsSummaryLoading,
-    testsSummaryData,
-    testsSummaryLoading,
-  });
-
   // Delete mutations
   const deleteTestMutation = useDeleteLabTest();
   const deletePanelMutation = useDeleteLabPanel();
@@ -1096,7 +1002,7 @@ const LabCatalogPage = () => {
   // Handle customize
   const handleCustomize = (item, type) => {
     if (!catalogMutationsAvailable) {
-      toast.error("Lab catalog editing is not available in Rust V2 mode yet.");
+      toast.error("This catalog is read-only.");
       return;
     }
 
@@ -1108,7 +1014,7 @@ const LabCatalogPage = () => {
   // Handle reset
   const handleReset = (item, type) => {
     if (!catalogMutationsAvailable) {
-      toast.error("Lab catalog editing is not available in Rust V2 mode yet.");
+      toast.error("This catalog is read-only.");
       return;
     }
 
@@ -1120,7 +1026,7 @@ const LabCatalogPage = () => {
   // Handle delete initiation
   const handleDeleteInit = (item, type) => {
     if (!catalogMutationsAvailable) {
-      toast.error("Lab catalog editing is not available in Rust V2 mode yet.");
+      toast.error("This catalog is read-only.");
       return;
     }
 
@@ -1132,7 +1038,7 @@ const LabCatalogPage = () => {
   const handleDeleteConfirm = async () => {
     if (!itemToDelete) return;
     if (!catalogMutationsAvailable) {
-      toast.error("Lab catalog editing is not available in Rust V2 mode yet.");
+      toast.error("This catalog is read-only.");
       setDeleteDialogOpen(false);
       setItemToDelete(null);
       return;
@@ -1167,9 +1073,8 @@ const LabCatalogPage = () => {
 
   // Clear filters
   const handleTabChange = (value) => {
-    setActiveTab(value);
+    setActiveTab(value, tableNavigation({ page: 1 }));
     setPage(1);
-    setPersistedCatalogState({ page: 1 });
   };
 
   const handleSearchChange = (event) => {
@@ -1278,11 +1183,11 @@ const LabCatalogPage = () => {
       isActiveFetching={isActiveFetching}
       itemToDelete={itemToDelete}
       itemType={itemType}
-      metrics={metrics}
       openAddCatalogItem={openAddCatalogItem}
       page={resolvedPage}
       panels={panels}
       panelsColumns={panelsColumns}
+      panelsError={panelsError}
       panelsLoading={panelsLoading}
       searchQuery={searchQuery}
       selectedItem={selectedItem}

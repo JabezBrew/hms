@@ -61,6 +61,7 @@ beforeEach(() => {
     if (path.endsWith(`/transfers/${transferId}/commands`) && init.method === 'POST') {
       const body = JSON.parse(init.body);
       posts.push(body);
+      if (failure?.startsWith('stock_transfer_')) return json({ error: { code: failure, message: 'Do not display raw server text' } }, 409);
       const saved = { ...body, transfer_id: transferId, status: next[body.action], recorded_at: at };
       receipt = saved;
       row = { ...row, status: saved.status };
@@ -195,6 +196,25 @@ it('does not dispatch when the current transfer changes after the review opened'
   fireEvent.click(confirm);
   await within(dialog).findByRole('alert');
   expect(posts).toHaveLength(0);
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
+});
+
+it.each([
+  ['stock_transfer_insufficient_stock', 'enough unexpired stock'],
+  ['stock_transfer_references_unavailable', 'both locations'],
+  ['stock_transfer_status_conflict', 'transfer status changed'],
+  ['stock_transfer_other', 'The transfer could not advance'],
+])('explains dispatch rejection %s without retrying', async (code, message) => {
+  row.status = 'approved';
+  failure = code;
+  mount();
+  const dialog = await begin('Dispatch stock');
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm dispatch stock' }));
+  const alert = await within(dialog).findByRole('alert');
+  expect(alert).toHaveTextContent(message);
+  expect(alert).not.toHaveTextContent('raw server text');
+  expect(row.status).toBe('approved');
+  expect(posts).toHaveLength(1);
   expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
 });
 

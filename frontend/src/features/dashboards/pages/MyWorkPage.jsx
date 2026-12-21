@@ -123,7 +123,7 @@ export default function MyWorkPage() {
         title="My Work"
         size="md"
       />
-      <div className="p-5 sm:p-7 space-y-6">
+      <div className="@container/work space-y-6 p-4 sm:p-5">
         {moduleGate.isResolving ? (
           <PageState variant="loading" fullHeight={false} className="rounded-lg border border-border" />
         ) : null}
@@ -150,7 +150,7 @@ export default function MyWorkPage() {
         ) : null}
 
         {!moduleGate.isResolving && moduleGate.hasFeatureMap && visibleAreas.length > 0 ? (
-          <section className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Care contexts">
+          <section className="grid grid-cols-1 items-start gap-4 @min-[30rem]/work:grid-cols-2 @min-[46rem]/work:grid-cols-3" aria-label="Care contexts">
             {visibleAreas.map((area) => (
               <WorkAreaCard
                 key={area.key}
@@ -173,23 +173,23 @@ function WorkAreaCard({ area, shortcut, myWork, isLoading, error }) {
   const preview = getAreaPreview(area.key, myWork);
 
   return (
-    <Card className="rounded-[14px] transition-colors hover:border-input">
-      <CardHeader className="gap-3 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="flex min-w-0 items-center gap-3">
+    <Card className="min-w-0 gap-4 rounded-[14px] py-4 transition-colors hover:border-input">
+      <CardHeader className="flex flex-wrap items-center gap-2 px-4">
+        <div className="flex min-w-0 items-center gap-2">
           <div className="shrink-0 rounded-[10px] border border-border/70 bg-secondary p-2 text-primary">
             <Icon className="size-4" aria-hidden="true" />
           </div>
-          <CardTitle className="truncate font-heading text-[15px] font-semibold">{area.title}</CardTitle>
+          <CardTitle className="font-heading text-[15px] leading-snug font-semibold">{area.title}</CardTitle>
         </div>
-        <CardAction className="row-span-1">
+        <CardAction className="ml-auto self-center">
           <Button asChild size="sm" variant="outline">
             <Link to={shortcut?.href ?? area.href} aria-label={`Open ${shortcut?.label ?? area.title}`}>
-              {shortcut?.label ?? 'Open'}
-              <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />
+              {shortcut?.label ?? <span className="hidden @min-[16rem]/card-header:inline">Open</span>}
+              <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
           </Button>
         </CardAction>
-        <CardDescription className="col-span-full">
+        <CardDescription className="basis-full">
           {shortcut
             ? <Link className="underline underline-offset-4" to={area.href}>All {area.title.toLowerCase()} actions</Link>
             : area.description}

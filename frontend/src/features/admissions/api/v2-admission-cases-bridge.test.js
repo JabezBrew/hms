@@ -85,6 +85,20 @@ describe('Rust V2 admission cases bridge', () => {
     ]);
   });
 
+  it('separates pending discharge stays and historical bed references from reservations', async () => {
+    globalThis.fetch.mockResolvedValueOnce(Response.json({
+      data: ['discharge_pending', 'discharged', 'cancelled'].map(status => ({ id: status, status, bed_id: 'bed-1' })),
+    }));
+    const [pending, discharged, cancelled] = await admissionsApi.getCases();
+    expect(pending.admission_id).toBe('discharge_pending');
+    expect(discharged.admission_id).toBeNull();
+    expect(cancelled.admission_id).toBeNull();
+    for (const item of [pending, discharged, cancelled]) {
+      expect(item.active_reservation).toBeNull();
+      expect(item.can_activate).toBe(false);
+    }
+  });
+
   it('preserves AbortError from Rust admission case list calls', async () => {
     const abortError = new DOMException('The operation was aborted.', 'AbortError');
     globalThis.fetch.mockRejectedValueOnce(abortError);
@@ -224,6 +238,8 @@ describe('Rust V2 admission cases bridge', () => {
     );
     expect(admission).toEqual(expect.objectContaining({
       id: 'admission-2',
+      admission_date: '2026-05-12T05:45:00Z',
+      admission_case_id: 'admission-2',
       patient_name: 'Kojo Mensah',
       bed_details: expect.objectContaining({
         bed_number: 'B4',

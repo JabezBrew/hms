@@ -15,7 +15,9 @@ import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useState } from 'react';
+import { formatInvoiceAmount } from '../invoiceMoney';
 import { cn } from '@/lib/utils';
+import { Table } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -31,13 +33,9 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 import RecordPaymentSlideOver from '@/components/billing/RecordPaymentSlideOver';
 
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
-
 const STATUS_BADGES = {
+  issued: { class: 'badge-chronicle-amber', label: 'Issued', icon: Clock },
+  void: { class: 'bg-muted text-muted-foreground', label: 'Void', icon: Clock },
   draft: { class: 'bg-muted text-muted-foreground', label: 'Draft', icon: Clock },
   pending: { class: 'badge-chronicle-amber', label: 'Pending Payment', icon: Clock },
   partially_paid: { class: 'badge-chronicle-sky', label: 'Partially Paid', icon: DollarSign },
@@ -119,7 +117,7 @@ function InvoiceHeader({
   return (
     <PageHeader
       title={(
-        <span className="flex items-center gap-3">
+        <span className="flex flex-wrap items-center gap-3">
           <FileText className="size-6 text-primary" />
           {invoice.invoice_number}
           <span className={cn("text-xs px-2 py-1 rounded flex items-center gap-1", badge.class)}>
@@ -136,13 +134,13 @@ function InvoiceHeader({
       )}
       actions={(
         <div className="flex flex-wrap items-center gap-2">
-          {invoice.status !== 'paid' && invoice.status !== 'cancelled' && (
+          {!['paid', 'cancelled', 'void'].includes(invoice.status) && (
             <Button onClick={onRecordPayment} className="font-mono text-xs">
               <CreditCard className="size-4 mr-2" />
               Record Payment
             </Button>
           )}
-          {invoice.status !== 'cancelled' && !invoice.has_claim && invoice.insurance_amount > 0 && (
+          {!['cancelled', 'void'].includes(invoice.status) && !invoice.has_claim && invoice.insurance_amount > 0 && (
             <Button
               variant="outline"
               onClick={onGenerateClaim}
@@ -194,7 +192,7 @@ function PatientBillingSection({ invoice, patient, onOpenPatient }) {
         <User className="size-5 text-muted-foreground" />
         Patient Information
       </h2>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @md:grid-cols-2 gap-4 [overflow-wrap:anywhere]">
         <div>
           <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
             Patient Name
@@ -238,20 +236,20 @@ function InvoiceItemsSection({ invoice }) {
       <header className="px-5 sm:px-6 py-4 border-b border-border">
         <h2 className="font-display text-lg text-foreground">Invoice Items</h2>
       </header>
-      <div className="overflow-x-auto">
-        <table className="w-full">
+      {invoice.items?.length ? (
+        <Table stickyColumn={1} aria-label="Invoice items">
           <thead>
             <tr className="border-b border-border bg-muted/30">
-              <th className="px-5 sm:px-6 py-3 text-left font-mono text-xs text-muted-foreground uppercase tracking-wider">
+              <th className="w-2/5 min-w-28 px-3 py-3 text-left font-mono text-xs text-muted-foreground uppercase tracking-wider">
                 Description
               </th>
-              <th className="px-4 py-3 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
+              <th className="px-3 py-3 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
                 Qty
               </th>
-              <th className="px-4 py-3 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
+              <th className="px-3 py-3 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
                 Unit Price
               </th>
-              <th className="px-5 sm:px-6 py-3 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
+              <th className="px-3 py-3 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
                 Amount
               </th>
             </tr>
@@ -259,26 +257,28 @@ function InvoiceItemsSection({ invoice }) {
           <tbody className="divide-y divide-border">
             {invoice.items?.map((item, index) => (
               <tr key={item.id || index} className="hover:bg-muted/20">
-                <td className="px-5 sm:px-6 py-4">
+                <td className="px-3 py-3 break-words">
                   <p className="text-foreground">{item.description || item.service_name}</p>
                   {item.service_code && (
                     <p className="font-mono text-xs text-muted-foreground">{item.service_code}</p>
                   )}
                 </td>
-                <td className="p-4 text-right font-mono text-sm text-foreground">
+                <td className="p-3 text-right font-mono text-sm text-foreground">
                   {item.quantity}
                 </td>
-                <td className="p-4 text-right font-mono text-sm text-foreground">
-                  {formatCurrency(item.unit_price)}
+                <td className="p-3 text-right font-mono text-sm text-foreground">
+                  {formatInvoiceAmount(item.unit_price, invoice.currency)}
                 </td>
-                <td className="px-5 sm:px-6 py-4 text-right font-mono text-sm text-foreground">
-                  {formatCurrency(item.total_price || item.quantity * item.unit_price)}
+                <td className="px-3 py-4 text-right font-mono text-sm text-foreground">
+                  {formatInvoiceAmount(item.total_price ?? item.quantity * item.unit_price, invoice.currency)}
                 </td>
               </tr>
             ))}
           </tbody>
-        </table>
-      </div>
+        </Table>
+      ) : (
+        <p className="px-5 py-4 text-sm text-muted-foreground">Item details are unavailable for this invoice.</p>
+      )}
 
       <InvoiceTotals invoice={invoice} />
     </section>
@@ -292,14 +292,14 @@ function InvoiceTotals({ invoice }) {
         <div className="flex justify-between">
           <span className="font-mono text-sm text-muted-foreground">Subtotal</span>
           <span className="font-mono text-sm text-foreground">
-            {formatCurrency(invoice.subtotal || invoice.total_amount)}
+            {formatInvoiceAmount(invoice.subtotal ?? invoice.total_amount, invoice.currency)}
           </span>
         </div>
         {invoice.tax_amount > 0 && (
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Tax</span>
             <span className="font-mono text-sm text-foreground">
-              {formatCurrency(invoice.tax_amount)}
+              {formatInvoiceAmount(invoice.tax_amount, invoice.currency)}
             </span>
           </div>
         )}
@@ -307,7 +307,7 @@ function InvoiceTotals({ invoice }) {
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Discount</span>
             <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
-              -{formatCurrency(invoice.discount_amount)}
+              -{formatInvoiceAmount(invoice.discount_amount, invoice.currency)}
             </span>
           </div>
         )}
@@ -315,21 +315,21 @@ function InvoiceTotals({ invoice }) {
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Insurance</span>
             <span className="font-mono text-sm text-[oklch(0.70_0.15_230)]">
-              -{formatCurrency(invoice.insurance_coverage)}
+              -{formatInvoiceAmount(invoice.insurance_coverage, invoice.currency)}
             </span>
           </div>
         )}
         <div className="flex justify-between pt-2 border-t border-border">
           <span className="font-mono text-sm font-medium text-foreground">Total</span>
           <span className="font-mono text-lg font-medium text-foreground">
-            {formatCurrency(invoice.total_amount)}
+            {formatInvoiceAmount(invoice.total_amount, invoice.currency)}
           </span>
         </div>
         {invoice.amount_paid > 0 && (
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Paid</span>
             <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
-              -{formatCurrency(invoice.amount_paid)}
+              -{formatInvoiceAmount(invoice.amount_paid, invoice.currency)}
             </span>
           </div>
         )}
@@ -339,7 +339,7 @@ function InvoiceTotals({ invoice }) {
             "font-mono text-lg font-medium",
             invoice.balance_due > 0 ? "text-primary" : "text-[oklch(0.70_0.17_155)]"
           )}>
-            {formatCurrency(invoice.balance_due)}
+            {formatInvoiceAmount(invoice.balance_due, invoice.currency)}
           </span>
         </div>
       </div>
@@ -379,7 +379,7 @@ function PaymentHistorySection({ payments, printingId, targetPaymentId, onPrintR
                 </p>
               </div>
               <span className="font-mono text-lg text-[oklch(0.70_0.17_155)]">
-                +{formatCurrency(payment.amount)}
+                +{formatInvoiceAmount(payment.amount, payment.currency)}
               </span>
             </div>
             {payment.receipt_number && (
@@ -432,16 +432,16 @@ function InvoiceSidebar({ invoice, badge, facility, onOpenEncounter }) {
           </div>
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Total Amount</span>
-            <span className="font-mono text-foreground">{formatCurrency(invoice.total_amount)}</span>
+            <span className="font-mono text-foreground">{formatInvoiceAmount(invoice.total_amount, invoice.currency)}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Amount Paid</span>
-            <span className="font-mono text-[oklch(0.70_0.17_155)]">{formatCurrency(invoice.amount_paid)}</span>
+            <span className="font-mono text-[oklch(0.70_0.17_155)]">{formatInvoiceAmount(invoice.amount_paid, invoice.currency)}</span>
           </div>
           <div className="flex justify-between items-center pt-2 border-t border-border">
             <span className="font-medium text-foreground">Balance Due</span>
             <span className="font-mono text-lg font-medium text-primary">
-              {formatCurrency(invoice.balance_due)}
+              {formatInvoiceAmount(invoice.balance_due, invoice.currency)}
             </span>
           </div>
         </div>
@@ -499,9 +499,9 @@ function InvoiceDetailContent({
   onPrintReceipt,
 }) {
   return (
-    <div className="p-4 sm:p-6 space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
+    <div className="@container p-4 sm:p-6 space-y-6">
+      <div className="grid grid-cols-1 @4xl:grid-cols-3 gap-6">
+        <div className="min-w-0 @4xl:col-span-2 space-y-6">
           <PatientBillingSection
             invoice={invoice}
             patient={patient}
@@ -624,10 +624,6 @@ export default function InvoiceDetailPage() {
 }
 
 // Utility functions
-function formatCurrency(amount) {
-  return GHS_CURRENCY_FORMATTER.format(amount || 0);
-}
-
 function formatDate(dateString) {
   if (!dateString) return '';
   return new Date(dateString).toLocaleDateString('en-US', {

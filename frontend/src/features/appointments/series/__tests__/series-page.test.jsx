@@ -7,6 +7,7 @@ import { AuthContext } from '@/lib/auth/AuthContext';
 import { ModeledReadOnlyModeProvider } from '@/tests/networkClockModel';
 import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
+import { appointmentKeys } from '../../hooks/useAppointmentQueries';
 import AppointmentCreatePage from '../../pages/AppointmentCreatePage';
 import AppointmentSeriesPage from '../AppointmentSeriesPage';
 const sourceProof = vi.hoisted(() => ({ serviceAvailable: true }));
@@ -68,9 +69,15 @@ describe('appointment series through reachable pages and the real generated clie
     fireEvent.click(screen.getByRole('button', { name: 'Check saved booking' })); await screen.findByText('Saved booking found'); expect(globalThis.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith(`/requests/${payload.client_request_id}`))).toBe(true); expect(writes('/appointment-series')).toHaveLength(1);
   });
   it('retains exact cancellation replay across close and fresh group refresh', async () => {
+    const previouslyBooked = appointmentKeys.scopedDetail('appointment-0', 'scope');
+    const retained = appointmentKeys.scopedDetail('appointment-1', 'scope');
+    client.setQueryData(previouslyBooked, { id: 'appointment-0', status: 'booked' });
+    client.setQueryData(retained, { id: 'appointment-1', status: 'arrived' });
     lostCancel = true; renderPage('/appointments/series/series-1'); await cancelReview(); fireEvent.click(screen.getByRole('button', { name: 'Confirm cancellation' })); await screen.findByText('Cancellation status unknown'); const first = JSON.parse(writes('/cancel-future')[0][1].body);
     fireEvent.click(screen.getAllByRole('button', { name: 'Close', exact: true })[0]); fireEvent.click(await screen.findByRole('button', { name: 'Review cancellation request' })); await screen.findByText('Cancellation status unknown'); fireEvent.click(screen.getByRole('button', { name: 'Retry same cancellation' }));
     await screen.findByText('Cancellation confirmed'); expect(screen.getByText(/1 cancelled · 1 retained/)).toBeInTheDocument(); expect(JSON.parse(writes('/cancel-future')[1][1].body)).toEqual(first); expect(writes('/cancel-future')).toHaveLength(2);
+    expect(client.getQueryData(previouslyBooked)).toBeUndefined();
+    expect(client.getQueryData(retained)).toEqual({ id: 'appointment-1', status: 'arrived' });
   });
   it('preserves confirmed cancellation receipt when the subsequent group read fails', async () => {
     renderPage('/appointments/series/series-1'); await cancelReview(); readFailure = true; fireEvent.click(screen.getByRole('button', { name: 'Confirm cancellation' })); await screen.findByText('Cancellation confirmed'); await screen.findByText('Appointment group unavailable'); expect(screen.getByRole('dialog')).toHaveTextContent('1 cancelled · 1 retained'); expect(writes('/cancel-future')).toHaveLength(1);

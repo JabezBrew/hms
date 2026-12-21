@@ -10,7 +10,7 @@ export function AppointmentCreateHeader({
 }) {
   return (
     <div className="shrink-0 border-b border-border bg-card/50">
-      <div className="px-6 py-3">
+      <div className="px-4 py-3">
         <div className="flex items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <Button
@@ -31,7 +31,7 @@ export function AppointmentCreateHeader({
             </div>
           </div>
 
-          <div className="w-56 hidden sm:block">
+          <div className="w-56 hidden @[42rem]/booking:block">
             <div className="flex items-center justify-between mb-1 text-xs font-mono text-muted-foreground">
               <span>Setup progress</span>
               <span>{progress.completed}/{progress.total}</span>

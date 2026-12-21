@@ -146,7 +146,10 @@ export function CashMovementDialog({ session, scope, actorId, mayRecord, mayReco
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Cash movements</DialogTitle>
-          <DialogDescription>{session.drawer_code || 'Cash drawer'} · {new Date(session.opened_at).toLocaleString('en-GH')}</DialogDescription>
+          <DialogDescription>
+            {session.drawer_code || 'Cash drawer'} · {new Date(session.opened_at).toLocaleString('en-GH')}
+            <span className="block mt-1">This list shows drawer movements. See Payment History for cash payments.</span>
+          </DialogDescription>
         </DialogHeader>
         {mayRecord && ledger.isSuccess && pending.isSuccess && !unknown ? (
           <form id={fields} className="space-y-3" onSubmit={save}>

@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { admissionsApi } from '@/features/admissions/api'
+import { useAuth } from '@/lib/auth'
+import { useAuthScope } from '@/features/auth/useAuthScope'
 import { createKeyFactory } from '@/shared/lib/queryKeys'
 import { patientKeys } from '@/features/patients/hooks/usePatientQueries'
 import { wardKeys } from '@/features/wards/hooks/useWardQueries'
@@ -10,6 +12,7 @@ const baseKeys = createKeyFactory('admission-cases')
 
 export const admissionCaseKeys = {
   ...baseKeys,
+  search: (scope, kind, termHash) => [...baseKeys.all, 'search', scope, kind, termHash],
   tasks: () => [...admissionCaseKeys.all, 'tasks'],
   taskList: (filters) => [...admissionCaseKeys.tasks(), { filters }],
 }
@@ -29,8 +32,10 @@ function invalidateAdmissionCaseQueries(queryClient, caseId, patientId, admissio
 
 export function useAdmissionCases(filters = {}, options = {}) {
   const { enabled = true } = options
+  const { user } = useAuth()
+  const scope = useAuthScope(user)
   return useQuery({
-    queryKey: admissionCaseKeys.list(filters),
+    queryKey: [...admissionCaseKeys.list(filters), scope],
     queryFn: ({ signal }) => admissionsApi.getCases(filters, { signal }),
     enabled,
   })
@@ -38,8 +43,10 @@ export function useAdmissionCases(filters = {}, options = {}) {
 
 export function useAdmissionCase(caseId, options = {}) {
   const { enabled = true } = options
+  const { user } = useAuth()
+  const scope = useAuthScope(user)
   return useQuery({
-    queryKey: admissionCaseKeys.detail(caseId),
+    queryKey: [...admissionCaseKeys.detail(caseId), scope],
     queryFn: ({ signal }) => admissionsApi.getCase(caseId, { signal }),
     enabled: !!caseId && enabled,
   })
@@ -47,8 +54,10 @@ export function useAdmissionCase(caseId, options = {}) {
 
 export function useAdmissionTasks(filters = {}, options = {}) {
   const { enabled = true } = options
+  const { user } = useAuth()
+  const scope = useAuthScope(user)
   return useQuery({
-    queryKey: admissionCaseKeys.taskList(filters),
+    queryKey: [...admissionCaseKeys.taskList(filters), scope],
     queryFn: ({ signal }) => admissionsApi.getTasks(filters, { signal }),
     enabled,
   })

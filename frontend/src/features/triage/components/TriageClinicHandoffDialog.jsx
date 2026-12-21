@@ -11,7 +11,7 @@ import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { appointmentKeys } from '@/features/appointments/hooks/useAppointmentQueries';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { keyWith } from '@/shared/lib/queryKeys';
-import { bookClinicHandoff, getClinicHandoff, getClinicHandoffSlots, recheckClinicHandoff } from '../api/clinicHandoff';
+import { bookClinicHandoff, getClinicHandoff, getClinicHandoffSlots, getLinkedAppointmentStatus, recheckClinicHandoff } from '../api/clinicHandoff';
 import { TriageChoiceSelect, TriageClinicChoice } from './TriageClinicChoice';
 import { TriageHandoffRecovery } from './TriageHandoffRecovery';
 
@@ -128,16 +128,34 @@ export function TriageClinicHandoffDialog({ entry, scope, trigger, onClose, pend
       <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={restoreFocus}>
         <DialogHeader>
           <DialogTitle>Clinic Handoff</DialogTitle>
-          <DialogDescription>{entry.patient_name}</DialogDescription>
+          <DialogDescription>{entry.patient_name}{entry.patient_identifier && ` · ${entry.patient_identifier}`}</DialogDescription>
         </DialogHeader>
-        <HandoffDialogBody {...{ scope, choices, setChoices, canWrite, blocked, query, current, state, busy, unknown, save, close }} />
+        <HandoffDialogBody {...{ entry, scope, choices, setChoices, canWrite, blocked, query, current, state, busy, unknown, save, close }} />
         <TriageHandoffRecovery entry={entry} scope={scope} busy={busy} onRecovered={acceptRecovered} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function HandoffDialogBody({ scope, choices, setChoices, canWrite, blocked, query, current, state, busy, unknown, save, close }) {
+const appointmentStatus = {
+  scheduled: 'The linked appointment is booked.',
+  checked_in: 'The patient has checked in for the linked appointment.',
+  completed: 'The linked appointment is complete.',
+  cancelled: 'The linked appointment was cancelled. This handoff still links to that record. Use Schedule for a new appointment.',
+};
+
+function LinkedAppointmentStatus({ entry, appointmentId, scope }) {
+  const status = useQuery({
+    ...queryOptions,
+    queryKey: keyWith('triage-linked-appointment', scope, entry.id, appointmentId),
+    queryFn: ({ signal }) => getLinkedAppointmentStatus(entry, appointmentId, signal),
+  });
+  if (status.isPending || status.isFetching) return <p role="status">Checking the linked appointment…</p>;
+  if (!status.isSuccess) return <p role="alert">The appointment is linked, but its current status could not be confirmed.</p>;
+  return <p role="status">{appointmentStatus[status.data]}</p>;
+}
+
+function HandoffDialogBody({ entry, scope, choices, setChoices, canWrite, blocked, query, current, state, busy, unknown, save, close }) {
   const receipt = state.type === 'saved' ? state.receipt : current;
   if (unknown) {
     return <>
@@ -153,7 +171,12 @@ function HandoffDialogBody({ scope, choices, setChoices, canWrite, blocked, quer
     return <Alert variant="destructive"><AlertDescription>{unavailable ? 'This triage entry is unavailable for clinic booking.' : 'Current booking access could not be confirmed.'}</AlertDescription></Alert>;
   }
   if (receipt) {
-    return <DialogFooter><Button asChild><Link to={`/appointments/${receipt.appointment_id}`}>Open linked appointment</Link></Button></DialogFooter>;
+    return <>
+      {state.type === 'saved'
+        ? <p role="status">Appointment linked to this triage assessment.</p>
+        : <LinkedAppointmentStatus entry={entry} appointmentId={receipt.appointment_id} scope={scope} />}
+      <DialogFooter><Button asChild><Link to={`/appointments/${receipt.appointment_id}`}>Open linked appointment</Link></Button></DialogFooter>
+    </>;
   }
   if (current === undefined) return <p role="status">Confirming the triage handoff…</p>;
   if (!canWrite || blocked) return <Alert><AlertDescription>{!canWrite ? 'Clinic handoff is read-only.' : 'Review the earlier workflow change before booking.'}</AlertDescription></Alert>;

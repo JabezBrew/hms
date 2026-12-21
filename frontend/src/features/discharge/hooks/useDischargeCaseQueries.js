@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { dischargeApi } from '@/features/discharge/api'
+import { useAuth } from '@/lib/auth'
+import { useAuthScope } from '@/features/auth/useAuthScope'
 import { createKeyFactory } from '@/shared/lib/queryKeys'
 import { patientKeys } from '@/features/patients/hooks/usePatientQueries'
 import { wardKeys } from '@/features/wards/hooks/useWardQueries'
@@ -26,8 +28,10 @@ function invalidateDischargeQueries(queryClient, caseId, patientId) {
 
 export function useDischargeCases(filters = {}, options = {}) {
   const { enabled = true } = options
+  const { user } = useAuth()
+  const scope = useAuthScope(user)
   return useQuery({
-    queryKey: dischargeKeys.list(filters),
+    queryKey: [...dischargeKeys.list(filters), scope],
     queryFn: ({ signal }) => dischargeApi.getCases(filters, { signal }),
     enabled,
   })
@@ -35,8 +39,10 @@ export function useDischargeCases(filters = {}, options = {}) {
 
 export function useDischargeCase(id, options = {}) {
   const { enabled = true } = options
+  const { user } = useAuth()
+  const scope = useAuthScope(user)
   return useQuery({
-    queryKey: dischargeKeys.detail(id),
+    queryKey: [...dischargeKeys.detail(id), scope],
     queryFn: ({ signal }) => dischargeApi.getCase(id, { signal }),
     enabled: !!id && enabled,
   })
@@ -44,8 +50,10 @@ export function useDischargeCase(id, options = {}) {
 
 export function useDischargeTasks(filters = {}, options = {}) {
   const { enabled = true } = options
+  const { user } = useAuth()
+  const scope = useAuthScope(user)
   return useQuery({
-    queryKey: dischargeKeys.taskList(filters),
+    queryKey: [...dischargeKeys.taskList(filters), scope],
     queryFn: ({ signal }) => dischargeApi.getTasks(filters, { signal }),
     enabled,
   })

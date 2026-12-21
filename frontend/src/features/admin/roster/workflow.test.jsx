@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HelmetProvider } from 'react-helmet-async';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
@@ -13,6 +13,7 @@ import { authorizationIdentity } from '@/shared/lib/authorizationScope';
 import { bindModeledNetworkGuard, ModeledReadOnlyModeProvider } from '@/tests/networkClockModel';
 import RosterWorkspace from './RosterWorkspace';
 import { rosterApi } from './api';
+import { rosterPaths } from './access';
 
 const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const prefix = '/api/v2/admin/department-rosters';
@@ -42,6 +43,7 @@ function fixture(raw, init) {
   if (init.method === 'GET') {
     if (target === 'duty-types') return page([duty]);
     if (target === 'practitioners') return page([clinician, replacement]);
+    if (target === 'teams' || target === 'memberships') return page([]);
     if (target === 'entries') return page(entries);
     if (target === 'on-duty') return page(entries.filter(row => row.status === 'published'));
     if (target.startsWith('commands/')) return saved?.client_request_id === target.split('/')[1] ? object(saved) : error(404);
@@ -51,6 +53,8 @@ function fixture(raw, init) {
   let result;
   if (target === 'duty-types') {
     result = { action: 'create_duty_type', duty_type: { ...duty, id: id(8), code: body.code, name: body.name, category: body.category } };
+  } else if (target === 'teams') {
+    result = { action: 'create_team', team: { id: id(16), department_id: unit.id, name: body.name, code: body.code } };
   } else if (target === 'entries') {
     const entry = { id: id(7), department_id: unit.id, duty_type_id: body.duty_type_id, duty_type_name: duty.name,
       duty_type_category: duty.category, practitioner_id: body.practitioner_id, practitioner_name: clinician.display_name,
@@ -96,9 +100,11 @@ afterEach(() => {
 });
 
 function mount(mode) {
-  return render(<MemoryRouter><HelmetProvider><BreadcrumbProvider><QueryClientProvider client={client}><AuthContext.Provider value={{ user, isAuthenticated: true }}>
+  return render(<MemoryRouter initialEntries={[rosterPaths[mode]]}><HelmetProvider><BreadcrumbProvider><QueryClientProvider client={client}><AuthContext.Provider value={{ user, isAuthenticated: true }}>
     <ModeledReadOnlyModeProvider network={{ confirmed: true, decision: { ...decision, read_only: readOnly } }}>
-      <RosterWorkspace mode={mode} />
+      <Routes>
+        {Object.entries(rosterPaths).map(([key, path]) => <Route key={key} path={path} element={<RosterWorkspace mode={key} />} />)}
+      </Routes>
     </ModeledReadOnlyModeProvider>
   </AuthContext.Provider></QueryClientProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter>);
 }
@@ -130,9 +136,68 @@ it('uses current manage-unit proof without a flat grant, and creates a reviewed 
   await events.type(screen.getByLabelText('Duty code'), 'clinic_rounds');
   await events.click(screen.getByRole('button', { name: 'Review new duty type' }));
   expect(writes).toHaveLength(0);
+  await events.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Back' }));
+  expect(screen.getByLabelText('Duty name')).toHaveValue('Synthetic clinic rounds');
+  expect(screen.getByLabelText('Duty code')).toHaveValue('clinic_rounds');
+  await events.click(screen.getByRole('button', { name: 'Review new duty type' }));
   await confirm(events, 'Review duty type');
+  expect(screen.getByLabelText('Duty name')).toHaveValue('');
+  expect(screen.getByLabelText('Duty code')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Review new duty type' })).toBeDisabled();
   expect(requests[0].url.searchParams.get('purpose')).toBe('manage');
   expect(writes).toEqual([{ path: `${prefix}/${unit.id}/duty-types`, body: { name: 'Synthetic clinic rounds', code: 'CLINIC_ROUNDS', category: 'clinic', client_request_id: expect.any(String) } }]);
+});
+
+it('resets only the submitted team form and leaves a pending duty draft intact', async () => {
+  const events = userEvent.setup();
+  await openUnit(events, 'setup');
+  await screen.findByRole('grid', { name: 'Duty types' });
+  await events.type(screen.getByLabelText('Duty name'), 'On call');
+  await events.click(screen.getByText('Teams and effective membership'));
+  await events.type(await screen.findByLabelText('Team name'), 'Clinic');
+  await events.type(screen.getByLabelText('Team code'), 'team_a');
+  await events.click(screen.getByRole('button', { name: 'Review new team' }));
+  await confirm(events, 'Review named team');
+  expect(screen.getByLabelText('Team name')).toHaveValue('');
+  expect(screen.getByLabelText('Team code')).toHaveValue('');
+  expect(screen.getByLabelText('Duty name')).toHaveValue('On call');
+  expect(writes).toHaveLength(1);
+});
+
+it('retains the selected department from a later builder page after rechecking setup access', async () => {
+  const events = userEvent.setup();
+  vi.mocked(fetch).mockImplementation((raw, init) => {
+    const url = new URL(raw);
+    if (url.pathname.endsWith('/units') && !url.searchParams.has('cursor')) {
+      return page([{ ...unit, id: id(30), name: 'First department' }], 'next-department-page');
+    }
+    return fixture(raw, init);
+  });
+  mount('builder');
+  await events.click(await screen.findByRole('button', { name: 'Next page' }));
+  await events.selectOptions(await screen.findByRole('combobox', { name: 'Department' }), unit.id);
+  await events.click(screen.getByRole('button', { name: 'Open department' }));
+  await events.click(await screen.findByRole('link', { name: 'Roster setup' }));
+  await screen.findByLabelText('Duty name');
+  expect(screen.getByRole('heading', { name: unit.name })).toBeInTheDocument();
+  expect(requests.filter(({ url }) => url.pathname.endsWith('/units')
+    && url.searchParams.get('cursor') === 'next-department-page')).toHaveLength(2);
+  await events.click(screen.getByRole('button', { name: 'Change department' }));
+  await events.click(screen.getByRole('button', { name: 'Previous page' }));
+  expect(await screen.findByRole('option', { name: 'First department' })).toBeInTheDocument();
+});
+
+it('does not open a remembered department when the destination loses access', async () => {
+  const events = userEvent.setup();
+  await openUnit(events, 'builder');
+  const link = await screen.findByRole('link', { name: 'Roster setup' });
+  expect(link).toHaveAttribute('href', rosterPaths.setup);
+  denyUnits = true;
+  const startIndex = requests.length;
+  await events.click(link);
+  expect(await screen.findByText('Roster access unavailable')).toBeInTheDocument();
+  expect(requests.slice(startIndex).map(({ url }) => url.pathname)).toEqual([`${prefix}/units`]);
+  expect(screen.queryByLabelText('Duty name')).not.toBeInTheDocument();
 });
 
 it('creates an overnight draft and publishes only the exact selected version', async () => {

@@ -14,7 +14,7 @@ function AppointmentCreateSummaryCard({ label, value }) {
   return (
     <div className="rounded-lg border border-border/60 bg-card px-3 py-2">
       <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground">{label}</p>
-      <p className="text-sm text-foreground truncate mt-1">{value || 'Not selected'}</p>
+      <p className="text-sm text-foreground break-words mt-1">{value || 'Not selected'}</p>
     </div>
   );
 }
@@ -25,7 +25,7 @@ function AppointmentCreateEmptyState({
   title,
 }) {
   return (
-    <div className="flex flex-col items-center justify-center py-24 text-center">
+    <div className="flex flex-col items-center justify-center py-8 text-center">
       <div className="p-6 rounded-full bg-muted/50 mb-6">
         <Icon className="size-12 text-muted-foreground/50" />
       </div>
@@ -38,6 +38,7 @@ function AppointmentCreateEmptyState({
 }
 
 export function AppointmentCreateTimePanel({
+  clearSelectedTime,
   form,
   handleSlotSelect,
   isPoolClinic,
@@ -53,14 +54,14 @@ export function AppointmentCreateTimePanel({
   serviceAvailable = true,
 }) {
   return (
-    <div className="p-6 overflow-y-auto bg-background">
+    <div className="min-w-0 p-4 bg-background">
       <div className="flex flex-wrap items-center gap-2 mb-6">
         <Clock className="size-5 text-rose-500" />
         <h2 className="font-display text-lg text-foreground">Select Date & Time</h2>
         {seriesEntry && <div className="ml-auto">{seriesEntry}</div>}
       </div>
 
-      <div className="grid gap-4 mb-6 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2 mb-4">
         <AppointmentCreateSummaryCard label="Patient" value={selectedPatientName} />
         <AppointmentCreateSummaryCard label="Clinic" value={selectedClinicName} />
         <AppointmentCreateSummaryCard
@@ -74,7 +75,7 @@ export function AppointmentCreateTimePanel({
         <AppointmentCreateEmptyState
           icon={Building2}
           title="Select a Clinic First"
-          description="Choose a clinic from the sidebar to load availability."
+          description="Choose a clinic to load availability."
         />
       ) : requiresPractitioner && !watchPractitionerId ? (
         <AppointmentCreateEmptyState
@@ -96,6 +97,8 @@ export function AppointmentCreateTimePanel({
             <FormItem>
               <FormControl>
                 <DoctorAvailabilityCalendar
+                  key={JSON.stringify([watchClinicId, watchPractitionerId, watchAppointmentTypeId])}
+                  onDateChange={clearSelectedTime}
                   clinicId={watchClinicId}
                   practitionerId={requiresPractitioner ? watchPractitionerId : undefined}
                   serviceId={watchAppointmentTypeId}

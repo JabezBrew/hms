@@ -186,6 +186,73 @@ describe('WardBoardPage', () => {
     const header = screen.getByText(/Ward Board · Live clinical task board/).closest('header');
     expect(header.parentElement).toHaveClass('h-0', 'flex-auto', 'overflow-y-auto');
     expect((await screen.findByRole('table')).parentElement).toHaveClass('overflow-auto');
+    const identity = screen.getByRole('rowheader');
+    expect(identity).toHaveClass('sticky', 'left-0');
+    expect(identity).toHaveTextContent('Ama Mensah');
+    expect(identity).toHaveTextContent('MRN-001');
+    expect(identity).toHaveTextContent('A-01');
+  });
+
+  it.each([
+    ['Safety Alerts', 'by-urgency'],
+    ['Due Work', 'my-work'],
+    ['Results to Review', 'results'],
+    ['Discharge Blockers', 'discharge'],
+  ])('opens %s from the summary, closes the tray and resets the page', async (title, view) => {
+    const data = boardResponse();
+    data.results[0].due_medication_count = 1;
+    data.results[0].open_discharge_blocker_count = 1;
+    mockUseWardBoard.mockReturnValue({ data });
+    renderPage('/wards/ward-1/board?page=2', '/wards/:wardId/board');
+    await screen.findByRole('table');
+    const toggle = screen.getByRole('button', { name: 'Board summary' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: `View all ${title}` }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('complementary', { name: 'Board summary' })).not.toBeInTheDocument();
+    expect(mockUseWardBoard.mock.calls.at(-1)[0]).toMatchObject({ ward: 'ward-1', view, page: 1 });
+  });
+
+  it('keeps a failed search editable for retry and clearing, without retaining patient rows', async () => {
+    mockIsRustV2ApiMode.mockReturnValue(true);
+    const refetch = vi.fn();
+    mockUseWardBoard.mockImplementation((filters) => filters.search
+      ? { data: boardResponse(), isError: true, error: new Error('Unavailable'), refetch }
+      : { data: boardResponse(), refetch });
+    renderPage('/ward-board?scope=all');
+    await screen.findByRole('table');
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'test' } });
+    await screen.findByText('Unable to search the ward board');
+    expect(screen.getByRole('searchbox')).toBe(search);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ama Mensah')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    await screen.findByRole('table');
+    expect(search).toHaveValue('');
+    expect(mockUseWardBoard.mock.calls.at(-1)[0]).toMatchObject({ scope: 'all', page: 1 });
+  });
+
+  it('hides search and patient data after a denied scoped read', () => {
+    mockIsRustV2ApiMode.mockReturnValue(true);
+    mockUseWardBoard.mockReturnValue({
+      data: boardResponse(), isError: true, error: { status: 403 }, refetch: vi.fn(),
+    });
+    renderPage('/wards/ward-1/board?search=test', '/wards/:wardId/board');
+    expect(screen.getByText('Unable to load ward board')).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ama Mensah')).not.toBeInTheDocument();
+  });
+
+  it('marks a partial ward census as a lower bound', () => {
+    mockUseWardBoard.mockReturnValue({
+      data: boardResponse({ count: 26, summary: undefined, count_exact: false }),
+    });
+    renderPage('/ward-board');
+    expect(screen.getByText('26+')).toBeInTheDocument();
   });
 
   it('windows long native tables and keeps keyboard selection aligned after scrolling', async () => {

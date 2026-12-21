@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
 import { ActionCard } from '@/components/dashboard';
 import { useWaitingRoom, useVisitActions } from '@/hooks/useVisitQueries';
+import { waitingRoomGroups } from '@/features/clinics/waitingRoomGroups';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import CheckoutDialog from './CheckoutDialog';
@@ -62,25 +63,26 @@ function patientChronicleActionPath(visit, action) {
  */
 export function WaitingRoomQueue({
   clinicId,
+  ...props
+}) {
+  const { data, isLoading, error } = useWaitingRoom(clinicId);
+  const groups = useMemo(() => waitingRoomGroups(data), [data]);
+  return <WaitingRoomQueueContent {...props} groups={groups} isLoading={isLoading} error={error} />;
+}
+
+export function WaitingRoomQueueContent({
+  groups,
+  isLoading,
+  error,
   showActions = true,
   onPatientClick,
   targetVisitId = null,
 }) {
   const navigate = useNavigate();
-  const { data: queue, isLoading, error } = useWaitingRoom(clinicId);
   const { callPatient, startConsultation, markNoShow } = useVisitActions();
   const [checkoutEncounterId, setCheckoutEncounterId] = useState(null);
 
-  // Group queue by status
-  const { waiting, called, readyCheckout } = useMemo(() => {
-    if (!queue) return { waiting: [], called: [], readyCheckout: [] };
-
-    return {
-      waiting: queue.filter((v) => v.visit_status === 'waiting'),
-      called: queue.filter((v) => v.visit_status === 'called'),
-      readyCheckout: queue.filter((v) => v.visit_status === 'ready_checkout'),
-    };
-  }, [queue]);
+  const { waiting, called, readyCheckout } = groups;
 
   const getClinicalActions = (visit) => {
     const vitalsPath = patientChronicleActionPath(visit, 'vitals');
@@ -185,7 +187,7 @@ export function WaitingRoomQueue({
     );
   }
 
-  if (queue?.length === 0) {
+  if (groups.total === 0) {
     return (
       <div className="text-center py-12 rounded-xl border border-border bg-card/50">
         <User className="size-12 text-muted-foreground mx-auto mb-3" />

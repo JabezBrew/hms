@@ -196,6 +196,23 @@ describe('Rust V2 appointments bridge', () => {
     });
   });
 
+  it.each([
+    ['appointment_patient_overlap', /already has an appointment/],
+    ['appointment_booking_failed', /Check current availability/],
+  ])('distinguishes %s without assuming every capacity conflict is an overlap', async (code, message) => {
+    globalThis.fetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ error: { code, message: 'Conflict' } }),
+      { status: 409, headers: { 'content-type': 'application/json' } },
+    ));
+    await expect(appointmentsApi.createAppointment({
+      patient: 'patient-2',
+      start_time: '2026-05-12T10:00:00Z',
+      end_time: '2026-05-12T10:30:00Z',
+      clinic_session: 'session-1',
+    })).rejects.toThrow(message);
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+  });
+
   it('creates appointments through the Rust contract while accepting the existing form payload shape', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
@@ -288,7 +305,10 @@ describe('Rust V2 appointments bridge', () => {
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ data: scheduledAppointment, meta: {} }), {
+        new Response(JSON.stringify({
+          data: { ...scheduledAppointment, starts_at: '2026-05-12T09:30:00Z', ends_at: '2026-05-12T10:00:00Z' },
+          meta: {},
+        }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         }),
@@ -361,6 +381,17 @@ describe('Rust V2 appointments bridge', () => {
       'http://localhost:8080/api/v2/scheduling/appointments/appointment-1/arrive',
       expect.objectContaining({ method: 'POST', signal }),
     );
+  });
+
+  it('refuses a mismatched reschedule receipt and never replays the update', async () => {
+    globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: { id: 'appointment-1', patient_id: 'synthetic', status: 'scheduled',
+        starts_at: '2026-05-12T09:00:00Z', ends_at: '2026-05-12T09:30:00Z' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await expect(appointmentsApi.updateAppointment('appointment-1', {
+      start_time: '2026-05-12T09:30:00Z', end_time: '2026-05-12T10:00:00Z',
+    })).rejects.toThrow();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('cancels appointments through the Rust cancel action instead of the old Django action', async () => {

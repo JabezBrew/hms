@@ -8,7 +8,8 @@ import { useLocation, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Layout } from '@/components/layout/layout';
 import { StatCard, DashboardSection, DashboardGrid } from '@/components/dashboard';
-import { WaitingRoomQueue } from '@/components/visits/WaitingRoomQueue';
+import { WaitingRoomQueueContent } from '@/components/visits/WaitingRoomQueue';
+import { waitingRoomGroups } from '../waitingRoomGroups';
 import { useWaitingRoom } from '@/hooks/useVisitQueries';
 import { clinicsApi } from '@/features/clinics/api';
 import { Button } from '@/components/ui/button';
@@ -49,25 +50,12 @@ export default function ClinicWaitingRoomPage() {
   const {
     data: queue,
     isLoading: queueLoading,
+    error: queueError,
     refetch,
     isFetching,
   } = useWaitingRoom(clinicId);
 
-  // Calculate stats
-  const stats = useMemo(() => {
-    if (!queue) return { waiting: 0, called: 0, readyCheckout: 0, total: 0 };
-
-    const waiting = queue.filter((v) => v.visit_status === 'waiting').length;
-    const called = queue.filter((v) => v.visit_status === 'called').length;
-    const readyCheckout = queue.filter((v) => v.visit_status === 'ready_checkout').length;
-
-    return {
-      waiting,
-      called,
-      readyCheckout,
-      total: queue.length,
-    };
-  }, [queue]);
+  const groups = useMemo(() => waitingRoomGroups(queue), [queue]);
 
   if (!facilityCode) {
     return (
@@ -158,7 +146,7 @@ export default function ClinicWaitingRoomPage() {
 
         <div className="p-4 sm:p-6 space-y-6 sm:space-y-8">
           {/* Statistics */}
-          {queueLoading ? (
+          {queueError ? null : queueLoading ? (
             <DashboardGrid columns="4">
               {[...Array(4)].map((_, i) => (
                 <Skeleton key={i} className="h-32" />
@@ -167,29 +155,29 @@ export default function ClinicWaitingRoomPage() {
           ) : (
             <DashboardGrid columns="4">
               <StatCard
-                title="Total in Queue"
-                value={stats.total}
-                subtitle="Patients waiting today"
+                title="Visits shown"
+                value={groups.total}
+                subtitle="Waiting, called and ready for checkout"
                 icon={Users}
                 color="sky"
               />
               <StatCard
                 title="Waiting"
-                value={stats.waiting}
+                value={groups.waiting.length}
                 subtitle="Ready to be called"
                 icon={Clock}
                 color="amber"
               />
               <StatCard
                 title="Called"
-                value={stats.called}
+                value={groups.called.length}
                 subtitle="Awaiting consultation"
                 icon={Phone}
                 color="emerald"
               />
               <StatCard
-                title="Ready Checkout"
-                value={stats.readyCheckout}
+                title="Ready for checkout"
+                value={groups.readyCheckout.length}
                 subtitle="Awaiting front-desk closeout"
                 icon={Stethoscope}
                 color="emerald"
@@ -202,8 +190,10 @@ export default function ClinicWaitingRoomPage() {
             title="Patient Queue"
             subtitle="Patients in order of check-in"
           >
-            <WaitingRoomQueue
-              clinicId={clinicId}
+            <WaitingRoomQueueContent
+              groups={groups}
+              isLoading={queueLoading}
+              error={queueError}
               showActions={true}
               targetVisitId={targetVisitId}
             />

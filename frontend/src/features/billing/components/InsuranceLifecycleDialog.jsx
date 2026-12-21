@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import PatientSelector from '@/components/patients/PatientSelector';
+import { resolvePatientDisplayName } from '@/features/patients/utils/resolvePatientDisplayName';
 import { markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
@@ -111,9 +112,22 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
   const [active, setActive] = useState(current.is_active);
   const [review, setReview] = useState(null);
   const [patient, setPatient] = useState(null);
-  const [replacePlan, setReplacePlan] = useState(!row);
+  const [provider, setProvider] = useState(null);
+  const [plan, setPlan] = useState(null);
   const change = (patch) => setDraft((old) => ({ ...old, ...patch }));
   const kind = draft.kind;
+  // The authorized detail is current. A paged list may still show the previous plan.
+  const stalePolicy = row && kind === 'patient_policy'
+    && (row.patient_id !== current.fields.patient_id || row.plan_id !== current.fields.plan_id);
+  if (stalePolicy) {
+    return <p role="alert">This policy has changed. Reload this page before reviewing it.</p>;
+  }
+  const choosingPlan = !row || !draft.plan_id || Boolean(plan);
+  function selectProvider(choice) {
+    setProvider(choice);
+    setPlan(null);
+    change(kind === 'plan' ? { provider_id: choice?.id ?? '' } : { plan_id: '' });
+  }
   const fields = Object.fromEntries(Object.entries(draft).map(([key, value]) => {
     if (key === 'coverage_percentage') return [key, value === '' ? null : Number(value)];
     if (typeof value !== 'string' || value === current.fields[key]) return [key, value];
@@ -121,8 +135,9 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
     return [key, ['member_id', 'subscriber_number', 'valid_until'].includes(key) && !trimmed ? null : trimmed];
   }));
   const planReady = kind !== 'plan' || (insuranceId(fields.provider_id) && Number.isInteger(fields.coverage_percentage));
+  const invalidDates = fields.valid_until && fields.valid_until < fields.valid_from;
   const policyReady = kind !== 'patient_policy' || (insuranceId(fields.patient_id) && insuranceId(fields.plan_id)
-    && fields.policy_number && fields.valid_from && (!fields.valid_until || fields.valid_until >= fields.valid_from));
+    && fields.policy_number && fields.valid_from && !invalidDates);
   const retainingLegacy = Boolean(row && !active && Object.entries(fields).every(([key, value]) => value === current.fields[key]));
   const complete = retainingLegacy || ((kind === 'patient_policy' || (fields.name && fields.code)) && planReady && policyReady);
 
@@ -135,13 +150,7 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
     <div className="space-y-3">
       {command.error && <Alert variant="destructive"><AlertDescription>{command.error} <Button type="button" variant="outline" size="sm" onClick={reload}>{row ? 'Reload insurance record' : 'Review fields'}</Button></AlertDescription></Alert>}
       {review ? <>
-        <div className="space-y-1" aria-label="Reviewed insurance change">
-          <p className="font-medium">{kind === 'patient_policy' ? review.fields.policy_number : review.fields.name}</p>
-          {kind === 'provider' && <p>{review.fields.code} · {review.fields.payer_type}</p>}
-          {kind === 'patient_policy' && <p>{review.fields.valid_from} to {review.fields.valid_until || 'no end date'}</p>}
-          {kind === 'plan' && <p>Catalog coverage percentage {review.fields.coverage_percentage}%</p>}
-          <p>{review.is_active ? 'Active record' : 'Inactive record'}</p>
-        </div>
+        <InsuranceReview review={review} row={row} patient={patient} provider={provider} plan={plan} />
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => setReview(null)}>Edit fields</Button>
           <Button type="button" disabled={Boolean(command.error)} onClick={() => command.save(review)}>Save insurance change</Button>
@@ -152,8 +161,12 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
             const patientId = selected?.local_data?.id ?? selected?.id;
             if (insuranceId(patientId)) { setPatient(selected); change({ patient_id: patientId }); }
           }} />}
-          {row && <div className="flex flex-wrap items-center gap-2"><span>Plan {row.plan_name}</span><Button type="button" size="sm" variant="outline" onClick={() => setReplacePlan(true)}>Change plan</Button></div>}
-          {replacePlan && <PolicyPlanSelect access={access} onSelect={(id) => change({ plan_id: id })} />}
+          {!choosingPlan && <div className="flex flex-wrap items-center gap-2"><span>Plan {row.plan_name}</span><Button type="button" size="sm" variant="outline" onClick={() => selectProvider(null)}>Change plan</Button></div>}
+          {choosingPlan && <div className="grid gap-3 sm:grid-cols-2">
+            <DirectorySelect access={access} kind="provider" choice={provider} onChange={selectProvider} />
+            {provider && <DirectorySelect key={provider.id} access={access} kind="plan" providerId={provider.id} choice={plan}
+              onChange={(choice) => { setPlan(choice); change({ plan_id: choice?.id ?? '' }); }} />}
+          </div>}
           <div className="grid gap-3 sm:grid-cols-2">
             <RecordInput label="Policy number" value={draft.policy_number} onChange={(value) => change({ policy_number: value })} required={!retainingLegacy} />
             <RecordInput label="Member ID" value={draft.member_id} onChange={(value) => change({ member_id: value })} />
@@ -161,6 +174,7 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
             <RecordInput label="Valid from" type="date" value={draft.valid_from} onChange={(value) => change({ valid_from: value })} required={!retainingLegacy} />
             <RecordInput label="Valid through" type="date" value={draft.valid_until} onChange={(value) => change({ valid_until: value })} />
           </div>
+          {!retainingLegacy && invalidDates && <p role="alert" className="text-sm text-destructive">Valid through must be on or after Valid from.</p>}
         </> : <>
           <div className="grid gap-3 sm:grid-cols-2">
             <RecordInput label="Code" value={draft.code} onChange={(value) => change({ code: value })} readOnly={Boolean(row)} required={!retainingLegacy} />
@@ -168,7 +182,7 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
           </div>
           {kind === 'provider' ? <ProviderType value={draft.payer_type} disabled={Boolean(row)} onChange={(value) => change({ payer_type: value })} />
             : <>
-              {row ? <p>Provider {row.provider_name}</p> : <DirectorySelect access={access} kind="provider" value={draft.provider_id} onChange={(value) => change({ provider_id: value })} />}
+              {row ? <p>Provider {row.provider_name}</p> : <DirectorySelect access={access} kind="provider" choice={provider} onChange={selectProvider} />}
               <RecordInput label="Catalog coverage percentage" type="number" min={retainingLegacy ? undefined : 0} max={retainingLegacy ? undefined : 100} step="1" value={draft.coverage_percentage} onChange={(value) => change({ coverage_percentage: value })} required={!retainingLegacy} />
             </>}
         </>}
@@ -179,9 +193,43 @@ function InsuranceRecordForm({ access, current, row, command, reload }) {
   );
 }
 
+function InsuranceReview({ review, row, patient, provider, plan }) {
+  const { fields } = review;
+  const patientCode = row?.patient_code ?? patient?.medical_record_number ?? patient?.local_data?.medical_record_number;
+  const providerName = provider?.name ?? row?.provider_name;
+  return (
+    <div className="space-y-1 [overflow-wrap:anywhere]" aria-label="Reviewed insurance change">
+      {fields.kind === 'patient_policy' ? <>
+        <p className="font-medium">Patient: {row?.patient_name || resolvePatientDisplayName(patient)}{patientCode && ` · ${patientCode}`}</p>
+        <p>Provider: {providerName}</p>
+        <p>Plan: {plan?.name ?? row?.plan_name}</p>
+        <p>Policy number: {fields.policy_number}</p>
+        <p>Member ID: {fields.member_id || 'Not provided'}</p>
+        <p>Subscriber number: {fields.subscriber_number || 'Not provided'}</p>
+        <p>{fields.valid_from} to {fields.valid_until || 'no end date'}</p>
+      </> : <>
+        <p className="font-medium">{fields.name}</p>
+        <p>Code: {fields.code}</p>
+        {fields.kind === 'provider' ? <p>Payer type: {fields.payer_type}</p> : <>
+          <p>Provider: {providerName}</p>
+          <p>Catalog coverage percentage {fields.coverage_percentage}%</p>
+        </>}
+      </>}
+      <p>{review.is_active ? 'Active record' : 'Inactive record'}</p>
+    </div>
+  );
+}
+
+function FieldLabel({ id, label, required }) {
+  return <div className="flex flex-wrap items-baseline gap-2">
+    <Label htmlFor={id}>{label}</Label>
+    {required && <span className="text-xs text-muted-foreground">Required</span>}
+  </div>;
+}
+
 function RecordInput({ label, value, onChange, ...props }) {
   const id = useId();
-  return <div className="grid gap-2"><Label htmlFor={id}>{label}</Label><Input id={id} value={value ?? ''} onChange={(event) => onChange(event.target.value)} {...props} /></div>;
+  return <div className="grid min-w-0 gap-2"><FieldLabel id={id} label={label} required={props.required} /><Input id={id} value={value ?? ''} onChange={(event) => onChange(event.target.value)} {...props} /></div>;
 }
 
 function ProviderType({ value, disabled, onChange }) {
@@ -192,16 +240,7 @@ function ProviderType({ value, disabled, onChange }) {
   </select></div>;
 }
 
-function PolicyPlanSelect({ access, onSelect }) {
-  const [provider, setProvider] = useState('');
-  const [plan, setPlan] = useState('');
-  return <div className="grid gap-3 sm:grid-cols-2">
-    <DirectorySelect access={access} kind="provider" value={provider} onChange={(value) => { setProvider(value); setPlan(''); onSelect(''); }} />
-    {provider && <DirectorySelect key={provider} access={access} kind="plan" providerId={provider} value={plan} onChange={(value) => { setPlan(value); onSelect(value); }} />}
-  </div>;
-}
-
-function DirectorySelect({ access, kind, providerId, value, onChange }) {
+function DirectorySelect({ access, kind, providerId, choice, onChange }) {
   const id = useId();
   const [cursors, setCursors] = useState([null]);
   const query = useInsuranceDirectory(access, kind, { cursor: cursors.at(-1), is_active: true, provider_id: providerId });
@@ -209,19 +248,19 @@ function DirectorySelect({ access, kind, providerId, value, onChange }) {
   const rows = current?.data ?? [];
   const label = kind === 'provider' ? 'Provider' : 'Plan';
   function select(event) {
-    const choice = rows.find((row) => row.id === event.target.value);
-    if (!choice) return;
-    onChange(choice.id);
+    const selected = rows.find((row) => row.id === event.target.value);
+    if (selected) onChange({ id: selected.id, name: selected.name });
   }
-  return <div className="grid gap-2">
-    <Label htmlFor={id}>{label}</Label>
-    <select id={id} value={current ? value : ''} required disabled={!current} onChange={select} className="h-9 rounded-md border bg-background px-2 text-sm">
+  return <div className="grid min-w-0 gap-2">
+    <FieldLabel id={id} label={label} required />
+    <select id={id} value={choice?.id ?? ''} required disabled={!current} onChange={select} className="h-9 min-w-0 rounded-md border bg-background px-2 text-sm">
       <option value="" disabled>{query.isError ? `${label} unavailable` : `Select ${label.toLowerCase()}`}</option>
+      {choice && !rows.some((row) => row.id === choice.id) && <option value={choice.id}>{choice.name}</option>}
       {rows.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
     </select>
     <div className="flex flex-wrap gap-2">
-      {cursors.length > 1 && <Button type="button" variant="outline" size="sm" onClick={() => { onChange(''); setCursors((all) => all.slice(0, -1)); }}>Previous {label.toLowerCase()} page</Button>}
-      {current?.page?.next_cursor && <Button type="button" variant="outline" size="sm" onClick={() => { onChange(''); setCursors((all) => [...all, current.page.next_cursor]); }}>Next {label.toLowerCase()} page</Button>}
+      {cursors.length > 1 && <Button type="button" variant="outline" size="sm" onClick={() => { onChange(null); setCursors((all) => all.slice(0, -1)); }}>Previous {label.toLowerCase()} page</Button>}
+      {current?.page?.next_cursor && <Button type="button" variant="outline" size="sm" onClick={() => { onChange(null); setCursors((all) => [...all, current.page.next_cursor]); }}>Next {label.toLowerCase()} page</Button>}
     </div>
   </div>;
 }

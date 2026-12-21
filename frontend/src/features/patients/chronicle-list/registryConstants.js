@@ -35,9 +35,8 @@ export const DIRECTORY_SECTION_LABELS = {
 };
 
 export const TABLE_COLUMNS = [
+  { key: 'name', label: 'Name', secondarySort: { key: 'medical_record_number', label: 'MRN' } },
   { key: 'created_at', label: 'Registered' },
-  { key: 'medical_record_number', label: 'MRN' },
-  { key: 'name', label: 'Name' },
   { key: 'date_of_birth', label: 'DOB / Age' },
   { key: 'gender', label: 'Sex' },
   { key: 'patient_location', label: 'Current Care Location', sortable: false },

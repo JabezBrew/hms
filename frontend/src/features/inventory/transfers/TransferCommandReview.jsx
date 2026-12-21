@@ -15,6 +15,21 @@ const consequences = {
   cancel: 'Close this transfer before dispatch.',
 };
 
+// Map only known, definitive transfer conflicts. An unknown write outcome must
+// always go through original-receipt recovery, regardless of its HTTP status.
+const transferConflicts = new Map([
+  ['stock_transfer_insufficient_stock', 'The source does not have enough unexpired stock for the full transfer. Check available batches at the source.'],
+  ['stock_transfer_references_unavailable', 'Check that both locations and the item are active and that the item is eligible for ordinary stock transfers.'],
+  ['stock_transfer_unit_changed', 'The item unit has changed. Review the current item and the requested unit.'],
+  ['stock_transfer_too_fragmented', 'Dispatch requires more than 500 source lots. Ask an inventory manager to review the batches.'],
+  ['stock_transfer_status_conflict', 'The transfer status changed. Refresh the list and review its current status.'],
+  ['stock_transfer_busy', 'Another operation is using this transfer or its stock. Refresh before trying again.'],
+  ['stock_transfer_review_required', 'An inventory manager must review the recorded quantity and unit.'],
+  ['stock_transfer_incomplete_evidence', 'The transfer is missing custody records. Ask an inventory manager to review it.'],
+  ['stock_transfer_expired_in_transit', 'A lot expired in transit. Keep it out of available stock and request inventory review.'],
+  ['stock_transfer_request_conflict', 'The request reference is already in use. Check the original transfer action.'],
+]);
+
 export function TransferCommandReceipt({ receipt }) {
   return <dl className="grid min-w-0 gap-2 text-sm">
     <div><dt className="text-muted-foreground">Transfer reference</dt><dd className="break-all font-mono">{receipt.transfer_id}</dd></div>
@@ -144,7 +159,7 @@ export function TransferCommandReview({ selection, scope, locations, blocked, on
       const code = String(error.data?.error?.code || '');
       const uncertain = sent && (Boolean(response) || error.status === 0 || error.status >= 500 || code.endsWith('_unconfirmed'));
       setState({ phase: 'failed', message: uncertain ? unknown : error.status === 409
-        ? 'The transfer could not advance. Refresh it to check its current status, stock and location eligibility.'
+        ? transferConflicts.get(code) ?? 'The transfer could not advance. Refresh it to check its current status, stock and location eligibility.'
         : 'The transfer action could not be submitted. Refresh and review it again.' });
     } finally {
       if (operation.current === controller) operation.current = null;

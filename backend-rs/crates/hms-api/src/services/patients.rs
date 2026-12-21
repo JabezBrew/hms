@@ -585,8 +585,7 @@ impl PatientsService {
             ApiError::conflict("patient_create_failed", "Patient could not be created.")
         })?;
 
-        self.state.invalidate_patient_list_cache();
-        self.state.invalidate_patient_chronicle_cache();
+        self.state.invalidate_patient_registry_cache();
         Ok(object(PatientDetail::from(&patient)))
     }
 
@@ -990,8 +989,7 @@ impl PatientsService {
         })?
         .ok_or_else(|| ApiError::not_found("patient_not_found", "Patient was not found."))?;
 
-        self.state.invalidate_patient_list_cache();
-        self.state.invalidate_patient_chronicle_cache();
+        self.state.invalidate_patient_registry_cache();
         self.state.invalidate_ward_board_cache();
         hms_access::require_patient_demographics_access(ctx, &patient).map_err(|_| {
             ApiError::forbidden(

@@ -41,6 +41,8 @@ function fingerprintQueryParams(params = {}) {
 
 export const appointmentKeys = {
   ...baseKeys,
+  scopedDetail: (id, scope) => [...baseKeys.detail(id), scope],
+  rescheduleSlots: (scope, params) => [...baseKeys.all, 'reschedule-slots', scope, fingerprintQueryParams(params)],
   list: (filters) => [...appointmentKeys.lists(), fingerprintQueryParams(filters)],
   types: () => [...appointmentKeys.all, 'types'],
   activeTypes: scope => [...appointmentKeys.types(), 'active', scope],
@@ -68,14 +70,28 @@ export function useAppointments(filters = {}, options = {}) {
   });
 }
 
+// The same slot can appear on Today, the booking page and an appointment group.
+export function invalidateBookingViews(client) {
+  for (const queryKey of [
+    appointmentKeys.lists(),
+    appointmentKeys.upcoming(),
+    [...appointmentKeys.all, 'availableSlots'],
+    ['scheduling', 'sessions'],
+    ['appointment-series'],
+  ]) {
+    void client.invalidateQueries({ queryKey });
+  }
+}
+
 /**
  * Get a single appointment by ID
  * @param {string} id - Appointment ID
  * @returns {Object} Query result
  */
 export function useAppointment(id) {
+  const scope = useCatalogRequestScope();
   return useQuery({
-    queryKey: appointmentKeys.detail(id),
+    queryKey: appointmentKeys.scopedDetail(id, scope),
     queryFn: ({ signal }) => appointmentsApi.getAppointment(id, { signal }),
     enabled: !!id, // Only run the query if we have an ID
   });
@@ -91,8 +107,7 @@ export function useCreateAppointment() {
   return useMutation({
     mutationFn: (data) => appointmentsApi.createAppointment(data),
     onSuccess: () => {
-      // Invalidate the appointments list query to refetch
-      queryClient.invalidateQueries({ queryKey: appointmentKeys.lists() });
+      invalidateBookingViews(queryClient);
     },
   });
 }
@@ -103,46 +118,22 @@ export function useCreateAppointment() {
  */
 export function useUpdateAppointment() {
   const queryClient = useQueryClient();
-
+  const scope = useCatalogRequestScope();
   return useMutation({
-    mutationFn: ({ id, data }) => appointmentsApi.updateAppointment(id, data),
-
-    // Optimistic update - immediately update UI before server responds
-    onMutate: async ({ id, data }) => {
-      // Cancel any outgoing refetches so they don't overwrite our optimistic update
-      await queryClient.cancelQueries({ queryKey: appointmentKeys.detail(id) });
-
-      // Snapshot the previous value
-      const previousAppointment = queryClient.getQueryData(appointmentKeys.detail(id));
-
-      // Optimistically update to the new value
-      queryClient.setQueryData(appointmentKeys.detail(id), (old) => ({
-        ...old,
-        ...data,
-      }));
-
-      // Return context with the previous value for potential rollback
-      return { previousAppointment, id };
+    retry: false,
+    onMutate: ({ id }) => ({ queryKey: appointmentKeys.scopedDetail(id, scope), exact: true }),
+    mutationFn: ({ id, data, patientId }) => appointmentsApi.updateAppointment(id, data, { expectedPatientId: patientId }),
+    onSuccess: async (saved, _, target) => {
+      await queryClient.cancelQueries(target);
+      // Only replace an existing scoped entry. Never re-create data after sign-out.
+      queryClient.setQueriesData(target, saved);
     },
-
-    // If mutation fails, rollback to the previous value
-    onError: (err, variables, context) => {
-      if (context?.previousAppointment) {
-        queryClient.setQueryData(
-          appointmentKeys.detail(context.id),
-          context.previousAppointment
-        );
+    onSettled: (_, error, _variables, target) => {
+      if (error) {
+        void queryClient.invalidateQueries(target);
+        void queryClient.invalidateQueries({ queryKey: [...appointmentKeys.all, 'reschedule-slots'] });
       }
-    },
-
-    // Always refetch after error or success to ensure consistency
-    onSettled: (data, error, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: appointmentKeys.detail(variables.id)
-      });
-      queryClient.invalidateQueries({
-        queryKey: appointmentKeys.lists()
-      });
+      invalidateBookingViews(queryClient);
     },
   });
 }
@@ -161,10 +152,7 @@ export function useDeleteAppointment() {
       queryClient.invalidateQueries({
         queryKey: appointmentKeys.detail(variables)
       });
-      // Also invalidate the list to reflect changes
-      queryClient.invalidateQueries({
-        queryKey: appointmentKeys.lists()
-      });
+      invalidateBookingViews(queryClient);
     },
   });
 }
@@ -183,10 +171,7 @@ export function useCheckInAppointment() {
       queryClient.invalidateQueries({
         queryKey: appointmentKeys.detail(variables)
       });
-      // Also invalidate the list to reflect changes
-      queryClient.invalidateQueries({
-        queryKey: appointmentKeys.lists()
-      });
+      invalidateBookingViews(queryClient);
     },
   });
 }
@@ -205,10 +190,7 @@ export function useCancelAppointment() {
       queryClient.invalidateQueries({
         queryKey: appointmentKeys.detail(variables.id)
       });
-      // Also invalidate the list to reflect changes
-      queryClient.invalidateQueries({
-        queryKey: appointmentKeys.lists()
-      });
+      invalidateBookingViews(queryClient);
     },
   });
 }
@@ -227,10 +209,7 @@ export function useUpdateAppointmentStatus() {
       queryClient.invalidateQueries({
         queryKey: appointmentKeys.detail(variables.id)
       });
-      // Also invalidate the list to reflect changes
-      queryClient.invalidateQueries({
-        queryKey: appointmentKeys.lists()
-      });
+      invalidateBookingViews(queryClient);
     },
   });
 }

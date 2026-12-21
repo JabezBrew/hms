@@ -34,8 +34,6 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import TemplateBuilder from '@/components/clinical-notes/TemplateBuilder';
-import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import RustTemplateCatalogPage from './RustTemplateCatalogPage';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 
@@ -406,7 +404,7 @@ function DeleteTemplateDialog({ onConfirm, onOpenChange, templateToDelete }) {
   );
 }
 
-function LegacyTemplateListPage() {
+export default function LegacyTemplateListPage() {
   const [view, setView] = useState('list'); // 'list', 'create', 'edit', 'detail'
   const [selectedTemplate, setSelectedTemplate] = useState(null);
   const [templateToDelete, setTemplateToDelete] = useState(null);
@@ -557,8 +555,6 @@ function LegacyTemplateListPage() {
 
   return null;
 }
-
-export default function TemplateListPage() { return isRustV2ApiMode() ? <RustTemplateCatalogPage /> : <LegacyTemplateListPage />; }
 
 /**
  * TemplateCard - Chronicle-style template card

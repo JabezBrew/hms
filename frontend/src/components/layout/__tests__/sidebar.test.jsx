@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEffect } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
+import { Sidebar, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { SIDEBARS } from '@/app/routes/routeTypes'
 import { ROLES } from '@/shared/constants/roles'
 import { resolveSidebarSections, SidebarRenderer } from '../sidebar'
@@ -22,7 +22,7 @@ beforeEach(() => {
     value: 1024,
   })
   window.matchMedia = vi.fn().mockImplementation((query) => ({
-    matches: false,
+    matches: query === '(width < 64rem)' && window.innerWidth < 1024,
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -86,6 +86,58 @@ function MobileSidebarProbe() {
 }
 
 describe('dynamic sidebar', () => {
+  it('returns the rail space to narrow workspaces without remounting the workflow or changing the desktop preference', async () => {
+    const user = userEvent.setup()
+    const media = Object.assign(new EventTarget(), { matches: false })
+    window.matchMedia.mockImplementation(query => query === '(width < 64rem)'
+      ? media
+      : Object.assign(new EventTarget(), { matches: false }))
+    const resize = (narrow) => act(() => {
+      media.matches = narrow
+      media.dispatchEvent(new Event('change'))
+    })
+    const onOpenChange = vi.fn()
+    const { container } = render(
+      <SidebarProvider open onOpenChange={onOpenChange}>
+        <SidebarTrigger />
+        <Sidebar><nav aria-label="Workspace links" /></Sidebar>
+        <input aria-label="In-progress form" />
+      </SidebarProvider>,
+    )
+    const trigger = screen.getByRole('button', { name: 'Toggle Sidebar' })
+    const draft = screen.getByRole('textbox')
+    await user.type(draft, 'draft')
+    expect(container.querySelector('[data-slot="sidebar-gap"]')).toBeInTheDocument()
+    resize(true)
+    expect(container.querySelector('[data-slot="sidebar-gap"]')).toBeNull()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await user.click(trigger)
+    expect(await screen.findByRole('dialog', { name: 'Navigation' })).toBeVisible()
+    expect(screen.getByRole('navigation', { name: 'Workspace links' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    resize(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(container.querySelector('[data-slot="sidebar-gap"]')).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBe(draft)
+    expect(draft).toHaveValue('draft')
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('excludes collapsed offscreen navigation from keyboard traversal', async () => {
+    const user = userEvent.setup()
+    render(
+      <SidebarProvider defaultOpen={false}>
+        <SidebarTrigger />
+        <Sidebar><nav aria-label="Workspace links" /></Sidebar>
+      </SidebarProvider>,
+    )
+    const nav = screen.getByRole('navigation').closest('[data-slot="sidebar"]')
+    expect(nav).toHaveAttribute('inert')
+    await user.click(screen.getByRole('button', { name: 'Toggle Sidebar' }))
+    expect(nav).not.toHaveAttribute('inert')
+  })
+
   it('preserves editor shortcuts while keeping global navigation shortcuts available', () => {
     render(
       <SidebarProvider>

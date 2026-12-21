@@ -53,6 +53,11 @@ discovery locates one retained same-scope opaque request identifier, stores no
 body and requires a separate shared acknowledgment; missing/denied/ambiguous
 results preserve the barrier. Confirmed success survives refresh failure.
 
+Review and receipt recovery check password freshness against the current
+session's server clock. If confirmation expires, the operator can confirm
+their password and then explicitly submit or check the original result.
+Ordinary browsing adds no credential request.
+
 The scoped BoardUI scroll container establishes a local positioning context so
 its absolute screen-reader label cannot escape into page-level overflow. The
 accessible label and real horizontal scrolling are retained.

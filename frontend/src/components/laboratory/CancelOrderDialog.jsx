@@ -95,7 +95,7 @@ const CancelOrderDialog = ({
         <div className="bg-muted/50 rounded-lg p-4 my-4 space-y-2">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Order Number:</span>
-            <span className="font-mono">{order.order_number}</span>
+            <span className="font-mono [overflow-wrap:anywhere]">{order.order_number}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Patient:</span>

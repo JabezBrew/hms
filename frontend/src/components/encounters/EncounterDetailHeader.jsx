@@ -96,6 +96,8 @@ function EncounterIdentity({ encounter, statusConfig, typeConfig }) {
           </Link>
         )}
 
+        {encounter.patient_mrn && <span className="ml-2 font-mono text-sm">MRN {encounter.patient_mrn}</span>}
+
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           {encounter.practitioner_name && (
             <span className="flex items-center gap-1.5">
@@ -156,7 +158,7 @@ export function EncounterDetailHeader({
 
         {actionState.dischargeHandledByAdmissionWorkflow && (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Inpatient discharge is handled by admission discharge workflows in Rust V2.
+            Manage inpatient care and discharge through the admission.
           </div>
         )}
 

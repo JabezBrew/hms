@@ -7,16 +7,21 @@ import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import Inbox from 'lucide-react/dist/esm/icons/inbox.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import { useState, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+
+import { internalPath } from '@/shared/lib/internalPath';
+import { useAuth } from '@/lib/auth';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { PageHeader } from '@/shared/components/page/PageHeader';
+import { PageState } from '@/shared/components/page/PageState';
 import { PageShell } from '@/shared/components/page/PageShell';
 import format from 'date-fns/format';
 import isToday from 'date-fns/isToday';
 import isYesterday from 'date-fns/isYesterday';
-import { useInboxCounts, useInboxItems, useMarkInboxRead } from '@/features/inbox/hooks';
+import { inboxKeys, useInboxCounts, useInboxItems, useMarkInboxRead } from '@/features/inbox/hooks';
 import AdmissionAdvisoryInbox from '@/features/admissions/advisory/AdmissionAdvisoryInbox';
 
 /**
@@ -224,7 +229,6 @@ function InboxTimelineItem({
   groupIndex,
   itemIndex,
   isMarkingRead,
-  onOpenItem,
   onMarkRead,
 }) {
   const config = notificationConfig[item.type] || notificationConfig.default;
@@ -284,7 +288,7 @@ function InboxTimelineItem({
               </span>
             </div>
 
-            <p className="font-mono text-xs text-muted-foreground mt-1 truncate">
+            <p className="mt-1 whitespace-pre-line break-words text-sm text-muted-foreground">
               {item.subtitle}
             </p>
 
@@ -306,15 +310,11 @@ function InboxTimelineItem({
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 font-mono text-[10px]"
-                  onClick={() => onOpenItem(item.data)}
-                >
-                  Open
-                </Button>
+                {item.destination && (
+                  <Button asChild variant="ghost" size="sm">
+                    <Link to={item.destination}>Open</Link>
+                  </Button>
+                )}
                 {!item.isRead && (
                   <Button
                     type="button"
@@ -337,7 +337,7 @@ function InboxTimelineItem({
   );
 }
 
-function InboxTimeline({ groupedItems, isMarkingRead, onOpenItem, onMarkRead }) {
+function InboxTimeline({ groupedItems, isMarkingRead, onMarkRead }) {
   return (
     <div className="space-y-8">
       {Object.entries(groupedItems).map(([date, items], groupIndex) => (
@@ -364,7 +364,6 @@ function InboxTimeline({ groupedItems, isMarkingRead, onOpenItem, onMarkRead }) 
                   groupIndex={groupIndex}
                   itemIndex={index}
                   isMarkingRead={isMarkingRead}
-                  onOpenItem={onOpenItem}
                   onMarkRead={onMarkRead}
                 />
               ))}
@@ -379,23 +378,24 @@ function InboxTimeline({ groupedItems, isMarkingRead, onOpenItem, onMarkRead }) 
 function InboxMainContent({
   activeFilter,
   isLoading,
+  isError,
   filteredItems,
   groupedItems,
   isMarkingRead,
-  onOpenItem,
   onMarkRead,
 }) {
   return (
     <div className="max-w-4xl mx-auto p-4 sm:p-6">
       {isLoading ? (
         <InboxLoadingState />
+      ) : isError ? (
+        <PageState variant="error" title="Inbox unavailable" description="Refresh your inbox to try again." fullHeight={false} />
       ) : filteredItems.length === 0 ? (
         <InboxEmptyState activeFilter={activeFilter} />
       ) : (
         <InboxTimeline
           groupedItems={groupedItems}
           isMarkingRead={isMarkingRead}
-          onOpenItem={onOpenItem}
           onMarkRead={onMarkRead}
         />
       )}
@@ -413,7 +413,8 @@ function InboxMainContent({
  * - Warm charcoal/cream palette
  */
 const InboxPage = () => {
-  const navigate = useNavigate();
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
   const [activeFilter, setActiveFilter] = useState('all');
 
   const inboxParams = useMemo(() => {
@@ -426,17 +427,15 @@ const InboxPage = () => {
     return {};
   }, [activeFilter]);
 
-  const { data: inboxData, isLoading, refetch: refetchInbox } = useInboxItems(inboxParams);
-  const { data: inboxCountData, refetch: refetchCounts } = useInboxCounts();
+  const { data: inboxData, isLoading, isError, refetch: refetchInbox } = useInboxItems(inboxParams, {
+    queryKey: [...inboxKeys.list(inboxParams), scope],
+  });
+  const { data: inboxCountData, refetch: refetchCounts } = useInboxCounts({
+    queryKey: [...inboxKeys.counts(), scope],
+  });
   const markInboxRead = useMarkInboxRead();
 
   const inboxItems = useMemo(() => inboxData?.results || [], [inboxData]);
-
-  const handleInboxItemClick = useCallback((item) => {
-    if (item.action_url) {
-      navigate(item.action_url);
-    }
-  }, [navigate]);
 
   const handleMarkRead = useCallback((event, item) => {
     event.stopPropagation();
@@ -454,7 +453,7 @@ const InboxPage = () => {
     timestamp: new Date(item.occurred_at),
     isRead: item.is_read || item.status === 'read' || item.status === 'done' || item.status === 'acknowledged',
     urgency: item.priority,
-    data: item,
+    destination: internalPath(item.action_url),
   })), [inboxItems]);
 
   const unreadCount = inboxCountData?.unread ?? 0;
@@ -500,10 +499,10 @@ const InboxPage = () => {
       <InboxMainContent
         activeFilter={activeFilter}
         isLoading={isLoading}
+        isError={isError}
         filteredItems={filteredItems}
         groupedItems={groupedItems}
         isMarkingRead={markInboxRead.isPending}
-        onOpenItem={handleInboxItemClick}
         onMarkRead={handleMarkRead}
       />
     </PageShell>

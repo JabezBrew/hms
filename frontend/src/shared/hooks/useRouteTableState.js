@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-export function useRouteTableState(stateKey, initialState) {
+// Return router options for callers that already own a search-parameter change.
+// Only enum/page values belong in the URL, not the table's private filters.
+export function useTableNavigation(stateKey, initialState) {
   const location = useLocation();
-  const navigate = useNavigate();
   const locationStateRef = useRef(location.state || {});
   const [state, setState] = useState(() => ({
     ...initialState,
@@ -15,32 +16,32 @@ export function useRouteTableState(stateKey, initialState) {
     locationStateRef.current = location.state || {};
   }, [location.state]);
 
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
-
-  const persistState = useCallback((nextState) => {
-    const nextLocationState = {
-      ...locationStateRef.current,
-      [stateKey]: nextState,
-    };
-    locationStateRef.current = nextLocationState;
-    navigate(`${location.pathname}${location.search}`, {
-      replace: true,
-      state: nextLocationState,
-      preventScrollReset: true,
-    });
-  }, [location.pathname, location.search, navigate, stateKey]);
-
-  const setRouteTableState = useCallback((updater) => {
+  const updateTableState = useCallback((updater) => {
     const previous = stateRef.current;
-    const next = typeof updater === 'function'
-      ? updater(previous)
-      : { ...previous, ...updater };
+    const next = typeof updater === 'function' ? updater(previous) : { ...previous, ...updater };
     stateRef.current = next;
     setState(next);
-    persistState(next);
-  }, [persistState]);
+    locationStateRef.current = { ...locationStateRef.current, [stateKey]: next };
+    return { state: locationStateRef.current, preventScrollReset: true };
+  }, [stateKey]);
 
-  return [state, setRouteTableState];
+  return [state, updateTableState];
+}
+
+export function useRouteTableState(stateKey, initialState) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [state, updateTableState] = useTableNavigation(stateKey, initialState);
+  const setRouteTableState = useCallback((updater) => {
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      ...updateTableState(updater),
+      replace: true,
+    });
+  }, [location.pathname, location.search, location.hash, navigate, updateTableState]);
+
+  // Defer the update until the tab has been validated. A separate navigation
+  // for the table would reapply the old search string over the selected tab.
+  const tableNavigation = useCallback((updater) => () => updateTableState(updater), [updateTableState]);
+
+  return [state, setRouteTableState, tableNavigation];
 }

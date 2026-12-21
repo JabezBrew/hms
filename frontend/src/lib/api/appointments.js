@@ -1,7 +1,7 @@
 import { apiClient, handleApiError } from '../api-client';
 import { handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
-import { v2Api, v2Request } from './v2/client';
+import { v2Api, v2ApiWithResponseValidation, v2Request } from './v2/client';
 import {
   cacheCursorForNextPage as cacheScopedCursorForNextPage,
   resolveCursorPage as resolveScopedCursorPage,
@@ -483,6 +483,12 @@ export const appointmentsApi = {
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
+        if (error?.data?.error?.code === 'appointment_patient_overlap') {
+          throw new Error('This patient already has an appointment at this time. Choose a different time.');
+        }
+        if (error?.data?.error?.code === 'appointment_booking_failed') {
+          throw new Error('Booking was unsuccessful. Check current availability and the patient’s existing appointments.');
+        }
         throw new Error(handleV2ApiError(error, 'Failed to create appointment'));
       }
       // Extract field-level validation errors for better user feedback
@@ -567,9 +573,19 @@ export const appointmentsApi = {
   updateAppointment: async (id, data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.patchAppointmentById(
+        const payload = normalizeV2AppointmentPayload(data);
+        const operation = v2ApiWithResponseValidation(response => {
+          const saved = response?.data;
+          if (saved?.id !== id || saved.status !== 'scheduled'
+            || (options.expectedPatientId && saved.patient_id !== options.expectedPatientId)
+            || (payload.starts_at && Date.parse(saved.starts_at) !== Date.parse(payload.starts_at))
+            || (payload.ends_at && Date.parse(saved.ends_at) !== Date.parse(payload.ends_at))) {
+            throw new Error('The updated appointment could not be confirmed.');
+          }
+        });
+        const response = await operation.patchAppointmentById(
           { id },
-          normalizeV2AppointmentPayload(data),
+          payload,
           { signal: options.signal || data?.signal },
         );
         return adaptV2Appointment(response?.data);

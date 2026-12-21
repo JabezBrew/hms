@@ -625,6 +625,69 @@ describe('Rust V2 billing bridge', () => {
     expect(rule).toEqual(expect.objectContaining({ id: 'rule-1', is_active: true }));
   });
 
+  describe('interactive invoice with line items', () => {
+    const totals = {
+      id: 'invoice-1', invoice_number: 'INV-1', patient_code: 'P-001', currency: 'GHS',
+      gross_amount_minor: 10000, paid_amount_minor: 4000, balance_minor: 6000,
+    };
+    const header = { ...totals, patient_id: 'patient-1', admission_case_id: 'admission-1', status: 'partially_paid' };
+    const print = {
+      ...totals, patient_display_name: 'Synthetic Patient', lines: [
+        { description: 'Consultation', quantity: 2, unit_amount_minor: 5000, line_amount_minor: 10000, currency: 'GHS' },
+      ],
+    };
+
+    function mockDetail(detail) {
+      globalThis.fetch.mockImplementation((url) =>
+        Promise.resolve(jsonResponse({ data: String(url).endsWith('/print-detail') ? detail : header })));
+    }
+
+    it('shows authorized identity and issued lines while retaining the header payment context', async () => {
+      mockDetail({ ...print, paid_amount_minor: 0, balance_minor: 10000 });
+      const { signal } = new AbortController();
+      const value = await billingApi.getInvoice('invoice-1', { includeLines: true, signal });
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      for (const [, request] of globalThis.fetch.mock.calls) {
+        expect(request.signal).toBe(signal);
+      }
+      expect(value).toMatchObject({
+        patient: 'patient-1', patient_mrn: 'P-001', patient_name: 'Synthetic Patient',
+        admission_case_id: 'admission-1', status: 'partially_paid', balance_due: 60, amount_paid: 40,
+        items: [{ service_name: 'Consultation', quantity: 2, unit_price: 50, total_price: 100 }],
+      });
+    });
+
+    it.each([
+      { id: 'invoice-2' }, { patient_code: 'other' }, { invoice_number: 'other' },
+      { currency: 'USD' }, { gross_amount_minor: 500 },
+    ])('refuses to attach unrelated or inconsistent evidence (%j)', async (mismatch) => {
+      mockDetail({ ...print, ...mismatch });
+      await expect(billingApi.getInvoice('invoice-1', { includeLines: true })).rejects.toThrow();
+    });
+
+    it('withholds inconsistent lines while keeping the authoritative totals', async () => {
+      mockDetail({ ...print, lines: [{ ...print.lines[0], quantity: 1 }] });
+      await expect(billingApi.getInvoice('invoice-1', { includeLines: true }))
+        .resolves.toMatchObject({ items: [], total_amount: 100 });
+    });
+
+    it('keeps the header usable without pretending the MRN is a name when there are too many lines', async () => {
+      globalThis.fetch.mockImplementation((url) => Promise.resolve(String(url).endsWith('/print-detail')
+        ? jsonResponse({ error: { code: 'invoice_print_limit', message: 'Too many lines.' } }, 409)
+        : jsonResponse({ data: header })));
+      const result = await billingApi.getInvoice('invoice-1', { includeLines: true });
+      expect(result).toMatchObject({ patient_mrn: 'P-001', total_amount: 100, items: [] });
+      expect(result.patient_name).toBeFalsy();
+    });
+
+    it('does not mask a denied print projection as a valid invoice', async () => {
+      globalThis.fetch.mockImplementation((url) => Promise.resolve(String(url).endsWith('/print-detail')
+        ? jsonResponse({ error: { code: 'not_allowed', message: 'Denied' } }, 403)
+        : jsonResponse({ data: header })));
+      await expect(billingApi.getInvoice('invoice-1', { includeLines: true })).rejects.toThrow();
+    });
+  });
+
   it('loads receipt detail through Rust V2 receipt contracts without list-and-find fetching', async () => {
     const issuedAt = '2026-05-12T08:00:00Z';
     const expectedLine = { service_name: 'Service recorded at issuance', quantity: 2, unit_price: 50, total_price: 100, currency: 'GHS' };
@@ -1535,9 +1598,9 @@ describe('Rust V2 billing bridge', () => {
   });
 });
 
-function jsonResponse(body) {
+function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { 'content-type': 'application/json' },
   });
 }

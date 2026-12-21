@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import CashSessionsPage from '../CashSessionsPage';
 
-const fixtures = vi.hoisted(() => ({ user: null, detail: vi.fn(), record: vi.fn(), receipt: vi.fn() }));
+const fixtures = vi.hoisted(() => ({ user: null, session: null, close: vi.fn(), detail: vi.fn(), record: vi.fn(), receipt: vi.fn() }));
 
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: fixtures.user }),
@@ -41,12 +41,12 @@ vi.mock('@/features/billing/hooks', () => ({
     refetch: vi.fn(),
   }),
   useCurrentCashSession: () => ({
-    data: { session: null },
+    data: { session: fixtures.session },
     refetch: vi.fn(),
   }),
   useCashSessionTotals: () => ({ data: null }),
   useOpenCashSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useCloseCashSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCloseCashSession: () => ({ mutateAsync: fixtures.close, isPending: false }),
   useReviewCashSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -77,11 +77,32 @@ function renderPage() {
 describe('CashSessionsPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fixtures.session = null;
     fixtures.user = { role: 'admin' };
   });
 
   afterEach(() => {
     delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it('requires a valid explicit cash count and allows a confirmed zero', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    fixtures.session = { id: 'session-open', status: 'open', opened_at: '2026-05-12T08:00:00Z' };
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('button', { name: 'Close Session' }));
+    const amount = screen.getByRole('spinbutton', { name: /counted cash/i });
+    const submit = screen.getByRole('button', { name: 'Close session' });
+    expect(submit).toBeDisabled();
+    await user.type(amount, '0.001');
+    expect(submit).toBeDisabled();
+    expect(fixtures.close).not.toHaveBeenCalled();
+    await user.clear(amount);
+    await user.type(amount, '0');
+    await user.click(submit);
+    expect(fixtures.close).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'session-open', data: { counted_cash_amount: 0 },
+    });
   });
 
   it('requires explicit billing management authority for the Rust review action', () => {

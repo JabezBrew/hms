@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getWriteUncertaintySnapshot, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
+import { getNonAuditWriteUncertaintySnapshot, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
 import { same } from '../catalog/model';
 import { readReturnCredential, readStockTransferException, writeStockTransferException } from './exceptionApi';
@@ -48,7 +48,7 @@ export function useTransferExceptionReview({ row, scope, onRecorded, onReadState
   }, [remaining]);
 
   const submit = async ({ reason, drafts, allocation, count }) => {
-    const barrier = getWriteUncertaintySnapshot();
+    const barrier = getNonAuditWriteUncertaintySnapshot();
     if (operation.current || state.phase !== 'ready' || barrier.unavailable || barrier.entries.length) return;
     const lease = capture();
     if (!lease.isCurrent() || !state.lease.isCurrent()) { onReadState?.(); return; }

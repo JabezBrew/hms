@@ -103,6 +103,8 @@ export function getBoardSummary(boardData, patients) {
 
   return {
     totalPatients: summary.total_patients ?? summary.patients ?? boardData?.count ?? visiblePatients,
+    totalIsLowerBound: summary.total_patients == null && summary.patients == null &&
+      (boardData?.total_is_lower_bound === true || boardData?.count_exact === false),
     visiblePatients,
     openTasks: summary.open_tasks ?? summary.tasks_open ?? openTasks,
     overdueTasks: summary.overdue ?? summary.overdue_tasks ?? overdueTasks,

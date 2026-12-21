@@ -77,6 +77,8 @@ describe('InsuranceManagementPage Rust V2 guards', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Record reported policy' })).not.toBeInTheDocument();
     expect(screen.getByText('Ama Mensah')).toBeInTheDocument();
+    expect(screen.getByText(/Member and subscriber IDs are hidden/)).toBeInTheDocument();
+    expect(screen.queryByText('MEM-001')).not.toBeInTheDocument();
   });
 
   it('keeps patient insurance mutation controls available outside Rust V2 mode', () => {
@@ -87,5 +89,6 @@ describe('InsuranceManagementPage Rust V2 guards', () => {
     expect(screen.getByRole('button', { name: /add insurance/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /edit/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /delete/i })).toBeInTheDocument();
+    expect(screen.getByText('MEM-001')).toBeInTheDocument();
   });
 });

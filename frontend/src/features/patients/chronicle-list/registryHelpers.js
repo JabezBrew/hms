@@ -9,6 +9,18 @@ import {
 
 export const NO_CURRENT_ADMISSION_LOCATION_LABEL = 'Not admitted';
 
+// Matches validate_patient_registry_age_range in hms-api.
+export function getAgeRangeError({ ageMin, ageMax }) {
+  const valid = (value) => value === '' || (/^\d+$/.test(value) && Number(value) <= 130);
+  if (!valid(ageMin) || !valid(ageMax)) {
+    return 'Enter whole years from 0 to 130.';
+  }
+  if (ageMin !== '' && ageMax !== '' && Number(ageMin) > Number(ageMax)) {
+    return 'Maximum age must be at least the minimum age.';
+  }
+  return '';
+}
+
 export const createEmptyFilters = () => ({
   recordStatus: DEFAULT_RECORD_STATUS_FILTER,
   vitalStatus: DEFAULT_VITAL_STATUS_FILTER,

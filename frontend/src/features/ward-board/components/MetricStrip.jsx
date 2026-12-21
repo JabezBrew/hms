@@ -16,12 +16,12 @@ const METRIC_ACCENTS = {
 
 function Metric({ icon: Icon, label, value, accent }) {
   return (
-    <div className="flex items-center gap-2.5">
-      <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/60', METRIC_ACCENTS[accent])}>
+    <div className="flex min-w-0 items-center gap-2">
+      <span className={cn('hidden size-7 shrink-0 items-center justify-center rounded-md bg-muted/60 @[56rem]/board:flex', METRIC_ACCENTS[accent])}>
         <Icon className="size-3.5" aria-hidden="true" />
       </span>
       <div>
-        <p className={cn('font-mono text-xl font-semibold leading-none tabular-nums', METRIC_ACCENTS[accent])}>
+        <p className={cn('font-mono text-base font-semibold leading-none tabular-nums @[56rem]/board:text-xl', METRIC_ACCENTS[accent])}>
           {value ?? 0}
         </p>
         <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
@@ -34,14 +34,12 @@ export function MetricStrip({ summary, className }) {
   return (
     <div
       className={cn(
-        'flex flex-wrap items-center gap-x-5 gap-y-3 rounded-lg border border-border bg-card/70 px-4 py-3',
+        'grid grid-cols-3 gap-x-2 gap-y-2 rounded-lg border border-border bg-card/70 px-3 py-2 @[38rem]/board:grid-cols-6',
         className
       )}
       aria-label="Ward board metrics"
     >
-      <Metric icon={Users} label="Census" value={summary.totalPatients} accent="neutral" />
-
-      <span className="hidden h-6 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
+      <Metric icon={Users} label="Census" value={summary.totalIsLowerBound ? `${summary.totalPatients}+` : summary.totalPatients} accent="neutral" />
 
       <Metric
         icon={AlertTriangle}
@@ -61,8 +59,6 @@ export function MetricStrip({ summary, className }) {
         value={summary.dueMedications}
         accent={summary.dueMedications > 0 ? 'amber' : 'neutral'}
       />
-
-      <span className="hidden h-6 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
 
       <Metric
         icon={FlaskConical}

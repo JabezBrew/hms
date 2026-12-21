@@ -82,3 +82,14 @@ it.each(['summary', 'legacy copy', 'seeded timeline', 'independent timeline'])('
   const invoke = seam === 'independent timeline' ? () => patientsApi.getPatientChronicleTimeline(ids[1]) : () => patientsApi.getPatientChronicleStartup(ids[1]);
   await expect(invoke()).rejects.toBeDefined();
 });
+
+it('distinguishes orders sharing a UUID prefix and uses the same searchable ID on their results', async () => {
+  const secondId = ids[6];
+  const page = [order(), { ...order(), id: secondId, specimens: [] }];
+  fetch.mockResolvedValueOnce(json(page));
+  const orders = await laboratoryApi.getLabOrdersPaginated();
+  expect(orders.results.map(row => row.order_number)).toEqual([ids[0], secondId]);
+  fetch.mockResolvedValueOnce(json([result(), { ...result(), id: ids[7], order_id: secondId }]));
+  const results = await laboratoryApi.getLabResultsPaginated();
+  expect(results.results.map(row => row.order_number)).toEqual([ids[0], secondId]);
+});

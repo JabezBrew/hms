@@ -62,6 +62,7 @@ export function AdmissionPatientSection({
         Patient
       </Label>
       <SearchBar
+        id="patient"
         options={options}
         value={value}
         onChange={onChange}

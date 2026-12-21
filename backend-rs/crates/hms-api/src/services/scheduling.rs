@@ -349,8 +349,11 @@ impl SchedulingService {
         let (booking, manual_reason) = self.prepare_booking(ctx, payload).await?;
         let appointment = hms_db::scheduling::book_appointment(self.pool(), booking)
             .await
-            .map_err(|_| {
-                ApiError::conflict(
+            .map_err(|err| {
+                appointment_conflict(
+                    ctx,
+                    self.facility_id(),
+                    &err,
                     "appointment_booking_failed",
                     "Appointment could not be booked into the selected capacity.",
                 )
@@ -828,6 +831,33 @@ impl AppState {
     pub fn scheduling_service(&self) -> SchedulingService {
         SchedulingService::new(self.clone())
     }
+}
+
+// Only identify the specific refusal when the repository proved it before writing.
+// A lost response or an untyped database failure cannot establish a conflict.
+pub(super) fn appointment_conflict(
+    ctx: &hms_access::RequestContext,
+    facility_id: Uuid,
+    error: &anyhow::Error,
+    fallback_code: &'static str,
+    fallback_message: &'static str,
+) -> ApiError {
+    if matches!(
+        error.downcast_ref(),
+        Some(hms_db::care::BookingRejection::PatientOverlap)
+    ) && hms_access::require_patient_workflow_access(
+        ctx,
+        facility_id,
+        PermissionCode::AppointmentView,
+    )
+    .is_ok()
+    {
+        return ApiError::conflict(
+            "appointment_patient_overlap",
+            "This patient already has an appointment during that time. Choose another time.",
+        );
+    }
+    ApiError::conflict(fallback_code, fallback_message)
 }
 
 fn require_workflow_access(

@@ -94,6 +94,18 @@ async fn versioned_contact_details_patch_keeps_omissions_and_audits_only_changed
     ).await;
     let invalid = assert_json_status(invalid, StatusCode::BAD_REQUEST).await;
     assert!(invalid["error"]["details"]["phone_number"].is_array());
+    for field in ["phone_number", "emergency_contact_phone"] {
+        let invalid = call(
+            &app,
+            &owner,
+            Method::PATCH,
+            &path,
+            Some(json!({ "expected_version": version, (field): "abc" })),
+        )
+        .await;
+        let invalid = assert_json_status(invalid, StatusCode::BAD_REQUEST).await;
+        assert!(invalid["error"]["details"][field].is_array());
+    }
     let missing_version = call(
         &app,
         &owner,

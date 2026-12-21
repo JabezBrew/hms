@@ -143,6 +143,30 @@ describe('clinic Rust V2 read callers', () => {
     });
   });
 
+  it.each([['waiting', 1], ['called', 1], ['ready_checkout', 1], ['in_consultation', 0]])(
+    'counts only the cards shown for %s alongside visits already in care',
+    async (status, expected) => {
+      visitHookState.waitingRoom = [status, 'in_triage', 'triaged', 'on_hold', 'in_consultation'].map((visit_status, index) => ({
+        id: `visit-${index}`,
+        visit_id: `visit-${index}`,
+        patient_name: 'Synthetic visit',
+        queue_number: index + 1,
+        visit_status,
+        checked_in_at: '2026-01-01T10:00:00Z',
+      }));
+      renderWithQuery(
+        <Routes>
+          <Route path="/clinics/:clinicId/waiting-room" element={<ClinicWaitingRoomPage />} />
+        </Routes>,
+        '/clinics/clinic-1/waiting-room',
+      );
+      const heading = await screen.findByRole('heading', { name: 'Visits shown' });
+      expect(heading.parentElement.parentElement).toHaveTextContent(`${expected}Visits shown`);
+      expect(screen.queryAllByRole('article', { name: 'Synthetic visit' })).toHaveLength(expected);
+      if (!expected) expect(screen.getByText('No patients in waiting room')).toBeVisible();
+    },
+  );
+
   it('marks the targeted waiting-room visit from Omni Search route params', async () => {
     visitHookState.waitingRoom = [
       {

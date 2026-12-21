@@ -1,6 +1,7 @@
-import { useMemo, useRef } from 'react';
+import { Fragment, useMemo, useRef } from 'react';
 import { useVirtualizer, useWindowVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
+import { TableViewport } from './TableViewport';
 
 /* oxlint-disable react-doctor/prefer-tag-over-role --
  * This component intentionally exposes ARIA table semantics over virtualized
@@ -49,6 +50,8 @@ export function VirtualizedTable({
   rowClassName,
   getRowClassName,
   onRowClick,
+  stickyColumn,
+  renderRowDetails,
 }) {
   const hasRows = rows && rows.length > 0;
   const columnMetrics = useMemo(
@@ -66,14 +69,14 @@ export function VirtualizedTable({
   const gridTemplateColumns = useMemo(
     () =>
       columnMetrics
-        .map((column) => {
-          if (column.pixelWidth) {
-            return `minmax(0, ${Math.max(column.pixelWidth, 1)}fr)`;
-          }
-          return column.width || 'minmax(0, 1fr)';
+        .map((column, index) => {
+          const track = column.pixelWidth
+            ? `minmax(0, ${Math.max(column.pixelWidth, 1)}fr)`
+            : column.width || 'minmax(0, 1fr)';
+          return index + 1 === stickyColumn ? `var(--hms-pin-track, ${track})` : track;
         })
         .join(' '),
-    [columnMetrics]
+    [columnMetrics, stickyColumn]
   );
 
   const shouldVirtualize = hasRows && rows.length >= threshold;
@@ -89,7 +92,7 @@ export function VirtualizedTable({
   );
 
   const handleRowKeyDown = (event, row, index) => {
-    if (!isRowClickable) return;
+    if (!isRowClickable || event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onRowClick(row, index);
@@ -128,73 +131,82 @@ export function VirtualizedTable({
         width: '100%',
       };
 
-  if (!shouldVirtualize) {
+  // Both rendering modes keep details next to the selected row. Dynamic
+  // virtual row measurement must include the expansion, not just its trigger.
+  const renderRow = (row, index, virtualRow) => {
+    const key = rowKey ? rowKey(row, index) : index;
+    const details = renderRowDetails?.(row, index);
+    const content = (
+      <>
+        <div
+          role="row"
+          className={cn('grid border-t border-border/50', resolveRowClassName(row, index))}
+          style={{ gridTemplateColumns }}
+          onClick={isRowClickable ? () => onRowClick(row, index) : undefined}
+          onKeyDown={(event) => handleRowKeyDown(event, row, index)}
+          tabIndex={isRowClickable ? 0 : undefined}
+        >
+          {columnMetrics.map((column, columnIndex) => (
+            <div
+              key={column.key}
+              role="cell"
+              data-identity-cell={columnIndex + 1 === stickyColumn || undefined}
+              className={cn('min-w-0 px-3 py-2 text-sm', column.cellClassName)}
+            >
+              {column.render ? column.render(row, index) : row[column.key]}
+            </div>
+          ))}
+        </div>
+        {details && (
+          <div role="row">
+            <div role="cell" aria-colspan={columnMetrics.length} className="hms-table-detail-cell">
+              {details}
+            </div>
+          </div>
+        )}
+      </>
+    );
+    if (!virtualRow) return <Fragment key={key}>{content}</Fragment>;
+
     return (
       <div
-        className={cn("rounded-lg border border-border/60 overflow-x-auto", className)}
-        style={containerStyle}
+        key={key}
+        ref={virtualizer.measureElement}
+        data-index={index}
+        role="presentation"
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '100%',
+          transform: `translateY(${virtualRow.start - virtualScrollMargin}px)`,
+        }}
       >
-        <div role="table" style={desktopSurfaceStyle}>
-          <div
-            role="row"
-            className={cn("grid bg-muted/50 text-xs font-mono", headerClassName)}
-            style={{ gridTemplateColumns }}
-          >
-            {columnMetrics.map((column) => (
-              <div
-                key={column.key}
-                role="columnheader"
-                className={cn("min-w-0 px-3 py-2 text-muted-foreground", column.headerClassName)}
-              >
-                {column.header}
-              </div>
-            ))}
-          </div>
-          <div role="rowgroup">
-            {rows.map((row, index) => (
-              <div
-                key={rowKey ? rowKey(row, index) : index}
-                role="row"
-                className={cn("grid border-t border-border/50", resolveRowClassName(row, index))}
-                style={{ gridTemplateColumns }}
-                onClick={isRowClickable ? () => onRowClick(row, index) : undefined}
-                onKeyDown={(event) => handleRowKeyDown(event, row, index)}
-                tabIndex={isRowClickable ? 0 : undefined}
-              >
-                {columnMetrics.map((column) => (
-                  <div
-                    key={column.key}
-                    role="cell"
-                    className={cn("min-w-0 px-3 py-2 text-sm", column.cellClassName)}
-                  >
-                    {column.render ? column.render(row, index) : row[column.key]}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
+        {content}
       </div>
     );
-  }
+  };
 
   return (
-    <div
-      ref={parentRef}
-      className={cn("rounded-lg border border-border/60 overflow-x-auto", className)}
+    <TableViewport
+      viewportRef={parentRef}
+      stickyColumn={stickyColumn}
+      data-row-details={renderRowDetails ? true : undefined}
+      className={cn('rounded-lg border border-border/60 overflow-x-auto', className)}
       style={containerStyle}
     >
       <div role="table" style={desktopSurfaceStyle}>
         <div
           role="row"
-          className={cn("grid bg-muted/50 text-xs font-mono sticky top-0 z-10", headerClassName)}
+          className={cn('grid bg-muted/50 text-xs font-mono', shouldVirtualize && 'sticky top-0 z-10', headerClassName)}
           style={{ gridTemplateColumns }}
         >
-          {columnMetrics.map((column) => (
+          {columnMetrics.map((column, index) => (
             <div
               key={column.key}
               role="columnheader"
-              className={cn("min-w-0 px-3 py-2 text-muted-foreground", column.headerClassName)}
+              data-identity-cell={index + 1 === stickyColumn || undefined}
+              className={cn('min-w-0 px-3 py-2 text-muted-foreground', column.headerClassName)}
             >
               {column.header}
             </div>
@@ -202,50 +214,14 @@ export function VirtualizedTable({
         </div>
         <div
           role="rowgroup"
-          style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
+          style={shouldVirtualize ? { height: virtualizer.getTotalSize(), position: 'relative' } : undefined}
         >
-          {virtualRows.map((virtualRow) => {
-            const row = rows[virtualRow.index];
-            const key = rowKey ? rowKey(row, virtualRow.index) : virtualRow.index;
-
-            return (
-              <div
-                key={key}
-                ref={virtualizer.measureElement}
-                data-index={virtualRow.index}
-                role="presentation"
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  transform: `translateY(${virtualRow.start - virtualScrollMargin}px)`,
-                }}
-              >
-                <div
-                  role="row"
-                  className={cn("grid border-t border-border/50", resolveRowClassName(row, virtualRow.index))}
-                  style={{ gridTemplateColumns }}
-                  onClick={isRowClickable ? () => onRowClick(row, virtualRow.index) : undefined}
-                  onKeyDown={(event) => handleRowKeyDown(event, row, virtualRow.index)}
-                  tabIndex={isRowClickable ? 0 : undefined}
-                >
-                  {columnMetrics.map((column) => (
-                    <div
-                      key={column.key}
-                      role="cell"
-                      className={cn("min-w-0 px-3 py-2 text-sm", column.cellClassName)}
-                    >
-                      {column.render ? column.render(row, virtualRow.index) : row[column.key]}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+          {shouldVirtualize
+            ? virtualRows.map((item) => renderRow(rows[item.index], item.index, item))
+            : rows.map((row, index) => renderRow(row, index))}
         </div>
       </div>
-    </div>
+    </TableViewport>
   );
 }
 

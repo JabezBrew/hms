@@ -1,3 +1,4 @@
+import { InventorySearchFeedback } from '../../components/InventorySearchFeedback';
 import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,9 +12,10 @@ export function DirectoryFilters({ state, onChange, disabled, resetKey }) {
   useLayoutEffect(() => { setSearch(applied); setError(null); }, [applied, resetKey]);
   const submit = event => { event.preventDefault(); const value = search.trim(); if (new TextEncoder().encode(value).length > 160) { setError('Use a search of up to 160 UTF-8 bytes.'); return; } setError(null); setSearch(value); onChange({ ...state, search: value }); };
   return <form onSubmit={submit} className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_10rem_auto]">
-    <div className="grid min-w-0 gap-2 sm:col-span-2 lg:col-span-1"><Label htmlFor="catalog-search" className="leading-normal">Find an item by name or code</Label><Input id="catalog-search" value={search} onChange={event => setSearch(event.target.value)} disabled={disabled} autoComplete="off" /></div>
+    <div className="grid min-w-0 gap-2 sm:col-span-2 lg:col-span-1"><Label htmlFor="catalog-search" className="leading-normal">Find an item by name or code</Label><Input id="catalog-search" value={search} onChange={event => { setSearch(event.target.value); setError(null); }} disabled={disabled} autoComplete="off" /></div>
     <div className="grid min-w-0 gap-2"><Label htmlFor="catalog-status">Status</Label><Select value={state.status || 'all'} onValueChange={status => onChange({ ...state, status: status === 'all' ? '' : status })} disabled={disabled}><SelectTrigger id="catalog-status" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="all">All items</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="retired">Retired</SelectItem></SelectGroup></SelectContent></Select></div>
-    <Button type="submit" variant="outline" className="w-full lg:w-auto" disabled={disabled}>Search catalog</Button>{error && <p role="alert" className="text-sm text-destructive sm:col-span-2 lg:col-span-3">{error}</p>}
+    <Button type="submit" variant="outline" className="w-full lg:w-auto" disabled={disabled}>Search catalog</Button>
+    <InventorySearchFeedback draft={search} applied={state.search} error={error} />
   </form>;
 }
 export function CatalogPagination({ page, hasNext, onPrevious, onNext, busy, label = 'Catalog pages' }) {

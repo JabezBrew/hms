@@ -79,20 +79,15 @@ export function buildEncounterQueryParams({ activeTab, currentPage, filters }) {
     queryParams.status = filters.status;
   }
 
-  if (filters.type && filters.type !== 'all' && activeTab === 'all') {
-    queryParams.encounter_type = filters.type;
-  }
-
   return queryParams;
 }
 
-export function hasActiveEncounterFilters(filters, activeTab) {
+export function hasActiveEncounterFilters(filters) {
   return Boolean(
     filters.patient
     || filters.practitioner
     || filters.date
     || filters.status !== 'all'
-    || (filters.type !== 'all' && activeTab === 'all')
   );
 }
 
@@ -129,6 +124,8 @@ export function getEncounterTypeConfig(type) {
       return { label: 'Outpatient' };
     case 'emergency':
       return { label: 'Emergency' };
+    case 'triage':
+      return { label: 'Triage' };
     default:
       return { label: type || 'Encounter' };
   }

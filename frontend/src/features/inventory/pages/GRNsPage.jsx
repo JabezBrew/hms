@@ -31,6 +31,7 @@ import {
 } from '@/components/inventory';
 import { getGRNStatusConfig } from '@/components/inventory/grn-card-utils';
 import { InventoryPagination } from '@/features/inventory/components/InventoryPagination';
+import { ProcurementLink, StandaloneReceiptForm } from '../procurement/StandaloneRecords';
 import { useGRNs } from '@/features/inventory/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -207,8 +208,7 @@ function RustV2GRNNotice({ grnRejectionAvailable }) {
 
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      GRN rejection is not available in Rust V2 mode yet. GRN creation, inspection, and
-      acceptance remain available through generated /api/v2 contracts.
+      These notes track inspection and acceptance only. GRN rejection is unavailable here. To record delivery lots and post stock, <ProcurementLink />.
     </div>
   );
 }
@@ -262,7 +262,7 @@ function createGRNColumns({
   onAcceptGRN,
   onRejectGRN,
 }) {
-  return [
+  const columns = [
     {
       key: 'number',
       header: 'GRN #',
@@ -272,7 +272,7 @@ function createGRNColumns({
         return (
           <div className="flex items-center gap-2">
             <Package className="size-4 text-muted-foreground" />
-            <span className="font-mono text-sm font-medium text-primary">
+            <span className="break-all font-mono text-sm font-medium text-primary">
               {grn.grn_number || grn.number}
             </span>
             {hasQualityIssues && (
@@ -309,7 +309,7 @@ function createGRNColumns({
       width: '140px',
       render: (grn) => (
         grn.po_number ? (
-          <span className="text-sm font-mono text-muted-foreground">{grn.po_number}</span>
+          <span className="break-all text-sm font-mono text-muted-foreground">{grn.po_number}</span>
         ) : (
           <span className="text-sm text-muted-foreground">-</span>
         )
@@ -421,6 +421,7 @@ function createGRNColumns({
       },
     },
   ];
+  return isRustV2ApiMode() ? columns.filter(col => !['items', 'accepted'].includes(col.key)) : columns;
 }
 
 function GRNsTable({ grns, columns, hasActiveFilters, onOpenGRN, onCreateGRN }) {
@@ -465,17 +466,20 @@ function GRNsTable({ grns, columns, hasActiveFilters, onOpenGRN, onCreateGRN }) 
 }
 
 function CreateGRNSheet({ isOpen, initialPOId, onClose, onCreateSuccess }) {
+  const standalone = isRustV2ApiMode();
+  const ReceiptForm = standalone ? StandaloneReceiptForm : GRNForm;
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="sm:max-w-2xl overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-2xl">New Goods Received Note</SheetTitle>
           <SheetDescription>
-            Record received goods into your inventory.
+            {standalone ? 'A sent purchase order is required. These notes track inspection and acceptance only. Receiving stock is a separate step.' : 'Record received goods into your inventory.'}
           </SheetDescription>
         </SheetHeader>
         <SheetBody>
-          <GRNForm
+          {standalone && <p className="mb-4"><ProcurementLink /></p>}
+          <ReceiptForm
             initialPOId={initialPOId}
             onSuccess={onCreateSuccess}
             onCancel={onClose}
@@ -512,7 +516,7 @@ export default function GRNsPage() {
   } = useGRNs(queryParams);
 
   const grns = grnsData?.results || [];
-  const totalCount = grnsData?.count || 0;
+  const totalCount = grnsData?.count_exact === false ? `${grnsData.count}+` : (grnsData?.count || 0);
   const action = searchParams.get('action');
   const isCreateOpen = action === 'create';
   const initialPOId = searchParams.get('po') || '';

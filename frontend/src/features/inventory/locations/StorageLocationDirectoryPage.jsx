@@ -9,7 +9,7 @@ import { PageState } from '@/shared/components/page/PageState';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
+import { getNonAuditWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { storageLocationApi } from './api';
 import { storageLocationKeys } from './keys';
 import { useStorageLocationAccess } from './useStorageLocationAccess';
@@ -29,7 +29,7 @@ function Directory({ access, onDenied }) {
   const sourceToken = useMemo(() => ({ data: query.data, error: query.error, updatedAt: query.dataUpdatedAt }), [query.data, query.error, query.dataUpdatedAt]);
   const refresh = () => client.invalidateQueries({ queryKey: storageLocationKeys.all(access.scope) }, { throwOnError: true });
   const controller = useStorageLocationCommand(access.scope, access.canWrite, onDenied, refresh);
-  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot);
+  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getNonAuditWriteUncertaintySnapshot, getNonAuditWriteUncertaintySnapshot);
   const blocked = barrier.unavailable || barrier.entries.length > 0;
   const denied = query.error?.status === 403; useLayoutEffect(() => { if (denied) onDenied(); }, [denied, onDenied]);
   if (denied) return <Unavailable />;

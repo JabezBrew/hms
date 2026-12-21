@@ -16,6 +16,7 @@ import { BedAmenityPicker } from './BedAmenityPicker';
 
 export function BedAssignment({
   onBedSelect,
+  onWardChange,
   selectedBedId = null,
   wardId = null,
   wardData = null, // Pre-fetched ward data to avoid duplicate API calls
@@ -28,6 +29,7 @@ export function BedAssignment({
     <BedAssignmentContent
       key={contentKey}
       onBedSelect={onBedSelect}
+      onWardChange={onWardChange}
       selectedBedId={selectedBedId}
       wardId={wardId}
       wardData={wardData}
@@ -55,7 +57,6 @@ function bedAssignmentReducer(state, action) {
       return {
         ...state,
         wards: action.wards,
-        selectedWard: state.selectedWard || action.wards[0]?.id || null,
         loading: false,
         error: null,
       };
@@ -78,7 +79,7 @@ function bedAssignmentReducer(state, action) {
         error: 'Failed to load wards. Please try again.',
       };
     case 'select-ward':
-      return { ...state, selectedWard: action.wardId };
+      return { ...state, selectedWard: action.wardId, selectedSection: null, selectedAmenities: [] };
     case 'select-section':
       return { ...state, selectedSection: action.sectionId };
     case 'set-amenities':
@@ -92,6 +93,7 @@ function bedAssignmentReducer(state, action) {
 
 function BedAssignmentContent({
   onBedSelect,
+  onWardChange,
   selectedBedId,
   wardId,
   wardData,
@@ -187,6 +189,10 @@ function BedAssignmentContent({
 
   // Handle ward change
   const handleWardChange = (wardId) => {
+    if (wardId !== selectedWard) {
+      onBedSelect(null);
+      onWardChange?.(wardId);
+    }
     dispatch({ type: 'select-ward', wardId });
   };
 
@@ -268,11 +274,12 @@ function BedAssignmentContent({
         )}
 
         {/* Ward selection */}
-        <div className="space-y-2">
-          <label className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        {(!isWardPreSelected || onWardChange) && <div className="space-y-2">
+          <label htmlFor="admission-ward" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             {isWardPreSelected ? 'Ward' : 'Search for a Ward'}
           </label>
           <SearchBar
+            id="admission-ward"
             options={wardOptions}
             value={selectedWard}
             onChange={handleWardChange}
@@ -281,7 +288,7 @@ function BedAssignmentContent({
             emptyMessage="No wards found. Try a different search term."
             isLoading={searchLoading}
           />
-        </div>
+        </div>}
 
         {/* Advanced Filters */}
         {showAdvancedFilters && selectedWard && (
@@ -355,23 +362,25 @@ function BedAssignmentContent({
                 </p>
               </div>
             ) : (
-              <div aria-label="Available beds" className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-4">
+              <div aria-label="Available beds" className="grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-3">
                 {availableBeds.map(bed => (
                   <button
                     type="button"
                     key={bed.id}
                     aria-pressed={selectedBedId === bed.id}
-                    className={`h-24 border-2 rounded-md p-2 flex flex-col justify-between text-left cursor-pointer hover:shadow-md transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${getStatusColor(bed.status)} ${selectedBedId === bed.id ? 'ring-2 ring-primary' : ''}`}
-                    onClick={() => onBedSelect(bed)}
+                    className={`min-h-20 border-2 rounded-md p-2 flex flex-col justify-between text-left cursor-pointer hover:shadow-md transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${getStatusColor(bed.status)} ${selectedBedId === bed.id ? 'ring-2 ring-primary' : ''}`}
+                    onClick={() => onBedSelect(selectedBedId === bed.id ? null : bed)}
                   >
-                    <div className="flex justify-between items-start">
+                    <div className="flex flex-wrap justify-between items-start gap-1">
                       <span className="font-bold">{bed.bed_number}</span>
-                      <Badge variant="outline" className="text-xs">
-                        {bed.get_bed_type_display}
-                      </Badge>
+                      {bed.get_bed_type_display && (
+                        <Badge variant="outline" className="text-xs">{bed.get_bed_type_display}</Badge>
+                      )}
                     </div>
                     <div className="text-xs">
-                      ${bed.total_rate}/night
+                      {bed.total_rate != null && String(bed.total_rate).trim() && Number.isFinite(Number(bed.total_rate))
+                        ? `$${bed.total_rate}/night`
+                        : 'Rate unavailable'}
                     </div>
                   </button>
                 ))}

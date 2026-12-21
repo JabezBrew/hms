@@ -12,17 +12,19 @@ import {
 } from "@/components/ui/popover"
 import { useState } from "react";
 
-export function DatePicker({ id, date, setDate, className, placeholder = "Pick a date", dateFormat = "PP" }) {
+export function DatePicker({ id, date, setDate, className, placeholder = "Pick a date", dateFormat = "PP", closeOnSelect = false }) {
     // Use props or fallback to internal state
     const [internalDate, setInternalDate] = useState(null);
+    const [open, setOpen] = useState(false);
     const currentDate = date !== undefined ? date : internalDate;
     const handleDateChange = setDate || setInternalDate;
 
     return (
-        <Popover>
+        <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
                 <Button
                     id={id}
+                    type="button"
                     variant={"outline"}
                     className={cn(
                         "w-full justify-start text-left font-normal",
@@ -39,8 +41,12 @@ export function DatePicker({ id, date, setDate, className, placeholder = "Pick a
             <PopoverContent className="w-auto p-0 z-[200]" align="start">
                 <Calendar
                     mode="single"
+                    defaultMonth={currentDate || undefined}
                     selected={currentDate}
-                    onSelect={handleDateChange}
+                    onSelect={(selected) => {
+                        handleDateChange(selected);
+                        if (closeOnSelect) setOpen(false);
+                    }}
                     initialFocus
                 />
             </PopoverContent>

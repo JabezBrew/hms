@@ -22,7 +22,7 @@ export function EncounterFiltersPanel({
 }) {
   return (
     <div className={cn(
-      "bg-card border border-border rounded-2xl p-6",
+      "bg-card border border-border rounded-xl p-3",
       "animate-chronicle-enter"
     )}>
       <div className="flex items-center justify-between mb-4">
@@ -39,52 +39,56 @@ export function EncounterFiltersPanel({
           </Button>
         )}
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+          <Label htmlFor="encounter-filter-patient" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             Patient
           </Label>
           <Input
-            placeholder="Name or MRN..."
+            id="encounter-filter-patient"
+            placeholder="Name or MRN"
             value={filters.patient}
             onChange={(event) => onFilterChange('patient', event.target.value)}
-            className="font-mono text-sm"
+            className="w-full text-sm"
           />
         </div>
 
         <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+          <Label htmlFor="encounter-filter-practitioner" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             Practitioner
           </Label>
           <Input
-            placeholder="Name or employee ID..."
+            id="encounter-filter-practitioner"
+            placeholder="Name or ID"
             value={filters.practitioner}
             onChange={(event) => onFilterChange('practitioner', event.target.value)}
-            className="font-mono text-sm"
+            className="w-full text-sm"
           />
         </div>
 
         <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+          <Label htmlFor="encounter-filter-date" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             Date
           </Label>
           <DatePicker
+            id="encounter-filter-date"
             date={filters.date}
+            closeOnSelect
             setDate={(date) => onFilterChange('date', date)}
             placeholder="Select date"
-            className="font-mono text-sm"
+            className="w-full text-sm"
           />
         </div>
 
         <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+          <Label htmlFor="encounter-filter-status" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             Status
           </Label>
           <Select
             value={filters.status}
             onValueChange={(value) => onFilterChange('status', value)}
           >
-            <SelectTrigger className="font-mono text-sm">
+            <SelectTrigger id="encounter-filter-status" className="w-full text-sm">
               <SelectValue placeholder="All statuses" />
             </SelectTrigger>
             <SelectContent>
@@ -95,16 +99,16 @@ export function EncounterFiltersPanel({
           </Select>
         </div>
 
-        {activeTab === 'all' && (
+        {typeOptions.length > 1 && (
           <div className="space-y-2">
-            <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+            <Label htmlFor="encounter-filter-type" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
               Type
             </Label>
             <Select
-              value={filters.type}
+              value={activeTab}
               onValueChange={(value) => onFilterChange('type', value)}
             >
-              <SelectTrigger className="font-mono text-sm">
+              <SelectTrigger id="encounter-filter-type" className="w-full text-sm">
                 <SelectValue placeholder="All types" />
               </SelectTrigger>
               <SelectContent>

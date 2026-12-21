@@ -253,6 +253,7 @@ describe('FindOrRegisterPatientPage', () => {
     await fillIdentityForm(user);
     await user.click(screen.getByRole('button', { name: /Check for Existing Patient/i }));
     expect(await screen.findByText(/No matching records/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Matching Records (0)' })).toHaveFocus();
     await user.click(screen.getByRole('button', { name: /Continue New Registration/i }));
 
     await waitFor(() => {
@@ -362,10 +363,15 @@ describe('FindOrRegisterPatientPage', () => {
     await fillIdentityForm(user);
     await user.click(screen.getByRole('button', { name: /Check for Existing Patient/i }));
     expect(await screen.findByText('Ama Mensah')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Matching Records (1)' })).toHaveFocus();
+    expect(screen.getByText('MRN-001')).toBeVisible();
+    expect(screen.getByText('DOB 1989-04-15')).toBeVisible();
     await user.click(screen.getByRole('button', { name: /Review Profile/i }));
 
     expect(mocks.navigate).toHaveBeenCalledWith('/patients/patient-1/profile', {
-      state: { returnTo: expect.stringContaining('/patients/find-or-register') },
+      state: { returnTo: {
+        pathname: '/patients/find-or-register', search: '?lookup_id=lookup-1', hash: '', state: {},
+      } },
     });
   });
 });

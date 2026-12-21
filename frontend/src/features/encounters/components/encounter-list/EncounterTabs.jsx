@@ -12,8 +12,8 @@ export function EncounterTabs({
   tabs = ENCOUNTER_TABS,
 }) {
   return (
-    <Tabs defaultValue="all" value={activeTab} onValueChange={onTabChange}>
-      <TabsList className="bg-card border border-border rounded-xl p-1 h-auto">
+    <Tabs value={activeTab} onValueChange={onTabChange}>
+      <TabsList aria-label="Encounter type" className="h-auto flex-wrap border border-border bg-card p-1">
         {tabs.map((tab) => (
           <TabsTrigger
             key={tab.value}
@@ -26,7 +26,7 @@ export function EncounterTabs({
       </TabsList>
 
       {tabs.map((tab) => (
-        <TabsContent key={tab.value} value={tab.value} className="mt-6">
+        <TabsContent key={tab.value} value={tab.value} className="mt-2">
           <EncounterTable
             encounters={encounters}
             isLoading={isLoading}

@@ -108,7 +108,7 @@ function ResultEntryHeader({ order, onClose }) {
             Enter Lab Results
           </h2>
           {order && (
-            <p className="font-mono text-xs text-muted-foreground mt-0.5">
+            <p className="font-mono text-xs text-muted-foreground mt-0.5 [overflow-wrap:anywhere]">
               {order.order_number} &middot; {order.patient_name}
             </p>
           )}
@@ -545,7 +545,7 @@ const LabResultEntrySlideOverContent = ({
 
       if (!publisher.isCurrent()) return;
       toast.success("Results saved successfully", {
-        description: `Recorded ${validResults.length} result(s) for order ${order.order_number}`,
+        description: `Recorded ${validResults.length} result(s)`,
       });
 
       onSuccess?.();

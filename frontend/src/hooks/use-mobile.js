@@ -1,16 +1,11 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 
 
-const MOBILE_BREAKPOINT = 768
-
-export function useIsMobile() {
-  return useSyncExternalStore(
-    (notify) => {
-      const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-      mql.addEventListener("change", notify)
-      return () => mql.removeEventListener("change", notify)
-    },
-    () => window.innerWidth < MOBILE_BREAKPOINT,
-    () => false
-  )
+export function useIsMobile(query = '(width < 48rem)') {
+  const media = useMemo(() => typeof window === 'undefined' ? null : window.matchMedia(query), [query])
+  const subscribe = useCallback((notify) => {
+    media.addEventListener('change', notify)
+    return () => media.removeEventListener('change', notify)
+  }, [media])
+  return useSyncExternalStore(subscribe, () => media.matches, () => false)
 }

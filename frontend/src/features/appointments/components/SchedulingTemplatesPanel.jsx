@@ -24,6 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { TimePicker } from '@/components/ui/time-picker';
 import { cn } from '@/lib/utils';
 import { PageState } from '@/shared/components/page/PageState';
+import { SessionCapacityHint } from './SessionCapacityHint';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const EMPTY_SELECT_VALUE = '__none__';
@@ -107,7 +108,8 @@ function TemplateRows({ templates, isGenerating, onGenerate }) {
               </Badge>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              {template.start_time?.slice(0, 5)} - {template.end_time?.slice(0, 5)} - capacity {template.capacity}
+              {template.start_time?.slice(0, 5)} - {template.end_time?.slice(0, 5)} · {template.capacity}
+              {template.mode === 'fixed_slot' ? ' per slot' : ' per block'}
             </p>
           </div>
           <Button
@@ -226,10 +228,11 @@ function TemplateForm({
           />
         </div>
         <div>
-          <Label htmlFor="template-capacity">Capacity</Label>
+          <Label htmlFor="template-capacity">{form.mode === 'fixed_slot' ? 'Capacity per slot' : 'Block capacity'}</Label>
           <Input
             id="template-capacity"
             type="number"
+            required
             min="1"
             value={form.capacity}
             onChange={(event) => onField('capacity', event.target.value)}
@@ -241,6 +244,7 @@ function TemplateForm({
             <Input
               id="template-slot-minutes"
               type="number"
+              required
               min="1"
               value={form.slot_minutes}
               onChange={(event) => onField('slot_minutes', event.target.value)}
@@ -333,7 +337,8 @@ function TemplateForm({
           </div>
         </fieldset>
       </div>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <SessionCapacityHint form={form} />
         <Button type="submit" disabled={isCreating} className="gap-2">
           <Plus className="size-4" />
           Create Template

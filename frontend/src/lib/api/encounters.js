@@ -82,10 +82,10 @@ function mapUiEncounterStatus(status) {
 
 function normalizeEncounterType(value) {
   const normalized = String(value || 'outpatient').replace(/-/g, '_').toLowerCase();
-  if (['outpatient', 'emergency', 'triage'].includes(normalized)) {
+  if (['outpatient', 'inpatient', 'emergency', 'triage'].includes(normalized)) {
     return normalized;
   }
-  return 'outpatient';
+  throw new Error('Choose a valid encounter type.');
 }
 
 function unsupportedInRustV2(message) {

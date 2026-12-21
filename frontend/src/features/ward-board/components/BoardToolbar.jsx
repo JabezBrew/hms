@@ -25,6 +25,8 @@ export function BoardToolbar({
   searchEnabled = true,
   lockWardSelector = false,
   handoverActive = false,
+  summaryOpen = false,
+  summaryDisabled = false,
   summary,
   onViewChange,
   onSearchChange,
@@ -58,14 +60,14 @@ export function BoardToolbar({
     <div className={cn('sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-sm', className)}>
       <div className="flex min-h-12 flex-wrap items-center gap-3 px-4 py-2 sm:px-6">
         {searchEnabled && (
-          <div className="relative min-w-0 flex-1 max-w-sm">
+          <div className="relative min-w-0 flex-1 basis-56 max-w-sm">
             <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
               id="ward-board-search"
               type="search"
               value={searchValue}
               onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search patient, bed, MRN or task..."
+              placeholder="Patient, MRN, bed or ward"
               className="h-8 pl-8 font-mono text-xs"
               aria-label="Search ward board"
             />
@@ -120,7 +122,7 @@ export function BoardToolbar({
           </div>
         ) : null}
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button
             type="button"
             variant={handoverActive ? 'secondary' : 'outline'}
@@ -170,12 +172,16 @@ export function BoardToolbar({
           <Button
             type="button"
             variant="ghost"
-            size="icon"
+            size="sm"
             onClick={onOpenSummary}
+            disabled={summaryDisabled}
             aria-label="Board summary"
-            className="size-8"
+            aria-controls={summaryOpen ? 'ward-board-summary' : undefined}
+            aria-expanded={summaryOpen}
+            className="h-8 gap-1.5 px-2 text-xs"
           >
             <Settings2 className="size-3.5" aria-hidden="true" />
+            Summary
           </Button>
         </div>
       </div>

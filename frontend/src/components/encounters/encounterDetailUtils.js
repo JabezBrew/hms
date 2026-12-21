@@ -70,6 +70,12 @@ export const getEncounterTypeConfig = (type) => {
       badgeClass: 'bg-amber-500/10 text-amber-600 border-amber-500/30',
       icon: Calendar,
     },
+    triage: {
+      label: 'Triage',
+      shortLabel: 'Triage',
+      badgeClass: 'bg-amber-500/10 text-amber-600 border-amber-500/30',
+      icon: Activity,
+    },
     emergency: {
       label: 'Emergency Visit',
       shortLabel: 'Emergency',
@@ -96,14 +102,15 @@ export const buildEncounterTimelineEntries = (clinicalNotes) => {
 };
 
 export const getEncounterActionState = (encounter, rustV2Mode) => {
-  const canEdit = encounter.status === 'planned' || encounter.status === 'in-progress';
+  const isOpen = encounter.status === 'planned' || encounter.status === 'in-progress';
+  const canEdit = isOpen && (!rustV2Mode || ['outpatient', 'emergency', 'triage'].includes(encounter.encounter_type));
   const isActiveInpatient = encounter.encounter_type === 'inpatient'
     && encounter.status === 'in-progress'
     && !encounter.end_time;
 
   return {
     canEdit,
-    canCancel: canEdit,
+    canCancel: isOpen,
     canDischarge: !rustV2Mode && isActiveInpatient,
     dischargeHandledByAdmissionWorkflow: rustV2Mode && isActiveInpatient,
   };

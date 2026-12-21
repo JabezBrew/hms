@@ -14,6 +14,7 @@ const v2 = vi.hoisted(() => ({
   postTriageAssessment: vi.fn(),
   postPatientChartEntries: vi.fn(),
   getTriageClinicHandoff: vi.fn(),
+  getAppointmentById: vi.fn(),
   postTriageClinicHandoff: vi.fn(),
   getClinics: vi.fn(),
   getSchedulingServices: vi.fn(),
@@ -29,6 +30,8 @@ vi.mock('@/lib/api/v2/client', async (importOriginal) => ({
   ...await importOriginal(),
   v2Api: v2,
   v2ApiWithResponseValidation: (validate) => ({
+    postTriageAssessment: (...args) => v2.postTriageAssessment(...args).then((response) => { validate(response); return response; }),
+    postPatientChartEntries: (...args) => v2.postPatientChartEntries(...args).then((response) => { validate(response); return response; }),
     postTriageClinicHandoff: (...args) => v2.postTriageClinicHandoff(...args).then((response) => { validate(response); return response; }),
   }),
 }));
@@ -187,49 +190,119 @@ it('discards copied queue rows and an open assignment when the scope changes', a
   expect(v2.postTriageAssign).not.toHaveBeenCalled();
 });
 
-it('completes a staff-assigned assessment and records vitals under the exact visit context', async () => {
+async function openAssessment({ withVitalsPermission = true } = {}) {
   const assigned = row('assigned', 'assigned', { visit_id: 'synthetic-visit-assigned' });
+  if (withVitalsPermission) actor = {
+    ...actor,
+    adminAccess: { capabilities: ['clinical_documentation.manage'] },
+    accessContext: { permission_version: 1, features: ['encounters'], patient_visibility: ['full_clinical'] },
+  };
   v2.getTriageQueue.mockResolvedValue(page([assigned]));
   v2.postTriageAssessment.mockResolvedValue({ data: { ...assigned, status: 'completed' } });
-  v2.postPatientChartEntries.mockResolvedValue({ data: { id: 'synthetic-vital' } });
+  v2.postPatientChartEntries.mockImplementation(async (params, body) => ({
+    data: { id: 'synthetic-vital', ...params, ...body },
+  }));
   mount();
+  await userEvent.click((await findRow('Synthetic assigned')).getByRole('button', { name: 'Assess' }));
+  if (withVitalsPermission) fireEvent.change(screen.getByLabelText('Pulse (bpm)'), { target: { value: '80' } });
+}
 
-  const assignedRow = await findRow('Synthetic assigned');
-  await userEvent.click(assignedRow.getByRole('button', { name: 'Assess' }));
-  fireEvent.change(screen.getByLabelText('Pulse (bpm)'), { target: { value: '80' } });
-  await userEvent.click(screen.getByRole('button', { name: 'Save Assessment' }));
+const submitAssessment = () => userEvent.click(screen.getByRole('button', { name: 'Save Assessment' }));
 
-  await waitFor(() => expect(v2.postPatientChartEntries).toHaveBeenCalledExactlyOnceWith(
+it('confirms vitals under the exact visit context before completing an assigned assessment', async () => {
+  await openAssessment();
+  await submitAssessment();
+
+  expect(v2.postPatientChartEntries).toHaveBeenCalledExactlyOnceWith(
     { patient_id: 'synthetic-patient-assigned' },
     expect.objectContaining({ visit_id: 'synthetic-visit-assigned', encounter_id: 'synthetic-encounter-assigned', value: '80' }),
-    { signal: undefined },
-  ));
-  expect(v2.postTriageAssessment).toHaveBeenCalledExactlyOnceWith(
-    { id: 'assigned' }, { acuity: 'routine', notes: null }, { signal: undefined },
   );
+  await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledExactlyOnceWith(
+    { id: 'assigned' }, { acuity: 'routine', notes: null }, { signal: undefined },
+  ));
+  expect(v2.postPatientChartEntries).toHaveBeenCalledBefore(v2.postTriageAssessment);
 });
 
-it('does not follow a late assessment response with a write under a different session', async () => {
-  const assigned = row('assigned');
-  configureV2ApiClient({ getAccessToken: () => 'first-session' });
-  v2.getTriageQueue.mockResolvedValue(page([assigned]));
-  const reply = Promise.withResolvers();
-  v2.postTriageAssessment.mockReturnValue(reply.promise);
-  mount();
+it('keeps unconfirmed readings visible without completing triage or resubmitting any vitals', async () => {
+  await openAssessment();
+  fireEvent.change(screen.getByLabelText('Temperature (C)'), { target: { value: '37' } });
+  v2.postPatientChartEntries.mockRejectedValueOnce(new Error('Unavailable'));
+  await submitAssessment();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chronicle confirmed 1 of 2 readings');
+  expect(screen.getByRole('alert')).toHaveTextContent('temperature');
+  expect(screen.getByRole('link', { name: 'Review Chronicle' })).toHaveAttribute('href', '/patients/synthetic-patient-assigned?visit=synthetic-encounter-assigned');
+  expect(screen.getByLabelText('Pulse (bpm)')).toHaveValue(80);
+  expect(screen.getByRole('button', { name: 'Save Assessment' })).toBeDisabled();
+  expect(v2.postPatientChartEntries).toHaveBeenCalledTimes(2);
+  expect(v2.postTriageAssessment).not.toHaveBeenCalled();
+});
 
-  await userEvent.click((await findRow('Synthetic assigned')).getByRole('button', { name: 'Assess' }));
-  fireEvent.change(screen.getByLabelText('Pulse (bpm)'), { target: { value: '80' } });
-  await userEvent.click(screen.getByRole('button', { name: 'Save Assessment' }));
+it('requires the vital receipt to match the selected visit', async () => {
+  await openAssessment();
+  v2.postPatientChartEntries.mockImplementationOnce(async (params, body) => ({
+    data: { id: 'synthetic-vital', ...params, ...body, visit_id: 'other' },
+  }));
+  await submitAssessment();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chronicle confirmed 0 of 1');
+  expect(v2.postTriageAssessment).not.toHaveBeenCalled();
+});
+
+it('keeps a failed assessment open and never replays confirmed readings', async () => {
+  await openAssessment();
+  v2.postTriageAssessment.mockRejectedValueOnce(new Error('Unavailable'));
+  await submitAssessment();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Vitals were recorded');
+  expect(screen.getByLabelText('Pulse (bpm)')).toBeDisabled();
+  await submitAssessment();
+  await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledTimes(2));
+  expect(v2.postPatientChartEntries).toHaveBeenCalledOnce();
+});
+
+it('leaves completion unconfirmed when the reply belongs to another patient', async () => {
+  await openAssessment();
+  v2.postTriageAssessment.mockResolvedValueOnce({
+    data: row('completed', 'assigned', { visit_id: 'synthetic-visit-assigned', patient_id: 'other' }),
+  });
+  await submitAssessment();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Vitals were recorded');
+  expect(screen.getByLabelText('Pulse (bpm)')).toBeDisabled();
+  expect(v2.postTriageAssessment).toHaveBeenCalledOnce();
+});
+
+it('rejects notes over the Rust byte limit before any independent vital is sent', async () => {
+  await openAssessment();
+  fireEvent.change(screen.getByLabelText('Triage Notes'), { target: { value: 'é'.repeat(2001) } });
+  await submitAssessment();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Shorten the notes');
+  expect(v2.postPatientChartEntries).not.toHaveBeenCalled();
+  expect(v2.postTriageAssessment).not.toHaveBeenCalled();
+});
+
+it('allows acuity and notes alone when chart access is unavailable', async () => {
+  await openAssessment({ withVitalsPermission: false });
+  expect(screen.queryByLabelText('Pulse (bpm)')).toBeNull();
+  expect(screen.getByText(/Recording vitals requires/)).toBeVisible();
+  await submitAssessment();
   await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledOnce());
-  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  expect(v2.postPatientChartEntries).not.toHaveBeenCalled();
+});
 
+it('does not follow a late vital response with an assessment under a different session', async () => {
+  configureV2ApiClient({ getAccessToken: () => 'first-session' });
+  await openAssessment();
+  const reply = Promise.withResolvers();
+  v2.postPatientChartEntries.mockReturnValue(reply.promise);
+  await submitAssessment();
+  await waitFor(() => expect(v2.postPatientChartEntries).toHaveBeenCalledOnce());
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  const [params, body] = v2.postPatientChartEntries.mock.calls[0];
   await act(async () => {
     configureV2ApiClient({ getAccessToken: () => 'second-session' });
-    reply.resolve({ data: { ...assigned, status: 'completed' } });
+    reply.resolve({ data: { ...params, ...body, id: 'synthetic-vital' } });
     await reply.promise;
   });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(v2.postPatientChartEntries).not.toHaveBeenCalled();
+  expect(v2.postTriageAssessment).not.toHaveBeenCalled();
 });
 
 const clinic = { id: 'c9f80000-0000-4000-8000-000000000001', name: 'Synthetic clinic', is_active: true };
@@ -248,7 +321,7 @@ async function selectBookingField(label, value) {
   await userEvent.click(await screen.findByRole('option', { name: value }));
 }
 
-async function openClinicHandoff() {
+async function openClinicHandoff(current = null) {
   actor = {
     ...actor,
     adminAccess: { capabilities: ['appointment.manage', 'appointment.view', 'nursing.task.manage', 'patient.demographics.view'] },
@@ -256,7 +329,7 @@ async function openClinicHandoff() {
   };
   const completed = row('completed', handoffReceipt.triage_id, { visit_id: handoffReceipt.visit_id });
   v2.getTriageQueue.mockResolvedValue(page([completed]));
-  v2.getTriageClinicHandoff.mockResolvedValue({ data: null });
+  v2.getTriageClinicHandoff.mockResolvedValue({ data: current });
   v2.getClinics.mockResolvedValue(page([clinic]));
   v2.getSchedulingServices.mockResolvedValue(page([service]));
   v2.getClinicById.mockResolvedValue({ data: clinic });
@@ -265,11 +338,32 @@ async function openClinicHandoff() {
   mount('/triage?view=completed');
   await userEvent.click(await screen.findByRole('button', { name: 'Clinic handoff' }));
   expect(await screen.findByRole('dialog', { name: 'Clinic Handoff' })).toBeVisible();
+  if (current) return;
   await selectBookingField('Clinic', clinic.name);
   await selectBookingField('Service', service.name);
   fireEvent.change(screen.getByLabelText('Date (UTC)'), { target: { value: '2091-05-15' } });
   await selectBookingField('Session time (UTC)', /Synthetic session/);
 }
+
+it('identifies a cancelled handoff without replacing the original link', async () => {
+  v2.getAppointmentById.mockResolvedValue({ data: {
+    id: handoffReceipt.appointment_id, patient_id: 'synthetic-patient-' + handoffReceipt.triage_id, status: 'cancelled',
+  } });
+  await openClinicHandoff(handoffReceipt);
+  expect(await screen.findByText(/linked appointment was cancelled/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open linked appointment' })).toHaveAttribute('href', `/appointments/${handoffReceipt.appointment_id}`);
+  expect(screen.queryByRole('button', { name: /Book and link/ })).toBeNull();
+  expect(v2.postTriageClinicHandoff).not.toHaveBeenCalled();
+});
+
+it('does not report a status for a different patient', async () => {
+  v2.getAppointmentById.mockResolvedValue({ data: {
+    id: handoffReceipt.appointment_id, patient_id: 'other', status: 'cancelled',
+  } });
+  await openClinicHandoff(handoffReceipt);
+  expect(await screen.findByText(/status could not be confirmed/)).toBeVisible();
+  expect(screen.queryByText(/appointment was cancelled/)).toBeNull();
+});
 
 it('reviews current scheduling evidence and opens the exact clinic appointment linked to the assessed triage', async () => {
   v2.postTriageClinicHandoff.mockResolvedValue({ data: handoffReceipt });
@@ -277,6 +371,7 @@ it('reviews current scheduling evidence and opens the exact clinic appointment l
   await userEvent.click(screen.getByRole('button', { name: 'Book and link appointment' }));
 
   const appointment = await screen.findByRole('link', { name: 'Open linked appointment' });
+  expect(screen.getByText('Appointment linked to this triage assessment.')).toBeVisible();
   expect(appointment).toHaveAttribute('href', `/appointments/${handoffReceipt.appointment_id}`);
   expect(v2.getSchedulingAvailability).toHaveBeenCalledTimes(2);
   expect(v2.postTriageClinicHandoff).toHaveBeenCalledExactlyOnceWith(

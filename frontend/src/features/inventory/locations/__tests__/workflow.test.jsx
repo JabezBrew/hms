@@ -119,3 +119,14 @@ it('preserves readable historical unknown classifications without enabling unsup
 it.each([true,false])('shows registered stock navigation for an inventory role only when active=%s',async active=>{user.role='pharmacist';current={...current,is_active:active};mount();await screen.findByText(location.name);expect(Boolean(screen.queryByRole('button',{name:'View stock at '+location.name}))).toBe(active);});
 
 it('mounts the Rust route through its lazy governed page without mounting the legacy directory adapter',async()=>{mount(true);await screen.findByText(location.name);expect(queries).toHaveLength(1);expect(legacyDirectory).not.toHaveBeenCalled();expect(queries[0]).toEqual({limit:25,is_active:true});expect(screen.getByRole('button',{name:'Create location'})).toBeInTheDocument();expect(writes).toHaveLength(0);});
+
+it('identifies the chosen location before reviewing a retirement and moves focus to its fresh review', async () => {
+  mount();
+  const ev = userEvent.setup();
+  await ev.click(await screen.findByRole('button', { name: 'Retire ' + location.name }));
+  expect(screen.getByRole('dialog')).toHaveTextContent(location.name + ' (' + location.code + ')');
+  await ev.click(screen.getByRole('button', { name: 'Refresh and review change' }));
+  expect(await screen.findByText(/Check the details/)).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Confirm reviewed change' })).toBeDisabled();
+  expect(writes).toHaveLength(0);
+});

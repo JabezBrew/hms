@@ -17,7 +17,7 @@ export function MembershipTable({ label, rows, onRemove = null, changes = false,
   const visiblePage = Math.min(page, lastPage);
   if (!rows.length) return <p className="text-sm text-muted-foreground">No tests in this panel.</p>;
   return <div className="grid min-w-0 gap-3">
-    <Table aria-label={label} selectionMode="none">
+    <Table stickyColumn={1} aria-label={label} selectionMode="none">
       <TableHeader>
         <TableColumn id="test" isRowHeader>Test</TableColumn>
         <TableColumn id="specimen">Specimen and unit</TableColumn>

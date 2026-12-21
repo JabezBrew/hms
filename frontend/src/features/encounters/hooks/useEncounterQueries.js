@@ -1,5 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { encountersApi } from '@/features/encounters/api';
+import { useAuth } from '@/lib/auth';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 import { useSearchQuery } from '@/hooks/useSearchQuery';
 import { createKeyFactory } from '@/shared/lib/queryKeys';
 import { invalidateQueryKeys } from '@/shared/lib/queryInvalidation';
@@ -11,7 +13,7 @@ const baseKeys = createKeyFactory('encounters');
 export const encounterKeys = {
   ...baseKeys,
   forPatient: (patientId) => [...encounterKeys.all, 'forPatient', hashQueryValue(String(patientId || 'none'))],
-  listFingerprint: (fingerprint) => [...encounterKeys.lists(), fingerprint],
+  listFingerprint: (scope, fingerprint) => [...encounterKeys.lists(), scope, fingerprint],
   patients: () => [...encounterKeys.all, 'patients'],
   practitioners: () => [...encounterKeys.all, 'practitioners'],
 };
@@ -23,12 +25,12 @@ function fingerprintFilters(filters = {}) {
       accumulator[key] = filters[key];
       return accumulator;
     }, {}));
-  let hash = 2166136261;
-  for (let index = 0; index < stable.length; index += 1) {
-    hash ^= stable.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash.toString(36);
+  return hashQueryValue(stable);
+}
+
+function useEncounterScope() {
+  const { user } = useAuth();
+  return useAuthScope(user);
 }
 
 function normalizeIdentifier(value) {
@@ -103,8 +105,9 @@ export function invalidateEncounterMutationQueries(queryClient, { encounterId, p
  * @returns {Object} Query result
  */
 export function useEncounters(filters = {}, options = {}) {
+  const scope = useEncounterScope();
   return useQuery({
-    queryKey: encounterKeys.listFingerprint(fingerprintFilters(filters)),
+    queryKey: encounterKeys.listFingerprint(scope, fingerprintFilters(filters)),
     queryFn: ({ signal }) => encountersApi.getEncounters(filters, { signal }),
     staleTime: 60 * 1000, // 60 seconds - matches backend cache timeout
     ...options,
@@ -292,12 +295,14 @@ export function useCancelEncounter() {
  * @returns {Object} Search query result
  */
 export function useSearchPatientsForEncounter(options = {}) {
+  const scope = useEncounterScope();
   return useSearchQuery(
-    [...encounterKeys.patients(), 'search'],
+    [...encounterKeys.patients(), scope, 'search'],
     (query, requestOptions) => encountersApi.searchPatients(query, requestOptions),
     {
       staleTime: 1 * 60 * 1000, // Search results stale after 1 minute
       ...options,
+      queryKeyForTerm: hashQueryValue,
     }
   );
 }
@@ -309,12 +314,14 @@ export function useSearchPatientsForEncounter(options = {}) {
  * @returns {Object} Search query result
  */
 export function useSearchPractitioners(doctorsOnly = false, options = {}) {
+  const scope = useEncounterScope();
   return useSearchQuery(
-    [...encounterKeys.practitioners(), 'search', { doctorsOnly }],
+    [...encounterKeys.practitioners(), scope, 'search', { doctorsOnly }],
     (query, requestOptions) => encountersApi.searchPractitioners(query, doctorsOnly, requestOptions),
     {
       staleTime: 5 * 60 * 1000, // Practitioners list changes less frequently
       ...options,
+      queryKeyForTerm: hashQueryValue,
     }
   );
 }

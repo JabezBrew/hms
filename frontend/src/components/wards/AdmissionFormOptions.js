@@ -22,8 +22,12 @@ export function buildAdmissionPatientOptions(patients) {
       name = patient.user.full_name;
     }
 
+    const code = patient.medical_record_number || patient.patient_code;
+    const dob = patient.date_of_birth || patient.birth_date;
+    const detail = [code && `MRN ${code}`, dob && `DOB ${dob}`].filter(Boolean).join(' · ');
     return (id && id !== '' && id !== 0) ? [{
       label: name,
+      detail,
       value: id,
     }] : [];
   }) : [];

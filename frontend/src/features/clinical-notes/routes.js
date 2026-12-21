@@ -1,10 +1,13 @@
 import { lazy } from 'react'
 import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { ROLES } from '@/shared/constants/roles'
 import { NOTE_TEMPLATE_CATALOG_PATH, noteTemplateCatalogRouteAccess } from './templateAccess'
 
 const CreateClinicalNotePage = lazy(() => import('./pages/CreateClinicalNotePage'))
-const TemplateListPage = lazy(() => import('./pages/TemplateListPage'))
+const TemplateListPage = lazy(() => isRustV2ApiMode()
+  ? import('./pages/RustTemplateCatalogPage')
+  : import('./pages/TemplateListPage'))
 
 const CLINICAL_NOTES_BREADCRUMB = { label: 'Clinical Notes', path: NOTE_TEMPLATE_CATALOG_PATH }
 

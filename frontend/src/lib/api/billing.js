@@ -603,6 +603,32 @@ async function findV2InvoicePrintDetail(id, options, isCurrent) {
   };
 }
 
+// The header owns the ledger and care context (including patient-share rules).
+// Only the separately authorized print projection includes the issued lines
+// and display name. Read both in parallel for the detail page, never per row.
+async function findV2InvoiceWithItems(id, options) {
+  const isCurrent = captureBillingPrintRead();
+  const [header, detail] = await Promise.all([
+    findV2Invoice(id, options),
+    findV2InvoicePrintDetail(id, options, isCurrent).catch((error) => {
+      if (error?.status === 409 && error?.data?.error?.code === 'invoice_print_limit') return null;
+      throw error;
+    }),
+  ]);
+  if (!isCurrent() || !header.patient_id || !header.patient_code
+    || (detail && (header.patient_code !== detail.patient_code
+      || header.invoice_number !== detail.invoice_number
+      || header.currency !== detail.currency
+      || header.gross_amount_minor !== detail.gross_amount_minor))) {
+    throw new Error('The selected invoice details could not be confirmed.');
+  }
+  return {
+    ...header,
+    patient_name: detail?.patient_name !== header.patient_code ? detail?.patient_name : null,
+    items: detail?.items ?? [],
+  };
+}
+
 async function getV2Receipt(id, options = {}) {
   const response = await v2Api.getBillingReceiptById(
     { id },
@@ -789,6 +815,7 @@ export const billingApi = {
   getInvoice: async (id, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
+        if (options.includeLines) return await findV2InvoiceWithItems(id, options);
         return await findV2Invoice(id, options);
       }
 
@@ -1705,20 +1732,34 @@ export const billingApi = {
 
   /**
    * Get receipt details for printing (includes invoice items)
-   * @param {string} receiptId - Receipt ID
+   * @param {string} [receiptId] - Receipt ID, absent on Rust payment list rows
+   * @param {Object} [options] - Selected payment and optional abort signal
    * @returns {Promise<Object>} Receipt data and available invoice details
    */
   getReceiptPrintDetail: async (receiptId, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
         const receiptReadCurrent = captureBillingPrintRead();
-        const receipt = await getV2Receipt(receiptId, options);
-        if (!receiptReadCurrent() || receipt.id !== receiptId || !receipt.invoice_id
+        const { payment } = options;
+        if (!receiptId && (!payment?.id || !payment.receipt_number)) {
+          throw new Error('The payment receipt could not be confirmed.');
+        }
+        // Payment history carries a receipt number but no receipt UUID. Use
+        // the authorized payment lookup, without a list scan or a write.
+        const receipt = receiptId
+          ? await getV2Receipt(receiptId, options)
+          : await getV2ReceiptByPayment(payment.id, options);
+        if (!receiptReadCurrent() || !receipt.id || (receiptId && receipt.id !== receiptId) || !receipt.invoice_id
+          || (payment && (receipt.payment_id !== payment.id
+            || receipt.invoice_id !== payment.invoice_id || receipt.receipt_number !== payment.receipt_number
+            || receipt.amount_minor !== payment.amount_minor || receipt.currency !== payment.currency))
           || !Number.isSafeInteger(receipt.amount_minor) || !/^[A-Z]{3}$/.test(receipt.currency)) {
           throw new Error('The payment receipt could not be confirmed.');
         }
         const invoice = await findV2InvoicePrintDetail(receipt.invoice_id, options, receiptReadCurrent);
-        if (invoice.currency !== receipt.currency) {
+        if (!receiptReadCurrent() || invoice.currency !== receipt.currency
+          || (payment?.invoice_number && payment.invoice_number !== invoice.invoice_number)
+          || (payment?.patient_code && payment.patient_code !== invoice.patient_code)) {
           throw new Error('The invoice linked to this receipt could not be confirmed.');
         }
 
@@ -2272,7 +2313,7 @@ export const billingApi = {
    * @param {number} params.page_size - Page size
    * @returns {Promise<Object>} Paginated patient insurance records
    */
-  getPatientInsurances: async (params = {}) => {
+  getPatientInsurances: async (params = {}, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
         const query = {
@@ -2289,22 +2330,23 @@ export const billingApi = {
               method: 'POST',
               path: '/api/v2/billing/patient-insurances/search',
               body: query,
-              signal: params.signal,
+              signal: options.signal ?? params.signal,
             })
           : await v2Api.getBillingPatientInsurances({
               query,
-              signal: params.signal,
+              signal: options.signal ?? params.signal,
             });
         return v2Page(response, params, (insurance) => insurance, BILLING_LIST_SCOPES.patientInsurances);
       }
 
       const queryString = new URLSearchParams(params).toString();
       const endpoint = `/billing/patient-insurances/${queryString ? `?${queryString}` : ''}`;
-      return await apiClient.getWithPagination(endpoint, { signal: params.signal });
+      return await apiClient.getWithPagination(endpoint, { signal: options.signal ?? params.signal });
     } catch (error) {
       if (isRustV2ApiMode()) {
         rethrowV2Error(error, 'Failed to fetch patient insurances');
       }
+      rethrowAbortError(error);
       throw new Error(handleApiError(error, 'Failed to fetch patient insurances'));
     }
   },

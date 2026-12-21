@@ -37,13 +37,14 @@ export const inventoryKeys = {
   locations: () => [...inventoryKeys.all, 'locations'],
   scopedLocationList: (scope, filters) => [...inventoryKeys.locations(), 'scoped-list', scope, hashQueryValue(JSON.stringify(filters))],
   locationList: (filters) => [...inventoryKeys.locations(), 'list', { filters }],
-  locationDetail: (id) => [...inventoryKeys.locations(), 'detail', id],
+  locationDetail: (id, scope) => [...inventoryKeys.locations(), 'detail', id, ...(scope ? [scope] : [])],
   locationStock: (id) => [...inventoryKeys.locations(), 'stock', id],
   locationsByType: (type) => [...inventoryKeys.locations(), 'byType', type],
 
   // Inventory Items
   items: () => [...inventoryKeys.all, 'items'],
-  itemList: (filters) => [...inventoryKeys.items(), 'list', {
+  itemList: (filters, scope) => [...inventoryKeys.items(), 'list', {
+    ...(scope ? { scope } : {}),
     filters: filters?.search ? { ...filters, search: hashQueryValue(filters.search) } : filters,
   }],
   itemDetail: (id) => [...inventoryKeys.items(), 'detail', id],
@@ -311,9 +312,10 @@ export function useStorageLocations(filters = {}, { scope, enabled = true } = {}
  * @param {string} id - Location ID
  * @returns {Object} Query result
  */
-export function useStorageLocation(id) {
+export function useStorageLocation(id, { scope } = {}) {
   return useQuery({
-    queryKey: inventoryKeys.locationDetail(id),
+    queryKey: inventoryKeys.locationDetail(id, scope),
+    ...(scope ? { retry: false, staleTime: 0, gcTime: 0 } : {}),
     queryFn: ({ signal }) => inventoryApi.getStorageLocation(id, { signal }),
     enabled: !!id,
   });
@@ -404,9 +406,9 @@ export function useDeleteStorageLocation() {
  * TanStack Query can abort an obsolete fetch before the next term settles.
  * @returns {Object} Query result
  */
-export function useInventoryItems(filters = {}) {
+export function useInventoryItems(filters = {}, { scope } = {}) {
   return useQuery({
-    queryKey: inventoryKeys.itemList(filters),
+    queryKey: inventoryKeys.itemList(filters, scope),
     queryFn: filters === null ? skipToken : ({ signal }) => inventoryApi.getInventoryItems(filters, { signal }),
     staleTime: 30 * 1000,
   });

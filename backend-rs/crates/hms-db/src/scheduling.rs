@@ -5,8 +5,10 @@ use hms_domain::scheduling::{
     BookableSessionTemplateListItem, BookableUnitType, GenerateBookableSessionsResponse,
     SchedulingExceptionItem, SlotCapacity,
 };
+use sqlx::postgres::types::PgRange;
 use sqlx::{FromRow, Postgres, QueryBuilder};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 use uuid::Uuid;
 
 use crate::codec;
@@ -150,7 +152,8 @@ struct BookableSessionRow {
     ends_at: DateTime<Utc>,
     slot_minutes: Option<i32>,
     capacity: i32,
-    booked_count: i64,
+    bookings: Vec<PgRange<DateTime<Utc>>>,
+    blocks: Vec<PgRange<DateTime<Utc>>>,
     allow_overbooking: bool,
     overbook_limit: i32,
     is_active: bool,
@@ -178,13 +181,6 @@ struct BookableSessionTemplateRow {
     overbook_limit: i32,
     is_active: bool,
     created_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, FromRow)]
-struct AppointmentWindowRow {
-    clinic_session_id: Uuid,
-    starts_at: DateTime<Utc>,
-    ends_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -276,6 +272,59 @@ pub async fn create_bookable_service(
     Ok(bookable_service_from_row(row))
 }
 
+// Keep the list, availability and newly created session responses on one
+// snapshot and the same rules. Like care::reserve_booking_time, an active
+// booking in another session (or manually booked) occupies its practitioner.
+// Return only intervals to this repository, never patient or exception detail.
+macro_rules! session_projection {
+    () => {
+        r#"
+        clinic_sessions.id,
+        clinic_sessions.source_template_id,
+        clinic_sessions.clinic_id,
+        clinic_sessions.service_code,
+        clinic_sessions.practitioner_user_id,
+        clinic_sessions.owner_type,
+        clinic_sessions.owner_id,
+        clinic_sessions.name,
+        clinic_sessions.mode,
+        clinic_sessions.starts_at,
+        clinic_sessions.ends_at,
+        clinic_sessions.slot_minutes,
+        clinic_sessions.capacity,
+        ARRAY(
+            SELECT tstzrange(a.starts_at, a.ends_at, '[)')
+            FROM appointments a
+            WHERE a.facility_id = clinic_sessions.facility_id
+              AND a.clinic_session_id = clinic_sessions.id
+              AND a.status IN ('scheduled', 'checked_in')
+        ) AS bookings,
+        ARRAY(
+            SELECT tstzrange(b.starts_at, b.ends_at, '[)')
+            FROM appointment_blocked_times b
+            WHERE b.facility_id = clinic_sessions.facility_id
+              AND b.starts_at < clinic_sessions.ends_at
+              AND b.ends_at > clinic_sessions.starts_at
+              AND (b.clinic_session_id = clinic_sessions.id
+                   OR b.practitioner_user_id = clinic_sessions.practitioner_user_id)
+            UNION ALL
+            SELECT tstzrange(elsewhere.starts_at, elsewhere.ends_at, '[)')
+            FROM appointments elsewhere
+            WHERE elsewhere.facility_id = clinic_sessions.facility_id
+              AND elsewhere.practitioner_user_id = clinic_sessions.practitioner_user_id
+              AND elsewhere.clinic_session_id IS DISTINCT FROM clinic_sessions.id
+              AND elsewhere.status IN ('scheduled', 'checked_in')
+              AND elsewhere.starts_at < clinic_sessions.ends_at
+              AND elsewhere.ends_at > clinic_sessions.starts_at
+        ) AS blocks,
+        clinic_sessions.allow_overbooking,
+        clinic_sessions.overbook_limit,
+        clinic_sessions.is_active,
+        clinic_sessions.created_at
+        "#
+    };
+}
+
 pub async fn list_bookable_sessions(
     pool: &PgPool,
     facility_id: Uuid,
@@ -297,10 +346,7 @@ pub async fn list_bookable_sessions(
         query.push(")");
     }
 
-    query.push(
-        " GROUP BY clinic_sessions.id
-          ORDER BY clinic_sessions.starts_at ASC, clinic_sessions.id ASC LIMIT ",
-    );
+    query.push(" ORDER BY clinic_sessions.starts_at ASC, clinic_sessions.id ASC LIMIT ");
     query.push_bind(limit);
 
     let rows = query
@@ -343,7 +389,7 @@ pub async fn create_bookable_session(
     }
     crate::appointment_types::retain_active_types_tx(&mut transaction, session.facility_id, &types)
         .await?;
-    let row = sqlx::query_as::<_, BookableSessionRow>(
+    let row = sqlx::query_as::<_, BookableSessionRow>(concat!(
         r#"
         INSERT INTO clinic_sessions (
             id,
@@ -365,26 +411,9 @@ pub async fn create_bookable_session(
             created_by_user_id
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-        RETURNING id,
-                  source_template_id,
-                  clinic_id,
-                  service_code,
-                  practitioner_user_id,
-                  owner_type,
-                  owner_id,
-                  name,
-                  mode,
-                  starts_at,
-                  ends_at,
-                  slot_minutes,
-                  capacity,
-                  0::bigint AS booked_count,
-                  allow_overbooking,
-                  overbook_limit,
-                  is_active,
-                  created_at
-        "#,
-    )
+        RETURNING "#,
+        session_projection!()
+    ))
     .bind(session.id)
     .bind(session.facility_id)
     .bind(session.source_template_id)
@@ -678,7 +707,8 @@ pub async fn cancel_bookable_session(
                updated.ends_at,
                updated.slot_minutes,
                updated.capacity,
-               0::bigint AS booked_count,
+               ARRAY[]::tstzrange[] AS bookings,
+               ARRAY[]::tstzrange[] AS blocks,
                updated.allow_overbooking,
                updated.overbook_limit,
                updated.is_active,
@@ -741,40 +771,8 @@ pub async fn list_availability(
     facility_id: Uuid,
     filters: AvailabilityFilters,
 ) -> anyhow::Result<Vec<AvailabilitySlot>> {
-    let sessions = availability_sessions(pool, facility_id, &filters).await?;
-    if sessions.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let session_ids: Vec<Uuid> = sessions.iter().map(|session| session.id).collect();
-    let practitioner_ids: Vec<Uuid> = sessions
-        .iter()
-        .filter_map(|session| session.practitioner_user_id)
-        .collect();
-    let appointments = appointment_windows(
-        pool,
-        facility_id,
-        &session_ids,
-        filters.starts_at,
-        filters.ends_before,
-    )
-    .await?;
-    let exceptions = exception_windows(
-        pool,
-        facility_id,
-        &session_ids,
-        &practitioner_ids,
-        filters.starts_at,
-        filters.ends_before,
-    )
-    .await?;
-
-    Ok(build_availability_slots(
-        sessions,
-        appointments,
-        exceptions,
-        filters.limit,
-    ))
+    let rows = availability_sessions(pool, facility_id, &filters).await?;
+    build_availability_slots(rows, &filters)
 }
 
 pub async fn create_exception(
@@ -1051,33 +1049,11 @@ pub async fn record_manual_booking_history(
 }
 
 fn bookable_session_query() -> QueryBuilder<'static, Postgres> {
-    QueryBuilder::new(
-        r#"
-        SELECT clinic_sessions.id,
-               clinic_sessions.source_template_id,
-               clinic_sessions.clinic_id,
-               clinic_sessions.service_code,
-               clinic_sessions.practitioner_user_id,
-               clinic_sessions.owner_type,
-               clinic_sessions.owner_id,
-               clinic_sessions.name,
-               clinic_sessions.mode,
-               clinic_sessions.starts_at,
-               clinic_sessions.ends_at,
-               clinic_sessions.slot_minutes,
-               clinic_sessions.capacity,
-               COUNT(appointments.id)::bigint AS booked_count,
-               clinic_sessions.allow_overbooking,
-               clinic_sessions.overbook_limit,
-               clinic_sessions.is_active,
-               clinic_sessions.created_at
-        FROM clinic_sessions
-        LEFT JOIN appointments
-          ON appointments.facility_id = clinic_sessions.facility_id
-         AND appointments.clinic_session_id = clinic_sessions.id
-         AND appointments.status IN ('scheduled', 'checked_in')
-        "#,
-    )
+    QueryBuilder::new(concat!(
+        "SELECT ",
+        session_projection!(),
+        " FROM clinic_sessions"
+    ))
 }
 
 fn bookable_session_template_query() -> QueryBuilder<'static, Postgres> {
@@ -1316,7 +1292,7 @@ async fn insert_generated_session(
     let session_id = Uuid::new_v4();
     let starts_at = date.and_time(template.start_time).and_utc();
     let ends_at = date.and_time(template.end_time).and_utc();
-    let row = sqlx::query_as::<_, BookableSessionRow>(
+    let row = sqlx::query_as::<_, BookableSessionRow>(concat!(
         r#"
         INSERT INTO clinic_sessions (
             id,
@@ -1341,26 +1317,9 @@ async fn insert_generated_session(
         ON CONFLICT (facility_id, source_template_id, starts_at)
         WHERE source_template_id IS NOT NULL
         DO NOTHING
-        RETURNING id,
-                  source_template_id,
-                  clinic_id,
-                  service_code,
-                  practitioner_user_id,
-                  owner_type,
-                  owner_id,
-                  name,
-                  mode,
-                  starts_at,
-                  ends_at,
-                  slot_minutes,
-                  capacity,
-                  0::bigint AS booked_count,
-                  allow_overbooking,
-                  overbook_limit,
-                  is_active,
-                  created_at
-        "#,
-    )
+        RETURNING "#,
+        session_projection!()
+    ))
     .bind(session_id)
     .bind(facility_id)
     .bind(template.id)
@@ -1393,7 +1352,7 @@ async fn availability_sessions(
     pool: &PgPool,
     facility_id: Uuid,
     filters: &AvailabilityFilters,
-) -> anyhow::Result<Vec<BookableSessionListItem>> {
+) -> anyhow::Result<Vec<BookableSessionRow>> {
     let mut query = bookable_session_query();
     query.push(" WHERE clinic_sessions.facility_id = ");
     query.push_bind(facility_id);
@@ -1422,201 +1381,135 @@ async fn availability_sessions(
         apply_service_filter(&mut query, facility_id, service_id);
     }
 
-    query.push(
-        " GROUP BY clinic_sessions.id
-          ORDER BY clinic_sessions.starts_at ASC, clinic_sessions.id ASC LIMIT ",
-    );
+    query.push(" ORDER BY clinic_sessions.starts_at ASC, clinic_sessions.id ASC LIMIT ");
     query.push_bind(filters.limit);
 
-    let rows = query
+    Ok(query
         .build_query_as::<BookableSessionRow>()
         .fetch_all(pool)
-        .await?;
-    rows.into_iter().map(bookable_session_from_row).collect()
+        .await?)
 }
 
-async fn appointment_windows(
-    pool: &PgPool,
-    facility_id: Uuid,
-    session_ids: &[Uuid],
-    starts_at: DateTime<Utc>,
-    ends_before: DateTime<Utc>,
-) -> anyhow::Result<Vec<AppointmentWindowRow>> {
-    sqlx::query_as::<_, AppointmentWindowRow>(
-        r#"
-        SELECT clinic_session_id,
-               starts_at,
-               ends_at
-        FROM appointments
-        WHERE facility_id = $1
-          AND clinic_session_id = ANY($2)
-          AND status IN ('scheduled', 'checked_in')
-          AND starts_at < $4
-          AND ends_at > $3
-        "#,
-    )
-    .bind(facility_id)
-    .bind(session_ids)
-    .bind(starts_at)
-    .bind(ends_before)
-    .fetch_all(pool)
-    .await
-    .map_err(Into::into)
+struct SlotRun {
+    first: i64,
+    end: i64,
+    blocked: bool,
+    capacity: SlotCapacity,
 }
 
-async fn exception_windows(
-    pool: &PgPool,
-    facility_id: Uuid,
-    session_ids: &[Uuid],
-    practitioner_ids: &[Uuid],
-    starts_at: DateTime<Utc>,
-    ends_before: DateTime<Utc>,
-) -> anyhow::Result<Vec<ExceptionWindowRow>> {
-    sqlx::query_as::<_, ExceptionWindowRow>(
-        r#"
-        SELECT id,
-               clinic_session_id,
-               practitioner_user_id,
-               starts_at,
-               ends_at,
-               reason,
-               created_at
-        FROM appointment_blocked_times
-        WHERE facility_id = $1
-          AND starts_at < $5
-          AND ends_at > $4
-          AND (
-              clinic_session_id = ANY($2)
-              OR (
-                  array_length($3::uuid[], 1) IS NOT NULL
-                  AND practitioner_user_id = ANY($3)
-              )
-          )
-        "#,
-    )
-    .bind(facility_id)
-    .bind(session_ids)
-    .bind(practitioner_ids)
-    .bind(starts_at)
-    .bind(ends_before)
-    .fetch_all(pool)
-    .await
-    .map_err(Into::into)
+// Capacity blocks have one shared allowance. Fixed sessions have one allowance
+// per slot. Work from changes in occupancy so the Today list never materializes
+// thousands of empty slots just to sum them. Both reads use this same schedule.
+fn slot_runs(
+    row: &BookableSessionRow,
+    mode: BookableSessionMode,
+) -> anyhow::Result<(i64, Vec<SlotRun>)> {
+    let origin = row.starts_at.timestamp_micros();
+    let duration = row
+        .ends_at
+        .timestamp_micros()
+        .checked_sub(origin)
+        .ok_or_else(|| anyhow::anyhow!("session window is too large"))?;
+    let step = match mode {
+        BookableSessionMode::CapacityBlock => duration,
+        BookableSessionMode::FixedSlot => i64::from(row.slot_minutes.unwrap_or(30)) * 60_000_000,
+    };
+    anyhow::ensure!(duration > 0 && step > 0, "invalid session window");
+    let count = (duration - 1) / step + 1;
+    let mut changes = BTreeMap::<i64, (i64, i64)>::new();
+    changes.insert(0, (0, 0));
+    changes.insert(count, (0, 0));
+    for (windows, booking, block) in [(&row.bookings, 1, 0), (&row.blocks, 0, 1)] {
+        for window in windows {
+            let (Bound::Included(start), Bound::Excluded(end)) = (window.start, window.end) else {
+                anyhow::bail!("invalid booking window");
+            };
+            let start = start.clamp(row.starts_at, row.ends_at).timestamp_micros() - origin;
+            let end = end.clamp(row.starts_at, row.ends_at).timestamp_micros() - origin;
+            if start >= end {
+                continue;
+            }
+            // The end is exclusive, so a booking ending exactly at a boundary
+            // never consumes the next slot. Count every slot a long visit spans.
+            let open = changes.entry(start / step).or_default();
+            open.0 += booking;
+            open.1 += block;
+            let close = changes.entry((end - 1) / step + 1).or_default();
+            close.0 -= booking;
+            close.1 -= block;
+        }
+    }
+    let (mut first, mut booked, mut blocked) = (0, 0, 0);
+    let mut runs = Vec::with_capacity(changes.len() - 1);
+    for (end, (bookings, blocks)) in changes {
+        if first < end {
+            let mut capacity = capacity_for(
+                row.capacity,
+                row.overbook_limit,
+                row.allow_overbooking,
+                booked,
+            );
+            if blocked > 0 || !row.is_active {
+                capacity.remaining = 0;
+                capacity.overbook_remaining = 0;
+            }
+            runs.push(SlotRun {
+                first,
+                end,
+                blocked: blocked > 0,
+                capacity,
+            });
+        }
+        booked += bookings;
+        blocked += blocks;
+        first = end;
+    }
+    Ok((step, runs))
 }
 
 fn build_availability_slots(
-    sessions: Vec<BookableSessionListItem>,
-    appointments: Vec<AppointmentWindowRow>,
-    exceptions: Vec<ExceptionWindowRow>,
-    limit: i64,
-) -> Vec<AvailabilitySlot> {
-    let mut appointments_by_session: HashMap<Uuid, Vec<AppointmentWindowRow>> = HashMap::new();
-    for appointment in appointments {
-        appointments_by_session
-            .entry(appointment.clinic_session_id)
-            .or_default()
-            .push(appointment);
-    }
-
+    sessions: Vec<BookableSessionRow>,
+    filters: &AvailabilityFilters,
+) -> anyhow::Result<Vec<AvailabilitySlot>> {
     let mut slots = Vec::new();
     for session in sessions {
-        let session_appointments = appointments_by_session
-            .get(&session.id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        if matches!(session.mode, BookableSessionMode::CapacityBlock) {
-            let blocked = exceptions
-                .iter()
-                .any(|exception| exception_blocks_session(exception, &session));
-            let booked = session_appointments.len() as i64;
-            let capacity = capacity_for(
-                session.capacity,
-                session.overbook_limit,
-                session.allow_overbooking,
-                booked,
-            );
-            slots.push(AvailabilitySlot {
-                id: format!("{}:{}", session.id, session.starts_at.timestamp_micros()),
-                session_id: session.id,
-                session_name: session.name.clone(),
-                clinic_id: session.clinic_id,
-                service_code: session.service_code.clone(),
-                practitioner_user_id: session.practitioner_user_id,
-                owner_type: session.owner_type,
-                owner_id: session.owner_id,
-                mode: session.mode,
-                start: session.starts_at,
-                end: session.ends_at,
-                status: slot_status(blocked, &capacity),
-                capacity,
-            });
-        } else {
-            let slot_minutes = i64::from(session.slot_minutes.unwrap_or(30));
-            let mut slot_start = session.starts_at;
-            while slot_start < session.ends_at {
-                let slot_end =
-                    (slot_start + chrono::Duration::minutes(slot_minutes)).min(session.ends_at);
-                let booked = session_appointments
-                    .iter()
-                    .filter(|appointment| {
-                        appointment.starts_at < slot_end && appointment.ends_at > slot_start
-                    })
-                    .count() as i64;
-                let blocked = exceptions.iter().any(|exception| {
-                    exception_blocks_slot(exception, &session, slot_start, slot_end)
-                });
-                let capacity = capacity_for(
-                    session.capacity,
-                    session.overbook_limit,
-                    session.allow_overbooking,
-                    booked,
-                );
+        let mode = codec::decode(&session.mode)?;
+        let owner_type = codec::decode(&session.owner_type)?;
+        let (step, runs) = slot_runs(&session, mode)?;
+        let origin = session.starts_at.timestamp_micros();
+        let first = (filters.starts_at.max(session.starts_at).timestamp_micros() - origin) / step;
+        for run in runs {
+            for index in first.max(run.first)..run.end {
+                if slots.len() as i64 >= filters.limit {
+                    return Ok(slots);
+                }
+                let start = session.starts_at + chrono::Duration::microseconds(index * step);
+                if start >= filters.ends_before {
+                    break;
+                }
+                let end = start
+                    .checked_add_signed(chrono::Duration::microseconds(step))
+                    .unwrap_or(session.ends_at)
+                    .min(session.ends_at);
                 slots.push(AvailabilitySlot {
-                    id: format!("{}:{}", session.id, slot_start.timestamp_micros()),
+                    id: format!("{}:{}", session.id, start.timestamp_micros()),
                     session_id: session.id,
                     session_name: session.name.clone(),
                     clinic_id: session.clinic_id,
                     service_code: session.service_code.clone(),
                     practitioner_user_id: session.practitioner_user_id,
-                    owner_type: session.owner_type,
+                    owner_type,
                     owner_id: session.owner_id,
-                    mode: session.mode,
-                    start: slot_start,
-                    end: slot_end,
-                    status: slot_status(blocked, &capacity),
-                    capacity,
+                    mode,
+                    start,
+                    end,
+                    status: slot_status(run.blocked, &run.capacity),
+                    capacity: run.capacity.clone(),
                 });
-                slot_start = slot_end;
             }
         }
-        if slots.len() as i64 >= limit {
-            slots.truncate(limit as usize);
-            break;
-        }
     }
-    slots
-}
-
-fn exception_blocks_session(
-    exception: &ExceptionWindowRow,
-    session: &BookableSessionListItem,
-) -> bool {
-    if exception.clinic_session_id == Some(session.id) {
-        return true;
-    }
-    session.practitioner_user_id.is_some()
-        && exception.practitioner_user_id == session.practitioner_user_id
-}
-
-fn exception_blocks_slot(
-    exception: &ExceptionWindowRow,
-    session: &BookableSessionListItem,
-    starts_at: DateTime<Utc>,
-    ends_at: DateTime<Utc>,
-) -> bool {
-    exception_blocks_session(exception, session)
-        && exception.starts_at < ends_at
-        && exception.ends_at > starts_at
+    Ok(slots)
 }
 
 fn capacity_for(
@@ -1787,8 +1680,16 @@ fn bookable_session_template_from_row(
 }
 
 fn bookable_session_from_row(row: BookableSessionRow) -> anyhow::Result<BookableSessionListItem> {
-    let capacity = i64::from(row.capacity);
-    let overbook_capacity = i64::from(row.capacity) + i64::from(row.overbook_limit);
+    let mode = codec::decode(&row.mode)?;
+    let (_, runs) = slot_runs(&row, mode)?;
+    let (mut remaining_capacity, mut overbook_remaining) = (0_i64, 0_i64);
+    for run in runs {
+        let count = run.end - run.first;
+        remaining_capacity =
+            remaining_capacity.saturating_add(count.saturating_mul(run.capacity.remaining));
+        overbook_remaining = overbook_remaining
+            .saturating_add(count.saturating_mul(run.capacity.overbook_remaining));
+    }
     Ok(BookableSessionListItem {
         id: row.id,
         source_template_id: row.source_template_id,
@@ -1798,20 +1699,16 @@ fn bookable_session_from_row(row: BookableSessionRow) -> anyhow::Result<Bookable
         owner_type: codec::decode(&row.owner_type)?,
         owner_id: row.owner_id,
         name: row.name,
-        mode: codec::decode(&row.mode)?,
+        mode,
         starts_at: row.starts_at,
         ends_at: row.ends_at,
         slot_minutes: row.slot_minutes,
         capacity: row.capacity,
-        booked_count: row.booked_count,
-        remaining_capacity: (capacity - row.booked_count).max(0),
+        booked_count: row.bookings.len() as i64,
+        remaining_capacity,
         allow_overbooking: row.allow_overbooking,
         overbook_limit: row.overbook_limit,
-        overbook_remaining: if row.allow_overbooking {
-            (overbook_capacity - row.booked_count).max(0)
-        } else {
-            0
-        },
+        overbook_remaining,
         is_active: row.is_active,
         created_at: row.created_at,
     })

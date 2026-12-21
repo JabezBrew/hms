@@ -1,3 +1,4 @@
+import { resultEntrySpecimens } from '@/features/laboratory/specimens/resultEntrySpecimens';
 import { SpecimenRejectionControl } from '@/features/laboratory/specimens/SpecimenRejectionControl';
 import { specimenRejectionAvailable } from '@/features/laboratory/specimens/rejectionApi';
 import { observationAdmitted } from '@/features/laboratory/ordered-definition/readScope';
@@ -14,7 +15,6 @@ import { ObservationUnavailable } from '@/features/laboratory/ordered-definition
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
@@ -79,19 +79,25 @@ function formatDob(dateString) {
 
 function LabOrderSlideOverHeader({ order, onClose }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
+    <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3">
         <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
           <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" />
         </div>
-        <div>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <h2 className="font-display text-xl text-foreground">
             Lab Order Details
           </h2>
           {order && (
-            <p className="font-mono text-xs text-muted-foreground mt-0.5">
-              {order.order_number}
-            </p>
+            <>
+              <p className="text-sm font-medium">
+                {order.patient_name && order.patient_name !== order.patient_mrn && <span>{order.patient_name} · </span>}
+                <span className="font-mono">MRN: {order.patient_mrn || "Unavailable"}</span>
+              </p>
+              <p className="font-mono text-xs text-muted-foreground mt-0.5">
+                Order {order.order_number}
+              </p>
+            </>
           )}
         </div>
       </div>
@@ -166,6 +172,7 @@ function OrderBadges({ order }) {
 }
 
 function PatientInformation({ order }) {
+  if (order.v2_status && !order.patient_dob && !order.patient_gender && !order.patient_gender_display) return null;
   return (
     <div className="bg-card/50 rounded-lg border border-border p-4">
       <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
@@ -205,7 +212,7 @@ function OrderInformation({ order }) {
       <div className="grid grid-cols-2 gap-4 text-sm">
         <div>
           <span className="text-muted-foreground">Ordered By:</span>
-          <p className="font-medium">{order.ordering_provider_name}</p>
+          <p className="font-medium">{order.ordering_provider_name || "Unavailable"}</p>
         </div>
         <div>
           <span className="text-muted-foreground">Order Date:</span>
@@ -252,9 +259,11 @@ function TestsOrdered({ tests }) {
               )}
               <OrderedDefinitionDetails definition={orderTest.test?.ordered_definition} currentLabel={orderTest.test?.name} />
             </div>
-            <Badge variant="outline" className="text-xs">
-              {orderTest.status_display || orderTest.status}
-            </Badge>
+            {(orderTest.status_display || orderTest.status || orderTest.result?.status) && (
+              <Badge variant="outline" className="text-xs capitalize">
+                {orderTest.status_display || orderTest.status || orderTest.result?.status}
+              </Badge>
+            )}
           </div>
         ))}
         {(!tests || tests.length === 0) && (
@@ -265,38 +274,57 @@ function TestsOrdered({ tests }) {
   );
 }
 
-function StatusTimeline({ order }) {
-  const timelineItems = [
-    ["created_at", "Created", "bg-stone-400"],
-    ["ordered_at", "Ordered", "bg-sky-500"],
-    ["collected_at", "Collected", "bg-amber-500"],
-    ["received_at", "Received", "bg-violet-500"],
-    ["completed_at", "Completed", "bg-emerald-500"],
-    ["cancelled_at", "Cancelled", "bg-rose-500"],
+function orderEvents(order) {
+  // V2 created_at is an alias of ordered_at. Only present actual event times.
+  const events = [
+    ['created', 'Created', !order.v2_status && order.created_at],
+    ['ordered', 'Ordered', order.ordered_at],
+    ['collected', 'Collected', order.collected_at],
+    ['received', 'Received', order.received_at],
+    ['completed', 'Completed', order.completed_at],
+    ['cancelled', 'Cancelled', order.cancelled_at],
   ];
+  if (order.v2_status) {
+    for (const specimen of order.specimens ?? []) {
+      events.push([`specimen-${specimen.id}`, 'Specimen collected', specimen.collected_at]);
+    }
+    for (const row of order.order_tests ?? []) {
+      if (row.result?.status === 'verified') {
+        events.push([`verified-${row.id}`, `${row.test?.name || 'Result'} verified`, row.result.verified_at]);
+      }
+    }
+  }
+  return events.filter(([, , at]) => at && Number.isFinite(Date.parse(at)))
+    .sort((a, b) => Date.parse(a[2]) - Date.parse(b[2]));
+}
 
+function StatusTimeline({ order }) {
+  const events = orderEvents(order);
   return (
     <div className="bg-card/50 rounded-lg border border-border p-4">
       <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
         Status Timeline
       </h3>
-      <div className="space-y-3">
-        {timelineItems.map(([field, label, markerClass]) => (
-          order[field] && (
-            <div key={field} className="flex items-center gap-3 text-sm">
-              <div className={cn("size-2 rounded-full", markerClass)} />
-              <span className="text-muted-foreground">{label}:</span>
-              <span className="font-mono text-xs">{formatDate(order[field])}</span>
-            </div>
-          )
+      <ol className="space-y-3">
+        {events.map(([key, label, at]) => (
+          <li key={key} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+            <span className="text-muted-foreground [overflow-wrap:anywhere]">{label}</span>
+            <time className="font-mono text-xs" dateTime={at}>{formatDate(at)}</time>
+          </li>
         ))}
-      </div>
+      </ol>
+      {order.v2_status && (
+        <p className="mt-3 text-sm font-medium">
+          Current status: {order.status_display || getStatusConfig(order.status).label}
+        </p>
+      )}
     </div>
   );
 }
 
 function SpecimensList({ order, canReject, onSpecimenResolved }) {
   const { specimens } = order;
+  const candidates = canReject ? new Set(resultEntrySpecimens(order)) : null;
   if (!specimens || specimens.length === 0) return null;
 
   return (
@@ -340,7 +368,7 @@ function SpecimensList({ order, canReject, onSpecimenResolved }) {
                   {formatDate(specimen.collected_at)}
                 </p>
               )}
-              {canReject && specimen.status === 'collected' && specimen.id && (
+              {specimen.status === 'collected' && candidates?.has(specimen) && (
                 <div className="mt-2">
                   <SpecimenRejectionControl
                     specimen={specimen}
@@ -464,10 +492,10 @@ const LabOrderDetailSlideOver = ({
 
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const { data: order, isLoading, error, refetch, observationQueryKey: detailKey } = useLabOrder(open ? orderId : null);
-  const admitted = observationAdmitted(order);
-  const realtimeOrderId = open && admitted && typeof orderId === 'string'
-    && order.id === orderId.toLowerCase() ? order.id : null;
+  const { data, isLoading, error, refetch, observationQueryKey: detailKey } = useLabOrder(open ? orderId : null);
+  const realtimeOrderId = open && data && observationAdmitted(data) && typeof orderId === 'string'
+    && data.id === orderId.toLowerCase() ? data.id : null;
+  const order = open && (!isRustV2ApiMode() || realtimeOrderId) ? data : undefined;
   useRustRealtime('laboratory', Boolean(realtimeOrderId), () => {
     if (!realtimeOrderId || !observationAdmitted(order)) return;
     // An earlier HTTP request can have observed a state older than this hint.
@@ -484,7 +512,7 @@ const LabOrderDetailSlideOver = ({
       && ['collected', 'received', 'processing'].includes(order.status)));
   const canEnterResults = Boolean(specimenForResults && ['received', 'processing'].includes(order.status));
   const network = useReadOnlyMode({ optional: true });
-  const canReject = open && specimenRejectionAvailable() && admitted
+  const canReject = Boolean(realtimeOrderId) && specimenRejectionAvailable()
     && network?.networkConfirmed === true && network?.isReadOnly === false
     && userHasCapability(user, 'laboratory.order.manage');
 
@@ -506,6 +534,7 @@ const LabOrderDetailSlideOver = ({
   return (
     <>
       <div
+        inert={!open ? "" : undefined}
         className={cn(
           "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
           "transform transition-transform duration-300 ease-in-out",

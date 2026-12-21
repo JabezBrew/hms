@@ -17,6 +17,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { TimePicker } from '@/components/ui/time-picker';
 import { PageState } from '@/shared/components/page/PageState';
+import { SessionCapacityHint } from '../../components/SessionCapacityHint';
 
 import {
   ANY_SERVICE_VALUE,
@@ -28,7 +29,7 @@ import {
   statusClass,
 } from './appointmentsPageUtils';
 
-export function SessionRows({ sessions, emptyTitle, targetClinicId = '' }) {
+export function SessionRows({ sessions, overlaps, emptyTitle, targetClinicId = '' }) {
   if (!sessions?.length) {
     return (
       <PageState
@@ -64,6 +65,9 @@ export function SessionRows({ sessions, emptyTitle, targetClinicId = '' }) {
                 <Badge variant="outline" className="font-mono text-[11px]">
                   {session.mode === 'fixed_slot' ? 'fixed slots' : 'capacity block'}
                 </Badge>
+                {overlaps?.has(session.id) && (
+                  <span className="text-xs text-muted-foreground">Overlaps another session in this clinic</span>
+                )}
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
                 {formatDateTime(session.starts_at)} - {formatDateTime(session.ends_at)}
@@ -72,7 +76,7 @@ export function SessionRows({ sessions, emptyTitle, targetClinicId = '' }) {
             <div className="grid grid-cols-3 gap-2 text-right font-mono text-xs">
               <span>
                 <b className="block text-base text-foreground">{session.capacity}</b>
-                capacity
+                {session.mode === 'fixed_slot' ? 'per slot' : 'capacity'}
               </span>
               <span>
                 <b className="block text-base text-foreground">{session.booked_count || 0}</b>
@@ -80,7 +84,7 @@ export function SessionRows({ sessions, emptyTitle, targetClinicId = '' }) {
               </span>
               <span>
                 <b className="block text-base text-foreground">{session.remaining_capacity || 0}</b>
-                left
+                left in session
               </span>
             </div>
           </div>
@@ -230,10 +234,11 @@ export function SessionForm({
           />
         </div>
         <div>
-          <Label htmlFor="session-capacity">Capacity</Label>
+          <Label htmlFor="session-capacity">{form.mode === 'fixed_slot' ? 'Capacity per slot' : 'Block capacity'}</Label>
           <Input
             id="session-capacity"
             type="number"
+            required
             min="1"
             value={form.capacity}
             onChange={(event) => onField('capacity', event.target.value)}
@@ -245,6 +250,7 @@ export function SessionForm({
             <Input
               id="session-slot-minutes"
               type="number"
+              required
               min="1"
               value={form.slot_minutes}
               onChange={(event) => onField('slot_minutes', event.target.value)}
@@ -274,7 +280,8 @@ export function SessionForm({
           </div>
         ) : null}
       </div>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <SessionCapacityHint form={form} />
         <Button type="submit" disabled={createSession.isPending} className="gap-2">
           <Plus className="size-4" />
           Create Session

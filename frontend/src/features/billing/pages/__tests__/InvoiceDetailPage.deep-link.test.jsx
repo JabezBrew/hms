@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import InvoiceDetailPage from '../InvoiceDetailPage';
 
+const detail = vi.hoisted(() => ({ items: [] }));
+
 vi.mock('@/features/billing/hooks', () => ({
   useInvoice: () => ({
     data: {
@@ -19,7 +21,7 @@ vi.mock('@/features/billing/hooks', () => ({
       balance_due: 0,
       insurance_amount: 0,
       has_claim: false,
-      items: [],
+      items: detail.items,
       payments: [
         {
           id: 'payment-1',
@@ -69,6 +71,24 @@ function renderPage(route = '/billing/invoices/invoice-1?payment=payment-1') {
 }
 
 describe('InvoiceDetailPage Omni Search payment deep links', () => {
+  it('renders the issued description, quantity and amounts alongside patient identity', () => {
+    detail.items = [{ service_name: 'Consultation', quantity: 2, unit_price: 62.5, total_price: 125 }];
+    renderPage();
+    detail.items = [];
+    expect(screen.getByRole('button', { name: 'Patient One' })).toBeVisible();
+    expect(screen.getByText('P-001')).toBeVisible();
+    const row = screen.getByText('Consultation').closest('tr');
+    expect(row).toHaveTextContent('2');
+    expect(row).toHaveTextContent('62.50');
+    expect(row).toHaveTextContent('125.00');
+  });
+
+  it('shows unavailable line evidence explicitly while retaining the ledger totals', () => {
+    renderPage();
+    expect(screen.getByText('Item details are unavailable for this invoice.')).toBeVisible();
+    expect(screen.getByText('Subtotal').parentElement).toHaveTextContent('125.00');
+  });
+
   it('marks the targeted payment row from the payment route param', () => {
     renderPage();
 

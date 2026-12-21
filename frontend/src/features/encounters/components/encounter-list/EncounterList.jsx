@@ -58,7 +58,7 @@ export function EncounterList() {
         totalPages={controller.totalPages}
       />
 
-      <div className="p-6 space-y-6">
+      <div className="p-3 space-y-4 sm:p-4">
         {controller.canFilter && controller.showFilters && (
           <EncounterFiltersPanel
             activeTab={controller.activeTab}
@@ -67,7 +67,7 @@ export function EncounterList() {
             onFilterChange={controller.handleFilterChange}
             onResetFilters={controller.resetFilters}
             statusOptions={controller.statusOptions}
-            typeOptions={controller.typeOptions}
+            typeOptions={controller.typeOptions.filter(([key]) => controller.visibleTabs.some(tab => tab.value === key))}
           />
         )}
 

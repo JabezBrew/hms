@@ -12,6 +12,7 @@ Scope: frontend build, API generation, performance, and quality helper scripts.
 | `generate-v2-api-client.mjs` | generates/checks Rust V2 client helpers from `backend-rs/openapi/hms-v2.openapi.json`. |
 | `check-bundle-budget.mjs` | enforces frontend bundle budget and initial chunk guardrails. |
 | `measure-runtime-perf.mjs` | Playwright probe for authenticated routes or the standalone Slow 3G public shell gate. |
+| `probe-clinical-layout.mjs` | Exercises narrow navigation, sticky identity columns, keyboard tabs and visible actions with a local synthetic session. |
 | `perf-server.mjs` | Serves production assets and inline same-origin configuration on an ephemeral loopback port. |
 | `slow-3g.mjs` | Applies CDP throttles, observes completed transfers and checks shell timing, cache sources and initial byte limits. |
 | `sw-transport.mjs` | Measures the worker’s background validation after the cold install. |
@@ -25,6 +26,24 @@ Scope: frontend build, API generation, performance, and quality helper scripts.
 - API generation should be checked after Rust OpenAPI changes.
 - Bundle budget should protect low-end-device experience by keeping heavy chunks
   off initial routes.
+
+## Checking narrow clinical workflows
+
+From `frontend/`, build the current application with `npm run build`. The
+probe uses the project Playwright Chromium, an isolated loopback server
+and synthetic API responses. No runtime backend or credentials are needed.
+On this Mac, use the browser guard with an approved launch.
+
+```bash
+python3 "$HOME/.codex/bin/browser-test.py" -- node scripts/probe-clinical-layout.mjs
+```
+
+The probe checks the sidebar at 820px, identity and the last column in
+Encounters and Patient Directory at 650px, and access to Triage actions at
+480px. It checks keyboard activation in Encounters, Laboratory Catalog and
+Results, expands an order in a 100-row results fixture, and loads the Rust V2
+clinical note template catalog.
+The output contains only the last stage, aggregate counters and the outcome.
 
 ## Measuring the public shell
 

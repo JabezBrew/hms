@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from '@/lib/auth/AuthContext';
+import { dismissFactorRequirement, getFactorRequirement } from '@/shared/lib/factorRequiredSignal';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,6 +91,7 @@ describe('ServiceCatalogPage Rust V2 guards', () => {
   });
 
   afterEach(() => {
+    dismissFactorRequirement();
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
@@ -176,6 +178,49 @@ describe('ServiceCatalogPage Rust V2 guards', () => {
     });
   });
 
+  it('explains rate errors and directs price confirmation to the signed-in verification flow without replay', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    priceApi.baseline.mockResolvedValue({ id: 'base-id', service_name: 'General Consultation', amount_minor: 7500, currency: 'GHS', utc_day: '2026-12-10' });
+    priceApi.history.mockResolvedValue({ data: [], page: { has_next: false } });
+    priceApi.publish.mockRejectedValueOnce({ status: 403, data: { error: { code: 'reauth_required' } } });
+    const user = userEvent.setup();
+    renderPage('/billing/catalog', { adminAccess: { capabilities: ['billing.manage'] } });
+    await user.click(screen.getByRole('button', { name: 'Price versions for General Consultation' }));
+    const amount = await screen.findByLabelText('Rate (GHS)');
+    fireEvent.change(amount, { target: { value: '-1' } });
+    fireEvent.change(screen.getByLabelText('Effective from (UTC)'), { target: { value: '2026-12-10' } });
+    fireEvent.change(screen.getByLabelText('Effective until, exclusive (UTC)'), { target: { value: '2026-12-12' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Synthetic period' } });
+    await user.click(screen.getByRole('button', { name: 'Review price period' }));
+    expect(screen.getByText(/non-negative rate/)).toBeVisible();
+    fireEvent.change(amount, { target: { value: '50' } });
+    await user.click(screen.getByRole('button', { name: 'Review price period' }));
+    await user.click(screen.getByRole('button', { name: 'Record price version' }));
+    await user.click(await screen.findByRole('button', { name: 'Continue to identity verification' }));
+    expect(getFactorRequirement()).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(priceApi.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows retaining the assignment when there are no active category choices', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    catalogAccess.canManage = true;
+    catalogAccess.canWrite = true;
+    metadataApi.detail.mockResolvedValue({
+      id: 'service-1', name: 'Current name', code: 'CONS-GEN', version: 2, active: true,
+      service_kind: 'consultation', description: null, category_id: 'category-1',
+    });
+    metadataApi.categories.mockResolvedValue({ data: [], page: { has_next: false } });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('button', { name: 'Edit General Consultation' }));
+    await user.click(await screen.findByRole('button', { name: 'Choose a category' }));
+    expect(await screen.findByText(/Keep the current assignment or check the Categories tab/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Keep current assignment' }));
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeEnabled();
+    expect(metadataApi.publish).not.toHaveBeenCalled();
+  });
+
   it('highlights the targeted service from Omni Search route params', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
 
@@ -185,6 +230,16 @@ describe('ServiceCatalogPage Rust V2 guards', () => {
     expect(target.closest('tr')).toHaveClass('ring-2');
     expect(screen.queryByText('General Consultation')).not.toBeInTheDocument();
     expect(screen.getByText('Cardiology Follow Up')).toBeInTheDocument();
+  });
+
+  it('lets a user leave the targeted service by switching tabs', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const user = userEvent.setup();
+    renderPage('/billing/catalog?service=service-target');
+    await user.click(screen.getByRole('tab', { name: 'Categories' }));
+    expect(screen.getByRole('tab', { name: 'Categories' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: 'Services' }));
+    expect(screen.getByRole('rowheader', { name: /General Consultation/i })).toBeVisible();
   });
 
   it('replaces service rows when navigating backend pages', async () => {

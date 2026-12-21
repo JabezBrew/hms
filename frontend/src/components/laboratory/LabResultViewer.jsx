@@ -171,7 +171,7 @@ function LabOrderHeader({ order }) {
       <CardHeader>
         <div className="flex items-start justify-between">
           <div>
-            <CardTitle className="text-xl font-heading">
+            <CardTitle className="text-xl font-heading [overflow-wrap:anywhere]">
               Laboratory Order #{order.order_number}
             </CardTitle>
             <CardDescription className="mt-2 flex items-center gap-4">

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { inventoryKeys } from '@/hooks/useInventoryQueries';
-import { getWriteUncertaintySnapshot, stockTransferCommandRecoveryCandidate, stockTransferExceptionCommandRecoveryCandidate, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
+import { getNonAuditWriteUncertaintySnapshot, stockTransferCommandRecoveryCandidate, stockTransferExceptionCommandRecoveryCandidate, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { RustTransferList } from './RustTransferList';
 import { TransferCommandRecovery } from './TransferCommandRecovery';
 import { TransferCommandReview } from './TransferCommandReview';
@@ -11,7 +11,7 @@ export function RustTransferWorkspace({ transfers, locations, scope, disabled, e
   const queryClient = useQueryClient();
   const [recovery, setRecovery] = useState(null);
   const [selection, setSelection] = useState(null);
-  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot);
+  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getNonAuditWriteUncertaintySnapshot, getNonAuditWriteUncertaintySnapshot);
   const blocked = barrier.unavailable || barrier.entries.length > 0;
   useEffect(() => {
     if (!blocked || barrier.unavailable) return;

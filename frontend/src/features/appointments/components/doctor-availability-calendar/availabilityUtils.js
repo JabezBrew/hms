@@ -17,13 +17,15 @@ export function slotAvailability(slot) {
   const overbookRemaining = capacity ? numberOr(capacity.overbook_remaining, 0) : 0;
   const max = capacity ? numberOr(capacity.max, 1) : 1;
   const unavailable = slot?.status === 'busy-unavailable' || slot?.status === 'cancelled';
-  const overbook = slot?.status === 'overbook_available' || (remaining <= 0 && overbookRemaining > 0);
+  const overbook = !unavailable && (slot?.status === 'overbook_available' || (remaining <= 0 && overbookRemaining > 0));
   const selectable = !unavailable && (remaining > 0 || overbookRemaining > 0);
 
   return {
     max,
-    remaining,
-    overbookRemaining,
+    remaining: unavailable ? 0 : remaining,
+    overbookRemaining: unavailable ? 0 : overbookRemaining,
+    booked: numberOr(capacity?.booked, unavailable ? 0 : Math.max(0, max - remaining)),
+    blocked: unavailable,
     overbook,
     selectable,
   };
@@ -92,18 +94,21 @@ export function summarizeSlotCapacity(slots) {
   let totalMax = 0;
   let totalRemaining = 0;
   let totalOverbookRemaining = 0;
+  let totalBooked = 0;
 
   for (const slot of slots) {
     const availability = slotAvailability(slot);
     totalMax += Math.max(0, availability.max);
     totalRemaining += Math.max(0, availability.remaining);
-    totalOverbookRemaining += Math.max(0, availability.overbookRemaining);
+    // Rust's overbook ceiling includes ordinary places still available.
+    totalOverbookRemaining += Math.max(0, availability.overbookRemaining - availability.remaining);
+    totalBooked += availability.booked;
   }
 
   return {
     totalMax,
     totalRemaining,
     totalOverbookRemaining,
-    totalBooked: Math.max(0, totalMax - totalRemaining),
+    totalBooked,
   };
 }

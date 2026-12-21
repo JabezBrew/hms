@@ -3,7 +3,7 @@ import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Filter from 'lucide-react/dist/esm/icons/funnel.js';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -29,11 +29,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { useSearchParams } from 'react-router-dom';
 import {
   usePatientInsurances,
   useDeletePatientInsurance,
 } from '@/features/billing/hooks';
+import { formatBillingListCount } from '../billingListCount';
 import { BillingPagination } from '@/features/billing/components/BillingPagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -43,7 +43,7 @@ import { InsuranceLifecycleDialog } from '../components/InsuranceLifecycleDialog
 import { InsuranceLifecycleRecovery } from '../components/InsuranceLifecycleRecovery';
 import { useInsuranceLifecycleAccess } from '../hooks/useInsuranceLifecycleAccess';
 import { insuranceId } from '../api/insuranceLifecycle';
-import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
+import { useBillingListParams } from '../hooks/useBillingListParams';
 import format from 'date-fns/format';
 import parseISO from 'date-fns/parseISO';
 import { toast } from 'sonner';
@@ -66,11 +66,11 @@ function createInsuranceColumns({
     {
       key: 'patient',
       header: 'Patient',
-      width: '220px',
+      width: '180px',
       render: (insurance) => (
         <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{insurance.patient_name || 'Unknown Patient'}</p>
-          <p className="truncate text-xs text-muted-foreground">Policy: {insurance.policy_number || '—'}</p>
+          <p className="[overflow-wrap:anywhere] font-medium text-foreground">{insurance.patient_name || 'Unknown Patient'}</p>
+          <p className="[overflow-wrap:anywhere] text-xs text-muted-foreground">Policy: {insurance.policy_number || '—'}</p>
         </div>
       ),
     },
@@ -85,7 +85,7 @@ function createInsuranceColumns({
         </div>
       ),
     },
-    {
+    ...(insuranceMutationsAvailable ? [{
       key: 'member',
       header: 'Member ID',
       width: '160px',
@@ -94,7 +94,7 @@ function createInsuranceColumns({
           {insurance.member_id || insurance.subscriber_number || '—'}
         </span>
       ),
-    },
+    }] : []),
     {
       key: 'validity',
       header: 'Validity',
@@ -183,13 +183,16 @@ function InsuranceHeader({ insuranceMutationsAvailable, onAddInsurance }) {
 function InsurancePolicyNotice({ canWrite, onRecord }) {
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-      <div><h2 className="font-display text-lg">Reported patient policies</h2><p className="text-sm text-muted-foreground">Eligibility is unverified.</p></div>
+      <div><h2 className="font-display text-lg">Reported patient policies</h2><p className="text-sm text-muted-foreground">Eligibility is unverified.</p>
+        <p className="text-sm text-muted-foreground">Member and subscriber IDs are hidden in this list.{canWrite && ' Review a policy to see its identifiers.'}</p>
+      </div>
       {canWrite && <Button type="button" onClick={(event) => onRecord(event.currentTarget)}>Record reported policy</Button>}
     </section>
   );
 }
 
 function InsuranceFilters({
+  rustV2Mode,
   activeFilter,
   clearFilters,
   handleSearchChange,
@@ -198,11 +201,12 @@ function InsuranceFilters({
   search,
 }) {
   return (
-    <div className="flex flex-col sm:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex flex-wrap gap-3">
+      <div className="relative min-w-0 flex-[1_1_16rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by patient name, policy number..."
+          aria-label="Search insurance policies"
+          placeholder={rustV2Mode ? "Patient, provider or plan" : "Patient or policy number"}
           value={search}
           onChange={handleSearchChange}
           className="pl-10 font-mono text-sm"
@@ -210,7 +214,7 @@ function InsuranceFilters({
       </div>
 
       <Select value={activeFilter} onValueChange={handleStatusChange}>
-        <SelectTrigger className="w-full sm:w-40">
+        <SelectTrigger aria-label="Policy status" className="w-full sm:w-40">
           <SelectValue placeholder="Status" />
         </SelectTrigger>
         <SelectContent>
@@ -265,13 +269,12 @@ function InsuranceResults({
   insurances,
   onAddInsurance,
   page,
-  totalCount,
 }) {
   return (
     <>
       <div className="flex items-center justify-between">
         <p className="font-mono text-xs text-muted-foreground">
-          {totalCount} record{totalCount !== 1 ? 's' : ''} found
+          {formatBillingListCount(insurancesData, 'record')}
         </p>
       </div>
 
@@ -282,17 +285,15 @@ function InsuranceResults({
           onAddInsurance={onAddInsurance}
         />
       ) : (
-        <div className="overflow-x-auto">
-          <VirtualizedTable
-            rows={insurances}
-            rowKey={(insurance) => insurance.id}
-            rowHeight={68}
-            columns={columns}
-            rowClassName="hover:bg-muted/30"
-            className="min-w-[1120px]"
-            headerClassName="bg-muted/50 border-b border-border"
-          />
-        </div>
+        <VirtualizedTable
+          stickyColumn={1}
+          rows={insurances}
+          rowKey={(insurance) => insurance.id}
+          rowHeight={68}
+          columns={columns}
+          rowClassName="hover:bg-muted/30"
+          headerClassName="bg-muted/50 border-b border-border"
+        />
       )}
 
       <BillingPagination
@@ -359,7 +360,7 @@ function InsuranceMutations({
 }
 
 export default function InsuranceManagementPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams, { search }] = useBillingListParams('billing:insurancePrivateFilters');
   const rustV2Mode = isRustV2ApiMode();
   const insuranceMutationsAvailable = !rustV2Mode;
   const lifecycleAccess = useInsuranceLifecycleAccess();
@@ -367,11 +368,6 @@ export default function InsuranceManagementPage() {
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   useLayoutEffect(() => { setLifecycleSelection(null); }, [lifecycleAccess.scope, lifecycleAccess.canWrite]);
 
-  const urlSearch = searchParams.get('search') || '';
-  const [privateFilters, setPrivateFilters] = useRouteTableState('billing:insurancePrivateFilters', {
-    search: '',
-  });
-  const [search, setSearch] = useState(privateFilters.search || urlSearch);
   const activeFilter = searchParams.get('is_active') || 'all';
   const page = parseInt(searchParams.get('page') || '1', 10);
 
@@ -382,19 +378,6 @@ export default function InsuranceManagementPage() {
 
   const debouncedSearch = useDebounce(search, 300);
   const deleteMutation = useDeletePatientInsurance();
-
-  useEffect(() => {
-    if (!urlSearch) return;
-    setPrivateFilters((current) => ({
-      ...current,
-      search: current.search || urlSearch,
-    }));
-    setSearchParams((prev) => {
-      const params = new URLSearchParams(prev);
-      params.delete('search');
-      return params;
-    }, { replace: true });
-  }, [setPrivateFilters, setSearchParams, urlSearch]);
 
   const queryParams = {
     page,
@@ -411,7 +394,6 @@ export default function InsuranceManagementPage() {
   } = usePatientInsurances(queryParams);
 
   const insurances = insurancesData?.results || [];
-  const totalCount = insurancesData?.count || 0;
   const openRecord = (kind, row, opener) => {
     if (lifecycleAccess.canWrite) setLifecycleSelection({ kind, row, opener, scope: lifecycleAccess.scope });
   };
@@ -419,14 +401,11 @@ export default function InsuranceManagementPage() {
 
   const handleSearchChange = (event) => {
     const value = event.target.value;
-    setSearch(value);
-    setPrivateFilters({ search: value });
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
-      params.delete('search');
       params.set('page', '1');
       return params;
-    });
+    }, { filters: { search: value } });
   };
 
   const handleStatusChange = (value) => {
@@ -443,9 +422,7 @@ export default function InsuranceManagementPage() {
   };
 
   const clearFilters = () => {
-    setSearch('');
-    setPrivateFilters({ search: '' });
-    setSearchParams({});
+    setSearchParams({}, { filters: { search: '' } });
   };
 
   const hasActiveFilters = Boolean(activeFilter !== 'all' || debouncedSearch);
@@ -493,23 +470,6 @@ export default function InsuranceManagementPage() {
     onEdit: handleEditInsurance,
   });
 
-  if (isLoading) {
-    return (
-      <PageState variant="loading">
-        <Skeleton className="h-12 w-64" />
-        <div className="flex gap-4">
-          <Skeleton className="h-10 flex-1 max-w-md" />
-          <Skeleton className="h-10 w-40" />
-        </div>
-        <div className="space-y-3">
-          {[...Array(8)].map((_, index) => (
-            <Skeleton key={index} className="h-20 rounded-xl" />
-          ))}
-        </div>
-      </PageState>
-    );
-  }
-
   if (error) {
     return (
       <PageState
@@ -529,11 +489,12 @@ export default function InsuranceManagementPage() {
       />
 
       <div className="p-4 sm:p-6 space-y-6">
-        {lifecycleAccess.canRead && <InsuranceLifecycleCatalog key={lifecycleAccess.scope} access={lifecycleAccess} onOpen={openRecord} refresh={catalogRefresh} />}
-        {lifecycleAccess.canManage && <InsuranceLifecycleRecovery key={lifecycleAccess.scope} access={lifecycleAccess} onSaved={refreshInsurance} />}
+        {lifecycleAccess.canRead && <InsuranceLifecycleCatalog key={`catalog-${lifecycleAccess.scope}`} access={lifecycleAccess} onOpen={openRecord} refresh={catalogRefresh} />}
+        {lifecycleAccess.canManage && <InsuranceLifecycleRecovery key={`recovery-${lifecycleAccess.scope}`} access={lifecycleAccess} onSaved={refreshInsurance} />}
         {rustV2Mode && <InsurancePolicyNotice canWrite={lifecycleAccess.canWrite} onRecord={(opener) => openRecord('patient_policy', null, opener)} />}
 
         <InsuranceFilters
+          rustV2Mode={rustV2Mode}
           activeFilter={activeFilter}
           clearFilters={clearFilters}
           handleSearchChange={handleSearchChange}
@@ -542,17 +503,20 @@ export default function InsuranceManagementPage() {
           search={search}
         />
 
-        <InsuranceResults
-          columns={insuranceColumns}
-          handlePageChange={handlePageChange}
-          hasActiveFilters={hasActiveFilters}
-          insurancesData={insurancesData}
-          insuranceMutationsAvailable={insuranceMutationsAvailable}
-          insurances={insurances}
-          onAddInsurance={handleAddInsurance}
-          page={page}
-          totalCount={totalCount}
-        />
+        {isLoading || search !== debouncedSearch ? (
+          <Skeleton className="h-32 w-full" />
+        ) : (
+          <InsuranceResults
+            columns={insuranceColumns}
+            handlePageChange={handlePageChange}
+            hasActiveFilters={hasActiveFilters}
+            insurancesData={insurancesData}
+            insuranceMutationsAvailable={insuranceMutationsAvailable}
+            insurances={insurances}
+            onAddInsurance={handleAddInsurance}
+            page={page}
+          />
+        )}
       </div>
 
       {lifecycleAccess.canWrite && lifecycleSelection?.scope === lifecycleAccess.scope && <InsuranceLifecycleDialog

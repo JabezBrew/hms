@@ -114,6 +114,24 @@ it('debounces one page-one search, keeps the input focused and aborts superseded
   expect(reads[3].signal.aborted).toBe(true);
 });
 
+it('marks cursor counts as lower bounds until the final page and avoids imaginary order fields', async () => {
+  fetch.mockImplementation(async url => {
+    const more = !new URL(url).searchParams.has('cursor');
+    const data = Array.from({ length: more ? 24 : 2 }, (_, i) => ({
+      ...order(), specimens: [], id: `28282828-0000-4000-8000-${String(i + (more ? 1 : 25)).padStart(12, '0')}`,
+    }));
+    return json({ data, page: { limit: 24, has_next: more, next_cursor: more ? 'second' : null } });
+  });
+  mount();
+  await screen.findByRole('table');
+  expect(screen.getByText(/25\+ matching orders/)).toBeInTheDocument();
+  expect(screen.queryByText('No special prep')).not.toBeInTheDocument();
+  expect(screen.queryByText('Ordering Provider')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+  await screen.findByText(/26 matching orders/);
+  expect(screen.queryByText('26+')).not.toBeInTheDocument();
+});
+
 it('windows oversized order tables while preserving keyboard selection', async () => {
   // Supply the layout measurement jsdom lacks. The TanStack virtualizer is real.
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(68);

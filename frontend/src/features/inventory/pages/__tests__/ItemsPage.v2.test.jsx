@@ -1,20 +1,48 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ItemsPage from '../ItemsPage';
 
-const fixture = vi.hoisted(() => ({ unitPrice: 2.5 }));
+const fixture = vi.hoisted(() => ({
+  unitPrice: 2.5,
+  remember: vi.fn(),
+  scope: 'first',
+  location: vi.fn(),
+  filteredItems: false,
+  partial: false,
+}));
+
+vi.mock('../../locations/useStorageLocationAccess', () => ({
+  useStorageLocationAccess: () => ({ scope: fixture.scope, canRead: true }),
+}));
+vi.mock('../../procurement/useRequisitionSelection', () => ({
+  useRequisitionSelection: () => fixture.remember,
+  MAX_LINES: 100,
+}));
 
 vi.mock('@/features/inventory/hooks', () => ({
-  useInventoryItems: () => ({
+  useStorageLocation: fixture.location,
+  useInventoryItems: (params) => ({
     data: {
-      count: 1,
-      results: [
+      count: fixture.partial ? 3 : params?.location ? 0 : fixture.filteredItems && !params?.search ? 2 : 1,
+      count_exact: !fixture.partial,
+      results: params?.location ? [] : [
+        ...(fixture.filteredItems && !params?.search ? [{
+          id: '77777777-0000-4000-8000-000000000002',
+          name: 'Other supply',
+          sku: 'SUP-002',
+          unit: 'unit',
+          item_type: 'supply',
+          controlled: fixture.controlled,
+        }] : []),
         {
-          id: 'item-1',
+          id: '77777777-0000-4000-8000-000000000001',
           name: 'Paracetamol 500mg',
           sku: 'MED-001',
+          item_type: 'medication',
+          unit: 'tablet',
+          controlled: false,
           category_name: 'Medicines',
           total_stock: 120,
           reorder_level: 20,
@@ -55,17 +83,17 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenu: ({ children }) => <div>{children}</div>,
   DropdownMenuTrigger: ({ children }) => <>{children}</>,
   DropdownMenuContent: ({ children }) => <div>{children}</div>,
-  DropdownMenuItem: ({ children, onClick, className }) => (
-    <button type="button" onClick={onClick} className={className}>
+  DropdownMenuItem: ({ children, onClick, className, disabled }) => (
+    <button type="button" disabled={disabled} onClick={onClick} className={className}>
       {children}
     </button>
   ),
   DropdownMenuSeparator: () => <hr />,
 }));
 
-function renderPage() {
+function renderPage(route = '/inventory/items') {
   return render(
-    <MemoryRouter initialEntries={['/inventory/items']}>
+    <MemoryRouter initialEntries={[route]}>
       <ItemsPage />
     </MemoryRouter>,
   );
@@ -75,10 +103,78 @@ describe('ItemsPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fixture.unitPrice = 2.5;
+    fixture.filteredItems = false;
+    fixture.controlled = false;
+    fixture.partial = false;
+    fixture.scope = 'first';
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
   });
 
   afterEach(() => {
     delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it('identifies selected rows outside a filtered page and allows removing just those rows', async () => {
+    fixture.filteredItems = true;
+    renderPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Select Other supply/i }));
+    expect(screen.getByRole('checkbox', { name: 'Select page' })).toBePartiallyChecked();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'MED-001' } });
+    expect(await screen.findByText('1 selected outside this page')).toBeVisible();
+    expect(screen.getByText('Other supply (SUP-002)')).toBeVisible();
+    expect(screen.getByText('1 matching item')).toBeVisible();
+    const selectPage = screen.getByRole('checkbox', { name: 'Select page' });
+    expect(selectPage).not.toBeChecked();
+    expect(screen.getByRole('button', { name: /including 1 hidden item/i })).toBeVisible();
+    fireEvent.click(selectPage);
+    expect(screen.getByText('2 selected')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove hidden items' }));
+    expect(screen.queryByText('Other supply (SUP-002)')).toBeNull();
+    expect(selectPage).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Create Requisition' }));
+    expect(fixture.remember).toHaveBeenCalledWith([expect.objectContaining({ id: '77777777-0000-4000-8000-000000000001' })]);
+  });
+
+  it('blocks ordinary requisitions containing a controlled item even after it leaves the page', async () => {
+    fixture.filteredItems = true;
+    fixture.controlled = true;
+    renderPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Select Other supply/i }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'MED-001' } });
+    expect(await screen.findByText('1 selected outside this page')).toBeVisible();
+    expect(screen.getByText(/Other supply is not eligible/)).toBeVisible();
+    expect(screen.getByRole('button', { name: /including 1 hidden item/i })).toBeDisabled();
+    expect(fixture.remember).not.toHaveBeenCalled();
+  });
+
+  it('resets selection when authority changes', async () => {
+    const view = renderPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select page' }));
+    expect(screen.getByText('1 selected')).toBeVisible();
+    fixture.scope = 'second';
+    view.rerender(<MemoryRouter><ItemsPage /></MemoryRouter>);
+    expect(await screen.findByRole('checkbox', { name: 'Select page' })).not.toBeChecked();
+    expect(screen.queryByText('1 selected')).toBeNull();
+  });
+
+  it('labels an empty stock view with its location and clears the filter', async () => {
+    const id = '99999999-0000-4000-8000-000000000001';
+    fixture.location.mockReturnValue({ data: { id, name: 'Example store' } });
+    renderPage('/inventory/items?location=' + id);
+    expect(await screen.findByText('Stock at Example store')).toBeVisible();
+    expect(fixture.location).toHaveBeenCalledWith(id, { scope: 'first' });
+    expect(screen.getByText('0 matching items')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear' }));
+    expect(screen.queryByText('Stock at Example store')).toBeNull();
+    expect(screen.getByText('1 item in catalog')).toBeVisible();
+  });
+
+  it('uses page counts for cursor results with no exact total', () => {
+    fixture.filteredItems = fixture.partial = true;
+    renderPage();
+    expect(screen.getByText('2 items on this page · More available')).toBeVisible();
+    expect(screen.queryByText('3 items in catalog')).toBeNull();
+    expect(fixture.location).not.toHaveBeenCalled();
   });
 
   it('renders inventory items as read-only in Rust V2 mode when item mutations have no contract', async () => {

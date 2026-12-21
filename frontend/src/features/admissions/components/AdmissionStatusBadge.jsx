@@ -9,6 +9,9 @@ const STATUS_STYLES = {
 }
 
 const STATUS_LABELS = {
+  admitted: 'Admitted',
+  discharge_pending: 'Discharge pending',
+  discharged: 'Discharged',
   awaiting_clearance: 'Awaiting Clearance',
   ready_for_activation: 'Ready for Activation',
   intake_in_progress: 'Intake In Progress',

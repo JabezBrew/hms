@@ -13,6 +13,7 @@ import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useWardBoardPatient } from '@/features/ward-board/hooks';
+import { canReviewDischargeCancellation } from '@/features/discharge/cancellationAccess';
 import { canReviewNursingRelease } from '@/features/discharge/nursingReleaseAccess';
 import { TaskActionControls } from './TaskActionControls';
 import {
@@ -242,6 +243,8 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
   const canReadTasks = !isRustV2ApiMode() || Boolean(permissions.can_view_full_clinical
     && userHasCapability(user, 'nursing.task.manage') && user?.accessContext?.features?.includes('nursing') === true);
   const canDecideTasks = !isRustV2ApiMode() || (canReadTasks && access?.canWrite() === true);
+  const dischargePending = patient?.discharge_status === 'requested' || getPatientDischargeCount(patient) > 0;
+  const canReviewClearance = admissionId && patientId && access?.canRead === true && canReviewDischargeCancellation(user);
   const nursingRelease = patient?.discharge_status === 'requested' && patient?.discharge_case_id
     && patient?.ward_id && admissionId && patientId && access?.canRead === true
     && isRustV2ApiMode() && canReviewNursingRelease(user)
@@ -317,6 +320,17 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
             <div>
               <h3 className="mb-2 font-heading text-sm font-semibold text-foreground">Board Signals</h3>
               <BoardSignals patient={detail} />
+              {isRustV2ApiMode() && dischargePending && (
+                <div className="mt-3 text-sm">
+                  {canReviewClearance ? (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to={`/admissions/${encodeURIComponent(admissionId)}`}>Review discharge clearance</Link>
+                    </Button>
+                  ) : (
+                    <p className="text-muted-foreground">Ask an admissions team member to review discharge clearance for this stay.</p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

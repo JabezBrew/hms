@@ -9,7 +9,7 @@ const acuityTone = { emergency: 'badge-chronicle-rose', urgent: 'badge-chronicle
 
 export function TriageWorkTable({ entries, onAction, cancelPending, canBookHandoff, isPreviousPage = false }) {
   return (
-    <Table aria-label="Triage queue">
+    <Table aria-label="Triage queue" stickyColumn={1}>
       <TableHeader>
         <TableColumn isRowHeader>Patient</TableColumn>
         <TableColumn>Acuity</TableColumn>
@@ -18,7 +18,7 @@ export function TriageWorkTable({ entries, onAction, cancelPending, canBookHando
         <TableColumn>Assigned staff</TableColumn>
         <TableColumn>Actions</TableColumn>
       </TableHeader>
-      <TableBody items={entries} dependencies={[isPreviousPage]}>
+      <TableBody items={entries} dependencies={[isPreviousPage, canBookHandoff, cancelPending]}>
         {(entry) => {
           const status = triageEntryStatus(entry, true);
           const actions = triageActionsFor(entry, true);
@@ -37,6 +37,7 @@ export function TriageWorkTable({ entries, onAction, cancelPending, canBookHando
                     {entry.patient_name}
                   </ChronicleIntentLink>
                 )}
+                {entry.patient_identifier && <span className="block text-xs text-muted-foreground">{entry.patient_identifier}</span>}
               </TableCell>
               <TableCell><Badge className={`capitalize ${acuityTone[entry.priority] ?? ''}`}>{entry.priority}</Badge></TableCell>
               <TableCell className="whitespace-nowrap font-mono text-xs">{arrivalTime.format(new Date(entry.created_at))}</TableCell>

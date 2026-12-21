@@ -170,7 +170,7 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
       data-index={rowIndex}
       aria-rowindex={rowIndex == null ? undefined : rowIndex + 2}
       className={cn(
-        'group cursor-pointer border-b border-border transition-colors last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500',
+        'group cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500',
         selected && 'bg-amber-50/50 dark:bg-amber-950/10',
         isCritical ? 'bg-rose-50/30 dark:bg-rose-950/10' : 'bg-card hover:bg-muted/20'
       )}
@@ -179,24 +179,21 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
       tabIndex={0}
       aria-label={`Open ward-board details for ${name}`}
     >
-      <td className="p-3 align-middle">
-        <div className="flex flex-col">
-          <span className="font-mono text-[9px] uppercase leading-none text-muted-foreground">Bed</span>
-          <span className="font-mono text-sm font-medium leading-tight text-foreground">{bed ?? '—'}</span>
-          {wardName ? (
-            <span className="mt-1 max-w-20 truncate font-mono text-[9px] text-muted-foreground">{wardName}</span>
-          ) : null}
+      <th
+        scope="row"
+        className={cn(
+          'sticky left-0 z-[1] border-r border-b border-border bg-card px-3 py-2 align-middle font-normal',
+          isCritical && 'bg-rose-50 dark:bg-rose-950',
+          selected && 'bg-amber-50 dark:bg-amber-950',
+        )}
+      >
+        <p className="truncate font-display text-base leading-tight text-foreground">{name}</p>
+        <p className="truncate font-mono text-[11px] text-muted-foreground">{mrn}</p>
+        <div className="flex gap-1.5 font-mono text-[11px]">
+          <span className="max-w-full shrink-0 truncate font-medium text-foreground">{bed ?? '—'}</span>
+          {wardName && <span className="truncate text-muted-foreground">{wardName}</span>}
         </div>
-      </td>
-
-      <td className="p-3 align-middle">
-        <div className="min-w-0">
-          <p className="truncate font-display text-base leading-tight text-foreground">{name}</p>
-          <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-            {mrn}
-          </p>
-        </div>
-      </td>
+      </th>
 
       <td className="p-3 align-middle">
         <StatusCell patient={patient} />
@@ -256,17 +253,19 @@ function RowSpacer({ height }) {
   if (!(height > 0)) return null;
   return (
     <tr aria-hidden="true">
-      <td colSpan={10} className="p-0" style={{ height }} />
+      <td colSpan={9} className="p-0" style={{ height }} />
     </tr>
   );
 }
 
 export function PatientTable({ children, rowCount, paddingTop, paddingBottom }) {
   return (
-    <table aria-rowcount={rowCount + 1} className="w-full min-w-[1080px] shrink-0 border-collapse text-left">
+    <table
+      aria-rowcount={rowCount + 1}
+      className="w-full min-w-[calc(62rem+clamp(9rem,38cqw,16rem))] shrink-0 table-fixed border-separate border-spacing-0 text-left [&_td]:border-b [&_td]:border-border"
+    >
       <colgroup>
-        <col className="w-20" />
-        <col className="w-56" />
+        <col className="w-[clamp(9rem,38cqw,16rem)]" />
         <col className="w-28" />
         <col className="w-28" />
         <col className="w-24" />
@@ -277,8 +276,12 @@ export function PatientTable({ children, rowCount, paddingTop, paddingBottom }) 
         <col />
       </colgroup>
       <thead className="sticky top-0 z-10">
-        <tr className="border-b border-border bg-muted/80 backdrop-blur-sm">
-          {['Bed', 'Patient', 'Status', 'Safety', 'Tasks', 'Meds', 'Results', 'Discharge', 'Last Obs', 'Updated'].map((col) => (
+        <tr className="bg-muted">
+          <th scope="col" className="sticky left-0 border-r border-border bg-muted px-3 py-2 font-mono text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Patient / Bed
+            <span className="ml-1 @[78rem]/rows:hidden" title="Scroll horizontally for more columns">↔</span>
+          </th>
+          {['Status', 'Safety', 'Tasks', 'Meds', 'Results', 'Discharge', 'Last Obs', 'Updated'].map((col) => (
             <th
               key={col}
               scope="col"

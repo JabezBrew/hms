@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -368,10 +368,15 @@ function RequisitionsLoadingState() {
 function RequisitionsHeader({ totalCount, isLoading, onRefresh, onCreateRequisition }) {
   return (
     <PageHeader
-      title="Purchase Requisitions"
+      title={isRustV2ApiMode() ? 'Stock requisitions' : 'Purchase Requisitions'}
       description={`${totalCount} requisition${totalCount !== 1 ? 's' : ''}`}
       actions={(
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isRustV2ApiMode() && (
+            <Button asChild variant="outline">
+              <Link to="/inventory/procurement">Purchase requisitions</Link>
+            </Button>
+          )}
           <Button variant="outline" onClick={onRefresh}>
             {isLoading ? (
               <LoadingSpinner className="mr-2 h-4 w-8" />
@@ -544,8 +549,20 @@ function CreateRequisitionSheet({ isOpen, initialItems, onClose, onCreateSuccess
  * RequisitionsPage - Purchase requisitions list page
  */
 export default function RequisitionsPage() {
-  const navigate = useNavigate();
+  const [params] = useSearchParams();
   const rustV2Mode = isRustV2ApiMode();
+  // The stock header endpoint cannot store item lines. All purchase requests,
+  // including item and dashboard shortcuts, use the governed procurement flow.
+  if (rustV2Mode && params.get('action') === 'create') {
+    const target = new URLSearchParams({ action: 'create' });
+    if (params.has('items')) target.set('items', params.get('items'));
+    return <Navigate replace to={`/inventory/procurement?${target}`} />;
+  }
+  return <RequisitionList rustV2Mode={rustV2Mode} />;
+}
+
+function RequisitionList({ rustV2Mode }) {
+  const navigate = useNavigate();
   const statusTabs = rustV2Mode ? RUST_V2_STATUS_TABS : LEGACY_STATUS_TABS;
   const {
     search,
@@ -664,12 +681,12 @@ export default function RequisitionsPage() {
           onPageChange={handlePageChange}
         />
 
-        <CreateRequisitionSheet
+        {!rustV2Mode && <CreateRequisitionSheet
           isOpen={isCreateOpen}
           initialItems={initialItems}
           onClose={handleCloseSheet}
           onCreateSuccess={handleCreateSuccess}
-        />
+        />}
       </div>
     </PageShell>
   );

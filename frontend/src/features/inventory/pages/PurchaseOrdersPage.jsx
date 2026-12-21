@@ -39,6 +39,7 @@ import {
 } from '@/components/inventory';
 import { formatPOCurrency, getPOStatusConfig } from '@/components/inventory/po-card-utils';
 import { InventoryPagination } from '@/features/inventory/components/InventoryPagination';
+import { ProcurementLink, StandaloneOrderForm } from '../procurement/StandaloneRecords';
 import { usePurchaseOrders, useSuppliers } from '@/features/inventory/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -182,7 +183,7 @@ function usePurchaseOrderListFilters({ statusTabs = LEGACY_STATUS_TABS } = {}) {
 }
 
 function createPurchaseOrderColumns({ onOpenPO, onSend, onCreateGRN, onPrint }) {
-  return [
+  const columns = [
     {
       key: 'number',
       header: 'PO #',
@@ -190,8 +191,8 @@ function createPurchaseOrderColumns({ onOpenPO, onSend, onCreateGRN, onPrint }) 
       render: (po) => (
         <div className="flex items-center gap-2">
           <FileText className="size-4 text-muted-foreground" />
-          <span className="font-mono text-sm font-medium text-primary">
-            {po.po_number || po.number}
+          <span className="break-all font-mono text-sm font-medium text-primary">
+            {po.po_number || po.number || po.id}
           </span>
         </div>
       ),
@@ -305,7 +306,7 @@ function createPurchaseOrderColumns({ onOpenPO, onSend, onCreateGRN, onPrint }) 
               {canSend && (
                 <DropdownMenuItem onClick={(event) => { event.stopPropagation(); onSend(po.id); }}>
                   <Send className="size-4 mr-2" />
-                  Send to Supplier
+                  {isRustV2ApiMode() ? 'Mark as sent' : 'Send to Supplier'}
                 </DropdownMenuItem>
               )}
               {canCreateGRN && (
@@ -325,6 +326,7 @@ function createPurchaseOrderColumns({ onOpenPO, onSend, onCreateGRN, onPrint }) 
       },
     },
   ];
+  return isRustV2ApiMode() ? columns.filter(col => !['items', 'total', 'expected'].includes(col.key)) : columns;
 }
 
 function PurchaseOrdersLoadingState() {
@@ -405,7 +407,7 @@ function PurchaseOrdersFilters({
       <div className="relative flex-1 max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by PO number..."
+          placeholder="Search by supplier or order ID" aria-label="Search purchase orders"
           value={search}
           onChange={onSearchChange}
           className="pl-9 font-mono text-sm"
@@ -458,7 +460,7 @@ function PurchaseOrdersTable({ purchaseOrders, columns, onOpenPO }) {
         columns={columns}
         onRowClick={(po) => onOpenPO(po.id)}
         rowClassName="hover:bg-muted/30"
-        className="min-w-[980px]"
+        className={isRustV2ApiMode() ? 'min-w-[740px]' : 'min-w-[980px]'}
         headerClassName="bg-muted/50 border-b border-border"
       />
     </div>
@@ -510,21 +512,22 @@ function PurchaseOrdersDisplay({
 }
 
 function CreatePurchaseOrderSheet({ isOpen, initialRequisitionId, onClose, onCreateSuccess }) {
+  const standalone = isRustV2ApiMode();
+  const OrderForm = standalone ? StandaloneOrderForm : PurchaseOrderForm;
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="sm:max-w-2xl overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-2xl">New Purchase Order</SheetTitle>
           <SheetDescription>
-            Create a new purchase order for your suppliers.
+            {standalone ? 'This draft tracks a supplier and status only. Use Procurement for orders with item quantities. Pricing is unavailable.' : 'Create a new purchase order for your suppliers.'}
           </SheetDescription>
         </SheetHeader>
         <SheetBody>
-          <PurchaseOrderForm
-            initialRequisitionId={initialRequisitionId}
-            onSuccess={onCreateSuccess}
-            onCancel={onClose}
-          />
+          {standalone && <p className="mb-4"><ProcurementLink /></p>}
+          {standalone && initialRequisitionId
+            ? <p role="status">Open the approved requisition in Procurement to create its purchase order.</p>
+            : <OrderForm initialRequisitionId={initialRequisitionId} onSuccess={onCreateSuccess} onCancel={onClose} />}
         </SheetBody>
       </SheetContent>
     </Sheet>
@@ -557,7 +560,7 @@ export default function PurchaseOrdersPage() {
   const { data: posData, isLoading, error, refetch } = usePurchaseOrders(queryParams);
   const { data: suppliersData } = useSuppliers();
   const purchaseOrders = posData?.results || [];
-  const totalCount = posData?.count || 0;
+  const totalCount = posData?.count_exact === false ? `${posData.count}+` : (posData?.count || 0);
   const suppliers = suppliersData?.results || suppliersData || [];
   const isCreateOpen = action === 'create';
 
@@ -624,6 +627,9 @@ export default function PurchaseOrdersPage() {
       />
 
       <div className="p-4 sm:p-6 space-y-6">
+        {rustV2Mode && <p className="text-sm">
+          These records track supplier and status only. For item quantities, <ProcurementLink />.
+        </p>}
         <>
           <PurchaseOrderStatusTabs
             status={status}

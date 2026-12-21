@@ -16,20 +16,23 @@ function CategoryChoice({ access, onChoose }) {
   const [cursor, setCursor] = useState(null);
   const debounced = useDebounce(search, 250);
   const query = useBillingCategories(access, { active: true, cursor, search: debounced.trim() });
-  const current = query.isFetchedAfterMount && !query.isFetching && !query.isError ? query.data : null;
+  const searchPending = search.trim() !== debounced.trim();
+  const current = !searchPending && query.isFetchedAfterMount && !query.isFetching && !query.isError ? query.data : null;
   const rows = current?.data ?? [];
   return (
     <div className="space-y-2">
       <Label htmlFor={field}>Find an active category</Label>
       <Input id={field} value={search} onChange={(event) => { setSearch(event.target.value); setCursor(null); }} />
-      {query.isError ? <p role="alert">Category choices are unavailable.</p>
+      {query.isError && !searchPending ? <p role="alert">Category choices are unavailable.</p>
         : !current ? <p role="status">Loading categories…</p>
           : rows.length ? <ul className="max-h-52 space-y-1 overflow-y-auto">
             {rows.map((row) => <li key={row.id}>
               <Button type="button" variant="outline" className="h-auto min-h-9 w-full justify-start gap-2 whitespace-normal text-left"
                 onClick={() => onChoose(row)}>{row.name}{row.description ? <span className="line-clamp-1 text-muted-foreground">{row.description}</span> : null}</Button>
             </li>)}
-          </ul> : <p role="status">No active categories found.</p>}
+          </ul> : <p role="status">{debounced.trim() || cursor
+            ? 'No active categories match on this page. Try another search.'
+            : 'No active categories are available. Keep the current assignment or check the Categories tab.'}</p>}
       {cursor ? <Button type="button" variant="outline" size="sm" onClick={() => setCursor(null)}>First page</Button> : null}
       {current?.page?.has_next && current.page.next_cursor !== cursor ? (
         <Button type="button" variant="outline" size="sm" onClick={() => setCursor(current.page.next_cursor)}>Next page</Button>

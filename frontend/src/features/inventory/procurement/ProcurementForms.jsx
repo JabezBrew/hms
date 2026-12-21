@@ -4,10 +4,16 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { useDebounce } from '@/hooks/use-debounce'
 import { v2Api } from '@/lib/api/v2/client'
-import { actionLabels, procurementKeys } from './model'
+import { validId } from '../catalog/model'
+import { MAX_LINES } from './useRequisitionSelection'
+import { actionLabels, eligibleItem, procurementKeys } from './model'
 
-const MAX_LINES = 100
+const lineFor = (item, quantity) => ({
+  item_id: item.id, name: item.name, sku: item.sku, expected_unit: item.unit, quantity,
+})
+const validQuantity = value => Number.isSafeInteger(Number(value)) && Number(value) > 0
 const lookupOperations = {
   Item: 'getInventoryItems',
   Location: 'getStorageLocations',
@@ -17,7 +23,7 @@ const lookupOperations = {
 function Lookup({ label, source, scope, selected, onChange }) {
   const id = useId()
   const [search, setSearch] = useState('')
-  const term = search.trim()
+  const term = useDebounce(search.trim(), 250)
   const filters = source === 'Item' ? { status: 'active' }
     : source === 'Supplier' ? { is_active: true } : {}
   const query = useQuery({
@@ -29,56 +35,103 @@ function Lookup({ label, source, scope, selected, onChange }) {
   })
   const rows = query.isError ? [] : (query.data?.data ?? [])
   const options = source === 'Item'
-    ? rows.filter(row => !row.controlled && ['medication', 'supply'].includes(row.item_type))
+    ? rows.filter(eligibleItem)
     : rows
   return <div className="grid gap-2">
     <label htmlFor={`${id}-query`}>Find {label.toLowerCase()}</label>
-    <Input id={`${id}-query`} type="search" value={search} onChange={event => setSearch(event.target.value)} />
+    <Input id={`${id}-query`} type="search" value={search} onChange={event => {
+      setSearch(event.target.value)
+      if (selected) onChange(undefined)
+    }} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} />
     <label htmlFor={id}>{label}</label>
     <select
       id={id}
       className="min-h-10 w-full rounded-md border bg-background px-2 text-foreground"
       value={selected?.id ?? ''}
-      disabled={query.isFetching || query.isError}
+      disabled={term !== search.trim() || query.isFetching || query.isError}
       onChange={event => onChange(options.find(row => row.id === event.target.value))}
     >
       <option value="">Select {label.toLowerCase()}</option>
       {selected && !options.some(row => row.id === selected.id) &&
         <option value={selected.id}>{selected.name}</option>}
-      {options.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+      {options.map(row => <option key={row.id} value={row.id}>{row.name}{row.code && ` (${row.code})`}</option>)}
     </select>
     {query.isError && <p role="alert">Could not load {label.toLowerCase()} choices.</p>}
+    {query.isSuccess && !query.isFetching && !options.length && <p role="status">No matching {label.toLowerCase()} choices.</p>}
   </div>
 }
 
-function LineList({ lines, onRemove }) {
+function LineList({ lines, onRemove, onQuantity }) {
   return <ul className="grid gap-2">
     {lines.map(line => <li key={line.item_id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2">
-      <span className="min-w-0 break-words">{line.name} · {line.quantity} {line.expected_unit}</span>
+      <span className="min-w-0 break-words">{line.name} {line.sku && `(${line.sku})`}</span>
+      <label className="flex flex-wrap items-center gap-2">
+        <Input aria-label={`Quantity for ${line.name}`} className="w-24" type="number" required min="1" step="1"
+          value={line.quantity} onChange={event => onQuantity(line.item_id, event.target.value)} />
+        {line.expected_unit}
+      </label>
       <Button type="button" variant="outline" size="sm" onClick={() => onRemove(line.item_id)} aria-label={`Remove ${line.name}`}>Remove</Button>
     </li>)}
   </ul>
 }
 
-export function RequisitionForm({ scope, blocked, onSubmit, onClose }) {
+export function RequisitionForm({ selection, ...props }) {
+  if (!selection) return <RequisitionEditor {...props} />
+  const ids = selection.split(',')
+  if (ids.length > MAX_LINES || !ids.every(validId) || new Set(ids).size !== ids.length) {
+    return <SelectionError onClose={props.onClose} />
+  }
+  return <SelectedRequisition ids={ids} {...props} />
+}
+
+function SelectionError({ onClose }) {
+  return <div className="grid justify-items-start gap-2">
+    <p role="alert">Check your selection in Inventory Items. Choose up to {MAX_LINES} different active, non-controlled medications or supplies.</p>
+    <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+  </div>
+}
+
+function SelectedRequisition({ ids, ...props }) {
+  // A detail-page shortcut may have no cached selection. Refresh one item
+  // only. Never fan out a bulk lookup or silently drop missing lines.
+  const query = useQuery({
+    queryKey: procurementKeys.selection(props.scope, ids),
+    queryFn: async ({ signal }) => {
+      if (ids.length !== 1) throw new Error('Reselect these items in Inventory Items.')
+      const response = await v2Api.getInventoryItemById({ id: ids[0] }, { signal })
+      return [response.data]
+    },
+    staleTime: Infinity, gcTime: 0, retry: false,
+  })
+  if (query.isPending) return <p role="status">Loading selected items…</p>
+  if (query.isError || query.data.length !== ids.length ||
+      !query.data.every((row, index) => row?.id === ids[index] && eligibleItem(row))) {
+    return <SelectionError onClose={props.onClose} />
+  }
+  return <RequisitionEditor initialItems={query.data} {...props} />
+}
+
+function RequisitionEditor({ scope, blocked, onSubmit, onClose, initialItems = [] }) {
   const quantityId = useId()
   const [location, setLocation] = useState()
   const [item, setItem] = useState()
   const [quantity, setQuantity] = useState('')
-  const [lines, setLines] = useState([])
+  const [lines, setLines] = useState(() => initialItems.map(row => lineFor(row, 1)))
   const units = Number(quantity)
-  const canAdd = item?.unit?.trim() && Number.isSafeInteger(units) && units > 0
+  const canAdd = item && validQuantity(units)
     && lines.length < MAX_LINES && !lines.some(line => line.item_id === item.id)
+  const ready = validId(location?.id) && lines.length > 0 && !item && !quantity
+    && lines.every(line => validQuantity(line.quantity))
   const addLine = () => {
     if (!canAdd) return
-    setLines([...lines, { item_id: item.id, name: item.name, expected_unit: item.unit, quantity: units }])
+    setLines([...lines, lineFor(item, units)])
     setItem(undefined)
     setQuantity('')
   }
   return <form className="grid min-w-0 gap-4 rounded-xl border bg-card p-4" onSubmit={event => {
     event.preventDefault()
-    if (!blocked && location && lines.length) {
-      onSubmit({ action: 'create', requesting_location_id: location.id, lines: lines.map(({ item_id, expected_unit, quantity }) => ({ item_id, expected_unit, quantity })) })
+    if (!blocked && ready) {
+      onSubmit({ action: 'create', requesting_location_id: location.id, lines: lines.map(({ item_id, expected_unit, quantity }) => ({ item_id, expected_unit, quantity: Number(quantity) })) })
     }
   }}>
     <fieldset className="grid min-w-0 gap-4" disabled={blocked}>
@@ -92,9 +145,14 @@ export function RequisitionForm({ scope, blocked, onSubmit, onClose }) {
           <Button type="button" variant="outline" onClick={addLine} disabled={!canAdd}>Add item</Button>
         </div>
       </div>
-      <LineList lines={lines} onRemove={id => setLines(lines.filter(line => line.item_id !== id))} />
+      {(item || quantity) && <p role="status">{lines.some(line => line.item_id === item?.id)
+        ? 'This item is already listed. Clear the item selection and update its quantity below.'
+        : 'Add this item or clear both the item and quantity before submitting.'}</p>}
+      <LineList lines={lines} onRemove={id => setLines(lines.filter(line => line.item_id !== id))}
+        onQuantity={(id, next) => setLines(lines.map(line => line.item_id === id ? { ...line, quantity: next } : line))} />
+      {!location && <p className="text-sm text-muted-foreground">Select the requesting location before submitting.</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={!location || !lines.length}>Submit requisition</Button>
+        <Button type="submit" disabled={!ready}>Submit requisition</Button>
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
       </div>
     </fieldset>

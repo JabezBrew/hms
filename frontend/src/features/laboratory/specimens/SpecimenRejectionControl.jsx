@@ -70,7 +70,14 @@ export function SpecimenRejectionControl({ specimen, order, onResolved }) {
       <AlertDialogContent className="z-[201]" onEscapeKeyDown={event => { if (writing) event.preventDefault(); }}>
         <AlertDialogHeader>
           <AlertDialogTitle>Reject specimen?</AlertDialogTitle>
-          <AlertDialogDescription>New results cannot be entered for this specimen.</AlertDialogDescription>
+          <AlertDialogDescription>
+            Existing results remain on record. New results cannot be entered for this specimen.
+          </AlertDialogDescription>
+          <p className="text-sm [overflow-wrap:anywhere]">
+            {order.patient_mrn && <span>MRN: {order.patient_mrn} · </span>}
+            {specimen.specimen_type} specimen
+            {specimen.collected_at && <span> · Collected {new Date(specimen.collected_at).toLocaleString()}</span>}
+          </p>
         </AlertDialogHeader>
         <form className="grid gap-4" onSubmit={submit}>
           <div className="grid gap-2">

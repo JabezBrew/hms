@@ -5,6 +5,17 @@ import { v2Api } from '@/lib/api/v2/client';
 import { adaptV2VisitForBridge } from '@/lib/api/visits';
 
 export const clinicWalkInApi = {
+  async activeClinicPage({ cursor, signal }) {
+    const { data, page } = await v2Api.getClinics({ query: { cursor, limit: 50 }, signal });
+    if (!Array.isArray(data) || typeof page?.has_next !== 'boolean'
+      || (page.has_next && (!page.next_cursor || page.next_cursor === cursor))) {
+      throw new Error('Unable to confirm available clinics.');
+    }
+    return {
+      clinics: data.filter(clinic => clinic?.is_active === true && clinic.id && clinic.name),
+      next: page.has_next ? page.next_cursor : undefined,
+    };
+  },
   /**
    * Front-desk "Arrived now" check-in for pool clinics.
    * Creates a walk-in appointment aligned to the next roster slot and checks in the patient.

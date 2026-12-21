@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 afterEach(cleanup);
 const rows = [{ id: 'first', name: 'First supplier' }, { id: 'second', name: 'Second supplier' }];
 function Directory({ entries = rows, tableRef, onOpen = () => {} }) {
-  return <Table ref={tableRef} aria-label="Example suppliers" selectionMode="none">
+  return <Table stickyColumn={1} ref={tableRef} aria-label="Example suppliers" selectionMode="none">
     <TableHeader><TableColumn id="name" isRowHeader>Supplier</TableColumn><TableColumn id="action">Action</TableColumn></TableHeader>
     <TableBody items={entries}>{row => <TableRow id={row.id} textValue={row.name}>
       <TableCell>{row.name}</TableCell><TableCell><button onClick={() => onOpen(row.id)}>Open {row.name}</button></TableCell>
@@ -18,6 +18,10 @@ function Directory({ entries = rows, tableRef, onOpen = () => {} }) {
 it('forwards a React18 ref to the real named table and preserves direct collection exports', () => {
   const ref = createRef(); render(<Directory tableRef={ref} />);
   expect(ref.current).toBeInstanceOf(HTMLTableElement);
+  expect(ref.current.parentElement).toHaveAttribute('data-sticky-column', '1');
+  expect(ref.current).not.toHaveAttribute('stickyColumn');
+  expect(ref.current.querySelectorAll('tbody > tr > :first-child:not([colspan])')).toHaveLength(2);
+  expect(ref.current.querySelectorAll('thead > tr > :first-child:not([colspan])')).toHaveLength(1);
   expect(ref.current).toBe(screen.getByRole('grid', { name: 'Example suppliers' }));
   expect(TableRow).toBe(Row); expect(TableCell).toBe(Cell); expect(TableColumn).toBe(Column);
   expect(screen.getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(rows.map(row => row.name));

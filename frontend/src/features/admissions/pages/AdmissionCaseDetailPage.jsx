@@ -16,6 +16,7 @@ import { PageHeader } from '@/shared/components/page/PageHeader'
 import { PageState } from '@/shared/components/page/PageState'
 import { usePageMeta } from '@/shared/hooks/usePageMeta'
 import { useAuth } from '@/lib/auth'
+import { useAuthScope } from '@/features/auth/useAuthScope'
 import { usePatient } from '@/features/patients/hooks/usePatientQueries'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { canUseAdmissionAdvisories } from '@/features/admissions/advisory/access'
@@ -65,7 +66,7 @@ function getUserCapabilities(user) {
   ])
 }
 
-function AdmissionCaseHeaderActions({ admissionCase, cancelCase, onNavigate, canFollowUp, canMove }) {
+function AdmissionCaseHeaderActions({ admissionCase, cancelCase, onNavigate, canFollowUp, canMove, canCancel }) {
   return (
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={() => onNavigate('/admissions/requests')}>
@@ -79,7 +80,7 @@ function AdmissionCaseHeaderActions({ admissionCase, cancelCase, onNavigate, can
           Active Stay
         </Button>
       )}
-      {!admissionCase.admission_id && (
+      {canCancel && (
         <Button
           variant="outline"
           size="sm"
@@ -125,7 +126,9 @@ function AdmissionCaseSummaryCard({ admissionCase }) {
           label="Requested Placement"
           value={admissionCase.requested_bed_label || admissionCase.requested_ward_name || 'Not assigned'}
         />
-        <SummaryField label="Ready for Activation" value={formatDateTime(admissionCase.ready_for_activation_at)} />
+        {admissionCase.discharged_at
+          ? <SummaryField label="Discharged" value={formatDateTime(admissionCase.discharged_at)} />
+          : <SummaryField label="Ready for Activation" value={formatDateTime(admissionCase.ready_for_activation_at)} />}
         <SummaryField label="Activated" value={formatDateTime(admissionCase.activated_at)} />
       </CardContent>
     </Card>
@@ -136,9 +139,9 @@ function ReservedBedPanel({ reservation }) {
   return (
     <div className="rounded-lg border border-border bg-muted/30 p-4">
       <p className="font-medium">{reservation.ward_name} · Bed {reservation.bed_number}</p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Reserved at {formatDateTime(reservation.reserved_at)}
-      </p>
+      {reservation.reserved_at && (
+        <p className="mt-1 text-sm text-muted-foreground">Reserved at {formatDateTime(reservation.reserved_at)}</p>
+      )}
     </div>
   )
 }
@@ -175,7 +178,7 @@ function AdmissionPlacementCard({
               selectedBedId={selectedBed?.id}
               wardId={admissionCase.requested_ward || undefined}
               patientGender={patientGender}
-              showAdvancedFilters
+              showAdvancedFilters={!isRustV2ApiMode()}
             />
             {canReserveBed && (
               <Button onClick={onReserveBed} disabled={!selectedBed?.id || reserveBed.isPending}>
@@ -189,19 +192,26 @@ function AdmissionPlacementCard({
   )
 }
 
-function AdmissionActivationCard({ admissionCase, activateCase, canActivateAdmission }) {
+function AdmissionActivationCard({ admissionCase, activateCase, canActivateAdmission, awaitingReservation }) {
   if (!admissionCase.can_activate || !canActivateAdmission) {
     return null
   }
+  const automaticBed = isRustV2ApiMode() && !admissionCase.active_reservation
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Ward Activation</CardTitle>
-        <CardDescription>All activation blockers are clear. You can now create the live inpatient stay.</CardDescription>
+        <CardDescription>
+          {automaticBed
+            ? awaitingReservation
+              ? 'Reserve the selected bed before activating this admission, or clear the selection for automatic placement.'
+              : 'Activation assigns the first available bed in this ward. Reserve a bed above to choose a specific bed.'
+            : 'Activate this case to start the inpatient stay.'}
+        </CardDescription>
       </CardHeader>
       <CardContent>
-        <Button onClick={() => activateCase.mutateAsync({ caseId: admissionCase.id, data: {} })} disabled={activateCase.isPending}>
+        <Button onClick={() => activateCase.mutateAsync({ caseId: admissionCase.id, data: {} })} disabled={activateCase.isPending || (automaticBed && awaitingReservation)}>
           Activate Admission
         </Button>
       </CardContent>
@@ -245,7 +255,7 @@ function AdmissionTaskReviewNotice() {
         Admission task review
       </p>
       <p className="mt-1">
-        Admission task clearance and intake completion are not available for this deployment yet. Bed reservation, activation, and case cancellation remain available.
+        Admission task clearance and intake completion are not available for this deployment yet.
       </p>
     </div>
   )
@@ -358,10 +368,14 @@ function AdmissionTasksCard({
 
 export default function AdmissionCaseDetailPage() {
   const { caseId } = useParams()
-  const navigate = useNavigate()
   const { user } = useAuth()
+  const scope = useAuthScope(user)
+  return <AdmissionCaseDetail key={`${scope}:${caseId}`} caseId={caseId} user={user} />
+}
+
+function AdmissionCaseDetail({ caseId, user }) {
+  const navigate = useNavigate()
   const { data: admissionCase, isLoading, error, refetch } = useAdmissionCase(caseId)
-  const { data: patient } = usePatient(admissionCase?.patient, { enabled: !!admissionCase?.patient })
   const clearRegistration = useClearRegistration()
   const clearFinancial = useClearFinancial()
   const reserveBed = useReserveAdmissionBed()
@@ -378,17 +392,21 @@ export default function AdmissionCaseDetailPage() {
   const isNursingRole = ['admin', 'nurse', 'head_nurse', 'nurse_practitioner'].includes(userType)
   const canManageAdmissions = userCapabilities.has('admission.manage')
   const canManageWardBeds = userCapabilities.has('ward.manage_beds')
-  const canReserveBed = isNursingRole || canManageAdmissions || canManageWardBeds
-  const canActivateAdmission = isNursingRole || canManageAdmissions
+  // The V2 reserve, cancel and activate commands all require this exact state.
+  const canChangeCase = !admissionCase?.admission_id && (admissionTaskMutationsAvailable
+    || (canManageAdmissions && admissionCase?.status === 'ready_for_activation'))
+  const canReserveBed = canChangeCase && (isNursingRole || canManageAdmissions || canManageWardBeds)
+  const canActivateAdmission = canChangeCase && (isNursingRole || canManageAdmissions)
+  const { data: patient } = usePatient(admissionCase?.patient, {
+    enabled: Boolean(!isRustV2ApiMode() && canReserveBed && !admissionCase?.active_reservation && admissionCase?.patient),
+  })
   const pendingBlockers = useMemo(
     () => (admissionCase?.tasks || []).filter((task) => task.blocking && task.status === 'pending'),
     [admissionCase]
   )
 
   const pageMeta = usePageMeta({
-    title: admissionCase?.patient_name
-      ? `${admissionCase.patient_name} Admission Case | Hospital Management System`
-      : 'Admission Case | Hospital Management System',
+    title: 'Admission Case | Hospital Management System',
     breadcrumbs: [
       { label: 'Admissions', path: '/admissions/requests' },
       { label: 'Admission Case' },
@@ -431,7 +449,8 @@ export default function AdmissionCaseDetailPage() {
     )
   }
 
-  const patientGender = patient?.gender || patient?.user?.gender || patient?.user_details?.gender || null
+  // V2 only filters available beds by ward. Do not imply a compatibility check.
+  const patientGender = isRustV2ApiMode() ? null : patient?.gender || patient?.user?.gender || patient?.user_details?.gender || null
 
   async function handleTaskComplete(task) {
     if (task.task_type === 'registration_completion') {
@@ -446,7 +465,7 @@ export default function AdmissionCaseDetailPage() {
   }
 
   async function handleReserveBed() {
-    if (!selectedBed?.id) {
+    if (!canReserveBed || !selectedBed?.id) {
       return
     }
     await reserveBed.mutateAsync({
@@ -467,6 +486,7 @@ export default function AdmissionCaseDetailPage() {
             admissionCase={admissionCase}
             canFollowUp={isRustV2ApiMode() && uuid(admissionCase.id) && uuid(admissionCase.patient) && canUseAdmissionAdvisories(user, user?.accessContext?.patient_visibility?.includes('full_clinical'))}
             canMove={isRustV2ApiMode() && uuid(admissionCase.id) && uuid(admissionCase.patient) && canUseAdmissionMoves(user, user?.accessContext?.patient_visibility?.includes('full_clinical'))}
+            canCancel={canChangeCase}
             cancelCase={cancelCase}
             onNavigate={navigate}
           />
@@ -478,20 +498,23 @@ export default function AdmissionCaseDetailPage() {
       <div className="space-y-6 p-6">
         <AdmissionCaseSummaryCard admissionCase={admissionCase} />
 
-        <AdmissionPlacementCard
-          admissionCase={admissionCase}
-          canReserveBed={canReserveBed}
-          onReserveBed={handleReserveBed}
-          onSelectedBedChange={setSelectedBed}
-          patientGender={patientGender}
-          reserveBed={reserveBed}
-          selectedBed={selectedBed}
-        />
+        {canChangeCase && (
+          <AdmissionPlacementCard
+            admissionCase={admissionCase}
+            canReserveBed={canReserveBed}
+            onReserveBed={handleReserveBed}
+            onSelectedBedChange={setSelectedBed}
+            patientGender={patientGender}
+            reserveBed={reserveBed}
+            selectedBed={selectedBed}
+          />
+        )}
 
         <AdmissionActivationCard
           activateCase={activateCase}
           admissionCase={admissionCase}
           canActivateAdmission={canActivateAdmission}
+          awaitingReservation={Boolean(selectedBed || reserveBed.isPending)}
         />
 
         <AdmissionIntakeCard

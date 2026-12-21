@@ -22,7 +22,9 @@ export function ChronicleAccessDeniedState({
   onBreakGlassEnd,
   onBreakGlassRefresh,
 }) {
-  const patientDetails = patient?.local_data || patient;
+  // A denied V2 startup cannot authorize identity from an earlier chart read.
+  const patientDetails = rustV2Mode ? null : patient?.local_data || patient;
+  const displayName = rustV2Mode ? null : patientName;
   const patientMrn = patientDetails?.medical_record_number || patientDetails?.mrn;
 
   return (
@@ -48,22 +50,20 @@ export function ChronicleAccessDeniedState({
                   Team-based access required
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  This patient record is protected by team-based access controls.
-                  Request break-glass only for urgent clinical need. All access is audited.
+                  An assignment alone does not grant access to this chart. Ask your clinical
+                  access administrator to check your care team and permissions.
                 </p>
               </div>
 
-              <div className="rounded-xl border border-border/70 bg-background/60 p-4">
+              {(displayName || patientMrn) && <div className="rounded-xl border border-border/70 bg-background/60 p-4">
                 <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
                   Patient
                 </p>
-                <p className="text-sm text-foreground">
-                  {patientName || 'Unknown Patient'}
-                </p>
+                {displayName && <p className="text-sm text-foreground">{displayName}</p>}
                 {patientMrn && (
                   <p className="text-xs text-muted-foreground">MRN {patientMrn}</p>
                 )}
-              </div>
+              </div>}
 
               {rustV2Mode && canRequestBreakGlass && (breakGlassExpiresAt || breakGlassRefreshError || breakGlassUnconfirmed || breakGlassStatusError) ? (
                 <ChronicleEmergencyAccess expiresAt={breakGlassExpiresAt} busy={isSubmitting} error={breakGlassError} refreshError={breakGlassRefreshError} unconfirmed={breakGlassUnconfirmed} statusError={breakGlassStatusError} onEnd={onBreakGlassEnd} onRefresh={onBreakGlassRefresh} />
@@ -76,12 +76,12 @@ export function ChronicleAccessDeniedState({
                     Request Break-Glass Access
                   </Button>
                   <span className="text-xs text-muted-foreground">
-                    Provide a reason to unlock this record for a limited time.
+                    Request temporary access only for urgent care. All access is audited.
                   </span>
                 </div>
               ) : rustV2Mode ? (
                 <p className="text-xs text-muted-foreground">
-                  Emergency access requires the dedicated break-glass permission. Contact your clinical access administrator.
+                  Emergency access requires the dedicated break-glass permission.
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -96,7 +96,7 @@ export function ChronicleAccessDeniedState({
           <BreakGlassDialog
             open={isBreakGlassOpen}
             onOpenChange={onBreakGlassOpenChange}
-            patientName={patientName}
+            patientName={displayName}
             patientMrn={patientMrn}
             reason={breakGlassReason}
             onReasonChange={onBreakGlassReasonChange}

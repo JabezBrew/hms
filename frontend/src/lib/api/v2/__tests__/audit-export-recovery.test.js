@@ -4,7 +4,7 @@ import { __resetV2ApiClientForTests, configureV2ApiClient, getV2ClientScopeKey, 
 import { bindModeledNetworkGuard } from '@/tests/networkClockModel';
 import {
   acknowledgeWriteReview, activateWriteUncertainty, auditExportRecoveryCandidate,
-  getWriteUncertaintySnapshot, resetWriteUncertaintyForTests,
+  getNonAuditWriteUncertaintySnapshot, getWriteUncertaintySnapshot, resetWriteUncertaintyForTests, WRITE_UNCERTAINTY_KEY,
 } from '../writeUncertainty';
 
 const requestId = '21db5b84-350e-45f5-a7e2-7522cb075c42';
@@ -104,4 +104,33 @@ it('accepts only authorized exact unavailability evidence for retiring a local m
   expect(entry.reviewed).toBe(true);
   await acknowledgeWriteReview(entry.id, principal);
   expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
+});
+
+it('keeps audit-only uncertainty local while preserving all other barriers in non-audit workflows', async () => {
+  fetch.mockRejectedValueOnce(new TypeError('Synthetic lost reply'));
+  await expect(prepare()).rejects.toMatchObject({ status: 0 });
+  const view = getNonAuditWriteUncertaintySnapshot();
+  expect(view).toBe(getNonAuditWriteUncertaintySnapshot());
+  expect(view).toEqual({ entries: [], unavailable: false });
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
+  fetch.mockRejectedValueOnce(new TypeError('Synthetic lost ordinary reply'));
+  const create = () => v2Request({ method: 'POST', path: '/api/v2/admin/positions', body: {} });
+  await expect(create()).rejects.toMatchObject({ status: 0 });
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(2);
+  expect(getNonAuditWriteUncertaintySnapshot().entries).toEqual([getWriteUncertaintySnapshot().entries[1]]);
+  await expect(create()).rejects.toMatchObject({ data: { error: { code: 'write_review_required' } } });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([undefined, 'true'])('preserves the broader barrier for a legacy or malformed audit marker (%s)', async flag => {
+  fetch.mockRejectedValueOnce(new TypeError('Synthetic lost reply'));
+  await expect(prepare()).rejects.toMatchObject({ status: 0 });
+  const stored = JSON.parse(sessionStorage.getItem(WRITE_UNCERTAINTY_KEY));
+  stored.entries[0].audit_export_only = flag;
+  sessionStorage.setItem(WRITE_UNCERTAINTY_KEY, JSON.stringify(stored));
+  resetWriteUncertaintyForTests({ preserveStorage: true });
+  bind();
+  await vi.waitFor(() => expect(getNonAuditWriteUncertaintySnapshot().entries).toHaveLength(1));
+  expect(getNonAuditWriteUncertaintySnapshot()).toBe(getWriteUncertaintySnapshot());
+  expect(fetch).toHaveBeenCalledOnce();
 });

@@ -14,7 +14,7 @@ import { getV2ClientScopeKey, subscribeV2ClientScope, v2Api, v2ApiWithResponseVa
 import { currentNetworkPrincipal, networkClockCurrent } from '@/lib/api/v2/networkAccessGuard'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import {
-  acknowledgeWriteReview, assertWriteRecoveryReadCurrent, getWriteUncertaintySnapshot,
+  acknowledgeWriteReview, assertWriteRecoveryReadCurrent, getNonAuditWriteUncertaintySnapshot,
   inventoryProcurementCommandRecoveryCandidate, markWriteResponseUncertain, subscribeWriteUncertainty,
 } from '@/lib/api/v2/writeUncertainty'
 import { procurementIntent, readProcurementReceipt } from '@/lib/api/v2/inventoryProcurementWriteScopes'
@@ -27,6 +27,21 @@ import { actionLabels, procurementKeys, stages } from './model'
 const PATH = '/inventory/procurement'
 const requisitionHref = id => `${PATH}/${id}`
 const dateLabel = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
+function createRequestError(code) {
+  switch (code) {
+    case 'procurement_reference_unavailable':
+      return 'Check that the requesting location and items are active. Reselect any item whose unit changed.'
+    case 'procurement_invalid':
+      return 'Choose a requesting location and enter a positive whole quantity for each item.'
+    case 'procurement_busy':
+      return 'A selected item or location is being updated. Review the details again before submitting.'
+    case 'procurement_authority_required':
+      return 'Check your current inventory permissions and network access before submitting.'
+    default:
+      return 'Could not confirm the requisition. Check the original receipt before submitting again.'
+  }
+}
 
 function RequisitionsTable({ rows }) {
   return <Table aria-label="Purchase requisitions">
@@ -112,7 +127,7 @@ function Recovery({ capture, onRecovered }) {
       if (!lease.isCurrent()) return
       const receipt = readProcurementReceipt(response, candidate.requestId)
       assertWriteRecoveryReadCurrent(response)
-      if (!getWriteUncertaintySnapshot().entries.some(entry => entry.id === candidate.reviewId && entry.reviewed)) {
+      if (!getNonAuditWriteUncertaintySnapshot().entries.some(entry => entry.id === candidate.reviewId && entry.reviewed)) {
         throw new Error('The original receipt could not be matched to the command.')
       }
       setState({ receipt, response, candidate, lease })
@@ -148,6 +163,9 @@ function Recovery({ capture, onRecovered }) {
 
 function Workspace({ id, scope, canManage }) {
   const navigate = useNavigate()
+  const params = new URLSearchParams(useLocation().search)
+  const creating = !id && params.get('action') === 'create'
+  const selection = params.get('items') || ''
   const cache = useQueryClient()
   const capture = useScopedNotifications(id ?? scope)
   const working = useRef(false)
@@ -156,7 +174,7 @@ function Workspace({ id, scope, canManage }) {
   const [notice, setNotice] = useState(null)
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
-  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot)
+  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getNonAuditWriteUncertaintySnapshot, getNonAuditWriteUncertaintySnapshot)
   const uncertain = barrier.unavailable || barrier.entries.length > 0
   const query = useQuery({
     queryKey: id ? procurementKeys.detail(scope, id) : procurementKeys.list(scope, cursor),
@@ -171,7 +189,7 @@ function Workspace({ id, scope, canManage }) {
     setView(null)
     setNotice(stages[receipt.result.requisition.status]?.[0])
     void cache.invalidateQueries({ queryKey: procurementKeys.all(scope) })
-    navigate(requisitionHref(receipt.result.requisition.id))
+    navigate(requisitionHref(receipt.result.requisition.id), { replace: creating })
   }
   const submit = async command => {
     const lease = capture()
@@ -196,7 +214,12 @@ function Workspace({ id, scope, canManage }) {
       }
       finish(validate(response))
     } catch (problem) {
-      if (lease.isCurrent()) setError(problem.data?.error?.message ?? problem.message)
+      if (lease.isCurrent()) {
+        const failure = problem.data?.error
+        setError(command.action === 'create'
+          ? createRequestError(failure?.code)
+          : failure?.message ?? problem.message)
+      }
       if (problem.data?.error?.code === 'procurement_version_conflict') void query.refetch()
     } finally {
       working.current = false
@@ -204,10 +227,14 @@ function Workspace({ id, scope, canManage }) {
     }
   }
   const currentView = view?.id === id && view?.version === record?.requisition.version ? view.action : null
+  const closeCreate = () => {
+    setError(null)
+    navigate(PATH, { replace: true })
+  }
   return <PageShell>
     <PageHeader title={id ? 'Purchase requisition' : 'Inventory procurement'} actions={id
       ? <Button asChild variant="outline"><Link to={PATH} onClick={() => setView(null)}>Back to requisitions</Link></Button>
-      : canManage && <Button type="button" disabled={locked || query.isError} onClick={() => setView({ id: null, action: 'create' })}>New requisition</Button>} />
+      : canManage && !creating && <Button type="button" disabled={locked || query.isError} onClick={() => navigate(`${PATH}?action=create`)}>New requisition</Button>} />
     <div className="grid min-w-0 gap-4 p-4 sm:p-6">
       {uncertain && canManage && <Recovery capture={capture} onRecovered={finish} />}
       {saving && <p role="status">Recording procurement command…</p>}
@@ -227,7 +254,9 @@ function Workspace({ id, scope, canManage }) {
         {record.order && <PostedDeliveryHistory key={id} id={id} scope={scope} />}
       </>}
       {!id && query.data && !query.isError && <>
-        {canManage && currentView === 'create' && <RequisitionForm scope={scope} blocked={locked} onSubmit={submit} onClose={() => setView(null)} />}
+        {creating && (canManage
+          ? <RequisitionForm key={selection} selection={selection} scope={scope} blocked={locked} onSubmit={submit} onClose={closeCreate} />
+          : <p role="alert">Creating a requisition requires inventory management permission and confirmed on-site access.</p>)}
         <RequisitionsTable rows={query.data.data} />
         {(cursor || query.data.page?.has_next) && <nav aria-label="Requisition pages" className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={!cursor || query.isFetching} onClick={() => setCursor(null)}>First page</Button>

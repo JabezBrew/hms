@@ -6,7 +6,7 @@ import { handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
 import { v2Api, v2Request, v2ApiWithResponseValidation } from './v2/client';
 import { isCurrentReadDenial } from './v2/readDenials';
-import { observedLabOrder, observedLabResult, laboratoryResponseValidators, observationErrorCode } from '@/features/laboratory/ordered-definition/model';
+import { observedLabOrder, observedLabResult, laboratoryResponseValidators, observationErrorCode, observationUnavailable } from '@/features/laboratory/ordered-definition/model';
 import { decodeSelectedPanels } from '@/features/laboratory/ordered-definition/selectedPanels';
 const observedApis = Object.fromEntries(Object.entries(laboratoryResponseValidators).map(([kind, validator]) => [kind, v2ApiWithResponseValidation(validator)]));
 import {
@@ -93,7 +93,8 @@ function testPlaceholders(orderId, testCount) {
 function adaptV2LabOrder(value = {}) {
   const { clinical_notes: _clinicalNotes, selected_panels: _selectedPanels, ...item } = observedLabOrder(value);
   const patientCode = item.patient_code || '';
-  const orderNumber = item.order_number || String(item.id || '').slice(0, 8).toUpperCase();
+  // V2 search accepts the exact order UUID. A prefix can identify several orders.
+  const orderNumber = item.order_number || item.id;
   const patientName = item.patient_display_name || item.patient_name || patientCode || 'Unknown patient';
   const status = mapOrderStatusFromV2(item.status);
 
@@ -123,7 +124,16 @@ function adaptV2LabOrder(value = {}) {
   };
 }
 
-function adaptV2LabOrderDetail(value = {}) {
+function adaptV2LabOrderDetail(value, expectedOrderId) {
+  // A detail drawer can authorize a specimen action. Never present a mixed
+  // patient/order response, even if the individual records look valid.
+  if (!expectedOrderId || value?.id !== String(expectedOrderId).toLowerCase()) throw observationUnavailable();
+  const seen = new Set();
+  for (const specimen of value.specimens ?? []) {
+    if (!specimen?.id || seen.has(specimen.id) || specimen.order_id !== value.id
+      || !value.patient_id || specimen.patient_id !== value.patient_id) throw observationUnavailable();
+    seen.add(specimen.id);
+  }
   const order = adaptV2LabOrder(value);
   const selectedPanels = decodeSelectedPanels(value.selected_panels, order.order_tests);
   return {
@@ -136,7 +146,7 @@ function adaptV2LabOrderDetail(value = {}) {
 function adaptV2LabResult(value = {}) {
   const item = observedLabResult(value);
   const patientCode = item.patient_code || '';
-  const orderNumber = item.order_number || String(item.order_id || '').slice(0, 8).toUpperCase();
+  const orderNumber = item.order_number || item.order_id;
   const patientName = item.patient_display_name || item.patient_name || patientCode || 'Unknown patient';
   const isVerified = Boolean(item.verified_at) || item.status === 'verified';
 
@@ -674,7 +684,7 @@ export const laboratoryApi = {
         const response = await observedApis['order'].getLaboratoryOrderById({ id }, {
           signal: options.signal,
         });
-        return v2Object(response, adaptV2LabOrderDetail);
+        return adaptV2LabOrderDetail(response?.data, id);
       }
 
       return await apiClient.get(`/laboratory/orders/${id}/`);

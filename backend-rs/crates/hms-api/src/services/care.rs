@@ -957,8 +957,11 @@ impl CareService {
             },
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
+        .map_err(|err| {
+            super::scheduling::appointment_conflict(
+                ctx,
+                self.facility_id(),
+                &err,
                 "appointment_update_failed",
                 "Appointment could not be updated.",
             )

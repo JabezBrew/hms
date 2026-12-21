@@ -15,6 +15,7 @@ import {
 import { useWards } from '@/features/wards/hooks/useWardQueries';
 import { useSearchPractitioners } from '@/hooks/useStaffQueries';
 import { normalizeApiResults } from '@/lib/utils';
+import { getAgeRangeError } from './registryHelpers';
 
 import {
   ADMISSION_STATUS_OPTIONS,
@@ -29,6 +30,7 @@ export function PatientRegistryFiltersPanel({
   onClearFilters,
   onDraftFiltersChange,
 }) {
+  const ageError = getAgeRangeError(draftFilters);
   const { data: wardsData, isLoading: isWardsLoading } = useWards(
     { is_active: true },
     { staleTime: 5 * 60 * 1000 }
@@ -82,7 +84,7 @@ export function PatientRegistryFiltersPanel({
 
   return (
     <div className="rounded-xl border border-border bg-muted/30 p-4 space-y-4">
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-4">
         <SelectFilter
           label="Record Status"
           value={draftFilters.recordStatus}
@@ -122,6 +124,7 @@ export function PatientRegistryFiltersPanel({
           onPractitionerSearch={setPractitionerSearch}
         />
         <AgeRangeFilter
+          error={ageError}
           draftFilters={draftFilters}
           onDraftFilterChange={updateDraftFilter}
         />
@@ -144,6 +147,7 @@ export function PatientRegistryFiltersPanel({
           <Button
             size="sm"
             onClick={onApplyFilters}
+            disabled={Boolean(ageError)}
             className="font-mono text-xs"
           >
             Apply Filters
@@ -165,7 +169,7 @@ function AdmissionDateFilter({ draftFilters, onDraftFilterChange }) {
           admissionStart: from,
           admissionEnd: to,
         })}
-        pickerClassName="w-[140px] font-mono text-xs"
+        pickerClassName="min-w-0 flex-1 font-mono text-xs"
       />
     </div>
   );
@@ -243,33 +247,34 @@ function AttendingClinicianFilter({
   );
 }
 
-function AgeRangeFilter({ draftFilters, onDraftFilterChange }) {
+function AgeRangeFilter({ draftFilters, onDraftFilterChange, error }) {
   return (
-    <div className="space-y-2">
-      <Label className="text-xs font-mono text-muted-foreground">Age Range</Label>
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="text-xs font-mono text-muted-foreground">Age Range</legend>
       <div className="flex items-center gap-2">
         <Input
-          type="number"
-          min="0"
+          inputMode="numeric"
+          aria-label="Minimum age"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? 'patient-age-error' : undefined}
           placeholder="Min"
           value={draftFilters.ageMin}
-          onChange={(event) => onDraftFilterChange({
-            ageMin: event.target.value.replace(/[^\d]/g, ''),
-          })}
+          onChange={(event) => onDraftFilterChange({ ageMin: event.target.value })}
           className="w-20 font-mono text-xs"
         />
         <span className="text-xs text-muted-foreground">to</span>
         <Input
-          type="number"
-          min="0"
+          inputMode="numeric"
+          aria-label="Maximum age"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? 'patient-age-error' : undefined}
           placeholder="Max"
           value={draftFilters.ageMax}
-          onChange={(event) => onDraftFilterChange({
-            ageMax: event.target.value.replace(/[^\d]/g, ''),
-          })}
+          onChange={(event) => onDraftFilterChange({ ageMax: event.target.value })}
           className="w-20 font-mono text-xs"
         />
       </div>
-    </div>
+      {error && <p id="patient-age-error" role="alert" className="text-sm text-destructive">{error}</p>}
+    </fieldset>
   );
 }

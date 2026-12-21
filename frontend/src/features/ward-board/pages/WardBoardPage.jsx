@@ -106,7 +106,7 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
 
 function WardBoardHeader({ title, isFetching, isPreviousPage, isLiveConnected, summary }) {
   return (
-    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="shrink-0 border-b border-border bg-card/80 px-6 py-4">
+    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="@container/board shrink-0 border-b border-border bg-card/80 px-4 py-3">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl text-foreground">{title}</h1>
@@ -124,7 +124,7 @@ function WardBoardHeader({ title, isFetching, isPreviousPage, isLiveConnected, s
         </div>
       </div>
 
-      {summary && <MetricStrip summary={summary} className="mt-4" />}
+      {summary && <MetricStrip summary={summary} className="mt-2" />}
     </header>
   );
 }
@@ -162,7 +162,7 @@ function WardBoardPatientsMain({ board, actions }) {
   const visiblePatients = first ? orderedPatients.slice(first.index, last.index + 1) : orderedPatients;
 
   return (
-    <div ref={scrollRef} className="flex min-w-0 flex-1 flex-col overflow-auto">
+    <div ref={scrollRef} className="@container/rows flex min-w-0 flex-1 flex-col overflow-auto">
       {isError ? (
         <div className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {error?.message || 'Ward board refresh failed.'}
@@ -212,7 +212,7 @@ function WardBoardPatientsMain({ board, actions }) {
         hasNextPage={Boolean(board.boardData?.next)}
         hasPrevPage={Boolean(board.boardData?.previous) || resolvedPage > 1}
         itemLabel="patients"
-        className="shrink-0 border-t border-border px-4 py-3"
+        className="sticky left-0 shrink-0 border-t border-border px-4 py-3"
       />
     </div>
   );
@@ -235,6 +235,8 @@ function WardBoardReadyBody({ board, actions }) {
         searchEnabled
         lockWardSelector={board.allWardScope}
         handoverActive={board.view === 'by-urgency'}
+        summaryOpen={board.summaryOpen}
+        summaryDisabled={!board.boardData || board.isPreviousPage}
         summary={board.boardData ? board.summary : undefined}
         onViewChange={actions.handleViewChange}
         onSearchChange={actions.handleSearchChange}
@@ -246,7 +248,15 @@ function WardBoardReadyBody({ board, actions }) {
         onOpenSummary={actions.handleOpenSummary}
         onHandoverMode={actions.handleHandoverMode}
       />
-      {board.showBoardBody ? <WardBoardRows board={board} actions={actions} /> : <WardBoardBodyPlaceholder />}
+      {board.isError && !board.boardData ? (
+        <PageState
+          variant="error"
+          title="Unable to search the ward board"
+          description="Retry, change the search or clear it to return to the board."
+          fullHeight={false}
+          action={<Button onClick={actions.handleRefresh} disabled={board.isFetching}>Retry</Button>}
+        />
+      ) : board.showBoardBody ? <WardBoardRows board={board} actions={actions} /> : <WardBoardBodyPlaceholder />}
     </>
   );
 }
@@ -273,6 +283,7 @@ function WardBoardRows({ board, actions }) {
       <BoardSummaryDrawer
         open={board.summaryOpen}
         onOpenChange={actions.handleSummaryOpenChange}
+        onViewChange={actions.handleViewChange}
         summary={board.summary}
         patients={board.orderedPatients}
       />

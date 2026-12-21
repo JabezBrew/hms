@@ -1,6 +1,8 @@
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -18,7 +20,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useTriageActions } from '@/hooks/useVisitQueries';
-import { useCreateChartEntries } from '@/hooks/useChartQueries';
+import { invalidateChartEntryMutationQueries, useCreateChartEntries } from '@/hooks/useChartQueries';
+import { recordTriageVitals } from '@/features/triage/api/assessment';
+import { ChronicleIntentLink } from '@/features/patients/components/ChronicleIntentLink';
+import { useAuth } from '@/lib/auth';
+import { userHasCapability } from '@/shared/lib/access';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 import { currentNetworkAuthorityScope, currentNetworkReadOwnerValue } from '@/lib/api/v2/networkAccessGuard';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -40,6 +46,11 @@ const triageSchema = z.object({
   weight: optionalNumericField,
   notes: z.string().optional(),
 }).superRefine((data, ctx) => {
+  // Rust validates the trimmed UTF-8 length. Do that before any independent
+  // Chronicle write so an oversized note cannot leave a partial assessment.
+  if (isRustV2ApiMode() && new TextEncoder().encode(data.notes?.trim() ?? '').length > 4000) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notes'], message: 'Shorten the notes to 4,000 bytes or less.' });
+  }
   const hasSystolic = Boolean(data.systolic);
   const hasDiastolic = Boolean(data.diastolic);
   if (hasSystolic !== hasDiastolic) {
@@ -143,6 +154,16 @@ export function TriageAssessmentDialog({ open, onClose, entry, onSuccess }) {
 function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
   const { triagePatient } = useTriageActions();
   const createChartEntries = useCreateChartEntries();
+  const client = useQueryClient();
+  const { user } = useAuth();
+  const rust = isRustV2ApiMode();
+  const canRecordVitals = !rust || (userHasCapability(user, 'clinical_documentation.manage')
+    && user?.accessContext?.features?.includes('encounters')
+    && user?.accessContext?.patient_visibility?.includes('full_clinical'));
+  const [recording, setRecording] = useState(null);
+  const request = useRef(null);
+  const notice = useRef(null);
+  useLayoutEffect(() => () => { request.current = null; }, []);
 
   const {
     register,
@@ -169,6 +190,7 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
   const priority = watch('priority');
 
   const onSubmit = async (data) => {
+    if (request.current || recording?.unconfirmed.length) return;
     const patientId = getEntryPatientId(entry);
     const vitalEntries = patientId
       ? buildVitalChartEntries(data, patientId, {
@@ -190,26 +212,42 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
       return;
     }
 
-    const rust = isRustV2ApiMode();
+    if (rust && vitalEntries.length && (!canRecordVitals || !entry.visit_id)) {
+      toast.error('Check clinical access and the current visit before recording vitals.');
+      return;
+    }
+    const attempt = {};
+    request.current = attempt;
     const transport = getV2ClientScopeKey();
     const authority = currentNetworkAuthorityScope();
     const readOwner = currentNetworkReadOwnerValue();
-    const isCurrent = () => !rust || (
+    const isCurrent = () => request.current === attempt && (!rust || (
       transport === getV2ClientScopeKey()
       && authority === currentNetworkAuthorityScope()
       && readOwner === currentNetworkReadOwnerValue()
-    );
+    ));
 
     try {
+      // Complete triage only after every requested reading is confirmed.
+      // Keep independent chart writes locked even if completion later fails.
+      if (rust && vitalEntries.length && !recording) {
+        const unconfirmed = await recordTriageVitals(vitalEntries);
+        if (!isCurrent()) return;
+        void invalidateChartEntryMutationQueries(client, { patientId });
+        setRecording({ unconfirmed, count: vitalEntries.length });
+        if (unconfirmed.length) return;
+      }
       await triagePatient.mutateAsync({
         id: entry.id,
         priority: data.priority,
         notes: data.notes || '',
+        expected: rust ? { patientId, visitId: entry.visit_id } : undefined,
+        isCurrent,
       });
 
       if (!isCurrent()) return;
 
-      if (vitalEntries.length > 0) {
+      if (!rust && vitalEntries.length > 0) {
         try {
           await createChartEntries.mutateAsync(vitalEntries);
           if (isCurrent()) toast.success('Vitals recorded in Chronicle');
@@ -223,8 +261,20 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
       onSuccess?.();
     } catch {
       // useTriageActions owns the user-facing error toast.
+    } finally {
+      if (request.current === attempt) {
+        if (!isCurrent()) {
+          toast.error('Access changed. Review the queue and Chronicle before continuing.');
+          onClose();
+        }
+        request.current = null;
+      }
     }
   };
+
+  useLayoutEffect(() => {
+    if (recording && !isSubmitting) notice.current?.focus();
+  }, [recording, isSubmitting]);
 
   const handleClose = () => {
     if (isSubmitting) return;
@@ -248,6 +298,7 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
             <h4 className="font-heading font-semibold mb-1">
               {entry.patient_name}
             </h4>
+            {entry.patient_identifier && <p className="text-sm text-muted-foreground">{entry.patient_identifier}</p>}
             {entry.chief_complaint && (
               <p className="text-sm text-muted-foreground">
                 Chief complaint: {entry.chief_complaint}
@@ -260,6 +311,7 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
             <Label>Priority Level</Label>
             <RadioGroup
               value={priority}
+              disabled={isSubmitting}
               onValueChange={(value) => setValue('priority', value)}
               className="grid grid-cols-3 gap-3"
             >
@@ -317,8 +369,9 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
             )}
           </div>
 
-          <div className="space-y-3">
-            <Label>Vitals</Label>
+          {canRecordVitals ? <fieldset className="space-y-3" disabled={isSubmitting || Boolean(recording)}>
+            <legend className="text-sm font-medium">Vitals</legend>
+            {rust && <p className="text-sm text-muted-foreground">Entered vitals are recorded in Chronicle before the assessment is completed.</p>}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="temperature" className="text-xs text-muted-foreground">Temperature (C)</Label>
@@ -358,7 +411,9 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
                 {errors.weight && <p className="text-xs text-rose-400">{errors.weight.message}</p>}
               </div>
             </div>
-          </div>
+          </fieldset> : (
+            <p className="text-sm text-muted-foreground">Recording vitals requires clinical documentation access. You can still save acuity and notes.</p>
+          )}
 
           {/* Triage Notes */}
           <div className="space-y-2">
@@ -366,16 +421,33 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
             <Textarea
               id="notes"
               {...register('notes')}
+              readOnly={isSubmitting}
+              aria-invalid={Boolean(errors.notes)}
+              aria-describedby={errors.notes ? 'triage-notes-error' : undefined}
               placeholder="Enter assessment notes, vital signs, observations..."
               rows={4}
             />
+            {errors.notes && <p id="triage-notes-error" role="alert" className="text-sm text-destructive">{errors.notes.message}</p>}
           </div>
+
+          {recording && !isSubmitting && (
+            <div role="alert" ref={notice} tabIndex={-1} className="rounded-lg border border-destructive p-3 text-sm">
+              {recording.unconfirmed.length ? (
+                <p>Triage was not submitted. Chronicle confirmed {recording.count - recording.unconfirmed.length} of {recording.count} readings.
+                  {' '}Unconfirmed readings include {recording.unconfirmed.join(', ')}. Check Chronicle before recording any missing values.</p>
+              ) : (
+                <p>Vitals were recorded in Chronicle. Check the queue before continuing. Saving this assessment again will only send acuity and notes.</p>
+              )}
+              <ChronicleIntentLink patientId={entry.patient_id} encounterId={entry.encounter_id}
+                className="font-medium text-primary underline">Review Chronicle</ChronicleIntentLink>
+            </div>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={isSubmitting} onClick={handleClose}>
-              Cancel
+              {recording ? 'Close' : 'Cancel'}
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" disabled={isSubmitting || Boolean(recording?.unconfirmed.length)}>
               {isSubmitting ? 'Saving…' : 'Save Assessment'}
             </Button>
           </DialogFooter>

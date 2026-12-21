@@ -55,3 +55,24 @@ it('keeps the legacy edit form on its existing route', async () => {
   expect(mock.getPatient).toHaveBeenCalledExactlyOnceWith(patient.id);
   expect(screen.queryByText('Rust contact editor')).not.toBeInTheDocument();
 });
+
+it('focuses the editor from quick actions and edits the stored birth month', async () => {
+  const keyboard = userEvent.setup();
+  openEditRoute();
+  await keyboard.click(await screen.findByRole('button', { name: 'Edit Information' }));
+  expect(screen.getByRole('textbox', { name: 'First Name' })).toHaveFocus();
+  const birthday = screen.getByLabelText('Date of Birth');
+  await keyboard.click(birthday);
+  expect(await screen.findByText('January')).toBeVisible();
+  expect(screen.getByText('2000')).toBeVisible();
+  await keyboard.keyboard('{Escape}');
+  await keyboard.click(birthday);
+  expect(await screen.findByText('2000')).toBeVisible();
+  await keyboard.click(within(screen.getByRole('grid')).getByText('14'));
+  expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+  await keyboard.click(screen.getByRole('button', { name: 'Save personal information' }));
+  expect(mock.update).toHaveBeenCalledExactlyOnceWith({
+    id: patient.id,
+    data: { first_name: 'Sample', last_name: 'Patient', date_of_birth: '2000-01-14' },
+  });
+});

@@ -19,7 +19,7 @@ export function AvailabilityCalendarPanel({
 }) {
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-border/50 p-4">
+      <div className="rounded-xl border border-border/50 p-2">
         <div className="mb-4 flex items-center justify-between">
           <Button
             type="button"
@@ -57,7 +57,7 @@ export function AvailabilityCalendarPanel({
             onSelect={handleSelect}
             month={currentMonth}
             onMonthChange={setCurrentMonth}
-            className="flex w-full justify-center"
+            className="flex w-full justify-center px-0"
             modifiers={{
               available: availableDates,
               unavailable: unavailableDates,

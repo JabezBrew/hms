@@ -7,7 +7,7 @@ import { PageState } from '@/shared/components/page/PageState';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
+import { getNonAuditWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { inventoryCatalogApi } from './api';
 import { catalogKeys } from './keys';
@@ -30,7 +30,7 @@ function CatalogFrame({ access, onDenied }) {
  const sourceToken = useMemo(() => ({ data: query.data, error: query.error, fetching: query.isFetching, path: location.pathname, detailSource }), [query.data, query.error, query.isFetching, location.pathname, detailSource]);
  const refresh = () => Promise.all([client.invalidateQueries({ queryKey: catalogKeys.all(access.scope) }, { throwOnError: true }), client.invalidateQueries({ queryKey: ['inventory'] }, { throwOnError: true })]);
  const controller = useInventoryItemCommand(access, onDenied, refresh);
- const barrier = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot), blocked = barrier.unavailable || barrier.entries.length > 0;
+ const barrier = useSyncExternalStore(subscribeWriteUncertainty, getNonAuditWriteUncertaintySnapshot, getNonAuditWriteUncertaintySnapshot), blocked = barrier.unavailable || barrier.entries.length > 0;
  const select = value => { if (!access.canWrite || controller.locked || blocked || finishing) return; setSelection(value); setOpen(true); setError(null); };
  const done = async () => { if (finishing || controller.busy) return; setFinishing(true); setError(null); try { await refresh(); controller.reset(); setSelection(null); setOpen(false); } catch { setError('The original result remains confirmed, but current catalog refresh failed. Refresh before another change.'); } finally { setFinishing(false); } };
  const disabled = blocked || controller.locked || finishing || !access.canWrite || (itemId === null && (!query.current || query.isFetching));

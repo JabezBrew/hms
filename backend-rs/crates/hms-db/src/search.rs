@@ -744,62 +744,15 @@ async fn insert_patient_documents(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     facility_id: Uuid,
 ) -> anyhow::Result<i64> {
-    let result = sqlx::query(
-        r#"
-        INSERT INTO search_documents (
-            id,
-            facility_id,
-            resource_type,
-            resource_id,
-            patient_id,
-            patient_code,
-            patient_name,
-            patient_date_of_birth,
-            title,
-            subtitle,
-            route_path,
-            status_label,
-            feature_key,
-            permission_code,
-            requires_patient_demographics,
-            search_text,
-            rank_boost,
-            source_updated_at,
-            occurred_at,
-            metadata,
-            is_active
-        )
-        SELECT gen_random_uuid(),
-               patients.facility_id,
-               'patients',
-               patients.id,
-               patients.id,
-               patients.patient_code,
-               patients.first_name || ' ' || patients.last_name,
-               patients.date_of_birth,
-               patients.first_name || ' ' || patients.last_name,
-               'MRN ' || patients.patient_code,
-               '/patients/' || patients.id::text,
-               patients.status,
-               'patients',
-               'patient.demographics.view',
-               true,
-               concat_ws(' ',
-                   patients.patient_code,
-                   patients.first_name,
-                   patients.last_name,
-                   patients.first_name || ' ' || patients.last_name,
-                   patients.status
-               ),
-               120,
-               patients.updated_at,
-               patients.updated_at,
-               jsonb_build_object('sex', patients.sex, 'status', patients.status),
-               patients.status <> 'inactive'
-        FROM patients
-        WHERE patients.facility_id = $1
-        "#,
-    )
+    let result = sqlx::query(concat!(
+        "WITH patient_source AS (
+            SELECT id, facility_id, patient_code, first_name, last_name, date_of_birth, sex, status, updated_at
+            FROM patients WHERE facility_id = $1
+        ) ",
+        include_str!("patient_search_document.sql"),
+        // A registration or correction committed after the rebuild's DELETE wins.
+        " ON CONFLICT (facility_id, resource_type, resource_id) DO NOTHING"
+    ))
     .bind(facility_id)
     .execute(&mut **transaction)
     .await?;

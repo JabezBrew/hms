@@ -15,16 +15,13 @@ export function EncounterListHeader({
   totalPages,
 }) {
   return (
-    <header className="bg-card border-b border-border px-6 py-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <header className="bg-card border-b border-border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-mono text-xs text-muted-foreground uppercase tracking-widest mb-2">
-            Clinical Documentation
-          </p>
-          <h1 className="font-display text-4xl text-foreground tracking-tight">
+          <h1 className="font-display text-3xl text-foreground tracking-tight">
             Encounters
           </h1>
-          <p className="text-muted-foreground mt-2">
+          <p className="text-muted-foreground text-sm">
             {totalCount}{countExact ? '' : '+'} encounter{totalCount !== 1 ? 's' : ''} found
             {countExact && totalPages > 1 && (
               <span className="font-mono text-xs ml-2">

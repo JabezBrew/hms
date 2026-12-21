@@ -1447,6 +1447,7 @@ impl AppState {
             return Ok(result);
         }
 
+        let generation = self.hot_read_generation();
         let result = hms_db::search::omni_search(
             self.background_pool(),
             OmniSearchFilters {
@@ -1461,10 +1462,12 @@ impl AppState {
             },
         )
         .await?;
-        self.inner
-            .hot_read_cache
-            .omni_search
-            .put(cache_key, result.clone(), OMNI_SEARCH_CACHE_TTL);
+        let cache = &self.inner.hot_read_cache;
+        cache.publish(generation, || {
+            cache
+                .omni_search
+                .put(cache_key, result.clone(), OMNI_SEARCH_CACHE_TTL);
+        });
         drop(cache_guard);
         Ok(result)
     }
@@ -1644,6 +1647,15 @@ impl AppState {
     pub(crate) fn invalidate_patient_list_cache(&self) {
         let cache = &self.inner.hot_read_cache;
         cache.invalidate(|| cache.patient_list.clear());
+    }
+
+    pub(crate) fn invalidate_patient_registry_cache(&self) {
+        let cache = &self.inner.hot_read_cache;
+        cache.invalidate(|| {
+            cache.patient_list.clear();
+            cache.patient_chronicle_startup.clear();
+            cache.omni_search.clear();
+        });
     }
 
     pub(crate) fn cached_patient_chronicle_startup(

@@ -5,6 +5,7 @@ import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import UserRound from 'lucide-react/dist/esm/icons/user-round.js';
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from 'react-router-dom';
@@ -63,26 +64,28 @@ const LAB_ORDER_PRIORITY_OPTIONS = [
 
 const LAB_ORDER_COLUMNS = [
   {
-    key: "order",
-    header: "Order",
-    width: "200px",
+    key: "patient",
+    header: "Patient",
+    width: "156px",
     render: (order) => (
       <div className="min-w-0">
-        <p className="font-mono text-sm font-medium text-primary">{order.order_number}</p>
-        <p className="truncate text-xs text-muted-foreground">
-          {formatLabOrderDate(order.ordered_at || order.created_at)}
-        </p>
+        {order.patient_name && order.patient_name !== order.patient_mrn && (
+          <p className="truncate font-medium text-foreground">{order.patient_name}</p>
+        )}
+        <p className="font-mono text-xs [overflow-wrap:anywhere]">MRN: {order.patient_mrn || "Unavailable"}</p>
       </div>
     ),
   },
   {
-    key: "patient",
-    header: "Patient",
-    width: "220px",
+    key: "order",
+    header: "Order",
+    width: "212px",
     render: (order) => (
       <div className="min-w-0">
-        <p className="truncate font-medium text-foreground">{order.patient_name || "Unknown Patient"}</p>
-        <p className="font-mono text-xs text-muted-foreground">MRN: {order.patient_mrn || "-"}</p>
+        <p className="font-mono text-xs font-medium text-primary [overflow-wrap:anywhere]">{order.order_number}</p>
+        <p className="truncate text-xs text-muted-foreground">
+          {formatLabOrderDate(order.ordered_at || order.created_at)}
+        </p>
       </div>
     ),
   },
@@ -149,6 +152,9 @@ const LAB_ORDER_COLUMNS = [
   },
 ];
 
+// The V2 worklist does not supply provider or preparation information.
+const V2_ORDER_COLUMNS = LAB_ORDER_COLUMNS.filter(({ key }) => key !== 'provider' && key !== 'notes');
+
 function getLabOrderStatusConfig(status) {
   const configs = {
     ordered: { label: "Ordered", className: "border-sky-300 bg-sky-100 text-sky-700" },
@@ -179,7 +185,7 @@ function formatLabOrderDate(dateString) {
   }
 }
 
-function useLabOrderStats(orders, totalCount) {
+function useLabOrderStats(orders, totalCount, countExact) {
   return useMemo(() => {
     const pending = orders.filter((order) =>
       ["ordered", "collected", "received"].includes(order.status)
@@ -189,19 +195,19 @@ function useLabOrderStats(orders, totalCount) {
     const critical = orders.filter((order) => order.has_critical_results);
 
     return {
-      total: totalCount,
+      total: countExact ? totalCount : `${totalCount}+`,
       visible: orders.length,
       pending: pending.length,
       processing: processing.length,
       completed: completed.length,
       critical: critical.length,
     };
-  }, [orders, totalCount]);
+  }, [orders, totalCount, countExact]);
 }
 
 function useLabOrderMetrics(stats) {
   return useMemo(() => ([
-    { title: "Total Orders", label: "Total Orders", value: stats.total, icon: TestTube2, color: "sky" },
+    { title: "Matching", label: "Matching", value: stats.total, icon: TestTube2, color: "sky" },
     { title: "Visible", label: "Visible", value: stats.visible, icon: UserRound, color: "sky" },
     { title: "Pending Page", label: "Pending Page", value: stats.pending, icon: Clock, color: "amber" },
     { title: "Completed Page", label: "Completed Page", value: stats.completed, icon: CheckCircle2, color: "emerald" },
@@ -376,18 +382,17 @@ function LabOrdersContent({
           ) : null}
         />
       ) : (
-        <div className="overflow-x-auto">
-          <VirtualizedTable
-            rows={orders}
-            rowKey={(order) => order.id}
-            rowHeight={68}
-            columns={LAB_ORDER_COLUMNS}
-            onRowClick={onOrderClick}
-            rowClassName="hover:bg-muted/30"
-            className={cn(labTableClassName, "min-w-[1180px]")}
-            headerClassName={labTableHeaderClassName}
-          />
-        </div>
+        <VirtualizedTable
+          stickyColumn={1}
+          rows={orders}
+          rowKey={(order) => order.id}
+          rowHeight={68}
+          columns={isRustV2ApiMode() ? V2_ORDER_COLUMNS : LAB_ORDER_COLUMNS}
+          onRowClick={onOrderClick}
+          rowClassName="hover:bg-muted/30"
+          className={cn(labTableClassName, "min-w-0")}
+          headerClassName={labTableHeaderClassName}
+        />
       )}
     </div>
   );
@@ -537,7 +542,8 @@ export default function LabOrdersPage() {
     }
   }, [debouncedSearchQuery, ordersData?.cursor_missing, page, resolvedPage, setPersistedOrdersState]);
 
-  const stats = useLabOrderStats(orders, totalCount);
+  const countExact = ordersData?.count_exact !== false && ordersData?.total_is_lower_bound !== true;
+  const stats = useLabOrderStats(orders, totalCount, countExact);
   const metrics = useLabOrderMetrics(stats);
   const showOrdersBody = useAfterInitialPaint({
     minimumDelayMs: 200,
@@ -652,7 +658,7 @@ export default function LabOrdersPage() {
           />
 
           <LabOrdersPagination
-            countExact={ordersData?.count_exact !== false && ordersData?.total_is_lower_bound !== true}
+            countExact={countExact}
             hasNextPage={Boolean(ordersData?.next)}
             onPageChange={handlePageChange}
             page={resolvedPage}

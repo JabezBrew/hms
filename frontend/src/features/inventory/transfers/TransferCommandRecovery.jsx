@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { currentNetworkPrincipal } from '@/lib/api/v2/networkAccessGuard';
-import { acknowledgeWriteReview, assertWriteRecoveryReadCurrent, getWriteUncertaintySnapshot, stockTransferCommandRecoveryCandidate, stockTransferExceptionCommandRecoveryCandidate } from '@/lib/api/v2/writeUncertainty';
+import { acknowledgeWriteReview, assertWriteRecoveryReadCurrent, getNonAuditWriteUncertaintySnapshot, stockTransferCommandRecoveryCandidate, stockTransferExceptionCommandRecoveryCandidate } from '@/lib/api/v2/writeUncertainty';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
 import { readStockTransferReceipt } from './commandApi';
 import { TransferCommandReceipt } from './TransferCommandReview';
@@ -33,7 +33,7 @@ export function TransferCommandRecovery({ scope, onRecorded, exception = false }
       const result = await read(candidate.requestId, controller.signal);
       if (!current()) return;
       assertWriteRecoveryReadCurrent(result.response);
-      if (!getWriteUncertaintySnapshot().entries.some(entry => entry.id === candidate.reviewId && entry.reviewed)) throw new Error('Transfer receipt differs from the original action');
+      if (!getNonAuditWriteUncertaintySnapshot().entries.some(entry => entry.id === candidate.reviewId && entry.reviewed)) throw new Error('Transfer receipt differs from the original action');
       setState({ phase: 'review', ...result, reviewId: candidate.reviewId, lease });
       onRecorded(result.receipt);
     } catch {

@@ -26,8 +26,11 @@ export function RosterPickerPage({ kind, departmentId, scope, term, selection, o
   const page = useRosterPage({ scope, key: [isPractitioner ? 'practitioners' : 'duty-types', departmentId, hashQueryValue(term ?? '')], onDenied,
     request: (cursor, signal) => read(departmentId, { cursor, search: term || undefined }, signal) });
   const onPage = page.rows.some(row => row.id === selection?.id);
+  const practitionerEmpty = term
+    ? 'No eligible practitioners match this search. Clear the search to see all eligible practitioners.'
+    : 'No eligible practitioners are available. Check that this facility has an active staff account with a practitioner profile.';
   return <div className="grid gap-2">
-    <RosterReadState page={page} label={label.toLowerCase()} empty={isPractitioner ? 'No eligible practitioners match this search.' : 'No duty types have been configured.'}>
+    <RosterReadState page={page} label={label.toLowerCase()} empty={isPractitioner ? practitionerEmpty : 'Add a duty type in Roster setup before scheduling shifts.'}>
       <RosterSelect label={label} value={onPage ? selection.id : ''} disabled={disabled}
         onChange={event => onSelect(page.rows.find(row => row.id === event.target.value) ?? null)}>
         <option value="">Select {label.toLowerCase()}</option>
@@ -67,15 +70,18 @@ export function DutyTypeForm({ disabled, onReview }) {
   const submit = event => {
     event.preventDefault();
     if (!disabled && valid) onReview({ action: 'create_duty_type', body,
+      onSaved: () => { setCode(''); setName(''); setCategory('clinic'); },
       evidence: <p>{body.name} · {body.code} · {dutyCategories[category]}</p> });
   };
   return <form className="grid gap-4 rounded-xl border p-4" onSubmit={submit}>
     <h2 className="font-heading text-lg font-medium">Add duty type</h2>
-    <div className="grid max-w-md gap-2"><Label htmlFor={nameId}>Duty name</Label><Input id={nameId} value={name} maxLength={120} required disabled={disabled} onChange={event => setName(event.target.value)} /></div>
-    <div className="grid max-w-md gap-2"><Label htmlFor={codeId}>Duty code</Label><Input id={codeId} value={code} maxLength={40} required disabled={disabled} onChange={event => setCode(event.target.value)} /></div>
-    <RosterSelect label="Category" value={category} disabled={disabled} onChange={event => setCategory(event.target.value)}>
-      {Object.entries(dutyCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </RosterSelect>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] items-end gap-3">
+      <div className="grid min-w-0 gap-2"><Label htmlFor={nameId}>Duty name</Label><Input id={nameId} value={name} maxLength={120} required disabled={disabled} onChange={event => setName(event.target.value)} /></div>
+      <div className="grid min-w-0 gap-2"><Label htmlFor={codeId}>Duty code</Label><Input id={codeId} value={code} maxLength={40} required disabled={disabled} onChange={event => setCode(event.target.value)} /></div>
+      <RosterSelect className="max-w-none" label="Category" value={category} disabled={disabled} onChange={event => setCategory(event.target.value)}>
+        {Object.entries(dutyCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </RosterSelect>
+    </div>
     <Button type="submit" className="justify-self-start" disabled={disabled || !valid}>Review new duty type</Button>
   </form>;
 }

@@ -60,7 +60,8 @@ function isRustV2Snapshot(meta) {
 }
 
 function formatPercent(value) {
-  return Number.isFinite(value) ? `${PERCENT_FORMATTER.format(value)}%` : 'Not available';
+  if (!Number.isFinite(value)) return 'Not available';
+  return value > 0 && value < 0.1 ? '<0.1%' : `${PERCENT_FORMATTER.format(value)}%`;
 }
 
 function formatNumber(value, suffix = '') {
@@ -181,16 +182,18 @@ function EmptyAnalyticsState({ body, title }) {
 
 function SnapshotNotice({ meta }) {
   if (meta?.occupancy_basis === 'known_placement_intervals') return <div className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-    Occupancy and bed days use recorded placement intervals and current active ward capacity. {meta.placement_attribution === 'partial' ? 'Placement history is partial: known bed days and recorded transfers are lower bounds. Unknown ward attribution is shown as Not available; original facility episode totals are reported separately.' : 'Recorded placement history covers this range.'}
-    {meta.observed_through && <span className="mt-1 block">Occupancy measured through {new Date(meta.observed_through).toLocaleString()}. Open placements are not extended into future time. Rates retain the full requested-range denominator and represent known-only coverage.</span>}
+    Occupied beds show the current count. Period occupancy uses recorded bed days and the current capacity of active wards across the full date range.{' '}
+    {meta.placement_attribution === 'partial'
+      ? 'Placement history is partial. Bed days and transfers are lower bounds. Unknown ward totals appear as “Not available”. Facility totals are separate.'
+      : 'Recorded placement history covers this range.'}
+    {meta.observed_through && <span className="mt-1 block">Measured through {new Date(meta.observed_through).toLocaleString()}. Future occupancy is not estimated.</span>}
   </div>;
   if (!isRustV2Snapshot(meta)) return null;
 
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
-      Rust V2 currently provides a live ward capacity snapshot here. Historical
-      occupancy, LOS, admissions, discharge, transfer, and revenue analytics are
-      hidden until a real aggregate analytics contract exists.
+      Only current ward capacity is available. Historical occupancy, length of stay,
+      admissions, discharges, transfers and revenue are unavailable.
     </div>
   );
 }
@@ -199,7 +202,7 @@ function hasUnavailableMetric(meta, metric) {
   return meta?.unavailable_metrics?.includes(metric) || false;
 }
 
-function buildSnapshotBarOption(rows, title) {
+function buildSnapshotBarOption(rows, title, rangeRate = false) {
   return (theme) => {
     const base = createBaseChartOption(theme, title);
     return {
@@ -215,9 +218,9 @@ function buildSnapshotBarOption(rows, title) {
           return `
             <div>
               <div style="font-weight:600;margin-bottom:4px;">${escapeChartTooltipHtml(row?.ward || '')}</div>
-              <div>Occupancy: <strong>${escapeChartTooltipHtml(formatPercent(row?.occupancyRate))}</strong></div>
+              <div>${rangeRate ? 'Period occupancy' : 'Occupancy'}: <strong>${escapeChartTooltipHtml(formatPercent(row?.occupancyRate))}</strong></div>
               <div style="color:${theme.muted};font-size:11px;margin-top:4px;">
-                Beds occupied: ${escapeChartTooltipHtml(formatNumber(row?.occupiedBeds))}${escapeChartTooltipHtml(bedSummary)}
+                Beds occupied now: ${escapeChartTooltipHtml(formatNumber(row?.occupiedBeds))}${escapeChartTooltipHtml(bedSummary)}
               </div>
             </div>
           `;
@@ -313,15 +316,15 @@ function buildTrendLineOption({ occupancyData, selectedWard, wards }) {
   };
 }
 
-function TrendStatsTable({ occupancyData, rows, selectedWard, wards }) {
+function TrendStatsTable({ occupancyData, rows, selectedWard, wards, rangeRate }) {
   if (occupancyData.length === 0) {
     return (
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Ward</TableHead>
-            <TableHead>Current Occupancy</TableHead>
-            <TableHead>Occupied Beds</TableHead>
+            <TableHead>{rangeRate ? 'Period occupancy' : 'Current Occupancy'}</TableHead>
+            <TableHead>Occupied beds now</TableHead>
             <TableHead>Total Beds</TableHead>
           </TableRow>
         </TableHeader>
@@ -370,24 +373,25 @@ function TrendStatsTable({ occupancyData, rows, selectedWard, wards }) {
 }
 
 function OccupancySummaryTiles({ analyticsMeta, snapshotRows, occupancyData, hasTrendData }) {
+  const rangeRate = analyticsMeta?.occupancy_basis === 'known_placement_intervals';
   const averageOccupancy = getAverage(snapshotRows.map((row) => row.occupancyRate));
   const occupiedBeds = snapshotRows.every(row => row.occupiedBeds !== null) ? snapshotRows.reduce((sum, row) => sum + row.occupiedBeds, 0) : null;
   const totalBeds = snapshotRows.every(row => row.totalBeds !== null) ? snapshotRows.reduce((sum, row) => sum + row.totalBeds, 0) : null;
   return (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricTile icon={Bed} label="Wards In Scope" value={snapshotRows.length} />
-        <MetricTile icon={Activity} label={analyticsMeta?.occupancy_basis ? 'Average known ward rate' : 'Average Occupancy'} meta={analyticsMeta?.occupancy_basis ? 'Mean of available ward rates; unknown rates excluded' : null} tone="sky" value={formatPercent(averageOccupancy)} />
+        <MetricTile icon={Activity} label={rangeRate ? 'Average period occupancy' : 'Average Occupancy'} meta={rangeRate ? 'Mean of known ward rates over the selected dates' : null} tone="sky" value={formatPercent(averageOccupancy)} />
         <MetricTile
           icon={Users}
-          label="Occupied Beds"
-          meta={totalBeds ? `${totalBeds} total beds` : null}
+          label="Occupied beds now"
+          meta={totalBeds !== null ? `${totalBeds} beds in total` : null}
           tone="emerald"
           value={formatNumber(occupiedBeds)}
         />
         <MetricTile
           icon={TrendingUp}
           label="Trend Coverage"
-          meta={hasTrendData ? `${occupancyData.length} date points` : 'Current snapshot only'}
+          meta={hasTrendData ? `${occupancyData.length} date points` : rangeRate ? 'No daily points' : 'Current snapshot only'}
           tone={hasTrendData ? 'emerald' : 'amber'}
           value={hasTrendData ? analyticsMeta?.placement_attribution === 'partial' ? 'Partial' : 'Recorded' : 'Pending'}
         />
@@ -404,9 +408,11 @@ export function OccupancyTrendsPanel({
 }) {
   const snapshotRows = useMemo(() => getSnapshotRows(utilizationData), [utilizationData]);
   const hasTrendData = occupancyData.length > 0;
+  const rangeRate = analyticsMeta?.occupancy_basis === 'known_placement_intervals';
+  const fallbackTitle = rangeRate ? 'Period occupancy by ward' : 'Current Occupancy Snapshot';
   const chartOption = hasTrendData
     ? buildTrendLineOption({ occupancyData, selectedWard, wards })
-    : buildSnapshotBarOption(snapshotRows, 'Current ward occupancy snapshot');
+    : buildSnapshotBarOption(snapshotRows, fallbackTitle, rangeRate);
 
   return (
     <div className="space-y-5">
@@ -415,8 +421,8 @@ export function OccupancyTrendsPanel({
       <OccupancySummaryTiles {...{ analyticsMeta, snapshotRows, occupancyData, hasTrendData }} />
 
       <ChartCard
-        description={hasTrendData ? 'Historical occupancy rates over time' : 'Current ward capacity from the Rust V2 ward snapshot'}
-        title={hasTrendData ? 'Occupancy Rate Trends' : 'Current Occupancy Snapshot'}
+        description={hasTrendData ? 'Historical occupancy rates over time' : rangeRate ? 'Recorded bed days over the selected dates' : 'Current ward capacity'}
+        title={hasTrendData ? 'Occupancy Rate Trends' : fallbackTitle}
       >
         {snapshotRows.length === 0 && !hasTrendData ? (
           <EmptyAnalyticsState
@@ -425,16 +431,17 @@ export function OccupancyTrendsPanel({
           />
         ) : (
           <ReportChart
-            ariaLabel={hasTrendData ? 'Ward occupancy trend chart' : 'Current ward occupancy snapshot chart'}
+            ariaLabel={hasTrendData ? 'Ward occupancy trend chart' : rangeRate ? 'Period occupancy by ward chart' : 'Current ward occupancy snapshot chart'}
             height={360}
             option={chartOption}
           />
         )}
       </ChartCard>
 
-      <ChartCard title={hasTrendData ? 'Occupancy Statistics' : 'Current Ward Snapshot'}>
+      <ChartCard title={hasTrendData ? 'Occupancy Statistics' : rangeRate ? 'Period occupancy and current beds' : 'Current Ward Snapshot'}>
         <ScrollArea className="max-h-[320px]">
           <TrendStatsTable
+            rangeRate={rangeRate}
             occupancyData={occupancyData}
             rows={snapshotRows}
             selectedWard={selectedWard}
@@ -644,20 +651,21 @@ export function UtilizationPanel({
 }) {
   const snapshotRows = useMemo(() => getSnapshotRows(utilizationData), [utilizationData]);
   const hasTurnover = hasMetricValue(snapshotRows, 'turnoverRate');
+  const rangeRate = analyticsMeta?.occupancy_basis === 'known_placement_intervals';
 
   return (
     <div className="space-y-5">
       <SnapshotNotice meta={analyticsMeta} />
       <div className="grid gap-5 xl:grid-cols-2">
         <ChartCard
-          description="Current capacity snapshot by ward"
+          description={rangeRate ? 'Recorded bed days as a share of capacity for the selected dates' : 'Current capacity snapshot by ward'}
           title="Occupancy by Ward"
         >
           {snapshotRows.length ? (
             <ReportChart
               ariaLabel="Occupancy by ward chart"
               height={320}
-              option={buildSnapshotBarOption(snapshotRows, 'Occupancy by ward')}
+              option={buildSnapshotBarOption(snapshotRows, 'Occupancy by ward', rangeRate)}
             />
           ) : (
             <EmptyAnalyticsState title="No utilization data" body="No ward utilization aggregates are available." />
@@ -665,7 +673,7 @@ export function UtilizationPanel({
         </ChartCard>
 
         <ChartCard
-          description="Shown only when the backend provides turnover aggregates"
+          description="Discharges per bed over the selected dates"
           title="Turnover Rate by Ward"
         >
           {hasTurnover ? (
@@ -689,9 +697,9 @@ export function UtilizationPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>Ward</TableHead>
-                <TableHead>Occupancy</TableHead>
-                <TableHead>Occupied Beds</TableHead>
-                <TableHead>Total Beds</TableHead>
+                <TableHead>{rangeRate ? 'Period occupancy' : 'Occupancy'}</TableHead>
+                <TableHead>Occupied beds now</TableHead>
+                <TableHead>Current capacity</TableHead>
                 <TableHead>Turnover</TableHead>
                 <TableHead>Avg LOS</TableHead>
                 <TableHead>Bed Days</TableHead>

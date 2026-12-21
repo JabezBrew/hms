@@ -74,3 +74,13 @@ it.each(['collected', 'verify'])('windows oversized %s worklists and preserves t
     expect(card).toHaveTextContent(`#LAB-${index + 1}`);
   });
 });
+
+it('keeps all four worklist counts visible even when stages have no records', async () => {
+  mount('rust-v2', 'ordered', 0);
+  expect(screen.getAllByRole('tab')).toHaveLength(4);
+  expect(screen.getByRole('tab', { name: /Awaiting Collection 0/ })).toBeVisible();
+  const pending = screen.getByRole('tab', { name: /Pending Verification 0/ });
+  await userEvent.click(pending);
+  expect(pending).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('No results pending verification')).toBeVisible();
+});

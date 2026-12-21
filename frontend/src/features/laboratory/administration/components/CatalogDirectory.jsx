@@ -11,17 +11,37 @@ export function CatalogPagination({ page, hasNext, busy, onPrevious, onNext, lab
 }
 export function CatalogFilters({ kind, paging, onApply, disabled }) {
   const [fields, setFields] = useState(() => ({ search: paging.search, category: paging.category || '', status: paging.status, defaults: paging.defaults, modified: paging.modified })), [error, setError] = useState(null);
-  const change = (key, value) => setFields(old => ({ ...old, [key]: value }));
-  const submit = event => { event.preventDefault(); try { onApply({ ...fields, search: normalizeSearch(fields.search), category: kind === 'test' ? normalizeSearch(fields.category) : '' }); setError(null); } catch (failure) { setError(failure.message); } };
-  return <form onSubmit={submit} className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2 xl:grid-cols-3">
-    <div className="grid gap-1.5"><Label htmlFor="lab-admin-search">Code or name</Label><Input id="lab-admin-search" value={fields.search} onChange={event => change('search', event.target.value)} /></div>
-    {kind === 'test' && <div className="grid gap-1.5"><Label htmlFor="lab-admin-category">Category</Label><Input id="lab-admin-category" value={fields.category} onChange={event => change('category', event.target.value)} /></div>}
-    {[['status', 'Availability', [['', 'All states'], ['active', 'Active'], ['inactive', 'Inactive']]], ['defaults', 'System default', [['', 'All definitions'], ['yes', 'System defaults'], ['no', 'Other definitions']]], ['modified', 'Facility modified', [['', 'All definitions'], ['yes', 'Marked modified'], ['no', 'Not marked modified']]]].map(([key, label, options]) => <div key={key} className="grid gap-1.5"><Label htmlFor={`lab-admin-${key}`}>{label}</Label><select id={`lab-admin-${key}`} className="h-10 rounded-md border bg-background px-3 text-sm" value={fields[key]} onChange={event => change(key, event.target.value)}>{options.map(([value, copy]) => <option key={value} value={value}>{copy}</option>)}</select></div>)}
-    <Button type="submit" variant="outline" disabled={disabled} className="self-end">Search definitions</Button>{error && <p role="alert" className="text-sm text-destructive sm:col-span-2">{error}</p>}
+  const pending = Object.keys(fields).some(key => fields[key] !== (paging[key] || ''));
+  const change = (key, value) => {
+    setFields(old => ({ ...old, [key]: value }));
+    setError(null);
+  };
+  const submit = event => {
+    event.preventDefault();
+    try {
+      const filters = {
+        ...fields,
+        search: normalizeSearch(fields.search),
+        category: kind === 'test' ? normalizeSearch(fields.category) : '',
+      };
+      onApply(filters);
+      setFields(filters);
+      setError(null);
+    } catch (failure) {
+      setError(failure.message);
+    }
+  };
+  return <form onSubmit={submit} className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3 rounded-xl border bg-card p-4">
+    <div className="grid min-w-0 gap-1.5"><Label htmlFor="lab-admin-search">Code or name</Label><Input id="lab-admin-search" value={fields.search} onChange={event => change('search', event.target.value)} /></div>
+    {kind === 'test' && <div className="grid min-w-0 gap-1.5"><Label htmlFor="lab-admin-category">Category</Label><Input id="lab-admin-category" value={fields.category} onChange={event => change('category', event.target.value)} /></div>}
+    {[['status', 'Availability', [['', 'All states'], ['active', 'Active'], ['inactive', 'Inactive']]], ['defaults', 'System default', [['', 'All definitions'], ['yes', 'System defaults'], ['no', 'Other definitions']]], ['modified', 'Facility modified', [['', 'All definitions'], ['yes', 'Marked modified'], ['no', 'Not marked modified']]]].map(([key, label, options]) => <div key={key} className="grid min-w-0 gap-1.5"><Label htmlFor={`lab-admin-${key}`}>{label}</Label><select id={`lab-admin-${key}`} className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm" value={fields[key]} onChange={event => change(key, event.target.value)}>{options.map(([value, copy]) => <option key={value} value={value}>{copy}</option>)}</select></div>)}
+    <Button type="submit" variant="outline" disabled={disabled} className="self-end">Search definitions</Button>
+    {error ? <p role="alert" className="col-span-full text-sm text-destructive">{error}</p>
+      : pending && <p role="status" className="col-span-full text-sm">Filters changed. Select Search definitions to update the list.</p>}
   </form>;
 }
 export function CatalogDirectoryTable({ kind, rows, onView }) {
-  return <Table aria-label={kind === 'test' ? 'Laboratory test definitions' : 'Laboratory panel definitions'} selectionMode="none"><TableHeader><TableColumn id="definition" isRowHeader>Definition</TableColumn><TableColumn id="state">Availability</TableColumn><TableColumn id="actions"><span className="sr-only">Actions</span></TableColumn></TableHeader><TableBody items={rows}>{row => <TableRow id={row.id} textValue={row.name || row.code}><TableCell className="min-w-40 max-w-80 whitespace-normal [overflow-wrap:anywhere]"><p className="font-medium">{row.name}</p><p className="mt-1 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{row.code} · Revision {row.version}</p></TableCell><TableCell><Badge variant="secondary">{row.is_active ? 'Active' : 'Inactive'}</Badge></TableCell><TableCell><Button type="button" size="sm" variant="outline" onClick={() => onView(row.id)} aria-label={`Review ${kind} definition ${row.name}`}>View details</Button></TableCell></TableRow>}</TableBody></Table>;
+  return <Table stickyColumn={1} aria-label={kind === 'test' ? 'Laboratory test definitions' : 'Laboratory panel definitions'} selectionMode="none"><TableHeader><TableColumn id="definition" isRowHeader>Definition</TableColumn><TableColumn id="state">Availability</TableColumn><TableColumn id="actions"><span className="sr-only">Actions</span></TableColumn></TableHeader><TableBody items={rows}>{row => <TableRow id={row.id} textValue={row.name || row.code}><TableCell className="min-w-40 max-w-80 whitespace-normal [overflow-wrap:anywhere]"><p className="font-medium">{row.name}</p><p className="mt-1 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{row.code} · Revision {row.version}</p></TableCell><TableCell><Badge variant="secondary">{row.is_active ? 'Active' : 'Inactive'}</Badge></TableCell><TableCell><Button type="button" size="sm" variant="outline" onClick={() => onView(row.id)} aria-label={`Review ${kind} definition ${row.name}`}>View details</Button></TableCell></TableRow>}</TableBody></Table>;
 }
 export function CatalogDirectory({ kind, query, paging, setPaging, onView }) {
   const busy = query.isFetching;

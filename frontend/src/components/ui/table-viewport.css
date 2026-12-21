@@ -1,0 +1,70 @@
+.hms-table-scroll-controls {
+  position: sticky;
+  inset-inline-start: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  background: var(--card);
+  border-block-end: 1px solid var(--border);
+}
+.hms-table-scroll-controls button {
+  display: grid;
+  place-items: center;
+  min-width: 2rem;
+  height: 1.75rem;
+  color: var(--foreground);
+}
+.hms-table-scroll-controls button:disabled { opacity: 0.35; }
+.hms-table-scroll-controls button:enabled:hover { background: var(--muted); }
+.hms-table-scroll-controls button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.hms-table-scroll-controls:dir(rtl) svg { transform: scaleX(-1); }
+
+.hms-table-viewport[data-sticky-column],
+.hms-table-viewport[data-row-details] {
+  container-type: inline-size;
+  --hms-pin-track: initial;
+}
+
+/* Allow the browser to bring a focused action into view clear of the pinned cell. */
+.hms-table-viewport[data-overflow][data-sticky-column] {
+  --hms-pin-track: min(42cqi, 14rem);
+  --hms-identity-position: sticky;
+  --hms-identity-bg: var(--card);
+  --hms-identity-shadow: 1px 0 0 var(--border);
+  scroll-padding-inline-start: min(42%, 14rem);
+}
+
+/* Keep intrinsic cell widths independent of the measured overflow state so
+   allowing a long name to wrap cannot make the scroll cue toggle on and off. */
+.hms-table-viewport {
+  &[data-sticky-column="1"] > table > :is(thead, tbody) > tr > :first-child:not([colspan]),
+  &[data-sticky-column="2"] > table > :is(thead, tbody) > tr > :nth-child(2):not([colspan]),
+  &[data-sticky-column="3"] > table > :is(thead, tbody) > tr > :nth-child(3):not([colspan]),
+  & > [role="table"] [data-identity-cell] {
+    position: var(--hms-identity-position, static);
+    inset-inline-start: 0;
+    z-index: 1;
+    background-color: var(--hms-identity-bg, transparent);
+    box-shadow: var(--hms-identity-shadow, none);
+    overflow-wrap: anywhere;
+    white-space: normal;
+
+    &:is(th, td) { max-width: min(42cqi, 14rem); }
+    &:is(thead th, [role="columnheader"]) { background-color: var(--muted); }
+    & .truncate { white-space: normal; }
+  }
+}
+.hms-table-detail-cell {
+  position: sticky;
+  inset-inline-start: 0;
+  inline-size: 100cqi;
+  max-inline-size: 100%;
+}
+
+@media print {
+  .hms-table-scroll-controls { display: none; }
+}

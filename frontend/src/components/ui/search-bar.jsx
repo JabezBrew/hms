@@ -1,7 +1,7 @@
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { useState, useRef, useEffect, useCallback, forwardRef } from "react";
+import { useState, useRef, useEffect, useCallback, useId, forwardRef } from "react";
 
 const DEFAULT_EMPTY_ARRAY = [];
 
@@ -33,7 +33,6 @@ const SearchBar = forwardRef(function SearchBar({
   className,
   displayValue,
   maxHeight = "15rem",
-  searchPlaceholder = "Type to search...",
   isLoading = false,
   id,
   name,
@@ -55,6 +54,7 @@ const SearchBar = forwardRef(function SearchBar({
     else if (forwardedRef) forwardedRef.current = node;
   }, [forwardedRef]);
   const selectedOption = options.find((option) => option.value === value);
+  const detailId = useId();
 
   // Focus input when popover opens
   useEffect(() => {
@@ -115,7 +115,9 @@ const SearchBar = forwardRef(function SearchBar({
                 onFocus={onFocus}
                 aria-label={ariaLabel}
                 aria-labelledby={ariaLabelledBy}
-                aria-describedby={ariaDescribedBy}
+                aria-describedby={selectedOption?.detail
+                  ? [ariaDescribedBy, detailId].filter(Boolean).join(' ')
+                  : ariaDescribedBy}
                 aria-invalid={ariaInvalid}
                 aria-required={ariaRequired}
                 data-slot={dataSlot || 'input'}
@@ -134,6 +136,7 @@ const SearchBar = forwardRef(function SearchBar({
               />
               {(selectedOption || searchQuery) && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   className="absolute right-0 top-0 h-full px-3 py-0 hover:bg-transparent"
@@ -169,14 +172,19 @@ const SearchBar = forwardRef(function SearchBar({
                   {options.map((option) => (
                     <CommandItem
                       key={option.value}
-                      value={option.label}
+                      value={option.detail ? String(option.value) : option.label}
                       onSelect={() => handleSelect(option.value)}
                       className="flex items-center"
                     >
                       {option.icon && (
                         <div className="mr-2">{option.icon}</div>
                       )}
-                      <div className="flex-grow truncate">{option.label}</div>
+                      {option.detail ? (
+                        <div className="min-w-0 flex-1 whitespace-normal break-words">
+                          <div>{option.label}</div>
+                          <div className="text-xs text-muted-foreground">{option.detail}</div>
+                        </div>
+                      ) : <div className="flex-grow truncate">{option.label}</div>}
                       {value === option.value && (
                         <div className="ml-2 flex size-4 items-center justify-center">
                           <svg
@@ -201,6 +209,9 @@ const SearchBar = forwardRef(function SearchBar({
           </Command>
         </PopoverContent>
       </Popover>
+      {selectedOption?.detail && (
+        <p id={detailId} className="mt-1 break-words text-xs text-muted-foreground">{selectedOption.detail}</p>
+      )}
     </div>
   );
 });

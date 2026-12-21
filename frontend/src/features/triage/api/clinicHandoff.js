@@ -16,6 +16,17 @@ export async function getClinicHandoff(entry, signal) {
   return data;
 }
 
+// Handoff receipts prove the link. Only the current appointment can say
+// whether it has since been cancelled or completed.
+export async function getLinkedAppointmentStatus(entry, appointmentId, signal) {
+  const { data } = await v2Api.getAppointmentById({ id: appointmentId }, { signal });
+  if (data?.id !== appointmentId || !entry.patient_id || data.patient_id !== entry.patient_id
+    || !['scheduled', 'checked_in', 'completed', 'cancelled'].includes(data.status)) {
+    throw new Error('Linked appointment status is unavailable.');
+  }
+  return data.status;
+}
+
 export async function bookClinicHandoff(entry, input, signal) {
   const api = v2ApiWithResponseValidation(({ data }) => validateHandoffResult(data, entry));
   const { data } = await api.postTriageClinicHandoff({ id: entry.id }, input, { signal });

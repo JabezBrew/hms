@@ -114,6 +114,7 @@ export function RosterCommandDialog({ scope, command, canWrite, mayRetry, restor
   const close = () => {
     if (active.current) return;
     closing.current = true;
+    if (state.receipt) command.onSaved?.();
     onClose();
   };
 

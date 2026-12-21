@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useVirtualizer, useWindowVirtualizer } from '@tanstack/react-virtual'
 import VirtualizedTable from '@/components/ui/VirtualizedTable'
 
@@ -61,6 +62,58 @@ describe('VirtualizedTable', () => {
 
     expect(table).toHaveStyle({ minWidth: '360px' })
     expect(headerRow).toHaveStyle({ gridTemplateColumns: 'minmax(0, 240fr) minmax(0, 120fr)' })
+  })
+
+  it.each([true, false])('keeps identity and adjacent details together (virtual=%s)', (virtual) => {
+    useWindowVirtualizer.mockReturnValue({
+      getVirtualItems: () => [{ index: 0, start: 0 }, { index: 1, start: 60 }],
+      getTotalSize: () => 120,
+      measureElement: vi.fn(),
+      options: { scrollMargin: 0 },
+    })
+
+    const { container } = render(
+      <VirtualizedTable
+        rows={[{ id: 1, name: 'First' }, { id: 2, name: 'Second' }]}
+        columns={[{ key: 'id', header: 'Select' }, { key: 'name', header: 'Subject' }]}
+        stickyColumn={2}
+        threshold={virtual ? 1 : 10}
+        renderRowDetails={(row, index) => index === 0 ? <button>Review {row.name}</button> : null}
+      />
+    )
+    const first = screen.getByText('First')
+    expect(first).toHaveAttribute('data-identity-cell')
+    expect(screen.getByText('Subject')).toHaveAttribute('data-identity-cell')
+    expect(screen.getByText('Select')).not.toHaveAttribute('data-identity-cell')
+    expect(container.querySelectorAll('[data-identity-cell]')).toHaveLength(3)
+    const details = screen.getByRole('button', { name: 'Review First' })
+    expect(first.closest('[role="row"]').nextElementSibling).toContainElement(details)
+    expect(details.closest('[role="cell"]')).toHaveAttribute('aria-colspan', '2')
+    if (virtual) expect(first.closest('[data-index="0"]')).toContainElement(details)
+  })
+
+  it('does not intercept Enter from a keyboard user invoking a nested action', async () => {
+    const onOpen = vi.fn()
+    const user = userEvent.setup()
+    const onReview = vi.fn(event => event.stopPropagation())
+    render(
+      <VirtualizedTable
+        rows={[{ id: 1 }]}
+        columns={[{ key: 'action', header: 'Action', render: () => <button onClick={onReview}>Review</button> }]}
+        onRowClick={onOpen}
+      />
+    )
+
+    const action = screen.getByRole('button', { name: 'Review' })
+    await user.tab()
+    await user.tab()
+    expect(action).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onReview).toHaveBeenCalledTimes(1)
+    expect(onOpen).not.toHaveBeenCalled()
+    await user.tab({ shift: true })
+    await user.keyboard('{Enter}')
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 
   it('subtracts window scroll margin from virtual row positioning', () => {

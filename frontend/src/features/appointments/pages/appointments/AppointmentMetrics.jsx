@@ -1,12 +1,12 @@
 function MetricTile({ icon: Icon, label, value }) {
   return (
-    <div className="rounded-md border border-border bg-card p-4">
-      <div className="flex items-center justify-between gap-3">
+    <div className="min-w-0 rounded-md border border-border bg-card p-3">
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <p className="font-mono text-xs uppercase text-muted-foreground">{label}</p>
+          <p className="text-sm text-muted-foreground">{label}</p>
           <p className="mt-1 text-2xl font-semibold text-foreground">{value}</p>
         </div>
-        <Icon className="size-5 text-muted-foreground" />
+        <Icon aria-hidden="true" className="hidden size-5 shrink-0 text-muted-foreground lg:block" />
       </div>
     </div>
   );
@@ -19,9 +19,9 @@ export function AppointmentMetrics({
   capacityIcon,
 }) {
   return (
-    <section className="grid gap-3 md:grid-cols-2">
-      <MetricTile icon={sessionsIcon} label="Today's sessions" value={sessionCount} />
-      <MetricTile icon={capacityIcon} label="Open capacity" value={remainingCapacity} />
+    <section className="grid grid-cols-2 gap-3">
+      <MetricTile icon={sessionsIcon} label="Today's sessions shown" value={sessionCount} />
+      <MetricTile icon={capacityIcon} label="Open places shown" value={remainingCapacity} />
     </section>
   );
 }

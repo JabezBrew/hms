@@ -16,11 +16,11 @@ const ENCOUNTER_COLUMNS = [
   {
     key: 'patient',
     header: 'Patient',
-    width: '240px',
+    width: '160px',
     render: (encounter) => (
       <div className="min-w-0">
-        <p className="truncate font-medium text-foreground">{encounter.patient_name || 'Unknown Patient'}</p>
-        <p className="truncate text-xs text-muted-foreground">{encounter.id || 'Encounter'}</p>
+        <p className="break-words font-medium text-foreground">{encounter.patient_name || 'Unknown Patient'}</p>
+        <p className="break-words text-xs text-muted-foreground">{encounter.patient_mrn || 'MRN unavailable'}</p>
       </div>
     ),
   },
@@ -112,17 +112,15 @@ export function EncounterTable({ encounters, isLoading, onCreateEncounter, onOpe
   }
 
   return (
-    <div className="overflow-x-auto">
-      <VirtualizedTable
-        rows={encounters}
-        rowKey={(encounter) => encounter.id}
-        rowHeight={68}
-        columns={ENCOUNTER_COLUMNS}
-        onRowClick={onOpenEncounter}
-        rowClassName="hover:bg-muted/30"
-        className="min-w-[1100px]"
-        headerClassName="bg-muted/50 border-b border-border"
-      />
-    </div>
+    <VirtualizedTable
+      stickyColumn={1}
+      rows={encounters}
+      rowKey={(encounter) => encounter.id}
+      rowHeight={68}
+      columns={ENCOUNTER_COLUMNS}
+      onRowClick={onOpenEncounter}
+      rowClassName="hover:bg-muted/30"
+      headerClassName="bg-muted/50 border-b border-border"
+    />
   );
 }

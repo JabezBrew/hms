@@ -65,7 +65,7 @@ export function EncounterPatientField({
             <SearchBar
               options={patientOptions}
               value={field.value}
-              onChange={field.onChange}
+              onChange={(value) => field.onChange(value ?? '')}
               onInputChange={onPatientSearch}
               placeholder="Search for a patient..."
               emptyMessage={isLoadingPatients ? 'Searching...' : 'No patients found.'}
@@ -99,7 +99,7 @@ export function EncounterTypeField({ control, disabled, emergencyEnabled, isEdit
             disabled={disabled || (!rustV2Mode && isEditing && status !== 'planned')}
           >
             <FormControl>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select encounter type" />
               </SelectTrigger>
             </FormControl>

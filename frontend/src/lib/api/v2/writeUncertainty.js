@@ -8,11 +8,30 @@ const FAMILY_ALIASES = { 'nursing/prn-dose-requests': 'nursing/medication-admini
 let store; let fault = false; let currentScope = null; let currentContext = null; let activation = 0; let serial = Promise.resolve();
 const active = new Map(); const subscribers = new Set();
 let snapshot = { entries: [], unavailable: false };
+let nonAuditSnapshot = snapshot;
+const auditOnly = entry => entry.audit_export_only === true && entry.operation === 'POST /api/v2/admin/:workflow';
 const readDispatch = new WeakMap(), readReviews = new WeakMap(), readResponses = new WeakMap(), exactReadResponses = new WeakMap(); let readOrder = 0; let lastReadDenial = 0;
 const error = (code = 'write_review_required', message = 'A previous change needs review before a new change can be submitted. Open and refresh the affected workflow, review its saved records, then acknowledge the recovery notice.') => apiErrorFromEnvelope(409, { error: { code, message } });
-function publish() { snapshot = { entries: (store?.entries || []).filter((entry) => entry.scope === currentScope && (!active.has(entry.id) || entry.state === 'uncertain' || active.get(entry.id).some((handle) => handle.authority !== currentContext?.authority || handle.transport !== currentContext?.transport))).map(({ id, operation, created_at, reviewed_at }) => ({ id, operation, created_at, reviewed: Boolean(reviewed_at) })), unavailable: fault }; subscribers.forEach((notify) => notify()); }
+function publish() {
+  const entries = [], nonAuditEntries = [];
+  for (const entry of store?.entries || []) {
+    if (entry.scope !== currentScope) continue;
+    const attempts = active.get(entry.id);
+    if (attempts && entry.state !== 'uncertain' && !attempts.some(handle =>
+      handle.authority !== currentContext?.authority || handle.transport !== currentContext?.transport)) continue;
+    const visible = { id: entry.id, operation: entry.operation, created_at: entry.created_at, reviewed: Boolean(entry.reviewed_at) };
+    entries.push(visible);
+    if (!auditOnly(entry)) nonAuditEntries.push(visible);
+  }
+  snapshot = { entries, unavailable: fault };
+  nonAuditSnapshot = nonAuditEntries.length === entries.length ? snapshot : { entries: nonAuditEntries, unavailable: fault };
+  subscribers.forEach(notify => notify());
+}
 export const subscribeWriteUncertainty = (notify) => { subscribers.add(notify); return () => subscribers.delete(notify); };
 export const getWriteUncertaintySnapshot = () => snapshot;
+// An uncertain audit export only gates its own family. The shared recovery
+// notice still shows it, while unrelated workflows retain every other barrier.
+export const getNonAuditWriteUncertaintySnapshot = () => nonAuditSnapshot;
 function persist() {
   try { const value = JSON.stringify(store); if (value.length > MAX_BYTES || store.entries.length > MAX_ENTRIES) throw error(); sessionStorage.setItem(WRITE_UNCERTAINTY_KEY, value); }
   catch { fault = true; publish(); throw error('write_review_storage_unavailable'); }

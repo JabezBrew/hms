@@ -35,7 +35,7 @@ export function PatientRegistryHeader({ state, handlers }) {
       description="Search patient records and review recent registrations"
       size="md"
       actions={headerActions}
-      contentClassName="sm:items-start"
+      contentClassName="sm:items-start [&>div:first-child]:w-full"
     >
       <div className="flex flex-col gap-3 mt-4">
         <PatientRegistrySearchControls
@@ -114,7 +114,7 @@ function PatientRegistrySearchControls({
         <Label htmlFor="patient-search" className="sr-only">Search by name, MRN, or NHIS ID</Label>
         <Input
           id="patient-search"
-          placeholder="Search by name, MRN, or NHIS ID..."
+          placeholder="Name, MRN or NHIS ID"
           value={searchQuery}
           onChange={onSearchChange}
           className="pl-10 pr-10 font-mono text-sm bg-background"

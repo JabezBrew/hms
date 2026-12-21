@@ -52,7 +52,8 @@ function SidebarProvider({
   children,
   ...props
 }) {
-  const narrow = useIsMobile()
+  // Reserve the 14rem rail for screens with at least 50rem left for the workspace.
+  const narrow = useIsMobile('(width < 64rem)')
   const isMobile = drawerOnly || narrow
   const [openMobile, setOpenMobile] = useState(false)
 
@@ -63,7 +64,7 @@ function SidebarProvider({
   const setOpen = useCallback((value) => {
     // Chronicle uses the navigation sheet at every width. Opening an editor
     // here must not change the user's desktop sidebar preference elsewhere.
-    if (drawerOnly) return
+    if (isMobile) return
     const openState = typeof value === "function" ? value(open) : value
     if (setOpenProp) {
       setOpenProp(openState)
@@ -73,7 +74,7 @@ function SidebarProvider({
 
     // This sets the cookie to keep the sidebar state.
     document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`
-  }, [setOpenProp, open, drawerOnly])
+  }, [setOpenProp, open, isMobile])
 
   // Helper to toggle the sidebar.
   const toggleSidebar = useCallback(() => {
@@ -192,7 +193,8 @@ function Sidebar({
 
   return (
     <div
-      className="group peer text-sidebar-foreground hidden md:block"
+      className="group peer text-sidebar-foreground hidden lg:block"
+      inert={state === 'collapsed' && collapsible === 'offcanvas' ? '' : undefined}
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant={variant}
@@ -212,7 +214,7 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          "fixed top-16 bottom-0 z-10 hidden w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+          "fixed top-16 bottom-0 z-10 hidden w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear lg:flex",
           side === "left"
             ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
             : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",

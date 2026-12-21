@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
+import { internalPath } from '@/shared/lib/internalPath';
 import { useAuth } from '@/lib/auth';
 import { useInboxItems, useMarkInboxRead, inboxKeys } from '@/features/inbox/hooks';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -71,8 +72,7 @@ export default function LoginInboxToaster() {
 
     const handleView = (item) => () => {
       if (item.id) markRead.mutate(item.id);
-      if (item.action_url) navigate(item.action_url);
-      else navigate('/inbox');
+      navigate(internalPath(item.action_url) || '/inbox');
     };
 
     urgent.forEach((item) => {

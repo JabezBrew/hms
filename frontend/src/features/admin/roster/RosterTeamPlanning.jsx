@@ -45,11 +45,14 @@ function TeamForm({ disabled, onReview }) {
   const valid = body.name && /^[A-Z0-9_-]{1,40}$/.test(body.code);
   return <form className="grid max-w-lg gap-3" onSubmit={event => {
     event.preventDefault();
-    if (!disabled && valid) onReview({ action: 'create_team', body, evidence: <p>{body.name} · {body.code}</p> });
+    if (!disabled && valid) onReview({ action: 'create_team', body,
+      onSaved: () => { setName(''); setCode(''); }, evidence: <p>{body.name} · {body.code}</p> });
   }}>
     <h3 className="font-semibold">Add team</h3>
-    <Field label="Team name" value={name} disabled={disabled} required maxLength={120} onChange={event => setName(event.target.value)} />
-    <Field label="Team code" value={code} disabled={disabled} required maxLength={40} onChange={event => setCode(event.target.value)} />
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+      <Field label="Team name" value={name} disabled={disabled} required maxLength={120} onChange={event => setName(event.target.value)} />
+      <Field label="Team code" value={code} disabled={disabled} required maxLength={40} onChange={event => setCode(event.target.value)} />
+    </div>
     <Button type="submit" className="justify-self-start" disabled={disabled || !valid}>Review new team</Button>
   </form>;
 }

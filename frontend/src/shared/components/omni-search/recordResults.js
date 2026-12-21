@@ -1,14 +1,8 @@
+import { internalPath } from '@/shared/lib/internalPath'
 import { ROLE_GROUPS } from '@/shared/constants/roles'
 import { recordScopes } from './searchScopes'
 
 const fallbackRoots = new Set(['patients', 'wards', 'encounters', 'appointments', 'admissions', 'staff'])
-
-export function internalPath(value) {
-  if (typeof value !== 'string') return null
-  const path = value.trim()
-  if (!path.startsWith('/') || path.startsWith('//') || /[\\\p{Cc}]/u.test(path)) return null
-  return path
-}
 
 function destination(item, type, role, action) {
   const path = internalPath(item.route_path) || internalPath(item.href) ||

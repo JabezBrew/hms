@@ -42,10 +42,11 @@ describe('EncounterDetail Rust V2 guards', () => {
 
     renderDetail();
 
+    expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^discharge$/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^cancel$/i })).toBeInTheDocument();
     expect(
-      screen.getByText(/inpatient discharge is handled by admission discharge workflows in rust v2/i),
+      screen.getByText(/manage inpatient care and discharge through the admission/i),
     ).toBeInTheDocument();
   });
 
@@ -56,7 +57,7 @@ describe('EncounterDetail Rust V2 guards', () => {
 
     expect(screen.getByRole('button', { name: /^discharge$/i })).toBeInTheDocument();
     expect(
-      screen.queryByText(/inpatient discharge is handled by admission discharge workflows in rust v2/i),
+      screen.queryByText(/manage inpatient care and discharge through the admission/i),
     ).not.toBeInTheDocument();
   });
 });

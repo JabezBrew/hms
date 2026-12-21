@@ -4,11 +4,8 @@ import User from 'lucide-react/dist/esm/icons/user.js';
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
-import { LoadingSpinner } from '@/components/ui/loading-spinner';
 
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import {
   FormControl,
   FormField,
@@ -49,8 +46,14 @@ function AppointmentCreatePatientField({
               <SearchBar
                 options={patientOptions}
                 value={field.value}
-                onChange={field.onChange}
-                onInputChange={setPatientSearchQuery}
+                onChange={(value) => {
+                  field.onChange(value ?? '');
+                  setPatientSearchQuery('');
+                }}
+                onInputChange={(query) => {
+                  if (field.value && query) field.onChange('');
+                  setPatientSearchQuery(query);
+                }}
                 placeholder="Search patients..."
                 emptyMessage={isLoadingPatients ? 'Searching...' : 'No patients found.'}
                 disabled={submitting}
@@ -321,54 +324,14 @@ function AppointmentCreateNotesFields({
   );
 }
 
-function AppointmentCreateActions({
-  formReady,
-  isWaitlistPromotion,
-  onCancel,
-  submitting,
-}) {
-  return (
-    <div className="pt-4 border-t border-border/50 space-y-3">
-      <Button
-        type="submit"
-        className="w-full font-mono text-xs bg-primary hover:bg-primary/90"
-        disabled={submitting || !formReady}
-      >
-        {submitting ? (
-          <>
-            <LoadingSpinner className="mr-2 size-4" />
-            Scheduling
-          </>
-        ) : (
-          <>
-            <CheckCircle className="mr-2 size-4" />
-            {isWaitlistPromotion ? 'Promote to Appointment' : 'Schedule Appointment'}
-          </>
-        )}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        className="w-full font-mono text-xs"
-        onClick={onCancel}
-        disabled={submitting}
-      >
-        Cancel
-      </Button>
-    </div>
-  );
-}
-
 export function AppointmentCreateSidebar({
   appointmentTypes,
   clearSelectedTime,
   clinicState,
   clinics,
   form,
-  formReady,
   handleClinicChange,
   handlePractitionerChange,
-  onCancel,
   patientOptions,
   practitionerOptions,
   selectedSlotRequiresOverbook,
@@ -379,10 +342,10 @@ export function AppointmentCreateSidebar({
 }) {
   const { isPoolClinic, selectedClinic, watchClinicId } = clinicState;
   const { isLoadingPatients, isLoadingPractitioners } = searchState;
-  const { isWaitlistPromotion, submitting } = submissionState;
+  const { submitting } = submissionState;
 
   return (
-    <div className="border-r border-border bg-card/30 p-6 space-y-6 overflow-y-auto">
+    <div className="min-w-0 border-border bg-card/30 p-4 space-y-4 @[52rem]/booking:border-r">
       <AppointmentCreatePatientField
         form={form}
         isLoadingPatients={isLoadingPatients}
@@ -422,13 +385,6 @@ export function AppointmentCreateSidebar({
       <AppointmentCreateNotesFields
         form={form}
         selectedSlotRequiresOverbook={selectedSlotRequiresOverbook}
-        submitting={submitting}
-      />
-
-      <AppointmentCreateActions
-        formReady={formReady}
-        isWaitlistPromotion={isWaitlistPromotion}
-        onCancel={onCancel}
         submitting={submitting}
       />
     </div>

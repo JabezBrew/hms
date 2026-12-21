@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './lib/auth.jsx'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import RuntimeErrorGuard from './app/RuntimeErrorGuard'
 import PublicAuthApp from './app/PublicAuthApp'
 import PublicAuthLoader from './app/PublicAuthLoader'
@@ -15,6 +14,9 @@ import { isStandaloneOpsDashboardHost } from './features/ops/host'
 const AuthenticatedApp = lazy(loadAuthenticatedApp)
 const OpsDashboardApp = lazy(() => import('./app/OpsDashboardApp'))
 const PasswordChangeRequiredApp = lazy(() => import('./app/PasswordChangeRequiredApp'))
+const QueryDevtools = import.meta.env.DEV && import.meta.env.VITE_HMS_QUERY_DEVTOOLS === 'true'
+  ? lazy(() => import('@tanstack/react-query-devtools').then(({ ReactQueryDevtools }) => ({ default: ReactQueryDevtools })))
+  : null
 
 // Main app content with routes
 function AppContent({ connect }) {
@@ -124,8 +126,7 @@ function App({ connect }) {
           <AppContent connect={connect} />
         </BrowserRouter>
       </AuthProvider>
-      {/* Add React Query Devtools - only in development */}
-      {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} />}
+      {QueryDevtools && <Suspense fallback={null}><QueryDevtools initialIsOpen={false} /></Suspense>}
     </QueryClientProvider>
   )
 }

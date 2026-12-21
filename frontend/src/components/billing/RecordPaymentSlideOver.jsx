@@ -202,7 +202,7 @@ function PaymentCashDrawer({ cashSessions, sessions, selectedId, onSelect, isRec
     return (
       <div className="space-y-3 rounded-xl border border-border p-4">
         <p className="text-sm text-foreground">Open a cash session to record cash payments.</p>
-        <OpenCashDrawerForm key={cashSessions.scope} />
+        <OpenCashDrawerForm key={cashSessions.scope} onOpened={onSelect} />
       </div>
     );
   }

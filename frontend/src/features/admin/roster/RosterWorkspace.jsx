@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
@@ -19,7 +19,7 @@ import { rosterApi } from './api';
 import { RosterCommandDialog, RosterRecovery } from './RosterCommandDialog';
 import { DutyTypeTable, RosterPageControls, RosterReadState, RosterTable } from './RosterControls';
 import { DutyTypeForm, RosterSelect, ShiftForm } from './RosterForms';
-import { initialRosterDays, rosterWindow, utcField, utcInstant } from './model';
+import { initialRosterDays, rosterWindow, utcField, utcInstant, validRosterId } from './model';
 import { useRosterPage } from './queries';
 import { RosterTeamPlanner, RosterTeamSetup } from './RosterTeamPlanning';
 import { TeamDraftCancellation } from './TeamDraftCancellation';
@@ -27,12 +27,18 @@ import { TeamCoverageAmendment } from './TeamCoverageAmendment';
 
 const titles = { duty: 'Duty roster', setup: 'Roster setup', builder: 'Roster builder' };
 
-function RosterLinks({ mode, unit }) {
+function RosterLinks({ mode, unit, scope, cursors }) {
   const destinations = mode === 'duty'
     ? (unit?.can_manage ? ['builder', 'setup'] : [])
     : ['duty', mode === 'setup' ? 'builder' : 'setup'];
   return <div className="flex flex-wrap gap-2">
-    {destinations.map(target => <Button asChild key={target} variant="outline"><Link to={rosterPaths[target]}>{titles[target]}</Link></Button>)}
+    {destinations.map(target => <Button asChild key={target} variant="outline">
+      <Link to={rosterPaths[target]} state={unit ? { roster: {
+        scope, departmentId: unit.id,
+        // Only the builder and setup share the same department list audience.
+        cursors: target !== 'duty' && mode !== 'duty' ? cursors : undefined,
+      } } : null}>{titles[target]}</Link>
+    </Button>)}
   </div>;
 }
 
@@ -186,14 +192,18 @@ function RosterWriteStatus({ writable, locked, canRecover, scope, onDenied, depa
 }
 
 function Units({ scope, mode, writable, onDenied }) {
-  const [choice, setChoice] = useState('');
-  const [selected, setSelected] = useState('');
+  const { state } = useLocation();
+  const hint = state?.roster;
+  const initial = hint?.scope === scope && validRosterId(hint.departmentId) ? hint : null;
+  const [choice, setChoice] = useState(initial?.departmentId ?? '');
+  const [selected, setSelected] = useState(initial?.departmentId ?? '');
   const picker = useRef(null);
   const heading = useRef(null);
   const focusRequest = useRef(null);
   const purpose = mode === 'duty' ? 'view' : 'manage';
-  const page = useRosterPage({ scope, key: ['units', purpose], onDenied,
+  const page = useRosterPage({ scope, key: ['units', purpose], onDenied, initialCursors: initial?.cursors,
     request: (cursor, signal) => rosterApi.units({ purpose, cursor }, signal) });
+  // Navigation is only a hint. Require a fresh authorized row before loading any department data.
   const unit = page.rows.find(row => row.id === selected);
   const availableChoice = page.rows.some(row => row.id === choice);
   useLayoutEffect(() => {
@@ -212,9 +222,9 @@ function Units({ scope, mode, writable, onDenied }) {
     focusRequest.current = 'picker';
     setSelected('');
   };
-  const browse = step => () => { setChoice(''); step(); };
+  const browse = step => () => { setChoice(''); setSelected(''); step(); };
   return <>
-    <PageHeader title={titles[mode]} actions={<RosterLinks {...{ mode, unit }} />} />
+    <PageHeader title={titles[mode]} actions={<RosterLinks {...{ mode, unit, scope }} cursors={page.cursors} />} />
     <div className="grid min-w-0 gap-4 p-4 sm:p-6">
       <RosterReadState page={page} label="roster departments" empty="No departments are available for this roster view.">
         {unit ? <div className="flex flex-wrap items-center gap-3">

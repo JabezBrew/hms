@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { useDebounce } from '@/hooks/use-debounce';
 import { useAuth } from '@/lib/auth';
 import { canUseEmergencyEncounters } from '@/shared/lib/features';
 import { useDashboardModuleGates } from '@/features/dashboards/hooks';
@@ -26,13 +27,22 @@ import {
 
 const ENCOUNTER_TAB_RESET_PARAMS = Object.freeze(['page']);
 
+// Only persist non-identifying filter state in browser history. A private
+// search has its own cursor chain and cannot be resumed without the term.
+function tableState(filters, page) {
+  return {
+    currentPage: filters.patient || filters.practitioner ? 1 : page,
+    filters: { date: filters.date, status: filters.status },
+  };
+}
+
 export function useEncounterListController() {
   const navigate = useNavigate();
   const rustV2Mode = isRustV2ApiMode();
   const moduleGate = useDashboardModuleGates();
   const { user } = useAuth();
   const emergency = moduleGate.emergencyEncountersEnabled && canUseEmergencyEncounters(user, 'encounter.view');
-  const [persistedEncounterState, setPersistedEncounterState] = useRouteTableState('encounters:listTable', {
+  const [persistedEncounterState, setPersistedEncounterState, tableNavigation] = useRouteTableState('encounters:listTable', {
     currentPage: 1,
     filters: INITIAL_ENCOUNTER_FILTERS,
   });
@@ -68,10 +78,14 @@ export function useEncounterListController() {
   );
   const [showFilters, setShowFilters] = useState(false);
   const [currentPage, setCurrentPage] = useState(persistedEncounterState.currentPage || 1);
-  const [filters, setFilters] = useState({
+  const [filters, setFilters] = useState(() => ({
     ...INITIAL_ENCOUNTER_FILTERS,
-    ...(persistedEncounterState.filters || {}),
-  });
+    date: persistedEncounterState.filters?.date ?? null,
+    status: persistedEncounterState.filters?.status || 'all',
+  }));
+  const patient = useDebounce(filters.patient, 250);
+  const practitioner = useDebounce(filters.practitioner, 250);
+  const waitingForSearch = patient !== filters.patient || practitioner !== filters.practitioner;
 
   const queryParams = useMemo(
     () => buildEncounterQueryParams({ activeTab, currentPage, filters }),
@@ -79,15 +93,17 @@ export function useEncounterListController() {
   );
 
   const {
-    data: encountersData,
-    isLoading,
+    data,
+    isLoading: queryLoading,
     isError,
     error,
     refetch
   } = useEncounters(queryParams, {
-    enabled: moduleGate.hasFeatureMap && visibleTabs.length > 0,
+    enabled: moduleGate.hasFeatureMap && visibleTabs.length > 0 && !waitingForSearch,
   });
 
+  const isLoading = queryLoading || waitingForSearch;
+  const encountersData = waitingForSearch ? undefined : data;
   const encounters = encountersData?.results || [];
   const totalCount = encountersData?.count || 0;
   const countExact = encountersData?.count_exact ?? true;
@@ -98,42 +114,44 @@ export function useEncounterListController() {
   const hasPrevPage = !!encountersData?.previous;
   const canFilter = true;
   const canJumpToPage = !rustV2Mode;
-  const hasActiveFilters = canFilter && hasActiveEncounterFilters(filters, activeTab);
+  const hasActiveFilters = canFilter && (hasActiveEncounterFilters(filters) || activeTab !== defaultTab);
 
   useEffect(() => {
     if (encountersData?.cursor_missing && resolvedPage !== currentPage) {
       setCurrentPage(resolvedPage);
-      setPersistedEncounterState({ currentPage: resolvedPage });
+      setPersistedEncounterState(tableState(filters, resolvedPage));
     }
-  }, [currentPage, encountersData?.cursor_missing, resolvedPage, setPersistedEncounterState]);
+  }, [currentPage, encountersData?.cursor_missing, filters, resolvedPage, setPersistedEncounterState]);
+
+  const handleTabChange = (tab) => {
+    if (!visibleTabValues.includes(tab)) return;
+    setActiveTab(tab, tableNavigation(tableState(filters, 1)));
+    setCurrentPage(1);
+  };
 
   const handleFilterChange = (name, value) => {
+    if (name === 'type') {
+      handleTabChange(value);
+      return;
+    }
     const nextFilters = { ...filters, [name]: value };
     setFilters(nextFilters);
     setCurrentPage(1);
-    setPersistedEncounterState({ filters: nextFilters, currentPage: 1 });
-  };
-
-  const handleTabChange = (tab) => {
-    setActiveTab(tab);
-    setCurrentPage(1);
-    setPersistedEncounterState({ currentPage: 1 });
+    if (currentPage !== 1 || (name !== 'patient' && name !== 'practitioner')) {
+      setPersistedEncounterState(tableState(nextFilters, 1));
+    }
   };
 
   const resetFilters = () => {
-    setActiveTab(defaultTab);
+    setActiveTab(defaultTab, tableNavigation(tableState(INITIAL_ENCOUNTER_FILTERS, 1)));
     setFilters(INITIAL_ENCOUNTER_FILTERS);
     setCurrentPage(1);
-    setPersistedEncounterState({
-      filters: INITIAL_ENCOUNTER_FILTERS,
-      currentPage: 1,
-    });
   };
 
   const goToPage = (page) => {
     if (page >= 1 && page <= totalPages) {
       setCurrentPage(page);
-      setPersistedEncounterState({ currentPage: page });
+      setPersistedEncounterState(tableState(filters, page));
     }
   };
 

@@ -1,3 +1,5 @@
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { ModeledReadOnlyModeProvider } from '@/tests/networkClockModel';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -83,4 +85,29 @@ it('only warms the matching selection on drawer Chronicle shortcuts', () => {
   view.rerender(<MemoryRouter><ExpandedPatientDetailPanel patient={patient} /></MemoryRouter>);
   fireEvent.focus(screen.getByRole('link', { name: 'Patient Chronicle' }));
   expect(start).not.toHaveBeenCalled();
+});
+
+it('links authorized board staff to admission clearance without requiring a nursing task read', () => {
+  const original = window.__HMS_RUNTIME_CONFIG__;
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  const actor = {
+    id: 'staff', accessContext: { facility_id: 'facility', active_profile: 'profile', patient_visibility: ['demographics'], features: ['admissions'] },
+    adminAccess: { capabilities: ['admission.manage', 'patient.demographics.view'] },
+  };
+  function panel(user) {
+    return <MemoryRouter><AuthContext.Provider value={{ user }}>
+      <ModeledReadOnlyModeProvider network={{ confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: false, policy_version: 1 } }}>
+        <ExpandedPatientDetailPanel patient={{ ...patient, discharge_status: 'requested' }} />
+      </ModeledReadOnlyModeProvider>
+    </AuthContext.Provider></MemoryRouter>;
+  }
+  try {
+    const view = render(panel(actor));
+    expect(screen.getByRole('link', { name: 'Review discharge clearance' })).toHaveAttribute('href', '/admissions/synthetic-admission');
+    view.rerender(panel({ ...actor, adminAccess: { capabilities: [] } }));
+    expect(screen.queryByRole('link', { name: 'Review discharge clearance' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Ask an admissions team member/)).toBeInTheDocument();
+  } finally {
+    window.__HMS_RUNTIME_CONFIG__ = original;
+  }
 });

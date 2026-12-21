@@ -96,7 +96,9 @@ export function useDoctorAvailabilityCalendarController({
     if (day && isDayAvailable(day)) {
       setSelectedDate(day);
       setSelectedSlotId(null);
+      return true;
     }
+    return false;
   };
   const handleSlotClick = (slot) => {
     if (!slotAvailability(slot).selectable) return;

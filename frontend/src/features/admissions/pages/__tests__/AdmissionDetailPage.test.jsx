@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HelmetProvider } from 'react-helmet-async'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb'
 import AdmissionDetailPage from '../AdmissionDetailPage.jsx'
@@ -31,6 +31,11 @@ import { useAuth } from '@/lib/auth'
 import { admissionsApi } from '@/features/admissions/api'
 import { dischargeApi } from '@/features/discharge/api'
 
+function Destination() {
+  const { pathname, search, state } = useLocation()
+  return <div data-testid="destination">{pathname}{search}{state?.['billing:invoicesPrivateFilters']?.patientId}</div>
+}
+
 function renderPage(initialEntry = '/admissions/adm-1') {
   return render(
     <HelmetProvider>
@@ -41,6 +46,9 @@ function renderPage(initialEntry = '/admissions/adm-1') {
             <Route path="/wards/:wardId" element={<div>Ward Detail</div>} />
             <Route path="/wards" element={<div>Ward List</div>} />
             <Route path="/patients/:patientId" element={<div>Patient Detail</div>} />
+            <Route path="/patients/:patientId/chronicle" element={<Destination />} />
+            <Route path="/billing/invoices/*" element={<Destination />} />
+            <Route path="/wards/:wardId/board" element={<Destination />} />
             <Route path="/ward-board" element={<div>Ward Board</div>} />
           </Routes>
         </BreadcrumbProvider>
@@ -138,7 +146,11 @@ describe('AdmissionDetailPage', () => {
   it('requests a discharge case through Rust V2 mode and opens the ward discharge workflow', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     useAuth.mockReturnValue({
-      user: { id: 'user-1', user_type: 'doctor' },
+      user: {
+        id: 'user-1', user_type: 'doctor',
+        accessContext: { facility_id: 'facility', active_profile: 'profile', features: ['admissions'], patient_visibility: ['demographics'] },
+        adminAccess: { capabilities: ['admission.manage', 'patient.demographics.view'] },
+      },
     })
     admissionsApi.getAdmission.mockResolvedValue({
       id: 'adm-3',
@@ -172,6 +184,50 @@ describe('AdmissionDetailPage', () => {
 
     expect(dischargeApi.requestCase).toHaveBeenCalledWith('adm-3')
     expect(await screen.findByText('Ward Board')).toBeInTheDocument()
+  })
+
+  it('uses the recorded admission date and points pending discharges to review without issuing a new request', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    admissionsApi.getAdmission.mockResolvedValue({
+      id: 'adm-1', patient_id: 'pat-1', patient_name: 'Test patient', ward_id: 'ward-1',
+      admitted_at: '2026-04-01T12:00:00Z', status: 'discharge_pending',
+      open_discharge_blocker_count: 2, discharge_case_id: 'case-1',
+    })
+    renderPage()
+    expect(await screen.findByText(/April 1st, 2026/)).toBeInTheDocument()
+    expect(screen.getByText('Pending Discharge')).toBeInTheDocument()
+    expect(screen.queryByText('Not specified')).not.toBeInTheDocument()
+    expect(screen.queryByText('Request Discharge')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Review Discharge' }))
+    expect(screen.getByTestId('destination')).toHaveTextContent('/wards/ward-1/board?view=discharge&patient=pat-1&case=case-1')
+    expect(dischargeApi.requestCase).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['vitals', 'Record Vital Signs', '/patients/pat-1/chronicle?action=vitals'],
+    ['billing', 'View Invoices', '/billing/invoicespat-1'],
+    ['billing', 'Create Invoice', '/billing/invoices/newpat-1'],
+  ])('hands off %s through %s with the right patient', async (tab, label, expected) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    useAuth.mockReturnValue({ user: {
+      user_type: 'admin',
+      accessContext: { patient_visibility: ['demographics', 'full_clinical'], features: ['billing', 'nursing'] },
+      adminAccess: { capabilities: ['nursing.task.manage', 'billing.view', 'billing.manage', 'patient.demographics.view'] },
+    } })
+    admissionsApi.getAdmission.mockResolvedValue({ id: 'adm-1', patient_id: 'pat-1', status: 'admitted' })
+    renderPage(`/admissions/adm-1?tab=${tab}`)
+    await userEvent.click(await screen.findByRole('button', { name: label }))
+    expect(screen.getByTestId('destination')).toHaveTextContent(expected)
+  })
+
+  it('avoids claims of unpaid bills and hides controls without billing capabilities', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    admissionsApi.getAdmission.mockResolvedValue({ id: 'adm-1', patient_id: 'pat-1', status: 'admitted' })
+    renderPage('/admissions/adm-1?tab=billing')
+    expect(await screen.findByText(/contact billing staff/i)).toBeInTheDocument()
+    expect(screen.queryByText('Not Billed')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request Discharge' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /invoice/i })).not.toBeInTheDocument()
   })
 
   it('keeps the medical discharge workflow available outside Rust V2 mode', async () => {

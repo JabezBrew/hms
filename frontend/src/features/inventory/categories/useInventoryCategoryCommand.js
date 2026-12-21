@@ -4,12 +4,14 @@ import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
 import { useCommandTransportLifetime } from '@/shared/hooks/useCommandTransportLifetime';
 import { inventoryCategoryApi } from './api';
+import { useInventoryCommandCredential } from '../hooks/useInventoryCommandCredential';
 import { errorCopy, validateCommand } from './model';
 const initial = { pending: false, unknown: false, saved: null, error: null, refreshFailed: false };
 const uncertainCopy = 'This change may already be recorded. Check the original result or explicitly retry the unchanged reviewed request. A missing result does not authorize a new change.';
-export function useInventoryCategoryCommand(access, onDenied, onRecorded) {
+export function useInventoryCategoryCommand(access, onDenied, onRecorded, open) {
   const operation = useRef(null), fixed = useRef(null), uncertainty = useRef(null), mounted = useRef(false), savedResult = useRef(null);
   const capture = useScopedNotifications(access.scope), [state, setState] = useState(initial);
+  const credential = useInventoryCommandCredential(access, open && !state.saved);
   const interrupt = () => setState(old => old.saved ? { ...old, pending: false } : { ...old, pending: false, unknown: true, error: uncertainCopy });
   const interrupted = useCommandTransportLifetime(operation, interrupt);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; operation.current?.abort(); operation.current = null; fixed.current = null; uncertainty.current = null; savedResult.current = null; }; }, []);
@@ -20,7 +22,7 @@ export function useInventoryCategoryCommand(access, onDenied, onRecorded) {
     if (!access.canWrite && attempt && attempt.mode === 'write') { operation.current = null; attempt.abort(); interrupt(); }
   }, [access.canWrite]);
   const run = async (input = null, recover = false) => {
-    if (operation.current || savedResult.current || (recover ? !access.canRecover : !access.canWrite)) return;
+    if (operation.current || savedResult.current || !credential.current() || (recover ? !access.canRecover : !access.canWrite)) return;
     if (!fixed.current && input) fixed.current = structuredClone(input);
     const retained = fixed.current; if (!retained) return;
     const lease = capture(); if (!lease.isCurrent()) return;
@@ -52,5 +54,5 @@ export function useInventoryCategoryCommand(access, onDenied, onRecorded) {
     }
   };
   const reset = () => { if (operation.current || state.unknown) return; fixed.current = null; uncertainty.current = null; savedResult.current = null; setState(initial); };
-  return { ...state, run, reset, frozen: fixed.current, busy: state.pending || Boolean(operation.current), locked: state.pending || state.unknown || Boolean(state.saved) };
+  return { ...state, credential, run, reset, frozen: fixed.current, busy: state.pending || Boolean(operation.current), locked: state.pending || state.unknown || Boolean(state.saved) };
 }

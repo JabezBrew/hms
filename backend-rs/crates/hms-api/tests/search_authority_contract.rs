@@ -106,6 +106,59 @@ async fn personal_recents(app: &TestApp, readers: &[Uuid]) -> Vec<Uuid> {
 }
 
 #[tokio::test]
+async fn registration_and_corrections_refresh_omni_without_a_rebuild() {
+    let app = app().await;
+    let actor = Actor::login(&app, "owner@hms.local").await;
+    let (_, reader) = ordinary_reader(&app, 1).await;
+    let original = "Omniprobe";
+    let replacement = "Revisedfixture";
+    // Warm an ordinary reader's negative cache before another user registers.
+    assert!(group_ids(&search(&app, &reader, Some(original)).await, "patients").is_empty());
+    let created = api_post_json(
+        app.clone(),
+        &actor,
+        "/api/v2/patients",
+        json!({
+            "first_name": original, "last_name": "Synthetic",
+            "date_of_birth": "2000-01-01", "sex": "female"
+        }),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let record = json_body(created).await;
+    let id = Uuid::parse_str(record["data"]["id"].as_str().unwrap()).unwrap();
+    let code = record["data"]["patient_code"].as_str().unwrap();
+    for term in [original, code] {
+        let result = search(&app, &reader, Some(term)).await;
+        assert!(group_ids(&result, "patients").contains(&id));
+    }
+
+    let path = format!("/api/v2/patients/{id}");
+    let corrected = api_patch_json(
+        app.clone(),
+        &actor,
+        &path,
+        json!({"first_name": replacement}),
+    )
+    .await;
+    assert_eq!(corrected.status(), StatusCode::OK);
+    assert!(!group_ids(&search(&app, &reader, Some(original)).await, "patients").contains(&id));
+    for term in [replacement, code] {
+        let result = search(&app, &reader, Some(term)).await;
+        let matches = &result["data"]["groups"]["patients"];
+        assert_eq!(matches.as_array().unwrap().len(), 1);
+        assert!(matches[0]["title"]
+            .as_str()
+            .unwrap()
+            .starts_with(replacement));
+    }
+
+    let hidden = api_patch_json(app.clone(), &actor, &path, json!({"status":"inactive"})).await;
+    assert_eq!(hidden.status(), StatusCode::OK);
+    assert!(!group_ids(&search(&app, &reader, Some(code)).await, "patients").contains(&id));
+}
+
+#[tokio::test]
 async fn one_ascii_character_search_keeps_each_ordinary_users_personal_recents() {
     let app = app().await;
     let (first, first_token) = ordinary_reader(&app, 1).await;

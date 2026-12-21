@@ -38,7 +38,7 @@ export function Layout({ children, sidebar }) {
           <Sidebar variant="floating">
             <AppSidebar sidebar={sidebar} />
           </Sidebar>
-          <SidebarInset className={clinical ? 'min-w-0 flex-1 bg-transparent md:p-2' : 'bg-transparent p-0 md:p-3 md:pl-0 flex-1 min-w-0 flex flex-col'}>
+          <SidebarInset className={clinical ? 'min-w-0 flex-1 bg-transparent md:p-2' : 'bg-transparent p-0 md:p-2 lg:p-3 lg:pl-0 flex-1 min-w-0 flex flex-col'}>
             <main
               id="main-content"
               tabIndex={-1}

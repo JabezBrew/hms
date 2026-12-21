@@ -195,3 +195,18 @@ it('makes reviewed finalization reachable from the shared discharge panel', asyn
   expect(await screen.findByRole('button', { name: 'Finalize discharge', exact: true })).toBeEnabled()
   expect(globalThis.fetch.mock.calls.some(([url]) => new URL(url).searchParams.get('admission_case_id') === admissionId)).toBe(true)
 })
+
+it('distinguishes open blocking work from advisory finance work and completed overrides', async () => {
+  current = { ...discharge, blockers: [
+    { blocker_type: 'discharge_summary', status: 'overridden', blocking: true },
+    { blocker_type: 'nursing_release', status: 'pending', blocking: true },
+    { blocker_type: 'billing_clearance', status: 'held', blocking: false },
+  ] }
+  render(tree({ panel: true }))
+  expect(await screen.findByText('Blocking tasks open: 1')).toBeInTheDocument()
+  expect(screen.getByText('Advisory tasks open: 1')).toBeInTheDocument()
+  expect(screen.getByText('Discharge requested')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'nursing release: pending' })).toBeInTheDocument()
+  expect(screen.queryByText(/ready for finalization/i)).not.toBeInTheDocument()
+  expect(writes()).toHaveLength(0)
+})

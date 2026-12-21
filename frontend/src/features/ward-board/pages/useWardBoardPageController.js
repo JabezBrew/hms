@@ -6,7 +6,7 @@ import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAfterInitialPaint } from '@/shared/hooks/useAfterInitialPaint';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
-import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
+import { useTableNavigation } from '@/shared/hooks/useRouteTableState';
 import {
   BOARD_VIEWS,
   DEFAULT_BOARD_VIEW,
@@ -83,7 +83,7 @@ export function useWardBoardPageController() {
   const pageSize = parsePositiveInt(searchParams.get('page_size'), DEFAULT_PAGE_SIZE);
   const legacySearchParam = searchParams.get('search') || '';
   const legacyPatientParam = searchParams.get('patient') || '';
-  const [privateFilters, setPrivateFilters] = useRouteTableState('wardBoard:privateFilters', {
+  const [privateFilters, tableNavigation] = useTableNavigation('wardBoard:privateFilters', {
     search: legacySearchParam,
     patient: legacyPatientParam,
   });
@@ -106,7 +106,7 @@ export function useWardBoardPageController() {
       : [{ label: 'Ward Board', path: '/ward-board' }],
   });
 
-  const updateParams = useCallback((changes, { resetPage = true, replace = true } = {}) => {
+  const updateParams = useCallback((changes, { resetPage = true, replace = true, filters } = {}) => {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
       next.delete('search');
@@ -125,8 +125,8 @@ export function useWardBoardPageController() {
         next.set('page', '1');
       }
       return next;
-    }, { replace });
-  }, [fixedWard, setSearchParams]);
+    }, { ...tableNavigation(filters), replace });
+  }, [fixedWard, setSearchParams, tableNavigation]);
 
   const {
     data: boardContext,
@@ -289,14 +289,8 @@ export function useWardBoardPageController() {
   }, [taskMutation, taskContext, captureTaskNotifications, isPreviousPage]);
 
   const handleSearchChange = useCallback((nextSearch) => {
-    setPrivateFilters((current) => ({
-      ...current,
-      search: nextSearch,
-    }));
-    if (page !== 1) {
-      updateParams({}, { resetPage: true });
-    }
-  }, [page, setPrivateFilters, updateParams]);
+    updateParams({}, { resetPage: page !== 1, filters: { search: nextSearch } });
+  }, [page, updateParams]);
 
   const handleOpenPatientDetail = useCallback((patientId) => {
     if (isPreviousPage || patientId == null) {
@@ -306,13 +300,8 @@ export function useWardBoardPageController() {
   }, [isPreviousPage]);
 
   const handleClearFilters = useCallback(() => {
-    setPrivateFilters((current) => ({
-      ...current,
-      search: '',
-      patient: '',
-    }));
-    updateParams({}, { resetPage: true });
-  }, [setPrivateFilters, updateParams]);
+    updateParams({}, { filters: { search: '', patient: '' } });
+  }, [updateParams]);
 
   const handleViewChange = useCallback((nextView) => {
     updateParams({ view: nextView }, { resetPage: true });
@@ -408,7 +397,8 @@ export function useWardBoardPageController() {
     };
   }
 
-  if (isError && !boardData) {
+  const canEditSearch = (searchParam || debouncedSearch) && error?.status !== 401 && error?.status !== 403;
+  if (isError && !boardData && !canEditSearch) {
     return {
       status: 'board-error',
       pageMeta,

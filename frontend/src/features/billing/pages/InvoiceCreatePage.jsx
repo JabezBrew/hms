@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useCreateInvoice, useServices } from '@/features/billing/hooks';
 import { patientsApi } from '@/lib/api/patients';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -375,10 +375,14 @@ function InvoiceActions({ isSubmitting, onCancel }) {
 }
 
 export default function InvoiceCreatePage() {
-  const navigate = useNavigate();
+  const { state } = useLocation();
   const [searchParams] = useSearchParams();
-  const preselectedPatientId = searchParams.get('patient');
+  const preselectedPatientId = state?.['billing:invoicesPrivateFilters']?.patientId || searchParams.get('patient');
+  return <InvoiceDraft key={preselectedPatientId} preselectedPatientId={preselectedPatientId} />;
+}
 
+function InvoiceDraft({ preselectedPatientId }) {
+  const navigate = useNavigate();
   const createInvoiceMutation = useCreateInvoice();
   const rustV2 = isRustV2ApiMode();
   const { data: servicesData, isLoading: servicesLoading, isError: servicesUnavailable } = useServices({ is_active: true });
@@ -390,6 +394,7 @@ export default function InvoiceCreatePage() {
 
   // Selected patient state
   const [selectedPatient, setSelectedPatient] = useState(null);
+  const [patientPending, setPatientPending] = useState(Boolean(preselectedPatientId));
 
   // Form state
   const [formData, setFormData] = useState({
@@ -399,26 +404,28 @@ export default function InvoiceCreatePage() {
   const [items, setItems] = useState(() => [createInvoiceItemDraft()]);
   const [errors, setErrors] = useState({});
 
-  // Load preselected patient
   useEffect(() => {
-    if (preselectedPatientId) {
-      loadPatient(preselectedPatientId);
-    }
-  }, [preselectedPatientId]);
-
-  const loadPatient = async (patientId) => {
-    try {
-      const patient = await patientsApi.getPatient(patientId);
-      // Format patient to match PatientSelector expected format
-      setSelectedPatient({
-        id: patient.id,
-        name: patient.name || [patient.first_name, patient.last_name].filter(Boolean).join(' '),
-        mrn: patient.mrn || patient.medical_record_number,
+    if (!preselectedPatientId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    patientsApi.getPatient(preselectedPatientId, { signal })
+      .then((patient) => {
+        if (signal.aborted) return;
+        if (patient?.id !== preselectedPatientId) throw new Error('Patient mismatch');
+        setSelectedPatient({
+          id: patient.id,
+          name: patient.name || [patient.first_name, patient.last_name].filter(Boolean).join(' '),
+          mrn: patient.mrn || patient.medical_record_number,
+        });
+      })
+      .catch(() => {
+        if (!signal.aborted) setErrors({ patient: 'Could not confirm the patient. Search and select a patient.' });
+      })
+      .finally(() => {
+        if (!signal.aborted) setPatientPending(false);
       });
-    } catch (err) {
-      console.error('Failed to load patient:', err);
-    }
-  };
+    return () => controller.abort();
+  }, [preselectedPatientId]);
 
   // Handle patient selection from PatientSelector
   const handlePatientSelect = (patient) => {
@@ -538,7 +545,7 @@ export default function InvoiceCreatePage() {
     }
   };
 
-  if (servicesLoading) {
+  if (servicesLoading || patientPending) {
     return (
       <PageState variant="loading">
         <Skeleton className="h-10 w-48" />

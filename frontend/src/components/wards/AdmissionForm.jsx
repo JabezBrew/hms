@@ -23,10 +23,22 @@ import { admissionsApi } from '@/features/admissions/api';
 import { admissionCaseKeys } from '@/features/admissions/hooks/useAdmissionCaseQueries';
 import { wardKeys } from '@/features/wards/hooks/useWardQueries';
 import format from 'date-fns/format';
+import { useAuth } from '@/lib/auth';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useDebounce } from '@/hooks/use-debounce';
 
 export function AdmissionForm({ wardId = null, wardData = null }) {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  return <AdmissionFormContent key={`${scope}:${wardId || ''}`} wardId={wardId} wardData={wardData} scope={scope} />;
+}
+
+function AdmissionFormContent({ wardId, wardData, scope }) {
   const navigate = useNavigate();
+  const rustV2 = isRustV2ApiMode();
+  const [selectedWard, setSelectedWard] = useState(wardId);
   const queryClient = useQueryClient();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
@@ -43,7 +55,7 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
     isFetching: isLoadingPatients,
     isError: isPatientSearchError,
   } = useQuery({
-    queryKey: ['admissions', 'patient-search', debouncedPatientQuery],
+    queryKey: admissionCaseKeys.search(scope, 'patient', hashQueryValue(debouncedPatientQuery)),
     queryFn: ({ signal }) => admissionsApi.searchPatients(debouncedPatientQuery, { signal }),
     enabled: patientSearchEnabled,
     staleTime: 60 * 1000,
@@ -55,13 +67,13 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
 
   const [practitionerSearchQuery, setPractitionerSearchQuery] = useState("");
   const debouncedPractitionerQuery = useDebounce(practitionerSearchQuery, 300);
-  const practitionerSearchEnabled = debouncedPractitionerQuery.length >= 2;
+  const practitionerSearchEnabled = !rustV2 && debouncedPractitionerQuery.length >= 2;
   const {
     data: practitionerSearchResults = [],
     isFetching: isLoadingPractitioners,
     isError: isPractitionerSearchError,
   } = useQuery({
-    queryKey: ['admissions', 'practitioner-search', { query: debouncedPractitionerQuery, doctorsOnly: true }],
+    queryKey: admissionCaseKeys.search(scope, 'doctor', hashQueryValue(debouncedPractitionerQuery)),
     queryFn: ({ signal }) => admissionsApi.searchPractitioners(debouncedPractitionerQuery, true, { signal }),
     enabled: practitionerSearchEnabled,
     staleTime: 5 * 60 * 1000,
@@ -107,8 +119,8 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!formData.patient) {
-      setValidationMessage('Please select a patient.');
+    if (!formData.patient || (rustV2 && !selectedWard)) {
+      setValidationMessage(formData.patient ? 'Please select a ward.' : 'Please select a patient.');
       setShowValidationDialog(true);
       return;
     }
@@ -117,8 +129,8 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
       setSubmitting(true);
       setError(null);
 
-      // Format dates for API
-      const formattedData = {
+      // V2 records the admission timestamp when the stay is activated.
+      const formattedData = rustV2 ? { patient: formData.patient } : {
         patient: formData.patient,
         // Send full datetime with current time to preserve the actual admission time
         admission_date: formData.admission_date.toISOString(),
@@ -133,19 +145,19 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
         || selectedBed?.ward
         || selectedBed?.ward_details?.id
         || selectedBed?.wardDetails?.id
-        || wardId;
+        || selectedWard;
 
       if (selectedBed?.id) {
         formattedData.bed = selectedBed.id;
         if (selectedBedWardId) {
           formattedData.requested_ward = selectedBedWardId;
         }
-      } else if (wardId) {
-        formattedData.requested_ward = wardId;
+      } else if (selectedWard) {
+        formattedData.requested_ward = selectedWard;
       }
 
       // Only include admitting_doctor if it's set
-      if (formData.admitting_doctor) {
+      if (!rustV2 && formData.admitting_doctor) {
         formattedData.admitting_doctor = formData.admitting_doctor;
       }
 
@@ -205,33 +217,42 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
             disabled={submitting}
             isLoading={isLoadingPatients}
           />
-          <AdmissionTypeSection
-            value={formData.admission_type}
-            onChange={(value) => handleSelectChange('admission_type', value)}
-          />
-          <AdmissionDoctorSection
-            options={practitionerOptions}
-            value={formData.admitting_doctor}
-            onChange={(value) => handleSelectChange('admitting_doctor', value)}
-            onInputChange={setPractitionerSearchQuery}
-            emptyMessage={practitionerEmptyMessage}
-            disabled={submitting}
-            isLoading={isLoadingPractitioners}
-          />
-          <AdmissionDateSection
-            admissionDate={formData.admission_date}
-            expectedDischargeDate={formData.expected_discharge_date}
-            onAdmissionDateChange={(date) => handleDateChange('admission_date', date)}
-            onExpectedDischargeDateChange={(date) => handleDateChange('expected_discharge_date', date)}
-          />
-          <AdmissionNotesSection
-            value={formData.admission_notes}
-            onChange={handleInputChange}
-          />
+          {rustV2 ? (
+            <p className="text-sm text-muted-foreground">
+              Choose a ward to start a case or select a bed to admit now. The admission time is recorded when the stay begins.
+            </p>
+          ) : (
+            <>
+              <AdmissionTypeSection
+                value={formData.admission_type}
+                onChange={(value) => handleSelectChange('admission_type', value)}
+              />
+              <AdmissionDoctorSection
+                options={practitionerOptions}
+                value={formData.admitting_doctor}
+                onChange={(value) => handleSelectChange('admitting_doctor', value)}
+                onInputChange={setPractitionerSearchQuery}
+                emptyMessage={practitionerEmptyMessage}
+                disabled={submitting}
+                isLoading={isLoadingPractitioners}
+              />
+              <AdmissionDateSection
+                admissionDate={formData.admission_date}
+                expectedDischargeDate={formData.expected_discharge_date}
+                onAdmissionDateChange={(date) => handleDateChange('admission_date', date)}
+                onExpectedDischargeDateChange={(date) => handleDateChange('expected_discharge_date', date)}
+              />
+              <AdmissionNotesSection
+                value={formData.admission_notes}
+                onChange={handleInputChange}
+              />
+            </>
+          )}
         </AdmissionDetailsCard>
 
         <BedAssignment
           onBedSelect={handleBedSelect}
+          onWardChange={setSelectedWard}
           selectedBedId={selectedBed?.id}
           wardId={wardId}
           wardData={wardData}
@@ -239,7 +260,7 @@ export function AdmissionForm({ wardId = null, wardData = null }) {
 
         <AdmissionFormActions
           submitting={submitting}
-          canSubmit={Boolean(formData.patient)}
+          canSubmit={Boolean(formData.patient && (!rustV2 || selectedWard))}
           selectedBed={selectedBed}
           onCancel={() => navigate(-1)}
         />

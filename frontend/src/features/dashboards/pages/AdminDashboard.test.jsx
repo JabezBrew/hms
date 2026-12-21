@@ -93,7 +93,7 @@ describe('Rust Admin dashboard evidence', () => {
   });
 
   it.each([
-    ['initial', [], { generated_at: null, is_stale: true }, 'Waiting for the first metrics update.'],
+    ['initial', [], { generated_at: null, is_stale: true }, 'Dashboard metrics are not available yet.'],
     ['empty', [], {}, 'No dashboard metrics available.'],
     ['stale', [waiting], { is_stale: true }, 'Dashboard metrics are out of date.'],
   ])('does not show a live value when the snapshot is %s', async (_state, metrics, meta, message) => {
@@ -101,6 +101,26 @@ describe('Rust Admin dashboard evidence', () => {
     openDashboard();
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.queryByText('Waiting Visits')).not.toBeInTheDocument();
+    expect(screen.queryByText(/A background update was requested/)).not.toBeInTheDocument();
+  });
+
+  it('reports a requested refresh without admitting placeholder counts, then accepts fresh metrics', async () => {
+    const pending = { generated_at: null, is_stale: true, refresh_queued: true };
+    fetch.mockResolvedValueOnce(snapshot([waiting], pending))
+      .mockResolvedValueOnce(snapshot([waiting], pending))
+      .mockResolvedValueOnce(snapshot([waiting]));
+    openDashboard();
+    expect(await screen.findByText(/A background update was requested/)).toBeVisible();
+    expect(screen.queryByText('Waiting Visits')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Last updated/)).not.toBeInTheDocument();
+    const refresh = screen.getByRole('button', { name: 'Refresh dashboard' });
+    fireEvent.click(refresh);
+    await vi.waitFor(() => expect(refresh).toBeEnabled());
+    expect(screen.getByText(/Refresh to check again/)).toBeVisible();
+    fireEvent.click(refresh);
+    expect(await screen.findByText('Waiting Visits')).toBeVisible();
+    expect(screen.queryByText(/A background update was requested/)).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('distinguishes a newer projection from the timestamp and values of the last authorized read', async () => {

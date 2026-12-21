@@ -59,25 +59,31 @@ function dischargeWorkflowPath(caseItem) {
   return `${basePath}?${params.toString()}`
 }
 
-export function DischargeCasePanel({ admissionId, patientId, title = 'Discharge Status', className = '', enabled = true, onFinalized, onCancelled }) {
+export function DischargeCasePanel({ admissionId, patientId, dischargeCaseId, title = 'Discharge Status', className = '', enabled = true, onFinalized, onCancelled }) {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { data, isLoading } = useDischargeCases(
+  const { data, isLoading, isError } = useDischargeCases(
     { admission: admissionId },
     { enabled: enabled && !!admissionId }
   )
 
   const caseItem = useMemo(() => {
     const results = Array.isArray(data?.results) ? data.results : Array.isArray(data) ? data : []
-    return results[0] || null
-  }, [data])
+    if (!isRustV2ApiMode()) return results[0] || null
+    return results.find((item) => item.admission_case_id === admissionId
+      && (!dischargeCaseId || item.id === dischargeCaseId)
+      && (!patientId || item.patient === patientId)) || null
+  }, [data, admissionId, dischargeCaseId, patientId])
   const openBlockers = useMemo(
-    () => (caseItem?.blockers || []).filter((item) => item.status !== 'completed'),
+    () => (caseItem?.blockers || []).filter((item) => item.blocking !== false && !['completed', 'overridden'].includes(item.status)),
     [caseItem]
   )
   const userType = user?.user_type
 
-  if (!enabled || !admissionId || (!isLoading && !caseItem)) {
+  if (enabled && admissionId && dischargeCaseId && (isError || (!isLoading && !caseItem))) {
+    return <p role="alert">Discharge clearance for this stay could not be confirmed. Refresh the admission before continuing.</p>
+  }
+  if (!enabled || !admissionId || (!isLoading && !caseItem) || isError) {
     return null
   }
 
@@ -92,8 +98,8 @@ export function DischargeCasePanel({ admissionId, patientId, title = 'Discharge 
             </CardDescription>
           </div>
           {caseItem && (
-            <Badge className={getStatusTone(caseItem.status)}>
-              {caseItem.status.replace(/_/g, ' ')}
+            <Badge className={getStatusTone(caseItem.v2_status === 'requested' ? 'awaiting_clearance' : caseItem.status)}>
+              {caseItem.v2_status === 'requested' ? 'Discharge requested' : caseItem.status.replace(/_/g, ' ')}
             </Badge>
           )}
         </div>
@@ -107,7 +113,7 @@ export function DischargeCasePanel({ admissionId, patientId, title = 'Discharge 
               <div className="rounded-lg border p-3">
                 <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
                   <Clock3 className="size-3.5" />
-                  Medical Ready
+                  {caseItem.v2_status ? 'Requested' : 'Medical Ready'}
                 </div>
                 <p className="mt-2 text-sm font-medium">{formatDateTime(caseItem.medical_ready_at)}</p>
               </div>
@@ -128,12 +134,18 @@ export function DischargeCasePanel({ admissionId, patientId, title = 'Discharge 
             </div>
 
             <div className="flex flex-wrap gap-3 text-sm">
-              <div className="rounded-full border px-3 py-1">
-                Blocking tasks open: {openBlockers.length}
-              </div>
-              <div className="rounded-full border px-3 py-1">
-                Advisory tasks open: {caseItem.advisory_tasks_open ?? 0}
-              </div>
+              {caseItem.blockers_available === false ? (
+                <p role="alert">Current discharge tasks are unavailable.</p>
+              ) : (
+                <>
+                  <div className="rounded-full border px-3 py-1">
+                    Blocking tasks open: {openBlockers.length}
+                  </div>
+                  <div className="rounded-full border px-3 py-1">
+                    Advisory tasks open: {caseItem.advisory_tasks_open ?? 0}
+                  </div>
+                </>
+              )}
               <div className="rounded-full border px-3 py-1">
                 Review patient and insurer balances in Billing Discharges.
               </div>

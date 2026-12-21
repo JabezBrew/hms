@@ -56,6 +56,7 @@ export const billingKeys = {
   invoices: () => [...billingKeys.all, 'invoices'],
   invoiceList: (filters) => [...billingKeys.invoices(), 'list', fingerprintQueryParams(filters)],
   invoiceDetail: (id) => [...billingKeys.invoices(), 'detail', id],
+  invoiceWithItems: (id, scope) => [...billingKeys.invoiceDetail(id), 'items', scope],
   patientInvoices: (patientId, params) => [...billingKeys.invoices(), 'patient', fingerprintPrivateScope(patientId), fingerprintQueryParams(params)],
   chronicleInvoiceDenial: () => [...billingKeys.all, 'chronicle-invoice-denial'],
   // Claims
@@ -189,10 +190,14 @@ export function useInvoices(filters = {}) {
  * @returns {Object} Query result
  */
 export function useInvoice(id) {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const includeLines = isRustV2ApiMode();
   return useQuery({
-    queryKey: billingKeys.invoiceDetail(id),
-    queryFn: ({ signal }) => billingApi.getInvoice(id, { signal }),
+    queryKey: includeLines ? billingKeys.invoiceWithItems(id, scope) : billingKeys.invoiceDetail(id),
+    queryFn: ({ signal }) => billingApi.getInvoice(id, includeLines ? { signal, includeLines } : { signal }),
     enabled: !!id,
+    gcTime: 0,
   });
 }
 

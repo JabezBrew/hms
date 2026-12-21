@@ -1,6 +1,7 @@
 import { useParams, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { ProcurementLink } from '../procurement/StandaloneRecords';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
@@ -377,7 +378,7 @@ function GRNDetailHeader({
     <PageHeader
       title={(
         <span className="flex items-center gap-3">
-          <span>{grn.grn_number || `GRN-${grnId}`}</span>
+          <span className="break-all">{grn.grn_number || `GRN-${grnId}`}</span>
           <Badge className={cn('text-xs', statusConfig.bgColor, statusConfig.color)}>
             {statusConfig.label}
           </Badge>
@@ -464,8 +465,7 @@ function RustV2GRNItemNotice({ canEditItems, status, itemCount }) {
 
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      GRN item editing is not available in Rust V2 mode yet. Inspection and acceptance remain
-      available through generated /api/v2 contracts.
+      These items are read-only. You can inspect and accept the note here. Record the delivery in stock separately.
     </div>
   );
 }
@@ -609,7 +609,7 @@ function GRNDetailsCard({ grn, onOpenPurchaseOrder }) {
               <p className="text-xs text-muted-foreground">Purchase Order</p>
               <Button
                 variant="link"
-                className="p-0 h-auto text-sm"
+                className="p-0 h-auto text-sm whitespace-normal break-all"
                 onClick={() => onOpenPurchaseOrder(grn.purchase_order)}
               >
                 {grn.po_number}
@@ -883,6 +883,7 @@ export default function GRNDetailPage() {
     acceptedProgress,
     hasQualityIssues,
   } = calculateGRNStats(grn, items);
+  const standalone = rustV2 && items.length === 0;
   const canInspect = grn.status === 'pending_inspection';
   const canEdit = grnItemEditingAvailable && ['pending_inspection', 'inspecting'].includes(grn.status);
   const canAccept = grn.status === 'inspecting';
@@ -914,40 +915,48 @@ export default function GRNDetailPage() {
           itemCount={items.length}
         />
 
-        <AcceptanceProgressCard
-          status={grn.status}
-          totalAccepted={totalAccepted}
-          totalReceived={totalReceived}
-          acceptedProgress={acceptedProgress}
-        />
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
-            <GRNItemsCard
-              items={items}
-              grnId={id}
-              canEdit={canEdit}
-              onUpdate={refetch}
-            />
-
-            <QualityIssuesCard items={items} hasQualityIssues={hasQualityIssues} />
-
-            <GRNNotesCard notes={grn.notes} />
-          </div>
-
-          <div className="space-y-6">
+        {standalone ? <>
+          <p className="text-sm">This note tracks the delivery status only. To record delivery lots and post stock, <ProcurementLink />.</p>
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
             <GRNDetailsCard grn={grn} onOpenPurchaseOrder={handleOpenPurchaseOrder} />
-
-            <GRNSummaryCard
-              status={grn.status}
-              totalOrdered={totalOrdered}
-              totalReceived={totalReceived}
-              totalAccepted={totalAccepted}
-            />
-
             <GRNActivityCard grn={grn} />
           </div>
-        </div>
+        </> : <>
+          <AcceptanceProgressCard
+            status={grn.status}
+            totalAccepted={totalAccepted}
+            totalReceived={totalReceived}
+            acceptedProgress={acceptedProgress}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 space-y-6">
+              <GRNItemsCard
+                items={items}
+                grnId={id}
+                canEdit={canEdit}
+                onUpdate={refetch}
+              />
+
+              <QualityIssuesCard items={items} hasQualityIssues={hasQualityIssues} />
+
+              <GRNNotesCard notes={grn.notes} />
+            </div>
+
+            <div className="space-y-6">
+              <GRNDetailsCard grn={grn} onOpenPurchaseOrder={handleOpenPurchaseOrder} />
+
+              <GRNSummaryCard
+                status={grn.status}
+                totalOrdered={totalOrdered}
+                totalReceived={totalReceived}
+                totalAccepted={totalAccepted}
+              />
+
+              <GRNActivityCard grn={grn} />
+            </div>
+          </div>
+        </>}
 
         <AcceptGRNDialog
           open={acceptDialogOpen}

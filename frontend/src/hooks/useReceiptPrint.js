@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { billingApi } from '@/features/billing/api';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { toast } from 'sonner';
 
 const HTML_ESCAPE_MAP = {
@@ -443,7 +444,8 @@ export function useReceiptPrint() {
   const [printingId, setPrintingId] = useState(null);
 
   const printReceipt = useCallback(async (payment) => {
-    if (!payment.receipt_id) {
+    const lookupByPayment = !payment.receipt_id && isRustV2ApiMode() && payment.id && payment.receipt_number;
+    if (!payment.receipt_id && !lookupByPayment) {
       toast.error('No receipt available for this payment');
       return;
     }
@@ -451,7 +453,7 @@ export function useReceiptPrint() {
     setPrintingId(payment.id);
 
     try {
-      const receiptData = await billingApi.getReceiptPrintDetail(payment.receipt_id);
+      const receiptData = await billingApi.getReceiptPrintDetail(payment.receipt_id, { payment });
 
       // Generate and open print window
       const receiptWindow = window.open('', '_blank', 'width=450,height=700');

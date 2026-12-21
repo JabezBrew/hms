@@ -67,7 +67,7 @@ function RowActions({ row, onReview, disabled, exceptionSupported }) {
 
 function DesktopList({ rows, locations, ...actions }) {
   return <div className="hidden min-w-0 max-w-full md:block">
-    <Table aria-label="Transfer requests" selectionMode="none">
+    <Table aria-label="Transfer requests" selectionMode="none" stickyColumn={2}>
       <TableHeader>
         <TableColumn id="reference" isRowHeader>Request reference</TableColumn>
         <TableColumn id="item">Item and quantity</TableColumn>

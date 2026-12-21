@@ -86,7 +86,7 @@ const LabOrderCard = ({
         <div className="flex items-start justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
             <TestTube2 className="size-4 text-sky-500" />
-            <span className="font-mono text-xs text-muted-foreground">
+            <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
               {order.order_number}
             </span>
           </div>

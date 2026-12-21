@@ -9,7 +9,7 @@ import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
 import Send from 'lucide-react/dist/esm/icons/send.js';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -26,14 +26,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useClaim, useClaims } from '@/features/billing/hooks';
 import { NhisClaimReceivables } from '@/features/billing/components/NhisClaimReceivables';
 import { useNhisClaimReview } from '@/features/billing/hooks/useNhisClaimReview';
+import { formatBillingListCount } from '../billingListCount';
 import { BillingPagination } from '@/features/billing/components/BillingPagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
+import { useBillingListParams } from '../hooks/useBillingListParams';
 
 const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
   style: 'currency',
@@ -76,37 +76,18 @@ function getClaimStatusBadge(status) {
 }
 
 export default function ClaimsPage() {
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams, { search }] = useBillingListParams('billing:claimsPrivateFilters');
   const rustV2Mode = isRustV2ApiMode();
   const statusOptions = rustV2Mode ? RUST_V2_STATUS_OPTIONS : LEGACY_STATUS_OPTIONS;
   const targetClaimId = searchParams.get('claim') || null;
 
   // Filters from URL
-  const urlSearch = searchParams.get('search') || '';
-  const [privateFilters, setPrivateFilters] = useRouteTableState('billing:claimsPrivateFilters', {
-    search: '',
-  });
-  const [search, setSearch] = useState(privateFilters.search || urlSearch);
   const rawStatus = searchParams.get('status') || 'all';
   const status = statusOptions.some((option) => option.value === rawStatus) ? rawStatus : 'all';
   const page = parseInt(searchParams.get('page') || '1', 10);
 
   // Debounced search
   const debouncedSearch = useDebounce(search, 300);
-
-  useEffect(() => {
-    if (!urlSearch) return;
-    setPrivateFilters((current) => ({
-      ...current,
-      search: current.search || urlSearch,
-    }));
-    setSearchParams((prev) => {
-      const params = new URLSearchParams(prev);
-      params.delete('search');
-      return params;
-    }, { replace: true });
-  }, [setPrivateFilters, setSearchParams, urlSearch]);
 
   useEffect(() => {
     if (rawStatus === status) return;
@@ -133,36 +114,40 @@ export default function ClaimsPage() {
     refetch,
   } = useClaims(queryParams);
   const claims = claimsData?.results || [];
-  const totalCount = claimsData?.count || 0;
+  const loadingClaims = isLoading || search !== debouncedSearch;
+  function selectClaim(id) {
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      if (id) params.set('claim', id);
+      else params.delete('claim');
+      return params;
+    });
+  }
 
   const claimColumns = [
     {
       key: 'claim_number',
-      header: 'Claim #',
-      width: '180px',
+      header: 'Claim / Patient',
+      width: '190px',
       render: (claim) => (
-        <span className="font-mono text-sm font-medium text-primary">
-          {claim.claim_number}
-        </span>
-      ),
-    },
-    {
-      key: 'patient',
-      header: 'Patient',
-      width: '220px',
-      render: (claim) => (
-        <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{claim.patient_name}</p>
-          <p className="truncate text-xs text-muted-foreground">{claim.invoice_number || 'No invoice linked'}</p>
+        <div className="[overflow-wrap:anywhere]">
+          <p className="font-mono text-sm font-medium text-primary">{claim.claim_number}</p>
+          <p className="font-medium text-foreground">{claim.patient_name}</p>
         </div>
       ),
     },
     {
+      key: 'invoice',
+      header: 'Invoice',
+      width: '135px',
+      render: (claim) => <span className="text-muted-foreground [overflow-wrap:anywhere]">{claim.invoice_number || 'No invoice linked'}</span>,
+    },
+    {
       key: 'provider',
       header: 'Insurer',
-      width: '180px',
+      width: '145px',
       render: (claim) => (
-        <span className="truncate text-sm text-muted-foreground">
+        <span className="[overflow-wrap:anywhere] text-sm text-muted-foreground">
           {claim.insurance_provider || '—'}
         </span>
       ),
@@ -170,7 +155,7 @@ export default function ClaimsPage() {
     {
       key: 'submitted',
       header: 'Submitted',
-      width: '160px',
+      width: '125px',
       render: (claim) => (
         <span className="font-mono text-sm text-muted-foreground">
           {formatDate(claim.submitted_at || claim.created_at)}
@@ -180,7 +165,7 @@ export default function ClaimsPage() {
     {
       key: 'status',
       header: 'Status',
-      width: '160px',
+      width: '130px',
       render: (claim) => {
         const statusMap = {
           draft: 'border-border bg-muted text-muted-foreground',
@@ -218,19 +203,18 @@ export default function ClaimsPage() {
   // Update search input
   const handleSearchChange = (e) => {
     const value = e.target.value;
-    setSearch(value);
-    setPrivateFilters({ search: value });
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
-      params.delete('search');
+      params.delete('claim');
       params.set('page', '1');
       return params;
-    });
+    }, { filters: { search: value } });
   };
 
   const handleStatusChange = (value) => {
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
+      params.delete('claim');
       if (value !== 'all') {
         params.set('status', value);
       } else {
@@ -244,28 +228,11 @@ export default function ClaimsPage() {
   const handlePageChange = (newPage) => {
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
+      params.delete('claim');
       params.set('page', newPage.toString());
       return params;
     });
   };
-
-  // Loading state
-  if (isLoading) {
-    return (
-      <PageState variant="loading">
-        <Skeleton className="h-12 w-64" />
-        <div className="flex gap-4">
-          <Skeleton className="h-10 flex-1 max-w-md" />
-          <Skeleton className="h-10 w-40" />
-        </div>
-        <div className="space-y-3">
-          {[...Array(8)].map((_, i) => (
-            <Skeleton key={i} className="h-20 rounded-xl" />
-          ))}
-        </div>
-      </PageState>
-    );
-  }
 
   // Error state
   if (error) {
@@ -283,7 +250,7 @@ export default function ClaimsPage() {
     <PageShell>
       <PageHeader
         title="Insurance Claims"
-        description={`${totalCount} claim${totalCount !== 1 ? 's' : ''} found`}
+        description={loadingClaims ? 'Loading claims…' : formatBillingListCount(claimsData, 'claim')}
         actions={(
           <Button
             variant="outline"
@@ -297,21 +264,25 @@ export default function ClaimsPage() {
       />
 
       <div className="p-4 sm:px-6 bg-card/50 border-b border-border">
+        {targetClaimId && (
+          <Button type="button" className="mb-1" variant="ghost" size="sm" onClick={() => selectClaim(null)}>Close selected claim</Button>
+        )}
         {targetClaimId && (rustV2Mode
           ? <NhisSelectedClaim claimId={targetClaimId} />
           : <LegacySelectedClaim claimId={targetClaimId} />)}
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1 max-w-md">
+        <div className="flex flex-wrap gap-3">
+          <div className="relative min-w-0 flex-[1_1_16rem]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
-              placeholder="Search by claim number or patient..."
+              aria-label="Search claims"
+              placeholder="Claim number or patient"
               value={search}
               onChange={handleSearchChange}
               className="pl-9 font-mono text-sm"
             />
           </div>
           <Select value={status} onValueChange={handleStatusChange}>
-            <SelectTrigger className="w-full sm:w-[180px] font-mono text-sm">
+            <SelectTrigger aria-label="Claim status" className="w-full sm:w-[180px] text-sm">
               <Filter className="size-4 mr-2 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
@@ -328,22 +299,22 @@ export default function ClaimsPage() {
 
       {/* Claims List */}
       <div className="p-4 sm:p-6">
-        {claims.length > 0 ? (
-          <div className="overflow-x-auto">
-            <VirtualizedTable
-              rows={claims}
-              rowKey={(claim) => claim.id}
-              rowHeight={68}
-              columns={claimColumns}
-              getRowClassName={(claim) => (
-                claim.id === targetClaimId ? 'ring-2 ring-primary/50 bg-primary/5' : undefined
-              )}
-              onRowClick={(claim) => navigate(`/billing/claims?claim=${claim.id}`)}
-              rowClassName="hover:bg-muted/30"
-              className="min-w-[1080px]"
-              headerClassName="bg-muted/50 border-b border-border"
-            />
-          </div>
+        {loadingClaims ? (
+          <Skeleton className="h-32 w-full" />
+        ) : claims.length > 0 ? (
+          <VirtualizedTable
+            stickyColumn={1}
+            rows={claims}
+            rowKey={(claim) => claim.id}
+            rowHeight={68}
+            columns={claimColumns}
+            getRowClassName={(claim) => (
+              claim.id === targetClaimId ? 'ring-2 ring-primary/50 bg-primary/5' : undefined
+            )}
+            onRowClick={(claim) => selectClaim(claim.id)}
+            rowClassName="hover:bg-muted/30"
+            headerClassName="bg-muted/50 border-b border-border"
+          />
         ) : (
           <div className="bg-card/50 border border-border rounded-2xl p-12 text-center">
             <div className="size-16 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
@@ -358,14 +329,14 @@ export default function ClaimsPage() {
           </div>
         )}
 
-        <BillingPagination
+        {!loadingClaims && <BillingPagination
           canJumpToPage={!rustV2Mode}
           data={claimsData}
           itemLabel="claims"
           onPageChange={handlePageChange}
           page={page}
           pageSize={20}
-        />
+        />}
       </div>
     </PageShell>
   );

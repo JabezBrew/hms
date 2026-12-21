@@ -46,6 +46,13 @@ function WaitlistPage({ scope, onPromote }) {
 
   return (
     <div className="space-y-4">
+      {query.isSuccess && (
+        <p className="text-sm text-muted-foreground">
+          {entries.length
+            ? 'Choose Promote to book an appointment for a waiting patient.'
+            : 'Only active clinic requests appear here. New requests cannot be added from this list.'}
+        </p>
+      )}
       {query.isError ? (
         <PageState
           variant="error"

@@ -1,4 +1,5 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
+import { formatBillingListCount } from '../billingListCount';
 import Wallet from 'lucide-react/dist/esm/icons/wallet.js';
 import Flag from 'lucide-react/dist/esm/icons/flag.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
@@ -17,6 +18,7 @@ import { useAuthScope } from '@/features/auth/useAuthScope';
 import { userHasCapability } from '@/shared/lib/access';
 import { useDebounce } from '@/hooks/use-debounce';
 import { VirtualizedTable } from '@/components/ui/VirtualizedTable';
+import { CloseCashSessionDialog } from '../components/CloseCashSessionDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -384,16 +386,13 @@ function CashSessionsList({
   onPageChange,
   sessionsData,
   sessions,
-  totalCount,
 }) {
-  const countExact = sessionsData?.count_exact !== false && sessionsData?.total_is_lower_bound !== true;
-
   return (
     <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-display text-lg text-foreground">Sessions</h2>
         <p className="font-mono text-xs text-muted-foreground">
-          {totalCount}{countExact ? '' : '+'} total
+          {formatBillingListCount(sessionsData, 'session')}
         </p>
       </div>
 
@@ -415,65 +414,6 @@ function CashSessionsList({
         pageSize={20}
       />
     </section>
-  );
-}
-
-function CloseCashSessionDialog({
-  closeCashSessionMutation,
-  countedCash,
-  currentSession,
-  currentTotalsData,
-  onCloseSession,
-  open,
-  setCountedCash,
-  setOpen,
-}) {
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Close Cash Session</DialogTitle>
-          <DialogDescription>
-            Enter the counted cash amount to compute variance and close the session.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider">Counted Cash (GHS)</Label>
-          <Input
-            type="number"
-            step="0.01"
-            min="0"
-            value={countedCash}
-            onChange={(event) => setCountedCash(event.target.value)}
-            className="font-mono"
-          />
-          <p className="text-xs text-muted-foreground">
-            Expected so far: {formatCurrency(currentTotalsData?.expected_cash_amount || 0)}
-          </p>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" className="font-mono text-xs" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            className="font-mono text-xs"
-            disabled={closeCashSessionMutation.isPending || !currentSession}
-            onClick={onCloseSession}
-          >
-            {closeCashSessionMutation.isPending ? (
-              <>
-                <LoadingSpinner className="size-4 mr-2" />
-                Closing…
-              </>
-            ) : (
-              'Close'
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -578,14 +518,12 @@ export default function CashSessionsPage() {
   const reviewCashSessionMutation = useReviewCashSession();
 
   const [openFloat, setOpenFloat] = useState('0.00');
-  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
-  const [countedCash, setCountedCash] = useState('');
+  const [closingSessionId, setClosingSessionId] = useState(null);
   const [reviewDialog, setReviewDialog] = useState({ open: false, session: null });
   const [reviewNotes, setReviewNotes] = useState('');
   const [movementDialog, setMovementDialog] = useState(null);
 
   const sessions = sessionsData?.results || [];
-  const totalCount = sessionsData?.count || 0;
 
   const canReview = rustV2Mode ? userHasCapability(user, 'billing.manage') : user?.role === 'admin';
 
@@ -636,19 +574,18 @@ export default function CashSessionsPage() {
   };
 
   const handleOpenCloseDialog = () => {
-    setCountedCash('');
-    setCloseDialogOpen(true);
+    setClosingSessionId(currentSession?.id ?? null);
   };
 
-  const handleCloseSession = async () => {
-    if (!currentSession) return;
+  const handleCloseSession = async (countedCash) => {
+    if (!closingSessionId || closingSessionId !== currentSession?.id) return;
     try {
       await closeCashSessionMutation.mutateAsync({
-        sessionId: currentSession.id,
-        data: { counted_cash_amount: parseFloat(countedCash || 0) },
+        sessionId: closingSessionId,
+        data: { counted_cash_amount: countedCash },
       });
       toast.success('Session closed');
-      setCloseDialogOpen(false);
+      setClosingSessionId(null);
     } catch (err) {
       toast.error(err.message || 'Failed to close session');
     }
@@ -739,20 +676,18 @@ export default function CashSessionsPage() {
           onPageChange={handlePageChange}
           sessionsData={sessionsData}
           sessions={sessions}
-          totalCount={totalCount}
         />
       </div>
 
-      <CloseCashSessionDialog
-        closeCashSessionMutation={closeCashSessionMutation}
-        countedCash={countedCash}
-        currentSession={currentSession}
-        currentTotalsData={currentTotalsData}
-        onCloseSession={handleCloseSession}
-        open={closeDialogOpen}
-        setCountedCash={setCountedCash}
-        setOpen={setCloseDialogOpen}
-      />
+      {closingSessionId && currentSession?.id === closingSessionId && (
+        <CloseCashSessionDialog
+          expected={currentTotalsData?.expected_cash_amount == null
+            ? 'Unavailable' : formatCurrency(currentTotalsData.expected_cash_amount)}
+          isClosing={closeCashSessionMutation.isPending}
+          onCloseSession={handleCloseSession}
+          onCancel={() => setClosingSessionId(null)}
+        />
+      )}
 
       {rustV2Mode && movementSession ? (
         <CashMovementDialog

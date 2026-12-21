@@ -239,6 +239,26 @@ describe('RecordPaymentSlideOver Rust V2 guards', () => {
     });
   });
 
+  it('selects the newly opened session only once confirmed for the same owner', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const user = userEvent.setup();
+    const session = { id: 'west-session', drawer_id: 'drawer-2', drawer_code: 'WEST', status: 'open', currency: 'GHS' };
+    openCashSession.mockResolvedValueOnce(session);
+    const { rerender } = renderPanel();
+    await user.click(screen.getByRole('button', { name: /cash drawer/i }));
+    await user.click(screen.getByRole('option', { name: 'West drawer (WEST)' }));
+    await user.click(screen.getByRole('button', { name: 'Open Session' }));
+    const submit = screen.getByRole('button', { name: /record payment \(manual\)/i });
+    expect(submit).toBeDisabled();
+    ownedCashSessions.mockReturnValue({ isSuccess: true, scope: 'actor-scope', sessions: [session] });
+    rerender(<RecordPaymentSlideOver open invoice={invoice} onClose={vi.fn()} />);
+    expect(submit).toBeEnabled();
+    expect(screen.getByRole('button', { name: /cash drawer/i })).toHaveTextContent('WEST');
+    ownedCashSessions.mockReturnValue({ isSuccess: true, scope: 'other-scope', sessions: [session] });
+    rerender(<RecordPaymentSlideOver open invoice={invoice} onClose={vi.fn()} />);
+    expect(submit).toBeDisabled();
+  });
+
   it('keeps manual mobile money payments but hides Hubtel prompts in Rust V2 mode', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
 

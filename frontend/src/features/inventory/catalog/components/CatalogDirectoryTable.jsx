@@ -6,7 +6,7 @@ import { displayText, ordinaryItem } from '../model';
 import { categoryName, classification, itemCode, itemName } from '../presentation';
 
 export function CatalogDirectoryTable({ rows, canManage, busy, onView, onAction }) {
-  return <Table aria-label="Inventory catalog" selectionMode="none">
+  return <Table aria-label="Inventory catalog" selectionMode="none" stickyColumn={1}>
     <TableHeader>
       <TableColumn id="item" isRowHeader>Item</TableColumn>
       <TableColumn id="classification">Category and classification</TableColumn>
@@ -18,7 +18,7 @@ export function CatalogDirectoryTable({ rows, canManage, busy, onView, onAction 
       {rows.map(item => {
         const name = itemName(item);
         return <TableRow key={item.id} id={item.id} textValue={name}>
-          <TableCell className="min-w-48 max-w-80 whitespace-normal [overflow-wrap:anywhere]">
+          <TableCell className="min-w-[min(12rem,42cqi)] max-w-80 whitespace-normal [overflow-wrap:anywhere]">
             <p className="font-medium">{name}</p>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{itemCode(item)} · Revision {item.version}</p>
           </TableCell>
@@ -27,7 +27,7 @@ export function CatalogDirectoryTable({ rows, canManage, busy, onView, onAction 
             <p className="mt-1 text-xs text-muted-foreground">{classification(item)}{item.effective_controlled ? ' · Controlled' : ''}</p>
             {!['medication', 'supply', 'controlled_substance'].includes(item.item_type) && <p className="mt-1 text-xs text-muted-foreground">Stored classification: {displayText(item.item_type)}</p>}
           </TableCell>
-          <TableCell className="max-w-48 whitespace-normal font-mono [overflow-wrap:anywhere]">{displayText(item.unit)}</TableCell>
+          <TableCell className="min-w-24 max-w-48 whitespace-normal font-mono [overflow-wrap:anywhere]">{displayText(item.unit)}</TableCell>
           <TableCell><Badge variant="secondary">{item.is_active ? 'Active' : 'Retired'}</Badge></TableCell>
           <TableCell>
             <div className="flex flex-wrap gap-2">

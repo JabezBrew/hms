@@ -141,6 +141,17 @@ describe('Rust V2 encounters bridge', () => {
     ]);
   });
 
+  it('never falls back to outpatient when given a different explicit type', async () => {
+    await expect(encountersApi.updateEncounter('encounter-1', { encounter_type: 'invalid' }))
+      .rejects.toThrow('Choose a valid encounter type.');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      data: { id: 'encounter-1', encounter_type: 'inpatient' },
+    }), { headers: { 'content-type': 'application/json' } }));
+    await encountersApi.updateEncounter('encounter-1', { encounter_type: 'inpatient' });
+    expect(JSON.parse(globalThis.fetch.mock.calls[0][1].body).encounter_type).toBe('inpatient');
+  });
+
   it('creates, updates, cancels, and completes encounters through Rust /api/v2', async () => {
     globalThis.fetch
       .mockResolvedValueOnce(

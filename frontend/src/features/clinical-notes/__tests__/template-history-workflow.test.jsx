@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { Suspense } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HelmetProvider } from 'react-helmet-async';
@@ -18,6 +18,11 @@ import { renderRoutes } from '@/app/routes/renderRoutes';
 import { resolveSidebarSections } from '@/components/layout/sidebar';
 import RustTemplateCatalogPage from '../pages/RustTemplateCatalogPage';
 import { actorId, facilityId, ids, json, page, receipt, template, time } from './fixtures';
+
+// The V2 catalog must remain available even when the legacy page cannot load.
+vi.mock('../pages/TemplateListPage', () => {
+  throw new Error('Legacy catalog unavailable');
+});
 
 const initialRuntime = window.__HMS_RUNTIME_CONFIG__; const originalFetch = globalThis.fetch;
 const savedBody = ' { "metadata":{"keep":[1,null]}, "sections":[{"section":"Historical review","defaultText":"Saved synthetic starter","unknown":true}] } ';
@@ -51,7 +56,7 @@ beforeEach(() => {
   current = { ...template, version: 5, owner_user_id: ids[19], owner_display_name: 'Synthetic other owner', can_manage: false, is_active: false, body_template: 'Current synthetic starter' }; revision = { ...originalRow, body_template: savedBody }; writes = []; saved = null; mode = 'saved'; denyHistory = false; denyVersion = false; resolvePending = null; historyRows = null; readOnly = false;
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: 2 } } }); globalThis.fetch = vi.fn(server);
 });
-afterEach(() => { client.clear(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = initialRuntime; });
+afterEach(() => { cleanup(); client.clear(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = initialRuntime; });
 function mount({ path = '/', content = <RustTemplateCatalogPage /> } = {}) {
   const tree = () => <MemoryRouter initialEntries={[path]}><HelmetProvider><BreadcrumbProvider><QueryClientProvider client={client}><AuthContext.Provider value={{ user, isAuthenticated: true, sessionReady: true }}><ReadOnlyModeProvider network={{ confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: readOnly, policy_version: 1 } }}>{content}</ReadOnlyModeProvider></AuthContext.Provider></QueryClientProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter>;
   const view = render(tree()); return { ...view, update: () => view.rerender(tree()) };

@@ -4,7 +4,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { displayText } from '../model';
 
 export function CategoryDirectoryTable({ rows, onView }) {
-  return <Table aria-label="Inventory categories" selectionMode="none">
+  return <Table aria-label="Inventory categories" selectionMode="none" stickyColumn={1}>
     <TableHeader>
       <TableColumn id="category" isRowHeader>Category</TableColumn>
       <TableColumn id="parent">Direct parent</TableColumn>
@@ -15,7 +15,7 @@ export function CategoryDirectoryTable({ rows, onView }) {
       {rows.map(category => {
         const name = displayText(category.name);
         return <TableRow key={category.id} id={category.id} textValue={name}>
-          <TableCell className="min-w-40 max-w-80 whitespace-normal [overflow-wrap:anywhere]">
+          <TableCell className="min-w-[min(10rem,42cqi)] max-w-80 whitespace-normal [overflow-wrap:anywhere]">
             <p className="font-medium">{name}</p>
             <p className="mt-1 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{category.code} · Revision {category.version}</p>
           </TableCell>

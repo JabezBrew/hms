@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 
 import ItemsPage from '../ItemsPage';
+import { AuthContext } from '@/lib/auth/AuthContext';
 
 vi.mock('@/features/inventory/hooks', async (original) => ({
   ...(await original()),
@@ -57,6 +58,41 @@ describe('Inventory item search and windowing', () => {
     __resetV2ApiClientForTests();
   });
 
+  it('only looks up a stock filter label when authorized and drops it on access loss', async () => {
+    const id = '77777777-0000-4000-8000-000000000004';
+    const requests = [];
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith('/storage-locations/' + id)) {
+        requests.push('label');
+        return catalogResponse({ id, name: 'Synthetic stock room' });
+      }
+      expect(searchParams.get('location')).toBe(id);
+      requests.push('rows');
+      return catalogResponse([]);
+    }));
+    const workspace = canRead => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/inventory/items?location=' + id]}>
+          <AuthContext.Provider value={{ user: {
+            id: 'synthetic-actor',
+            adminAccess: { capabilities: canRead ? ['inventory.view', 'patient.demographics.view'] : [] },
+            accessContext: { features: ['inventory'], patient_visibility: ['demographics'] },
+          } }}>
+            <ItemsPage />
+          </AuthContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(workspace(true));
+    expect(await screen.findByText('Stock at Synthetic stock room')).toBeVisible();
+    expect(screen.getByText('0 matching items')).toBeVisible();
+    view.rerender(workspace(false));
+    expect(await screen.findByText('Filtered by storage location')).toBeVisible();
+    expect(screen.queryByText('Stock at Synthetic stock room')).toBeNull();
+    expect(requests.filter(request => request === 'label')).toHaveLength(1);
+  });
+
   it('windows a long page and aborts stale searches at fetch without losing input focus', async () => {
     const searches = [];
     let pendingSignal;
@@ -75,11 +111,16 @@ describe('Inventory item search and windowing', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/inventory/items?page_size=96']}>
-          <ItemsPage />
+          <AuthContext.Provider value={{ user: { id: 'synthetic-actor' } }}>
+            <ItemsPage />
+          </AuthContext.Provider>
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await screen.findByText('Product 0');
+    const itemName = await screen.findByText('Product 0');
+    const identity = itemName.closest('[role=cell]');
+    expect(identity).toHaveAttribute('data-identity-cell');
+    expect(identity).toHaveTextContent('SKU-0');
     const visibleRows = screen.getAllByRole('row').length - 1;
     expect(visibleRows).toBeGreaterThan(0);
     expect(visibleRows).toBeLessThan(40);

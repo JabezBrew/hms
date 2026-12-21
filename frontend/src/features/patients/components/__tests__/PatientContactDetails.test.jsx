@@ -88,6 +88,32 @@ it('allows a fresh authorized read with no edit capability', async () => {
   expect(screen.queryByRole('button', { name: 'Edit contact details' })).not.toBeInTheDocument();
 });
 
+it.each([
+  ['Phone number', 'phone_number'],
+  ['Contact phone', 'emergency_contact_phone'],
+])('requires digits for a changed %s and preserves omitted numbers', async (label, field) => {
+  const keyboard = userEvent.setup();
+  methods.getPatientContactDetails.mockResolvedValueOnce(record(firstPatient, {
+    phone_number: 'Existing unformatted value', emergency_contact_phone: 'Legacy contact',
+  }));
+  profile();
+  await keyboard.click(await screen.findByRole('button', { name: 'Edit contact details' }));
+  const input = screen.getByRole('textbox', { name: label });
+  const save = screen.getByRole('button', { name: 'Save contact details' });
+  await keyboard.clear(input);
+  await keyboard.type(input, 'abc');
+  await keyboard.click(save);
+  expect(input).toHaveFocus();
+  expect(input).toHaveAccessibleDescription('Enter a phone number containing digits or clear the field.');
+  expect(methods.patchPatientContactDetails).not.toHaveBeenCalled();
+  await keyboard.clear(input);
+  await keyboard.type(input, '+233 00 000 0000');
+  await keyboard.click(save);
+  expect(methods.patchPatientContactDetails).toHaveBeenCalledExactlyOnceWith(
+    { id: firstPatient }, { expected_version: currentVersion, [field]: '+233 00 000 0000' }, { signal: expect.any(AbortSignal) },
+  );
+});
+
 it('discards fields on read denial and requires a new edit after recovery', async () => {
   const keyboard = userEvent.setup();
   const { client } = profile();

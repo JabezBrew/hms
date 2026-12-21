@@ -14,7 +14,7 @@ import Package from 'lucide-react/dist/esm/icons/package.js';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import Play from 'lucide-react/dist/esm/icons/play.js';
 import Beaker from 'lucide-react/dist/esm/icons/beaker.js';
-import FlaskConical from 'lucide-react/dist/esm/icons/flask-conical.js';
+import { PageHeader } from '@/shared/components/page/PageHeader';
 import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js';
 import { useMemo, useState } from "react";
@@ -160,49 +160,11 @@ function getLegacySpecimenForOrder(order) {
   return order?.specimens?.find((specimen) => specimen.status !== "rejected");
 }
 
-function LabWorklistHeader({ orderCounts }) {
-  return (
-    <header className="relative overflow-hidden rounded-2xl bg-card/50 backdrop-blur border border-border p-6 sm:p-8">
-      <div className="absolute inset-0 bg-gradient-to-br from-[oklch(0.70_0.15_230)]/10 via-transparent to-primary/5" />
-      <div className="relative flex items-start justify-between">
-        <div className="flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-[oklch(0.70_0.15_230)]/10 border border-[oklch(0.70_0.15_230)]/20">
-            <FlaskConical className="size-8 text-[oklch(0.70_0.15_230)]" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl text-foreground tracking-tight">
-              Laboratory Worklist
-            </h1>
-            <p className="font-mono text-xs sm:text-sm text-muted-foreground mt-1">
-              Manage specimen collection, processing, and results
-            </p>
-          </div>
-        </div>
-        <div className="hidden sm:flex items-center gap-6">
-          <LabWorklistStat count={orderCounts.ordered} label="Awaiting Collection" />
-          <LabWorklistDivider />
-          <LabWorklistStat count={orderCounts.collected} label="Collected" />
-          <LabWorklistDivider />
-          <LabWorklistStat count={orderCounts.processing} label={processingLabel()} />
-          <LabWorklistDivider />
-          <LabWorklistStat count={orderCounts.verify} label="Pending Verification" />
-        </div>
-      </div>
-    </header>
-  );
-}
-
-function LabWorklistStat({ count, label }) {
-  return (
-    <div className="text-right">
-      <p className="font-mono text-2xl text-foreground">{count}</p>
-      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
-    </div>
-  );
-}
-
-function LabWorklistDivider() {
-  return <div className="w-px h-10 bg-border" />;
+function worklistCount(page) {
+  if (!page || page.count == null) return '—';
+  return page.count_exact === false || page.total_is_lower_bound
+    ? `${page.count}+`
+    : page.count;
 }
 
 function LabWorklistSearch({ searchQuery, onSearchChange }) {
@@ -223,7 +185,7 @@ function LabWorklistSearch({ searchQuery, onSearchChange }) {
 
 function LabWorklistTabs({ activeTab, orderCounts, onTabChange }) {
   return (
-    <div role="tablist" aria-label="Lab order status" className="flex max-w-full gap-2 overflow-x-auto border-b border-border pb-0 [-webkit-overflow-scrolling:touch]">
+    <div role="tablist" aria-label="Lab order status" className="grid grid-cols-2 gap-1 border-b border-border @3xl:grid-cols-4">
       {LAB_TABS.map((tab) => (
         <button
           key={tab.id}
@@ -234,17 +196,15 @@ function LabWorklistTabs({ activeTab, orderCounts, onTabChange }) {
           aria-controls={`tabpanel-${tab.id}`}
           onClick={() => onTabChange(tab.id)}
           className={cn(
-            "relative shrink-0 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors",
+            "relative min-w-0 px-2 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             activeTab === tab.id ? tab.activeColor : "text-muted-foreground hover:text-foreground"
           )}
         >
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center justify-center gap-1.5">
             {tab.id === 'processing' ? processingLabel() : tab.label}
-            {orderCounts[tab.id] > 0 && (
-              <span className={cn(tab.badgeClassName, "px-1.5 py-0.5 text-[10px]")}>
-                {orderCounts[tab.id]}
-              </span>
-            )}
+            <span className={cn(tab.badgeClassName, "px-1.5 py-0.5 text-xs tabular-nums")}>
+              {orderCounts[tab.id]}
+            </span>
           </span>
           {activeTab === tab.id && (
             <span className={cn("absolute bottom-0 left-0 right-0 h-0.5", tab.indicatorColor)} aria-hidden="true" />
@@ -320,7 +280,7 @@ function VerificationGroupCard({ group, index, bulkVerify, verifyingOrderId, onV
               {group.patient_mrn || "—"}
             </span>
             <span className="hidden sm:inline text-border">·</span>
-            <span className="flex items-center gap-1">
+            <span className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
               <span className="text-foreground/70">Order</span>
               #{group.order_number}
             </span>
@@ -445,7 +405,7 @@ function LabOrderCard({ order, index, activeTab, onCollectClick, onActionClick, 
               {order.patient_mrn || '—'}
             </span>
             <span className="hidden sm:inline text-border">·</span>
-            <span className="flex items-center gap-1">
+            <span className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
               <span className="text-foreground/70">Order</span>
               #{order.order_number}
             </span>
@@ -761,7 +721,7 @@ function LabActionDialogBody({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Order Number</span>
-            <span className="font-mono text-sm text-foreground">
+            <span className="font-mono text-sm text-foreground [overflow-wrap:anywhere]">
               #{selectedOrder.order_number}
             </span>
           </div>
@@ -903,7 +863,7 @@ const LabTechnicianDashboardContent = () => {
     try {
       await bulkVerify.mutateAsync({ order_id: group.id });
       toast.success("Results verified", {
-        description: `Order #${group.order_number} — ${group.results.length} result(s)`,
+        description: `${group.results.length} result(s)`,
       });
     } catch (error) {
       const message = error?.response?.data?.error || error?.message || "Please try again";
@@ -941,7 +901,7 @@ const LabTechnicianDashboardContent = () => {
   const filteredOrders = activeOrdersResponse?.results || [];
   const activeTotalCount = activeOrdersResponse?.count || 0;
   const activePage = tabPageMap[activeTab];
-  const isActiveLoading = tabLoadingMap[activeTab];
+  const isActiveLoading = searchPending || tabLoadingMap[activeTab];
 
   // Handle action click
   const handleActionClick = (order, action) => {
@@ -964,17 +924,13 @@ const LabTechnicianDashboardContent = () => {
             specimenBarcode,
             collectionNotes,
           });
-          toast.success("Specimen collected", {
-            description: `Order #${selectedOrder.order_number}`,
-          });
+          toast.success("Specimen collected");
           break;
 
         case "start":
           // Start processing directly from collected (skip received status)
           await startProcessing.mutateAsync(selectedOrder.id);
-          toast.success("Processing started", {
-            description: `Order #${selectedOrder.order_number}`,
-          });
+          toast.success("Processing started");
           break;
 
         default:
@@ -1015,19 +971,15 @@ const LabTechnicianDashboardContent = () => {
     setSelectedOrder(null);
   };
 
-  // Get order counts for tabs
-  const orderCounts = {
-    ordered: orderedOrders?.count || 0,
-    collected: collectedOrders?.count || 0,
-    processing: processingOrders?.count || 0,
-    verify: unverifiedResults?.count || 0,
-  };
+  const orderCounts = Object.fromEntries(LAB_TABS.map(({ id }) => [
+    id, searchPending || tabLoadingMap[id] ? '—' : worklistCount(tabResponseMap[id]),
+  ]));
 
   if (orderedError || collectedError || processingError || verifyError) return <ObservationUnavailable onRetry={() => Promise.all([orderedRefetch(), collectedRefetch(), processingRefetch(), verifyRefetch()])} />;
 
   return (
-    <div className="space-y-6">
-      <LabWorklistHeader orderCounts={orderCounts} />
+    <div className="@container min-w-0 space-y-4">
+      <PageHeader title="Laboratory Worklist" wrap={false} />
       <LabWorklistSearch searchQuery={searchQuery} onSearchChange={handleSearchChange} />
       <LabWorklistTabs activeTab={activeTab} orderCounts={orderCounts} onTabChange={setActiveTab} />
       <LabWorklistPanel

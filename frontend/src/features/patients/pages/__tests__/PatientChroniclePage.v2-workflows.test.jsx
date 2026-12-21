@@ -888,6 +888,10 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
 
     expect(screen.queryByRole('button', { name: /request break-glass access/i })).not.toBeInTheDocument()
     expect(screen.getByText(/Emergency access requires the dedicated break-glass permission/i)).toBeInTheDocument()
+    expect(screen.getByText(/assignment alone does not grant access/i)).toBeInTheDocument()
+    expect(screen.queryByText('Unknown Patient')).not.toBeInTheDocument()
+    expect(screen.queryByText(patientHookState.data.name)).not.toBeInTheDocument()
+    expect(screen.queryByText(/MRN-001/)).not.toBeInTheDocument()
   })
 
   it('keeps the old Ward Round link inert in legacy mode', async () => {

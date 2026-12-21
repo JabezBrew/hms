@@ -11,12 +11,13 @@ import { bindNetworkAccessGuard, networkClockCurrent } from '@/lib/api/v2/networ
 import { activateWriteUncertainty, getWriteUncertaintySnapshot } from '@/lib/api/v2/writeUncertainty';
 import { authorizationIdentity } from '@/shared/lib/authorizationScope';
 import { networkApi } from '@/features/settings/network/api';
-import { clockToken, clockNetwork } from '@/features/auth/__tests__/clock-fixtures';
+import { clockToken, clockNetwork, clockObservation, databaseNow } from '@/features/auth/__tests__/clock-fixtures';
 import InventoryCategoryPage from '../InventoryCategoryPage';
 import { actorId, categoryId, parentId, category, parent, creation, detail, listItem, page, makeResult } from './fixtures';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 const reply = data => json({ data, meta: {} });
+let expired, unavailable, requestReauthentication;
 let user, current, currentParent, client, decision, binding, token, detailMode, listMode, parentListMode, parentNext, directoryPages, writeMode, pending, writes, receipts, receiptMode, blocker;
 async function establish() {
   const principal = { id: user.id, facility_id: parentId, active_profile: 'hospital' }, transport = getV2ClientScopeKey(), authority = authorizationIdentity(user);
@@ -26,10 +27,17 @@ async function establish() {
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto); __resetV2ApiClientForTests(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2' };
   user = { id: actorId, role: 'ordinary', facilityCode: 'HMS', adminAccess: { capabilities: ['inventory.view', 'inventory.manage', 'patient.demographics.view', 'system.deployment_capabilities.view'] }, accessContext: { facility_id: parentId, active_profile: 'hospital', features: ['inventory'], patient_visibility: ['demographics'] } };
+  expired = unavailable = false; requestReauthentication = vi.fn();
   token = clockToken(); current = structuredClone(category); currentParent = structuredClone(parent); receiptMode = detailMode = listMode = parentListMode = writeMode = 'ready'; pending = []; writes = []; receipts = new Map(); parentNext = false; directoryPages = 1; blocker = null;
   configureV2ApiClient({ getAccessToken: () => token.access_token, getFacilityCode: () => 'HMS', canRefreshSession: () => false });
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     const address = new URL(url), path = address.pathname;
+    if (path.endsWith('/auth/assurance') && unavailable) return json({ error: { code: 'unavailable' } }, 503);
+    if (path.endsWith('/auth/assurance')) return reply({
+      auth_clock: clockObservation(), assurance: token.user.auth_security.session_assurance,
+      password_verified_at: new Date(databaseNow - (expired ? 900000 : 0)).toISOString(),
+      password_fresh_until: new Date(databaseNow + (expired ? 0 : 900000)).toISOString(),
+    });
     if (path.endsWith('/auth/network-access')) return reply(clockNetwork());
     if (options.method === 'POST') {
       const body = JSON.parse(options.body), action = path.endsWith('/corrections') ? 'correct' : path.endsWith('/retire') ? 'retire' : path.endsWith('/reactivate') ? 'reactivate' : 'create'; writes.push({ path, body, signal: options.signal });
@@ -70,7 +78,7 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); client.clear(); __resetV2ApiClientForTests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.__HMS_RUNTIME_CONFIG__ = runtime; });
 function mount(path = '/inventory/categories') {
-  const tree = () => <QueryClientProvider client={client}><AuthContext.Provider value={{ user }}><ReadOnlyModeProvider network={{ confirmed: true, decision }}><MemoryRouter initialEntries={[path]}><Routes><Route path="/inventory/categories/*" element={<InventoryCategoryPage />} /></Routes></MemoryRouter></ReadOnlyModeProvider></AuthContext.Provider></QueryClientProvider>;
+  const tree = () => <QueryClientProvider client={client}><AuthContext.Provider value={{ user }}><ReadOnlyModeProvider network={{ confirmed: true, decision, requestReauthentication }}><MemoryRouter initialEntries={[path]}><Routes><Route path="/inventory/categories/*" element={<InventoryCategoryPage />} /></Routes></MemoryRouter></ReadOnlyModeProvider></AuthContext.Provider></QueryClientProvider>;
   const view = render(tree()); return { ...view, update: () => view.rerender(tree()) };
 }
 async function openCorrection() { const ev = userEvent.setup(); await ev.click(await screen.findByRole('button', { name: 'Correct category details' })); fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Synthetic reviewed correction' } }); fireEvent.change(screen.getByLabelText('Correction reason'), { target: { value: 'Synthetic exact reason' } }); return ev; }
@@ -186,4 +194,85 @@ it('settles preparation after an unrelated current403 without publishing stale r
   expect(networkClockCurrent(decision)).toBe(true); expect(networkClockCurrent(originalClock)).toBe(false);
   expect(screen.getByLabelText('Correction reason')).toBe(reasonInput);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh and review category change' })).toBeEnabled()); expect(screen.queryByRole('heading', { name: 'Review exact category change' })).not.toBeInTheDocument(); expect(writes).toHaveLength(0);
+});
+
+it('requires fresh password confirmation before dispatch and never auto-submits on renewal', async () => {
+  expired = true;
+  mount(`/inventory/categories/${categoryId}`);
+  await screen.findByRole('button', { name: 'Correct category details' });
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/auth/assurance'))).toBe(false);
+  const ev = await openCorrection();
+  await review(ev);
+  const submit = screen.getByRole('button', { name: 'Confirm reviewed category change' });
+  expect(submit).toBeDisabled();
+  await ev.click(await screen.findByRole('button', { name: 'Confirm current password' }));
+  expect(requestReauthentication).toHaveBeenCalledOnce();
+  expired = false;
+  await act(async () => client.refetchQueries({ queryKey: ['inventory-command-credential'] }));
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(writes).toHaveLength(0);
+  await ev.click(submit);
+  await screen.findByText('Original category change confirmed');
+  expect(writes).toHaveLength(1);
+});
+
+it('preserves an unknown write while confirmation is stale, then checks only its receipt', async () => {
+  mount(`/inventory/categories/${categoryId}`);
+  const ev = await openCorrection();
+  await review(ev);
+  writeMode = 'lost';
+  await ev.click(screen.getByRole('button', { name: 'Confirm reviewed category change' }));
+  await screen.findByText('Category change needs reconciliation');
+  expired = true;
+  await act(async () => client.refetchQueries({ queryKey: ['inventory-command-credential'] }));
+  const check = screen.getByRole('button', { name: 'Check original category result' });
+  await screen.findByText('Confirm your password to check the original result.');
+  expect(check).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Retry unchanged reviewed change' })).toBeDisabled();
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
+  expired = false;
+  await act(async () => client.refetchQueries({ queryKey: ['inventory-command-credential'] }));
+  await waitFor(() => expect(check).toBeEnabled());
+  expect(fetch.mock.calls.some(([url]) => url.includes('/category-commands/'))).toBe(false);
+  await ev.click(check);
+  await screen.findByText('Original category change confirmed');
+  expect(writes).toHaveLength(1);
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
+});
+
+it('checks credentials again before receipt recovery after remount, without a second POST', async () => {
+  const view = mount(`/inventory/categories/${categoryId}`);
+  const ev = await openCorrection();
+  await review(ev);
+  writeMode = 'lost';
+  await ev.click(screen.getByRole('button', { name: 'Confirm reviewed category change' }));
+  await screen.findByText('Category change needs reconciliation');
+  view.unmount();
+  client.clear();
+  unavailable = true;
+  mount();
+  const find = await screen.findByRole('button', { name: 'Find original category result' });
+  const retry = await screen.findByRole('button', { name: 'Retry sign-in check' });
+  expect(find).toBeDisabled();
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
+  unavailable = false;
+  await ev.click(retry);
+  await waitFor(() => expect(find).toBeEnabled());
+  expect(fetch.mock.calls.some(([url]) => url.includes('/category-commands/'))).toBe(false);
+  await ev.click(find);
+  await screen.findByText(/Review this original result, then separately acknowledge/);
+  expect(writes).toHaveLength(1);
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
+});
+
+it('leaves an audit-only recovery notice intact without blocking category review', async () => {
+  fetch.mockRejectedValueOnce(new TypeError('Synthetic lost audit response'));
+  await expect(v2Request({
+    method: 'POST', path: '/api/v2/admin/audit-exports',
+    body: { request_id: crypto.randomUUID(), start_date: '2026-12-02', end_date: '2026-12-04' },
+  })).rejects.toMatchObject({ status: 0 });
+  mount();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add category' })).toBeEnabled());
+  expect(screen.queryByText('Find an original category result')).not.toBeInTheDocument();
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
 });

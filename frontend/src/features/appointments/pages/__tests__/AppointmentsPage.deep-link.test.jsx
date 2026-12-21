@@ -125,6 +125,22 @@ function renderAppointmentsPage(initialEntry) {
 }
 
 describe('AppointmentsPage deep links', () => {
+  it('offers recovery rather than presenting a failed scheduling read as zero capacity', async () => {
+    const refetch = vi.fn();
+    const failed = () => ({ isError: true, refetch });
+    const previous = useSchedulingSessionsMock.getMockImplementation();
+    useSchedulingSessionsMock.mockImplementation(failed);
+    try {
+      renderAppointmentsPage('/appointments?tab=today');
+      expect(await screen.findByRole('alert')).toHaveTextContent("Could not load today's capacity");
+      expect(screen.getByText('Open places shown').parentElement).toHaveTextContent('—');
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+      expect(refetch).toHaveBeenCalledOnce();
+    } finally {
+      useSchedulingSessionsMock.mockImplementation(previous);
+    }
+  });
+
   it('loads an exact linked entry without requesting unrelated waitlist pages', async () => {
     const user = userEvent.setup();
     renderAppointmentsPage('/appointments?tab=waitlist&waitlist=wait-2');

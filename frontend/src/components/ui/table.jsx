@@ -1,18 +1,18 @@
-
-
 import { cn } from "@/lib/utils"
+import { TableViewport } from "./TableViewport"
 
 function Table({
   className,
+  stickyColumn,
   ...props
 }) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <TableViewport stickyColumn={stickyColumn} data-slot="table-container" className="relative w-full overflow-x-auto">
       <table
         data-slot="table"
         className={cn("w-full caption-bottom text-sm", className)}
         {...props} />
-    </div>
+    </TableViewport>
   );
 }
 

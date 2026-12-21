@@ -34,7 +34,10 @@ vi.mock('@/features/encounters/hooks/useEncounterQueries', () => ({
     error: null,
   }),
   useSearchPatientsForEncounter: () => ({
-    data: [{ id: 'patient-1', name: 'Ama Mensah' }],
+    data: [
+      { id: 'patient-1', name: 'Ama Mensah', mrn: 'TEST-A', date_of_birth: '1990-03-09' },
+      { id: 'patient-2', name: 'Ama Mensah', mrn: 'TEST-B', date_of_birth: '1997-01-01' },
+    ],
     isLoading: false,
     searchTerm: '',
     setSearchTerm: setPatientSearchTerm,
@@ -89,10 +92,26 @@ describe('EncounterForm Rust V2 bridge', () => {
 
   it('never reclassifies an existing emergency encounter as outpatient after shutdown', () => {
     emergencyEncountersEnabled = false;
-    encounter = { patient_id: 'patient-1', encounter_type: 'emergency' };
+    encounter = { patient_id: 'patient-1', encounter_type: 'emergency', status: 'in-progress' };
     render(<MemoryRouter><EncounterForm isEditing /></MemoryRouter>);
     expect(screen.getByText(/unavailable for editing/)).toBeVisible();
     expect(screen.queryByText('Outpatient')).toBeNull();
+    expect(updateEncounter).not.toHaveBeenCalled();
+  });
+
+  it('keeps an existing admission read-only on direct edit navigation', () => {
+    encounter = { patient_id: 'patient-1', encounter_type: 'inpatient', status: 'in-progress' };
+    render(
+      <MemoryRouter initialEntries={['/encounters/example/edit']}>
+        <Routes>
+          <Route path="/encounters/:id/edit" element={<EncounterForm isEditing />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/manage inpatient care through the admission/i)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'View encounter' })).toHaveAttribute('href', '/encounters/example');
+    expect(screen.queryByRole('button', { name: /update encounter/i })).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
     expect(updateEncounter).not.toHaveBeenCalled();
   });
 
@@ -111,7 +130,9 @@ describe('EncounterForm Rust V2 bridge', () => {
     expect(screen.queryByTestId('legacy-availability-calendar')).not.toBeInTheDocument();
 
     await user.type(screen.getByPlaceholderText('Search for a patient...'), 'Ama');
-    await user.click(await screen.findByText('Ama Mensah'));
+    expect(await screen.findByText('MRN TEST-B · DOB 1997-01-01')).toBeVisible();
+    await user.click(screen.getByText('MRN TEST-A · DOB 1990-03-09'));
+    expect(screen.getByText('MRN TEST-A · DOB 1990-03-09')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Create Encounter' }));
 
     await waitFor(() => {

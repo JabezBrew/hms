@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LabCatalogPage from '../LabCatalogPage';
 
 const catalogRead = vi.hoisted(() => vi.fn());
+const panelRead = vi.hoisted(() => vi.fn());
 
 vi.mock('@/features/laboratory/hooks', () => ({
   useLabTests: (filters) => catalogRead(filters) ?? ({
@@ -48,7 +50,7 @@ vi.mock('@/features/laboratory/hooks', () => ({
       : null,
     isLoading: false,
   }),
-  useLabPanels: () => ({
+  useLabPanels: filters => panelRead(filters) ?? ({
     data: {
       count: 1,
       results: [
@@ -115,10 +117,16 @@ vi.mock('@/hooks/useSlideOver', () => ({
   useSlideOver: () => [false, vi.fn(), vi.fn()],
 }));
 
+function RouteProbe() {
+  const { search, state } = useLocation();
+  return <output data-testid="route">{search} page {state?.['laboratory:catalogTable']?.page}</output>;
+}
+
 function renderLabCatalogPage(initialEntry = '/laboratory/catalog') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <LabCatalogPage />
+      <RouteProbe />
     </MemoryRouter>,
   );
 }
@@ -127,9 +135,11 @@ describe('LabCatalogPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     catalogRead.mockReset();
+    panelRead.mockReset();
   });
 
   afterEach(() => {
+    cleanup();
     delete window.__HMS_RUNTIME_CONFIG__;
   });
 
@@ -143,8 +153,56 @@ describe('LabCatalogPage Rust V2 guards', () => {
     expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
     expect(
-      screen.getByText(/lab catalog editing is not available in rust v2/i),
+      screen.getByText(/this catalog is read-only/i),
     ).toBeInTheDocument();
+  });
+
+  it('switches by pointer and keyboard with a single navigation that resets the page', async () => {
+    const user = userEvent.setup();
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    renderLabCatalogPage({ pathname: '/laboratory/catalog', state: { 'laboratory:catalogTable': { page: 2, searchQuery: 'renal' } } });
+    await user.click(screen.getByRole('tab', { name: 'Panels' }));
+    expect(screen.getByTestId('route')).toHaveTextContent('?tab=panels page 1');
+    expect(screen.getByText('Renal Function Panel')).toBeVisible();
+    expect(panelRead).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, search: 'renal', page: 1 }));
+    await user.keyboard('{ArrowLeft}{Enter}');
+    expect(screen.getByRole('tab', { name: 'Tests' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Full Blood Count')).toBeVisible();
+    await user.keyboard('{ArrowRight}{Space}');
+    expect(screen.getByRole('tab', { name: 'Panels' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('clears a deep-linked panel when switching to Tests', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    renderLabCatalogPage('/laboratory/catalog?panel=panel-1');
+    await userEvent.click(screen.getByRole('tab', { name: 'Tests' }));
+    expect(screen.getByTestId('route')).toHaveTextContent('?tab=tests page 1');
+    expect(screen.queryByText(/selected panel/i)).toBeNull();
+  });
+
+  it('summarizes visible definitions without issuing one-row cursor estimates as total counts', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    catalogRead.mockReturnValue({ data: {
+      count: 4, count_exact: false, next: 'cursor',
+      results: [
+        { id: '1', name: 'A', is_system_default: true },
+        { id: '2', name: 'B', is_system_default: false },
+        { id: '3', name: 'C', is_system_default: true, is_facility_modified: true },
+      ],
+    } });
+    renderLabCatalogPage();
+    expect(screen.getByText('3 tests on this page · 1 modified · 1 custom')).toBeVisible();
+    for (const read of [catalogRead, panelRead]) {
+      expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ page_size: 1 }));
+    }
+  });
+
+  it('keeps an unavailable panel catalog distinct from a valid empty list', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    panelRead.mockReturnValue({ isError: true });
+    renderLabCatalogPage('/laboratory/catalog?tab=panels');
+    expect(screen.getByText(/current panel catalog could not be loaded/)).toBeVisible();
+    expect(screen.queryByText('No panels found')).toBeNull();
   });
 
   it('sizes just the test placeholder rows from verified page metadata', () => {
@@ -153,7 +211,7 @@ describe('LabCatalogPage Rust V2 guards', () => {
       ? { isLoading: true, isFetching: true, catalogMetadata: { pageSize: 24, rows: 2 } }
       : undefined);
     renderLabCatalogPage();
-    // A table header and two inert rows. The separate summary response has no row authority.
+    // A table header and two inert rows. No catalog totals appear before the first page arrives.
     expect(screen.getByRole('tabpanel').querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
     expect(screen.queryByText('Full Blood Count')).toBeNull();
     expect(screen.queryByText('No tests found')).toBeNull();

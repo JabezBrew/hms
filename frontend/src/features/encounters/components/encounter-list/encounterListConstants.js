@@ -48,5 +48,4 @@ export const INITIAL_ENCOUNTER_FILTERS = {
   practitioner: '',
   date: null,
   status: 'all',
-  type: 'all',
 };

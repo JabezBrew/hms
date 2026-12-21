@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { useCashDrawers, useOpenCashSession } from '@/features/billing/hooks';
 import { CashDrawerSelect } from './CashDrawerSelect';
 
-export function OpenCashDrawerForm() {
+export function OpenCashDrawerForm({ onOpened }) {
   const floatId = useId();
   const drawers = useCashDrawers();
   const openSession = useOpenCashSession();
@@ -20,7 +20,11 @@ export function OpenCashDrawerForm() {
   async function openDrawer() {
     if (!canOpen || openSession.isPending) return;
     try {
-      await openSession.mutateAsync({ drawer_id: selectedId, opening_float_amount: amount });
+      const session = await openSession.mutateAsync({ drawer_id: selectedId, opening_float_amount: amount });
+      // The caller still requires this ID in its own refreshed, eligible session list.
+      if (session?.id && session.drawer_id === selectedId && session.status === 'open') {
+        onOpened?.(session.id);
+      }
       toast.success('Cash session opened');
     } catch (error) {
       toast.error(error.message || 'Failed to open cash session');

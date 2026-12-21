@@ -66,7 +66,7 @@ function SpecimenCollectionHeader({ orderNumber }) {
           <DialogTitle className="font-display text-xl">
             Collect Specimen
           </DialogTitle>
-          <DialogDescription className="font-mono text-xs">
+          <DialogDescription className="font-mono text-xs [overflow-wrap:anywhere]">
             {orderNumber}
           </DialogDescription>
         </div>

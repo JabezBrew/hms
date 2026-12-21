@@ -26,6 +26,7 @@ import { useAuth } from '@/lib/auth';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
+import { createReturnToLocation } from '@/shared/lib/returnTo';
 
 const INTENT_LABELS = {
   outpatient: 'Outpatient',
@@ -97,7 +98,7 @@ function PatientLookupForm({
             Optional. Use only when the patient already has a hospital number.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <div className="space-y-2">
             <Label htmlFor="first-name">First name</Label>
             <Input
@@ -117,7 +118,7 @@ function PatientLookupForm({
             />
           </div>
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <div className="space-y-2">
             <Label htmlFor="date-of-birth">Date of birth</Label>
             <Input
@@ -171,6 +172,12 @@ function IntakeContextWarnings({ canStartInpatient, canStartOutpatient }) {
   );
 }
 
+function focusLookupResults(heading) {
+  if (!heading) return;
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView?.({ block: 'nearest' });
+}
+
 function MatchingRecordsPanel({
   candidates,
   interactionState,
@@ -184,7 +191,13 @@ function MatchingRecordsPanel({
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="border-b border-border px-4 py-3">
-        <h2 className="text-base font-semibold">Matching Records</h2>
+        <h2
+          ref={status === 'ready' ? focusLookupResults : null}
+          tabIndex={-1}
+          className="scroll-mt-4 scroll-mb-40 text-base font-semibold focus-visible:outline-ring"
+        >
+          Matching Records{status === 'ready' && ` (${candidates.length})`}
+        </h2>
       </div>
       {status === 'restoring' ? (
         <p className="px-4 py-8 text-sm text-muted-foreground">Restoring lookup results...</p>
@@ -201,60 +214,49 @@ function MatchingRecordsPanel({
             : 'No matching records. Re-enter identity details to continue new registration.'}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left text-xs uppercase text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3 font-medium">Patient</th>
-                <th className="px-4 py-3 font-medium">DOB</th>
-                <th className="px-4 py-3 font-medium">Sex</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 text-right font-medium">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {candidates.map((candidate) => {
-                const action = onUseCandidate.getActionState(candidate);
-                return (
-                  <tr key={candidateId(candidate)}>
-                    <td className="px-4 py-3">
-                      <div className="font-medium">{candidate.display_name}</div>
-                      <div className="font-mono text-xs text-muted-foreground">{candidate.patient_code}</div>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs">{candidate.date_of_birth}</td>
-                    <td className="px-4 py-3 capitalize">{candidate.sex}</td>
-                    <td className="px-4 py-3 capitalize">{formatStatus(candidate)}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap justify-end gap-2">
-                        {canOpenChronicle && !onUseCandidate.intent ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={isBusy}
-                            onClick={() => onOpenChronicle(action.canonicalId || candidateId(candidate))}
-                          >
-                            <FileText className="mr-2 size-4" />
-                            Open Chronicle
-                          </Button>
-                        ) : null}
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={isBusy || !canStartCareContext || action.disabled}
-                          onClick={() => onUseCandidate.handle(candidate)}
-                        >
-                          <ArrowRight className="mr-2 size-4" />
-                          {action.label}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ul className="divide-y divide-border">
+          {candidates.map((candidate) => {
+            const action = onUseCandidate.getActionState(candidate);
+            return (
+              <li key={candidateId(candidate)} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <div className="min-w-0 flex-auto basis-56 space-y-1">
+                  <div className="flex flex-wrap items-baseline gap-x-3">
+                    <span className="font-medium [overflow-wrap:anywhere]">{candidate.display_name}</span>
+                    <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{candidate.patient_code}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                    <span className="whitespace-nowrap">DOB {candidate.date_of_birth || 'Unknown'}</span>
+                    <span className="capitalize">{candidate.sex}</span>
+                    <span className="capitalize text-muted-foreground">{formatStatus(candidate)}</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canOpenChronicle && !onUseCandidate.intent ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => onOpenChronicle(action.canonicalId || candidateId(candidate))}
+                    >
+                      <FileText className="mr-2 size-4" />
+                      Open Chronicle
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isBusy || !canStartCareContext || action.disabled}
+                    onClick={() => onUseCandidate.handle(candidate)}
+                  >
+                    <ArrowRight className="mr-2 size-4" />
+                    {action.label}
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
@@ -282,7 +284,7 @@ function NewPatientRegistrationPanel({
 
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold">New Patient Registration</h2>
           <p className="text-sm text-muted-foreground">
@@ -303,7 +305,7 @@ function NewPatientRegistrationPanel({
         </Button>
       </div>
       {candidates.length > 0 ? (
-        <div className="grid gap-3 md:grid-cols-[240px_minmax(0,1fr)]">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
           <div className="space-y-2">
             <Label htmlFor="duplicate-reason">Reason</Label>
             <Select value={overrideReasonCode} onValueChange={setOverrideReasonCode}>
@@ -391,7 +393,7 @@ function useFindOrRegisterPatientWorkflow() {
     || inpatientIntake.isPending
     || emergencyIntake.isPending;
   const canOpenChronicle = CLINICAL_ROLES.has(user?.role);
-  const returnTo = `${location.pathname}${location.search}`;
+  const returnTo = createReturnToLocation({ pathname: location.pathname, search: location.search });
 
   const lookupDisabled = useMemo(() => {
     const hasCode = form.patient_code.trim();
@@ -637,7 +639,7 @@ export default function FindOrRegisterPatientPage() {
   const workflow = useFindOrRegisterPatientWorkflow();
 
   return (
-    <PageShell>
+    <PageShell className="@container">
       {workflow.pageMeta}
       <PageHeader
         title={workflow.header.title}
@@ -654,7 +656,7 @@ export default function FindOrRegisterPatientPage() {
         )}
       />
 
-      <div className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-start gap-4 px-4 py-4 @min-[52rem]:grid-cols-[20rem_minmax(0,1fr)]">
         <PatientLookupForm
           form={workflow.lookupForm.form}
           lookupDisabled={workflow.lookupForm.lookupDisabled}
@@ -663,7 +665,7 @@ export default function FindOrRegisterPatientPage() {
           onSubmit={workflow.lookupForm.onSubmit}
         />
 
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
           <IntakeContextWarnings
             canStartInpatient={workflow.contextWarnings.canStartInpatient}
             canStartOutpatient={workflow.contextWarnings.canStartOutpatient}

@@ -726,6 +726,35 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
     assert_eq!(board_row["open_discharge_blocker_count"], 0);
     assert!(board_row["last_activity_at"].is_string());
 
+    // Free-text board searches use a POST body, both for house and single-ward boards.
+    for (filters, matches) in [
+        (json!({"search": board_row["patient_display_name"]}), true),
+        (
+            json!({"search": board_row["patient_code"], "ward_id": ward_id}),
+            true,
+        ),
+        (
+            json!({"search": board_row["ward_name"], "ward_id": ward_id}),
+            true,
+        ),
+        (json!({"search": "%", "patient_id": patient_id}), false),
+    ] {
+        let response = fixture_json_post(
+            &app,
+            Some(&access_token),
+            "/api/v2/wards/board/search",
+            filters,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let rows = body["data"].as_array().expect("board search rows");
+        assert_eq!(
+            rows.iter().any(|row| row["admission_id"] == admission_id),
+            matches
+        );
+    }
+
     let current_lab_order = app
         .clone()
         .oneshot(
@@ -1714,6 +1743,18 @@ async fn ward_admission_and_nursing_workflows_are_patient_access_scoped() {
     assert!(!revoked_board.headers().contains_key("etag"));
     assert_eq!(
         json_body(revoked_board).await["error"]["code"],
+        "ward_board_scope_denied"
+    );
+    let revoked_search = fixture_json_post(
+        &app,
+        Some(&assigned_scope_token),
+        "/api/v2/wards/board/search",
+        json!({"search": "ward", "ward_id": ward_id}),
+    )
+    .await;
+    assert_eq!(revoked_search.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(revoked_search).await["error"]["code"],
         "ward_board_scope_denied"
     );
 

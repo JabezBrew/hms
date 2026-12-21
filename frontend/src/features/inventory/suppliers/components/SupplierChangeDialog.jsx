@@ -1,6 +1,7 @@
+import { InventoryCommandCredential } from '../../components/InventoryCommandCredential';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+import { InventoryChangeFeedback } from '../../components/InventoryChangeFeedback';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { assertWriteRecoveryReadCurrent } from '@/lib/api/v2/writeUncertainty';
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
@@ -48,8 +49,19 @@ export function SupplierChangeDialog({ selection, open, onClose, access, control
   };
   const locked = controller.busy || finishing, busy = preparing || locked;
   const close = () => { if (locked) return; const abort = operation.current; operation.current = null; abort?.abort(); setPreparing(false); invalidate(); onClose(); };
-  return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onOpenAutoFocus={() => { returnFocus.current = captureReturnFocus(); }} onCloseAutoFocus={event => { event.preventDefault(); const restore = returnFocus.current; returnFocus.current = null; restore?.(); }} onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review the current supplier and exact proposed values. Supplier identity and code remain permanent.</DialogDescription></DialogHeader>
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <SupplierResult {...{ controller, access, onDone, finishing }} /> : <form id="inventory-supplier-change" noValidate className="grid min-w-0 gap-5" onSubmit={prepare}>{metadata ? <SupplierFields {...{ create, selection, busy, fields, change }} /> : <SupplierValues value={selection.supplier} />}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}{controller.error && <p role="alert">{controller.error}</p>}{review && <><SupplierReview command={review} /><label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={value => setConsent(value === true)} disabled={busy} aria-label="I reviewed this exact supplier change" /><span>I reviewed these exact values, the current revision and workflow consequences.</span></label></>}</form>}</div>
-    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">{!controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="submit" form="inventory-supplier-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current supplier…' : 'Refresh and review supplier change'}</Button>}{review && !controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed supplier change</Button>}<Button className="h-auto min-h-9 whitespace-normal" type="button" variant="outline" disabled={locked} onClick={close}>Close supplier review</Button></DialogFooter>
+  return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onOpenAutoFocus={() => { returnFocus.current = captureReturnFocus(); }} onCloseAutoFocus={event => { event.preventDefault(); const restore = returnFocus.current; returnFocus.current = null; restore?.(); }} onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader className="pr-6"><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review the current supplier and exact proposed values. Supplier identity and code remain permanent.</DialogDescription></DialogHeader>
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <SupplierResult {...{ controller, access, onDone, finishing }} /> : <form id="inventory-supplier-change" className="grid min-w-0 gap-5" onSubmit={prepare}>{metadata ? <SupplierFields {...{ create, selection, busy, fields, change }} /> : <SupplierValues value={selection.supplier} />}
+      <InventoryChangeFeedback
+        {...{ error, review, consent, busy, setConsent }}
+        commandError={controller.error}
+        label="I reviewed this exact supplier change"
+        acknowledgement="I reviewed these exact values, the current revision and workflow consequences."
+      >
+        {review && <SupplierReview command={review} />}
+      </InventoryChangeFeedback>
+    </form>}</div>
+    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-3 [&>button]:h-auto [&>button]:min-h-9 [&>button]:whitespace-normal">
+      {access.canRecover && !controller.saved && !busy && <InventoryCommandCredential credential={controller.credential} pendingResult={controller.unknown} />}
+      {!controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="submit" form="inventory-supplier-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current supplier…' : 'Refresh and review supplier change'}</Button>}{review && !controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="button" disabled={busy || !consent || !access.canWrite || !controller.credential.ready} onClick={() => controller.run(review)}>Confirm reviewed supplier change</Button>}<Button className="h-auto min-h-9 whitespace-normal" type="button" variant="outline" disabled={locked} onClick={close}>Close supplier review</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

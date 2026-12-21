@@ -77,26 +77,11 @@ function workflowPathForBlocker(taskType, discharge) {
   }
 }
 
-function buildFallbackV2Blockers(discharge) {
-  if (discharge?.status === 'completed') return []
-  if (discharge?.status === 'cancelled') return []
-  return [
-    {
-      id: `${discharge.id}:discharge_summary`,
-      task_type: 'discharge_summary',
-      status: 'pending',
-      blocking: true,
-      workflow_label: 'Discharge summary',
-      workflow_path: workflowPathForBlocker('discharge_summary', discharge),
-    },
-  ]
-}
-
 function adaptV2Discharge(discharge) {
   if (!discharge) return discharge
-  const blockers = Array.isArray(discharge.blockers) && discharge.blockers.length > 0
+  const blockers = Array.isArray(discharge.blockers)
     ? discharge.blockers.map((blocker) => mapV2Blocker(blocker, discharge))
-    : buildFallbackV2Blockers(discharge)
+    : []
   return {
     ...discharge,
     admission: discharge.admission_case_id,
@@ -111,7 +96,8 @@ function adaptV2Discharge(discharge) {
     medical_ready_at: discharge.requested_at,
     billing_cutoff_at: null,
     finalized_at: discharge.discharged_at || null,
-    advisory_tasks_open: blockers.filter((task) => !task.blocking && task.status !== 'completed').length,
+    blockers_available: Array.isArray(discharge.blockers),
+    advisory_tasks_open: blockers.filter((task) => !task.blocking && !['completed', 'overridden'].includes(task.status)).length,
     invoice_summary: discharge.invoice_summary || {
       invoice_count: 0,
       patient_balance_due: '0.00',

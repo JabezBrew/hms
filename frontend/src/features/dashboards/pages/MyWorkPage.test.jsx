@@ -59,4 +59,12 @@ describe('My Work access', () => {
     expect(screen.getByRole('link', { name: 'Open Outpatient' })).toHaveAttribute('href', '/care-areas/outpatient');
     expect(screen.getByRole('link', { name: 'Open Inpatient' })).toHaveAttribute('href', '/care-areas/inpatient');
   });
+  it('keeps full destination names and accessible actions in compact work cards', () => {
+    render(<MemoryRouter><MyWorkPage /></MemoryRouter>);
+    for (const title of ['Outpatient', 'Inpatient', 'Patient Directory']) {
+      const label = screen.getByText(title);
+      expect(label).not.toHaveClass('truncate');
+      expect(screen.getByRole('link', { name: `Open ${title}` })).toHaveAccessibleName(`Open ${title}`);
+    }
+  });
 });

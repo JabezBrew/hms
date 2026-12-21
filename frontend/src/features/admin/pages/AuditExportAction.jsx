@@ -7,7 +7,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
-import { tokenClaims } from '@/features/auth/clock';
+import { credentialWindowExpired, needsCredentialConfirmation } from '@/features/auth/protectedAction';
 import { useAuth } from '@/lib/auth';
 import { getV2ClientScopeKey, subscribeV2ClientScope, v2Api, v2ApiWithResponseValidation } from '@/lib/api/v2/client';
 import {
@@ -15,7 +15,8 @@ import {
 } from '@/lib/api/v2/networkAccessGuard';
 import { acknowledgeWriteReview, assertExactWriteRecoveryReviewCurrent, auditExportRecoveryCandidate } from '@/lib/api/v2/writeUncertainty';
 import { userHasCapability } from '@/shared/lib/access';
-import { authorizationIdentity } from '@/shared/lib/authorizationScope';
+import { authorizationIdentity, requestAuthorizationScope } from '@/shared/lib/authorizationScope';
+import { publishFactorRequirement } from '@/shared/lib/factorRequiredSignal';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { serverClock } from '@/shared/lib/serverClock';
 
@@ -84,7 +85,7 @@ function saveCsv(contents, receipt) {
   }
 }
 
-function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
+function AuditExportDialog({ enabled, authority, transport, getAccessToken, scope }) {
   const [open, setOpen] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -94,6 +95,7 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
   const [reviewId, setReviewId] = useState(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [challengeScope, setChallengeScope] = useState(null);
   const pending = useRef(null);
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -120,14 +122,21 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
     if (pending.current || !enabled) return;
     const token = getAccessToken();
     const owner = currentNetworkReadOwnerValue();
-    if (!token || !owner || !currentClock()) {
+    const preflightClock = currentClock();
+    if (!token || !owner || !preflightClock) {
       setMessage('Confirm your current access before continuing.');
+      return;
+    }
+    if (credentialWindowExpired(preflightClock, token)) {
+      setChallengeScope(scope);
+      setMessage('');
       return;
     }
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setMessage('');
+    setChallengeScope(null);
     const current = () => !controller.signal.aborted && token === getAccessToken()
       && transport === getV2ClientScopeKey() && owner === currentNetworkReadOwnerValue()
       && currentClock();
@@ -138,21 +147,31 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
         const clock = current();
         if (!clock) return;
         const contents = csvContents(data, original, clock);
-        const passwordDeadline = new Date((tokenClaims(token).auth_time + 900) * 1000).toISOString();
-        if (!(current()?.remaining(original.expires_at) > 0) || !(clock.remaining(passwordDeadline) > 0)) {
+        if (!(current()?.remaining(original.expires_at) > 0) || credentialWindowExpired(clock, token)) {
           throw new Error('Export authorization expired');
         }
         saveCsv(contents, original);
         return;
       }
-      if (kind === 'recover') {
-        const candidate = await auditExportRecoveryCandidate();
+      const recovering = kind === 'recover';
+      let candidate = null;
+      if (recovering || kind === 'prepare') {
+        candidate = await auditExportRecoveryCandidate();
         if (!current()) return;
-        if (!candidate) {
-          setMessage('No saved export was found for this sign-in.');
+        if (recovering && !candidate) {
+          setMessage('This sign-in has no pending export request available to check.');
           return;
         }
-        original = { request_id: candidate.requestId };
+        if (recovering) {
+          original = { request_id: candidate.requestId };
+        } else if (candidate && candidate.requestId !== original.request_id) {
+          setCommand(null);
+          setMessage('An earlier preparation still needs review. Choose Find saved export to check it first.');
+          return;
+        } else {
+          setCommand(original);
+          setReceiptOnly(false);
+        }
       }
       const reply = kind === 'prepare'
         ? await v2ApiWithResponseValidation(({ data }) => {
@@ -162,39 +181,60 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
         }).postAdminAuditExport(original, options)
         : await v2Api.getAdminAuditExportReceipt({ request_id: original.request_id }, options);
       const { data } = reply;
-      const clock = current();
-      if (!clock) return;
-      const recovered = kind === 'recover'
+      const replyClock = current();
+      if (!replyClock) return;
+      const recovered = recovering
         ? { ...original, start_date: data?.start_date, end_date: data?.end_date }
         : original;
-      if (!validReceipt(data, recovered) || !(clock.remaining(data.expires_at) > 0)) {
+      if (!validReceipt(data, recovered) || !(replyClock.remaining(data.expires_at) > 0)) {
         throw new Error('Invalid export receipt');
       }
-      if (kind === 'recover') {
+      if (kind !== 'prepare') {
+        const review = await auditExportRecoveryCandidate();
+        if (!current()) return;
+        if (recovering && review?.reviewId !== candidate.reviewId) {
+          throw new Error('The original export request changed.');
+        }
+        if (review?.requestId === recovered.request_id) {
+          assertExactWriteRecoveryReviewCurrent(reply, review.reviewId);
+          setReviewId(review.reviewId);
+        }
+      }
+      if (recovering) {
         setStartDate(recovered.start_date);
         setEndDate(recovered.end_date);
         setCommand(recovered);
-        setReceiptOnly(true);
       }
+      // Once a valid receipt has been seen, the command may only be looked up.
+      // Losing a later status check must never offer to replay preparation.
+      setReceiptOnly(true);
       setReceipt(data);
-      if (kind !== 'prepare') {
-        const candidate = await auditExportRecoveryCandidate();
-        if (current() && candidate?.requestId === recovered.request_id) {
-          assertExactWriteRecoveryReviewCurrent(reply, candidate.reviewId);
-          setReviewId(candidate.reviewId);
-        }
-      }
     } catch (error) {
       if (controller.signal.aborted) return;
       const code = error?.data?.error?.code;
-      if (code === 'audit_export_unavailable' && (kind === 'receipt' || kind === 'recover')) {
+      if (needsCredentialConfirmation(error)) {
+        setChallengeScope(scope);
         setReceipt(null);
-        setMessage('The saved export is unavailable or has expired.');
+      } else if (error?.status === 403) {
+        setReceipt(null);
+        setMessage('Current access does not allow this export action. Check your access before continuing.');
+      } else if (error?.status === 404 && code === 'audit_export_unavailable' && (kind === 'receipt' || kind === 'recover')) {
+        setReceipt(null);
         const candidate = await auditExportRecoveryCandidate();
-        if (current() && candidate?.requestId === original?.request_id) {
+        if (!current()) return;
+        if (kind === 'receipt' && receiptOnly && !candidate) {
+          // A completed or acknowledged request has no marker left to review.
+          // Release the local form, never a pending marker or an in-flight write.
+          setCommand(null);
+          setMessage('The saved export is unavailable or has expired. You can prepare a new export.');
+          return;
+        }
+        setMessage('The saved export is unavailable or has expired. This does not confirm whether it was prepared.');
+        if (candidate && candidate.requestId === original?.request_id) {
           try {
             assertExactWriteRecoveryReviewCurrent(error, candidate.reviewId);
             setReviewId(candidate.reviewId);
+            setMessage('The saved export is unavailable or has expired. Acknowledge to clear the pending review. This does not confirm whether the export was prepared.');
           } catch {
             setReviewId(null);
           }
@@ -208,13 +248,16 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
         setMessage(code === 'audit_export_too_many_events'
           ? 'More than 250 events match. Choose a shorter date range.'
           : 'Choose one to seven UTC dates ending today or earlier.');
+      } else if (kind === 'prepare' && code === 'write_review_required') {
+        setCommand(null);
+        setMessage('Check your previous preparation with Find saved export before starting another.');
       } else {
-        if (error?.status === 403 || kind === 'download') setReceipt(null);
+        if (kind !== 'prepare') setReceipt(null);
         const failure = {
           download: 'The file could not be downloaded. Check the saved request.',
           prepare: 'The export could not be confirmed. Check the saved request or retry this preparation.',
         };
-        setMessage(failure[kind] ?? 'The saved export is unavailable or has expired.');
+        setMessage(failure[kind] ?? 'The saved export could not be checked. Its status is unknown. Check your connection and try the lookup again.');
       }
     } finally {
       if (pending.current === controller) {
@@ -226,14 +269,13 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
 
   function prepare(event) {
     event.preventDefault();
+    if (command || reviewId || busy || challengeScope === scope) return;
     const days = (Date.parse(endDate) - Date.parse(startDate)) / DAY;
     if (!(days >= 0 && days <= 6)) {
       setMessage('Choose one to seven UTC dates.');
       return;
     }
     const original = { request_id: crypto.randomUUID(), start_date: startDate, end_date: endDate };
-    setCommand(original);
-    setReceiptOnly(false);
     void execute('prepare', original);
   }
 
@@ -249,6 +291,7 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
       }
     } catch {
       setReviewId(null);
+      setReceipt(null);
       setMessage('The saved export review changed. Check the saved export again.');
     } finally {
       setBusy(false);
@@ -256,6 +299,9 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
   }
 
   const downloadable = enabled && receipt && currentClock()?.remaining(receipt.expires_at) > 0;
+  // Keep the displayed dates aligned with the submitted range while checking
+  // for an earlier request, before a command is installed.
+  const datesLocked = busy || Boolean(command) || !enabled || Boolean(reviewId);
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}>
       <DialogTrigger asChild>
@@ -263,7 +309,7 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
           <Download className="mr-2 size-4" aria-hidden="true" /> Prepare audit export
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Audit export</DialogTitle>
           <DialogDescription>
@@ -274,22 +320,35 @@ function AuditExportDialog({ enabled, authority, transport, getAccessToken }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1">
               <Label htmlFor="audit-export-start">From (UTC)</Label>
-              <Input id="audit-export-start" type="date" value={startDate} required disabled={Boolean(command) || !enabled} onChange={(event) => setStartDate(event.target.value)} />
+              <Input id="audit-export-start" type="date" value={startDate} required disabled={datesLocked} onChange={(event) => {
+                if (!datesLocked && !pending.current) setStartDate(event.target.value);
+              }} />
             </div>
             <div className="grid gap-1">
               <Label htmlFor="audit-export-end">Through (UTC)</Label>
-              <Input id="audit-export-end" type="date" value={endDate} required disabled={Boolean(command) || !enabled} onChange={(event) => setEndDate(event.target.value)} />
+              <Input id="audit-export-end" type="date" value={endDate} required disabled={datesLocked} onChange={(event) => {
+                if (!datesLocked && !pending.current) setEndDate(event.target.value);
+              }} />
             </div>
           </div>
-          {message && <p role="status" className="text-sm">{message}</p>}
+          {challengeScope === scope ? (
+            <p role="alert" className="text-sm">Verify your identity, then reopen the export and check any earlier request. Nothing will retry automatically.</p>
+          ) : message && <p role="status" className="text-sm">{message}</p>}
           {downloadable && (
             <p role="status" className="text-sm">
               {receipt.event_count} events. Available until {receipt.expires_at.slice(11, 16)} UTC.
             </p>
           )}
           <DialogFooter>
-            {reviewId ? (
-              <Button type="button" disabled={busy || !enabled} onClick={acknowledge}>Acknowledge saved export</Button>
+            {challengeScope === scope ? (
+              <Button type="button" disabled={busy} onClick={() => {
+                setOpen(false);
+                publishFactorRequirement(scope);
+              }}>Continue to identity verification</Button>
+            ) : reviewId ? (
+              <Button type="button" disabled={busy || !enabled} onClick={acknowledge}>
+                {receipt ? 'Acknowledge saved export' : 'Acknowledge unavailable export'}
+              </Button>
             ) : command ? (
               <>
                 <Button type="button" variant="outline" disabled={!enabled || busy} onClick={() => execute('receipt', command)}>Check saved export</Button>
@@ -329,6 +388,6 @@ export function AuditExportAction() {
   const principalKey = hashQueryValue(JSON.stringify([user.id, access.facility_id, access.active_profile,
     access.session_version, access.permission_version]));
   const enabled = Boolean(sessionReady && network?.networkConfirmed && !network.isReadOnly && getAccessToken);
-  return <AuditExportDialog key={principalKey} enabled={enabled} authority={authorizationIdentity(user)}
+  return <AuditExportDialog key={principalKey} enabled={enabled} scope={requestAuthorizationScope(user, transport)} authority={authorizationIdentity(user)}
     transport={transport} getAccessToken={getAccessToken} />;
 }

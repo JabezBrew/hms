@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js';
@@ -102,32 +103,45 @@ function SortableTableHead({ column, ordering, onOrderingChange }) {
     );
   }
 
+  const sortFields = column.secondarySort ? [column, column.secondarySort] : [column];
+  const activeField = sortFields.find((field) => field.key === ordering.replace(/^-/, ''));
+  const direction = ordering.startsWith('-') ? 'descending' : 'ascending';
+
+  return (
+    <TableHead className="h-11" aria-sort={activeField ? direction : 'none'}>
+      <div className="flex flex-wrap gap-x-2 gap-y-1">
+        {sortFields.map((field) => (
+          <SortButton key={field.key} column={field} ordering={ordering} onOrderingChange={onOrderingChange} />
+        ))}
+      </div>
+    </TableHead>
+  );
+}
+
+function SortButton({ column, ordering, onOrderingChange }) {
   const isDescending = ordering === `-${column.key}`;
   const isAscending = ordering === column.key;
   const isActive = isDescending || isAscending;
-  const ariaSort = isActive ? (isDescending ? 'descending' : 'ascending') : 'none';
-  const nextDirection = isActive && !isDescending ? 'descending' : 'ascending';
+  const nextDirection = isAscending ? 'descending' : 'ascending';
 
   return (
-    <TableHead className="h-11" aria-sort={ariaSort}>
-      <button
-        type="button"
-        onClick={() => onOrderingChange(column.key)}
-        className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
-        aria-label={`Sort by ${column.label} ${nextDirection}`}
-      >
-        <span>{column.label}</span>
-        {isActive ? (
-          isDescending ? (
-            <ArrowDown className="size-3.5" aria-hidden="true" />
-          ) : (
-            <ArrowUp className="size-3.5" aria-hidden="true" />
-          )
+    <button
+      type="button"
+      onClick={() => onOrderingChange(column.key)}
+      className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
+      aria-label={`Sort by ${column.label} ${nextDirection}`}
+    >
+      <span>{column.label}</span>
+      {isActive ? (
+        isDescending ? (
+          <ArrowDown className="size-3.5" aria-hidden="true" />
         ) : (
-          <ArrowUpDown className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
-        )}
-      </button>
-    </TableHead>
+          <ArrowUp className="size-3.5" aria-hidden="true" />
+        )
+      ) : (
+        <ArrowUpDown className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
+      )}
+    </button>
   );
 }
 
@@ -160,8 +174,8 @@ function SearchResultsTable({
   } = pagination;
 
   return (
-    <div className="rounded-xl border border-border/70 bg-card overflow-x-auto">
-      <Table className="min-w-[920px]">
+    <div className="rounded-xl border border-border/70 bg-card">
+      <Table stickyColumn={1} aria-label="Patient directory" className="min-w-[48rem]">
         <TableHeader className="bg-muted/30">
           <TableRow>
             {TABLE_COLUMNS.map((column) => (
@@ -232,6 +246,7 @@ function PatientSearchResultRow({
   canOpenChronicle,
 }) {
   const intent = useChronicleIntent(getPatientId(patient), canOpenChronicle);
+  const identifierId = useId();
   const age = getPatientAge(patient?.date_of_birth);
   const dobLabel = formatDateLabel(patient?.date_of_birth);
   const dobWithAge = age === null ? dobLabel : `${dobLabel} · ${age}y`;
@@ -254,15 +269,14 @@ function PatientSearchResultRow({
       }}
       tabIndex={0}
       aria-label={`Open ${patient?.name || 'patient'} chart`}
+      aria-describedby={identifierId}
     >
+      <TableCell className="text-sm">
+        <div className="font-medium">{patient?.name || 'Unknown Patient'}</div>
+        <div id={identifierId} className="font-mono text-xs text-muted-foreground">{patient?.medical_record_number || '-'}</div>
+      </TableCell>
       <TableCell className="font-mono text-xs text-muted-foreground">
         {formatDateLabel(patient?.created_at)}
-      </TableCell>
-      <TableCell className="font-mono text-xs text-muted-foreground">
-        {patient?.medical_record_number || '-'}
-      </TableCell>
-      <TableCell className="font-medium text-sm">
-        {patient?.name || 'Unknown Patient'}
       </TableCell>
       <TableCell className="font-mono text-xs">
         {dobWithAge}

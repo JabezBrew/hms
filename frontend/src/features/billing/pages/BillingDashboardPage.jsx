@@ -15,6 +15,7 @@ import Layers from 'lucide-react/dist/esm/icons/layers.js';
 import Link2 from 'lucide-react/dist/esm/icons/link-2.js';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { CloseCashSessionDialog } from '../components/CloseCashSessionDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,14 +25,6 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import {
   useBillingDashboardMetrics,
   useRecentInvoices,
@@ -80,8 +73,7 @@ export default function BillingDashboardPage() {
   const openCashSessionMutation = useOpenCashSession();
   const closeCashSessionMutation = useCloseCashSession();
   const [openingFloat, setOpeningFloat] = useState('0.00');
-  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
-  const [countedCash, setCountedCash] = useState('');
+  const [closingSessionId, setClosingSessionId] = useState(null);
 
   const isLoading = metricsLoading || invoicesLoading || paymentsLoading;
 
@@ -97,19 +89,18 @@ export default function BillingDashboardPage() {
   };
 
   const handlePrepareCloseSession = () => {
-    setCountedCash('');
-    setCloseDialogOpen(true);
+    setClosingSessionId(currentSession?.id ?? null);
   };
 
-  const handleCloseCashSession = async () => {
-    if (!currentSession) return;
+  const handleCloseCashSession = async (countedCash) => {
+    if (!closingSessionId || closingSessionId !== currentSession?.id) return;
     try {
       await closeCashSessionMutation.mutateAsync({
-        sessionId: currentSession.id,
-        data: { counted_cash_amount: parseFloat(countedCash || 0) },
+        sessionId: closingSessionId,
+        data: { counted_cash_amount: countedCash },
       });
       toast.success('Session closed');
-      setCloseDialogOpen(false);
+      setClosingSessionId(null);
     } catch (err) {
       toast.error(err.message || 'Failed to close session');
     }
@@ -169,15 +160,15 @@ export default function BillingDashboardPage() {
         <BillingQuickActions onNavigate={navigate} />
       </div>
 
-      <CloseCashSessionDialog
-        open={closeDialogOpen}
-        onOpenChange={setCloseDialogOpen}
-        countedCash={countedCash}
-        setCountedCash={setCountedCash}
-        expectedCashAmount={currentTotalsData?.expected_cash_amount || 0}
-        isClosing={closeCashSessionMutation.isPending}
-        onCloseSession={handleCloseCashSession}
-      />
+      {closingSessionId && currentSession?.id === closingSessionId && (
+        <CloseCashSessionDialog
+          expected={currentTotalsData?.expected_cash_amount == null
+            ? 'Unavailable' : formatCurrency(currentTotalsData.expected_cash_amount)}
+          isClosing={closeCashSessionMutation.isPending}
+          onCloseSession={handleCloseCashSession}
+          onCancel={() => setClosingSessionId(null)}
+        />
+      )}
     </PageShell>
   );
 }
@@ -560,61 +551,6 @@ function BillingQuickActions({ onNavigate }) {
         ))}
       </div>
     </section>
-  );
-}
-
-function CloseCashSessionDialog({
-  open,
-  onOpenChange,
-  countedCash,
-  setCountedCash,
-  expectedCashAmount,
-  isClosing,
-  onCloseSession,
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Close Cash Session</DialogTitle>
-          <DialogDescription>
-            Enter the counted cash amount to compute variance and close the session.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider">Counted Cash (GHS)</Label>
-          <Input
-            type="number"
-            step="0.01"
-            min="0"
-            value={countedCash}
-            onChange={(e) => setCountedCash(e.target.value)}
-            className="font-mono"
-          />
-          <p className="text-xs text-muted-foreground">
-            Expected so far: {formatCurrency(expectedCashAmount)}
-          </p>
-        </div>
-
-        <DialogFooter>
-          <Button
-            variant="outline"
-            className="font-mono text-xs"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            className="font-mono text-xs"
-            disabled={isClosing}
-            onClick={onCloseSession}
-          >
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

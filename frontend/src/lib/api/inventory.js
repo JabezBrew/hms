@@ -257,7 +257,9 @@ function adaptV2PurchaseOrder(order) {
     ...order,
     supplier: order?.supplier_name || order?.supplier || null,
     supplier_display: order?.supplier_name || order?.supplier || 'Supplier',
-    items_count: toNumber(order?.items_count),
+    po_number: order?.po_number || order?.id,
+    order_date: order?.order_date || order?.created_at,
+    items_count: order?.items_count ?? order?.items?.length ?? null,
   };
 }
 
@@ -274,6 +276,8 @@ function adaptV2GoodsReceivedNote(grn) {
   return {
     ...grn,
     status,
+    grn_number: grn?.grn_number || grn?.id,
+    po_number: grn?.po_number || grn?.purchase_order_id,
     purchase_order: grn?.purchase_order_id || grn?.purchase_order || null,
     received_date: grn?.received_date || (receivedAt ? String(receivedAt).slice(0, 10) : null),
     created_at: grn?.created_at || receivedAt,
@@ -406,12 +410,20 @@ function buildV2SuppliersQuery(params = {}) {
 }
 
 function buildV2StockRequisitionPayload(data = {}) {
-  return {
-    requesting_location_id: pickEntityId(data.requesting_location_id ?? data.requesting_location ?? data.location),
-  };
+  // This endpoint creates a stock request header only. Purchase lines must
+  // go through the reviewed procurement command, never be silently discarded.
+  if (data.items?.length || data.lines?.length) {
+    throw new Error('Use Purchase requisitions to request items and quantities.');
+  }
+  const location = pickEntityId(data.requesting_location_id ?? data.requesting_location ?? data.location);
+  if (typeof location !== 'string' || !location.trim()) throw new Error('Select a requesting location.');
+  return { requesting_location_id: location.trim() };
 }
 
 function buildV2PurchaseOrderPayload(data = {}) {
+  if (data.items?.length || data.lines?.length || data.requisition || data.notes || data.shipping_address || data.expected_delivery_date) {
+    throw new Error('Standalone orders only save the supplier. Use Procurement for item quantities.');
+  }
   const supplierName = data.supplier_name || data.supplier?.name || data.supplier || data.vendor_name;
   return {
     supplier_name: String(supplierName || '').trim(),
@@ -419,9 +431,14 @@ function buildV2PurchaseOrderPayload(data = {}) {
 }
 
 function buildV2GoodsReceivedNotePayload(data = {}) {
-  return {
-    purchase_order_id: pickEntityId(data.purchase_order_id ?? data.purchase_order ?? data.po),
-  };
+  const orderId = pickEntityId(data.purchase_order_id ?? data.purchase_order ?? data.po);
+  if (!orderId || orderId === 'none') {
+    throw new Error('Select a sent purchase order before creating a goods received note.');
+  }
+  if (data.items?.length || data.lots?.length || data.notes || data.delivery_note_number || data.receiving_location || data.received_date) {
+    throw new Error('Standalone notes only link to a purchase order. Use Procurement to record deliveries.');
+  }
+  return { purchase_order_id: orderId };
 }
 
 function buildV2StockTransferPayload(data = {}) {

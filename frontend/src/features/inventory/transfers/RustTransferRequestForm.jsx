@@ -4,7 +4,7 @@ import { useAuth } from '@/lib/auth';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { getV2ClientScopeKey, subscribeV2ClientScope, v2Api } from '@/lib/api/v2/client';
 import { currentNetworkPrincipal, networkClockCurrent } from '@/lib/api/v2/networkAccessGuard';
-import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
+import { getNonAuditWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { authorizationScope } from '@/shared/lib/authorizationScope';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
@@ -61,7 +61,7 @@ function TransferSubmission({ scope, item, from, to, canWrite, userId, decision,
   const [quantity, setQuantity] = useState(''), [reviewed, setReviewed] = useState(false), [state, setState] = useState({ phase: 'idle', error: null });
   const operation = useRef(null), live = useRef(null);
   const capture = useScopedNotifications(scope), mutation = useCreateTransferRequest();
-  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot);
+  const barrier = useSyncExternalStore(subscribeWriteUncertainty, getNonAuditWriteUncertaintySnapshot, getNonAuditWriteUncertaintySnapshot);
   const blocked = barrier.unavailable || barrier.entries.length > 0;
   const source = useQuery({ queryKey: ['inventory', 'transfer-source', scope, item.id], queryFn: async ({ signal }) => {
     const response = await v2Api.getInventoryItemById({ id: item.id }, { signal });

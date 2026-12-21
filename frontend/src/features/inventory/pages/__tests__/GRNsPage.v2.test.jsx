@@ -81,7 +81,7 @@ describe('GRNsPage Rust V2 guards', () => {
     expect(screen.getByRole('button', { name: /^accept$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^reject$/i })).not.toBeInTheDocument();
     expect(
-      screen.getByText(/grn rejection is not available in rust v2/i),
+      screen.getByText(/grn rejection is unavailable here/i),
     ).toBeInTheDocument();
   });
 

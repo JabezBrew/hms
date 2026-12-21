@@ -33,7 +33,8 @@ function adaptV2AdmissionCase(item) {
   if (!item) {
     return item
   }
-  const activeAdmissionId = item.status === 'admitted' ? item.id : null
+  const activeAdmissionId = ['admitted', 'discharge_pending'].includes(item.status) ? item.id : null
+  const awaitingActivation = item.status === 'ready_for_activation'
   const requestedBedLabel = item.bed_code
     ? `${item.ward_name || 'Ward'} · Bed ${item.bed_code}`
     : item.ward_name || null
@@ -52,23 +53,23 @@ function adaptV2AdmissionCase(item) {
     placement_revision: item.placement_revision,
     requested_at: item.created_at,
     ready_for_activation_at: item.status === 'ready_for_activation' ? item.created_at : null,
-    admission_source: 'direct',
+    admission_source: item.encounter_id || item.visit_id ? 'encounter' : null,
     admission_id: activeAdmissionId,
     admitted_at: item.admitted_at,
     activated_at: item.admitted_at,
     discharged_at: item.discharged_at,
     blockers: [],
     tasks: [],
-    active_reservation: item.bed_id
+    active_reservation: awaitingActivation && item.bed_id
       ? {
           ward: item.ward_id,
           ward_name: item.ward_name,
           bed: item.bed_id,
           bed_number: item.bed_code,
-          reserved_at: item.created_at,
+          reserved_at: null,
         }
       : null,
-    can_activate: item.status === 'ready_for_activation',
+    can_activate: awaitingActivation,
   }
 }
 
@@ -120,6 +121,8 @@ function adaptV2WardBoardAdmission(item = {}) {
     status,
     admission_status: status,
     admitted_at: item.admitted_at,
+    admission_date: item.admitted_at,
+    admission_case_id: admissionId,
     patient: {
       id: item.patient_id,
       medical_record_number: patientCode,

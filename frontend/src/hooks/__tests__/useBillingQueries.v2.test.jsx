@@ -53,6 +53,20 @@ describe('useBillingQueries Rust V2 behavior', () => {
     billingApi.getPatientInsuranceById.mockResolvedValue({});
   });
 
+  it('requests authorized invoice lines on the V2 detail surface', async () => {
+    const original = window.__HMS_RUNTIME_CONFIG__;
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    try {
+      const wrapper = createWrapper();
+      renderHook(() => useInvoice('invoice-1'), { wrapper });
+      await waitFor(() => expect(billingApi.getInvoice).toHaveBeenCalledWith('invoice-1', {
+        signal: expect.any(AbortSignal), includeLines: true,
+      }));
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = original;
+    }
+  });
+
   it('threads React Query AbortSignal into billing detail reads', async () => {
     const wrapper = createWrapper();
 

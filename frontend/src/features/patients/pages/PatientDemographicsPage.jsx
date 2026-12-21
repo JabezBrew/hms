@@ -12,7 +12,7 @@ import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import CalendarPlus from 'lucide-react/dist/esm/icons/calendar-plus.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -39,6 +39,9 @@ import {
 } from '@/components/ui/form';
 import { DatePicker } from '@/components/ui/date-picker';
 import WalkInCheckInDialog from '@/features/clinics/components/WalkInCheckInDialog';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { canStartIntake } from '@/shared/lib/features';
+import PatientArrivalDialog from '@/features/patients/components/PatientArrivalDialog';
 import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
@@ -220,7 +223,7 @@ function DemographicsHeader({
   return (
     <header className="bg-card border-b border-border">
       <div className="max-w-4xl mx-auto p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4 sm:mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <Button
             variant="ghost"
             size="sm"
@@ -231,7 +234,7 @@ function DemographicsHeader({
             Patient Directory
           </Button>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {isEditing ? (
               <>
                 <Button variant="outline" size="sm" onClick={onCancelEdit}>
@@ -327,7 +330,7 @@ function PersonalInformationSection({ form, identity, isEditing, nhisId, rustV2 
                 <FormItem>
                   <FormLabel>Date of Birth</FormLabel>
                   <FormControl>
-                    <DatePicker date={field.value} onSelect={field.onChange} />
+                    <DatePicker date={field.value} setDate={(value) => { if (value) field.onChange(value); }} closeOnSelect />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -368,7 +371,7 @@ function PersonalInformationSection({ form, identity, isEditing, nhisId, rustV2 
             />}
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-4">
             <InfoItem label="First Name" value={identity.first_name} icon={User} />
             <InfoItem label="Last Name" value={identity.last_name} icon={User} />
             <InfoItem label="Date of Birth" value={identity.date_of_birth ? format(parseISO(identity.date_of_birth), 'MMM d, yyyy') : null} icon={Calendar} />
@@ -555,7 +558,7 @@ function InsuranceSection({ insurance }) {
       </h2>
       <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
         {insurance ? (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-4">
             <InfoItem label="Provider" value={insurance.plan_details?.provider_name || insurance.provider_name} icon={Shield} />
             <InfoItem label="Plan" value={insurance.plan_details?.name || insurance.plan_name} />
             <InfoItem label="Policy Number" value={insurance.policy_number} />
@@ -622,14 +625,16 @@ const PatientDemographicsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const [editingPatientId, setEditingPatientId] = useState(null);
-  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [editingOwner, setEditingOwner] = useState(null);
+  const [walkInOwner, setWalkInOwner] = useState(null);
   const { user } = useAuth();
+  const scope = useAuthScope(user);
+  const owner = `${scope}:${id}`;
+  const walkInOpen = walkInOwner === owner;
   const rustV2 = isRustV2ApiMode();
   const network = useReadOnlyMode({ optional: true });
   const canEdit = !rustV2 || (userHasCapability(user, 'patient.update') && network?.canWrite() === true);
-  const editing = canEdit && editingPatientId === id;
-  const canWalkInCheckIn = user?.role === 'receptionist' || user?.role === 'admin';
+  const editing = canEdit && editingOwner === owner;
 
   // Fetch patient demographics
   const {
@@ -651,16 +656,27 @@ const PatientDemographicsPage = () => {
     resolver: zodResolver(demographicsSchema),
     defaultValues: DEMOGRAPHICS_FORM_DEFAULTS,
   });
+  const profile = useRef(null);
+  const { setFocus } = form;
+  useLayoutEffect(() => {
+    if (isLoading || isError) return;
+    // The shell retains its scroll position when navigating from a registration result.
+    profile.current?.scrollIntoView?.({ block: 'start' });
+    if (editing) setFocus('first_name');
+  }, [id, isLoading, isError, editing, setFocus]);
 
   const identity = rustV2 ? (patient ?? {}) : {
     first_name: patient?.user_details?.first_name || patient?.user?.first_name,
     last_name: patient?.user_details?.last_name || patient?.user?.last_name,
     date_of_birth: patient?.user_details?.date_of_birth || patient?.user?.date_of_birth,
   };
+  const canWalkInCheckIn = (user?.role === 'receptionist' || user?.role === 'admin')
+    && (!rustV2 || (canStartIntake(user, 'outpatient') && network?.canWrite() === true
+      && patient?.id === id && patient.record_status === 'registered' && patient.vital_status !== 'deceased'));
 
   const handleEdit = () => {
     form.reset(getDemographicsFormValues(patient, identity));
-    setEditingPatientId(id);
+    setEditingOwner(owner);
   };
 
   // Handle save
@@ -670,7 +686,7 @@ const PatientDemographicsPage = () => {
       const payload = getDemographicsUpdatePayload(data, rustV2, form.getFieldState('sex').isDirty);
       await updateMutation.mutateAsync({ id, data: payload });
       toast.success('Patient information updated');
-      setEditingPatientId(null);
+      setEditingOwner(null);
     } catch (err) {
       toast.error(err.message || 'Failed to update patient');
     }
@@ -679,7 +695,7 @@ const PatientDemographicsPage = () => {
   // Cancel edit
   const handleCancelEdit = () => {
     form.reset();
-    setEditingPatientId(null);
+    setEditingOwner(null);
   };
 
   // Extract display data
@@ -709,7 +725,7 @@ const PatientDemographicsPage = () => {
   return (
     <>
       {pageMeta}
-      <div className="min-h-[calc(100svh-10rem)] bg-transparent">
+      <div ref={profile} className="@container min-h-[calc(100svh-10rem)] bg-transparent">
         <DemographicsHeader
           canEdit={canEdit}
           dob={identity.date_of_birth}
@@ -753,21 +769,31 @@ const PatientDemographicsPage = () => {
           canWalkInCheckIn={canWalkInCheckIn}
           isEditing={editing}
           onEdit={handleEdit}
-          onScheduleAppointment={() => navigate(`/appointments/create?patient=${id}`)}
-          onWalkInCheckIn={() => setWalkInOpen(true)}
+          onScheduleAppointment={() => navigate('/appointments/create', { state: { patientId: id, fromPatientProfile: true } })}
+          onWalkInCheckIn={() => setWalkInOwner(owner)}
         />
       </div>
 
-        <WalkInCheckInDialog
+        {rustV2 && canWalkInCheckIn && walkInOpen && (
+          <PatientArrivalDialog
+            patientId={id}
+            name={fullName}
+            mrn={mrn}
+            scope={scope}
+            onClose={() => setWalkInOwner(null)}
+            onArrival={clinicId => navigate(`/clinics/${clinicId}/waiting-room`)}
+          />
+        )}
+        {!rustV2 && <WalkInCheckInDialog
           open={walkInOpen}
-          onOpenChange={setWalkInOpen}
+          onOpenChange={open => setWalkInOwner(open ? owner : null)}
           patientId={id}
           onSuccess={(_result, context) => {
             if (context?.clinicId) {
               navigate(`/clinics/${context.clinicId}/waiting-room`);
             }
           }}
-        />
+        />}
       </div>
     </>
   );
@@ -785,7 +811,7 @@ const InfoItem = ({ label, value, icon: Icon, className }) => {
           {label}
         </p>
       </div>
-      <p className="text-sm sm:text-base text-foreground truncate">
+      <p className="text-sm sm:text-base text-foreground break-words">
         {value || <span className="text-muted-foreground">-</span>}
       </p>
     </div>

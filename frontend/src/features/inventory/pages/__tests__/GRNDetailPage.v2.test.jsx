@@ -73,7 +73,7 @@ describe('GRNDetailPage Rust V2 guards', () => {
     const openAcceptance = screen.getByRole('button', { name: 'Accept GRN' });
     expect(container.querySelector('.lucide-pencil')).toBeNull();
     expect(
-      screen.getByText(/grn item editing is not available in rust v2/i),
+      screen.getByText(/these items are read-only/i),
     ).toBeInTheDocument();
 
     await user.click(openAcceptance);

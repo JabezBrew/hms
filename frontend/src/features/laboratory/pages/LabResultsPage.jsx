@@ -24,13 +24,13 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TablePagination } from '@/components/ui/table-pagination';
 import VirtualizedTable from '@/components/ui/VirtualizedTable';
+import { Table } from '@/components/ui/table';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
 import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
 import {
   LabEmptyState,
-  LabMetricGrid,
   LabSearchField,
   LabTableSkeleton,
   LabToolbar,
@@ -69,6 +69,7 @@ import { Label } from "@/components/ui/label";
 
 import format from "date-fns/format";
 import { useAuth } from "@/lib/auth";
+import { orderVerificationHint } from '@/features/laboratory/verification/hints';
 import { OrderVerificationAction, ResultVerificationAction, VerificationFlowProvider } from '@/features/laboratory/verification/VerificationFlow';
 import {
   usePaginatedLabResults,
@@ -195,26 +196,16 @@ function useGroupedLabResults(results) {
   }, [results]);
 }
 
-function useLabResultsStats(results, groupedResults, totalCount) {
+function useLabResultsStats(results, groupedResults) {
   return useMemo(() => {
-    const total = totalCount;
     const visible = results.length;
     const verified = results.filter((result) => result.is_verified).length;
     const pending = visible - verified;
     const critical = results.filter((result) => isCriticalLabFlag(result.flag)).length;
     const orders = groupedResults.length;
 
-    return { total, visible, verified, pending, critical, orders };
-  }, [results, groupedResults, totalCount]);
-}
-
-function useLabResultsMetrics(stats) {
-  return useMemo(() => ([
-    { label: "Total Results", value: stats.total, icon: TestTube2, color: "sky" },
-    { label: "Visible", value: stats.visible, icon: CheckCircle2, color: "emerald" },
-    { label: "Pending Page", value: stats.pending, icon: Clock, color: "amber", accentValue: stats.pending > 0 },
-    { label: "Critical Page", value: stats.critical, icon: AlertTriangle, color: "rose", accentValue: stats.critical > 0 },
-  ]), [stats]);
+    return { visible, pending, critical, orders };
+  }, [results, groupedResults]);
 }
 
 function useInterpretationDetails(activeInterpretation) {
@@ -315,7 +306,6 @@ function useLabResultVerification({ bulkVerifyMutation, verifyMutation }) {
       selectedResultIdsRef.current = [];
       setVerificationNotes("");
     } catch (err) {
-      console.error("Failed to verify result:", err);
       toast.error(err.message || "Failed to verify result");
     }
   }, [bulkVerifyMutation, selectedResult, verificationNotes, verifyMode, verifyMutation]);
@@ -346,10 +336,10 @@ function createResultGroupColumns({
     {
       key: "patient",
       header: "Patient",
-      width: "240px",
+      width: "190px",
       render: (group) => (
-        <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{group.patient_name || "Unknown Patient"}</p>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <p className="font-medium text-foreground">{group.patient_name || "Unknown Patient"}</p>
           <p className="font-mono text-xs text-muted-foreground">MRN: {group.patient_mrn || "No MRN"}</p>
         </div>
       ),
@@ -359,7 +349,7 @@ function createResultGroupColumns({
       header: "Order",
       width: "180px",
       render: (group) => (
-        <span className="font-mono text-sm font-medium text-primary">{group.order_number}</span>
+        <span className="font-mono text-sm font-medium text-primary [overflow-wrap:anywhere]">{group.order_number}</span>
       ),
     },
     {
@@ -386,9 +376,9 @@ function createResultGroupColumns({
         const unverifiedCount = group.results.filter((result) => !result.is_verified).length;
         return (
           <div className="space-y-1">
-            <p className="text-sm text-foreground">{group.results.length} tests</p>
+            <p className="text-sm text-foreground">{group.results.length} {group.results.length === 1 ? "test" : "tests"}</p>
             <p className="text-xs text-muted-foreground">
-              {unverifiedCount > 0 ? `${unverifiedCount} pending` : "All verified"}
+              {unverifiedCount > 0 ? `${unverifiedCount} pending` : "Page verified"}
             </p>
           </div>
         );
@@ -482,7 +472,10 @@ function LabResultGroupActions({
   onOrderInterpretation,
   onToggleOrderExpansion,
 }) {
-  const unverifiedCount = group.results.filter((result) => !result.is_verified).length;
+  // A page may show only verified rows while this order has pending results
+  // elsewhere. Only the current whole-order rule can omit the redundant action.
+  const nothingPending = isRustV2ApiMode() && !group.hasUnverified
+    && orderVerificationHint(group.order_id, group.results).rule === 'no_pending_results';
 
   return (
     <div className="flex items-center justify-end gap-2">
@@ -500,7 +493,9 @@ function LabResultGroupActions({
           Interpret
         </Button>
       ) : null}
-      {isRustV2ApiMode() ? <OrderVerificationAction orderId={group.order_id} results={group.results} /> : canVerify && unverifiedCount > 0 ? (
+      {isRustV2ApiMode() ? (
+        !nothingPending && <OrderVerificationAction orderId={group.order_id} results={group.results} />
+      ) : canVerify && group.hasUnverified ? (
         <Button
           variant="ghost"
           size="sm"
@@ -516,6 +511,7 @@ function LabResultGroupActions({
       <Button
         variant="ghost"
         size="sm"
+        aria-expanded={expandedOrders.has(group._key)}
         className="h-8 px-2 text-xs"
         onClick={(event) => {
           event.stopPropagation();
@@ -528,21 +524,20 @@ function LabResultGroupActions({
   );
 }
 
-function LabResultsHeader({ isFetching, metrics, onRefresh, stats }) {
+function LabResultsHeader({ isFetching, isLoading, onRefresh, stats, countExact, totalCount }) {
   return (
     <PageHeader
       title="Lab Results"
-      description={(
+      className="py-3"
+      description={isLoading ? "Loading results…" : (
         <span>
-          {stats.total} matching results
-          <span className="ml-2 text-muted-foreground">
-            ({stats.orders} orders on this page)
-          </span>
-          {stats.critical > 0 ? (
-            <span className="text-rose-600 ml-2">
-              ({stats.critical} critical on this page)
+          {countExact ? totalCount : `At least ${totalCount}`} matching {totalCount === 1 ? "result" : "results"}
+          <span className="block text-muted-foreground">
+            This page · {stats.visible} {stats.visible === 1 ? "result" : "results"} across {stats.orders} {stats.orders === 1 ? "order" : "orders"} · {stats.pending} pending ·{" "}
+            <span className={stats.critical > 0 ? "text-destructive font-semibold" : undefined}>
+              {stats.critical} critical
             </span>
-          ) : null}
+          </span>
         </span>
       )}
       actions={(
@@ -561,15 +556,13 @@ function LabResultsHeader({ isFetching, metrics, onRefresh, stats }) {
           Refresh
         </Button>
       )}
-    >
-      <LabMetricGrid metrics={metrics} className="mt-4 sm:mt-6" />
-    </PageHeader>
+    />
   );
 }
 
 function LabResultsTabs({ activeTab, onTabChange, stats }) {
   return (
-    <LabToolbar className="py-3">
+    <LabToolbar className="py-2">
       <Tabs value={activeTab} onValueChange={onTabChange}>
         <TabsList className="h-auto bg-muted/50 p-1">
           <TabsTrigger value="all" className="font-mono text-xs">
@@ -599,11 +592,13 @@ function LabResultsFilters({
   verificationFilter,
 }) {
   return (
-    <LabToolbar>
-      <div className="flex flex-col gap-3">
+    <LabToolbar className="py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor="lab-results-search">Search lab results</label>
         <LabSearchField
           id="lab-results-search"
-          placeholder="Search by patient name, MRN, order number, or test..."
+          placeholder="Patient, MRN, order or test"
+          className="basis-60"
           value={searchQuery}
           onChange={onSearchChange}
         />
@@ -613,7 +608,7 @@ function LabResultsFilters({
             value={verificationFilter}
             onValueChange={onVerificationFilterChange}
           >
-            <SelectTrigger className="w-full font-mono text-sm sm:w-[180px]">
+            <SelectTrigger aria-label="Verification status" className="w-[180px] font-mono text-sm">
               <SelectValue placeholder="Verification" />
             </SelectTrigger>
             <SelectContent>
@@ -647,7 +642,7 @@ function LabResultsContent({
   aiInterpretationAvailable,
   canVerify,
   columns,
-  expandedGroups,
+  expandedOrders,
   filteredGroups,
   hasActiveFilters,
   isLoading,
@@ -664,7 +659,7 @@ function LabResultsContent({
   verificationFilter,
 }) {
   return (
-    <div className="p-4 sm:p-6 space-y-4">
+    <div className="space-y-4 p-3 sm:p-4">
       {targetResultId ? (
         <TargetLabResultPanel isLoading={targetResultLoading} result={targetResult} />
       ) : null}
@@ -680,32 +675,30 @@ function LabResultsContent({
           verificationFilter={verificationFilter}
         />
       ) : (
-        <div className="space-y-4">
-          <div className="overflow-x-auto">
-            <VirtualizedTable
-              rows={filteredGroups}
-              rowKey={(group) => group._key}
-              rowHeight={68}
-              columns={columns}
-              onRowClick={(group) => onToggleOrderExpansion(group._key)}
-              rowClassName="hover:bg-muted/30"
-              className={cn(labTableClassName, "min-w-[1480px]")}
-              headerClassName={labTableHeaderClassName}
+        <VirtualizedTable
+          rows={filteredGroups}
+          rowKey={(group) => group._key}
+          rowHeight={68}
+          columns={columns}
+          stickyColumn={1}
+          onRowClick={(group) => onToggleOrderExpansion(group._key)}
+          rowClassName="hover:bg-muted/30"
+          className={cn(labTableClassName, "min-w-0")}
+          headerClassName={labTableHeaderClassName}
+          renderRowDetails={(group) => expandedOrders.has(group._key) ? (
+            <ExpandedResultGroupCard
+              aiInterpretationAvailable={aiInterpretationAvailable}
+              canVerify={canVerify}
+              group={group}
+              onBatchVerify={onBatchVerify}
+              onOrderInterpretation={onOrderInterpretation}
+              onResultInterpretation={onResultInterpretation}
+              onToggleOrderExpansion={onToggleOrderExpansion}
+              onVerifyResult={onVerifyResult}
+              targetResultId={targetResultId}
             />
-          </div>
-
-          <ExpandedResultGroups
-            aiInterpretationAvailable={aiInterpretationAvailable}
-            canVerify={canVerify}
-            groups={expandedGroups}
-            onBatchVerify={onBatchVerify}
-            onOrderInterpretation={onOrderInterpretation}
-            onResultInterpretation={onResultInterpretation}
-            onToggleOrderExpansion={onToggleOrderExpansion}
-            onVerifyResult={onVerifyResult}
-            targetResultId={targetResultId}
-          />
-        </div>
+          ) : null}
+        />
       )}
     </div>
   );
@@ -801,39 +794,10 @@ function TargetLabResultPanel({ isLoading, result }) {
   );
 }
 
-function ExpandedResultGroups({
-  aiInterpretationAvailable,
-  canVerify,
-  groups,
-  onBatchVerify,
-  onOrderInterpretation,
-  onResultInterpretation,
-  onToggleOrderExpansion,
-  onVerifyResult,
-  targetResultId,
-}) {
-  return groups.map((group, groupIndex) => (
-    <ExpandedResultGroupCard
-      aiInterpretationAvailable={aiInterpretationAvailable}
-      canVerify={canVerify}
-      group={group}
-      groupIndex={groupIndex}
-      key={group._key}
-      onBatchVerify={onBatchVerify}
-      onOrderInterpretation={onOrderInterpretation}
-      onResultInterpretation={onResultInterpretation}
-      onToggleOrderExpansion={onToggleOrderExpansion}
-      onVerifyResult={onVerifyResult}
-      targetResultId={targetResultId}
-    />
-  ));
-}
-
 function ExpandedResultGroupCard({
   aiInterpretationAvailable,
   canVerify,
   group,
-  groupIndex,
   onBatchVerify,
   onOrderInterpretation,
   onResultInterpretation,
@@ -850,7 +814,6 @@ function ExpandedResultGroupCard({
         "animate-chronicle-enter overflow-hidden",
         group.hasCritical && "border-rose-200 bg-rose-50/30"
       )}
-      style={{ animationDelay: `${groupIndex * 40}ms` }}
     >
       <CardHeader className="pb-3">
         <ExpandedResultGroupHeader
@@ -893,12 +856,12 @@ function ExpandedResultGroupHeader({
   unverifiedCount,
 }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-      <div className="flex-1 min-w-0">
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="min-w-0 flex-1 basis-64">
         <ExpandedResultPatientSummary group={group} panelNames={panelNames} unverifiedCount={unverifiedCount} />
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         {aiInterpretationAvailable ? (
           <Button
             variant="outline"
@@ -938,10 +901,10 @@ function ExpandedResultGroupHeader({
 function ExpandedResultPatientSummary({ group, panelNames, unverifiedCount }) {
   return (
     <>
-      <div className="mb-1 flex items-center gap-2">
+      <div className="mb-1 flex flex-wrap items-center gap-2">
         <Link
           to={`/patients/${group.patient_id}/chronicle`}
-          className="truncate font-display text-lg text-foreground transition-colors hover:text-sky-600"
+          className="font-display text-lg text-foreground transition-colors hover:text-sky-600 [overflow-wrap:anywhere]"
         >
           {group.patient_name || "Unknown Patient"}
         </Link>
@@ -963,7 +926,7 @@ function ExpandedResultPatientSummary({ group, panelNames, unverifiedCount }) {
           <User className="size-3" />
           {group.patient_mrn || "No MRN"}
         </span>
-        <span className="font-mono text-xs">Order: {group.order_number}</span>
+        <span className="font-mono text-xs [overflow-wrap:anywhere]">Order: {group.order_number}</span>
         {group.ordering_provider ? (
           <span className="flex items-center gap-1">
             <Stethoscope className="size-3" />
@@ -998,8 +961,8 @@ function ExpandedResultTable({
   targetResultId,
 }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
-      <table className="w-full">
+    <div className="rounded-lg border border-border">
+      <Table stickyColumn={1} className="min-w-[760px]">
         <thead className="bg-muted/50">
           <tr className="text-xs uppercase text-muted-foreground font-mono">
             <th className="px-4 py-2 text-left">Test</th>
@@ -1024,7 +987,7 @@ function ExpandedResultTable({
             />
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
@@ -1051,7 +1014,7 @@ function ExpandedResultRow({
         isTargetResult && "bg-primary/5"
       )}
     >
-      <td className="px-4 py-2.5">
+      <td className="w-52 px-4 py-2.5 [overflow-wrap:anywhere]">
         <span className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</span>
         <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
         {result.test_code ? (
@@ -1504,7 +1467,7 @@ function LabResultsPageContent() {
   const { user } = useAuth();
   const userRole = user?.role || "";
   const aiInterpretationAvailable = !isRustV2ApiMode();
-  const [persistedResultsState, setPersistedResultsState] = useRouteTableState('laboratory:resultsTable', {
+  const [persistedResultsState, setPersistedResultsState, tableNavigation] = useRouteTableState('laboratory:resultsTable', {
     searchQuery: '',
     verificationFilter: 'all',
     page: 1,
@@ -1516,7 +1479,7 @@ function LabResultsPageContent() {
   );
 
   // State
-  const [searchQuery, setSearchQuery] = useState(persistedResultsState.searchQuery || "");
+  const [searchQuery, setSearchQuery] = useState("");
   const [verificationFilter, setVerificationFilter] = useState(
     persistedResultsState.verificationFilter || "all"
   );
@@ -1526,9 +1489,10 @@ function LabResultsPageContent() {
     defaultValue: 'all',
   });
   const [expandedOrders, setExpandedOrders] = useState(new Set());
-  const [page, setPage] = useState(persistedResultsState.page || 1);
+  const [page, setPage] = useState(persistedResultsState.searchQuery ? 1 : persistedResultsState.page || 1);
 
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const debouncedSearchQuery = useDebounce(searchQuery.trim(), 300);
+  const searchPending = searchQuery.trim() !== debouncedSearchQuery;
 
   // AI interpretation dialog state
   const [interpretDialogOpen, setInterpretDialogOpen] = useState(false);
@@ -1542,8 +1506,8 @@ function LabResultsPageContent() {
       page_size: RESULTS_PAGE_SIZE,
     };
 
-    if (debouncedSearchQuery.trim()) {
-      filters.search = debouncedSearchQuery.trim();
+    if (debouncedSearchQuery) {
+      filters.search = debouncedSearchQuery;
     }
 
     if (verificationFilter !== "all") {
@@ -1558,7 +1522,7 @@ function LabResultsPageContent() {
   }, [verificationFilter, activeTab, debouncedSearchQuery, page]);
 
   // Fetch results
-  const { data: resultsData, error: resultsError, isLoading, isFetching, refetch } = usePaginatedLabResults(queryFilters);
+  const { data: resultsData, error: resultsError, isLoading, isFetching, refetch } = usePaginatedLabResults(queryFilters, { searchPending });
   const { data: targetResult, error: targetError, isLoading: targetResultLoading, refetch: refetchTargetResult } = useLabResult(targetResultId);
 
   // Mutations
@@ -1602,14 +1566,15 @@ function LabResultsPageContent() {
     return Array.isArray(data) ? data : [];
   }, [resultsData]);
   const totalCount = resultsData?.count || 0;
+  const countExact = resultsData?.count_exact !== false && resultsData?.total_is_lower_bound !== true;
   const resolvedPage = Number(resultsData?.page || page);
 
   useEffect(() => {
     if (resultsData?.cursor_missing && resolvedPage !== page) {
       setPage(resolvedPage);
-      setPersistedResultsState({ page: resolvedPage });
+      if (!debouncedSearchQuery) setPersistedResultsState({ page: resolvedPage });
     }
-  }, [page, resolvedPage, resultsData?.cursor_missing, setPersistedResultsState]);
+  }, [debouncedSearchQuery, page, resolvedPage, resultsData?.cursor_missing, setPersistedResultsState]);
 
   const groupedResults = useGroupedLabResults(results);
 
@@ -1637,8 +1602,7 @@ function LabResultsPageContent() {
     });
   }, [groupedResults, targetResultId]);
 
-  const stats = useLabResultsStats(results, groupedResults, totalCount);
-  const metrics = useLabResultsMetrics(stats);
+  const stats = useLabResultsStats(results, groupedResults);
 
   const activeInterpretation =
     interpretAudience === "patient" ? patientInterpretation : clinicianInterpretation;
@@ -1663,11 +1627,6 @@ function LabResultsPageContent() {
       return next;
     });
   }, []);
-
-  const expandedGroups = useMemo(
-    () => filteredGroups.filter((group) => expandedOrders.has(group._key)),
-    [expandedOrders, filteredGroups]
-  );
 
   const openResultInterpretation = useCallback((result, group) => {
     setInterpretAudience("clinician");
@@ -1716,39 +1675,36 @@ function LabResultsPageContent() {
 
   // Handle clear filters
   const handleTabChange = (value) => {
-    setActiveTab(value);
+    setActiveTab(value, tableNavigation({ searchQuery: "", page: 1 }));
     setPage(1);
-    setPersistedResultsState({ page: 1 });
   };
 
   const handleSearchChange = (event) => {
     const nextSearch = event.target.value;
     setSearchQuery(nextSearch);
     setPage(1);
-    setPersistedResultsState({ searchQuery: nextSearch, page: 1 });
+    // Keep patient search text in this mounted view only.
+    if (persistedResultsState.page !== 1 || persistedResultsState.searchQuery) {
+      setPersistedResultsState({ searchQuery: "", page: 1 });
+    }
   };
 
   const handleVerificationFilterChange = (value) => {
     setVerificationFilter(value);
     setPage(1);
-    setPersistedResultsState({ verificationFilter: value, page: 1 });
+    setPersistedResultsState({ searchQuery: "", verificationFilter: value, page: 1 });
   };
 
   const handleClearFilters = () => {
     setSearchQuery("");
     setVerificationFilter("all");
-    setActiveTab("all");
+    setActiveTab("all", tableNavigation({ searchQuery: "", verificationFilter: "all", page: 1 }));
     setPage(1);
-    setPersistedResultsState({
-      searchQuery: "",
-      verificationFilter: "all",
-      page: 1,
-    });
   };
 
   const handlePageChange = (nextPage) => {
     setPage(nextPage);
-    setPersistedResultsState({ page: nextPage });
+    if (!debouncedSearchQuery) setPersistedResultsState({ page: nextPage });
   };
 
   const hasActiveFilters = searchQuery.trim() || verificationFilter !== "all" || activeTab !== "all";
@@ -1773,7 +1729,9 @@ function LabResultsPageContent() {
     <PageShell>
       <LabResultsHeader
         isFetching={isFetching}
-        metrics={metrics}
+        countExact={countExact}
+        totalCount={totalCount}
+        isLoading={isLoading}
         onRefresh={refetch}
         stats={stats}
       />
@@ -1798,7 +1756,7 @@ function LabResultsPageContent() {
         aiInterpretationAvailable={aiInterpretationAvailable}
         canVerify={canVerify}
         columns={resultGroupColumns}
-        expandedGroups={expandedGroups}
+        expandedOrders={expandedOrders}
         filteredGroups={filteredGroups}
         hasActiveFilters={hasActiveFilters}
         isLoading={isLoading}
@@ -1816,7 +1774,7 @@ function LabResultsPageContent() {
       />
 
       <LabResultsPagination
-        countExact={resultsData?.count_exact !== false && resultsData?.total_is_lower_bound !== true}
+        countExact={countExact}
         hasNextPage={Boolean(resultsData?.next)}
         onPageChange={handlePageChange}
         page={resolvedPage}

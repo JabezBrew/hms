@@ -88,6 +88,36 @@ function resolveOption(instance) {
 }
 
 describe('WardOccupancyCharts', () => {
+  it('separates current beds from period rates and distinguishes small positive rates from zero', async () => {
+    const meta = { occupancy_basis: 'known_placement_intervals', placement_attribution: 'partial' };
+    const rows = [
+      { ward: 'Active ward', total_beds: 30, occupied_beds_count: 22, occupancy_rate: 0.043, bed_days: 0.4 },
+      { ward: 'Empty ward', total_beds: 10, occupied_beds_count: 0, occupancy_rate: 0 },
+    ];
+    render(<UtilizationPanel analyticsMeta={meta} utilizationData={rows} />);
+    expect(screen.getByText(/Placement history is partial/)).toBeVisible();
+    expect(screen.getByText('Period occupancy')).toBeVisible();
+    expect(screen.getByText('Occupied beds now')).toBeVisible();
+    const active = screen.getByText('Active ward').closest('tr');
+    expect(within(active).getByText('<0.1%')).toBeVisible();
+    expect(within(active).getByText('22')).toBeVisible();
+    expect(within(screen.getByText('Empty ward').closest('tr')).getByText('0%')).toBeVisible();
+    await screen.findByRole('img', { name: 'Occupancy by ward chart' });
+    const option = resolveOption(chartMock.instances[0]);
+    expect(option.series[0].data[0].value).toBe(0.043);
+    const html = option.tooltip.formatter({ data: option.series[0].data[0] });
+    expect(html).toContain('&lt;0.1%');
+    expect(html).toContain('Beds occupied now: 22 / 30');
+  });
+
+  it('retains period labeling if no daily series is available', () => {
+    render(<OccupancyTrendsPanel analyticsMeta={{ occupancy_basis: 'known_placement_intervals' }}
+      utilizationData={utilizationData} selectedWard="all" />);
+    expect(screen.getByText('Average period occupancy')).toBeVisible();
+    expect(screen.getByText('No daily points')).toBeVisible();
+    expect(screen.queryByText(/Current Occupancy Snapshot/i)).toBeNull();
+  });
+
   it('keeps unknown ward counts and LOS as chart gaps and never derives a net change from them', async () => {
     render(<LengthOfStayPanel analyticsMeta={{ mode: 'rust_v2_aggregates' }} lengthOfStayData={[{ range: 'Unknown', count: null, percentage: null }]} />);
     render(<AdmissionsPanel admissionsByWard={[{ ward: 'Historical ward', admissions: null, discharges: 2, transfers: 0 }]} analyticsMeta={{ mode: 'rust_v2_aggregates', placement_attribution: 'partial', partial_metrics: ['admissions_by_ward.admissions'] }} wards={[{ name: 'Historical ward', total_beds: 10 }]} />);

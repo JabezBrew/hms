@@ -44,7 +44,7 @@ function ScheduleDetails({ appointment, timeRange }) {
 
         <div className="space-y-2">
           <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-            Duration
+            Reserved time
           </p>
           <div className="font-mono text-sm text-foreground flex items-center gap-2">
             <Clock className="size-4 text-muted-foreground" />

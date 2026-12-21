@@ -1,9 +1,14 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProcurementPage from './ProcurementPage'
+import { useRequisitionSelection } from './useRequisitionSelection'
+import RequisitionsPage from '../pages/RequisitionsPage'
+
+vi.mock('@/components/inventory', () => ({ RequisitionForm: () => null }))
+vi.mock('@/features/inventory/hooks', () => ({ useRequisitions: vi.fn() }))
 
 const fixtures = vi.hoisted(() => ({
   id: '30400000-0000-4000-8000-000000000001',
@@ -58,11 +63,28 @@ vi.mock('@/lib/api/v2/client', async () => {
   }
 })
 
-function mount() {
+const ordinaryItem = () => ({
+  id: fixtures.item, name: 'Sample stock', code: 'STK1', sku: 'STK1', item_type: 'medication', controlled: false, unit: 'vial',
+})
+
+function Handoff({ rows }) {
+  const remember = useRequisitionSelection()
+  const navigate = useNavigate()
+  return <button onClick={() => {
+    remember(rows)
+    navigate(`/inventory/requisitions?action=create&items=${rows.map(row => row.id).join(',')}`)
+  }}>Request selected</button>
+}
+
+function mount(entry = `/inventory/procurement/${fixtures.id}`, rows = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={[`/inventory/procurement/${fixtures.id}`]}>
-      <ProcurementPage />
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route path="/inventory/items" element={<Handoff rows={rows} />} />
+        <Route path="/inventory/requisitions" element={<RequisitionsPage />} />
+        <Route path="/inventory/procurement/*" element={<ProcurementPage />} />
+      </Routes>
     </MemoryRouter>
   </QueryClientProvider>)
 }
@@ -83,7 +105,14 @@ describe('governed procurement workspace', () => {
     fixtures.mutate.mockReset().mockImplementation(async body => {
       const version = fixtures.current.requisition.version + 1
       const completed = body.command.action === 'post_receipt'
-      fixtures.current = {
+      fixtures.current = body.command.action === 'create' ? {
+        requisition: { id: fixtures.id, status: 'requested', version: 1, requesting_location_id: body.command.requesting_location_id },
+        lines: body.command.lines.map(line => ({
+          item_id: line.item_id, item_name: line.item_id === fixtures.item ? 'Sample stock' : 'Sample supply',
+          unit: line.expected_unit, quantity: line.quantity,
+        })),
+        receipt: null, order: null,
+      } : {
         ...fixtures.current,
         requisition: { ...fixtures.current.requisition, version, status: completed ? 'completed' : 'receipt_review' },
         receipt: completed ? fixtures.current.receipt : {
@@ -100,6 +129,12 @@ describe('governed procurement workspace', () => {
       }
     })
     fixtures.request.mockReset().mockImplementation(async ({ path, method, pathParams, body }) => {
+      if (method === 'GET' && path === '/api/v2/inventory/procurement') return { data: [] }
+      if (method === 'GET' && path === '/api/v2/inventory/storage-locations') {
+        return { data: [{ id: fixtures.location, name: 'Main Store', code: 'STORE' }] }
+      }
+      if (method === 'GET' && path === '/api/v2/inventory/items') return { data: [ordinaryItem()] }
+      if (method === 'GET' && path === '/api/v2/inventory/items/{id}') return { data: ordinaryItem() }
       if (method === 'GET' && path === '/api/v2/inventory/procurement/{id}' && pathParams.id === fixtures.id) {
         return { data: fixtures.current }
       }
@@ -111,6 +146,86 @@ describe('governed procurement workspace', () => {
       }
       throw new Error(`Unexpected generated request: ${method} ${path}`)
     })
+  })
+
+  it('routes purchase creation to the line-backed command and requires an explicit requesting location', async () => {
+    const user = userEvent.setup()
+    mount('/inventory/requisitions?action=create')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Item' }), fixtures.item)
+    await user.type(screen.getByLabelText('Quantity (vial)'), '3')
+    await user.click(screen.getByRole('button', { name: 'Add item' }))
+    const submit = screen.getByRole('button', { name: 'Submit requisition' })
+    expect(submit).toBeDisabled()
+    expect(fixtures.mutate).not.toHaveBeenCalled()
+    await user.selectOptions(screen.getByLabelText('Requesting location'), fixtures.location)
+    await user.click(submit)
+    await waitFor(() => expect(fixtures.mutate).toHaveBeenCalledOnce())
+    expect(fixtures.mutate).toHaveBeenCalledWith({
+      client_request_id: expect.any(String),
+      command: {
+        action: 'create', requesting_location_id: fixtures.location,
+        lines: [{ item_id: fixtures.item, expected_unit: 'vial', quantity: 3 }],
+      },
+    })
+    expect(await screen.findByText('3 vial')).toBeVisible()
+  })
+
+  it('preserves all reviewed item lines without fetching each detail or accepting invalid quantities', async () => {
+    const user = userEvent.setup()
+    const supply = { ...ordinaryItem(), id: fixtures.supply, name: 'Sample supply', sku: 'SUP2', unit: 'pack', item_type: 'supply' }
+    mount('/inventory/items', [ordinaryItem(), supply])
+    await user.click(screen.getByRole('button', { name: 'Request selected' }))
+    const quantity = await screen.findByLabelText('Quantity for Sample stock')
+    expect(quantity).toHaveValue(1)
+    expect(screen.getByLabelText('Quantity for Sample supply')).toHaveValue(1)
+    await user.selectOptions(screen.getByLabelText('Requesting location'), fixtures.location)
+    await user.clear(quantity)
+    const submit = screen.getByRole('button', { name: 'Submit requisition' })
+    expect(submit).toBeDisabled()
+    await user.type(quantity, '2')
+    await user.click(submit)
+    await waitFor(() => expect(fixtures.mutate).toHaveBeenCalledOnce())
+    expect(fixtures.mutate.mock.calls[0][0].command.lines).toEqual([
+      { item_id: fixtures.item, expected_unit: 'vial', quantity: 2 },
+      { item_id: fixtures.supply, expected_unit: 'pack', quantity: 1 },
+    ])
+    expect(fixtures.request.mock.calls.some(([request]) => request.path === '/api/v2/inventory/items/{id}')).toBe(false)
+  })
+
+  it('resolves a single item shortcut using the current authorized catalog', async () => {
+    mount(`/inventory/requisitions?action=create&items=${fixtures.item}`)
+    expect(await screen.findByLabelText('Quantity for Sample stock')).toHaveValue(1)
+    expect(fixtures.mutate).not.toHaveBeenCalled()
+  })
+
+  it('keeps a rejected request editable and describes how to resolve a changed reference', async () => {
+    const user = userEvent.setup()
+    fixtures.mutate.mockRejectedValueOnce({
+      data: { error: { code: 'procurement_reference_unavailable', message: 'Internal detail' } },
+    })
+    mount(`/inventory/requisitions?action=create&items=${fixtures.item}`)
+    await user.selectOptions(await screen.findByLabelText('Requesting location'), fixtures.location)
+    await user.click(screen.getByRole('button', { name: 'Submit requisition' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reselect any item whose unit changed')
+    expect(screen.getByLabelText('Quantity for Sample stock')).toHaveValue(1)
+    expect(fixtures.mutate).toHaveBeenCalledOnce()
+  })
+
+  it('blocks direct creation links without inventory management authority', async () => {
+    fixtures.capabilities = ['inventory.view', 'patient.demographics.view']
+    mount(`/inventory/requisitions?action=create&items=${fixtures.item}`)
+    expect(await screen.findByRole('alert')).toHaveTextContent('inventory management permission')
+    expect(screen.queryByRole('button', { name: 'Submit requisition' })).toBeNull()
+    expect(fixtures.mutate).not.toHaveBeenCalled()
+  })
+
+  it('does not silently submit a subset of a mixed selection with a controlled item', async () => {
+    const user = userEvent.setup()
+    mount('/inventory/items', [ordinaryItem(), { ...ordinaryItem(), id: fixtures.supply, controlled: true }])
+    await user.click(screen.getByRole('button', { name: 'Request selected' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('non-controlled')
+    expect(screen.queryByRole('button', { name: 'Submit requisition' })).toBeNull()
+    expect(fixtures.mutate).not.toHaveBeenCalled()
   })
 
   it('allows a capability-only reader to inspect current procurement without management controls', async () => {

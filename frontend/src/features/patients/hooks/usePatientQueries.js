@@ -3,6 +3,7 @@ import { pendingListSearch, useListPageRead } from '@/shared/hooks/useListPageRe
 import { useAuth } from '@/lib/auth';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { patientsApi } from '@/features/patients/api';
+import { omniSearchKeys } from '@/shared/lib/omniSearchKeys';
 import { patientKeys } from '../patientKeys';
 import { chronicleTransport } from './chronicleIntentTransport';
 import { useSearchQuery } from '@/hooks/useSearchQuery';
@@ -189,6 +190,7 @@ export function useCreatePatient() {
   return useMutation({
     mutationFn: (data) => patientsApi.createPatient(data),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: omniSearchKeys.all });
       // Invalidate the patients list query to refetch
       queryClient.invalidateQueries({ queryKey: patientKeys.lists() });
     },
@@ -231,6 +233,10 @@ export function useUpdatePatient() {
           context.previousPatient
         );
       }
+    },
+
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: omniSearchKeys.all });
     },
 
     // Always refetch after error or success to ensure consistency
@@ -396,6 +402,7 @@ export function useRegisterPatient() {
   return useMutation({
     mutationFn: (data) => patientsApi.registerPatient(data),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: omniSearchKeys.all });
       // Invalidate the patients list query to refetch
       queryClient.invalidateQueries({ queryKey: patientKeys.lists() });
     },
@@ -428,6 +435,7 @@ export function useUpdatePatientWithFHIR() {
   return useMutation({
     mutationFn: ({ id, data }) => patientsApi.updatePatientWithFHIR(id, data),
     onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({ queryKey: omniSearchKeys.all });
       if (data) {
         queryClient.setQueryData(patientKeys.detail(variables.id), data);
       }

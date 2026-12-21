@@ -192,6 +192,55 @@ describe('PatientChronicleListPage directory behavior', () => {
     expect(await screen.findByText('Admission Date')).toBeInTheDocument()
   })
 
+  it('keeps the applied range and usable rows until corrected ages are submitted', async () => {
+    const user = userEvent.setup()
+    renderPage({ pathname: '/patients', state: { patientRegistryState: {
+      appliedFilters: { ageMin: '20', ageMax: '80' },
+    } } })
+
+    await user.click(screen.getByRole('button', { name: /Filters/ }))
+    const min = await screen.findByLabelText('Minimum age')
+    const max = screen.getByLabelText('Maximum age')
+    const apply = screen.getByRole('button', { name: 'Apply Filters' })
+    fireEvent.change(min, { target: { value: '80' } })
+    fireEvent.change(max, { target: { value: '20' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Maximum age must be at least the minimum age.')
+    expect(max).toHaveAccessibleDescription('Maximum age must be at least the minimum age.')
+    expect(apply).toBeDisabled()
+    await user.click(apply)
+    expect(screen.getByText('Age 20-80')).toBeVisible()
+    expect(screen.getByText('Patient One')).toBeVisible()
+
+    for (const invalid of ['131', '-1', '2.5']) {
+      fireEvent.change(max, { target: { value: invalid } })
+      expect(screen.getByRole('alert')).toHaveTextContent('Enter whole years from 0 to 130.')
+      expect(apply).toBeDisabled()
+    }
+    expect(mockUsePatientSearch.mock.calls.every(([params]) => params.age_min === '20' && params.age_max === '80')).toBe(true)
+
+    fireEvent.change(max, { target: { value: '80' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.click(apply)
+    expect(mockUsePatientSearch.mock.calls.at(-1)[0]).toMatchObject({ age_min: '80', age_max: '80', page: 1 })
+    expect(screen.getByText('Age 80-80')).toBeVisible()
+  })
+
+  it('offers a stale invalid age range for correction without sending it again', async () => {
+    const user = userEvent.setup()
+    renderPage({ pathname: '/patients', state: { patientRegistryState: {
+      appliedFilters: { ageMin: '80', ageMax: '20', admissionStatus: 'admitted' },
+      searchPage: 3,
+    } } })
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(mockUsePatientSearch.mock.calls[0][0]).toMatchObject({ admission_status: 'admitted', page: 1 })
+    expect(mockUsePatientSearch.mock.calls[0][0]).not.toHaveProperty('age_min')
+    expect(mockUsePatientSearch.mock.calls[0][0]).not.toHaveProperty('age_max')
+    fireEvent.change(screen.getByLabelText('Minimum age'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Maximum age'), { target: { value: '0' } })
+    await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+    expect(mockUsePatientSearch.mock.calls.at(-1)[0]).toMatchObject({ age_max: '0', admission_status: 'admitted' })
+  })
+
   it('sends server-side ordering when sortable table headers are clicked', async () => {
     const user = userEvent.setup()
     renderPage()
@@ -207,6 +256,12 @@ describe('PatientChronicleListPage directory behavior', () => {
       expect(mockUsePatientSearch.mock.calls.at(-1)[0].ordering).toBe('-name')
       expect(screen.getByRole('columnheader', { name: /Name/i })).toHaveAttribute('aria-sort', 'descending')
     })
+    expect(screen.getByText('Patient One').closest('td')).toContainElement(screen.getByText('MRN-001'))
+    expect(screen.getByRole('row', { name: /Patient One/ })).toHaveAccessibleDescription('MRN-001')
+    expect(screen.getByRole('table', { name: 'Patient directory' }).parentElement).toHaveAttribute('data-sticky-column', '1')
+    await user.click(screen.getByRole('button', { name: 'Sort by MRN ascending' }))
+    expect(mockUsePatientSearch.mock.calls.at(-1)[0].ordering).toBe('medical_record_number')
+    expect(screen.getByRole('columnheader', { name: /MRN/ })).toHaveAttribute('aria-sort', 'ascending')
   })
 
   it('searches across patient records without a default record-status constraint', async () => {

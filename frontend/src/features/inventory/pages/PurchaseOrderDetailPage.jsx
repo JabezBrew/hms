@@ -1,6 +1,8 @@
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useState, useMemo, useCallback } from 'react';
 import { cn } from '@/lib/utils';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { ProcurementLink } from '../procurement/StandaloneRecords';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
@@ -179,7 +181,7 @@ function PurchaseOrderHeader({
     <PageHeader
       title={(
         <span className="flex items-center gap-3">
-          <span>{po.po_number || `PO-${id}`}</span>
+          <span className="break-all">{po.po_number || `PO-${id}`}</span>
           <Badge className={cn('text-xs', statusConfig.bgColor, statusConfig.color)}>
             {statusConfig.label}
           </Badge>
@@ -216,7 +218,7 @@ function PurchaseOrderHeader({
           {canSend && (
             <Button onClick={onOpenSendDialog}>
               <Send className="size-4 mr-2" />
-              Send to Supplier
+              {isRustV2ApiMode() ? 'Mark as sent' : 'Send to Supplier'}
             </Button>
           )}
           {canReceive && (
@@ -603,9 +605,11 @@ function SendPurchaseOrderDialog({
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Send to Supplier</DialogTitle>
+          <DialogTitle>{isRustV2ApiMode() ? 'Mark as sent' : 'Send to Supplier'}</DialogTitle>
           <DialogDescription>
-            This will mark the purchase order as sent and notify the supplier.
+            {isRustV2ApiMode()
+              ? 'This marks the record as sent. Contact the supplier separately.'
+              : 'This will mark the purchase order as sent and notify the supplier.'}
           </DialogDescription>
         </DialogHeader>
         <div className="py-4">
@@ -614,16 +618,18 @@ function SendPurchaseOrderDialog({
               <span className="text-muted-foreground">Supplier</span>
               <span>{po.supplier_name}</span>
             </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Items</span>
-              <span className="font-mono">{items.length}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Total Amount</span>
-              <span className="font-mono font-semibold text-emerald-500">
-                {formatCurrency(totalAmount)}
-              </span>
-            </div>
+            {isRustV2ApiMode() ? <p className="break-all text-sm">Order ID {po.id}</p> : <>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Items</span>
+                <span className="font-mono">{items.length}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Total Amount</span>
+                <span className="font-mono font-semibold text-emerald-500">
+                  {formatCurrency(totalAmount)}
+                </span>
+              </div>
+            </>}
           </div>
         </div>
         <DialogFooter>
@@ -636,7 +642,7 @@ function SendPurchaseOrderDialog({
             ) : (
               <Send className="size-4 mr-2" />
             )}
-            Send to Supplier
+            {isRustV2ApiMode() ? 'Mark as sent' : 'Send to Supplier'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -650,7 +656,8 @@ function SendPurchaseOrderDialog({
 export default function PurchaseOrderDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [sendDialogOpen, setSendDialogOpen] = useState(false);
+  const [searchParams] = useSearchParams();
+  const [sendDialogOpen, setSendDialogOpen] = useState(() => searchParams.get('action') === 'send');
   const { data: po, isLoading, error, refetch } = usePurchaseOrder(id);
   const approveMutation = useApprovePurchaseOrder();
   const sendMutation = useSendPurchaseOrder();
@@ -669,7 +676,7 @@ export default function PurchaseOrderDetailPage() {
   const handleSend = useCallback(async () => {
     try {
       await sendMutation.mutateAsync(id);
-      toast.success('Purchase order sent to supplier');
+      toast.success(isRustV2ApiMode() ? 'Order marked as sent' : 'Purchase order sent to supplier');
       setSendDialogOpen(false);
     } catch (error) {
       toast.error(error.message || 'Failed to send purchase order');
@@ -728,26 +735,27 @@ export default function PurchaseOrderDetailPage() {
 
       <div className="p-4 sm:p-6 space-y-6">
         <ReceivingProgressCard
-          canReceive={summary.canReceive}
+          canReceive={!isRustV2ApiMode() && summary.canReceive}
           totalReceived={summary.totalReceived}
           totalOrdered={summary.totalOrdered}
           receivedProgress={summary.receivedProgress}
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <PurchaseOrderMainColumn
-            po={po}
-            summary={summary}
-            onOpenGRN={handleOpenGRN}
-          />
-          <PurchaseOrderSidebar
-            po={po}
-            onOpenRequisition={handleOpenRequisition}
-          />
+          {isRustV2ApiMode() ? <>
+            <div className="lg:col-span-2 text-sm">
+              This order tracks the supplier and status only. Line items and prices are unavailable.
+              {' '}<ProcurementLink /> to order items from an approved requisition.
+            </div>
+            <PurchaseOrderActivityCard po={po} />
+          </> : <>
+            <PurchaseOrderMainColumn po={po} summary={summary} onOpenGRN={handleOpenGRN} />
+            <PurchaseOrderSidebar po={po} onOpenRequisition={handleOpenRequisition} />
+          </>}
         </div>
 
         <SendPurchaseOrderDialog
-          isOpen={sendDialogOpen}
+          isOpen={sendDialogOpen && (summary.canSend || sendMutation.isPending)}
           po={po}
           items={summary.items}
           totalAmount={summary.totalAmount}

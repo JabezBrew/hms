@@ -4,10 +4,10 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Printer from 'lucide-react/dist/esm/icons/printer.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
-import Filter from 'lucide-react/dist/esm/icons/funnel.js';
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
+import { formatBillingListCount } from '../billingListCount';
+import { formatInvoiceAmount } from '../invoiceMoney';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useMemo, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,19 +22,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { BillingPagination } from '@/features/billing/components/BillingPagination';
 import { usePayments } from '@/features/billing/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useReceiptPrint } from '@/hooks/useReceiptPrint';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
-
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
+import { useBillingListParams } from '../hooks/useBillingListParams';
 
 const LEGACY_PAYMENT_METHODS = [
   { value: 'all', label: 'All Methods' },
@@ -59,6 +53,32 @@ const PAYMENTS_PAGE_SIZE = 20;
 function getPaymentColumns({ navigate, printReceipt, printingId }) {
   return [
     {
+      key: 'patient',
+      header: 'Patient / Invoice',
+      width: '170px',
+      render: (payment) => (
+        <div className="grid gap-1 break-words">
+          <button
+            type="button"
+            onClick={() => navigate(`/patients/${payment.patient_id}`)}
+            className="text-left hover:text-primary transition-colors"
+          >
+            <span className="text-sm text-foreground">{payment.patient_name}</span>
+            {payment.patient_mrn && payment.patient_mrn !== payment.patient_name && (
+              <span className="block font-mono text-xs text-muted-foreground">{payment.patient_mrn}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`/billing/invoices/${payment.invoice}`)}
+            className="text-left font-mono text-xs text-primary hover:underline"
+          >
+            {payment.invoice_number}
+          </button>
+        </div>
+      ),
+    },
+    {
       key: 'date',
       header: 'Date',
       width: '160px',
@@ -71,37 +91,6 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
             {formatTime(payment.created_at)}
           </p>
         </div>
-      ),
-    },
-    {
-      key: 'patient',
-      header: 'Patient',
-      width: '200px',
-      render: (payment) => (
-        <button
-          type="button"
-          onClick={() => navigate(`/patients/${payment.patient_id}`)}
-          className="text-left hover:text-primary transition-colors"
-        >
-          <p className="text-sm text-foreground">{payment.patient_name}</p>
-          <p className="font-mono text-xs text-muted-foreground">
-            {payment.patient_mrn}
-          </p>
-        </button>
-      ),
-    },
-    {
-      key: 'invoice',
-      header: 'Invoice',
-      width: '160px',
-      render: (payment) => (
-        <button
-          type="button"
-          onClick={() => navigate(`/billing/invoices/${payment.invoice}`)}
-          className="font-mono text-xs text-primary hover:underline"
-        >
-          {payment.invoice_number}
-        </button>
       ),
     },
     {
@@ -122,7 +111,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
       cellClassName: 'text-right',
       render: (payment) => (
         <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
-          +{formatCurrency(payment.amount)}
+          {formatInvoiceAmount(payment.amount, payment.currency)}
         </span>
       ),
     },
@@ -178,7 +167,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
 
 export default function PaymentsPage() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams, { search }] = useBillingListParams('billing:paymentsPrivateFilters');
   const rustV2Mode = isRustV2ApiMode();
   const paymentMethodOptions = rustV2Mode ? RUST_V2_PAYMENT_METHODS : LEGACY_PAYMENT_METHODS;
 
@@ -191,28 +180,8 @@ export default function PaymentsPage() {
   const dateFrom = searchParams.get('date_from') || '';
   const dateTo = searchParams.get('date_to') || '';
 
-  // Local state for search input
-  const urlSearch = searchParams.get('search') || '';
-  const [privateFilters, setPrivateFilters] = useRouteTableState('billing:paymentsPrivateFilters', {
-    search: '',
-  });
-  const [search, setSearch] = useState(privateFilters.search || urlSearch);
-
   // Debounce search value
   const debouncedSearch = useDebounce(search, 300);
-
-  useEffect(() => {
-    if (!urlSearch) return;
-    setPrivateFilters((current) => ({
-      ...current,
-      search: current.search || urlSearch,
-    }));
-    setSearchParams((prev) => {
-      const params = new URLSearchParams(prev);
-      params.delete('search');
-      return params;
-    }, { replace: true });
-  }, [setPrivateFilters, setSearchParams, urlSearch]);
 
   useEffect(() => {
     if (rawPaymentMethod === paymentMethod) return;
@@ -243,14 +212,11 @@ export default function PaymentsPage() {
 
   const handleSearchChange = (e) => {
     const value = e.target.value;
-    setSearch(value);
-    setPrivateFilters({ search: value });
     setSearchParams((prev) => {
       const newParams = new URLSearchParams(prev);
-      newParams.delete('search');
       newParams.set('page', '1');
       return newParams;
-    });
+    }, { filters: { search: value } });
   };
 
   const handleFilterChange = useCallback((key, value) => {
@@ -284,18 +250,12 @@ export default function PaymentsPage() {
 
   // Pagination calculations
   const payments = paymentsData?.results || [];
-  const totalCount = paymentsData?.count || 0;
+  const countLabel = isLoading ? 'Loading payments…' : formatBillingListCount(paymentsData, 'payment');
   const hasActiveFilters = Boolean(debouncedSearch || (paymentMethod && paymentMethod !== 'all') || dateFrom || dateTo);
 
   const handleClearFilters = () => {
-    setSearch('');
-    setPrivateFilters({ search: '' });
-    setSearchParams({});
+    setSearchParams({}, { filters: { search: '' } });
   };
-
-  if (isLoading && !paymentsData) {
-    return <PaymentsLoadingState />;
-  }
 
   if (error) {
     return (
@@ -311,12 +271,12 @@ export default function PaymentsPage() {
   return (
     <PageShell>
       <PaymentsPageHeader
-        totalCount={totalCount}
+        countLabel={countLabel}
         onBack={() => navigate('/billing')}
         onRefresh={refetch}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="space-y-3 p-3 lg:p-5">
         <PaymentsFilters
           search={search}
           paymentMethod={paymentMethod}
@@ -326,16 +286,18 @@ export default function PaymentsPage() {
           onSearchChange={handleSearchChange}
           onFilterChange={handleFilterChange}
         />
-        <PaymentsTableSection
-          payments={payments}
-          paymentsData={paymentsData}
-          canJumpToPage={!rustV2Mode}
-          columns={columns}
-          currentPage={currentPage}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={handleClearFilters}
-          onPageChange={handlePageChange}
-        />
+        {isLoading ? <PaymentsLoadingState /> : (
+          <PaymentsTableSection
+            payments={payments}
+            paymentsData={paymentsData}
+            canJumpToPage={!rustV2Mode}
+            columns={columns}
+            currentPage={currentPage}
+            hasActiveFilters={hasActiveFilters}
+            onClearFilters={handleClearFilters}
+            onPageChange={handlePageChange}
+          />
+        )}
       </div>
     </PageShell>
   );
@@ -344,11 +306,6 @@ export default function PaymentsPage() {
 function PaymentsLoadingState() {
   return (
     <PageState variant="loading">
-      <Skeleton className="h-12 w-64" />
-      <div className="flex gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-10 w-40" />
-      </div>
       <div className="space-y-2">
         {[...Array(10)].map((_, i) => (
           <Skeleton key={i} className="h-16 rounded-lg" />
@@ -358,7 +315,7 @@ function PaymentsLoadingState() {
   );
 }
 
-function PaymentsPageHeader({ totalCount, onBack, onRefresh }) {
+function PaymentsPageHeader({ countLabel, onBack, onRefresh }) {
   return (
     <PageHeader
       title={(
@@ -367,7 +324,7 @@ function PaymentsPageHeader({ totalCount, onBack, onRefresh }) {
           Payment History
         </span>
       )}
-      description={`${totalCount} payment${totalCount !== 1 ? 's' : ''} found`}
+      description={countLabel}
       actions={(
         <Button
           variant="outline"
@@ -405,29 +362,24 @@ function PaymentsFilters({
   onFilterChange,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-4 sm:p-6">
-      <div className="flex items-center gap-2 mb-4">
-        <Filter className="size-5 text-muted-foreground" />
-        <h2 className="font-display text-lg text-foreground">Filters</h2>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="relative sm:col-span-2 lg:col-span-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+    <section aria-label="Payment filters" className="@container rounded-2xl border border-border bg-card p-3">
+      <div className="grid grid-cols-2 items-end gap-3 @[32rem]:grid-cols-3 @[52rem]:grid-cols-[minmax(16rem,1fr)_10rem_10rem_10rem]">
+        <div className="relative col-span-full @[52rem]:col-span-1">
+          <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
-            type="text"
-            placeholder="Search by patient, invoice, receipt..."
+            type="search"
+            aria-label="Search payments by patient, invoice or receipt"
+            placeholder="Patient, invoice or receipt"
             value={search}
             onChange={onSearchChange}
-            className="pl-10 font-mono text-sm"
+            className="pl-10 text-sm"
           />
         </div>
-
         <Select
           value={paymentMethod}
           onValueChange={(value) => onFilterChange('payment_method', value)}
         >
-          <SelectTrigger className="font-mono text-sm">
+          <SelectTrigger aria-label="Payment method" className="col-span-full w-full text-sm @[32rem]:col-span-1">
             <SelectValue placeholder="Payment Method" />
           </SelectTrigger>
           <SelectContent>
@@ -438,28 +390,16 @@ function PaymentsFilters({
             ))}
           </SelectContent>
         </Select>
-
-        <div className="relative">
-          <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-          <Input
-            type="date"
-            placeholder="From Date"
-            value={dateFrom}
-            onChange={(e) => onFilterChange('date_from', e.target.value)}
-            className="pl-10 font-mono text-sm"
-          />
-        </div>
-
-        <div className="relative">
-          <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-          <Input
-            type="date"
-            placeholder="To Date"
-            value={dateTo}
-            onChange={(e) => onFilterChange('date_to', e.target.value)}
-            className="pl-10 font-mono text-sm"
-          />
-        </div>
+        <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+          From
+          <Input type="date" value={dateFrom} onChange={(e) => onFilterChange('date_from', e.target.value)}
+            className="min-w-0 px-2 text-sm text-foreground" />
+        </label>
+        <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+          To
+          <Input type="date" value={dateTo} onChange={(e) => onFilterChange('date_to', e.target.value)}
+            className="min-w-0 px-2 text-sm text-foreground" />
+        </label>
       </div>
     </section>
   );
@@ -483,17 +423,15 @@ function PaymentsTableSection({
           onClearFilters={onClearFilters}
         />
       ) : (
-        <div className="overflow-x-auto">
-          <VirtualizedTable
-            rows={payments}
-            rowKey={(payment) => payment.id}
-            rowHeight={72}
-            columns={columns}
-            className="min-w-[920px]"
-            headerClassName="font-mono text-xs uppercase tracking-wider text-muted-foreground"
-            rowClassName="hover:bg-muted/20 transition-colors"
-          />
-        </div>
+        <VirtualizedTable
+          rows={payments}
+          rowKey={(payment) => payment.id}
+          rowHeight={72}
+          columns={columns}
+          stickyColumn={1}
+          headerClassName="font-mono text-xs uppercase tracking-wider text-muted-foreground"
+          rowClassName="hover:bg-muted/20 transition-colors"
+        />
       )}
 
       <div className="px-4 sm:px-6">
@@ -533,10 +471,6 @@ function PaymentsEmptyState({ hasActiveFilters, onClearFilters }) {
 }
 
 // Utility functions
-function formatCurrency(amount) {
-  return GHS_CURRENCY_FORMATTER.format(amount || 0);
-}
-
 function formatDate(dateString) {
   if (!dateString) return '';
   return new Date(dateString).toLocaleDateString('en-US', {
@@ -557,6 +491,7 @@ function formatTime(dateString) {
 function formatPaymentMethod(method) {
   const methods = {
     cash: 'Cash',
+    card: 'Card',
     credit_card: 'Card',
     debit_card: 'Debit',
     bank_transfer: 'Bank',

@@ -1,6 +1,7 @@
+import { InventoryCommandCredential } from '../../components/InventoryCommandCredential';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+import { InventoryChangeFeedback } from '../../components/InventoryChangeFeedback';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { assertWriteRecoveryReadCurrent } from '@/lib/api/v2/writeUncertainty';
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
@@ -61,8 +62,19 @@ export function CategoryChangeDialog({ selection, open, onClose, access, control
   };
   const locked = controller.busy || finishing, busy = preparing || locked;
   const close = () => { if (locked) return; const abort = operation.current; operation.current = null; abort?.abort(); setPreparing(false); invalidate(); onClose(); };
-  return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onOpenAutoFocus={() => { returnFocus.current = captureReturnFocus(); }} onCloseAutoFocus={event => { event.preventDefault(); const restore = returnFocus.current; returnFocus.current = null; restore?.(); }} onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review exact current revisions and direct grouping. Category identity and code remain permanent.</DialogDescription></DialogHeader>
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <CategoryResult {...{ controller, access, onDone, finishing }} /> : <form id="inventory-category-change" className="grid min-w-0 gap-5" onSubmit={prepare}>{metadata ? <CategoryFields {...{ create, selection, access, busy, fields, change, parent, onDenied }} chooseParent={value => { setParent(value); invalidate(); }} onParentSourceChange={invalidate} /> : <CategoryValues value={selection.category} />}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}{controller.error && <p role="alert">{controller.error}</p>}{review && <><ExactReview command={review} /><label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={value => setConsent(value === true)} disabled={busy} aria-label="I reviewed this exact category change" /><span>I reviewed this exact input, current revisions and workflow consequences.</span></label></>}</form>}</div>
-    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">{!controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="submit" form="inventory-category-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current category…' : 'Refresh and review category change'}</Button>}{review && !controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed category change</Button>}<Button type="button" variant="outline" disabled={locked} onClick={close}>Close category review</Button></DialogFooter>
+  return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onOpenAutoFocus={() => { returnFocus.current = captureReturnFocus(); }} onCloseAutoFocus={event => { event.preventDefault(); const restore = returnFocus.current; returnFocus.current = null; restore?.(); }} onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader className="pr-6"><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review exact current revisions and direct grouping. Category identity and code remain permanent.</DialogDescription></DialogHeader>
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <CategoryResult {...{ controller, access, onDone, finishing }} /> : <form id="inventory-category-change" className="grid min-w-0 gap-5" onSubmit={prepare}>{metadata ? <CategoryFields {...{ create, selection, access, busy, fields, change, parent, onDenied }} chooseParent={value => { setParent(value); invalidate(); }} onParentSourceChange={invalidate} /> : <CategoryValues value={selection.category} />}
+      <InventoryChangeFeedback
+        {...{ error, review, consent, busy, setConsent }}
+        commandError={controller.error}
+        label="I reviewed this exact category change"
+        acknowledgement="I reviewed this exact input, current revisions and workflow consequences."
+      >
+        {review && <ExactReview command={review} />}
+      </InventoryChangeFeedback>
+    </form>}</div>
+    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-3 [&>button]:h-auto [&>button]:min-h-9 [&>button]:whitespace-normal">
+      {access.canRecover && !controller.saved && !busy && <InventoryCommandCredential credential={controller.credential} pendingResult={controller.unknown} />}
+      {!controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="submit" form="inventory-category-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current category…' : 'Refresh and review category change'}</Button>}{review && !controller.locked && <Button className="h-auto min-h-9 whitespace-normal" type="button" disabled={busy || !consent || !access.canWrite || !controller.credential.ready} onClick={() => controller.run(review)}>Confirm reviewed category change</Button>}<Button type="button" variant="outline" disabled={locked} onClick={close}>Close category review</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

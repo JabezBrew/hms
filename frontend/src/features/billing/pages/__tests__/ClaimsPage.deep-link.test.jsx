@@ -1,13 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import ClaimsPage from '../ClaimsPage';
 
 vi.mock('@/features/billing/hooks', () => ({
-  useClaims: () => ({
+  useClaims: ({ status }) => ({
     data: {
-      count: 1,
+      count: status === 'draft' ? 21 : 1,
+      count_exact: status !== 'draft',
+      next: status === 'draft' ? 'more' : null,
       results: [
         {
           id: 'claim-1',
@@ -98,5 +101,33 @@ describe('ClaimsPage Omni Search deep links', () => {
     fireEvent.click(screen.getByRole('button', { name: /CLM-001/i }));
 
     expect(screen.getByTestId('location-probe')).toHaveTextContent('/billing/claims?claim=claim-1');
+  });
+
+  it('preserves page and filter on selection and dismisses the summary on new search', () => {
+    renderPage('/billing/claims?status=submitted&page=2');
+    fireEvent.click(screen.getByRole('button', { name: /CLM-001/i }));
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('status=submitted&page=2&claim=claim-1');
+    expect(screen.getByRole('region', { name: 'Selected claim' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search claims'), { target: { value: 'synthetic-search' } });
+    expect(screen.queryByRole('region', { name: 'Selected claim' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('location-probe').textContent).toBe('/billing/claims?status=submitted&page=1');
+  });
+
+  it('dismisses selected balances when changing status', async () => {
+    const user = userEvent.setup();
+    renderPage('/billing/claims?claim=claim-1');
+    screen.getByRole('combobox', { name: 'Claim status' }).focus();
+    await user.keyboard('{Enter}');
+    await user.click(await screen.findByRole('option', { name: 'Rejected' }));
+    expect(screen.queryByRole('region', { name: 'Selected claim' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('status=rejected');
+  });
+
+  it('labels a lower bound and closes the previous claim on page change', () => {
+    renderPage('/billing/claims?status=draft&claim=claim-1');
+    expect(screen.getByText('At least 21 claims found')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.queryByRole('region', { name: 'Selected claim' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('location-probe').textContent).toBe('/billing/claims?status=draft&page=2');
   });
 });

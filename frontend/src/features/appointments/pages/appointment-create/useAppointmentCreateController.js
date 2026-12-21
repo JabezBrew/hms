@@ -3,6 +3,7 @@ import { useSelectedService } from '../../services/useSelectedService';
 import { serviceName } from '../../services/presentation';
 import { useState, useEffect, useMemo, useLayoutEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -11,6 +12,7 @@ import { useDebounce } from '@/hooks/use-debounce';
 import { normalizeApiResults } from '@/lib/utils';
 import { appointmentsApi } from '@/features/appointments/api';
 import { useAppointmentTypes } from '@/features/appointments/hooks';
+import { invalidateBookingViews } from '../../hooks/useAppointmentQueries';
 import { useClinics } from '@/hooks/useOrganization';
 import { patientsApi } from '@/features/patients/api';
 import { referralsApi } from '@/features/referrals/api';
@@ -34,6 +36,7 @@ const EMPTY_CLINICS = [];
 
 export function useAppointmentCreateController() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { search, state: routeState } = useLocation();
   const initialData = useMemo(
     () => getAppointmentCreateInitialData(search, routeState),
@@ -189,7 +192,7 @@ export function useAppointmentCreateController() {
         ]);
 
         if (cancelled) return;
-        if (patientData) {
+        if (patientData && form.getValues('patientId') === initialData.patientId) {
           setPatients([patientData]);
         }
         if (Array.isArray(practitionersData) && practitionersData.length > 0) {
@@ -207,40 +210,33 @@ export function useAppointmentCreateController() {
     return () => {
       cancelled = true;
     };
-  }, [initialData.patientId, initialData.practitionerId]);
+  }, [form, initialData.patientId, initialData.practitionerId]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const searchForPatients = async () => {
-      if (!debouncedPatientQuery || debouncedPatientQuery.length < 2) {
-        setPatients([]);
-        return;
-      }
-
-      setIsLoadingPatients(true);
-      try {
-        const response = await patientsApi.searchPatients(debouncedPatientQuery);
-        if (!cancelled) {
-          setPatients(normalizeApiResults(response));
-        }
-      } catch {
-        if (!cancelled) {
+    if (watchPatientId) return;
+    if (patientSearchQuery.trim().length < 2 || patientSearchQuery !== debouncedPatientQuery) {
+      setPatients([]);
+      setIsLoadingPatients(false);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    setIsLoadingPatients(true);
+    patientsApi.searchPatients(debouncedPatientQuery, { signal })
+      .then(response => {
+        if (!signal.aborted) setPatients(normalizeApiResults(response));
+      })
+      .catch(error => {
+        if (!signal.aborted && error?.name !== 'AbortError') {
           setPatients([]);
+          toast.error('Patient search failed. Try again.');
         }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingPatients(false);
-        }
-      }
-    };
-
-    searchForPatients();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [debouncedPatientQuery]);
+      })
+      .finally(() => {
+        if (!signal.aborted) setIsLoadingPatients(false);
+      });
+    return () => controller.abort();
+  }, [debouncedPatientQuery, patientSearchQuery, watchPatientId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -288,7 +284,7 @@ export function useAppointmentCreateController() {
   };
 
   const handlePractitionerChange = (value, onChange) => {
-    onChange(value);
+    onChange(value ?? '');
     clearSelectedTime();
   };
 
@@ -303,7 +299,11 @@ export function useAppointmentCreateController() {
 
   const onSubmit = async (data) => {
     if (isRustV2ApiMode() && (!serviceEligibility.ready || catalogUnavailable)) { toast.error('Confirm an active service before booking.'); return; }
-    if (!selectedSlot) {
+    if (!selectedPatientName || data.patientId !== watchPatientId) {
+      form.setError('patientId', { message: 'Please select a patient' }, { shouldFocus: true });
+      return;
+    }
+    if (!selectedSlot || selectedSlot.id !== data.slotId) {
       toast.error('Please select a time slot');
       return;
     }
@@ -335,6 +335,7 @@ export function useAppointmentCreateController() {
           waitlistEntryId,
           appointmentData
         );
+        void invalidateBookingViews(queryClient);
         toast.success('Waitlist entry promoted to appointment');
         navigate(promotedEntry?.scheduled_appointment_id
           ? `/appointments/${promotedEntry.scheduled_appointment_id}`
@@ -343,6 +344,7 @@ export function useAppointmentCreateController() {
       }
 
       const result = await appointmentsApi.createAppointment(appointmentData);
+      void invalidateBookingViews(queryClient);
       if (result?.waitlisted) {
         toast.success('Clinic is full. Patient added to waitlist.', {
           description: result.waitlist_entry_id
@@ -376,7 +378,7 @@ export function useAppointmentCreateController() {
     (!requiresPractitioner || Boolean(watchPractitionerId)) &&
     (!selectedSlotRequiresOverbook || Boolean(watchOverbookReason?.trim()));
 
-  const navigateToAppointments = () => navigate('/appointments');
+  const navigateToAppointments = () => navigate(routeState?.fromPatientProfile === true ? -1 : '/appointments');
 
   return {
     serviceAvailable: serviceEligibility.ready && !catalogUnavailable,
@@ -405,6 +407,7 @@ export function useAppointmentCreateController() {
     selectedClinic,
     selectedPatientName,
     selectedPractitionerName,
+    selectedSlot,
     selectedSlotRequiresOverbook,
     selectedTypeName,
     setPatientSearchQuery,

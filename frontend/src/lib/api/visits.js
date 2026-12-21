@@ -4,7 +4,7 @@
 import { apiClient } from '../api-client';
 import { handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
-import { v2Api } from './v2/client';
+import { v2Api, v2ApiWithResponseValidation } from './v2/client';
 import {
   cacheCursorForNextPage as cacheScopedCursorForNextPage,
   resolveCursorPage as resolveScopedCursorPage,
@@ -487,10 +487,18 @@ export const triageApi = {
   triage: async (id, data, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const response = await v2Api.postTriageAssessment(
+        const acuity = data?.acuity || data?.priority || null;
+        const expected = options.expected;
+        const client = v2ApiWithResponseValidation(({ data: receipt }) => {
+          if (receipt?.id !== id || receipt.status !== 'completed' || (acuity && receipt.acuity !== acuity)
+            || (expected && (receipt.patient_id !== expected.patientId || receipt.visit_id !== expected.visitId))) {
+            throw new Error('Triage completion is unconfirmed. Check the queue before continuing.');
+          }
+        });
+        const response = await client.postTriageAssessment(
           { id },
           {
-            acuity: data?.acuity || data?.priority || null,
+            acuity,
             notes: data?.notes || data?.triage_notes || null,
           },
           { signal: options.signal || data?.signal },

@@ -1,16 +1,10 @@
 import * as z from 'zod';
 
 export const appointmentCreateFormSchema = z.object({
-  patientId: z.string({
-    error: issue => issue.input === undefined ? 'Please select a patient' : undefined,
-  }),
-  clinicId: z.string({
-    error: issue => issue.input === undefined ? 'Please select a clinic' : undefined,
-  }),
+  patientId: z.string({ error: 'Please select a patient' }).min(1, 'Please select a patient'),
+  clinicId: z.string({ error: 'Please select a clinic' }).min(1, 'Please select a clinic'),
   practitionerId: z.string().optional(),
-  appointmentTypeId: z.string({
-    error: issue => issue.input === undefined ? 'Please select an appointment type' : undefined,
-  }),
+  appointmentTypeId: z.string({ error: 'Please select an appointment type' }).min(1, 'Please select an appointment type'),
   slotId: z.string().optional(),
   description: z.string().optional(),
   comment: z.string().optional(),
@@ -74,7 +68,12 @@ export function getAppointmentCreateProgress({
 
 export function getPatientOption(patient) {
   if (patient?.name) {
-    return { label: patient.name, value: patient.id };
+    const mrn = patient.medical_record_number || patient.mrn;
+    const detail = [
+      mrn && `MRN ${mrn}`,
+      patient.date_of_birth && `DOB ${patient.date_of_birth}`,
+    ].filter(Boolean).join(' · ');
+    return { label: patient.name, value: patient.id, detail };
   }
 
   if (patient?.fhir_resource?.name?.[0]) {
@@ -138,7 +137,10 @@ export function getSelectedPatientName(patientId, patients) {
   const patient = patients.find((item) => matchesEntityId(item, patientId));
   if (!patient) return null;
 
-  if (patient?.name) return patient.name;
+  if (patient?.name) {
+    const { label, detail } = getPatientOption(patient);
+    return [label, detail].filter(Boolean).join(' · ');
+  }
 
   if (patient?.fhir_resource?.name?.[0]) {
     const given = patient.fhir_resource.name[0].given?.join(' ') || '';

@@ -15,7 +15,7 @@ export function useUrlEnumParam({
   const rawValue = searchParams.get(param);
   const value = valueSet.has(rawValue) ? rawValue : defaultValue;
 
-  const setValue = useCallback((nextValue) => {
+  const setValue = useCallback((nextValue, prepareNavigation) => {
     if (!valueSet.has(nextValue)) {
       return;
     }
@@ -31,7 +31,7 @@ export function useUrlEnumParam({
         params.delete(resetParam);
       });
       return params;
-    });
+    }, typeof prepareNavigation === 'function' ? prepareNavigation() : undefined);
   }, [defaultValue, omitDefault, param, resetParams, setSearchParams, valueSet]);
 
   return [value, setValue, searchParams, setSearchParams];

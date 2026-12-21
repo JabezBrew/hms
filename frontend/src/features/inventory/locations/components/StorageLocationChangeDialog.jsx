@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
+import { InventoryChangeFeedback } from '../../components/InventoryChangeFeedback';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -10,7 +10,6 @@ import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
 import { storageLocationApi } from '../api';
 import { errorCopy, prepareCommand, validName, LOCATION_TYPES, TEMPERATURE_ZONES } from '../model';
-
 const titles = { create: 'Create storage location', rename: 'Rename storage location', retire: 'Retire storage location', reactivate: 'Reactivate storage location' };
 function SavedResult({ controller, canWrite, canRecover, onDone, finishing }) {
   const receipt = controller.saved;
@@ -57,13 +56,24 @@ export function StorageLocationChangeDialog({ selection, open, onClose, access, 
     } finally { if (operation.current === abort) { operation.current = null; if (mounted.current) setPreparing(false); } }
   };
   const busy = preparing || controller.busy || finishing;
-  return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}><DialogHeader><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review a current exact location before submitting. Code, location type and temperature zone stay unchanged after creation. Active status changes are limited to unused locations.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}><DialogHeader className="pr-6"><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review a current exact location before submitting. Code, location type and temperature zone stay unchanged after creation. Active status changes are limited to unused locations.</DialogDescription></DialogHeader>
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <SavedResult {...{ controller, canWrite: access.canWrite, canRecover: access.canRecover }} onDone={onDone} finishing={finishing} /> : <form id="storage-location-change" onSubmit={prepare} className="grid gap-5">
+      {selection.location && !review && (
+        <p className="text-sm font-medium [overflow-wrap:anywhere]">
+          {selection.location.name} ({selection.location.code}) · Version {selection.location.version}
+        </p>
+      )}
       {(selection.action === 'create' || selection.action === 'rename') && <div className="grid gap-2"><Label htmlFor="storage-location-name">Location name</Label><Input id="storage-location-name" value={fields.name} onChange={event => change({ name: event.target.value })} disabled={busy} required autoComplete="off" /><p className="text-xs text-muted-foreground">Up to 160 UTF-8 bytes; no leading or trailing spaces or control characters.</p></div>}
       {selection.action === 'create' && <><div className="grid gap-2"><Label htmlFor="storage-location-code">Permanent code</Label><Input id="storage-location-code" value={fields.code} onChange={event => change({ code: event.target.value })} disabled={busy} required maxLength={48} pattern="[A-Za-z0-9_-]+" autoComplete="off" /><p className="text-xs text-muted-foreground">Up to 48 letters, numbers, underscores or hyphens.</p></div><div className="grid gap-2"><Label htmlFor="storage-location-type">Permanent location type</Label><Select value={fields.location_type} onValueChange={location_type => change({ location_type })} disabled={busy}><SelectTrigger id="storage-location-type"><SelectValue placeholder="Choose a type" /></SelectTrigger><SelectContent><SelectGroup>{Object.entries(LOCATION_TYPES).map(([value,label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select></div><div className="grid gap-2"><Label htmlFor="storage-location-temperature">Permanent temperature zone</Label><Select value={fields.temperature_zone} onValueChange={temperature_zone => change({ temperature_zone })} disabled={busy}><SelectTrigger id="storage-location-temperature"><SelectValue placeholder="Choose a temperature zone" /></SelectTrigger><SelectContent><SelectGroup>{Object.entries(TEMPERATURE_ZONES).map(([value,label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select><p className="text-xs text-muted-foreground">The controlled temperature zone is a storage classification; it does not grant controlled-substance authority.</p></div></>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}{controller.error && <p role="alert" className="text-sm text-destructive">{controller.error}</p>}
-      {review && <><ReviewEvidence review={review} /><label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={value => setConsent(value === true)} disabled={busy} aria-label="I reviewed this exact storage-location change" /><span>I reviewed this exact change and its current location version.</span></label></>}
+      <InventoryChangeFeedback
+        {...{ error, review, consent, busy, setConsent }}
+        commandError={controller.error}
+        label="I reviewed this exact storage-location change"
+        acknowledgement="I reviewed this exact change and its current location version."
+      >
+        {review && <ReviewEvidence review={review} />}
+      </InventoryChangeFeedback>
     </form>}</div>
-    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">{!controller.locked && <Button type="submit" form="storage-location-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current location…' : 'Refresh and review change'}</Button>}{review && !controller.locked && <Button type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed change</Button>}<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close review</Button></DialogFooter>
+    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-3 [&>button]:h-auto [&>button]:min-h-9 [&>button]:whitespace-normal">{!controller.locked && <Button type="submit" form="storage-location-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current location…' : 'Refresh and review change'}</Button>}{review && !controller.locked && <Button type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed change</Button>}<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close review</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

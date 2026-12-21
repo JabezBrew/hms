@@ -3,11 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   usePatientChronicleStartup,
+  useRegisterPatient,
+  useUpdatePatient,
   usePatientCurrentContexts,
   usePatientHistory,
   usePatientIdentityLookup,
   usePatientIdentityLookupSession,
 } from '../usePatientQueries';
+import { omniSearchKeys } from '@/shared/lib/omniSearchKeys';
 import { patientsApi } from '@/features/patients/api';
 import { createClockHarness } from '@/features/laboratory/ordered-definition/__tests__/clockHarness';
 
@@ -18,6 +21,8 @@ vi.mock('@/features/patients/api', () => ({
     getPatientChronicleStartup: vi.fn(),
     getIdentityLookup: vi.fn(),
     lookupIdentity: vi.fn(),
+    registerPatient: vi.fn(),
+    updatePatient: vi.fn(),
   },
 }));
 
@@ -51,6 +56,23 @@ describe('usePatientQueries Rust V2 behavior', () => {
       strong_duplicate_found: false,
     });
     harness = await createClockHarness();
+  });
+
+  it('expires cached omni misses and previous identities after registration and changes', async () => {
+    const { queryClient, wrapper } = createWrapperWithClient();
+    const key = omniSearchKeys.results({ scope: 'current', q: 'Synthetic', limit: 5 });
+    const { result } = renderHook(() => ({
+      register: useRegisterPatient(),
+      update: useUpdatePatient(),
+    }), { wrapper });
+    queryClient.setQueryData(key, { patients: [] });
+    await act(async () => { await result.current.register.mutateAsync({}); });
+    expect(queryClient.getQueryState(key).isInvalidated).toBe(true);
+    queryClient.setQueryData(key, { patients: [{ id: 'patient-1' }] });
+    await act(async () => {
+      await result.current.update.mutateAsync({ id: 'patient-1', data: { first_name: 'New' } });
+    });
+    expect(queryClient.getQueryState(key).isInvalidated).toBe(true);
   });
 
   it('threads React Query AbortSignal into patient history reads', async () => {

@@ -296,6 +296,7 @@ export function AppointmentDetailHeader({
               <h1 className="font-display text-3xl sm:text-4xl text-foreground tracking-tight">
                 {patient.name}
               </h1>
+              {appointment.patient_mrn && <p className="font-mono text-sm text-muted-foreground">MRN {appointment.patient_mrn}</p>}
 
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-muted-foreground">
                 <span className="flex items-center gap-1.5 font-mono text-sm">
@@ -307,7 +308,7 @@ export function AppointmentDetailHeader({
                   {startDate ? format(startDate, 'h:mm a') : 'N/A'} - {endDate ? format(endDate, 'h:mm a') : 'N/A'}
                 </span>
                 <span className="font-mono text-sm">
-                  <span className="text-foreground">{getAppointmentDuration(startDate, endDate)}</span>
+                  <span className="text-foreground">{getAppointmentDuration(startDate, endDate)} reserved</span>
                 </span>
               </div>
 

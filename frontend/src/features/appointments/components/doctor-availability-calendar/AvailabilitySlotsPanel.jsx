@@ -1,11 +1,8 @@
-import CalendarCheck from 'lucide-react/dist/esm/icons/calendar-check.js';
-import CalendarX from 'lucide-react/dist/esm/icons/calendar-x.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import format from 'date-fns/format';
 
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { slotAvailability } from './availabilityUtils';
@@ -13,6 +10,7 @@ import { slotAvailability } from './availabilityUtils';
 const LOADING_SLOT_KEYS = ['first', 'second', 'third', 'fourth'];
 
 function SlotCapacityBadge({ availability, isBooked }) {
+  if (availability.blocked) return <Badge variant="outline">Blocked</Badge>;
   if (availability.max > 1 && availability.remaining > 0) {
     return (
       <Badge
@@ -46,14 +44,17 @@ function SlotCapacityBadge({ availability, isBooked }) {
 function AvailabilitySlotButton({ isSelected, onClick, slot }) {
   const availability = slotAvailability(slot);
   const isBooked = !availability.selectable;
+  const isBlock = slot.mode === 'capacity_block';
+  const ended = Date.parse(slot.end) <= Date.now();
 
   return (
     <button
       type="button"
       onClick={() => onClick(slot)}
       disabled={isBooked}
+      aria-pressed={isSelected && !isBooked}
       className={cn(
-        'flex items-center justify-between rounded-lg border p-3 text-left transition-all',
+        'flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-left transition-colors',
         isBooked
           ? 'cursor-not-allowed border-rose-500/20 bg-rose-500/5 text-rose-600/60'
           : availability.overbook
@@ -62,16 +63,21 @@ function AvailabilitySlotButton({ isSelected, onClick, slot }) {
         isSelected && !isBooked && 'ring-2 ring-primary ring-offset-2'
       )}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         <Clock className={cn(
           'size-4',
           isBooked ? 'text-rose-400' : availability.overbook ? 'text-amber-500' : 'text-emerald-500'
         )} />
-        <span className="font-mono text-sm">
+        <span className="font-mono text-sm whitespace-nowrap">
           {format(new Date(slot.start), 'h:mm a')} - {format(new Date(slot.end), 'h:mm a')}
         </span>
       </div>
       <SlotCapacityBadge availability={availability} isBooked={isBooked} />
+      {(isBlock || ended) && (
+        <span className="basis-full text-xs">
+          {[isBlock && 'Session window', ended && 'Already ended'].filter(Boolean).join(' · ')}
+        </span>
+      )}
     </button>
   );
 }
@@ -107,48 +113,31 @@ export function AvailabilitySlotsPanel({
   selectedSlotId,
 }) {
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="font-semibold text-foreground">
-            {format(selectedDate, 'EEEE, MMMM d')}
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            {selectedDateSlots.length > 0
-              ? `${capacitySummary.totalRemaining} remaining, ${capacitySummary.totalBooked} booked${capacitySummary.totalOverbookRemaining > 0 ? `, ${capacitySummary.totalOverbookRemaining} overbook` : ''}`
-              : 'No scheduled slots'
-            }
-          </p>
-        </div>
-        {selectedDateSlots.length > 0 && (
-          <div className="flex gap-2">
-            <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-600">
-              <CalendarCheck className="mr-1 size-3" />
-              {capacitySummary.totalRemaining}
-            </Badge>
-            <Badge variant="outline" className="border-rose-500/30 bg-rose-500/10 text-rose-600">
-              <CalendarX className="mr-1 size-3" />
-              {capacitySummary.totalBooked}
-            </Badge>
-          </div>
-        )}
+    <div className="min-w-0 space-y-4">
+      <div>
+        <h3 className="font-semibold text-foreground">
+          {format(selectedDate, 'EEEE, MMMM d')}
+        </h3>
+        <p className="text-sm text-muted-foreground">
+          {selectedDateSlots.length > 0
+            ? `${capacitySummary.totalRemaining} remaining, ${capacitySummary.totalBooked} booked${capacitySummary.totalOverbookRemaining > 0 ? `, ${capacitySummary.totalOverbookRemaining} overbook` : ''}`
+            : 'No scheduled slots'
+          }
+        </p>
       </div>
-
       {isLoading ? (
         <AvailabilitySlotsLoading />
       ) : selectedDateSlots.length > 0 ? (
-        <ScrollArea className="h-[350px] rounded-xl border border-border/50 p-3">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {selectedDateSlots.map((slot) => (
-              <AvailabilitySlotButton
-                key={slot.id}
-                isSelected={selectedSlotId === slot.id}
-                onClick={handleSlotClick}
-                slot={slot}
-              />
-            ))}
-          </div>
-        </ScrollArea>
+        <div className="grid max-h-[26rem] grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-2 overflow-y-auto p-1">
+          {selectedDateSlots.map((slot) => (
+            <AvailabilitySlotButton
+              key={slot.id}
+              isSelected={selectedSlotId === slot.id}
+              onClick={handleSlotClick}
+              slot={slot}
+            />
+          ))}
+        </div>
       ) : (
         <AvailabilitySlotsEmpty />
       )}

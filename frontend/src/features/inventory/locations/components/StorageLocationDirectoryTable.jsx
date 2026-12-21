@@ -4,7 +4,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { LOCATION_TYPES, TEMPERATURE_ZONES } from '../model';
 
 export function StorageLocationDirectoryTable({ rows, onSelect, disabled, canManage, onStock }) {
-  return <Table aria-label="Storage locations" selectionMode="none">
+  return <Table aria-label="Storage locations" selectionMode="none" stickyColumn={1}>
     <TableHeader>
       <TableColumn id="location" isRowHeader>Location</TableColumn>
       <TableColumn id="classification">Storage classification</TableColumn>

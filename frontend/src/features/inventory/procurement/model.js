@@ -1,4 +1,8 @@
 import { hashQueryValue } from '@/shared/lib/privateQueryKey'
+import { validId } from '../catalog/model'
+
+export const eligibleItem = row => Boolean(validId(row?.id) && row.controlled === false && !row.is_controlled
+  && ['medication', 'supply'].includes(row.item_type) && row.unit?.trim() && row.name?.trim())
 
 export const procurementKeys = {
   all: scope => ['inventory-procurement', scope],
@@ -7,6 +11,7 @@ export const procurementKeys = {
   postedDeliveries: (scope, id, cursor) => [...procurementKeys.all(scope), 'posted-deliveries', id, hashQueryValue(cursor)],
   location: (scope, id) => [...procurementKeys.all(scope), 'location', id],
   lookup: (scope, source, term) => [...procurementKeys.all(scope), 'lookup', source, hashQueryValue(term)],
+  selection: (scope, ids) => ['inventory-requisition-selection', scope, ...ids],
 }
 
 export const stages = {

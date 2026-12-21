@@ -19,6 +19,7 @@ import {
   buildSearchResultMeta,
   countActiveFilters,
   createEmptyFilters,
+  getAgeRangeError,
   getPatientId,
 } from '@/features/patients/chronicle-list/registryHelpers';
 import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess';
@@ -58,8 +59,8 @@ function serializeFilters(filters) {
     attending: filters.attending?.id
       ? { id: filters.attending.id, name: filters.attending.name || '' }
       : null,
-    ageMin: filters.ageMin || '',
-    ageMax: filters.ageMax || '',
+    ageMin: /^\d+$/.test(filters.ageMin) ? filters.ageMin : '',
+    ageMax: /^\d+$/.test(filters.ageMax) ? filters.ageMax : '',
   };
 }
 
@@ -80,8 +81,8 @@ function hydrateFilters(value) {
     attending: value.attending?.id
       ? { id: value.attending.id, name: value.attending.name || '' }
       : null,
-    ageMin: value.ageMin ? String(value.ageMin).replace(/[^\d]/g, '') : '',
-    ageMax: value.ageMax ? String(value.ageMax).replace(/[^\d]/g, '') : '',
+    ageMin: String(value.ageMin ?? ''),
+    ageMax: String(value.ageMax ?? ''),
   };
 }
 
@@ -97,14 +98,18 @@ function hydrateRegistryState(locationState) {
     };
   }
   const searchPage = Number.parseInt(String(persisted.searchPage || 1), 10);
+  const appliedFilters = hydrateFilters(persisted.appliedFilters);
+  const invalidRange = Boolean(getAgeRangeError(appliedFilters));
   return {
     searchQuery: typeof persisted.searchQuery === 'string' ? persisted.searchQuery : '',
     searchOrdering: typeof persisted.searchOrdering === 'string'
       ? persisted.searchOrdering
       : DEFAULT_SEARCH_ORDERING,
-    searchPage: Number.isFinite(searchPage) && searchPage > 0 ? searchPage : 1,
-    draftFilters: hydrateFilters(persisted.draftFilters),
-    appliedFilters: hydrateFilters(persisted.appliedFilters),
+    searchPage: !invalidRange && Number.isFinite(searchPage) && searchPage > 0 ? searchPage : 1,
+    // Let the user correct a range saved by an older client without replaying it.
+    filtersOpen: invalidRange,
+    draftFilters: invalidRange ? appliedFilters : hydrateFilters(persisted.draftFilters),
+    appliedFilters: invalidRange ? { ...appliedFilters, ageMin: '', ageMax: '' } : appliedFilters,
   };
 }
 
@@ -130,7 +135,7 @@ const PatientChronicleListPage = () => {
   const [searchQuery, setSearchQuery] = useState(initialRegistryState.searchQuery);
   const [searchOrdering, setSearchOrdering] = useState(initialRegistryState.searchOrdering);
   const [searchPage, setSearchPage] = useState(initialRegistryState.searchPage);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(initialRegistryState.filtersOpen ?? false);
   const [draftFilters, setDraftFilters] = useState(initialRegistryState.draftFilters);
   const [appliedFilters, setAppliedFilters] = useState(initialRegistryState.appliedFilters);
   const locationStateRef = useRef(routeState || {});
@@ -219,6 +224,7 @@ const PatientChronicleListPage = () => {
   };
 
   const handleApplyFilters = () => {
+    if (getAgeRangeError(draftFilters)) return;
     setAppliedFilters(draftFilters);
     setSearchPage(1);
     setFiltersOpen(false);

@@ -54,11 +54,58 @@ export function toUtcIso(date, time) {
   return new Date(`${date}T${time}:00`).toISOString();
 }
 
+// Rust computes remaining_capacity across the session's actual slots, including
+// exceptions. The bounded exception list can add context, never grant capacity.
+export function sessionOverview(sessions, exceptions) {
+  const blockedBySession = new Map();
+  const blockedByPractitioner = new Map();
+  for (const exception of exceptions) {
+    const index = exception.session_id ? blockedBySession : blockedByPractitioner;
+    const key = exception.session_id || exception.practitioner_user_id;
+    if (!key) continue;
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(exception);
+  }
+
+  const overlaps = new Set();
+  const latestByClinic = new Map();
+  let remainingCapacity = 0;
+  // The sessions endpoint orders by start time. Keep the furthest end time
+  // per clinic to catch nested windows and exclude adjacent [start,end) pairs.
+  const rows = sessions.map((session) => {
+    const start = Date.parse(session.starts_at);
+    const end = Date.parse(session.ends_at);
+    const blocks = (exception) => {
+      const from = Date.parse(exception.starts_at);
+      const until = Date.parse(exception.ends_at);
+      return session.mode === 'fixed_slot'
+        ? from <= start && until >= end
+        : from < end && until > start;
+    };
+    const blocked = Boolean(blockedBySession.get(session.id)?.some(blocks)
+      || blockedByPractitioner.get(session.practitioner_user_id)?.some(blocks));
+    if (session.is_active && !blocked) {
+      remainingCapacity += Math.max(0, session.remaining_capacity || 0);
+      if (session.clinic_id) {
+        const prior = latestByClinic.get(session.clinic_id);
+        if (prior && start < prior.end) {
+          overlaps.add(prior.id);
+          overlaps.add(session.id);
+        }
+        if (!prior || end > prior.end) latestByClinic.set(session.clinic_id, { id: session.id, end });
+      }
+    }
+    return blocked ? { ...session, blocked, remaining_capacity: 0, overbook_remaining: 0 } : session;
+  });
+  return { remainingCapacity, rows, overlaps };
+}
+
 export function sessionStatus(session) {
   if (!session?.is_active) return 'cancelled';
+  if (session.blocked) return 'blocked';
   if ((session.remaining_capacity || 0) > 0) return 'open';
   if ((session.overbook_remaining || 0) > 0) return 'overbook';
-  return 'full';
+  return 'no availability';
 }
 
 export function statusClass(status) {
@@ -67,7 +114,8 @@ export function statusClass(status) {
       return 'badge-chronicle-emerald';
     case 'overbook':
       return 'badge-chronicle-amber';
-    case 'full':
+    case 'no availability':
+    case 'blocked':
       return 'badge-chronicle-rose';
     default:
       return 'bg-muted text-muted-foreground';

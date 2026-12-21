@@ -706,6 +706,8 @@ async fn scheduling_sessions_are_backend_authoritative_and_arrivals_create_visit
         .find(|slot| slot["session_id"] == practitioner_session_id)
         .expect("practitioner session slot is returned");
     assert_eq!(practitioner_slot["status"], "busy-unavailable");
+    assert_eq!(practitioner_slot["capacity"]["remaining"], 0);
+    assert_eq!(practitioner_slot["capacity"]["overbook_remaining"], 0);
 
     let practitioner_exception_booking = app
         .clone()
@@ -764,6 +766,63 @@ async fn scheduling_sessions_are_backend_authoritative_and_arrivals_create_visit
         practitioner_appointment_body["data"]["appointment"]["practitioner_user_id"],
         practitioner_user_id.to_string()
     );
+
+    // The booking from 10:15 to 10:45 overlaps two slots of another session
+    // for the same practitioner. Neither slot can accept even an overbooking.
+    let parallel = fixture_json_post(
+        &app,
+        Some(&access_token),
+        "/api/v2/scheduling/sessions",
+        json!({
+            "clinic_id": clinic_id,
+            "practitioner_user_id": practitioner_user_id,
+            "owner_type": "practitioner",
+            "owner_id": practitioner_user_id,
+            "name": "Parallel fixed slots",
+            "mode": "fixed_slot",
+            "slot_minutes": 30,
+            "starts_at": "2026-06-04T10:00:00Z",
+            "ends_at": "2026-06-04T11:30:00Z",
+            "capacity": 2,
+            "allow_overbooking": true,
+            "overbook_limit": 1
+        }),
+    )
+    .await;
+    assert_eq!(parallel.status(), StatusCode::OK);
+    let parallel = json_body(parallel).await;
+    assert_eq!(parallel["data"]["booked_count"], 0);
+    assert_eq!(parallel["data"]["remaining_capacity"], 2);
+    assert_eq!(parallel["data"]["overbook_remaining"], 3);
+
+    let availability = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/api/v2/scheduling/availability?start_date=2026-06-04&practitioner_user_id={practitioner_user_id}&limit=20"
+            ))
+            .header(AUTHORIZATION, auth_header.clone())
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(availability.status(), StatusCode::OK);
+    let availability = json_body(availability).await;
+    let slots: Vec<_> = availability["data"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|slot| slot["session_id"] == parallel["data"]["id"])
+        .collect();
+    assert_eq!(slots.len(), 3);
+    for slot in &slots[..2] {
+        assert_eq!(slot["status"], "busy-unavailable");
+        assert_eq!(slot["capacity"]["remaining"], 0);
+        assert_eq!(slot["capacity"]["overbook_remaining"], 0);
+    }
+    assert_eq!(slots[2]["status"], "free");
+    assert_eq!(slots[2]["capacity"]["remaining"], 2);
 
     let manual_without_reason = app
         .clone()
@@ -1075,4 +1134,165 @@ async fn scheduling_sessions_are_backend_authoritative_and_arrivals_create_visit
         .await
         .expect("limited scheduling list denial succeeds");
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn fixed_session_totals_exclude_exceptions_and_rescheduling_respects_patient_time() {
+    let app = app().await;
+    let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+    let send = |method: Method, path: &str, body: Value| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+
+    let clinics = json_body(
+        send(Method::GET, "/api/v2/clinics?limit=1", Value::Null)
+            .await
+            .unwrap(),
+    )
+    .await;
+    let clinic = clinics["data"][0]["id"].as_str().unwrap();
+    let patients = json_body(
+        send(Method::GET, "/api/v2/patients?limit=1", Value::Null)
+            .await
+            .unwrap(),
+    )
+    .await;
+    let patient = patients["data"][0]["id"].as_str().unwrap();
+    let created = send(
+        Method::POST,
+        "/api/v2/scheduling/sessions",
+        json!({
+            "name":"Synthetic fixed slots", "mode":"fixed_slot", "slot_minutes":30,
+            "clinic_id":clinic, "owner_type":"clinic", "owner_id":clinic,
+            "capacity":20, "allow_overbooking":true, "overbook_limit":1,
+            "starts_at":"2032-04-12T08:00:00Z", "ends_at":"2032-04-12T12:00:00Z"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let created = json_body(created).await;
+    let session = created["data"]["id"].as_str().unwrap();
+    assert_eq!(created["data"]["capacity"], 20);
+    assert_eq!(created["data"]["remaining_capacity"], 160);
+    assert_eq!(created["data"]["overbook_remaining"], 168);
+
+    let book = |start: &str, end: &str| {
+        send(
+            Method::POST,
+            "/api/v2/scheduling/appointments/book",
+            json!({
+                "patient_id":patient, "clinic_id":clinic, "session_id":session,
+                "starts_at":start, "ends_at":end
+            }),
+        )
+    };
+    let first = book("2032-04-12T08:00:00Z", "2032-04-12T08:30:00Z")
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = json_body(first).await;
+    let first_path = format!(
+        "/api/v2/appointments/{}",
+        first["data"]["appointment"]["id"].as_str().unwrap()
+    );
+    let adjacent = book("2032-04-12T08:30:00Z", "2032-04-12T09:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(adjacent.status(), StatusCode::OK);
+    let duplicate = book("2032-04-12T08:30:00Z", "2032-04-12T09:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(duplicate).await["error"]["code"],
+        "appointment_patient_overlap"
+    );
+
+    let moved = send(
+        Method::PATCH,
+        &first_path,
+        json!({
+            "starts_at":"2032-04-12T08:30:00Z", "ends_at":"2032-04-12T09:00:00Z"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(moved).await["error"]["code"],
+        "appointment_patient_overlap"
+    );
+
+    let blocked = send(
+        Method::POST,
+        "/api/v2/scheduling/exceptions",
+        json!({
+            "session_id":session, "reason":"Synthetic pause",
+            "starts_at":"2032-04-12T09:00:00Z", "ends_at":"2032-04-12T09:30:00Z"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(blocked.status(), StatusCode::OK);
+    let moved = send(
+        Method::PATCH,
+        &first_path,
+        json!({
+            "starts_at":"2032-04-12T09:00:00Z", "ends_at":"2032-04-12T09:30:00Z"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.status(), StatusCode::CONFLICT);
+    let available = json_body(
+        send(
+            Method::GET,
+            &format!("/api/v2/scheduling/availability?start_date=2032-04-12&clinic_id={clinic}"),
+            Value::Null,
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    let slots: Vec<_> = available["data"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|slot| slot["session_id"] == session)
+        .collect();
+    assert_eq!(slots.len(), 8);
+    assert_eq!(slots[0]["capacity"]["remaining"], 19);
+    assert_eq!(slots[1]["capacity"]["remaining"], 19);
+    assert_eq!(slots[2]["status"], "busy-unavailable");
+    assert_eq!(slots[2]["capacity"]["remaining"], 0);
+    assert_eq!(slots[2]["capacity"]["overbook_remaining"], 0);
+    assert_eq!(slots[3]["capacity"]["remaining"], 20);
+    let sessions = json_body(
+        send(
+            Method::GET,
+            &format!("/api/v2/scheduling/sessions?date=2032-04-12&clinic_id={clinic}"),
+            Value::Null,
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    let listed = sessions["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == session)
+        .unwrap();
+    assert_eq!(listed["booked_count"], 2);
+    assert_eq!(listed["remaining_capacity"], 138);
+    assert_eq!(listed["overbook_remaining"], 145);
 }

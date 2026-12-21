@@ -70,7 +70,9 @@ vi.mock('@/features/patients/hooks/usePatientQueries', () => ({
 }));
 
 vi.mock('@/features/wards/components/BedAssignment', () => ({
-  BedAssignment: () => <div>Bed assignment control</div>,
+  BedAssignment: ({ onBedSelect, selectedBedId }) => (
+    <button type="button" onClick={() => onBedSelect(selectedBedId ? null : { id: 'bed-1' })}>Bed assignment control</button>
+  ),
 }));
 
 vi.mock('@/features/admissions/hooks/useAdmissionCaseQueries', () => ({
@@ -127,7 +129,16 @@ describe('AdmissionCaseDetailPage Rust V2 guards', () => {
     expect(
       screen.getByText(/admission task clearance and intake completion are not available for this deployment yet/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /cancel case/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancel case/i })).not.toBeInTheDocument();
+  });
+
+  it.each(['discharged', 'cancelled', 'discharge_pending', 'admitted'])('withholds placement, activation and cancellation for %s', (status) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    mockAdmissionCase = { ...baseAdmissionCase, status, active_reservation: null, can_activate: true };
+    useAuth.mockReturnValue({ user: { user_type: 'admin', permissions: ['admission.manage'] } });
+    renderPage();
+    expect(screen.queryByRole('button', { name: /cancel case|activate admission|reserve selected bed/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Bed assignment control')).not.toBeInTheDocument();
   });
 
   it('hands off the exact Ready case to Chronicle for explicitly authorized full clinical users', () => {
@@ -162,6 +173,21 @@ describe('AdmissionCaseDetailPage Rust V2 guards', () => {
     expect(screen.getByRole('button', { name: /complete intake/i })).toBeInTheDocument();
   });
 
+  it('does not silently auto-assign another bed when a specific bed is selected', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    mockAdmissionCase = { ...baseAdmissionCase, status: 'ready_for_activation', can_activate: true, active_reservation: null, tasks: [] };
+    useAuth.mockReturnValue({ user: { user_type: 'staff', adminAccess: { capabilities: ['admission.manage'] } } });
+    renderPage();
+    const activate = screen.getByRole('button', { name: /activate admission/i });
+    expect(activate).toBeEnabled();
+    expect(screen.getByText(/first available bed/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Bed assignment control'));
+    expect(activate).toBeDisabled();
+    expect(screen.getByRole('button', { name: /reserve selected bed/i })).toBeEnabled();
+    fireEvent.click(screen.getByText('Bed assignment control'));
+    expect(activate).toBeEnabled();
+  });
+
   it('allows Rust V2 capability-based users to activate admission cases', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     mockAdmissionCase = {
@@ -188,5 +214,6 @@ describe('AdmissionCaseDetailPage Rust V2 guards', () => {
     renderPage();
 
     expect(screen.getByRole('button', { name: /activate admission/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel case/i })).toBeInTheDocument();
   });
 });

@@ -1300,6 +1300,39 @@ pub async fn list_patient_registration_validation_rules(
         .collect())
 }
 
+// Publish the single changed identity in the same SQL statement as the registry
+// write. Returning the registry row preserves the existing mutation contract.
+macro_rules! with_patient_search_document {
+    ($mutation:literal) => {
+        concat!(
+            "WITH patient_source AS (",
+            $mutation,
+            "), refreshed AS (",
+            include_str!("patient_search_document.sql"),
+            " ON CONFLICT (facility_id, resource_type, resource_id) DO UPDATE SET
+                patient_id = EXCLUDED.patient_id,
+                patient_code = EXCLUDED.patient_code,
+                patient_name = EXCLUDED.patient_name,
+                patient_date_of_birth = EXCLUDED.patient_date_of_birth,
+                title = EXCLUDED.title,
+                subtitle = EXCLUDED.subtitle,
+                route_path = EXCLUDED.route_path,
+                status_label = EXCLUDED.status_label,
+                feature_key = EXCLUDED.feature_key,
+                permission_code = EXCLUDED.permission_code,
+                requires_patient_demographics = EXCLUDED.requires_patient_demographics,
+                search_text = EXCLUDED.search_text,
+                rank_boost = EXCLUDED.rank_boost,
+                source_updated_at = EXCLUDED.source_updated_at,
+                occurred_at = EXCLUDED.occurred_at,
+                metadata = EXCLUDED.metadata,
+                is_active = EXCLUDED.is_active,
+                indexed_at = now()
+            ) SELECT * FROM patient_source"
+        )
+    };
+}
+
 pub async fn update_patient(
     pool: &PgPool,
     patient: PatientUpdate,
@@ -1394,7 +1427,7 @@ pub async fn update_patient(
 
     let row = observe_db_query(
         "patient.registry.update",
-        sqlx::query_as::<_, PatientRow>(
+        sqlx::query_as::<_, PatientRow>(with_patient_search_document!(
             r#"
         UPDATE patients
         SET first_name = COALESCE($3, first_name),
@@ -1439,8 +1472,8 @@ pub async fn update_patient(
                   record_status_reason_code,
                   created_at,
                   updated_at
-        "#,
-        )
+        "#
+        ))
         .bind(patient.facility_id)
         .bind(patient.id)
         .bind(patient.first_name)
@@ -1547,7 +1580,7 @@ pub async fn create_patient(pool: &PgPool, patient: NewPatient) -> anyhow::Resul
 
     let row = observe_db_query(
         "patient.registry.create",
-        sqlx::query_as::<_, PatientRow>(
+        sqlx::query_as::<_, PatientRow>(with_patient_search_document!(
             r#"
         INSERT INTO patients (
             id,
@@ -1576,8 +1609,8 @@ pub async fn create_patient(pool: &PgPool, patient: NewPatient) -> anyhow::Resul
                   record_status_reason_code,
                   created_at,
                   updated_at
-        "#,
-        )
+        "#
+        ))
         .bind(patient.id)
         .bind(patient.facility_id)
         .bind(&patient.patient_code)

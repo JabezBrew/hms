@@ -281,6 +281,9 @@ export default function AdminDashboard() {
     [dashboardData.action_queue_top, moduleGate.enabledFeatures],
   );
   const generatedAt = dashboardData?.meta?.generated_at;
+  const metricsUnavailable = rustV2Mode && (
+    !Number.isFinite(Date.parse(generatedAt)) || dashboardData.meta?.stale
+  );
 
   const anyFetching = summaryQuery.isFetching
     || capacityQuery.isFetching
@@ -470,9 +473,11 @@ export default function AdminDashboard() {
             <OperationalPostureCard
               generatedAt={generatedAt}
               isLiveConnected={isLiveConnected}
-              isStale={Boolean(dashboardData?.meta?.stale || (rustV2Mode && dashboardData?.meta?.projection_fresh_at))}
+              isStale={!metricsUnavailable && Boolean(dashboardData?.meta?.stale || (rustV2Mode && dashboardData?.meta?.projection_fresh_at))}
+              metricsUnavailable={metricsUnavailable}
+              refreshRequested={dashboardData.meta?.refresh_queued}
             />
-            {rustV2Mode ? <NativeDashboardMetrics data={dashboardData} /> : <>
+            {rustV2Mode ? (!metricsUnavailable && <NativeDashboardMetrics data={dashboardData} />) : <>
               <MetricCardsGrid loading={summaryQuery.isLoading} metricCards={metricCards} />
               <AlertsAndQueue alerts={alerts} actionQueue={actionQueue} onNavigate={navigate} />
             </>}
@@ -540,16 +545,25 @@ function AdminDashboardActions({
   );
 }
 
-function OperationalPostureCard({ generatedAt, isLiveConnected, isStale }) {
+function OperationalPostureCard({ generatedAt, isLiveConnected, isStale, metricsUnavailable, refreshRequested }) {
+  const hasTimestamp = Number.isFinite(Date.parse(generatedAt));
   return (
     <Card className="gap-3 border-border bg-card py-4">
       <CardContent className="px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-1">
-            <p className="font-heading text-sm text-foreground">Current operational posture</p>
-            <p className="text-xs text-muted-foreground">
-              {generatedAt ? `Last updated ${formatTime(generatedAt)}` : 'Awaiting initial refresh'}
+          <div className="space-y-1" role="status">
+            <p className="font-heading text-sm text-foreground">
+              {metricsUnavailable
+                ? (hasTimestamp ? 'Dashboard metrics are out of date.' : 'Dashboard metrics are not available yet.')
+                : 'Current operational posture'}
             </p>
+            {hasTimestamp && <p className="text-xs text-muted-foreground">Last updated {formatTime(generatedAt)}</p>}
+            {metricsUnavailable && (
+              <p className="text-sm text-muted-foreground">
+                {refreshRequested ? 'A background update was requested. ' : ''}
+                Refresh to check again. If metrics stay unavailable, ask your administrator to check dashboard updates.
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <span
@@ -602,13 +616,6 @@ function MetricCardsGrid({ loading, metricCards }) {
 }
 
 function NativeDashboardMetrics({ data }) {
-  if (!Number.isFinite(Date.parse(data.meta?.generated_at))) {
-    return <p role="status" className="text-sm text-muted-foreground">Waiting for the first metrics update.</p>;
-  }
-  if (data.meta.stale) {
-    return <p role="status" className="text-sm text-muted-foreground">Dashboard metrics are out of date.</p>;
-  }
-
   const metricCards = (data.metrics || []).flatMap((metric) => {
     const { key, label, value } = metric || {};
     const icon = NATIVE_METRIC_ICONS.get(key);

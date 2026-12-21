@@ -133,7 +133,7 @@ pub async fn list_ward_board(
         );
         query.push_bind(pattern.to_lowercase());
         query.push(
-            r#" ESCAPE '\')
+            r#" ESCAPE '\'
                 )
                 OR EXISTS (
                     SELECT 1

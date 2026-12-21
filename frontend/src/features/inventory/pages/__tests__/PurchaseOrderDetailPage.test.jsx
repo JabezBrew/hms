@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { usePurchaseOrder } from '@/features/inventory/hooks';
 import PurchaseOrderDetailPage from '../PurchaseOrderDetailPage';
 
 vi.mock('@/features/inventory/hooks', () => ({
@@ -36,6 +37,25 @@ vi.mock('sonner', () => ({
 }));
 
 describe('PurchaseOrderDetailPage', () => {
+  afterEach(() => { delete window.__HMS_RUNTIME_CONFIG__; });
+
+  it('shows standalone status and supplier without fabricating item counts, prices or messages sent', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    usePurchaseOrder.mockReturnValue({ data: {
+      id: 'po-test', supplier_name: 'Test Supplier', status: 'approved', created_at: '2026-05-12T08:00:00Z',
+    } });
+    render(
+      <MemoryRouter initialEntries={['/inventory/purchase-orders/po-test?action=send']}>
+        <Routes>
+          <Route path="/inventory/purchase-orders/:id" element={<PurchaseOrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('dialog', { name: 'Mark as sent' })).toHaveAccessibleDescription(/contact the supplier separately/i);
+    expect(screen.getByText(/Line items and prices are unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText(/Items \(0\)|\$0\.00/)).toBeNull();
+  });
+
   it('shows the approve action for draft purchase orders', () => {
     render(
       <MemoryRouter initialEntries={['/inventory/purchase-orders/po-1']}>

@@ -156,6 +156,20 @@ impl UpdatePatientContactDetailsRequest {
             "emergency_contact_relationship",
             100,
         )?;
+        // Only check supplied values. A clear or an omitted legacy number is valid.
+        for (field, change) in [
+            ("phone_number", &self.phone_number),
+            ("emergency_contact_phone", &self.emergency_contact_phone),
+        ] {
+            if let Some(Some(number)) = change {
+                if !number.bytes().any(|byte| byte.is_ascii_digit()) {
+                    return Err(PatientContactValidationError {
+                        field,
+                        message: "Enter a phone number containing digits or clear the field.",
+                    });
+                }
+            }
+        }
         if self
             .email
             .as_ref()

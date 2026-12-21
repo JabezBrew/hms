@@ -42,6 +42,7 @@ import {
 import {
   initialExceptionForm,
   initialSessionForm,
+  sessionOverview,
   todayIso,
   toUtcIso,
 } from './appointments/appointmentsPageUtils';
@@ -104,12 +105,12 @@ const AppointmentsPage = () => {
   });
 
   const { data: services = [], isLoading: servicesLoading } = useSchedulingServices({ limit: 50 });
-  const { data: sessions = [], isLoading: sessionsLoading } = useSchedulingSessions({
+  const { data: sessions = [], isLoading: sessionsLoading, isError: sessionsFailed, refetch: reloadSessions } = useSchedulingSessions({
     date: today,
     limit: 50,
     ...(targetClinicId ? { clinic_id: targetClinicId } : {}),
   });
-  const { data: exceptions = [], isLoading: exceptionsLoading } = useSchedulingExceptions({
+  const { data: exceptions = [], isLoading: exceptionsLoading, isError: exceptionsFailed, refetch: reloadExceptions } = useSchedulingExceptions({
     start_date: today,
     end_date: today,
     limit: 50,
@@ -120,9 +121,9 @@ const AppointmentsPage = () => {
     staleTime: 60 * 1000,
   });
 
-  const remainingCapacity = useMemo(
-    () => sessions.reduce((total, session) => total + Math.max(0, session.remaining_capacity || 0), 0),
-    [sessions],
+  const { remainingCapacity, rows, overlaps } = useMemo(
+    () => sessionOverview(sessions, exceptions),
+    [sessions, exceptions],
   );
   const sessionsById = useMemo(
     () => new Map(sessions.map((session) => [session.id, session])),
@@ -203,6 +204,14 @@ const AppointmentsPage = () => {
     }
   };
 
+  const todayRows = sessionsFailed ? (
+    <PageState variant="error" fullHeight={false} title="Could not load today's capacity" action={() => reloadSessions()} />
+  ) : sessionsLoading ? (
+    <PageState variant="loading" fullHeight={false} className="min-h-0 rounded-md border border-border" />
+  ) : (
+    <SessionRows sessions={rows} overlaps={overlaps} emptyTitle="No sessions today" targetClinicId={targetClinicId} />
+  );
+
   return (
     <PageShell>
       {pageMeta}
@@ -221,54 +230,46 @@ const AppointmentsPage = () => {
 
       <div className="space-y-6 p-6">
         <AppointmentMetrics
-          remainingCapacity={remainingCapacity}
-          sessionCount={sessions.length}
+          remainingCapacity={sessionsLoading || sessionsFailed ? '—' : remainingCapacity}
+          sessionCount={sessionsLoading || sessionsFailed ? '—' : sessions.length}
           sessionsIcon={Calendar}
           capacityIcon={UsersRound}
         />
 
         <Tabs value={view} onValueChange={setView} className="w-full">
-          <TabsList className="h-auto rounded-md border border-border bg-card p-1">
-            <TabsTrigger value="today" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+          <TabsList aria-label="Schedule views" className="h-auto w-full flex-wrap gap-1 rounded-md border border-border bg-card p-1">
+            <TabsTrigger value="today" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <Clock className="size-4" />
               Today
             </TabsTrigger>
-            <TabsTrigger value="appointments" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+            <TabsTrigger value="appointments" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <Calendar className="size-4" />
               Appointments
             </TabsTrigger>
-            <TabsTrigger value="sessions" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+            <TabsTrigger value="sessions" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <Plus className="size-4" />
               Sessions
             </TabsTrigger>
-            <TabsTrigger value="templates" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+            <TabsTrigger value="templates" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <RefreshCw className="size-4" />
               Templates
             </TabsTrigger>
-            <TabsTrigger value="waitlist" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+            <TabsTrigger value="waitlist" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <ListChecks className="size-4" />
               Waitlist
             </TabsTrigger>
-            <TabsTrigger value="exceptions" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+            <TabsTrigger value="exceptions" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <CircleOff className="size-4" />
               Exceptions
             </TabsTrigger>
-            <TabsTrigger value="services" className="gap-2 rounded-sm px-4 py-2 font-mono text-xs">
+            <TabsTrigger value="services" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
               <Settings className="size-4" />
               Services
             </TabsTrigger>
           </TabsList>
 
           <TabsContent value="today" className="animate-chronicle-enter space-y-6 pt-6">
-            {sessionsLoading ? (
-              <PageState variant="loading" fullHeight={false} className="min-h-0 rounded-md border border-border" />
-            ) : (
-              <SessionRows
-                sessions={sessions}
-                emptyTitle="No sessions today"
-                targetClinicId={targetClinicId}
-              />
-            )}
+            {todayRows}
           </TabsContent>
 
           <TabsContent value="appointments" className="animate-chronicle-enter pt-6">
@@ -286,15 +287,7 @@ const AppointmentsPage = () => {
               onSubmit={handleCreateSession}
             />
 
-            {sessionsLoading ? (
-              <PageState variant="loading" fullHeight={false} className="min-h-0 rounded-md border border-border" />
-            ) : (
-              <SessionRows
-                sessions={sessions}
-                emptyTitle="No sessions match the selected day"
-                targetClinicId={targetClinicId}
-              />
-            )}
+            {todayRows}
           </TabsContent>
 
           <TabsContent value="templates" className="animate-chronicle-enter space-y-6 pt-6">
@@ -309,14 +302,9 @@ const AppointmentsPage = () => {
             <AppointmentWaitlist
               targetEntryId={targetWaitlistId}
               onPromote={(entry) => {
-                const params = new URLSearchParams({
-                  patient: entry.patient_id,
-                  waitlist: entry.id,
+                navigate('/appointments/create', {
+                  state: { patientId: entry.patient_id, waitlistId: entry.id },
                 });
-                if (entry.service) {
-                  params.set('comment', `Waitlist service: ${entry.service}`);
-                }
-                navigate(`/appointments/create?${params.toString()}`);
               }}
             />
           </TabsContent>
@@ -330,7 +318,9 @@ const AppointmentsPage = () => {
               onSubmit={handleCreateException}
             />
 
-            {exceptionsLoading ? (
+            {exceptionsFailed ? (
+              <PageState variant="error" fullHeight={false} title="Could not load blocked times" action={() => reloadExceptions()} />
+            ) : exceptionsLoading ? (
               <PageState variant="loading" fullHeight={false} className="min-h-0 rounded-md border border-border" />
             ) : (
               <ExceptionRows exceptions={exceptions} sessionsById={sessionsById} />

@@ -10,6 +10,7 @@ export default function DoctorAvailabilityCalendar({
   practitionerId,
   serviceId,
   onSlotSelect,
+  onDateChange,
 }) {
   const controller = useDoctorAvailabilityCalendarController({
     clinicId,
@@ -19,13 +20,15 @@ export default function DoctorAvailabilityCalendar({
   });
 
   return (
-    <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-4">
       <AvailabilityCalendarPanel
         availableDates={controller.availableDates}
         currentMonth={controller.currentMonth}
         goToNextMonth={controller.goToNextMonth}
         goToPreviousMonth={controller.goToPreviousMonth}
-        handleSelect={controller.handleSelect}
+        handleSelect={day => {
+          if (controller.handleSelect(day)) onDateChange?.();
+        }}
         isLoading={controller.isLoading}
         selectedDate={controller.selectedDate}
         setCurrentMonth={controller.setCurrentMonth}

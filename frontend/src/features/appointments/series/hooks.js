@@ -51,6 +51,15 @@ export function useSeriesWrite(operation) {
     try {
       const repository = operation === 'schedule' ? scheduledSeriesApi : seriesApi;
       const saved = await repository[operation](...frozen.current, { signal: controller.signal, currentMembership: state.unknown });
+      if (operation === 'cancel') {
+        // Invalidation alone would briefly show cached Booked actions on return.
+        const cancelled = new Set(saved.cancelled_appointment_ids);
+        client.removeQueries({
+          queryKey: appointmentKeys.details(),
+          type: 'inactive',
+          predicate: query => cancelled.has(query.state.data?.id),
+        });
+      }
       if (mounted.current) { set({ saved, unknown: false, recovered: state.unknown }); refresh(); }
       return saved;
     } catch (error) {

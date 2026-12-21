@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+import { InventoryChangeFeedback } from '../../components/InventoryChangeFeedback';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
@@ -44,11 +44,18 @@ export function CatalogChangeDialog({ selection, open, onClose, access, controll
  };
  const locked = controller.busy || finishing, busy = preparing || locked;
  const close = () => { if (locked) return; const abort = operation.current; operation.current = null; abort?.abort(); setPreparing(false); setReview(null); setConsent(false); onClose(); };
- return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review the current exact item revision before submitting. Stock, supplier, pricing and care records keep their recorded meaning.</DialogDescription></DialogHeader>
+ return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader className="pr-6"><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review the current exact item revision before submitting. Stock, supplier, pricing and care records keep their recorded meaning.</DialogDescription></DialogHeader>
  <div className="min-h-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <CatalogResult {...{ controller, access, onDone, finishing }} /> : <form id="inventory-catalog-change" className="grid min-w-0 gap-5" onSubmit={prepare}>
  <CatalogFields {...{ create, correct, selection, access, busy, fields, change, category, onDenied }} chooseCategory={value => { setCategory(value); setReview(null); setConsent(false); }} />
  {!metadata && <p className="break-words text-sm">{displayText(selection.item.name)} ({displayText(selection.item.code)}) · Unit: {displayText(selection.item.unit)} · Revision {selection.item.version}</p>}
- {error && <p role="alert" className="text-sm text-destructive">{error}</p>}{controller.error && <p role="alert">{controller.error}</p>}{review && <><ExactReview command={review} /><label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={value => setConsent(value === true)} disabled={busy} aria-label="I reviewed this exact catalog change" /><span>I reviewed this exact input, its current revision and its workflow consequences.</span></label></>}
- </form>}</div><DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">{!controller.locked && <Button type="submit" form="inventory-catalog-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current catalog…' : 'Refresh and review catalog change'}</Button>}{review && !controller.locked && <Button type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed catalog change</Button>}<Button type="button" variant="outline" disabled={locked} onClick={close}>Close catalog review</Button></DialogFooter>
+      <InventoryChangeFeedback
+        {...{ error, review, consent, busy, setConsent }}
+        commandError={controller.error}
+        label="I reviewed this exact catalog change"
+        acknowledgement="I reviewed this exact input, its current revision and its workflow consequences."
+      >
+        {review && <ExactReview command={review} />}
+      </InventoryChangeFeedback>
+ </form>}</div><DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-3 [&>button]:h-auto [&>button]:min-h-9 [&>button]:whitespace-normal">{!controller.locked && <Button type="submit" form="inventory-catalog-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current catalog…' : 'Refresh and review catalog change'}</Button>}{review && !controller.locked && <Button type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed catalog change</Button>}<Button type="button" variant="outline" disabled={locked} onClick={close}>Close catalog review</Button></DialogFooter>
  </DialogContent></Dialog>;
 }

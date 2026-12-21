@@ -25,9 +25,9 @@ afterAll(() => { for (const name of shims) delete Element.prototype[name]; });
 const oldRuntime = window.__HMS_RUNTIME_CONFIG__;
 const displayCurrency = new Intl.NumberFormat('en-GH', { style: 'currency', currency: 'GHS', minimumFractionDigits: 2 });
 
-function invoicePage() {
+function invoicePage(entry = '/billing/invoices/new?patient=patient-1') {
   return (
-    <MemoryRouter initialEntries={['/billing/invoices/new?patient=patient-1']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/billing/invoices/new" element={<InvoiceCreatePage />} />
         <Route path="/billing/invoices/:id" element={<p>Invoice recorded</p>} />
@@ -72,11 +72,29 @@ describe('InvoiceCreatePage Rust V2 bridge', () => {
     render(invoicePage());
 
     await waitFor(() => {
-      expect(patientsApi.getPatient).toHaveBeenCalledWith('patient-1');
+      expect(patientsApi.getPatient).toHaveBeenCalledWith('patient-1', { signal: expect.any(AbortSignal) });
     });
     expect(apiClient.get).not.toHaveBeenCalledWith('/patients/patient-1/');
     expect(await screen.findByText('Ama Mensah')).toBeInTheDocument();
     expect(screen.getByText('MRN: MRN-MAIN-2026-000001')).toBeInTheDocument();
+  });
+
+  it('loads only the patient from the admission handoff in private route state', async () => {
+    render(invoicePage({
+      pathname: '/billing/invoices/new',
+      state: { 'billing:invoicesPrivateFilters': { patientId: 'patient-1' } },
+    }));
+    expect(await screen.findByText('Ama Mensah')).toBeVisible();
+    expect(patientsApi.getPatient).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a mismatched patient during handoff', async () => {
+    render(invoicePage({
+      pathname: '/billing/invoices/new',
+      state: { 'billing:invoicesPrivateFilters': { patientId: 'another-patient' } },
+    }));
+    expect(await screen.findByText(/could not confirm the patient/i)).toBeVisible();
+    expect(screen.queryByText('Ama Mensah')).not.toBeInTheDocument();
   });
 
   it('shows one service and only fields supported by the Rust invoice contract', async () => {
