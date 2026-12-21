@@ -15,16 +15,16 @@ export function NhisClaimReceivables({ claim }) {
 
   return (
     <div className="space-y-2">
-      <Table aria-label="Claim receivables" size="sm" selectionMode="none">
+      <Table className="min-w-0!" aria-label="Claim receivables" size="sm" selectionMode="none">
         <TableHeader>
           <TableColumn id="balance" isRowHeader>Claim balance</TableColumn>
-          <TableColumn id="amount">Amount</TableColumn>
+          <TableColumn id="amount" className="text-right!">Amount</TableColumn>
         </TableHeader>
         <TableBody>
           {BALANCES.map(([key, label]) => (
             <TableRow key={key} id={key}>
               <TableCell>{label}</TableCell>
-              <TableCell className="tabular-nums">{formatNhisAmount(claim[key], claim.currency)}</TableCell>
+              <TableCell className="text-right! tabular-nums">{formatNhisAmount(claim[key], claim.currency)}</TableCell>
             </TableRow>
           ))}
         </TableBody>

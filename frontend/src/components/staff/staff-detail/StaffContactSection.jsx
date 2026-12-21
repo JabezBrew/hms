@@ -13,13 +13,13 @@ import { Input } from '@/components/ui/input';
 export function StaffContactSection({ form, isEditing, view }) {
   return (
     <section>
-      <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
+      <h2 className="font-heading text-base font-semibold text-foreground mb-2 flex items-center gap-2">
         <Mail className="size-5 text-muted-foreground" />
         Contact
       </h2>
-      <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
+      <div className="p-4 rounded-xl bg-card border border-border">
         {isEditing ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4">
             <FormField control={form.control} name="first_name" render={({ field }) => (
               <FormItem>
                 <FormLabel>First Name</FormLabel>
@@ -50,15 +50,15 @@ export function StaffContactSection({ form, isEditing, view }) {
             )} />
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4 sm:gap-6">
             <div className="flex items-center gap-3">
               <div className="size-10 rounded-lg bg-muted flex items-center justify-center shrink-0">
                 <Mail className="size-5 text-muted-foreground" />
               </div>
               <div className="min-w-0">
-                <p className="font-mono text-[10px] sm:text-xs uppercase tracking-wider text-muted-foreground">Email</p>
+                <p className="text-xs font-medium text-muted-foreground">Email</p>
                 {view.email ? (
-                  <a href={`mailto:${view.email}`} className="text-sm text-foreground hover:text-primary transition-colors truncate block">
+                  <a href={`mailto:${view.email}`} className="text-sm text-foreground hover:text-primary transition-colors [overflow-wrap:anywhere] block">
                     {view.email}
                   </a>
                 ) : (
@@ -71,9 +71,9 @@ export function StaffContactSection({ form, isEditing, view }) {
                 <Phone className="size-5 text-muted-foreground" />
               </div>
               <div className="min-w-0">
-                <p className="font-mono text-[10px] sm:text-xs uppercase tracking-wider text-muted-foreground">Phone</p>
+                <p className="text-xs font-medium text-muted-foreground">Phone</p>
                 {view.phone ? (
-                  <a href={`tel:${view.phone}`} className="text-sm text-foreground hover:text-primary transition-colors">
+                  <a href={`tel:${view.phone}`} className="text-sm text-foreground hover:text-primary transition-colors [overflow-wrap:anywhere]">
                     {view.phone}
                   </a>
                 ) : (

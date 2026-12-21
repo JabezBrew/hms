@@ -1,4 +1,3 @@
-import X from 'lucide-react/dist/esm/icons/x.js';
 import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Edit from 'lucide-react/dist/esm/icons/square-pen.js';
@@ -47,39 +46,12 @@ export function PatientInsurancePanel({ open, children }) {
       className={cn(
         'fixed inset-y-0 right-0 z-[100] w-full lg:w-[480px] bg-card border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-[var(--shadow-card)]',
-        open ? 'translate-x-0' : 'translate-x-full'
+        'flex flex-col',
+        open ? 'translate-x-0 shadow-[var(--shadow-card)]' : 'translate-x-full'
       )}
     >
       {children}
     </div>
-  );
-}
-
-export function PatientInsuranceHeader({ patientName, onClose }) {
-  return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-[10px] bg-secondary text-primary">
-          <Shield className="size-5" />
-        </div>
-        <div>
-          <h2 className="font-display text-xl text-foreground">Insurance</h2>
-          <p className="font-mono text-xs text-muted-foreground truncate max-w-[200px]">
-            {patientName}
-          </p>
-        </div>
-      </div>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={onClose}
-        aria-label="Close insurance panel"
-      >
-        <X className="size-4 mr-1.5" />
-        Close
-      </Button>
-    </header>
   );
 }
 
@@ -93,7 +65,7 @@ export function PatientInsuranceContent({
   onDeleteInsurance,
 }) {
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="min-h-0 flex-1 overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6">
       {isLoading ? (
         <PatientInsuranceLoading />
       ) : error ? (

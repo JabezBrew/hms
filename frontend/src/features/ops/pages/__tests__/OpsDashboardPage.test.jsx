@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HelmetProvider } from 'react-helmet-async'
 import { MemoryRouter } from 'react-router-dom'
@@ -233,6 +233,20 @@ describe('OpsDashboardPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
+  it('keeps insufficient telemetry distinct from a clean window', async () => {
+    const user = userEvent.setup()
+    for (const hook of [mockUseOpsOverview, mockUseOpsPerformance, mockUseOpsDatabase, mockUseOpsFrontend]) {
+      hook.mockReturnValue(queryState({ data: {} }))
+    }
+    renderOpsDashboard()
+
+    expect(screen.getByRole('button', { name: '15m', pressed: true })).toBeInTheDocument()
+    expect(screen.getByText('Waiting for performance samples')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /incidents/i }))
+    expect(screen.queryByText('Clear')).not.toBeInTheDocument()
+    expect(screen.getByText('Waiting for performance samples')).toBeInTheDocument()
+  })
+
   it('renders tabs and time-window controls without exposing raw telemetry or PHI', async () => {
     const user = userEvent.setup()
     const { container } = renderOpsDashboard()
@@ -270,6 +284,20 @@ describe('OpsDashboardPage', () => {
     expect(screen.getByText('Service Errors / Incidents')).toBeInTheDocument()
     expect(screen.getByText('Failed signals')).toBeInTheDocument()
     assertNoUnsafeText(container)
+  })
+
+  it('moves focus between sections without loading another drilldown until selected', async () => {
+    const user = userEvent.setup()
+    renderOpsDashboard()
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Routes' })).toHaveFocus())
+    expect(screen.getByRole('tabpanel', { name: 'Overview' })).toBeVisible()
+    expect(mockUseOpsPerformance).toHaveBeenLastCalledWith({ window: '15m' }, { enabled: false })
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('tabpanel', { name: 'Routes' })).toBeVisible()
+    expect(mockUseOpsPerformance).toHaveBeenLastCalledWith({ window: '15m' }, { enabled: true })
   })
 
   it('threads active tab and selected window into ops queries', async () => {

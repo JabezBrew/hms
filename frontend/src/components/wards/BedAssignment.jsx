@@ -1,7 +1,7 @@
+import Check from 'lucide-react/dist/esm/icons/check.js';
 import Info from 'lucide-react/dist/esm/icons/info.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -13,6 +13,10 @@ import { wardsApi } from '@/features/wards/api';
 import { useAvailableBeds } from '@/features/wards/hooks/useWardQueries';
 import { SectionSelector } from './SectionSelector';
 import { BedAmenityPicker } from './BedAmenityPicker';
+
+function hasBedRate(bed) {
+  return bed.total_rate != null && String(bed.total_rate).trim() !== '' && Number.isFinite(Number(bed.total_rate));
+}
 
 export function BedAssignment({
   onBedSelect,
@@ -108,7 +112,6 @@ function BedAssignmentContent({
   const requestIdRef = useRef(0);
   const { wards, selectedWard, loading, searchLoading, error, selectedSection, selectedAmenities } = state;
 
-  // Track if ward was pre-selected (to determine if we need ward search)
   const isWardPreSelected = !!wardId;
 
   // Build filter params for available beds query
@@ -183,7 +186,11 @@ function BedAssignmentContent({
 
   // Get ward options for search bar
   const wardOptions = useMemo(() => wards.map(ward => ({
-    label: `${ward.name} (${ward.available_beds_count} available) - ${ward.get_ward_type_display || ward.ward_type}`,
+    label: ward.name,
+    detail: [
+      ward.get_ward_type_display || ward.ward_type || ward.code,
+      ward.available_beds_count != null && `${ward.available_beds_count} available`,
+    ].filter(Boolean).join(' · '),
     value: ward.id
   })), [wards]);
 
@@ -201,21 +208,8 @@ function BedAssignmentContent({
     searchWards(value);
   };
 
-  // Get status color for a bed
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'available':
-        return 'bg-green-100 border-green-500 text-green-700';
-      case 'occupied':
-        return 'bg-red-100 border-red-500 text-red-700';
-      case 'reserved':
-        return 'bg-yellow-100 border-yellow-500 text-yellow-700';
-      case 'maintenance':
-        return 'bg-gray-100 border-gray-500 text-gray-700';
-      default:
-        return 'bg-gray-100 border-gray-500 text-gray-700';
-    }
-  };
+  const hasAnyRate = availableBeds.some(hasBedRate);
+  const chosenBed = availableBeds.find((bed) => bed.id === selectedBedId);
 
   // Get gender display text
   const getGenderDisplay = () => {
@@ -234,166 +228,140 @@ function BedAssignmentContent({
 
   if (error || bedsError) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-red-500">Error</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p>{error || bedsError?.message || 'An error occurred'}</p>
+      <Alert variant="destructive">
+        <AlertDescription>
+          <p>{error || bedsError?.message || 'Available beds could not be loaded.'}</p>
           <Button
+            type="button"
             variant="outline"
-            className="mt-4"
+            size="sm"
             onClick={() => window.location.reload()}
           >
-            Try Again
+            Reload page
           </Button>
-        </CardContent>
-      </Card>
+        </AlertDescription>
+      </Alert>
     );
   }
 
   return (
-    <Card className="border-border">
-      <CardHeader className="pb-4">
-        <CardTitle className="font-display text-xl">Assign Bed</CardTitle>
-        <CardDescription className="font-mono text-xs">
-          {isWardPreSelected
-            ? 'Select an available bed from the ward'
-            : 'Select a ward and then choose an available bed'}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* Gender compatibility alert */}
-        {patientGender && (
-          <Alert>
-            <Info className="size-4" aria-hidden="true" />
+    <div className="space-y-4">
+      {/* Gender compatibility alert */}
+      {patientGender && (
+        <Alert>
+          <Info className="size-4" aria-hidden="true" />
+          <AlertDescription>
+            Showing beds compatible with {getGenderDisplay()} patients. Gender-restricted sections are automatically filtered.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Ward selection */}
+      {(!isWardPreSelected || onWardChange) && <div className="space-y-2">
+        <label htmlFor="admission-ward" className="text-sm font-medium">
+          Ward
+        </label>
+        <SearchBar
+          id="admission-ward"
+          options={wardOptions}
+          value={selectedWard}
+          onChange={handleWardChange}
+          onInputChange={handleSearchInputChange}
+          placeholder="Search wards"
+          emptyMessage="No wards found. Try a different search term."
+          isLoading={searchLoading}
+        />
+      </div>}
+
+      {/* Advanced Filters */}
+      {showAdvancedFilters && selectedWard && (
+        <div className="space-y-3 p-4 border rounded-lg bg-muted/30">
+          <h4 className="text-sm font-semibold">Advanced Filters</h4>
+
+          {/* Section filter */}
+          <div className="space-y-2">
+            <span className="block text-sm font-medium">Section</span>
+            <SectionSelector
+              wardId={selectedWard}
+              value={selectedSection}
+              onValueChange={(sectionId) => dispatch({ type: 'select-section', sectionId })}
+              placeholder="All sections..."
+            />
+          </div>
+
+          {/* Amenities filter */}
+          <div className="space-y-2">
+            <span className="block text-sm font-medium">Required Amenities</span>
+            <BedAmenityPicker
+              selectedAmenities={selectedAmenities}
+              onSelectionChange={(amenities) => dispatch({ type: 'set-amenities', amenities })}
+              mode="filter"
+            />
+          </div>
+
+          {/* Clear filters */}
+          {(selectedSection || selectedAmenities.length > 0) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => dispatch({ type: 'clear-filters' })}
+              className="w-full"
+            >
+              Clear Filters
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Bed selection */}
+      {selectedWard && <div className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-1 text-sm">
+          <h3 className="font-medium">Available beds ({availableBeds.length})</h3>
+          {availableBeds.length > 0 && !hasAnyRate && <span className="text-muted-foreground">Nightly rates unavailable</span>}
+        </div>
+
+        {/* No compatible beds warning */}
+        {patientGender && availableBeds.length === 0 && selectedWard && (
+          <Alert variant="destructive">
+            <AlertTriangle className="size-4" aria-hidden="true" />
             <AlertDescription>
-              Showing beds compatible with {getGenderDisplay()} patients. Gender-restricted sections are automatically filtered.
+              No beds available that are compatible with {getGenderDisplay()} patients in this ward.
+              {selectedSection || selectedAmenities.length > 0
+                ? ' Try adjusting your filters.'
+                : ' Try selecting a different ward.'}
             </AlertDescription>
           </Alert>
         )}
 
-        {/* Ward selection */}
-        {(!isWardPreSelected || onWardChange) && <div className="space-y-2">
-          <label htmlFor="admission-ward" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-            {isWardPreSelected ? 'Ward' : 'Search for a Ward'}
-          </label>
-          <SearchBar
-            id="admission-ward"
-            options={wardOptions}
-            value={selectedWard}
-            onChange={handleWardChange}
-            onInputChange={handleSearchInputChange}
-            placeholder="Search for a ward by name, type, or description..."
-            emptyMessage="No wards found. Try a different search term."
-            isLoading={searchLoading}
-          />
-        </div>}
-
-        {/* Advanced Filters */}
-        {showAdvancedFilters && selectedWard && (
-          <div className="space-y-3 p-4 border rounded-lg bg-muted/30">
-            <h4 className="text-sm font-semibold">Advanced Filters</h4>
-
-            {/* Section filter */}
-	            <div className="space-y-2">
-	              <span className="block text-sm font-medium">Section</span>
-              <SectionSelector
-                wardId={selectedWard}
-                value={selectedSection}
-                onValueChange={(sectionId) => dispatch({ type: 'select-section', sectionId })}
-                placeholder="All sections..."
-              />
-            </div>
-
-            {/* Amenities filter */}
-	            <div className="space-y-2">
-	              <span className="block text-sm font-medium">Required Amenities</span>
-              <BedAmenityPicker
-                selectedAmenities={selectedAmenities}
-                onSelectionChange={(amenities) => dispatch({ type: 'set-amenities', amenities })}
-                mode="filter"
-              />
-            </div>
-
-            {/* Clear filters */}
-            {(selectedSection || selectedAmenities.length > 0) && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => dispatch({ type: 'clear-filters' })}
-                className="w-full"
+        {availableBeds.length === 0 ? (
+          !patientGender && <p className="text-sm text-muted-foreground">No available beds match your criteria.</p>
+        ) : (
+          <div role="group" aria-label="Available beds" className="grid grid-cols-[repeat(auto-fill,minmax(min(7.5rem,100%),1fr))] gap-2">
+            {availableBeds.map(bed => (
+              <button
+                type="button"
+                key={bed.id}
+                aria-pressed={selectedBedId === bed.id}
+                className="flex min-h-11 min-w-0 flex-col items-start justify-center gap-1 rounded-lg border px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-primary"
+                onClick={() => onBedSelect(selectedBedId === bed.id ? null : bed)}
               >
-                Clear Filters
-              </Button>
-            )}
+                <span className="flex w-full items-center justify-between gap-1">
+                  <span className="font-mono font-medium [overflow-wrap:anywhere]">{bed.bed_number}</span>
+                  {selectedBedId === bed.id && <Check className="size-4 shrink-0" aria-hidden="true" />}
+                </span>
+                {bed.get_bed_type_display && (
+                  <Badge variant="outline" className="max-w-full whitespace-normal text-xs">{bed.get_bed_type_display}</Badge>
+                )}
+                <span className={hasAnyRate ? 'text-xs text-muted-foreground' : 'sr-only'}>
+                  {hasBedRate(bed) ? `$${bed.total_rate}/night` : 'Rate unavailable'}
+                </span>
+              </button>
+            ))}
           </div>
         )}
-
-        {/* Bed selection */}
-        <div className="space-y-2">
-          <div className="flex justify-between items-center">
-	            <span className="text-sm font-medium">Select Bed</span>
-            <Badge variant="outline">
-              {availableBeds.length} available beds
-            </Badge>
-          </div>
-
-          {/* No compatible beds warning */}
-          {patientGender && availableBeds.length === 0 && selectedWard && (
-            <Alert variant="destructive">
-              <AlertTriangle className="size-4" aria-hidden="true" />
-              <AlertDescription>
-                No beds available that are compatible with {getGenderDisplay()} patients in this ward.
-                {selectedSection || selectedAmenities.length > 0
-                  ? ' Try adjusting your filters.'
-                  : ' Try selecting a different ward.'}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          <div className="mt-4">
-            {availableBeds.length === 0 ? (
-              <div className="text-center p-4 border rounded-md">
-                <p className="text-muted-foreground">
-                  {selectedWard
-                    ? 'No available beds match your criteria'
-                    : 'Select a ward to view available beds'}
-                </p>
-              </div>
-            ) : (
-              <div aria-label="Available beds" className="grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-3">
-                {availableBeds.map(bed => (
-                  <button
-                    type="button"
-                    key={bed.id}
-                    aria-pressed={selectedBedId === bed.id}
-                    className={`min-h-20 border-2 rounded-md p-2 flex flex-col justify-between text-left cursor-pointer hover:shadow-md transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${getStatusColor(bed.status)} ${selectedBedId === bed.id ? 'ring-2 ring-primary' : ''}`}
-                    onClick={() => onBedSelect(selectedBedId === bed.id ? null : bed)}
-                  >
-                    <div className="flex flex-wrap justify-between items-start gap-1">
-                      <span className="font-bold">{bed.bed_number}</span>
-                      {bed.get_bed_type_display && (
-                        <Badge variant="outline" className="text-xs">{bed.get_bed_type_display}</Badge>
-                      )}
-                    </div>
-                    <div className="text-xs">
-                      {bed.total_rate != null && String(bed.total_rate).trim() && Number.isFinite(Number(bed.total_rate))
-                        ? `$${bed.total_rate}/night`
-                        : 'Rate unavailable'}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </CardContent>
-      <CardFooter className="flex justify-between">
-        <div className="text-sm text-muted-foreground">
-          {selectedBedId ? 'Bed selected' : 'No bed selected'}
-        </div>
-      </CardFooter>
-    </Card>
+        {chosenBed && <p role="status" className="text-sm font-medium">Selected bed · {chosenBed.bed_number}</p>}
+      </div>}
+    </div>
   );
 }

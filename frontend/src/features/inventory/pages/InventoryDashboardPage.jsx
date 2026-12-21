@@ -19,6 +19,7 @@ import {
 } from '@/features/inventory/hooks';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canReadCatalog } from '../catalog/access';
 import { canReadProcurement } from '../procurement/access';
 import { NativeExpiryPreview } from '../analytics/NativeInventorySignals';
 import { nativeInventoryKey, useInventorySignalAccess, useNativeInventorySummary } from '../analytics/nativeReads';
@@ -49,8 +50,8 @@ function PendingActionsWidget({ isLoading, metrics, className }) {
 
   if (isLoading) {
     return (
-      <Card className={cn('bg-card/30 border-border/50', className)}>
-        <CardHeader className="pb-3">
+      <Card className={cn('min-w-0 gap-2 py-4', className)}>
+        <CardHeader className="px-4">
           <Skeleton className="h-5 w-32" />
         </CardHeader>
         <CardContent className="space-y-3">
@@ -87,17 +88,17 @@ function PendingActionsWidget({ isLoading, metrics, className }) {
   ].filter(action => action.count > 0);
 
   return (
-    <Card className={cn('bg-card/30 border-border/50', className)}>
-      <CardHeader className="pb-3">
+    <Card className={cn('min-w-0 gap-2 py-4', className)}>
+      <CardHeader className="px-4">
         <CardTitle className="flex items-center gap-2 text-base">
           <ClipboardList className="size-5 text-amber-500" />
           Pending Actions
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent className="divide-y px-4">
         {actions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <Package className="size-10 text-muted-foreground/50 mb-3" />
+          <div className="flex items-center gap-2 py-2">
+            <Package className="size-4 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
               No pending actions
             </p>
@@ -107,14 +108,14 @@ function PendingActionsWidget({ isLoading, metrics, className }) {
             <button
               type="button"
               key={action.href}
-              className="flex w-full items-center justify-between p-3 rounded-lg hover:bg-muted/50 cursor-pointer transition-colors text-left"
+              className="flex w-full items-center justify-between gap-2 py-2.5 hover:bg-muted/50 focus-visible:outline-ring text-left"
               onClick={() => navigate(action.href)}
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
                 <action.icon className={cn(
-                  'size-5',
-                  action.variant === 'warning' && 'text-amber-500',
-                  action.variant === 'danger' && 'text-rose-500',
+                  'size-4 shrink-0',
+                  action.variant === 'warning' && 'text-amber-700 dark:text-amber-300',
+                  action.variant === 'danger' && 'text-rose-700 dark:text-rose-300',
                   action.variant === 'default' && 'text-muted-foreground'
                 )} />
                 <span className="text-sm">{action.label}</span>
@@ -122,8 +123,8 @@ function PendingActionsWidget({ isLoading, metrics, className }) {
               <div className="flex items-center gap-2">
                 <span className={cn(
                   'font-mono text-lg font-semibold',
-                  action.variant === 'warning' && 'text-amber-500',
-                  action.variant === 'danger' && 'text-rose-500'
+                  action.variant === 'warning' && 'text-amber-700 dark:text-amber-300',
+                  action.variant === 'danger' && 'text-rose-700 dark:text-rose-300'
                 )}>
                   {action.count}
                 </span>
@@ -204,15 +205,14 @@ function RecentActivityWidget({ isLoading, activities = DEFAULT_EMPTY_ARRAY, cla
 /**
  * QuickActionsWidget - Quick action buttons
  */
-function QuickActionsWidget({ className }) {
-  const navigate = useNavigate();
-
+function QuickActionsWidget({ className, nativeUser }) {
   const quickActions = [
     {
-      label: 'Add Item',
-      icon: Plus,
-      href: '/inventory/items?action=create',
-      variant: 'default',
+      label: nativeUser ? 'Item catalog' : 'Add Item',
+      icon: nativeUser ? Package : Plus,
+      href: nativeUser ? '/inventory/catalog' : '/inventory/items?action=create',
+      variant: nativeUser ? 'outline' : 'default',
+      hidden: nativeUser && !canReadCatalog(nativeUser),
     },
     {
       label: 'Create Requisition',
@@ -221,28 +221,30 @@ function QuickActionsWidget({ className }) {
       variant: 'outline',
     },
     {
-      label: 'Record Count',
+      label: nativeUser ? 'Controlled registers' : 'Record Count',
       icon: ClipboardList,
-      href: '/inventory/controlled?action=count',
+      href: nativeUser ? '/inventory/controlled' : '/inventory/controlled?action=count',
       variant: 'outline',
     },
-  ];
+  ].filter(action => !action.hidden);
 
   return (
-    <Card className={cn('bg-card/30 border-border/50', className)}>
-      <CardHeader className="pb-3">
+    <Card className={cn('min-w-0 gap-3 py-4', className)}>
+      <CardHeader className="px-4">
         <CardTitle className="text-base">Quick Actions</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent className="grid gap-2 px-4">
         {quickActions.map((action) => (
           <Button
             key={action.href}
             variant={action.variant}
-            className="w-full justify-start"
-            onClick={() => navigate(action.href)}
+            className="h-auto min-h-9 w-full justify-start whitespace-normal text-left"
+            asChild
           >
-            <action.icon className="size-4 mr-2" />
-            {action.label}
+            <Link to={action.href}>
+              <action.icon data-icon="inline-start" />
+              {action.label}
+            </Link>
           </Button>
         ))}
       </CardContent>
@@ -352,13 +354,13 @@ function NativeStockMetrics({ stats }) {
   const metrics = [
     { key: 'total_items', label: 'Active inventory items' },
     { key: 'low_stock_count', label: 'Depleted stock batches' },
-    { key: 'expiring_soon_count', label: 'Stock batches expiring within 30 days' },
+    { key: 'expiring_soon_count', label: 'Batches expiring within 30 days' },
   ];
-  return <dl className="grid min-w-0 gap-4 sm:grid-cols-3">
+  return <dl className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
     {metrics.map(({ key, label }) => (
-      <div key={key} className="grid min-w-0 gap-1 rounded-xl border bg-card p-4">
+      <div key={key} className="flex min-w-0 flex-col justify-between gap-1 rounded-xl border bg-card px-4 py-3">
         <dt className="text-sm text-muted-foreground">{label}</dt>
-        <dd className="text-2xl font-semibold tabular-nums">{NATIVE_COUNT_FORMATTER.format(stats[key])}</dd>
+        <dd className="text-2xl font-semibold tabular-nums break-words">{NATIVE_COUNT_FORMATTER.format(stats[key])}</dd>
       </div>
     ))}
   </dl>;
@@ -376,19 +378,19 @@ function NativeInventoryDashboardContent({ scope, user }) {
           <Button asChild variant="outline"><Link to="/inventory/procurement">Procurement</Link></Button>
         )}
         <Button type="button" variant="outline" disabled={summary.isFetching} onClick={refresh}>Refresh</Button>
-        <Button asChild><Link to="/inventory/items?action=create">Add Item</Link></Button>
+        <Button asChild><Link to="/inventory/items">View items</Link></Button>
       </div>
     )} />
-    <div className="grid min-w-0 gap-6 p-4 sm:p-6">
+    <div className="@container grid min-w-0 gap-4 p-4 lg:p-6">
       {summary.isError ? <PageState variant="error" fullHeight={false} title="Could not load the inventory summary" action={refresh} />
         : summary.isPending ? <PageState variant="loading" fullHeight={false} title="Loading the inventory summary" />
           : metrics && <NativeStockMetrics stats={metrics} />}
-      <div className="grid min-w-0 gap-6 lg:grid-cols-3">
-        <div className="grid min-w-0 gap-6 lg:col-span-2">
-          <NativeExpiryPreview scope={scope} />
+      <div className="grid min-w-0 items-start gap-4 @[42rem]:grid-cols-[minmax(0,1fr)_minmax(14rem,32%)]">
+        <NativeExpiryPreview scope={scope} />
+        <div className="grid min-w-0 gap-4">
           {metrics && <PendingActionsWidget metrics={metrics} />}
+          <QuickActionsWidget nativeUser={user} />
         </div>
-        <QuickActionsWidget />
       </div>
     </div>
   </PageShell>;

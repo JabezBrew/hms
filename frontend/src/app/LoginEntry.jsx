@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { LoginFields } from '@/components/auth/LoginFields'
 import { isLoginOffline } from '@/components/auth/loginConnection'
 import { ThemeProvider } from '@/components/theme-provider'
+import styles from '@/components/ui/public-control-styles'
 import { getAuthValue } from '@/lib/auth-storage'
 import { AuthSurface } from './AuthSurface'
 
@@ -66,8 +67,8 @@ export default function LoginEntry({ early, runtime: Runtime }) {
   if (failed) {
     return (
       <AuthSurface>
-        <p role="alert">HMS could not finish loading. Check your connection and reload.</p>
-        <button type="button" onClick={() => window.location.reload()}>Reload</button>
+        <p role="alert" className="mb-4">HMS could not finish loading. Check your connection and reload.</p>
+        <button type="button" data-slot="button" className={styles.setup} onClick={() => window.location.reload()}>Reload</button>
       </AuthSurface>
     )
   }

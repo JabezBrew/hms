@@ -58,7 +58,7 @@ export function TeamCoverageAmendment({ departmentId, teamShiftId, scope, onDeni
       </>,
     });
   };
-  return <form className="grid gap-3 rounded-xl border p-4" onSubmit={submit}>
+  return <form className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-4 [overflow-wrap:anywhere]" onSubmit={submit}>
     <h2 className="font-heading text-lg font-medium">Amend team coverage</h2>
     <RosterReadState page={teams} label="replacement teams" empty="No teams are available.">
       <RosterSelect label="Replacement team" value={selected ? replacement.id : ''} disabled={disabled}

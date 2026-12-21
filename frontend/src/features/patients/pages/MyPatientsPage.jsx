@@ -27,15 +27,17 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 const PatientTable = memo(VirtualizedTable);
 
 function patientRowKey(patient, index) {
-  return patient._listEntryId || patient.id || index;
+  return patient._contextKey ?? patient._listEntryId ?? patient.id ?? index;
 }
 
-function buildMyPatientRows(myPatientsData) {
+function buildMyPatientRows(myPatientsData, rustV2Mode) {
   const entries = normalizeApiResults(myPatientsData);
   if (!entries.length) return [];
 
   const patientList = entries.map(entry => ({
     ...entry.patient_details,
+    // A patient can appear in both the assigned and recent contexts.
+    _contextKey: rustV2Mode ? `${entry.id}:${entry.notes}` : undefined,
     _listEntryId: entry.id,
     _isPinned: entry.is_pinned,
     _listNotes: entry.notes,
@@ -94,6 +96,7 @@ const MyPatientsPage = () => {
   const {
     data: myPatientsData,
     isLoading,
+    isError,
     refetch,
   } = useMyPatients();
 
@@ -105,7 +108,7 @@ const MyPatientsPage = () => {
   const debouncedQuery = useDebounce(query, 250);
   const appliedQuery = query ? debouncedQuery : '';
   const isFiltering = query !== appliedQuery;
-  const rows = useMemo(() => buildMyPatientRows(myPatientsData), [myPatientsData]);
+  const rows = useMemo(() => buildMyPatientRows(myPatientsData, rustV2Mode), [myPatientsData, rustV2Mode]);
   const patients = useMemo(() => filterMyPatientRows(rows, appliedQuery), [rows, appliedQuery]);
   const stats = useMemo(() => buildMyPatientStats(myPatientsData), [myPatientsData]);
 
@@ -156,7 +159,7 @@ const MyPatientsPage = () => {
       <MyPatientsHeader
         rustV2Mode={rustV2Mode}
         searchQuery={searchQuery}
-        stats={stats}
+        stats={isLoading || isError ? null : stats}
         onAddPatient={handleAddPatient}
         onClearSearch={handleClearSearch}
         onRefresh={refetch}
@@ -164,16 +167,18 @@ const MyPatientsPage = () => {
       />
 
       {/* Patient List */}
-      <div className="p-4 sm:p-6">
-        {isLoading ? (
+      <div className="@container/patients p-4 sm:px-6">
+        {isError ? (
+          <p role="alert" className="text-sm text-destructive">Your patient list could not load. Refresh to try again.</p>
+        ) : isLoading ? (
           <LoadingSkeleton />
         ) : patients.length === 0 && isFiltering ? (
           <p role="status" className="text-sm text-muted-foreground">Filtering patients…</p>
         ) : patients.length === 0 ? (
-          <EmptyState hasSearch={!!appliedQuery} onClear={handleClearSearch} />
+          <EmptyState hasSearch={!!appliedQuery} rustV2Mode={rustV2Mode} onClear={handleClearSearch} />
         ) : (
           <div
-            className={cn("overflow-x-auto", isFiltering && "opacity-60")}
+            className={cn("min-w-0", isFiltering && "opacity-60")}
             aria-busy={isFiltering}
             inert={isFiltering ? '' : undefined}
           >
@@ -184,7 +189,7 @@ const MyPatientsPage = () => {
               columns={myPatientColumns}
               onRowClick={isFiltering ? undefined : handleOpenPatient}
               rowClassName="hover:bg-muted/30"
-              className="min-w-[1140px]"
+              stickyColumn={rustV2Mode ? 1 : 2}
               headerClassName="bg-muted/50 border-b border-border"
             />
           </div>
@@ -213,6 +218,7 @@ function useMyPatientColumns({
           <button
             type="button"
             disabled={isFiltering}
+            aria-label={patient._isPinned ? 'Unpin patient' : 'Pin patient'}
             className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
             onClick={(event) => {
               event.stopPropagation();
@@ -228,10 +234,10 @@ function useMyPatientColumns({
     columns.push({
       key: "patient",
       header: "Patient",
-      width: "240px",
+      width: rustV2Mode ? "144px" : "240px",
       render: (patient) => (
         <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{getDisplayName(patient)}</p>
+          <p className="font-medium text-foreground">{getDisplayName(patient)}</p>
           <p className="font-mono text-xs text-muted-foreground">
             MRN: {patient.medical_record_number || "—"}
           </p>
@@ -239,47 +245,58 @@ function useMyPatientColumns({
       ),
     });
 
-    columns.push({
-      key: "notes",
-      header: rustV2Mode ? "Context" : "Notes",
-      width: "260px",
-      render: (patient) => (
-        <span className="truncate text-sm text-muted-foreground">
-          {patient._listNotes || "No notes"}
-        </span>
-      ),
-    });
+    if (rustV2Mode) {
+      columns.push({
+        key: "context",
+        header: <ContextColumns kind={<span>Context</span>} date={<span>Updated</span>} />,
+        width: "116px",
+        render: (patient) => (
+          <ContextColumns
+            kind={<span className="capitalize">{patient._listNotes || 'Unknown'}</span>}
+            date={<span className="text-xs text-muted-foreground">{formatUpdateDate(patient._addedAt)}</span>}
+          />
+        ),
+      });
+    } else {
+      columns.push({
+        key: "notes",
+        header: "Notes",
+        width: "260px",
+        render: (patient) => (
+          <span className="truncate text-sm text-muted-foreground">
+            {patient._listNotes || "No notes"}
+          </span>
+        ),
+      });
 
-    columns.push({
-      key: "added",
-      header: rustV2Mode ? "Updated" : "Added",
-      width: "180px",
-      render: (patient) => (
-        <span className="font-mono text-sm text-muted-foreground">
-          {patient._addedAt ? new Date(patient._addedAt).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          }) : "—"}
-        </span>
-      ),
-    });
+      columns.push({
+        key: "added",
+        header: "Added",
+        width: "180px",
+        render: (patient) => (
+          <span className="font-mono text-sm text-muted-foreground">
+            {formatUpdateDate(patient._addedAt)}
+          </span>
+        ),
+      });
 
-    columns.push({
-      key: "status",
-      header: "Status",
-      width: "120px",
-      render: (patient) => (
-        <Badge variant="outline" className="text-xs">
-          {rustV2Mode ? "Context" : patient._isPinned ? "Pinned" : "Tracked"}
-        </Badge>
-      ),
-    });
+      columns.push({
+        key: "status",
+        header: "Status",
+        width: "120px",
+        render: (patient) => (
+          <Badge variant="outline" className="text-xs">
+            {patient._isPinned ? "Pinned" : "Tracked"}
+          </Badge>
+        ),
+      });
+    }
 
     columns.push({
       key: "actions",
-      header: "",
-      width: rustV2Mode ? "160px" : "240px",
+      header: "Actions",
+      width: rustV2Mode ? "92px" : "240px",
+      headerClassName: "text-right",
       render: (patient) => (
         <MyPatientRowActions
           patient={patient}
@@ -299,6 +316,22 @@ function useMyPatientColumns({
     isFiltering,
     rustV2Mode,
   ]);
+}
+
+const updateDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+function formatUpdateDate(value) {
+  const date = value && new Date(value);
+  return date && Number.isFinite(date.getTime()) ? updateDate.format(date) : '—';
+}
+
+function ContextColumns({ kind, date }) {
+  return (
+    <div className="grid items-center @min-[35rem]/patients:grid-cols-2">
+      {kind}
+      {date}
+    </div>
+  );
 }
 
 function MyPatientRowActions({
@@ -353,21 +386,23 @@ function MyPatientsHeader({
   return (
     <PageHeader
       title="My Patients"
-      description={`${stats.total} patients${!rustV2Mode && stats.pinned > 0 ? ` · ${stats.pinned} pinned` : ''}`}
+      description={stats && (rustV2Mode
+        ? `${stats.total} ${stats.total === 1 ? 'context' : 'contexts'} in this list`
+        : `${stats.total} patients${stats.pinned > 0 ? ` · ${stats.pinned} pinned` : ''}`)}
       size="md"
       actions={(
         <Button
           onClick={onAddPatient}
           variant="outline"
           size="sm"
-          className="font-mono text-xs w-full sm:w-auto"
+          className="text-sm"
         >
-          <Plus className="size-4 mr-2" />
+          {rustV2Mode ? <Users className="size-4" /> : <Plus className="size-4" />}
           {rustV2Mode ? 'Open Registry' : 'Add from Registry'}
         </Button>
       )}
     >
-      <MyPatientsTabs />
+      {!rustV2Mode && <MyPatientsTabs />}
       <MyPatientsSearch
         searchQuery={searchQuery}
         onClearSearch={onClearSearch}
@@ -417,19 +452,21 @@ function MyPatientsSearch({
   onSearchChange,
 }) {
   return (
-    <div className="flex flex-col gap-3 mt-4">
-      <div className="relative">
+    <div className="mt-3 flex max-w-2xl items-center gap-2">
+      <div className="relative min-w-0 flex-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
+          aria-label="Filter this list by name or MRN"
           placeholder="Filter your patients..."
           value={searchQuery}
           onChange={onSearchChange}
-          className="pl-10 pr-10 font-mono text-sm bg-background"
+          className="pl-9 pr-8 text-sm bg-background"
         />
         {searchQuery && (
           <button
             type="button"
             onClick={onClearSearch}
+            aria-label="Clear patient filter"
             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
           >
             <X className="size-4" />
@@ -441,6 +478,7 @@ function MyPatientsSearch({
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Refresh my patients"
           onClick={() => onRefresh()}
           className="shrink-0 size-9"
         >
@@ -468,7 +506,7 @@ const LoadingSkeleton = () => {
 /**
  * EmptyState
  */
-const EmptyState = ({ hasSearch, onClear }) => {
+const EmptyState = ({ hasSearch, onClear, rustV2Mode }) => {
   const navigate = useNavigate();
 
   if (hasSearch) {
@@ -500,7 +538,7 @@ const EmptyState = ({ hasSearch, onClear }) => {
         No patients in your list
       </h3>
       <p className="text-muted-foreground text-sm mb-4 max-w-md">
-        Add patients to your personal list for quick access.
+        {rustV2Mode ? 'Use Patient Directory to find a record.' : 'Add patients to your personal list for quick access.'}
       </p>
       <Button onClick={() => navigate('/patients')}>
         <Plus className="size-4 mr-2" />
@@ -514,9 +552,9 @@ const EmptyState = ({ hasSearch, onClear }) => {
 const getDisplayName = (patient) => {
   if (patient?.user_details) {
     const { first_name, last_name } = patient.user_details;
-    return `${first_name || ''} ${last_name || ''}`.trim() || "Unknown";
+    return `${first_name || ''} ${last_name || ''}`.trim() || patient.name || "Unknown";
   }
-  return "Unknown";
+  return patient?.name || "Unknown";
 };
 
 export default MyPatientsPage;

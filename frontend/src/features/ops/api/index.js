@@ -1,3 +1,4 @@
+import { toNumber } from '../metricValue'
 import { handleV2ApiError } from '@/lib/api/v2/errors'
 import { v2Request } from '@/lib/api/v2/client'
 
@@ -25,11 +26,6 @@ function unwrapData(response) {
 
 function asArray(value) {
   return Array.isArray(value) ? value : EMPTY_ARRAY
-}
-
-function toNumber(value) {
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? numeric : null
 }
 
 function toCount(value) {
@@ -219,7 +215,7 @@ function normalizePool(database = {}) {
     pressure,
     pressure_state: primary.pressure_state,
     wait_p95_ms: waitP95Ms,
-    waiters: 0,
+    waiters: toNumber(primary.waiting ?? primary.waiters),
     sample_count: primary.max_connections ? 1 : 0,
     confidence: primary.max_connections ? 'high' : 'no_samples',
     status: statusForPressure(pressure),

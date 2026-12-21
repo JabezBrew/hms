@@ -45,7 +45,7 @@ function RosterLinks({ mode, unit, scope, cursors }) {
 function OnDutyPage({ departmentId, at, scope, onDenied }) {
   const page = useRosterPage({ scope, key: ['on-duty', departmentId, at], onDenied,
     request: (cursor, signal) => rosterApi.onDuty(departmentId, { cursor, at }, signal) });
-  return <div className="grid gap-3">
+  return <div className="grid min-w-0 grid-cols-1 gap-3">
     <RosterReadState page={page} label="published duty" empty="No published shifts cover this time.">
       <RosterTable rows={page.rows} label="Published shifts on duty" />
     </RosterReadState>
@@ -57,7 +57,7 @@ function PublishedDuty(props) {
   const id = useId();
   const [field, setField] = useState(utcField);
   const [view, setView] = useState(() => ({ at: new Date().toISOString(), current: true }));
-  return <div className="grid gap-4">
+  return <div className="grid min-w-0 grid-cols-1 gap-4">
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault();
       const at = utcInstant(field);
@@ -75,7 +75,7 @@ function PublishedDuty(props) {
 function Setup({ departmentId, scope, onReview, onDenied, disabled }) {
   const page = useRosterPage({ scope, key: ['duty-types', departmentId], onDenied,
     request: (cursor, signal) => rosterApi.dutyTypes(departmentId, { cursor }, signal) });
-  return <div className="grid gap-4">
+  return <div className="grid min-w-0 grid-cols-1 gap-4">
     <RosterReadState page={page} label="duty types" empty="No duty types have been configured."><DutyTypeTable rows={page.rows} /></RosterReadState>
     <RosterPageControls page={page} label="Duty type" />
     <DutyTypeForm disabled={disabled || page.loading || page.error} onReview={onReview} />
@@ -108,8 +108,8 @@ function BuilderPage({ departmentId, scope, window, onReview, onDenied, disabled
       onClick={() => { setAmendGroup(row.team_shift.id); setCancelGroup(null); setOverrideId(null); }}>Amend team coverage</Button>
       : <Button type="button" variant="outline" size="sm" disabled={disabled}
         onClick={() => { setOverrideId(row.id); setCancelGroup(null); setAmendGroup(null); setDrafts([]); }}>Change coverage</Button>;
-  return <div className="grid gap-4">
-    <RosterReadState page={page} label="roster shifts" empty="No shifts match this period.">
+  return <div className="grid min-w-0 grid-cols-1 gap-4">
+    <RosterReadState page={page} label="roster shifts" empty="No shifts match this period. Add a draft shift below to start planning.">
       <RosterTable rows={page.rows} label="Roster shifts" showStatus renderAction={action} />
     </RosterReadState>
     <div className="flex flex-wrap items-center gap-3">
@@ -139,7 +139,7 @@ function Builder(props) {
   const [[from, through], setDays] = useState(initialRosterDays);
   const [window, setWindow] = useState(() => rosterWindow(from, through));
   const current = rosterWindow(from, through);
-  return <div className="grid gap-4">
+  return <div className="grid min-w-0 grid-cols-1 gap-4">
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); if (current) setWindow(current); }}>
       <div className="grid min-w-0 gap-2"><Label htmlFor={fromId}>From date (UTC)</Label><Input id={fromId} type="date" value={from} required disabled={props.disabled} onChange={event => setDays([event.target.value, through])} /></div>
       <div className="grid min-w-0 gap-2"><Label htmlFor={throughId}>Through date (UTC)</Label><Input id={throughId} type="date" value={through} required disabled={props.disabled} onChange={event => setDays([from, event.target.value])} /></div>
@@ -172,7 +172,7 @@ function DepartmentRoster({ mode, unit, scope, writable, onDenied }) {
   const canWrite = mayRetry && !hasPendingWrites;
   const canRecover = !command && !barrier.unavailable && hasPendingWrites;
   const view = { departmentId: unit.id, scope, onDenied, onReview, disabled: !canWrite || Boolean(command) };
-  return <section ref={section} aria-label={`${unit.name} roster`} tabIndex={-1} className="grid gap-4">
+  return <section ref={section} aria-label={`${unit.name} roster`} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4">
     {managing && <RosterWriteStatus {...{ writable, locked, canRecover, scope, onDenied }} departmentId={unit.id} />}
     {mode === 'duty' ? <PublishedDuty {...view} /> : mode === 'setup' ? <>
       <Setup {...view} /><RosterTeamSetup {...view} />
@@ -225,13 +225,13 @@ function Units({ scope, mode, writable, onDenied }) {
   const browse = step => () => { setChoice(''); setSelected(''); step(); };
   return <>
     <PageHeader title={titles[mode]} actions={<RosterLinks {...{ mode, unit, scope }} cursors={page.cursors} />} />
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:p-5">
       <RosterReadState page={page} label="roster departments" empty="No departments are available for this roster view.">
         {unit ? <div className="flex flex-wrap items-center gap-3">
-          <h2 ref={heading} tabIndex={-1} className="font-heading text-lg font-medium">{unit.name}</h2>
+          <h2 ref={heading} tabIndex={-1} className="font-heading text-lg font-medium [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring">{unit.name}</h2>
           <Button type="button" variant="outline" onClick={change}>Change department</Button>
         </div> : <form ref={picker} className="flex flex-wrap items-end gap-3" onSubmit={open}>
-          <RosterSelect label="Department" value={availableChoice ? choice : ''} onChange={event => setChoice(event.target.value)}>
+          <RosterSelect className="max-w-md flex-1 basis-56" label="Department" value={availableChoice ? choice : ''} onChange={event => setChoice(event.target.value)}>
             <option value="">Select department</option>
             {page.rows.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
           </RosterSelect>

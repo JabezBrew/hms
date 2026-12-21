@@ -1,6 +1,9 @@
 import format from 'date-fns/format';
-import parseISO from 'date-fns/parseISO';
-import isValid from 'date-fns/isValid';
+import {
+  formatEncounterDate as formatDate,
+  getEncounterStatusConfig as statusConfig,
+  getEncounterTypeConfig as typeConfig,
+} from '@/components/encounters/encounterDetailUtils';
 
 import { ENCOUNTER_PAGE_SIZE } from './encounterListConstants';
 
@@ -92,43 +95,16 @@ export function hasActiveEncounterFilters(filters) {
 }
 
 export function formatEncounterDate(dateString) {
-  if (!dateString) return 'N/A';
-  try {
-    const date = parseISO(dateString);
-    return isValid(date) ? format(date, 'MMM d, yyyy h:mm a') : 'Invalid date';
-  } catch {
-    return 'Invalid date';
-  }
+  return formatDate(dateString) || (dateString ? 'Invalid date' : 'N/A');
 }
 
 export function getEncounterStatusConfig(status) {
-  switch (status) {
-    case 'planned':
-      return { className: 'border-sky-200 bg-sky-50 text-sky-700', label: 'Planned' };
-    case 'in-progress':
-      return { className: 'border-amber-200 bg-amber-50 text-amber-700', label: 'In Progress' };
-    case 'finished':
-      return { className: 'border-emerald-200 bg-emerald-50 text-emerald-700', label: 'Finished' };
-    case 'cancelled':
-      return { className: 'border-rose-200 bg-rose-50 text-rose-700', label: 'Cancelled' };
-    default:
-      return { className: 'border-border bg-muted text-muted-foreground', label: status || 'Unknown' };
-  }
+  const { badgeClass, label } = statusConfig(status);
+  return { className: badgeClass, label };
 }
 
 export function getEncounterTypeConfig(type) {
-  switch (type) {
-    case 'inpatient':
-      return { label: 'Inpatient' };
-    case 'outpatient':
-      return { label: 'Outpatient' };
-    case 'emergency':
-      return { label: 'Emergency' };
-    case 'triage':
-      return { label: 'Triage' };
-    default:
-      return { label: type || 'Encounter' };
-  }
+  return { label: typeConfig(type).shortLabel };
 }
 
 export function getEncounterPageNumbers({ currentPage, totalPages }) {

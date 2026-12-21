@@ -350,7 +350,7 @@ const PatientChronicleListPage = () => {
 
       <div
         data-perf-ready={isSearchLoading || isPreviousPage || searchError ? undefined : 'patient-registry'}
-        className="p-4 sm:p-6 space-y-8"
+        className="space-y-2 p-4 sm:px-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-muted-foreground">

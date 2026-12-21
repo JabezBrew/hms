@@ -1,3 +1,4 @@
+import { stockRequestColumns } from './StockRequestColumn';
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { cn } from '@/lib/utils';
@@ -370,7 +371,7 @@ function InternalRequisitionsHeader({ totalCount, isLoading, onRefresh, rustV2Mo
   return (
     <PageHeader
       title="Internal Requisitions"
-      description={rustV2Mode ? 'Review item-backed stock requests and their saved issue records.' : `${totalCount} requisition${totalCount !== 1 ? 's' : ''}`}
+      description={rustV2Mode ? 'Review stock requests and issue records by location.' : `${totalCount} requisition${totalCount !== 1 ? 's' : ''}`}
       actions={(
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={onRefresh}>
@@ -414,9 +415,9 @@ function InternalRequisitionsLoadingState() {
 function InternalRequisitionStatusTabs({ status, statusTabs, onTabChange }) {
   return (
     <Tabs value={status} onValueChange={onTabChange}>
-      <TabsList className="w-full sm:w-auto">
+      <TabsList className="h-auto w-fit max-w-full flex-wrap justify-start">
         {statusTabs.map((tab) => (
-          <TabsTrigger key={tab.value} value={tab.value} className="font-mono text-xs">
+          <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none px-3 text-sm">
             {tab.label}
           </TabsTrigger>
         ))}
@@ -436,20 +437,20 @@ function InternalRequisitionFilters({
   rustV2Mode,
 }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-[min(100%,14rem)] max-w-md flex-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
           aria-label="Find stock requests"
-          placeholder={rustV2Mode ? 'Search by location or full request ID…' : 'Search by number...'}
+          placeholder={rustV2Mode ? 'Location or full request ID' : 'Search by number...'}
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
-          className="pl-9 font-mono text-sm"
+          className="pl-9 text-sm"
         />
       </div>
 
       <Select value={location || 'all'} onValueChange={onLocationChange}>
-        <SelectTrigger className="w-full lg:w-[200px] font-mono text-sm">
+        <SelectTrigger aria-label="Location" className="w-44 text-sm">
           <Filter className="size-4 mr-2 text-muted-foreground" />
           <SelectValue placeholder="Location" />
         </SelectTrigger>
@@ -472,7 +473,7 @@ function InternalRequisitionFilters({
 }
 
 function createRequisitionColumns({ onOpen, onApprove, onFulfill, rustV2Mode }) {
-  return [
+  const columns = [
     {
       key: 'number',
       header: 'Requisition #',
@@ -493,7 +494,7 @@ function createRequisitionColumns({ onOpen, onApprove, onFulfill, rustV2Mode }) 
     {
       key: 'priority',
       header: 'Priority',
-      width: '120px',
+      width: '108px',
       render: (req) => {
         const priorityConfig = getPriorityConfig(req.priority);
         return <span className={cn('text-xs font-medium', priorityConfig.color)}>{priorityConfig.label}</span>;
@@ -502,7 +503,7 @@ function createRequisitionColumns({ onOpen, onApprove, onFulfill, rustV2Mode }) 
     {
       key: 'status',
       header: 'Status',
-      width: '140px',
+      width: '132px',
       render: (req) => {
         const statusConfig = getStatusConfig(req.status);
         return <Badge variant="outline" className={cn('text-xs', statusConfig.bgColor, statusConfig.textColor, statusConfig.borderColor)}>{statusConfig.label}</Badge>;
@@ -521,13 +522,13 @@ function createRequisitionColumns({ onOpen, onApprove, onFulfill, rustV2Mode }) 
     {
       key: 'items',
       header: 'Items',
-      width: '100px',
+      width: '84px',
       render: (req) => <span className="font-mono text-sm text-muted-foreground">{rustV2Mode ? req.line_count ?? 'Unavailable' : req.items_count || 0}</span>,
     },
     {
       key: 'actions',
       header: '',
-      width: '180px',
+      width: rustV2Mode ? '112px' : '180px',
       render: (req) => (
         <div className="flex items-center justify-end gap-2">
           <Button
@@ -552,6 +553,7 @@ function createRequisitionColumns({ onOpen, onApprove, onFulfill, rustV2Mode }) 
       ),
     },
   ];
+  return rustV2Mode ? stockRequestColumns(columns) : columns;
 }
 
 function InternalRequisitionsTable({
@@ -562,7 +564,7 @@ function InternalRequisitionsTable({
 }) {
   if (requisitions.length === 0) {
     return (
-      <div className="bg-card/50 border rounded-2xl p-12 text-center">
+      <div className="bg-card/50 border rounded-xl px-4 py-8 text-center">
         <ClipboardList className="size-10 text-muted-foreground/50 mx-auto mb-3" />
         <h3 className="font-display text-xl mb-2">No Requisitions Found</h3>
         <p className="text-muted-foreground text-sm mb-4">
@@ -573,15 +575,15 @@ function InternalRequisitionsTable({
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0">
       <VirtualizedTable
+        stickyColumn={1}
         rows={requisitions}
         rowKey={(req) => req.id}
         rowHeight={68}
         columns={columns}
         onRowClick={(req) => onOpen(req.id)}
         rowClassName="hover:bg-muted/30"
-        className="min-w-[1100px]"
         headerClassName="bg-muted/50 border-b border-border"
       />
     </div>
@@ -651,7 +653,7 @@ export default function InternalRequisitionsPage() {
         rustV2Mode={rustV2Mode}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-4 p-4">
         <>
           <InternalRequisitionStatusTabs
             status={status}

@@ -3,12 +3,11 @@ import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import Edit from 'lucide-react/dist/esm/icons/square-pen.js';
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import MessageSquare from 'lucide-react/dist/esm/icons/message-square.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js';
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
 import format from 'date-fns/format';
+import isSameDay from 'date-fns/isSameDay';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -46,7 +45,7 @@ function LegacyStatusDialog({ appointment, onStatusUpdate, updateStatusMutation 
         <Button
           variant="outline"
           size="sm"
-          className="font-mono text-xs"
+          className="text-sm"
           disabled={updateStatusMutation.isPending}
         >
           Change Status
@@ -55,7 +54,7 @@ function LegacyStatusDialog({ appointment, onStatusUpdate, updateStatusMutation 
       <DialogContent>
         <DialogHeader>
           <DialogTitle className="font-display text-xl">Update Appointment Status</DialogTitle>
-          <DialogDescription className="font-mono text-xs">
+          <DialogDescription className="text-sm">
             Select a new status for this appointment.
           </DialogDescription>
         </DialogHeader>
@@ -65,7 +64,7 @@ function LegacyStatusDialog({ appointment, onStatusUpdate, updateStatusMutation 
               key={key}
               variant="outline"
               className={cn(
-                "justify-start font-mono text-xs",
+                "justify-start text-sm",
                 appointment.status === key && "ring-2 ring-primary"
               )}
               onClick={() => onStatusUpdate(key)}
@@ -82,6 +81,9 @@ function LegacyStatusDialog({ appointment, onStatusUpdate, updateStatusMutation 
 }
 
 function RustV2CancelDialog({
+  appointment,
+  patient,
+  startDate,
   cancellationReason,
   cancelAppointmentMutation,
   onCancelAppointment,
@@ -94,22 +96,28 @@ function RustV2CancelDialog({
         <Button
           variant="outline"
           size="sm"
-          className="font-mono text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+          className="text-sm text-destructive hover:text-destructive hover:bg-destructive/10"
           disabled={updateStatusMutation.isPending || cancelAppointmentMutation.isPending}
         >
-          <XCircle className="size-3.5 mr-1.5" />
+          <XCircle className="size-4" />
           Cancel Appointment
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="font-display text-xl">Cancel Appointment</AlertDialogTitle>
-          <AlertDialogDescription className="font-mono text-sm">
+          <AlertDialogDescription className="text-sm">
+            <span className="mb-2 block font-medium text-foreground [overflow-wrap:anywhere]">
+              {patient.name}{appointment.patient_mrn && ` · ${appointment.patient_mrn}`}
+              <span className="block">
+                {getAppointmentType(appointment)}{startDate && ` · ${format(startDate, 'MMM d, yyyy h:mm a')}`}
+              </span>
+            </span>
             This will cancel the appointment without deleting its schedule record.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-2">
-          <Label htmlFor="appointment-cancellation-reason" className="font-mono text-xs">
+          <Label htmlFor="appointment-cancellation-reason" className="text-sm">
             Cancellation reason
           </Label>
           <Textarea
@@ -117,14 +125,14 @@ function RustV2CancelDialog({
             value={cancellationReason}
             onChange={(event) => setCancellationReason(event.target.value)}
             placeholder="Document why this appointment is being cancelled."
-            className="min-h-24 font-mono text-sm"
+            className="min-h-24 text-sm"
           />
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel className="font-mono text-xs">Keep Appointment</AlertDialogCancel>
+          <AlertDialogCancel className="text-sm">Keep Appointment</AlertDialogCancel>
           <AlertDialogAction
             onClick={onCancelAppointment}
-            className="font-mono text-xs bg-destructive hover:bg-destructive/90"
+            className="text-sm bg-destructive hover:bg-destructive/90"
             disabled={cancelAppointmentMutation.isPending || !cancellationReason.trim()}
           >
             Confirm Cancellation
@@ -142,26 +150,26 @@ function LegacyDeleteDialog({ deleteMutation, onDelete, patient, startDate }) {
         <Button
           variant="outline"
           size="sm"
-          className="font-mono text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+          className="text-sm text-destructive hover:text-destructive hover:bg-destructive/10"
           disabled={deleteMutation.isPending}
         >
-          <Trash2 className="size-3.5 mr-1.5" />
+          <Trash2 className="size-4" />
           Delete
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="font-display text-xl">Delete Appointment</AlertDialogTitle>
-          <AlertDialogDescription className="font-mono text-sm">
+          <AlertDialogDescription className="text-sm">
             This action cannot be undone. This will permanently delete the appointment
             for {patient.name} on {startDate ? format(startDate, 'MMMM d, yyyy') : 'N/A'}.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="font-mono text-xs">Cancel</AlertDialogCancel>
+          <AlertDialogCancel className="text-sm">Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={onDelete}
-            className="font-mono text-xs bg-destructive hover:bg-destructive/90"
+            className="text-sm bg-destructive hover:bg-destructive/90"
           >
             {deleteMutation.isPending ? 'Deleting...' : 'Delete Appointment'}
           </AlertDialogAction>
@@ -198,19 +206,20 @@ function AppointmentDetailActions({
 
       {actionState.canCheckInInRustV2 ? (
         <Button
-          variant="outline"
           size="sm"
-          className="font-mono text-xs"
           onClick={() => onStatusUpdate('arrived')}
           disabled={updateStatusMutation.isPending}
         >
-          <CheckCircle className="size-3.5 mr-1.5" />
+          <CheckCircle className="size-4" />
           Check In
         </Button>
       ) : null}
 
       {actionState.canCancelInRustV2 ? (
         <RustV2CancelDialog
+          appointment={appointment}
+          patient={patient}
+          startDate={startDate}
           cancellationReason={cancellationReason}
           cancelAppointmentMutation={cancelAppointmentMutation}
           onCancelAppointment={onCancelAppointment}
@@ -223,10 +232,10 @@ function AppointmentDetailActions({
         <Button
           variant="outline"
           size="sm"
-          className="font-mono text-xs"
+          className="text-sm"
           onClick={onEdit}
         >
-          <Edit className="size-3.5 mr-1.5" />
+          <Edit className="size-4" />
           Edit
         </Button>
       ) : null}
@@ -250,6 +259,7 @@ export function AppointmentDetailHeader({
   cancelAppointmentMutation,
   deleteMutation,
   onBack,
+  onNavigate,
   onCancelAppointment,
   onDelete,
   onEdit,
@@ -261,81 +271,95 @@ export function AppointmentDetailHeader({
   updateStatusMutation,
 }) {
   const { endDate, startDate } = timeRange;
-  const status = appointmentStatusConfig[appointment.status] || appointmentStatusConfig.pending;
+  const status = appointmentStatusConfig[appointment.status] ?? {
+    badge: 'bg-muted text-muted-foreground border-border',
+    dot: 'bg-muted-foreground',
+    label: appointment.status || 'Unknown status',
+  };
+  const endFormat = startDate && endDate && isSameDay(startDate, endDate) ? 'h:mm a' : 'MMM d, yyyy h:mm a';
 
   return (
     <>
       <Button
         variant="ghost"
         onClick={onBack}
-        className="font-mono text-xs text-muted-foreground hover:text-foreground -ml-2"
+        className="text-sm text-muted-foreground hover:text-foreground -ml-2"
       >
-        <ArrowLeft className="mr-2 size-4" />
+        <ArrowLeft className="size-4" />
         Back to Appointments
       </Button>
 
-      <header className="relative bg-card border border-border rounded-xl overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-r from-[oklch(0.75_0.18_55_/_0.08)] via-transparent to-transparent" />
-
-        <div className="relative px-6 py-8">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
-            <div className="space-y-4 flex-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className={cn(
-                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono uppercase tracking-wider border",
-                  status.badge
-                )}>
-                  <span className={cn("size-1.5 rounded-full", status.dot)} />
-                  {status.label}
-                </span>
-                <span className="font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  {getAppointmentType(appointment)}
-                </span>
-              </div>
-
-              <h1 className="font-display text-3xl sm:text-4xl text-foreground tracking-tight">
-                {patient.name}
-              </h1>
-              {appointment.patient_mrn && <p className="font-mono text-sm text-muted-foreground">MRN {appointment.patient_mrn}</p>}
-
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-muted-foreground">
-                <span className="flex items-center gap-1.5 font-mono text-sm">
-                  <Calendar className="size-3.5" />
-                  {startDate ? format(startDate, 'EEEE, MMMM d, yyyy') : 'N/A'}
-                </span>
-                <span className="flex items-center gap-1.5 font-mono text-sm">
-                  <Clock className="size-3.5" />
-                  {startDate ? format(startDate, 'h:mm a') : 'N/A'} - {endDate ? format(endDate, 'h:mm a') : 'N/A'}
-                </span>
-                <span className="font-mono text-sm">
-                  <span className="text-foreground">{getAppointmentDuration(startDate, endDate)} reserved</span>
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <Stethoscope className="size-4" />
-                <span className="font-mono text-sm">
-                  with <span className="text-foreground">{practitioner.name}</span>
-                </span>
-              </div>
+      <header className="rounded-lg border border-border bg-card p-4">
+        <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:justify-between">
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono uppercase tracking-wider border",
+                status.badge
+              )}>
+                <span className={cn("size-1.5 rounded-full", status.dot)} />
+                {status.label}
+              </span>
+              <span className="text-sm font-medium text-foreground">
+                {getAppointmentType(appointment)}
+              </span>
             </div>
 
-            <AppointmentDetailActions
-              actionState={actionState}
-              appointment={appointment}
-              cancellationReason={cancellationReason}
-              cancelAppointmentMutation={cancelAppointmentMutation}
-              deleteMutation={deleteMutation}
-              onCancelAppointment={onCancelAppointment}
-              onDelete={onDelete}
-              onEdit={onEdit}
-              onStatusUpdate={onStatusUpdate}
-              patient={patient}
-              setCancellationReason={setCancellationReason}
-              startDate={startDate}
-              updateStatusMutation={updateStatusMutation}
-            />
+            <h1 className="font-display text-2xl @lg:text-3xl text-foreground tracking-tight">
+              {patient.name}
+            </h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              {appointment.patient_mrn && <p className="font-mono text-muted-foreground">MRN {appointment.patient_mrn}</p>}
+              {patient.id && (
+                <Button type="button" variant="link" className="h-auto p-0" onClick={() => onNavigate(`/patients/${patient.id}`)}>
+                  Open patient
+                </Button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-sm">
+                <Calendar className="size-3.5" />
+                {startDate ? format(startDate, 'EEEE, MMMM d, yyyy') : 'N/A'}
+              </span>
+              <span className="flex items-center gap-1.5 text-sm">
+                <Clock className="size-3.5" />
+                {startDate ? format(startDate, 'h:mm a') : 'N/A'} - {endDate ? format(endDate, endFormat) : 'N/A'}
+              </span>
+              <span className="text-sm">
+                <span className="text-foreground">{getAppointmentDuration(startDate, endDate)} reserved</span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <Stethoscope className="size-4" />
+              <span>
+                {practitioner.name === 'Assigned at check-in' ? 'Practitioner · ' : 'with '}
+                <span className="text-foreground">{practitioner.name}</span>
+              </span>
+              {practitioner.id && (
+                <Button type="button" variant="link" className="h-auto p-0" onClick={() => onNavigate(`/practitioners/${practitioner.id}`)}>
+                  View practitioner profile
+                </Button>
+              )}
+            </div>
           </div>
+
+          <AppointmentDetailActions
+            actionState={actionState}
+            appointment={appointment}
+            cancellationReason={cancellationReason}
+            cancelAppointmentMutation={cancelAppointmentMutation}
+            deleteMutation={deleteMutation}
+            onCancelAppointment={onCancelAppointment}
+            onDelete={onDelete}
+            onEdit={onEdit}
+            onStatusUpdate={onStatusUpdate}
+            patient={patient}
+            setCancellationReason={setCancellationReason}
+            startDate={startDate}
+            updateStatusMutation={updateStatusMutation}
+          />
         </div>
       </header>
     </>

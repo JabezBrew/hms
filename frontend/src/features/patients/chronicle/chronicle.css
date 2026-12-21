@@ -52,25 +52,29 @@ body:has([data-chronicle-note-order]) [data-sonner-toaster][data-y-position=bott
   container: record / inline-size;
 }
 
-@container record (min-width: 36rem) {
-  .chronicle-vital {
-    flex: 0 1 auto;
-    min-width: 8.5rem;
+.chronicle-vital-grid {
+  max-width: calc(8.5rem * var(--vital-count));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+}
+
+/* Keep the six standard observations balanced when one row would leave
+   the last reading by itself. */
+@container record (22rem <= width < 41rem) {
+  .chronicle-vital-grid:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@container record (min-width: 46rem) {
+@container record (min-width: 56rem) {
   .chronicle-vitals-heading {
     width: auto;
     flex-direction: column;
     align-items: flex-start;
     gap: 0;
   }
-}
 
-@container record (min-width: 55rem) {
-  .chronicle-vital {
-    padding-inline: .875rem;
+  .chronicle-vital-grid {
+    flex: 1;
   }
 }
 

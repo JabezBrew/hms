@@ -8,7 +8,7 @@ import PublicAuthLoader from './app/PublicAuthLoader'
 import { isPublicAuthPath, loadAuthenticatedApp, preloadProtectedShell } from './app/sessionBoot'
 import { queryClient } from './lib/react-query'
 import { Skeleton } from './components/ui/skeleton'
-import { PageLoader } from './shared/components/page/PageState'
+import { PageLoader } from './shared/components/page/PageLoader'
 import { isStandaloneOpsDashboardHost } from './features/ops/host'
 
 const AuthenticatedApp = lazy(loadAuthenticatedApp)

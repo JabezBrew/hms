@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,7 +18,7 @@ import { noteKeys } from '../keys';
 import { TemplateRevisionDialog } from '../components/TemplateRevisionDialog';
 import { TemplateEvidence } from '../components/TemplateEvidence';
 import { inferClinicalNoteTypeForRole } from '../noteTypes';
-import { templateSchema } from '../model';
+import { NOTE_TYPES, templateSchema } from '../model';
 import { sharedCopyDraft } from '../templateModel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TemplateHistory } from '../components/TemplateHistory';
@@ -52,18 +52,88 @@ function Catalog({ scope, canManageTemplates, user, onDenied }) {
   const [search, setSearch] = useState(''); const [term, setTerm] = useState(''); const [activity, setActivity] = useState('active'); const [cursor, setCursor] = useState(null); const [previous, setPrevious] = useState([]);
   const [selected, setSelected] = useState(null); const [editor, setEditor] = useState(null); const [editorOpen, setEditorOpen] = useState(false);
   const [reviewTemplate, setReviewTemplate] = useState(null);
+  const details = useRef(null);
+  const selectedButton = useRef(null);
+  const previousButton = useRef(null);
+  useLayoutEffect(() => {
+    if (selected) details.current?.querySelector('[role="tab"]')?.focus();
+    else if (previousButton.current?.isConnected) previousButton.current.focus();
+    previousButton.current = null;
+  }, [selected]);
   const params = { limit: 25, search: term || undefined, activity, cursor: cursor || undefined };
   const query = useTemplateCatalog({ scope, params, search, onDenied });
   const loading = !query.isFetchedAfterMount || query.isFetching;
   const locked = controller.busy || controller.unknown;
   const edit = (source = null, proposed = false) => { if (locked) return; controller.reset(); setEditor({ source, proposed, key: crypto.randomUUID() }); setEditorOpen(true); };
   const copy = (revision) => { if (locked || !canManageTemplates) return; controller.reset(); setEditor({ source: null, seedDraft: sharedCopyDraft(revision), key: crypto.randomUUID() }); setEditorOpen(true); };
-  const resetPage = () => { setCursor(null); setPrevious([]); };
+  const resetPage = () => {
+    setCursor(null);
+    setPrevious([]);
+    setSelected(null);
+    setReviewTemplate(null);
+  };
   const decisionPending = controller.frozen?.kind === 'templateReviewDecision';
-  return <PageShell>{meta}<PageHeader title="Clinical note templates" actions={canManageTemplates ? <Button type="button" disabled={locked} onClick={() => edit()}>Create note template</Button> : null} /><div className="flex min-w-0 flex-col gap-6 p-4 sm:p-6">
+  return <PageShell>{meta}<PageHeader title="Clinical note templates" actions={canManageTemplates ? <Button type="button" disabled={locked} onClick={() => edit()}>Create note template</Button> : null} /><div className="@container flex min-w-0 flex-col gap-4 p-4 sm:px-6">
     {controller.unknown && !editorOpen && <Alert variant="destructive"><AlertDescription>A template change still needs its saved result checked. {decisionPending ? <div className="flex flex-wrap gap-2"><Button type="button" variant="link" disabled={controller.busy} onClick={() => controller.run(null, true)}>Check original template result</Button><Button type="button" variant="link" disabled={controller.busy || !canManageTemplates} onClick={() => controller.run()}>Retry exact review action</Button></div> : <Button type="button" variant="link" onClick={() => setEditorOpen(true)}>Review pending template change</Button>}</AlertDescription></Alert>}
-    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); setTerm(search.trim()); resetPage(); }}><div className="flex min-w-0 flex-1 flex-col gap-2"><Label htmlFor="template-catalog-search">Search template titles</Label><Input id="template-catalog-search" value={search} maxLength={160} onChange={(event) => setSearch(event.target.value)} /></div><div className="flex flex-col gap-2"><Label htmlFor="template-catalog-activity">Availability</Label><Select value={activity} onValueChange={(value) => { setActivity(value); resetPage(); }}><SelectTrigger id="template-catalog-activity"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="active">Active</SelectItem><SelectItem value="inactive">Inactive</SelectItem><SelectItem value="all">All templates</SelectItem></SelectGroup></SelectContent></Select></div><Button type="submit" variant="outline">Search templates</Button></form>
-    <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]"><section aria-label="Template catalog" className="flex min-w-0 flex-col gap-3">{query.isError ? <PageState fullHeight={false} variant="error" title="Templates unavailable" description="This catalog page could not be confirmed." action={() => query.refetch()} /> : loading ? <StaticCatalogLoading rows={query.catalogMetadata?.rows} className="grid gap-3" rowClassName="h-18">Loading template page…</StaticCatalogLoading> : query.data?.rows.length ? query.data.rows.map((item) => <Button key={item.id} type="button" variant="outline" className="h-auto min-w-0 justify-start whitespace-normal p-4 text-left" onClick={() => setSelected(item.id)}><span className="flex flex-col gap-1"><span>{item.title}</span><span className="text-xs text-muted-foreground">Revision {item.version} · {item.is_active ? 'Active' : 'Inactive'}{item.visibility === 'private' ? ' · Private' : ''}</span></span></Button>) : <p className="text-sm text-muted-foreground">No templates match this page and search.</p>}<nav aria-label="Template catalog pages" className="flex flex-wrap gap-2">{previous.length > 0 && <Button type="button" variant="outline" disabled={query.isFetching} onClick={() => { setCursor(previous.at(-1)); setPrevious((old) => old.slice(0, -1)); }}>Previous templates</Button>}{!query.isError && !loading && query.data?.hasNext && <Button type="button" variant="outline" disabled={query.isFetching} onClick={() => { setPrevious((old) => [...old, cursor]); setCursor(query.data.cursor); }}>Next templates</Button>}</nav></section><section className="min-w-0">{selected ? <Tabs key={selected} defaultValue="current" className="min-w-0"><TabsList aria-label="Template evidence" className="mb-4"><TabsTrigger value="current">Current template</TabsTrigger><TabsTrigger value="history">Revision history</TabsTrigger></TabsList><TabsContent value="current"><CurrentTemplate id={selected} scope={scope} canWrite={canManageTemplates} locked={locked} onEdit={edit} onDenied={onDenied} controller={controller} showReview={reviewTemplate === selected} onReview={() => setReviewTemplate(selected)} /></TabsContent><TabsContent value="history"><TemplateHistory id={selected} scope={scope} canWrite={canManageTemplates} locked={locked} onCopy={copy} onDenied={onDenied} /></TabsContent></Tabs> : <p className="rounded-xl border p-5 text-sm text-muted-foreground">Select a template to load its current revision and availability. New notes retain the revision explicitly selected by their clinician.</p>}</section></div>
+    <form className="grid grid-cols-2 items-end gap-3 @[34rem]:grid-cols-[minmax(0,1fr)_10rem_auto]"
+      onSubmit={(event) => { event.preventDefault(); setTerm(search.trim()); resetPage(); }}>
+      <div className="col-span-full grid min-w-0 gap-2 @[34rem]:col-span-1">
+        <Label htmlFor="template-catalog-search">Search template titles</Label>
+        <Input id="template-catalog-search" type="search" value={search} maxLength={160} onChange={(event) => setSearch(event.target.value)} />
+      </div>
+      <div className="grid min-w-0 gap-2">
+        <Label htmlFor="template-catalog-activity">Availability</Label>
+        <Select value={activity} onValueChange={(value) => { setActivity(value); resetPage(); }}>
+          <SelectTrigger className="w-full" id="template-catalog-activity"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectGroup>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+            <SelectItem value="all">All templates</SelectItem>
+          </SelectGroup></SelectContent>
+        </Select>
+      </div>
+      <Button type="submit" variant="outline" className="px-2 @[34rem]:px-4">Search templates</Button>
+    </form>
+    {search.trim() !== term && <p className="text-sm text-muted-foreground" role="status">Press Enter or select Search templates to apply the changed title.</p>}
+    <div className="grid min-w-0 items-start gap-5 @[42rem]:grid-cols-[minmax(15rem,1fr)_minmax(0,1.65fr)]">
+      <section aria-label="Template catalog" className={selected ? 'hidden min-w-0 @[42rem]:block' : 'min-w-0'}>
+        {query.isError ? <PageState fullHeight={false} variant="error" title="Templates unavailable" description="This catalog page could not be confirmed." action={() => query.refetch()} />
+          : loading ? <StaticCatalogLoading rows={query.catalogMetadata?.rows} className="grid gap-2" rowClassName="h-16">Loading template page…</StaticCatalogLoading>
+            : query.data?.rows.length ? <div className="divide-y rounded-xl border bg-card">
+              {query.data.rows.map((item) => (
+                <Button key={item.id} type="button" variant="ghost" aria-pressed={selected === item.id}
+                  aria-controls="template-details" ref={selected === item.id ? selectedButton : null}
+                  className="relative h-auto w-full min-w-0 justify-start rounded-none px-3 py-2.5 text-left whitespace-normal first:rounded-t-xl last:rounded-b-xl focus-visible:z-10 aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+                  onClick={() => setSelected(item.id)}>
+                  <span className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+                    <span>{item.title}</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {NOTE_TYPES.find(([type]) => type === item.note_type)?.[1]} · Revision {item.version} · {item.is_active ? 'Active' : 'Inactive'}{item.visibility === 'private' ? ' · Private' : ''}
+                    </span>
+                  </span>
+                </Button>
+              ))}
+            </div> : <p className="text-sm text-muted-foreground">No templates match this page and search.</p>}
+        <nav aria-label="Template catalog pages" className="mt-3 flex flex-wrap gap-2">
+          {previous.length > 0 && <Button type="button" variant="outline" disabled={query.isFetching} onClick={() => { setSelected(null); setCursor(previous.at(-1)); setPrevious((old) => old.slice(0, -1)); }}>Previous templates</Button>}
+          {!query.isError && !loading && query.data?.hasNext && <Button type="button" variant="outline" disabled={query.isFetching} onClick={() => { setSelected(null); setPrevious((old) => [...old, cursor]); setCursor(query.data.cursor); }}>Next templates</Button>}
+        </nav>
+      </section>
+      <section ref={details} id="template-details" className="min-w-0">
+        {selected ? <Tabs key={selected} defaultValue="current" className="min-w-0 gap-3">
+          <Button type="button" variant="outline" size="sm" className="w-fit @[42rem]:hidden" onClick={() => {
+            previousButton.current = selectedButton.current;
+            setSelected(null);
+          }}>Back to templates</Button>
+          <TabsList aria-label="Template evidence" className="w-full">
+            <TabsTrigger value="current" className="px-2">Current template</TabsTrigger>
+            <TabsTrigger value="history" className="px-2">Revision history</TabsTrigger>
+          </TabsList>
+          <TabsContent value="current"><CurrentTemplate id={selected} scope={scope} canWrite={canManageTemplates} locked={locked} onEdit={edit} onDenied={onDenied} controller={controller} showReview={reviewTemplate === selected} onReview={() => setReviewTemplate(selected)} /></TabsContent>
+          <TabsContent value="history"><TemplateHistory id={selected} scope={scope} canWrite={canManageTemplates} locked={locked} onCopy={copy} onDenied={onDenied} /></TabsContent>
+        </Tabs> : <p className="hidden rounded-xl border border-dashed p-5 text-sm text-muted-foreground @[42rem]:block">Select a template to review its current content, availability and revision history.</p>}
+      </section>
+    </div>
   </div>{editor && <TemplateRevisionDialog key={editor.key} defaultNoteType={inferClinicalNoteTypeForRole(user?.role || user?.user_type)} open={editorOpen} source={editor.source} seedDraft={editor.seedDraft} proposed={editor.proposed} controller={controller} canWrite={canManageTemplates} onClose={() => { if (!controller.busy) setEditorOpen(false); }} />}</PageShell>;
 }
 function CatalogAccess(props) {

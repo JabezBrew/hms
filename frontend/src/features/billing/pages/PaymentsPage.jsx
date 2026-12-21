@@ -98,7 +98,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
       header: 'Method',
       width: '120px',
       render: (payment) => (
-        <span className="font-mono text-xs px-2 py-1 rounded bg-muted text-muted-foreground">
+        <span className="text-sm text-foreground">
           {formatPaymentMethod(payment.payment_method)}
         </span>
       ),
@@ -110,7 +110,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (payment) => (
-        <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
+        <span className="font-mono text-sm font-medium text-foreground">
           {formatInvoiceAmount(payment.amount, payment.currency)}
         </span>
       ),
@@ -123,7 +123,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
         payment.receipt_number ? (
           <div className="flex items-center gap-1">
             <FileText className="size-3 text-muted-foreground" />
-            <span className="font-mono text-xs text-muted-foreground">
+            <span className="break-all font-mono text-xs text-muted-foreground">
               {payment.receipt_number}
             </span>
           </div>
@@ -135,7 +135,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
     {
       key: 'actions',
       header: 'Actions',
-      width: '140px',
+      width: '104px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (payment) => (
@@ -318,37 +318,21 @@ function PaymentsLoadingState() {
 function PaymentsPageHeader({ countLabel, onBack, onRefresh }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <CreditCard className="size-8 text-primary" />
-          Payment History
-        </span>
-      )}
+      title="Payment History"
       description={countLabel}
       actions={(
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRefresh}
-          className="font-mono text-xs"
-        >
-          <RefreshCw className="size-4 mr-2" />
-          Refresh
-        </Button>
+        <>
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ArrowLeft aria-hidden className="size-4" />
+            Back to Billing
+          </Button>
+          <Button variant="outline" size="sm" onClick={onRefresh}>
+            <RefreshCw aria-hidden className="size-4" />
+            Refresh
+          </Button>
+        </>
       )}
-    >
-      <div className="mb-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onBack}
-          className="font-mono text-xs w-fit -ml-2"
-        >
-          <ArrowLeft className="size-4 mr-2" />
-          Back to Billing
-        </Button>
-      </div>
-    </PageHeader>
+    />
   );
 }
 

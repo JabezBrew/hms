@@ -230,12 +230,7 @@ const AuditLogsPage = () => {
     <PageShell>
       {pageMeta}
         <PageHeader
-          title={(
-            <span className="flex items-center gap-2">
-              <Shield className="size-6 text-primary" />
-              Audit Logs
-            </span>
-          )}
+          title="Audit Logs"
           description="Track system activity and user actions"
           actions={rustV2Mode ? <AuditExportAction /> : (
             <Button
@@ -251,7 +246,7 @@ const AuditLogsPage = () => {
         />
 
         {/* Logs List */}
-        <div className="p-4 sm:p-6 space-y-6">
+        <div className="p-4 sm:p-6 space-y-4">
           <AuditStatistics stats={stats} unavailable={statsError} rustV2Mode={rustV2Mode} />
 
           {/* Search and Filters */}
@@ -265,13 +260,13 @@ const AuditLogsPage = () => {
                 placeholder={rustV2Mode ? 'Search audit events' : 'Search logs by description, user, or resource...'}
                 value={searchQuery}
                 onChange={handleSearchChange}
-                className="pl-10 font-mono text-sm bg-background"
+                className="pl-10 text-sm bg-background"
               />
             </div>
 
             {rustV2Mode && (
-              <form className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={handleApplyExactFilters}>
-                <div className="grid w-full gap-1 sm:max-w-80">
+              <form className="flex flex-wrap items-end gap-2" onSubmit={handleApplyExactFilters}>
+                <div className="grid min-w-0 flex-1 basis-48 gap-1">
                   <Label htmlFor="audit-actor-id">Actor ID</Label>
                   <Input
                     id="audit-actor-id"
@@ -282,7 +277,7 @@ const AuditLogsPage = () => {
                     onChange={handleExactFilterChange}
                   />
                 </div>
-                <div className="grid w-full gap-1 sm:max-w-60">
+                <div className="grid min-w-0 flex-1 basis-40 gap-1">
                   <Label htmlFor="audit-resource-type">Resource type</Label>
                   <Input
                     id="audit-resource-type"
@@ -300,7 +295,7 @@ const AuditLogsPage = () => {
             <div className="flex flex-wrap items-center gap-2">
               {/* Category Filter */}
               <Select value={selectedCategory} onValueChange={handleCategoryChange}>
-                <SelectTrigger className="w-full sm:w-[150px] font-mono text-xs h-9">
+                <SelectTrigger aria-label="Category" className="h-9 min-w-40 flex-1 sm:max-w-56">
                   <Filter className="size-3.5 mr-2" />
                   <SelectValue placeholder="Category" />
                 </SelectTrigger>
@@ -316,7 +311,7 @@ const AuditLogsPage = () => {
 
               {/* Action Filter */}
               <Select value={selectedAction} onValueChange={handleActionChange}>
-                <SelectTrigger className="w-full sm:w-[150px] font-mono text-xs h-9">
+                <SelectTrigger aria-label="Action" className="h-9 min-w-40 flex-1 sm:max-w-56">
                   <Activity className="size-3.5 mr-2" />
                   <SelectValue placeholder="Action" />
                 </SelectTrigger>
@@ -418,24 +413,24 @@ function AuditStatistics({ stats, unavailable, rustV2Mode }) {
     value?.toLocaleString() ?? (rustV2Mode ? '—' : '0')
   ));
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2">
       <StatCard icon={Activity} label="Total Logs" value={total} color="text-primary" />
-      <StatCard icon={Calendar} label={rustV2Mode ? 'Today (UTC)' : 'Today'} value={today} color="text-emerald-600" />
-      <StatCard icon={TrendingUp} label={rustV2Mode ? 'Past 7 days' : 'This Week'} value={recent} color="text-amber-600" />
-      <StatCard icon={Users} label="Active Users" value={active} color="text-violet-600" />
+      <StatCard icon={Calendar} label={rustV2Mode ? 'Today (UTC)' : 'Today'} value={today} color="text-emerald-700 dark:text-emerald-400" />
+      <StatCard icon={TrendingUp} label={rustV2Mode ? 'Past 7 days' : 'This Week'} value={recent} color="text-amber-700 dark:text-amber-400" />
+      <StatCard icon={Users} label="Active Users" value={active} color="text-violet-700 dark:text-violet-400" />
     </div>
   );
 }
 
 const StatCard = ({ icon: Icon, label, value, color }) => (
-  <div className="bg-card/50 border border-border rounded-lg p-3">
+  <div className="bg-card border border-border rounded-lg px-3 py-2">
     <div className="flex items-center gap-2 mb-1">
       <Icon className={cn("size-4", color)} aria-hidden="true" />
-      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+      <span className="text-xs font-medium text-muted-foreground">
         {label}
       </span>
     </div>
-    <p className="font-display text-xl sm:text-2xl text-foreground">
+    <p className="font-mono text-lg tabular-nums text-foreground">
       {value}
     </p>
   </div>

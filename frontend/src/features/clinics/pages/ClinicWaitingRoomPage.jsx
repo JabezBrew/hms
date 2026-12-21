@@ -1,13 +1,8 @@
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
-import Users from 'lucide-react/dist/esm/icons/users.js';
-import Phone from 'lucide-react/dist/esm/icons/phone.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import { useMemo } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Layout } from '@/components/layout/layout';
-import { StatCard, DashboardSection, DashboardGrid } from '@/components/dashboard';
 import { WaitingRoomQueueContent } from '@/components/visits/WaitingRoomQueue';
 import { waitingRoomGroups } from '../waitingRoomGroups';
 import { useWaitingRoom } from '@/hooks/useVisitQueries';
@@ -40,6 +35,7 @@ export default function ClinicWaitingRoomPage() {
     data: clinic,
     isLoading: clinicLoading,
     error: clinicError,
+    refetch: refetchClinic,
   } = useQuery({
     queryKey: clinicKeys.detail(clinicId),
     queryFn: ({ signal }) => clinicsApi.get(clinicId, { signal }),
@@ -57,147 +53,64 @@ export default function ClinicWaitingRoomPage() {
 
   const groups = useMemo(() => waitingRoomGroups(queue), [queue]);
 
-  if (!facilityCode) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title={clinicLoading ? 'Loading...' : `${clinic?.name || 'Clinic'} Waiting Room`}
-            description={clinic?.department?.name || 'Outpatient Clinic'}
-            actions={(
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                {isFetching ? (
-                  <LoadingSpinner className="h-4 w-8" />
-                ) : (
-                  <RefreshCw className="size-4" />
-                )}
-              </Button>
-            )}
-          />
-          <div className="p-4 sm:p-6">
-            <FacilityRequiredPanel />
-          </div>
-        </PageShell>
-      </Layout>
-    );
-  }
-
-  if (clinicError) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title={clinicLoading ? 'Loading...' : `${clinic?.name || 'Clinic'} Waiting Room`}
-            description={clinic?.department?.name || 'Outpatient Clinic'}
-            actions={(
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                {isFetching ? (
-                  <LoadingSpinner className="h-4 w-8" />
-                ) : (
-                  <RefreshCw className="size-4" />
-                )}
-              </Button>
-            )}
-          />
-          <PageState
-            variant="error"
-            title="Failed to load clinic"
-            description={clinicError.message}
-            action={() => refetch()}
-            fullHeight={false}
-            className="min-h-0"
-          />
-        </PageShell>
-      </Layout>
-    );
-  }
+  const counts = [
+    ['Visits shown', groups.total],
+    ['Waiting', groups.waiting.length],
+    ['Called', groups.called.length],
+    ['Ready for checkout', groups.readyCheckout.length],
+  ];
 
   return (
     <Layout>
       <PageShell>
         <PageHeader
           title={clinicLoading ? 'Loading...' : `${clinic?.name || 'Clinic'} Waiting Room`}
-          description={clinic?.department?.name || 'Outpatient Clinic'}
-          actions={(
+          description={clinic?.department?.name}
+          actions={facilityCode && !clinicError ? (
             <Button
               variant="outline"
-              size="icon"
+              size="sm"
               onClick={() => refetch()}
               disabled={isFetching}
             >
-              {isFetching ? (
-                <LoadingSpinner className="h-4 w-8" />
-              ) : (
-                <RefreshCw className="size-4" />
-              )}
+              {isFetching ? <LoadingSpinner className="size-4" /> : <RefreshCw className="size-4" aria-hidden="true" />}
+              Refresh
             </Button>
-          )}
+          ) : null}
         />
 
-        <div className="p-4 sm:p-6 space-y-6 sm:space-y-8">
-          {/* Statistics */}
-          {queueError ? null : queueLoading ? (
-            <DashboardGrid columns="4">
-              {[...Array(4)].map((_, i) => (
-                <Skeleton key={i} className="h-32" />
-              ))}
-            </DashboardGrid>
-          ) : (
-            <DashboardGrid columns="4">
-              <StatCard
-                title="Visits shown"
-                value={groups.total}
-                subtitle="Waiting, called and ready for checkout"
-                icon={Users}
-                color="sky"
-              />
-              <StatCard
-                title="Waiting"
-                value={groups.waiting.length}
-                subtitle="Ready to be called"
-                icon={Clock}
-                color="amber"
-              />
-              <StatCard
-                title="Called"
-                value={groups.called.length}
-                subtitle="Awaiting consultation"
-                icon={Phone}
-                color="emerald"
-              />
-              <StatCard
-                title="Ready for checkout"
-                value={groups.readyCheckout.length}
-                subtitle="Awaiting front-desk closeout"
-                icon={Stethoscope}
-                color="emerald"
-              />
-            </DashboardGrid>
-          )}
-
-          {/* Waiting Room Queue */}
-          <DashboardSection
-            title="Patient Queue"
-            subtitle="Patients in order of check-in"
-          >
-            <WaitingRoomQueueContent
-              groups={groups}
-              isLoading={queueLoading}
-              error={queueError}
-              showActions={true}
-              targetVisitId={targetVisitId}
+        <div className="space-y-4 p-4 sm:p-6">
+          {!facilityCode ? <FacilityRequiredPanel /> : clinicError ? (
+            <PageState
+              variant="error"
+              title="Failed to load clinic"
+              description={clinicError.message}
+              action={() => refetchClinic()}
+              fullHeight={false}
+              className="min-h-0"
             />
-          </DashboardSection>
+          ) : (
+            <>
+              {queueError ? null : queueLoading ? (
+                <Skeleton className="h-14" />
+              ) : (
+                <section aria-label="Queue counts" className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b pb-3">
+                  {counts.map(([label, count]) => (
+                    <div key={label} className="flex items-baseline gap-2">
+                      <span className="font-mono text-lg font-semibold tabular-nums">{count}</span>
+                      <h2 className="text-sm text-muted-foreground">{label}</h2>
+                    </div>
+                  ))}
+                </section>
+              )}
+              <WaitingRoomQueueContent
+                groups={groups}
+                isLoading={queueLoading}
+                error={queueError}
+                targetVisitId={targetVisitId}
+              />
+            </>
+          )}
         </div>
       </PageShell>
     </Layout>

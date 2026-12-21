@@ -15,7 +15,7 @@ function SlotCapacityBadge({ availability, isBooked }) {
     return (
       <Badge
         variant="secondary"
-        className="bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-700"
+        className="bg-emerald-500/10 px-1.5 py-0 text-xs text-emerald-700 dark:text-emerald-300"
       >
         {`${availability.remaining}/${availability.max} left`}
       </Badge>
@@ -24,7 +24,7 @@ function SlotCapacityBadge({ availability, isBooked }) {
 
   if (availability.overbook) {
     return (
-      <Badge variant="secondary" className="bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700">
+      <Badge variant="secondary" className="bg-amber-500/10 px-1.5 py-0 text-xs text-amber-700 dark:text-amber-300">
         Overbook
       </Badge>
     );
@@ -32,7 +32,7 @@ function SlotCapacityBadge({ availability, isBooked }) {
 
   if (isBooked) {
     return (
-      <Badge variant="secondary" className="bg-rose-500/10 px-1.5 py-0 text-[10px] text-rose-600">
+      <Badge variant="secondary" className="bg-rose-500/10 px-1.5 py-0 text-xs text-rose-700 dark:text-rose-300">
         Full
       </Badge>
     );
@@ -56,7 +56,7 @@ function AvailabilitySlotButton({ isSelected, onClick, slot }) {
       className={cn(
         'flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-left transition-colors',
         isBooked
-          ? 'cursor-not-allowed border-rose-500/20 bg-rose-500/5 text-rose-600/60'
+          ? 'cursor-not-allowed border-rose-500/20 bg-rose-500/5 text-rose-700 dark:text-rose-300'
           : availability.overbook
             ? 'cursor-pointer border-amber-500/30 bg-amber-500/5 text-amber-700 hover:border-amber-500/50 hover:bg-amber-500/10 dark:text-amber-300'
             : 'cursor-pointer border-emerald-500/20 bg-emerald-500/5 text-emerald-700 hover:border-emerald-500/40 hover:bg-emerald-500/10 dark:text-emerald-400',
@@ -97,7 +97,7 @@ function AvailabilitySlotsEmpty() {
     <div className="flex h-[200px] flex-col items-center justify-center rounded-xl border border-border/50 bg-muted/20">
       <Clock className="mb-3 size-10 text-muted-foreground" />
       <p className="text-sm text-muted-foreground">No slots for this date</p>
-      <p className="mt-1 text-xs text-muted-foreground/60">
+      <p className="mt-1 text-xs text-muted-foreground">
         Select an available day on the calendar
       </p>
     </div>

@@ -1,9 +1,5 @@
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { serviceName } from '../../services/presentation';
-import User from 'lucide-react/dist/esm/icons/user.js';
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
-import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -32,16 +28,12 @@ function AppointmentCreatePatientField({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
-        <User className="size-4 text-primary" />
-        Patient
-      </div>
       <FormField
         control={form.control}
         name="patientId"
         render={({ field }) => (
           <FormItem>
-            <FormLabel className="sr-only">Patient</FormLabel>
+            <FormLabel>Patient</FormLabel>
             <FormControl>
               <SearchBar
                 options={patientOptions}
@@ -78,22 +70,19 @@ function AppointmentCreateClinicField({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
-        <Building2 className="size-4 text-sky-500" />
-        Clinic
-      </div>
       <FormField
         control={form.control}
         name="clinicId"
         render={({ field }) => (
           <FormItem>
+            <FormLabel>Clinic</FormLabel>
             <Select
               onValueChange={(value) => handleClinicChange(value, field.onChange)}
               value={field.value}
               disabled={submitting}
             >
               <FormControl>
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue placeholder="Select clinic..." />
                 </SelectTrigger>
               </FormControl>
@@ -118,18 +107,11 @@ function AppointmentCreateClinicField({
           </FormItem>
         )}
       />
-      {selectedClinic ? (
-        <div className="flex items-center gap-2 flex-wrap pt-1">
-          <Badge variant="outline" className="capitalize">
-            {selectedClinic.booking_mode === 'clinic_pool' ? 'Clinic Pool' : 'Practitioner Direct'}
-          </Badge>
-          {selectedClinic.waitlist_enabled ? (
-            <Badge variant="outline" className="text-amber-700 border-amber-400/60 bg-amber-100/40">
-              Auto waitlist enabled
-            </Badge>
-          ) : null}
-        </div>
-      ) : null}
+      {selectedClinic?.waitlist_enabled && (
+        <Badge variant="outline" className="border-amber-400/60 bg-amber-100/40 text-amber-700 dark:text-amber-300">
+          Auto waitlist enabled
+        </Badge>
+      )}
     </div>
   );
 }
@@ -146,22 +128,15 @@ function AppointmentCreatePractitionerField({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
-        <Stethoscope className="size-4 text-emerald-500" />
-        Doctor
-      </div>
-
       {isPoolClinic ? (
-        <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-          Clinic pool booking: doctor assignment happens at check-in.
-        </div>
+        <p className="text-sm text-muted-foreground">The clinic assigns a doctor at check-in.</p>
       ) : (
         <FormField
           control={form.control}
           name="practitionerId"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="sr-only">Doctor</FormLabel>
+              <FormLabel>Doctor</FormLabel>
               <FormControl>
                 <SearchBar
                   options={practitionerOptions}
@@ -192,15 +167,12 @@ function AppointmentCreateTypeField({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
-        <FileText className="size-4 text-amber-500" />
-        Appointment Type
-      </div>
       <FormField
         control={form.control}
         name="appointmentTypeId"
         render={({ field }) => (
           <FormItem>
+            <FormLabel>Appointment Type</FormLabel>
             <Select
               onValueChange={(value) => {
                 field.onChange(value);
@@ -210,7 +182,7 @@ function AppointmentCreateTypeField({
               disabled={submitting}
             >
               <FormControl>
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue placeholder="Select type..." />
                 </SelectTrigger>
               </FormControl>
@@ -243,16 +215,16 @@ function AppointmentCreateNotesFields({
   submitting,
 }) {
   return (
-    <div className="space-y-4">
+    <div className="grid gap-4 @[36rem]/booking:grid-cols-2 @[52rem]/booking:grid-cols-1">
       {selectedSlotRequiresOverbook ? (
         <FormField
           control={form.control}
           name="overbookReason"
           render={({ field }) => (
-            <FormItem>
+            <FormItem className="col-span-full">
               <label
                 htmlFor="overbook-reason"
-                className="font-mono text-xs uppercase tracking-wider text-amber-700"
+                className="text-sm font-medium text-amber-700 dark:text-amber-300"
               >
                 Overbooking Approval Reason
               </label>
@@ -260,7 +232,7 @@ function AppointmentCreateNotesFields({
                 <Textarea
                   id="overbook-reason"
                   placeholder="Clinician or supervisor approval"
-                  className="h-16 resize-none border-amber-400/60 bg-amber-50/40 text-sm"
+                  className="h-16 resize-y border-amber-400/60 bg-amber-50/40 text-sm"
                   {...field}
                   disabled={submitting}
                 />
@@ -278,7 +250,7 @@ function AppointmentCreateNotesFields({
           <FormItem>
             <label
               htmlFor="appointment-description"
-              className="font-mono text-xs uppercase tracking-wider text-muted-foreground"
+              className="text-sm font-medium"
             >
               Reason for Visit
             </label>
@@ -286,7 +258,7 @@ function AppointmentCreateNotesFields({
               <Textarea
                 id="appointment-description"
                 placeholder="Brief description..."
-                className="resize-none h-16 text-sm"
+                className="resize-y h-16 text-sm"
                 {...field}
                 disabled={submitting}
               />
@@ -303,7 +275,7 @@ function AppointmentCreateNotesFields({
           <FormItem>
             <label
               htmlFor="appointment-comment"
-              className="font-mono text-xs uppercase tracking-wider text-muted-foreground"
+              className="text-sm font-medium"
             >
               Additional Notes
             </label>
@@ -311,7 +283,7 @@ function AppointmentCreateNotesFields({
               <Textarea
                 id="appointment-comment"
                 placeholder="Special instructions..."
-                className="resize-none h-16 text-sm"
+                className="resize-y h-16 text-sm"
                 {...field}
                 disabled={submitting}
               />
@@ -345,7 +317,7 @@ export function AppointmentCreateSidebar({
   const { submitting } = submissionState;
 
   return (
-    <div className="min-w-0 border-border bg-card/30 p-4 space-y-4 @[52rem]/booking:border-r">
+    <div className="grid min-w-0 content-start gap-4 border-border bg-card/30 p-4 @[36rem]/booking:grid-cols-2 @[52rem]/booking:grid-cols-1 @[52rem]/booking:border-r">
       <AppointmentCreatePatientField
         form={form}
         isLoadingPatients={isLoadingPatients}
@@ -380,13 +352,13 @@ export function AppointmentCreateSidebar({
         submitting={submitting}
       />
 
-      <div className="border-t border-border/50" />
-
-      <AppointmentCreateNotesFields
-        form={form}
-        selectedSlotRequiresOverbook={selectedSlotRequiresOverbook}
-        submitting={submitting}
-      />
+      <div className="col-span-full border-t border-border/50 pt-4">
+        <AppointmentCreateNotesFields
+          form={form}
+          selectedSlotRequiresOverbook={selectedSlotRequiresOverbook}
+          submitting={submitting}
+        />
+      </div>
     </div>
   );
 }

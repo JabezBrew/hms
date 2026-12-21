@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import WardBoardPage from '../WardBoardPage';
 import { AuthContext } from '@/lib/auth/AuthContext';
@@ -176,14 +176,14 @@ describe('WardBoardPage', () => {
       page_size: 10,
     });
     expect(screen.getByText('Ward A')).toBeInTheDocument();
-    expect(screen.getByText(/Ward Board · Live clinical task board/)).toBeInTheDocument();
+    expect(screen.getByText('Live updates')).toBeInTheDocument();
     expect(await screen.findAllByText('Ama Mensah')).not.toHaveLength(0);
     expect(await screen.findByRole('tab', { name: /Results/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('fills the space below the app header and keeps long lists scrollable', async () => {
     renderPage('/ward-board');
-    const header = screen.getByText(/Ward Board · Live clinical task board/).closest('header');
+    const header = screen.getByText('Live updates').closest('header');
     expect(header.parentElement).toHaveClass('h-0', 'flex-auto', 'overflow-y-auto');
     expect((await screen.findByRole('table')).parentElement).toHaveClass('overflow-auto');
     const identity = screen.getByRole('rowheader');
@@ -191,6 +191,53 @@ describe('WardBoardPage', () => {
     expect(identity).toHaveTextContent('Ama Mensah');
     expect(identity).toHaveTextContent('MRN-001');
     expect(identity).toHaveTextContent('A-01');
+  });
+
+  it('moves keyboard focus between board views without fetching until activation', async () => {
+    renderPage('/ward-board');
+    const patients = await screen.findByRole('tab', { name: 'Patients' });
+    const due = screen.getByRole('tab', { name: /Due Work/ });
+    const calls = mockUseWardBoard.mock.calls.length;
+    fireEvent.keyDown(patients, { key: 'ArrowLeft' });
+    expect(due).toHaveFocus();
+    fireEvent.keyDown(due, { key: 'Home' });
+    expect(patients).toHaveFocus();
+    fireEvent.keyDown(patients, { key: 'End' });
+    expect(due).toHaveFocus();
+    expect(mockUseWardBoard).toHaveBeenCalledTimes(calls);
+    fireEvent.click(due);
+    expect(due).toHaveAttribute('aria-selected', 'true');
+    expect(mockUseWardBoard.mock.calls.at(-1)[0].view).toBe('my-work');
+  });
+
+  it('keeps fluid safety signals distinct and counts the whole current page before preview limits', async () => {
+    const results = Array.from({ length: 8 }, (_, i) => ({
+      patient_id: `patient-${i}`,
+      patient_name: `Patient ${i}`,
+      due_medication_count: i === 0 ? 0 : 1,
+      open_task_count: i === 0 ? 1 : 0,
+      unverified_result_count: 1,
+      open_discharge_blocker_count: 1,
+      fluid_condition_count: i === 0 ? 2 : 0,
+      fluid_critical_count: i === 0 ? 1 : 0,
+    }));
+    mockUseWardBoard.mockReturnValue({ data: boardResponse({ results }) });
+    renderPage('/ward-board');
+    await screen.findByRole('table');
+    const list = within(screen.getByRole('heading', { name: 'Watchlist' }).closest('aside'));
+    expect(list.getByText('1 critical fluid')).toBeInTheDocument();
+    expect(list.getByText('Due Work (8)')).toBeInTheDocument();
+    expect(list.getByText('Results to Review (8)')).toBeInTheDocument();
+    expect(list.getByText('Discharge Blockers (8)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Board summary' }));
+    const tray = within(screen.getByRole('complementary', { name: 'Board summary' }));
+    expect(tray.getByText('1 critical fluid')).toBeInTheDocument();
+    expect(tray.queryByText(/active/)).not.toBeInTheDocument();
+    expect(tray.getByText('Due Work (8)')).toBeInTheDocument();
+    const collapse = tray.getByRole('button', { name: 'Collapse board summary' });
+    expect(collapse).toHaveFocus();
+    fireEvent.keyDown(collapse, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Board summary' })).toHaveFocus();
   });
 
   it.each([

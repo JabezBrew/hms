@@ -95,6 +95,7 @@ describe('NHIS receivables for the current selected claim', () => {
     const user = userEvent.setup();
     const row = await screen.findByRole('row', { name: /SYNTHETIC-CLAIM-1/ });
     expect(readClaim).not.toHaveBeenCalled();
+    expect(row).not.toHaveTextContent('Approved:');
     row.focus();
     await user.keyboard('{Enter}');
 
@@ -105,6 +106,8 @@ describe('NHIS receivables for the current selected claim', () => {
     expect(screen.getByText(/Reconciled on/)).toHaveTextContent('2026');
     expect(readClaim).toHaveBeenCalledTimes(1);
     expect(readClaim.mock.calls[0][0].signal).toBeInstanceOf(AbortSignal);
+    await user.click(screen.getByRole('button', { name: 'Close selected claim' }));
+    expect(screen.queryByRole('region', { name: 'Selected claim' })).not.toBeInTheDocument();
   });
 
   it('conceals previous receivables during refresh and on a current access denial', async () => {

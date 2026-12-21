@@ -1,5 +1,4 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
-import Link2 from 'lucide-react/dist/esm/icons/link-2.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
@@ -82,7 +81,8 @@ function createMappingColumns({ mappingMutationsAvailable, onEditMapping }) {
     {
       key: 'service',
       header: 'Service',
-      width: '420px',
+      width: '230px',
+      cellClassName: '[overflow-wrap:anywhere]',
       render: (row) => (
         <div>
           <p className="text-foreground font-medium">
@@ -97,7 +97,7 @@ function createMappingColumns({ mappingMutationsAvailable, onEditMapping }) {
     {
       key: 'effective',
       header: 'Effective',
-      width: '220px',
+      width: '175px',
       render: (row) => (
         <div>
           <p className="font-mono text-xs text-foreground">
@@ -112,29 +112,22 @@ function createMappingColumns({ mappingMutationsAvailable, onEditMapping }) {
     {
       key: 'status',
       header: 'Status',
-      width: '120px',
+      width: '100px',
       render: (row) => <MappingStatusBadge isActive={row.is_active} />,
     },
-    {
+    ...(mappingMutationsAvailable ? [{
       key: 'actions',
       header: 'Actions',
       width: '140px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
-        mappingMutationsAvailable ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="font-mono text-xs"
-            onClick={() => onEditMapping(row)}
-          >
-            <Pencil className="size-3 mr-2" />
-            Edit
-          </Button>
-        ) : null
+        <Button variant="outline" size="sm" onClick={() => onEditMapping(row)}>
+          <Pencil className="size-3 mr-2" />
+          Edit
+        </Button>
       ),
-    },
+    }] : []),
   ];
 }
 
@@ -149,15 +142,8 @@ function NhisMappingsHeader({
 }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <span className="p-3 rounded-xl bg-primary/10">
-            <Link2 className="size-6 text-primary" />
-          </span>
-          NHIS Service Mappings
-        </span>
-      )}
-      description="Map internal billable services to NHIS codes (effective-dated)"
+      title="NHIS Service Mappings"
+      description="Match billable services to NHIS codes by payer and effective date."
       actions={(
         <div className="flex flex-wrap items-center gap-2">
           {csvTemplateAvailable ? <Button
@@ -377,14 +363,14 @@ function NhisMappingFilters({
   setSelectedPayer,
 }) {
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-      <div className="space-y-2">
-        <Label htmlFor="nhis-mapping-payer" className="font-mono text-xs uppercase tracking-wider">NHIS Payer</Label>
+    <div className="flex flex-wrap gap-3">
+      <div className="min-w-0 flex-[1_1_19rem] space-y-1.5">
+        <Label htmlFor="nhis-mapping-payer">NHIS payer</Label>
         <Select
           value={payerId}
           onValueChange={(value) => setSelectedPayer(value)}
         >
-          <SelectTrigger id="nhis-mapping-payer" className="font-mono text-sm">
+          <SelectTrigger id="nhis-mapping-payer" className="w-full min-w-0">
             <SelectValue placeholder="Select NHIS payer" />
           </SelectTrigger>
           <SelectContent>
@@ -402,15 +388,16 @@ function NhisMappingFilters({
         ) : null}
       </div>
 
-      <div className="lg:col-span-2">
+      <div className="min-w-0 flex-[1_1_16rem] space-y-1.5">
+        <Label htmlFor="nhis-mapping-search">Search mappings</Label>
         <div className="relative w-full">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
-            aria-label="Search mappings"
+            id="nhis-mapping-search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search mappings (service name/code, external code)"
-            className="pl-9 font-mono text-sm"
+            placeholder="Service name or code"
+            className="pl-9"
           />
         </div>
         {selectedServiceName ? (
@@ -825,12 +812,19 @@ export default function NhisServiceMappingsPage() {
           setSelectedPayer={setSelectedPayer}
         />
 
-        <VirtualizedTable
-          columns={columns}
-          rows={codes}
-          threshold={50}
-          className="rounded-2xl border border-border bg-card"
-        />
+        {codes.length > 0 ? (
+          <VirtualizedTable
+            stickyColumn={1}
+            columns={columns}
+            rows={codes}
+            threshold={50}
+            className="bg-card"
+          />
+        ) : payerId && !error ? (
+          <p className="py-4 text-sm text-muted-foreground">
+            {codesQuery.isLoading ? 'Loading mappings…' : search ? 'No mappings match this search.' : 'No mappings recorded for this payer.'}
+          </p>
+        ) : null}
 
         <TablePagination
           currentPage={codesQuery.data?.page || page}

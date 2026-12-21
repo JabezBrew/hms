@@ -39,10 +39,10 @@ const STATUS_CONFIG = {
     icon: Bed,
     dotClass: 'bg-emerald-500',
     railClass: 'border-l-emerald-500',
-    borderClass: 'border-emerald-200/80 hover:border-emerald-400',
-    bgClass: 'bg-emerald-50/30 hover:bg-emerald-50/70',
-    textClass: 'text-emerald-700',
-    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+    borderClass: 'border-emerald-200/80 hover:border-emerald-400 dark:border-emerald-500/40 dark:hover:border-emerald-400',
+    bgClass: 'bg-emerald-50/30 hover:bg-emerald-50/70 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20',
+    textClass: 'text-emerald-700 dark:text-emerald-300',
+    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300',
   },
   occupied: {
     label: 'Occupied',
@@ -51,10 +51,10 @@ const STATUS_CONFIG = {
     icon: Users,
     dotClass: 'bg-rose-500',
     railClass: 'border-l-rose-500',
-    borderClass: 'border-rose-200/80 hover:border-rose-400',
-    bgClass: 'bg-rose-50/30 hover:bg-rose-50/70',
-    textClass: 'text-rose-700',
-    badgeClass: 'border-rose-200 bg-rose-50 text-rose-700',
+    borderClass: 'border-rose-200/80 hover:border-rose-400 dark:border-rose-500/40 dark:hover:border-rose-400',
+    bgClass: 'bg-rose-50/30 hover:bg-rose-50/70 dark:bg-rose-500/10 dark:hover:bg-rose-500/20',
+    textClass: 'text-rose-700 dark:text-rose-300',
+    badgeClass: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300',
   },
   cleaning: {
     label: 'Cleaning',
@@ -63,10 +63,10 @@ const STATUS_CONFIG = {
     icon: Wrench,
     dotClass: 'bg-amber-500',
     railClass: 'border-l-amber-500',
-    borderClass: 'border-amber-200/80 hover:border-amber-400',
-    bgClass: 'bg-amber-50/30 hover:bg-amber-50/70',
-    textClass: 'text-amber-700',
-    badgeClass: 'border-amber-200 bg-amber-50 text-amber-700',
+    borderClass: 'border-amber-200/80 hover:border-amber-400 dark:border-amber-500/40 dark:hover:border-amber-400',
+    bgClass: 'bg-amber-50/30 hover:bg-amber-50/70 dark:bg-amber-500/10 dark:hover:bg-amber-500/20',
+    textClass: 'text-amber-700 dark:text-amber-300',
+    badgeClass: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300',
   },
   maintenance: {
     label: 'Blocked',
@@ -75,10 +75,10 @@ const STATUS_CONFIG = {
     icon: Shield,
     dotClass: 'bg-stone-500',
     railClass: 'border-l-stone-500',
-    borderClass: 'border-stone-300/80 hover:border-stone-500',
-    bgClass: 'bg-stone-50/40 hover:bg-stone-100/70',
-    textClass: 'text-stone-700',
-    badgeClass: 'border-stone-300 bg-stone-100 text-stone-700',
+    borderClass: 'border-stone-300/80 hover:border-stone-500 dark:border-stone-500/40 dark:hover:border-stone-400',
+    bgClass: 'bg-stone-50/40 hover:bg-stone-100/70 dark:bg-stone-500/10 dark:hover:bg-stone-500/20',
+    textClass: 'text-stone-700 dark:text-stone-300',
+    badgeClass: 'border-stone-300 bg-stone-100 text-stone-700 dark:border-stone-500/40 dark:bg-stone-500/10 dark:text-stone-300',
   },
   blocked: {
     label: 'Blocked',
@@ -87,10 +87,10 @@ const STATUS_CONFIG = {
     icon: Shield,
     dotClass: 'bg-stone-500',
     railClass: 'border-l-stone-500',
-    borderClass: 'border-stone-300/80 hover:border-stone-500',
-    bgClass: 'bg-stone-50/40 hover:bg-stone-100/70',
-    textClass: 'text-stone-700',
-    badgeClass: 'border-stone-300 bg-stone-100 text-stone-700',
+    borderClass: 'border-stone-300/80 hover:border-stone-500 dark:border-stone-500/40 dark:hover:border-stone-400',
+    bgClass: 'bg-stone-50/40 hover:bg-stone-100/70 dark:bg-stone-500/10 dark:hover:bg-stone-500/20',
+    textClass: 'text-stone-700 dark:text-stone-300',
+    badgeClass: 'border-stone-300 bg-stone-100 text-stone-700 dark:border-stone-500/40 dark:bg-stone-500/10 dark:text-stone-300',
   },
   reserved: {
     label: 'Reserved',
@@ -99,10 +99,10 @@ const STATUS_CONFIG = {
     icon: Clock,
     dotClass: 'bg-sky-500',
     railClass: 'border-l-sky-500',
-    borderClass: 'border-sky-200/80 hover:border-sky-400',
-    bgClass: 'bg-sky-50/30 hover:bg-sky-50/70',
-    textClass: 'text-sky-700',
-    badgeClass: 'border-sky-200 bg-sky-50 text-sky-700',
+    borderClass: 'border-sky-200/80 hover:border-sky-400 dark:border-sky-500/40 dark:hover:border-sky-400',
+    bgClass: 'bg-sky-50/30 hover:bg-sky-50/70 dark:bg-sky-500/10 dark:hover:bg-sky-500/20',
+    textClass: 'text-sky-700 dark:text-sky-300',
+    badgeClass: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-300',
   },
 };
 
@@ -315,7 +315,7 @@ function SectionHeader({ section, beds }) {
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
       <div className="flex min-w-0 items-center gap-2">
         {!isUnassigned && getTierIcon(section.accommodation_tier)}
-        <h3 className="truncate font-heading text-base font-semibold text-foreground">
+        <h3 className="font-heading text-base font-semibold text-foreground [overflow-wrap:anywhere]">
           {section.name}
         </h3>
       </div>
@@ -510,11 +510,8 @@ function ListView({ admissionByBedId, sectionGroups, totalBedCount }) {
 
 function BedMapLegend() {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card/50 px-4 py-3">
-      <div>
-        <h2 className="font-heading text-base font-semibold text-foreground">Bay Map Microgrid</h2>
-        <p className="text-sm text-muted-foreground">Physical bed capacity and operations</p>
-      </div>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-semibold text-foreground">Beds by section</h2>
       <div className="flex flex-wrap items-center gap-3">
         {STATUS_ORDER.map((status) => {
           const config = getStatusConfig(status);
@@ -545,7 +542,7 @@ function BedCell({ admission, bed }) {
       <TooltipTrigger asChild>
         <div
           className={cn(
-            'group flex min-h-[58px] w-full items-center gap-3 rounded-md border border-l-[3px] bg-background px-3 py-2 text-left transition-colors',
+            'group flex min-h-[58px] w-full items-center gap-1.5 rounded-md border border-l-[3px] bg-background px-2 py-2 text-left transition-colors',
             config.railClass,
             config.borderClass,
             config.bgClass,
@@ -556,13 +553,13 @@ function BedCell({ admission, bed }) {
             <span className="block truncate font-mono text-sm font-semibold leading-5 text-foreground">
               {bed.bed_number}
             </span>
-            <span className={cn('block truncate font-mono text-xs leading-4', config.textClass)}>
+            <span className={cn('block text-xs leading-4', config.textClass)}>
               {secondaryLabel}
             </span>
           </span>
         </div>
       </TooltipTrigger>
-      <TooltipContent side="bottom" className="max-w-xs p-0">
+      <TooltipContent side="bottom" className="max-w-xs border bg-popover p-0 text-popover-foreground shadow-md [overflow-wrap:anywhere] [&_svg]:bg-transparent [&_svg]:fill-popover">
         <BedTooltip admission={admission} bed={bed} config={config} />
       </TooltipContent>
     </Tooltip>
@@ -580,13 +577,13 @@ function BedStrip({ admission, bed }) {
       <TooltipTrigger asChild>
         <div
           className={cn(
-            'flex min-h-[48px] w-full items-center gap-3 rounded-md border border-l-[3px] bg-background px-3 py-2 text-left transition-colors',
+            'flex min-h-[48px] w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-l-[3px] bg-background px-3 py-2 text-left transition-colors',
             'hover:bg-muted/50',
             config.railClass,
             config.borderClass,
           )}
         >
-          <span className="min-w-[5.5rem] font-mono text-sm font-semibold text-foreground">
+          <span className="min-w-0 basis-24 truncate font-mono text-sm font-semibold text-foreground">
             {bed.bed_number}
           </span>
           <Badge variant="outline" className={cn('h-6 shrink-0 font-mono text-[11px]', config.badgeClass)}>
@@ -597,12 +594,14 @@ function BedStrip({ admission, bed }) {
               {losLabel}
             </span>
           )}
-          <span className="ml-auto truncate font-mono text-xs capitalize text-muted-foreground">
-            {formatBedType(bed.bed_type)}
-          </span>
+          {bed.bed_type && (
+            <span className="ml-auto text-xs capitalize text-muted-foreground [overflow-wrap:anywhere]">
+              {formatBedType(bed.bed_type)}
+            </span>
+          )}
         </div>
       </TooltipTrigger>
-      <TooltipContent side="bottom" className="max-w-xs p-0">
+      <TooltipContent side="bottom" className="max-w-xs border bg-popover p-0 text-popover-foreground shadow-md [overflow-wrap:anywhere] [&_svg]:bg-transparent [&_svg]:fill-popover">
         <BedTooltip admission={admission} bed={bed} config={config} />
       </TooltipContent>
     </Tooltip>
@@ -618,7 +617,7 @@ function BedTooltip({ admission, bed, config }) {
     <div className="space-y-3 p-3">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h4 className="font-mono text-sm font-bold text-foreground">
+          <h4 className="font-mono text-sm font-bold text-foreground [overflow-wrap:anywhere]">
             {bed.bed_number}
           </h4>
           <p className="font-mono text-xs capitalize text-muted-foreground">

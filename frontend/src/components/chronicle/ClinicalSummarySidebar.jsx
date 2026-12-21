@@ -44,7 +44,6 @@ const ClinicalSummarySidebar = ({
 }) => {
   const clinicalPermissions = useChronicleClinicalPermissions();
   const normalizedAllergies = Array.isArray(allergies) ? allergies : [];
-  const normalizedProblems = normalizeProblems(problems);
   // Check if patient is admitted (has active admission)
   // Check multiple fields for backward compatibility
   const isAdmitted = patient?.local_data?.current_admission_id ||
@@ -62,7 +61,7 @@ const ClinicalSummarySidebar = ({
     return (
       <aside aria-label="Clinical summary" style={style}
         className="chronicle-summary chronicle-scrollbar min-h-0 flex-1 w-full divide-y overflow-y-auto overscroll-contain border-r bg-card px-4 pb-6 [overflow-wrap:anywhere]">
-        <ProblemsSection problems={normalizedProblems} />
+        <ProblemsSection problems={problems} />
         <MedicationsSection medications={medications} maxVisible={medications?.length ?? 0} />
         <LabResultsSection results={labResults} maxVisible={labResults?.length ?? 0} />
         {clinicalPermissions.can_view_full_clinical && showFluidBalance && isAdmitted && patientId && (
@@ -104,7 +103,7 @@ const ClinicalSummarySidebar = ({
       <div className="divider-gradient" />
 
       {/* Section: Active Problems */}
-      <ProblemsSection problems={normalizedProblems} />
+      <ProblemsSection problems={problems} />
 
       {/* Divider */}
       <div className="divider-gradient" />
@@ -239,13 +238,14 @@ const ProblemsSection = ({ problems }) => {
     }
   };
 
-  const getSeverityLabel = (problem) => {
-    if (problem.status && problem.status !== 'active') return problem.status;
-    if (problem.is_primary) return 'Primary';
-    if (problem.is_chronic) return 'Chronic';
-    if (problem.duration) return problem.duration;
-    return null;
-  };
+  const describeProblem = (problem) => [
+    problem.status && problem.status !== 'active' && problem.status,
+    problem.is_primary && 'Primary',
+    problem.is_chronic && 'Chronic',
+    problem.severity && `${problem.severity} severity`,
+    problem.duration,
+    problem.onset_date && `Onset ${problem.onset_date}`,
+  ].filter(Boolean).join(' · ');
 
   return (
     <section>
@@ -262,14 +262,11 @@ const ProblemsSection = ({ problems }) => {
         <p className="text-sm text-muted-foreground">No active problems</p>
       ) : (
         <ul className="space-y-2">
-          {normalizedProblems.map((problem) => (
-            <li
+          {normalizedProblems.map((problem) => {
+            const description = describeProblem(problem);
+            return <li
               key={problem.id || problem.name}
-              className={cn(
-                "flex items-start gap-3 p-3 rounded-lg",
-                "bg-card/50 border border-border",
-                "transition-colors"
-              )}
+              className="flex items-start gap-2 py-1"
             >
               <div className={cn(
                 "size-2 rounded-full mt-1.5 shrink-0",
@@ -279,15 +276,14 @@ const ProblemsSection = ({ problems }) => {
                 <p className="text-foreground/90 text-sm font-medium [overflow-wrap:anywhere]">
                   {problem.name}
                 </p>
-                {getSeverityLabel(problem) && (
-                  <p className="text-muted-foreground text-xs mt-0.5">
-                    {getSeverityLabel(problem)}
-                    {problem.onset_date && ` · Since ${problem.onset_date}`}
+                {description && (
+                  <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {description}
                   </p>
                 )}
               </div>
-            </li>
-          ))}
+            </li>;
+          })}
         </ul>
       )}
     </section>
@@ -527,9 +523,11 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
             {Array.isArray(results) ? results.length : 0}
           </span>
         </div>
-        <time className="block font-mono text-[10px] text-muted-foreground/70">
-          {visibleResults.length ? formatSidebarTimestamp(visibleResults[0]?.timestamp) : 'No labs'}
-        </time>
+        {visibleResults.length > 0 && !visibleResults[0].status && (
+          <time className="block font-mono text-xs text-muted-foreground">
+            {formatSidebarTimestamp(visibleResults[0].timestamp)}
+          </time>
+        )}
       </header>
 
       {visibleResults.length > 0 ? (

@@ -234,7 +234,7 @@ const PractitionerAvailabilityWorkspace = ({
         onCreateBlockedTime={() => setIsCreateBlockedTimeDialogOpen(true)}
       />
 
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="@container/availability mx-auto w-full max-w-7xl min-w-0 p-4 sm:p-5">
         {loadErrorMessage && (
           <div
             role="alert"
@@ -243,8 +243,8 @@ const PractitionerAvailabilityWorkspace = ({
             {loadErrorMessage}
           </div>
         )}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-2">
+        <div className="grid grid-cols-1 items-start gap-4 @[52rem]/availability:grid-cols-[minmax(0,1fr)_19rem]">
+          <div className="min-w-0">
             <AvailabilityCalendarPanel
               isDoctor={isDoctor}
               practitionerOptions={practitionerOptions}

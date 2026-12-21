@@ -40,7 +40,7 @@ import {
 
 const ACK_STYLES = {
   acked: 'font-mono text-[10px] text-sky-600',
-  unacked: 'font-mono text-[10px] text-rose-600',
+  unacked: 'font-mono text-[10px] text-rose-700 dark:text-rose-300',
   seen: 'font-mono text-[10px] text-muted-foreground',
 };
 
@@ -74,7 +74,7 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
   const page = Math.min(requestedPage, pages);
   if (tasks.length === 0) {
     return (
-      <p className="px-1 py-3 font-mono text-xs text-muted-foreground">{rust ? 'No nursing tasks in your authorized admission scope' : 'No active operational tasks'}</p>
+      <p className="px-1 py-3 text-sm text-muted-foreground">{rust ? 'No nursing tasks in your authorized admission scope' : 'No active operational tasks'}</p>
     );
   }
   return (
@@ -128,7 +128,7 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
                   {getTaskOwner(task) ?? '—'}
                 </td>
                 <td className="px-3 py-2">
-                  <span className={cn('font-mono text-[11px]', isOverdue ? 'text-rose-600' : 'text-muted-foreground')}>
+                  <span className={cn('font-mono text-[11px]', isOverdue ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
                     {formatTime(task?.due_at ?? task?.due_time ?? task?.target_time) ?? '—'}
                     {isOverdue ? <span className="ml-1 block text-[10px] font-medium">Overdue</span> : null}
                   </span>
@@ -170,11 +170,11 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
 function SignalCard({ label, value, meta, tone = 'info' }) {
   const toneClassName = URGENCY_STYLES[tone] ?? URGENCY_STYLES.info;
   return (
-    <div className="[content-visibility:auto] [contain-intrinsic-size:auto_120px] rounded-md border border-border/70 bg-card px-3 py-2">
-      <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
+    <div className="min-w-0 bg-card px-3 py-2">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">{value}</p>
       {meta ? (
-        <Badge variant="outline" className={cn('mt-1 font-mono text-[10px]', toneClassName)}>
+        <Badge variant="outline" className={cn('mt-1 max-w-full whitespace-normal rounded-md px-1.5 text-[11px]', toneClassName)}>
           {meta}
         </Badge>
       ) : null}
@@ -194,7 +194,7 @@ function BoardSignals({ patient }) {
   const lastObs = patient?.last_vitals_recorded_at ?? patient?.last_obs_at;
 
   return (
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border @[38rem]/signals:grid-cols-4 [&>div:last-child]:col-span-2">
       <SignalCard
         label="Nursing alerts"
         value={activeAlerts}
@@ -268,7 +268,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
       ) : null}
 
       {isError ? (
-        <div className="px-4 py-3 font-mono text-xs text-rose-600">
+        <div className="px-4 py-3 font-mono text-xs text-rose-700 dark:text-rose-300">
           {error?.message || 'Unable to load patient board details.'}
         </div>
       ) : null}
@@ -277,14 +277,14 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
         <div className="grid gap-0">
           <div className="min-w-0 space-y-4 p-4">
             <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-heading text-sm font-semibold text-foreground">
                   Patient Work
                 </h3>
                 <Link
                   {...chronicleIntent}
                   to={patientChronicleHref(detail)}
-                  className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-amber-700"
+                  className="flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
                 >
                   Patient Chronicle
                   <ExternalLink className="size-3" aria-hidden="true" />
@@ -301,7 +301,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
                     key={item.action}
                     {...chronicleIntent}
                     to={patientChronicleActionHref(detail, item.action)}
-                    className="rounded-md border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-amber-300 hover:text-amber-700"
+                    className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
                   >
                     {item.label}
                   </Link>
@@ -317,7 +317,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
               />}
             </div>
 
-            <div>
+            <div className="@container/signals">
               <h3 className="mb-2 font-heading text-sm font-semibold text-foreground">Board Signals</h3>
               <BoardSignals patient={detail} />
               {isRustV2ApiMode() && dischargePending && (

@@ -28,13 +28,14 @@ export function AvailabilitySidebar({
   onDeleteBlockedTime,
 }) {
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-3">
       <div className="flex p-1 bg-muted/30 rounded-lg border border-border/50">
         <button
           type="button"
+          aria-pressed={activeTab === 'schedules'}
           onClick={() => onActiveTabChange('schedules')}
           className={cn(
-            'flex-1 py-2 px-4 font-mono text-xs rounded-md transition-colors',
+            'flex-1 py-2 px-2 text-sm rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-ring',
             activeTab === 'schedules'
               ? 'bg-card text-foreground shadow-sm font-medium'
               : 'text-muted-foreground hover:text-foreground',
@@ -44,9 +45,10 @@ export function AvailabilitySidebar({
         </button>
         <button
           type="button"
+          aria-pressed={activeTab === 'blocked'}
           onClick={() => onActiveTabChange('blocked')}
           className={cn(
-            'flex-1 py-2 px-4 font-mono text-xs rounded-md transition-colors',
+            'flex-1 py-2 px-2 text-sm rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-ring',
             activeTab === 'blocked'
               ? 'bg-card text-foreground shadow-sm font-medium'
               : 'text-muted-foreground hover:text-foreground',
@@ -99,23 +101,24 @@ function SchedulePanel({
         <Button
           variant="ghost"
           size="sm"
+          aria-label="Refresh calendar rules"
           onClick={onRefetchAvailability}
           className="size-7 p-0"
         >
           <RefreshCw className="size-3.5" />
         </Button>
       </div>
-      <ScrollArea className="h-[400px]">
+      <ScrollArea className={availabilityRules.length ? 'h-[400px]' : 'h-auto'}>
         {availabilityLoading ? (
           <div className="p-4 space-y-3">
             {[1, 2, 3].map((i) => <Skeleton key={i} className="h-20" />)}
           </div>
         ) : availabilityRules.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center px-4">
+          <div className="flex flex-col items-center justify-center py-6 text-center px-4">
             <div className="p-3 rounded-full bg-muted/50 mb-3">
               <Clock className="size-6 text-muted-foreground" />
             </div>
-            <p className="text-xs text-muted-foreground">No personal calendar rules configured</p>
+            <p className="text-sm text-muted-foreground">{canMutate ? 'No personal calendar rules configured' : 'Personal calendar rules are unavailable here.'}</p>
             {canMutate && (
               <Button
                 variant="outline"
@@ -161,23 +164,24 @@ function BlockedTimesPanel({
         <Button
           variant="ghost"
           size="sm"
+          aria-label="Refresh blocked times"
           onClick={onRefetchBlocked}
           className="size-7 p-0"
         >
           <RefreshCw className="size-3.5" />
         </Button>
       </div>
-      <ScrollArea className="h-[400px]">
+      <ScrollArea className={blockedTimes.length ? 'h-[400px]' : 'h-auto'}>
         {blockedTimesLoading ? (
           <div className="p-4 space-y-3">
             {[1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}
           </div>
         ) : blockedTimes.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center px-4">
+          <div className="flex flex-col items-center justify-center py-6 text-center px-4">
             <div className="p-3 rounded-full bg-muted/50 mb-3">
               <Ban className="size-6 text-muted-foreground" />
             </div>
-            <p className="text-xs text-muted-foreground">No blocked times</p>
+            <p className="text-sm text-muted-foreground">{canMutate ? 'No blocked times' : 'Blocked times are unavailable here.'}</p>
             {canMutate && (
               <Button
                 variant="outline"

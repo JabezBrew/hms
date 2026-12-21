@@ -18,7 +18,7 @@ export function EncounterTabs({
           <TabsTrigger
             key={tab.value}
             value={tab.value}
-            className="font-mono text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2"
+            className="text-sm data-[state=active]:bg-primary dark:data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3 py-1.5"
           >
             {tab.label}
           </TabsTrigger>

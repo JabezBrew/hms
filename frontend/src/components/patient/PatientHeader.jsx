@@ -1,90 +1,51 @@
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import Pill from 'lucide-react/dist/esm/icons/pill.js';
-import MessageSquare from 'lucide-react/dist/esm/icons/message-square.js';
-import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
-import ShieldAlert from 'lucide-react/dist/esm/icons/shield-alert.js';
-import Activity from 'lucide-react/dist/esm/icons/activity.js';
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import differenceInYears from "date-fns/differenceInYears";
-import parseISO from "date-fns/parseISO";
+import differenceInYears from 'date-fns/differenceInYears';
+import parseISO from 'date-fns/parseISO';
+import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import {
+  formatEncounterDate,
+  getEncounterChroniclePath,
+  getEncounterStatusConfig,
+  getEncounterTypeConfig,
+} from '@/components/encounters/encounterDetailUtils';
 
-export function PatientHeader({ patient, onAction }) {
-    if (!patient) return null
+export function PatientHeader({ encounter, patient }) {
+  const local = patient?.local_data;
+  const details = local?.user_details;
+  const name = encounter.patient_name || patient?.name || [details?.first_name, details?.last_name].filter(Boolean).join(' ');
+  const mrn = encounter.patient_mrn || patient?.medical_record_number || patient?.mrn || local?.medical_record_number;
+  const dob = patient?.date_of_birth || local?.date_of_birth || details?.date_of_birth;
+  const age = dob ? differenceInYears(new Date(), parseISO(dob)) : null;
+  const gender = patient?.gender || local?.gender || details?.gender;
+  const started = formatEncounterDate(encounter.start_time);
+  const chroniclePath = getEncounterChroniclePath(encounter);
 
-    // Extract patient data from nested structure
-    const userDetails = patient.local_data?.user_details || {};
-    const firstName = userDetails.first_name || 'Unknown';
-    const lastName = userDetails.last_name || '';
-    const dateOfBirth = userDetails.date_of_birth;
-    const gender = userDetails.gender;
-    const mrn = patient.local_data?.medical_record_number || patient.local_data?.id || 'N/A';
-
-    const age = dateOfBirth
-        ? differenceInYears(new Date(), parseISO(dateOfBirth))
-        : 'Unknown'
-
-    return (
-        <div className="sticky top-16 z-40 w-full bg-background border-b shadow-sm">
-            {/* Safety Banner */}
-            <div className="flex items-center gap-4 px-6 py-1 text-xs font-semibold text-white">
-                <div className="flex items-center gap-2 bg-red-600 px-3 py-1 rounded-full">
-                    <AlertTriangle className="size-3" />
-                    <span>Allergies: Penicillin, Latex</span>
-                </div>
-                <div className="flex items-center gap-2 bg-purple-600 px-3 py-1 rounded-full">
-                    <ShieldAlert className="size-3" />
-                    <span>Code Status: DNR</span>
-                </div>
-                <div className="flex items-center gap-2 bg-yellow-600 px-3 py-1 rounded-full">
-                    <Activity className="size-3" />
-                    <span>Fall Risk</span>
-                </div>
-            </div>
-
-            {/* Identity & Actions */}
-            <div className="flex items-center justify-between px-6 py-4">
-                <div className="flex items-center gap-4">
-                    <Avatar className="size-16 border-2 border-muted">
-                        <AvatarImage src={patient.image} alt={firstName} />
-                        <AvatarFallback className="text-lg">
-                            {firstName?.[0]}{lastName?.[0]}
-                        </AvatarFallback>
-                    </Avatar>
-
-                    <div>
-                        <div className="flex items-center gap-3">
-                            <h1 className="text-2xl font-bold tracking-tight">
-                                {firstName} {lastName}
-                            </h1>
-                            <Badge variant="outline" className="text-base font-normal">
-                                {age} yo {gender === 'M' ? 'M' : gender === 'F' ? 'F' : 'U'}
-                            </Badge>
-                        </div>
-                        <div className="flex items-center gap-4 text-sm text-muted-foreground mt-1">
-                            <span>DOB: {dateOfBirth || 'N/A'}</span>
-                            <span>•</span>
-                            <span>MRN: {mrn}</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                    <Button onClick={() => onAction('note')}>
-                        <FileText className="mr-2 size-4" />
-                        New Note
-                    </Button>
-                    <Button variant="outline" onClick={() => onAction('prescribe')}>
-                        <Pill className="mr-2 size-4" />
-                        ePrescribe
-                    </Button>
-                    <Button variant="outline" onClick={() => onAction('message')}>
-                        <MessageSquare className="mr-2 size-4" />
-                        Message
-                    </Button>
-                </div>
-            </div>
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b py-4">
+      <div className="min-w-0 space-y-1">
+        <h1 className="font-display text-2xl tracking-tight [overflow-wrap:anywhere]">{name || 'Patient name unavailable'}</h1>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <span className="font-mono [overflow-wrap:anywhere]">{mrn ? `MRN ${mrn}` : 'MRN unavailable'}</span>
+          {dob && <span>DOB {dob}</span>}
+          {Number.isFinite(age) && age >= 0 && <span>Age {age}</span>}
+          {gender && <span className="capitalize">{gender}</span>}
         </div>
-    )
+        <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
+          <span>{getEncounterTypeConfig(encounter.encounter_type).label}</span>
+          <span>{getEncounterStatusConfig(encounter.status).label}</span>
+          {started && <span>{started}</span>}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild size="sm" variant="outline">
+          <Link to={`/encounters/${encounter.id}`}>Encounter details</Link>
+        </Button>
+        {chroniclePath && (
+          <Button asChild size="sm">
+            <Link to={chroniclePath}>Patient Chronicle</Link>
+          </Button>
+        )}
+      </div>
+    </header>
+  );
 }

@@ -1,3 +1,4 @@
+import "./TimelineEntryFrame.css";
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js';
 import Copy from 'lucide-react/dist/esm/icons/copy.js';

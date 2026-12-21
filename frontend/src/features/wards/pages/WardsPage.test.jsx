@@ -14,7 +14,13 @@ vi.mock('@/lib/api/v2/runtime', async importOriginal => ({
   isRustV2ApiMode: () => true,
 }));
 vi.mock('@/features/wards/hooks/useWardQueries', () => ({
-  useWards: () => ({ data: [], isLoading: false, isError: false }),
+  useWards: ({ search }) => search === 'error' ? { isError: true } : ({
+    data: [{
+      id: 'east', name: 'East ward', code: 'EAST', total_beds: 10, available_beds_count: 3,
+      reserved_beds_count: 1, cleaning_beds_count: 1, occupied_beds_count: 4, occupancy_rate: 40,
+    }],
+    isLoading: false, isError: false,
+  }),
 }));
 vi.mock('@/components/reports/WardOccupancyReports', () => ({
   WardOccupancyReports: () => <p>Occupancy summary</p>,
@@ -75,4 +81,26 @@ it('offers both directory links to report viewers with ward.view', async () => {
   expect(await screen.findByRole('link', { name: 'Wards' })).toHaveAttribute('href', directory.path);
   fireEvent.click(screen.getByRole('button', { name: 'Back to Wards' }));
   expect(await screen.findByRole('heading', { name: 'Ward Management' })).toBeInTheDocument();
+});
+
+it('uses recorded occupied beds for the directory rate, excluding reserved and cleaning beds', () => {
+  renderWardRoute('staff');
+  expect(screen.getByText('40.0%')).toBeInTheDocument();
+  expect(screen.getByText('4')).toBeInTheDocument();
+  expect(screen.getByText('EAST')).toBeInTheDocument();
+});
+
+it('keeps search focused while filtering and permits correction after an error', async () => {
+  renderWardRoute('staff');
+  const search = screen.getByRole('textbox', { name: 'Search wards' });
+  search.focus();
+  fireEvent.change(search, { target: { value: 'error' } });
+  expect(screen.getByText('Loading wards…')).toBeInTheDocument();
+  expect(screen.queryByText('East ward')).not.toBeInTheDocument();
+  expect(search).toHaveFocus();
+  await screen.findByText('Unable to load wards');
+  expect(search).toHaveFocus();
+  fireEvent.change(search, { target: { value: '' } });
+  await screen.findByText('East ward');
+  expect(search).toHaveFocus();
 });

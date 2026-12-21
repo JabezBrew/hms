@@ -92,7 +92,7 @@ function areaShortcut(key, clinicId, assignments) {
   return null;
 }
 
-export default function MyWorkPage() {
+export default function MyWorkPage({ title = 'My Work', path = '/my-work', Actions }) {
   const { user } = useAuth();
   const moduleGate = useDashboardModuleGates();
   const visibleAreas = moduleGate.hasFeatureMap && !moduleGate.isError && !moduleGate.admissionDenied
@@ -112,15 +112,18 @@ export default function MyWorkPage() {
   const clinicId = useSingleClinic(visibleAreas.some((area) => area.key === 'outpatient'));
   const myWork = myWorkQuery.error || myWorkQuery.isPlaceholderData ? null : myWorkQuery.data;
   const pageMeta = usePageMeta({
-    title: 'My Work | Hospital Management System',
-    breadcrumbs: [{ label: 'My Work', path: '/my-work' }],
+    title: `${title} | Hospital Management System`,
+    breadcrumbs: [{ label: title, path }],
   });
 
   return (
     <PageShell>
       {pageMeta}
       <PageHeader
-        title="My Work"
+        title={title}
+        actions={Actions && moduleGate.hasFeatureMap && !moduleGate.isError && !moduleGate.admissionDenied
+          ? <Actions moduleGate={moduleGate} user={user} />
+          : null}
         size="md"
       />
       <div className="@container/work space-y-6 p-4 sm:p-5">
@@ -150,7 +153,7 @@ export default function MyWorkPage() {
         ) : null}
 
         {!moduleGate.isResolving && moduleGate.hasFeatureMap && visibleAreas.length > 0 ? (
-          <section className="grid grid-cols-1 items-start gap-4 @min-[30rem]/work:grid-cols-2 @min-[46rem]/work:grid-cols-3" aria-label="Care contexts">
+          <section className="grid grid-cols-1 items-start gap-3 @min-[32rem]/work:grid-cols-2 @min-[49rem]/work:grid-cols-3" aria-label="Care contexts">
             {visibleAreas.map((area) => (
               <WorkAreaCard
                 key={area.key}
@@ -173,25 +176,25 @@ function WorkAreaCard({ area, shortcut, myWork, isLoading, error }) {
   const preview = getAreaPreview(area.key, myWork);
 
   return (
-    <Card className="min-w-0 gap-4 rounded-[14px] py-4 transition-colors hover:border-input">
-      <CardHeader className="flex flex-wrap items-center gap-2 px-4">
+    <Card className="min-w-0 gap-3 py-3">
+      <CardHeader className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="shrink-0 rounded-[10px] border border-border/70 bg-secondary p-2 text-primary">
-            <Icon className="size-4" aria-hidden="true" />
+          <div className="shrink-0 text-primary">
+            <Icon className="size-5" aria-hidden="true" />
           </div>
           <CardTitle className="font-heading text-[15px] leading-snug font-semibold">{area.title}</CardTitle>
         </div>
         <CardAction className="ml-auto self-center">
           <Button asChild size="sm" variant="outline">
             <Link to={shortcut?.href ?? area.href} aria-label={`Open ${shortcut?.label ?? area.title}`}>
-              {shortcut?.label ?? <span className="hidden @min-[16rem]/card-header:inline">Open</span>}
+              {shortcut?.label ?? <span className="hidden @min-[15rem]/card-header:inline">Open</span>}
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
           </Button>
         </CardAction>
         <CardDescription className="basis-full">
           {shortcut
-            ? <Link className="underline underline-offset-4" to={area.href}>All {area.title.toLowerCase()} actions</Link>
+            ? <Link className="text-primary underline-offset-4 hover:underline" to={area.href}>All {area.title.toLowerCase()} actions</Link>
             : area.description}
         </CardDescription>
       </CardHeader>
@@ -204,9 +207,9 @@ function WorkAreaCard({ area, shortcut, myWork, isLoading, error }) {
           <>
             <MyWorkPreviewList items={preview.items} type={preview.type} />
             {preview.hasMore ? (
-              <p className="border-t border-border px-4 py-2 font-mono text-[10px] text-muted-foreground">
+              <Link to={area.href} className="block border-t border-border px-4 py-2 text-sm text-primary hover:underline">
                 More in {area.title}
-              </p>
+              </Link>
             ) : null}
           </>
         ) : null}
@@ -219,12 +222,13 @@ function getAreaPreview(key, myWork) {
   if (!myWork) return null;
 
   if (key === 'outpatient') {
+    const items = [
+      ...(myWork.outpatient?.active_visits || []),
+      ...(myWork.outpatient?.appointments || []),
+    ];
     return {
-      items: [
-        ...(myWork.outpatient?.active_visits || []),
-        ...(myWork.outpatient?.appointments || []),
-      ].slice(0, 5),
-      hasMore: Boolean(myWork.outpatient?.has_more_active_visits || myWork.outpatient?.has_more_appointments),
+      items: items.slice(0, 5),
+      hasMore: items.length > 5 || Boolean(myWork.outpatient?.has_more_active_visits || myWork.outpatient?.has_more_appointments),
       type: 'patient',
     };
   }
@@ -238,12 +242,13 @@ function getAreaPreview(key, myWork) {
   }
 
   if (key === 'emergency') {
+    const items = [
+      ...(myWork.emergency?.assigned_triage || []),
+      ...(myWork.emergency?.waiting_triage || []),
+    ];
     return {
-      items: [
-        ...(myWork.emergency?.assigned_triage || []),
-        ...(myWork.emergency?.waiting_triage || []),
-      ].slice(0, 5),
-      hasMore: Boolean(myWork.emergency?.has_more_assigned_triage || myWork.emergency?.has_more_waiting_triage),
+      items: items.slice(0, 5),
+      hasMore: items.length > 5 || Boolean(myWork.emergency?.has_more_assigned_triage || myWork.emergency?.has_more_waiting_triage),
       type: 'patient',
     };
   }

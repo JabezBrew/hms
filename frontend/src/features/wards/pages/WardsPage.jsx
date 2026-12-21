@@ -1,9 +1,6 @@
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
-import Bed from 'lucide-react/dist/esm/icons/bed.js';
-import Users from 'lucide-react/dist/esm/icons/users.js';
-import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import BarChart3 from 'lucide-react/dist/esm/icons/chart-column.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import { useContext, useMemo } from 'react';
@@ -27,6 +24,7 @@ import { PageState } from '@/shared/components/page/PageState';
 import { StaticCatalogLoading } from '@/shared/components/StaticCatalogLoading';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { useWards } from '@/features/wards/hooks/useWardQueries';
+import { useDebounce } from '@/hooks/use-debounce';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
 
 const WARD_TYPE_LABELS = {
@@ -49,9 +47,17 @@ const EMPTY_WARD_STATS = {
 };
 
 function getOccupancyStyle(rate) {
-  if (rate < 60) return { color: 'text-emerald-600', bg: 'bg-emerald-500', label: 'Low' };
-  if (rate < 85) return { color: 'text-amber-600', bg: 'bg-amber-500', label: 'Moderate' };
-  return { color: 'text-rose-600', bg: 'bg-rose-500', label: 'High' };
+  if (rate < 60) return { color: 'text-emerald-700 dark:text-emerald-400', bg: 'bg-emerald-500', label: 'Low' };
+  if (rate < 85) return { color: 'text-amber-700 dark:text-amber-400', bg: 'bg-amber-500', label: 'Moderate' };
+  return { color: 'text-rose-700 dark:text-rose-400', bg: 'bg-rose-500', label: 'High' };
+}
+
+function occupiedCount(ward) {
+  // Reserved and cleaning beds count against availability without being occupied.
+  return ward.occupied_beds_count ?? Math.max(0,
+    (ward.total_beds || 0) - (ward.available_beds_count || 0) -
+    (ward.reserved_beds_count || 0) - (ward.cleaning_beds_count || 0) -
+    (ward.maintenance_beds_count || 0));
 }
 
 function calculateWardStats(wards) {
@@ -63,10 +69,11 @@ function calculateWardStats(wards) {
 
     acc.totalBeds += totalBeds;
     acc.available += availableBeds;
+    acc.occupied += occupiedCount(ward);
     return acc;
-  }, { totalBeds: 0, available: 0 });
+  }, { totalBeds: 0, available: 0, occupied: 0 });
 
-  const occupied = totals.totalBeds - totals.available;
+  const { occupied } = totals;
   const avgOccupancy = totals.totalBeds > 0 ? (occupied / totals.totalBeds) * 100 : 0;
 
   return {
@@ -82,30 +89,28 @@ const WARD_COLUMNS = [
   {
     key: 'ward',
     header: 'Ward',
-    width: '260px',
+    width: '200px',
     render: (ward) => (
       <div className="min-w-0">
-        <p className="truncate font-medium text-foreground">{ward.name}</p>
-        <p className="truncate text-xs text-muted-foreground">
-          {ward.description || 'No description'}
-        </p>
+        <p className="whitespace-normal font-medium text-foreground">{ward.name}</p>
+        {ward.description && <p className="truncate text-xs text-muted-foreground">{ward.description}</p>}
       </div>
     ),
   },
   {
     key: 'type',
-    header: 'Type',
-    width: '140px',
+    header: isRustV2ApiMode() ? 'Code' : 'Type',
+    width: '100px',
     render: (ward) => (
-      <Badge variant="outline" className="text-xs">
-        {WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type || 'Ward'}
+      <Badge variant="outline" className="max-w-full whitespace-normal text-xs [overflow-wrap:anywhere]">
+        {isRustV2ApiMode() ? ward.code : WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type || 'Ward'}
       </Badge>
     ),
   },
   {
     key: 'beds',
     header: 'Beds',
-    width: '100px',
+    width: '64px',
     headerClassName: 'text-center',
     cellClassName: 'text-center font-mono text-sm',
     render: (ward) => ward.total_beds || 0,
@@ -113,18 +118,18 @@ const WARD_COLUMNS = [
   {
     key: 'available',
     header: 'Available',
-    width: '120px',
+    width: '96px',
     headerClassName: 'text-center',
-    cellClassName: 'text-center font-mono text-sm text-emerald-600',
+    cellClassName: 'text-center font-mono text-sm text-emerald-700 dark:text-emerald-400',
     render: (ward) => ward.available_beds_count || 0,
   },
   {
     key: 'occupied',
     header: 'Occupied',
-    width: '120px',
+    width: '96px',
     headerClassName: 'text-center',
-    cellClassName: 'text-center font-mono text-sm text-rose-600',
-    render: (ward) => (ward.total_beds || 0) - (ward.available_beds_count || 0),
+    cellClassName: 'text-center font-mono text-sm text-rose-700 dark:text-rose-400',
+    render: occupiedCount,
   },
   {
     key: 'occupancy',
@@ -153,14 +158,14 @@ const WARD_COLUMNS = [
   {
     key: 'status',
     header: 'Status',
-    width: '120px',
+    width: '96px',
     render: (ward) => (
       <Badge
         variant="outline"
         className={cn(
           'text-xs',
           ward.is_active
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
             : 'border-border text-muted-foreground'
         )}
       >
@@ -170,27 +175,6 @@ const WARD_COLUMNS = [
   },
 ];
 
-function WardsLoadingState({ pageMeta, metadata }) {
-  const rows = Math.min(metadata?.rows ?? 6, 8);
-  return (
-    <PageState variant="loading">
-      {pageMeta}
-      <div className="bg-card border-b border-border px-6 py-8">
-        <Skeleton className="h-8 w-48 mb-4" />
-        <div aria-hidden="true" className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
-          {['wards', 'beds', 'available', 'occupancy'].map(key => (
-            <div key={key} className="grid gap-2 rounded-xl border p-4">
-              <Skeleton className={cn('h-7', key === 'beds' && metadata?.beds >= 100 ? 'w-16' : 'w-10')} />
-              <Skeleton className="h-4 w-20" />
-            </div>
-          ))}
-        </div>
-      </div>
-      <StaticCatalogLoading rows={rows} className="grid gap-2 p-6" rowClassName="h-16" />
-    </PageState>
-  );
-}
-
 function WardsPageActions({ isAdmin, onRefresh, onOpenReports, onCreateWard }) {
   return (
     <div className="flex flex-wrap gap-2">
@@ -198,6 +182,7 @@ function WardsPageActions({ isAdmin, onRefresh, onOpenReports, onCreateWard }) {
         variant="outline"
         size="icon"
         onClick={onRefresh}
+        aria-label="Refresh wards"
         title="Refresh wards"
       >
         <RefreshCw className="size-4" />
@@ -218,66 +203,36 @@ function WardsPageActions({ isAdmin, onRefresh, onOpenReports, onCreateWard }) {
   );
 }
 
-function WardStatCard({ icon: Icon, value, label, iconClassName, valueClassName }) {
+function WardStatsGrid({ stats, pending }) {
   return (
-    <div className="bg-background/50 rounded-xl p-4 border border-border/50">
-      <div className="flex items-center gap-3">
-        <div className={cn('p-2 rounded-lg', iconClassName)}>
-          <Icon className="size-5" />
+    <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-4">
+      {[
+        ['Wards shown', stats.total],
+        ['Total Beds', stats.totalBeds],
+        ['Available', stats.available],
+        ['Occupancy', stats.totalBeds ? stats.avgOccupancy + '%' : '—'],
+      ].map(([label, value]) => (
+        <div key={label} className="bg-card px-3 py-2">
+          <dt className="text-xs text-muted-foreground">{label}</dt>
+          <dd className="font-mono text-lg font-semibold tabular-nums">
+            {pending ? <Skeleton className="h-7 w-12" /> : value}
+          </dd>
         </div>
-        <div>
-          <p className={cn('font-mono text-2xl font-bold text-foreground', valueClassName)}>
-            {value}
-          </p>
-          <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider">{label}</p>
-        </div>
-      </div>
-    </div>
+      ))}
+    </dl>
   );
 }
 
-function WardStatsGrid({ stats }) {
-  return (
-    <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
-      <WardStatCard
-        icon={Building2}
-        value={stats.total}
-        label="Wards"
-        iconClassName="bg-primary/10 text-primary"
-      />
-      <WardStatCard
-        icon={Bed}
-        value={stats.totalBeds}
-        label="Total Beds"
-        iconClassName="bg-sky-500/10 text-sky-600"
-      />
-      <WardStatCard
-        icon={Activity}
-        value={stats.available}
-        label="Available"
-        iconClassName="bg-emerald-500/10 text-emerald-600"
-        valueClassName="text-emerald-600"
-      />
-      <WardStatCard
-        icon={Users}
-        value={`${stats.avgOccupancy}%`}
-        label="Occupancy"
-        iconClassName="bg-rose-500/10 text-rose-600"
-      />
-    </div>
-  );
-}
-
-function WardsHero({ stats, isAdmin, onRefresh, onOpenReports, onCreateWard }) {
+function WardsHero({ stats, pending, isAdmin, onRefresh, onOpenReports, onCreateWard }) {
   return (
     <div className="bg-card border-b border-border">
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
         <PageHeader
           title="Ward Management"
-          description="Monitor bed availability and patient flow across all wards"
+          description="Bed availability and occupancy for the wards shown."
           wrap={false}
           className="border-none bg-transparent p-0"
-          titleClassName="text-3xl"
+          size="md"
           actions={(
             <WardsPageActions
               isAdmin={isAdmin}
@@ -287,7 +242,7 @@ function WardsHero({ stats, isAdmin, onRefresh, onOpenReports, onCreateWard }) {
             />
           )}
         />
-        <WardStatsGrid stats={stats} />
+        {stats && <WardStatsGrid stats={stats} pending={pending} />}
       </div>
     </div>
   );
@@ -295,10 +250,11 @@ function WardsHero({ stats, isAdmin, onRefresh, onOpenReports, onCreateWard }) {
 
 function WardsSearch({ search, onSearchChange }) {
   return (
-    <div className="mb-6">
+    <div className="mb-3">
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
+          aria-label="Search wards"
           placeholder="Search wards..."
           className="pl-10 font-mono text-sm"
           value={search}
@@ -317,7 +273,7 @@ function EmptyWardsState({ hasWards, isAdmin, onCreateWard }) {
         {hasWards ? 'No wards match your search' : 'No wards yet'}
       </h3>
       <p className="text-muted-foreground text-sm mt-1">
-        {hasWards ? 'Try adjusting your search term' : 'Create your first ward to get started'}
+        {hasWards ? 'Try adjusting your search term' : isAdmin ? 'Create your first ward to get started' : 'There are no wards to display.'}
       </p>
       {!hasWards && isAdmin && (
         <Button className="mt-4" onClick={onCreateWard}>
@@ -331,51 +287,25 @@ function EmptyWardsState({ hasWards, isAdmin, onCreateWard }) {
 
 function WardsTable({ wards, onOpenWard }) {
   return (
-    <div className="overflow-x-auto">
-      <VirtualizedTable
-        rows={wards}
-        rowKey={(ward) => ward.id}
-        rowHeight={72}
-        columns={WARD_COLUMNS}
-        onRowClick={onOpenWard}
-        rowClassName="hover:bg-muted/30"
-        className="min-w-[1120px]"
-        headerClassName="bg-muted/50 border-b border-border"
-      />
-    </div>
+    <VirtualizedTable
+      stickyColumn={1}
+      rows={wards}
+      rowKey={(ward) => ward.id}
+      rowHeight={72}
+      columns={WARD_COLUMNS}
+      onRowClick={onOpenWard}
+      rowClassName="hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      className="min-w-0"
+      headerClassName="bg-muted/50 border-b border-border"
+    />
   );
 }
 
-function WardsContent({ search, onSearchChange, wards, filteredWards, isAdmin, onCreateWard, onOpenWard }) {
-  return (
-    <div className="max-w-7xl mx-auto px-6 py-8">
-      <WardsSearch search={search} onSearchChange={onSearchChange} />
-
-      {filteredWards.length === 0 ? (
-        <EmptyWardsState
-          hasWards={Boolean(search) || wards.length > 0}
-          isAdmin={isAdmin}
-          onCreateWard={onCreateWard}
-        />
-      ) : (
-        <WardsTable wards={filteredWards} onOpenWard={onOpenWard} />
-      )}
-    </div>
-  );
-}
-
-/**
- * WardsPage - Chronicle-style ward management dashboard
- *
- * Features:
- * - Hero section with aggregate statistics
- * - Visual ward cards with occupancy indicators
- * - Quick actions and search
- */
 export default function WardsPage() {
   const navigate = useNavigate();
   const [tableState, setTableState] = useRouteTableState('wards:directoryTable', { search: '' });
   const search = tableState.search || '';
+  const query = useDebounce(search.trim(), 250);
   const auth = useContext(AuthContext);
   const isAdmin = isRustV2ApiMode() ? canManageWardBeds(auth?.user) : getAuthJSON('user')?.role === 'admin';
 
@@ -387,7 +317,7 @@ export default function WardsPage() {
     error,
     refetch
   } = useWards({
-    search: search.trim() || undefined,
+    search: query || undefined,
   });
 
   const pageMeta = usePageMeta({
@@ -410,41 +340,42 @@ export default function WardsPage() {
   const handleCreateWard = () => navigate('/wards/new');
   const handleOpenWard = (ward) => navigate(`/wards/${ward.id}`);
 
-  if (isLoading) {
-    return <WardsLoadingState pageMeta={pageMeta} metadata={catalogMetadata} />;
-  }
-
-  if (isError) {
-    return (
-      <PageState
-        variant="error"
-        title="Unable to load wards"
-        description={error?.message || 'Please try again'}
-        action={() => refetch()}
-        icon={Building2}
-      />
-    );
-  }
+  const pending = isLoading || query !== search.trim();
+  const failed = isError && !pending;
 
   return (
     <PageShell>
       {pageMeta}
       <WardsHero
-        stats={stats}
+        stats={failed ? null : stats}
+        pending={pending}
         isAdmin={isAdmin}
         onRefresh={handleRefresh}
         onOpenReports={handleOpenReports}
         onCreateWard={handleCreateWard}
       />
-      <WardsContent
-        search={search}
-        onSearchChange={handleSearchChange}
-        wards={wards}
-        filteredWards={wards}
-        isAdmin={isAdmin}
-        onCreateWard={handleCreateWard}
-        onOpenWard={handleOpenWard}
-      />
+      <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
+        <WardsSearch search={search} onSearchChange={handleSearchChange} />
+        {pending ? (
+          <StaticCatalogLoading rows={Math.min(catalogMetadata?.rows ?? 6, 8)}
+            className="grid gap-2 py-3" rowClassName="h-10">
+            <span className="text-sm text-muted-foreground">Loading wards…</span>
+          </StaticCatalogLoading>
+        ) : failed ? (
+          <PageState
+            variant="error"
+            fullHeight={false}
+            title="Unable to load wards"
+            description={error?.message || 'Please try again'}
+            action={handleRefresh}
+            icon={Building2}
+          />
+        ) : wards.length === 0 ? (
+          <EmptyWardsState hasWards={Boolean(query)} isAdmin={isAdmin} onCreateWard={handleCreateWard} />
+        ) : (
+          <WardsTable wards={wards} onOpenWard={handleOpenWard} />
+        )}
+      </div>
     </PageShell>
   );
 }

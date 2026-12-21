@@ -37,13 +37,13 @@ export function StaffEmploymentStep({
 }) {
   return (
     <TabsContent value="employment" className="space-y-4 mt-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="department"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Department <span className="text-rose-500">*</span>
               </FormLabel>
               <Select
@@ -52,7 +52,7 @@ export function StaffEmploymentStep({
                 disabled={isDepartmentsLoading || !departmentOptions.length}
               >
                 <FormControl>
-                  <SelectTrigger>
+                  <SelectTrigger className="w-full">
                     <SelectValue
                       placeholder={
                         isDepartmentsLoading
@@ -73,7 +73,7 @@ export function StaffEmploymentStep({
                 </SelectContent>
               </Select>
               {!isDepartmentsLoading && !departmentOptions.length ? (
-                <p className="text-[11px] font-mono text-amber-600">
+                <p className="text-xs text-amber-800 dark:text-amber-300">
                   Create a department under Organization first.
                 </p>
               ) : null}
@@ -87,7 +87,7 @@ export function StaffEmploymentStep({
           name="position"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Position <span className="text-rose-500">*</span>
               </FormLabel>
               <FormControl>
@@ -99,13 +99,13 @@ export function StaffEmploymentStep({
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="hire_date"
           render={({ field }) => (
             <FormItem className="flex flex-col">
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Hire Date <span className="text-rose-500">*</span>
               </FormLabel>
               <Popover>

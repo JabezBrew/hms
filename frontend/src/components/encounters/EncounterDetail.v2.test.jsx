@@ -50,6 +50,21 @@ describe('EncounterDetail Rust V2 guards', () => {
     ).toBeInTheDocument();
   });
 
+  it('links to the authorized encounter context without claiming that there are no notes', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const id = '00000000-0000-4000-8000-000000000001';
+    const patient = '00000000-0000-4000-8000-000000000002';
+    render(
+      <MemoryRouter>
+        <EncounterDetail encounter={{ ...inpatientEncounter, id, patient }} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText(/no clinical notes/i)).toBeNull();
+    expect(screen.getByRole('link', { name: /review in patient chronicle/i })).toHaveAttribute(
+      'href', `/patients/${patient}/chronicle?visit=${id}`,
+    );
+  });
+
   it('keeps inpatient discharge available outside Rust V2 mode', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
 

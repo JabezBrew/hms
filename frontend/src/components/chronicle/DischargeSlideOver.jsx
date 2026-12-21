@@ -140,8 +140,8 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
         className={cn(
           'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
           'transform transition-transform duration-300 ease-in-out',
-          'flex flex-col shadow-2xl',
-          open ? 'translate-x-0' : 'translate-x-full'
+          'flex flex-col',
+          open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
         )}
       >
         <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
@@ -176,8 +176,8 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
       className={cn(
         'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-2xl',
-        open ? 'translate-x-0' : 'translate-x-full'
+        'flex flex-col',
+        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
       )}
     >
       <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">

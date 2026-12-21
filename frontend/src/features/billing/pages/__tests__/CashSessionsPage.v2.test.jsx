@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import CashSessionsPage from '../CashSessionsPage';
 
-const fixtures = vi.hoisted(() => ({ user: null, session: null, close: vi.fn(), detail: vi.fn(), record: vi.fn(), receipt: vi.fn() }));
+const fixtures = vi.hoisted(() => ({ user: null, session: null, open: vi.fn(), close: vi.fn(), detail: vi.fn(), record: vi.fn(), receipt: vi.fn() }));
 
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: fixtures.user }),
@@ -45,7 +45,11 @@ vi.mock('@/features/billing/hooks', () => ({
     refetch: vi.fn(),
   }),
   useCashSessionTotals: () => ({ data: null }),
-  useOpenCashSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCashDrawers: () => ({
+    isSuccess: true,
+    data: [{ id: 'drawer-1', code: 'MAIN', name: 'Main drawer' }, { id: 'drawer-2', code: 'WEST', name: 'West drawer' }],
+  }),
+  useOpenCashSession: () => ({ mutateAsync: fixtures.open, isPending: false }),
   useCloseCashSession: () => ({ mutateAsync: fixtures.close, isPending: false }),
   useReviewCashSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -87,10 +91,11 @@ describe('CashSessionsPage Rust V2 guards', () => {
 
   it('requires a valid explicit cash count and allows a confirmed zero', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
-    fixtures.session = { id: 'session-open', status: 'open', opened_at: '2026-05-12T08:00:00Z' };
+    fixtures.session = { id: 'session-open', drawer_code: 'MAIN', status: 'open', opened_at: '2026-05-12T08:00:00Z' };
     const user = userEvent.setup();
     renderPage();
     await user.click(screen.getByRole('button', { name: 'Close Session' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('MAIN');
     const amount = screen.getByRole('spinbutton', { name: /counted cash/i });
     const submit = screen.getByRole('button', { name: 'Close session' });
     expect(submit).toBeDisabled();
@@ -103,6 +108,22 @@ describe('CashSessionsPage Rust V2 guards', () => {
     expect(fixtures.close).toHaveBeenCalledExactlyOnceWith({
       sessionId: 'session-open', data: { counted_cash_amount: 0 },
     });
+  });
+
+  it('opens the chosen drawer only after a valid opening float is provided', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const user = userEvent.setup();
+    renderPage();
+    const open = screen.getByRole('button', { name: 'Open Session' });
+    expect(open).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: /cash drawer/i }));
+    await user.click(screen.getByRole('option', { name: 'West drawer (WEST)' }));
+    const amount = screen.getByRole('spinbutton', { name: /opening float/i });
+    await user.clear(amount);
+    expect(open).toBeDisabled();
+    await user.type(amount, '5.75');
+    await user.click(open);
+    expect(fixtures.open).toHaveBeenCalledExactlyOnceWith({ drawer_id: 'drawer-2', opening_float_amount: 5.75 });
   });
 
   it('requires explicit billing management authority for the Rust review action', () => {

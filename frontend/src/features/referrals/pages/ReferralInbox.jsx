@@ -1,12 +1,8 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
-import User from 'lucide-react/dist/esm/icons/user.js';
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
-import Search from 'lucide-react/dist/esm/icons/search.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import PlayCircle from 'lucide-react/dist/esm/icons/circle-play.js';
@@ -17,10 +13,10 @@ import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ReferralCardHeader, ReferralCounts, ReferralListError, ReferralSearch } from './ReferralListParts';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -30,7 +26,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-import format from 'date-fns/format';
 import {
   useReferral,
   useReferralInbox,
@@ -131,7 +126,6 @@ const actionConfig = {
     description:
       'Accept this referral and add any notes about scheduling or next steps',
     buttonLabel: 'Accept Referral',
-    buttonClass: 'bg-[oklch(0.70_0.17_155)] hover:bg-[oklch(0.65_0.17_155)] text-white',
     notesLabel: 'Acceptance Notes (Optional)',
     notesPlaceholder:
       'Add notes about scheduling, what the patient should bring, or any pre-visit instructions...',
@@ -140,7 +134,6 @@ const actionConfig = {
     title: 'Decline Referral',
     description: 'Decline this referral and provide a reason',
     buttonLabel: 'Decline Referral',
-    buttonClass: 'bg-[oklch(0.65_0.22_15)] hover:bg-[oklch(0.60_0.22_15)] text-white',
     notesLabel: 'Reason for Declining *',
     notesPlaceholder:
       'Provide a clear reason for declining (e.g., patient needs different specialty, insufficient information, not appropriate for referral)...',
@@ -149,7 +142,6 @@ const actionConfig = {
     title: 'Complete Referral',
     description: 'Mark this referral as completed and provide your findings',
     buttonLabel: 'Complete Referral',
-    buttonClass: 'bg-[oklch(0.70_0.17_155)] hover:bg-[oklch(0.65_0.17_155)] text-white',
     notesLabel: 'Specialist Notes *',
     notesPlaceholder:
       'Document your findings, diagnosis, treatment plan, and any procedures performed...',
@@ -161,7 +153,7 @@ function ReferralInboxLoadingState() {
     <PageShell>
       <PageHeader
         title="Referral Inbox"
-        description="Review referrals addressed to you or a queue you receive for"
+        description="Review referrals sent to you or your queues"
       />
       <div className="flex items-center justify-center py-12">
         <div className="text-muted-foreground">Loading referrals…</div>
@@ -174,37 +166,15 @@ function ReferralInboxHeader({ referralCount, breachedCount, waitlistWaitingCoun
   return (
     <PageHeader
       title="Referral Inbox"
-      description="Review referrals addressed to you or a queue you receive for"
+      description="Review referrals sent to you or your queues"
       actions={(
-        <div className="flex items-center gap-2 flex-wrap justify-end">
-          <span className="badge-chronicle-amber text-base px-3 py-1">
-            {referralCount} Referrals
-          </span>
-          <span className="badge-chronicle-rose text-base px-3 py-1">
-            {breachedCount} SLA Breached
-          </span>
-          {waitlistWaitingCount !== null && (
-            <span className="badge-chronicle-sky text-base px-3 py-1">
-              {waitlistWaitingCount} Waitlist
-            </span>
-          )}
-        </div>
+        <ReferralCounts
+          referralCount={referralCount}
+          breachedCount={breachedCount}
+          waitlistWaitingCount={waitlistWaitingCount}
+        />
       )}
     />
-  );
-}
-
-function ReferralInboxSearch({ searchQuery, onSearchChange }) {
-  return (
-    <div className="relative">
-      <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 size-4 text-muted-foreground" />
-      <Input
-        placeholder="Search by patient name, MRN, referral number, or reason..."
-        value={searchQuery}
-        onChange={(e) => onSearchChange(e.target.value)}
-        className="pl-10 bg-card border-border"
-      />
-    </div>
   );
 }
 
@@ -244,61 +214,14 @@ function ReferralStatusBadges({ referral }) {
   );
 }
 
-function ReferralCardHeader({ referral }) {
-  return (
-    <CardHeader>
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-2 flex-wrap">
-            <CardTitle className="font-heading text-lg text-foreground">
-              Referral #{referral.referral_number}
-            </CardTitle>
-            <ReferralStatusBadges referral={referral} />
-          </div>
-          <CardDescription className="space-y-1">
-            <div className="flex items-center gap-4 flex-wrap text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <User className="size-3" />
-                {referral.patientName}
-              </span>
-              {referral.patientMrn && (
-                <span className="font-mono">
-                  MRN: {referral.patientMrn}
-                </span>
-              )}
-              {referral.created_at && (
-                <span className="flex items-center gap-1 font-mono text-xs">
-                  <Calendar className="size-3" />
-                  {format(new Date(referral.created_at), 'MMM dd, yyyy')}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 mt-1 text-muted-foreground">
-              <Building2 className="size-3" />
-              <span className="capitalize">
-                {referral.referred_to_department?.replace(/_/g, ' ')}
-              </span>
-              {referral.referred_to_specialty && referral.referred_to_specialty !== referral.referred_to_department && (
-                <span className="opacity-60">
-                  • {referral.referred_to_specialty}
-                </span>
-              )}
-            </div>
-          </CardDescription>
-        </div>
-      </div>
-    </CardHeader>
-  );
-}
-
 function ReferralProviderPanel({ referral }) {
   if (!referral.referringProviderName) {
     return null;
   }
 
   return (
-    <div className="bg-muted border border-border rounded-lg p-3">
-      <p className="text-xs font-heading font-medium text-muted-foreground mb-1">
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      <p className="text-sm font-medium text-muted-foreground">
         Referring Provider:
       </p>
       <p className="text-sm text-foreground">
@@ -338,7 +261,7 @@ function ReferralOutcomePanels({ referral }) {
     <>
       {referral.acceptanceNotes && (
         <div className="bg-[oklch(0.70_0.17_155_/_0.1)] border border-[oklch(0.70_0.17_155_/_0.3)] rounded-lg p-3">
-          <p className="text-xs font-heading font-medium text-[oklch(0.70_0.17_155)] mb-1">
+          <p className="text-xs font-heading font-medium text-emerald-900 dark:text-emerald-200 mb-1">
             Acceptance Notes:
           </p>
           <p className="text-sm text-foreground">
@@ -349,7 +272,7 @@ function ReferralOutcomePanels({ referral }) {
 
       {referral.decline_reason && (
         <div className="bg-[oklch(0.65_0.22_15_/_0.1)] border border-[oklch(0.65_0.22_15_/_0.3)] rounded-lg p-3">
-          <p className="text-xs font-heading font-medium text-[oklch(0.65_0.22_15)] mb-1">
+          <p className="text-xs font-heading font-medium text-rose-900 dark:text-rose-200 mb-1">
             Decline Reason:
           </p>
           <p className="text-sm text-foreground">{referral.decline_reason}</p>
@@ -358,7 +281,7 @@ function ReferralOutcomePanels({ referral }) {
 
       {!isRustV2ApiMode() && referral.specialist_notes && (referral.status === 'completed' || !referral.acceptanceNotes) && (
         <div className="bg-[oklch(0.70_0.15_230_/_0.1)] border border-[oklch(0.70_0.15_230_/_0.3)] rounded-lg p-3">
-          <p className="text-xs font-heading font-medium text-[oklch(0.70_0.15_230)] mb-1">
+          <p className="text-xs font-heading font-medium text-sky-900 dark:text-sky-200 mb-1">
             Specialist Notes:
           </p>
           <p className="text-sm text-foreground whitespace-pre-wrap">
@@ -369,7 +292,7 @@ function ReferralOutcomePanels({ referral }) {
 
       {!isRustV2ApiMode() && referral.recommendations && (
         <div className="bg-[oklch(0.70_0.15_230_/_0.1)] border border-[oklch(0.70_0.15_230_/_0.3)] rounded-lg p-3">
-          <p className="text-xs font-heading font-medium text-[oklch(0.70_0.15_230)] mb-1">
+          <p className="text-xs font-heading font-medium text-sky-900 dark:text-sky-200 mb-1">
             Recommendations:
           </p>
           <p className="text-sm text-foreground whitespace-pre-wrap">
@@ -383,22 +306,23 @@ function ReferralOutcomePanels({ referral }) {
 
 function ReferralCardActions({ referral, onStartConsultation, onActionClick, onSchedule }) {
   return (
-    <div className="flex items-center gap-2 pt-2 flex-wrap">
+    <div className="flex flex-wrap items-center gap-2 pt-1 empty:hidden [&_button]:h-auto [&_button]:min-h-9 [&_button]:whitespace-normal">
       {referral.status === 'pending' && (
         <>
           <Button
             onClick={() => onActionClick(referral, 'accept')}
-            className="bg-[oklch(0.70_0.17_155)] hover:bg-[oklch(0.65_0.17_155)] text-white font-mono text-xs"
+            size="sm"
           >
-            <CheckCircle className="size-4 mr-2" />
+            <CheckCircle className="size-4" />
             Accept
           </Button>
           <Button
             variant="outline"
             onClick={() => onActionClick(referral, 'decline')}
-            className="border-[oklch(0.65_0.22_15_/_0.5)] text-[oklch(0.65_0.22_15)] hover:bg-[oklch(0.65_0.22_15_/_0.1)] font-mono text-xs"
+            className="text-destructive"
+            size="sm"
           >
-            <XCircle className="size-4 mr-2" />
+            <XCircle className="size-4" />
             Decline
           </Button>
         </>
@@ -407,17 +331,17 @@ function ReferralCardActions({ referral, onStartConsultation, onActionClick, onS
         <>
           <Button
             onClick={() => onStartConsultation(referral)}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground font-mono text-xs"
+            size="sm"
           >
-            <PlayCircle className="size-4 mr-2" />
+            <PlayCircle className="size-4" />
             {isRustV2ApiMode() ? 'Review consultation in Chronicle' : 'Start Consultation'}
           </Button>
           <Button
             variant="outline"
             onClick={() => onActionClick(referral, 'complete')}
-            className="font-mono text-xs"
+            size="sm"
           >
-            <MessageSquare className="size-4 mr-2" />
+            <MessageSquare className="size-4" />
             {isRustV2ApiMode() ? 'Review response in Chronicle' : 'Quick Response'}
           </Button>
         </>
@@ -436,17 +360,17 @@ function ReferralCardActions({ referral, onStartConsultation, onActionClick, onS
         <>
           <Button
             onClick={() => onStartConsultation(referral)}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground font-mono text-xs"
+            size="sm"
           >
-            <Stethoscope className="size-4 mr-2" />
+            <Stethoscope className="size-4" />
             {isRustV2ApiMode() ? 'Review consultation in Chronicle' : 'View Patient'}
           </Button>
           <Button
             variant="outline"
             onClick={() => onActionClick(referral, 'complete')}
-            className="font-mono text-xs"
+            size="sm"
           >
-            <CheckCircle className="size-4 mr-2" />
+            <CheckCircle className="size-4" />
             {isRustV2ApiMode() ? 'Review response in Chronicle' : 'Complete Referral'}
           </Button>
         </>
@@ -466,12 +390,14 @@ function ReferralCard({ isTarget, referral, onStartConsultation, onActionClick, 
     <Card
       data-omni-target={isTarget ? 'true' : undefined}
       className={cn(
-        "animate-chronicle-enter border-border bg-card",
+        "animate-chronicle-enter gap-3 py-4 [overflow-wrap:anywhere]",
         isTarget && "border-primary/30 bg-primary/5 ring-1 ring-inset ring-primary/30",
       )}
     >
-      <ReferralCardHeader referral={referral} />
-      <CardContent className="space-y-4">
+      <ReferralCardHeader referral={referral}>
+        <ReferralStatusBadges referral={referral} />
+      </ReferralCardHeader>
+      <CardContent className="space-y-2 px-4">
         <ReferralProviderPanel referral={referral} />
         <ReferralClinicalDetails referral={referral} />
         <ReferralOutcomePanels referral={referral} />
@@ -528,8 +454,8 @@ function ReferralActionDialog({
 }) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl bg-card border-border">
-        <DialogHeader>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-2xl">
+        <DialogHeader className="pr-5 text-left">
           <DialogTitle className="font-display text-xl">{actionConfig[currentAction]?.title}</DialogTitle>
           <DialogDescription>
             {actionConfig[currentAction]?.description}
@@ -537,24 +463,16 @@ function ReferralActionDialog({
         </DialogHeader>
 
         {selectedReferral && (
-          <div className="py-4 space-y-4">
-            <div className="bg-muted border border-border rounded-lg p-4">
-              <div className="space-y-2 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Referral Number:</span>
-                  <span className="font-mono font-semibold text-foreground">
-                    #{selectedReferral.referral_number}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Patient:</span>
-                  <span className="font-semibold text-foreground">{selectedReferral.patientName}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Reason:</span>
-                  <span className="font-semibold text-foreground">{selectedReferral.reason}</span>
-                </div>
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-lg border bg-muted/50 p-3 text-sm">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-semibold">{selectedReferral.patientName}</span>
+                {selectedReferral.patientMrn && (
+                  <span className="font-mono text-xs">MRN: {selectedReferral.patientMrn}</span>
+                )}
+                <span className="font-mono text-xs text-muted-foreground">Referral #{selectedReferral.referral_number}</span>
               </div>
+              <p><span className="font-medium">Reason</span> {selectedReferral.reason}</p>
             </div>
 
             <div className="space-y-2">
@@ -592,14 +510,13 @@ function ReferralActionDialog({
             variant="outline"
             onClick={() => onOpenChange(false)}
             disabled={isPending}
-            className="font-mono text-xs"
           >
             Cancel
           </Button>
           <Button
             onClick={onSubmit}
             disabled={isPending}
-            className={cn('font-mono text-xs', actionConfig[currentAction]?.buttonClass)}
+            variant={currentAction === 'decline' ? 'destructive' : 'default'}
           >
             {isPending ? 'Processing...' : actionConfig[currentAction]?.buttonLabel}
           </Button>
@@ -632,7 +549,7 @@ const ReferralInbox = () => {
     if (scheduleTarget && scheduleTarget.scope !== scheduleScope) setScheduleTarget(null);
   }, [scheduleScope, scheduleTarget]);
 
-  const { data: inboxData, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useReferralInbox();
+  const { data: inboxData, isLoading, isError, isFetching, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useReferralInbox();
   const { data: targetReferralData } = useReferral(targetReferralId, {
     enabled: Boolean(targetReferralId),
     mailbox: 'inbox',
@@ -680,7 +597,7 @@ const ReferralInbox = () => {
     return rows.reduce((total, row) => total + (row?.total || 0), 0);
   }, [showWaitlistSummary, waitlistSummary?.rows]);
 
-  const breachedCount = slaDashboard?.risk_summary?.breached || 0;
+  const breachedCount = slaDashboard?.risk_summary?.breached;
 
   const handleSchedule = (referral, trigger) => {
     const patientId = typeof referral.patient === 'string' ? referral.patient : referral.patient?.id;
@@ -781,25 +698,28 @@ const ReferralInbox = () => {
   return (
     <PageShell>
       <ReferralInboxHeader
-        referralCount={displayedReferrals.length}
+        referralCount={isError && !inboxData && !normalizedTargetReferral ? null : displayedReferrals.length}
         breachedCount={breachedCount}
         waitlistWaitingCount={waitlistWaitingCount}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
-        <ReferralInboxSearch
+      <div className="space-y-4 p-4 sm:p-6">
+        {isError && <ReferralListError onRetry={refetch} isFetching={isFetching} />}
+        <ReferralSearch
           searchQuery={searchQuery}
           onSearchChange={updateSearch}
         />
 
-        <ReferralList
-          referrals={displayedReferrals}
-          hasActiveFilters={hasActiveFilters}
-          onStartConsultation={handleStartConsultation}
-          onActionClick={handleActionClick}
-          onSchedule={scheduleAccess ? { open: handleSchedule, canWrite: scheduleAccess.canWrite, canRecover: canRecoverBooking } : undefined}
-          targetReferralId={targetReferralId}
-        />
+        {(!isError || inboxData || normalizedTargetReferral) && (
+          <ReferralList
+            referrals={displayedReferrals}
+            hasActiveFilters={hasActiveFilters}
+            onStartConsultation={handleStartConsultation}
+            onActionClick={handleActionClick}
+            onSchedule={scheduleAccess ? { open: handleSchedule, canWrite: scheduleAccess.canWrite, canRecover: canRecoverBooking } : undefined}
+            targetReferralId={targetReferralId}
+          />
+        )}
         {hasNextPage && <Button variant="outline" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>Load more referrals</Button>}
         {scheduleTarget && scheduleTarget.scope === scheduleScope && (
           <Suspense fallback={<p role="status">Loading referral scheduling…</p>}>

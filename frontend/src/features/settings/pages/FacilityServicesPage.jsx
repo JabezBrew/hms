@@ -96,7 +96,7 @@ function ServiceRow({ service, disabled, onReview }) {
   const { key, label, hint, locked, enabled, partial } = service
   const hintId = `service-${key}-hint`
   return (
-    <li className={`flex justify-between gap-4 py-3.5 ${partial ? 'flex-col sm:flex-row sm:items-center' : 'items-center'}`}>
+    <li className={`flex justify-between gap-4 py-3 ${partial ? 'flex-col sm:flex-row sm:items-center' : 'items-center'}`}>
       <div className="min-w-0">
         <h2 className="font-heading text-sm font-semibold">
           {partial ? label : <label htmlFor={`service-${key}`}>{label}</label>}
@@ -164,7 +164,7 @@ function ServiceEditor({ profile }) {
   }
 
   return (
-    <section className="mx-auto max-w-3xl px-5 py-5 sm:px-7">
+    <section className="max-w-4xl px-4 py-4 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 break-words font-semibold">{code} · {setup}</p>
         <Button variant="outline" size="sm" disabled={busy} onClick={() => { update.reset(); profile.refetch() }}>
@@ -229,9 +229,7 @@ export default function FacilityServicesPage() {
   return (
     <PageShell>
       {meta}
-      <PageHeader title="Facility services" description="Choose which services this facility offers."
-        contentClassName="mx-auto w-full max-w-3xl"
-        actions={<Button asChild variant="outline"><Link to="/settings">Settings</Link></Button>} />
+      <PageHeader title="Facility services" description="Choose which services this facility offers." />
       {allowed
         ? <FacilityServices key={requestAuthorizationScope(user, transport)} facilityId={facilityId} />
         : <PageState variant="denied" title="Facility administration access required" />}

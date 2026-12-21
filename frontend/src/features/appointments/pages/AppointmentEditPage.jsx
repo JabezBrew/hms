@@ -11,7 +11,7 @@ import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import AppointmentForm from '@/features/appointments/components/AppointmentForm';
 import { Button } from '@/components/ui/button';
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
 import { appointmentsApi } from '@/features/appointments/api';
@@ -189,28 +189,18 @@ function EditForm({ id, scope }) {
   return (
     <PageShell>
       {pageMeta}
-      <div className="space-y-6 p-6">
-        <Button variant="ghost" onClick={handleBack} disabled={updating} className="pl-0">
-          <ArrowLeft className="mr-2 size-4" />
-          Back to Appointment Details
-        </Button>
-        
-        <PageHeader
-          title="Edit Appointment"
-          description="Update the details of this appointment"
-          wrap={false}
-          className="border-none bg-transparent p-0"
-          titleClassName="text-3xl"
-        />
-        
-        <Card>
-          <CardHeader>
-            <CardTitle>Appointment Details</CardTitle>
-            <CardDescription>
-              Modify the appointment information below
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+      <PageHeader
+        title="Edit Appointment"
+        actions={(
+          <Button variant="outline" onClick={handleBack} disabled={updating}>
+            <ArrowLeft className="size-4" />
+            Back to Appointment Details
+          </Button>
+        )}
+      />
+      <div className="max-w-5xl p-3 sm:p-4 lg:p-5">
+        <Card className="py-4">
+          <CardContent className="px-4">
             {loading ? (
               <div className="space-y-4">
                 <Skeleton className="h-10 w-full" />
@@ -221,23 +211,23 @@ function EditForm({ id, scope }) {
               </div>
             ) : rustV2Mode ? (
               <div className="space-y-6">
-                <div className="rounded-lg border border-border bg-muted/30 p-4">
+                <div className="border-b pb-4">
                   <div className="break-words text-base font-medium text-foreground">
                     {appointment.patient_name} {appointment.patient_mrn && <span>· {appointment.patient_mrn}</span>}
                   </div>
                   <div className="mt-1 text-sm text-muted-foreground">
                     Current appointment time
                   </div>
-                  <div className="mt-2 font-display text-xl text-foreground">
+                  <div className="mt-1 text-lg font-medium tabular-nums text-foreground">
                     {formatAppointmentTime(appointment.start_time || appointment.start)}
                   </div>
-                  <p className="mt-1 font-mono text-xs text-muted-foreground">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     {sessionId ? 'Only future slots in the original clinic session are eligible.' : 'Choose a future start time.'}
                   </p>
                 </div>
 
                 {!canReschedule ? (
-                  <div className="rounded-lg border border-border p-4 font-mono text-sm text-muted-foreground">
+                  <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
                     This appointment can no longer be rescheduled.
                   </div>
                 ) : (
@@ -270,7 +260,7 @@ function EditForm({ id, scope }) {
                       })}
                     </div>
                   ) : (
-                    <div className="rounded-lg border border-border p-4 font-mono text-sm text-muted-foreground">
+                    <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
                       {slotsError ? (
                         <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
                           Could not confirm available times.
@@ -284,7 +274,7 @@ function EditForm({ id, scope }) {
                 </div>
                 )}
 
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button
                     type="button"
                     variant="outline"

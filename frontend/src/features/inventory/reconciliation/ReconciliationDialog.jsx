@@ -140,12 +140,15 @@ function ReconciliationWorkspace({ register, reviewId, actorId, onClose }) {
 
   return (
     <Dialog open onOpenChange={(value) => { if (!value && !operation.current) onClose(); }}>
-      <DialogContent className="max-h-[85dvh] max-w-lg overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+        <DialogHeader className="pr-5 text-left">
           <DialogTitle>Reconcile Register</DialogTitle>
           <DialogDescription>
             Review the register balance and recorded stock with a second staff member.
           </DialogDescription>
+          <p className="text-sm font-medium">
+            {[register.item_name || register.name, register.location_name].filter(Boolean).join(' · ')}
+          </p>
         </DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {!record && <Button type="button" onClick={open} disabled={busy}>

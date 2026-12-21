@@ -40,7 +40,7 @@ function PriceHistory({ serviceId, scope }) {
     <section className="space-y-2">
       <h3 className="text-sm font-medium">Scheduled prices</h3>
       {rows.length ? (
-        <Table aria-label="Scheduled price history" size="sm" selectionMode="none">
+        <Table stickyColumn={1} aria-label="Scheduled price history" size="sm" selectionMode="none">
           <TableHeader><TableColumn isRowHeader>Rate</TableColumn><TableColumn>Starts (UTC)</TableColumn><TableColumn>Ends before (UTC)</TableColumn></TableHeader>
           <TableBody>
             {rows.map((row) => <TableRow key={row.id} id={row.id}><TableCell>{formatRate(row.amount_minor)}</TableCell><TableCell>{row.effective_from}</TableCell><TableCell>{row.effective_until}</TableCell></TableRow>)}
@@ -76,8 +76,10 @@ function PricePeriodForm({ baseline, onReview }) {
   return (
     <form className="space-y-3" onSubmit={review}>
       <div className="grid gap-2"><Label htmlFor={`${id}-amount`}>Rate (GHS)</Label><Input id={`${id}-amount`} inputMode="decimal" required value={fields.amount} onChange={change('amount')} /></div>
-      <div className="grid gap-2"><Label htmlFor={`${id}-start`}>Effective from (UTC)</Label><Input id={`${id}-start`} type="date" min={baseline.utc_day} required value={fields.from} onChange={change('from')} /></div>
-      <div className="grid gap-2"><Label htmlFor={`${id}-end`}>Effective until, exclusive (UTC)</Label><Input id={`${id}-end`} type="date" min={fields.from || baseline.utc_day} required value={fields.until} onChange={change('until')} /></div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
+        <div className="grid gap-2"><Label htmlFor={`${id}-start`}>Effective from (UTC)</Label><Input id={`${id}-start`} type="date" min={baseline.utc_day} required value={fields.from} onChange={change('from')} /></div>
+        <div className="grid gap-2"><Label htmlFor={`${id}-end`}>Effective until, exclusive (UTC)</Label><Input id={`${id}-end`} type="date" min={fields.from || baseline.utc_day} required value={fields.until} onChange={change('until')} /></div>
+      </div>
       <div className="grid gap-2"><Label htmlFor={`${id}-reason`}>Reason</Label><Input id={`${id}-reason`} maxLength={500} required value={fields.reason} onChange={change('reason')} /></div>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <Button type="submit">Review price period</Button>

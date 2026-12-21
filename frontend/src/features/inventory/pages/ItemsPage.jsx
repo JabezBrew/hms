@@ -1,11 +1,10 @@
 import { useCallback, useState, useMemo, useEffect } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TablePagination } from '@/components/ui/table-pagination';
 import VirtualizedTable from '@/components/ui/VirtualizedTable';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -58,10 +57,8 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
-import Filter from 'lucide-react/dist/esm/icons/funnel.js';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import Package from 'lucide-react/dist/esm/icons/package.js';
-import ArrowUpDown from 'lucide-react/dist/esm/icons/arrow-up-down.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import Eye from 'lucide-react/dist/esm/icons/eye.js';
 import Edit from 'lucide-react/dist/esm/icons/edit.js';
@@ -174,7 +171,7 @@ function createItemColumns({
     {
       key: 'item',
       header: 'Item / SKU',
-      width: '220px',
+      width: '260px',
       render: (item) => (
         <div className="grid min-w-0 gap-1">
           <span className="break-words font-medium">{item.name}</span>
@@ -183,20 +180,6 @@ function createItemColumns({
             {(item.is_controlled || item.controlled) && <Badge variant="secondary">Controlled</Badge>}
           </div>
         </div>
-      ),
-    },
-    {
-      key: 'category',
-      header: 'Category',
-      width: '160px',
-      render: (item) => (
-        item.category_name ? (
-          <Badge variant="outline" className="text-xs">
-            {item.category_name}
-          </Badge>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        )
       ),
     },
     {
@@ -212,9 +195,23 @@ function createItemColumns({
       ),
     },
     {
+      key: 'category',
+      header: 'Category',
+      width: '134px',
+      render: (item) => (
+        item.category_name ? (
+          <Badge variant="outline" className="max-w-full whitespace-normal text-xs [overflow-wrap:anywhere]">
+            {item.category_name}
+          </Badge>
+        ) : (
+          <span className="text-muted-foreground">-</span>
+        )
+      ),
+    },
+    {
       key: 'expiry',
       header: 'Expiry',
-      width: '140px',
+      width: '110px',
       render: (item) => (
         item.nearest_expiry ? (
           <ExpiryBadge expiryDate={item.nearest_expiry} />
@@ -226,11 +223,11 @@ function createItemColumns({
     {
       key: 'price',
       header: 'Price',
-      width: '160px',
+      width: '132px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (item) => (
-        <span className="font-mono">
+        <span className={item.unit_price == null ? 'text-muted-foreground' : 'font-mono'}>
           {item.unit_price == null ? 'Unavailable' : USD_CURRENCY_FORMATTER.format(item.unit_price)}
           {item.unit_price != null && <span className="text-muted-foreground text-xs ml-1">
             /{item.unit_of_measure || 'ea'}
@@ -357,18 +354,20 @@ function ItemsHeader({
 
 function RustV2InventoryNotice() {
   return (
-    <Alert role="note"><AlertDescription>
-      Use catalog administration to add ordinary items or correct item details.
-    </AlertDescription></Alert>
+    <p role="note" className="text-sm text-muted-foreground">
+      <Link to="/inventory/catalog" className="font-medium text-primary underline underline-offset-2">
+        Use catalog administration to add ordinary items or correct item details.
+      </Link>
+    </p>
   );
 }
 
 function StatusTabs({ tab, onTabChange }) {
   return (
     <Tabs value={tab} onValueChange={onTabChange}>
-      <TabsList className="w-full sm:w-auto">
+      <TabsList className="grid h-auto w-full grid-cols-2 gap-0.5 @[26rem]:grid-cols-4">
         {TAB_OPTIONS.map((option) => (
-          <TabsTrigger key={option.value} value={option.value} className="font-mono text-xs">
+          <TabsTrigger key={option.value} value={option.value} className="h-8 px-1 text-sm">
             {option.label}
           </TabsTrigger>
         ))}
@@ -395,21 +394,20 @@ function ItemsFilters({
   onClearFilters,
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative min-w-0 flex-[2_1_15rem]">
+    <div className="grid grid-cols-2 items-center gap-2 @[32rem]:grid-cols-3 @[50rem]:grid-cols-[minmax(14rem,2fr)_repeat(3,minmax(9.5rem,1fr))_auto]">
+      <div className="relative col-span-2 min-w-0 @[32rem]:col-span-3 @[50rem]:col-span-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
           aria-label="Search by name, SKU, or description"
-          placeholder="Search by name, SKU, or description..."
+          placeholder="Search by name, SKU or description"
           value={search}
           onChange={onSearchChange}
-          className="pl-9 font-mono text-sm"
+          className="pl-9 text-sm"
         />
       </div>
 
       <Select value={category || 'all'} onValueChange={onCategoryChange}>
-        <SelectTrigger aria-label="Category" className="min-w-0 flex-[1_1_9rem] text-sm">
-          <Filter className="size-4 mr-2 text-muted-foreground" />
+        <SelectTrigger aria-label="Category" className="w-full min-w-0 text-sm">
           <SelectValue placeholder="Category" />
         </SelectTrigger>
         <SelectContent>
@@ -426,7 +424,7 @@ function ItemsFilters({
 
       {showSupplier && (
         <Select value={supplier || 'all'} onValueChange={onSupplierChange}>
-          <SelectTrigger aria-label="Supplier" className="min-w-0 flex-[1_1_9rem] text-sm">
+          <SelectTrigger aria-label="Supplier" className="w-full min-w-0 text-sm">
             <SelectValue placeholder="Supplier" />
           </SelectTrigger>
           <SelectContent>
@@ -444,8 +442,7 @@ function ItemsFilters({
 
       {showSort && (
         <Select value={sortBy} onValueChange={onSortChange}>
-          <SelectTrigger aria-label="Sort by" className="min-w-0 flex-[1_1_9rem] text-sm">
-            <ArrowUpDown className="size-4 mr-2 text-muted-foreground" />
+          <SelectTrigger aria-label="Sort by" className="col-span-2 w-full min-w-0 text-sm @[32rem]:col-span-1">
             <SelectValue placeholder="Sort by" />
           </SelectTrigger>
           <SelectContent>
@@ -463,7 +460,7 @@ function ItemsFilters({
           variant="ghost"
           size="sm"
           onClick={onClearFilters}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground"
+          className="justify-self-start text-sm text-muted-foreground hover:text-foreground"
         >
           <X className="size-4 mr-1" />
           Clear
@@ -549,7 +546,7 @@ function ItemsBulkToolbar({
 
       <div className="flex items-center gap-2">
         <Select value={pageSize.toString()} onValueChange={onPageSizeChange}>
-          <SelectTrigger aria-label="Items per page" className="w-[100px] font-mono text-xs">
+          <SelectTrigger aria-label="Items per page" className="w-32 text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -583,7 +580,7 @@ function ItemsDisplay({
         rowHeight={64}
         columns={itemColumns}
         onRowClick={(item) => onItemClick(item.id)}
-        rowClassName="hover:bg-muted/50"
+        rowClassName="items-center hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         getRowClassName={(item) => (selectedItems.has(item.id) ? 'bg-muted/30' : null)}
         headerClassName="bg-muted/50 border-b border-border"
       />
@@ -1065,9 +1062,7 @@ function ItemsWorkspace({ scope, canReadLocations }) {
       </div>
 
       {showItemsBody ? (
-        <div className="min-w-0 space-y-3 p-3 lg:p-6">
-          {!itemMutationsAvailable && <RustV2InventoryNotice />}
-
+        <div className="@container min-w-0 space-y-3 p-4 lg:p-6">
           <StatusTabs tab={tab} onTabChange={handleTabChange} />
 
           <ItemsFilters
@@ -1129,6 +1124,8 @@ function ItemsWorkspace({ scope, canReadLocations }) {
               />
             </>
           )}
+
+          {!itemMutationsAvailable && <RustV2InventoryNotice />}
 
           <CreateItemSheet
             isOpen={isCreateOpen}

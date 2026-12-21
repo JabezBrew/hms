@@ -45,8 +45,9 @@ const sessionTimeFormatter = new Intl.DateTimeFormat('en', {
   month: 'short',
 });
 
-export function formatDateTime(value) {
+export function formatDateTime(value, end) {
   if (!value) return 'Unscheduled';
+  if (end) return sessionTimeFormatter.formatRange(new Date(value), new Date(end));
   return sessionTimeFormatter.format(new Date(value));
 }
 

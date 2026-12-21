@@ -18,7 +18,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { WardDashboard } from '@/features/wards/components/WardDashboard';
+import { WardDashboard, WardDashboardHeader } from '@/features/wards/components/WardDashboard';
 import { SectionManagement } from '@/features/wards/components/SectionManagement';
 import { WardStaffManagement } from '@/features/wards/components/WardStaffManagement';
 import { useWard, useDeleteWard } from '@/features/wards/hooks/useWardQueries';
@@ -106,12 +106,12 @@ export default function WardDetailPage() {
     deleteMutation.mutate(wardId, {
       onSuccess: () => {
         setShowDeleteDialog(false);
-        toast.success('Ward deleted successfully');
+        toast.success(rust ? 'Ward deactivated' : 'Ward deleted successfully');
         navigate('/wards');
       },
       onError: (err) => {
         setShowDeleteDialog(false);
-        setErrorMessage(err.message || 'Failed to delete ward. Please try again.');
+        setErrorMessage(err.message || (rust ? 'Failed to deactivate ward.' : 'Failed to delete ward. Please try again.'));
         setShowErrorDialog(true);
       }
     });
@@ -122,14 +122,14 @@ export default function WardDetailPage() {
     return (
       <PageState variant="loading">
         {pageMeta}
-        <div className="max-w-7xl mx-auto px-6 py-8 space-y-6">
+        <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6 space-y-6">
           <div className="flex items-center justify-between">
             <Skeleton className="h-10 w-32" />
             <Skeleton className="h-10 w-48" />
           </div>
           <Skeleton className="h-12 w-64" />
-          <div className="grid grid-cols-5 gap-4">
-            {[1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="h-24" />)}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            {[1, 2, 3, 4, 5, 6].map(i => <Skeleton key={i} className="h-16" />)}
           </div>
           <Skeleton className="h-14 w-full" />
           <div className="grid grid-cols-4 gap-4">
@@ -175,8 +175,8 @@ export default function WardDetailPage() {
     <PageShell>
       {pageMeta}
       <div className="border-b border-border bg-card/50">
-        <div className="max-w-7xl mx-auto px-6 py-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 py-2 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -212,11 +212,12 @@ export default function WardDetailPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={deleteMutation.isPending || (rust && !ward.is_active)}
                       onClick={() => setShowDeleteDialog(true)}
                       className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     >
-                      <Trash2 className="size-4 mr-2" />
-                      Delete
+                      {!rust && <Trash2 className="size-4 mr-2" />}
+                      {rust ? 'Deactivate' : 'Delete'}
                     </Button>
                   </>
                 )}
@@ -227,12 +228,16 @@ export default function WardDetailPage() {
       </div>
 
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
+        <WardDashboardHeader
+          ward={ward}
+          onNewAdmission={activeTab === 'overview' ? () => navigate('/admissions/new', { state: { wardId } }) : null}
+        />
         {rust && canManageWardBeds(user) && ward.id === wardId && ward.is_active && (
           <WardBedForm ward={ward} />
         )}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-3">
+          <TabsList className="h-auto flex-wrap">
             <TabsTrigger value="overview" className="flex items-center gap-2">
               <LayoutGrid className="size-4" />
               Ward Overview
@@ -252,7 +257,7 @@ export default function WardDetailPage() {
           </TabsList>
 
           <TabsContent value="overview" className="space-y-6">
-            <WardDashboard />
+            <WardDashboard embedded />
           </TabsContent>
 
           {canStaff && (
@@ -273,20 +278,21 @@ export default function WardDetailPage() {
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {ward?.name}?</AlertDialogTitle>
+            <AlertDialogTitle>{rust ? 'Deactivate' : 'Delete'} {ward?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This action cannot be undone. This will permanently delete the ward
-              and all associated beds. Any active admissions will need to be
-              transferred to another ward first.
+              {rust
+                ? 'This will mark the ward inactive. Review any current placements before continuing.'
+                : 'This action cannot be undone. This will permanently delete the ward and all associated beds. Any active admissions will need to be transferred to another ward first.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmDelete}
+              disabled={deleteMutation.isPending}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {deleteMutation.isPending ? 'Deleting...' : 'Delete Ward'}
+              {rust ? (deleteMutation.isPending ? 'Deactivating…' : 'Deactivate Ward') : (deleteMutation.isPending ? 'Deleting...' : 'Delete Ward')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

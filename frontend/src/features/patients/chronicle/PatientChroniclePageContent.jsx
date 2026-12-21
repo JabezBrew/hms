@@ -34,6 +34,7 @@ const ProblemListSidebar = lazy(() => import('@/features/problems').then((module
 })));
 const ChronicleNoteOrderPanel = lazy(() => import('./ChronicleNoteOrderPanel'));
 const EMPTY_PROBLEMS = [];
+const HALF_WIDTH_PANELS = new Set(['medicationHistory', 'vitals', 'trends', 'labs', 'prescription']);
 
 function MobileReferenceBar({ patient, readingPosition, onReturn }) {
   useLayoutEffect(() => {
@@ -272,6 +273,12 @@ export function PatientChroniclePageContent({
     handleOrderLabs();
   };
   const overlay = isAnySlideOverOpen && !writing;
+  // Keep allergy warnings and recent observations alongside the timeline
+  // when a fixed panel takes the right side of a desktop chart.
+  const panelInset = rustV2Mode && overlay && (
+    slideOvers.activeSlideOver === 'insurance' ? 'lg:mr-[480px]'
+      : HALF_WIDTH_PANELS.has(slideOvers.activeSlideOver) && 'lg:mr-[50vw]'
+  );
   const wardId = chronicleActiveAdmission?.ward_id;
   const wardList = rustV2Mode && canOpenWardBoard && fullClinical && wardId
     && optionalReadAccess(user).wardWork;
@@ -286,7 +293,7 @@ export function PatientChroniclePageContent({
   } : null;
 
   const chart = (
-      <div className={cn('min-w-0 flex-1 overflow-x-clip', rustV2Mode && 'chronicle-record lg:flex lg:flex-col', ordering && 'hidden lg:hidden', writing && !showReference && 'max-md:hidden')}>
+      <div className={cn('min-w-0 flex-1 overflow-x-clip', panelInset, rustV2Mode && 'chronicle-record lg:flex lg:flex-col', ordering && 'hidden lg:hidden', writing && !showReference && 'max-md:hidden')}>
         {writing && showReference && (
           <MobileReferenceBar patient={notePatient} readingPosition={readingPosition} onReturn={showDraft} />
         )}
@@ -352,7 +359,7 @@ export function PatientChroniclePageContent({
           'flex min-w-0 max-w-full overflow-x-clip lg:grow',
           isCopilotSlideOverOpen
             ? 'lg:mr-[34rem]'
-            : overlay && 'lg:mr-[50%]'
+            : overlay && !panelInset && 'lg:mr-[50%]'
         )}>
           <ChronicleSidebar
             activeEncounter={activeEncounter}

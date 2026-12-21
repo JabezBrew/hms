@@ -17,7 +17,7 @@ export function ResetPasswordForm() {
     try {
       await resetPassword(email.trim())
       setIsSubmitted(true)
-    } catch (error) {
+    } catch {
       // Error is already handled in the auth provider
     } finally {
       setIsLoading(false)
@@ -26,7 +26,7 @@ export function ResetPasswordForm() {
 
   if (isSubmitted) {
     return (
-      <div className="mx-auto flex w-full flex-col justify-center gap-y-6 sm:w-[350px]">
+      <div className="mx-auto flex w-full flex-col justify-center gap-y-6">
         <div className="flex flex-col gap-y-2 text-center">
           <h1 className="font-display text-3xl text-foreground">
             Check your email
@@ -35,7 +35,7 @@ export function ResetPasswordForm() {
             If there’s an account for this email at this facility, you’ll receive a password reset link.
           </p>
         </div>
-        <Button asChild>
+        <Button className="h-11 w-full" asChild>
           <a href="/login">Back to login</a>
         </Button>
       </div>
@@ -43,13 +43,13 @@ export function ResetPasswordForm() {
   }
 
   return (
-    <div className="mx-auto flex w-full flex-col justify-center gap-y-6 sm:w-[350px]">
+    <div className="mx-auto flex w-full flex-col justify-center gap-y-6">
       <div className="flex flex-col gap-y-2 text-center">
         <h1 className="font-display text-3xl text-foreground">
           Reset your password
         </h1>
         <p className="text-sm text-muted-foreground">
-          Enter your email address and we'll send you a link to reset your password
+          Enter your email to request a password reset link.
         </p>
       </div>
       <div className="grid gap-6">
@@ -59,6 +59,7 @@ export function ResetPasswordForm() {
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email"
+                className="h-11"
                 placeholder="name@example.com"
                 type="email"
                 autoCapitalize="none"
@@ -70,12 +71,12 @@ export function ResetPasswordForm() {
                 required
               />
             </div>
-            <Button type="submit" disabled={isLoading}>
+            <Button className="h-11" type="submit" disabled={isLoading}>
               {isLoading ? "Sending..." : "Send reset link"}
             </Button>
           </div>
         </form>
-        <div className="mt-4 text-center text-sm">
+        <div className="text-center text-sm">
           Remember your password?{" "}
           <a
             href="/login"

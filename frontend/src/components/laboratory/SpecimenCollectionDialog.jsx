@@ -58,16 +58,16 @@ const CONTAINER_TYPES = [
 function SpecimenCollectionHeader({ orderNumber }) {
   return (
     <DialogHeader>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 pr-6 text-left">
         <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/30">
           <Droplet className="size-5 text-amber-600 dark:text-amber-400" />
         </div>
-        <div>
+        <div className="min-w-0">
           <DialogTitle className="font-display text-xl">
             Collect Specimen
           </DialogTitle>
           <DialogDescription className="font-mono text-xs [overflow-wrap:anywhere]">
-            {orderNumber}
+            Order {orderNumber}
           </DialogDescription>
         </div>
       </div>
@@ -75,22 +75,28 @@ function SpecimenCollectionHeader({ orderNumber }) {
   );
 }
 
+function testLabel({ panel, test }) {
+  if (panel?.name) return panel.name;
+  const label = test?.name === '' ? 'Blank text' : test?.name || test?.code || 'Unnamed test';
+  return test?.ordered_definition?.state === 'legacy_unknown' ? `Current label: ${label} (historical definition not recorded)` : label;
+}
+
 function OrderSummary({ order }) {
+  const tests = order?.order_tests || [];
   return (
-    <div className="bg-card/50 rounded-lg border border-border p-3 mb-4">
-      <div className="flex justify-between items-start mb-2">
-        <div>
-          <p className="font-display text-sm font-medium">{order?.patient_name}</p>
-          <p className="font-mono text-xs text-muted-foreground">
-            MRN: {order?.patient_mrn}
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="text-xs text-muted-foreground">
-            {order?.order_tests?.length || 0} test(s)
-          </p>
-        </div>
+    <div className="space-y-1 rounded-lg border border-border bg-muted/30 p-3 text-sm [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        {order?.patient_name && order.patient_name !== order.patient_mrn && (
+          <p className="font-medium">{order.patient_name}</p>
+        )}
+        <p className="font-mono font-medium">MRN: {order?.patient_mrn || "Unavailable"}</p>
       </div>
+      {tests.length > 0 && (
+        <p>
+          <span className="text-muted-foreground">{tests.length} {tests.length === 1 ? 'test' : 'tests'} · </span>
+          {tests.map(testLabel).join(', ')}
+        </p>
+      )}
       {order?.fasting_required && (
         <div className="flex items-center gap-1.5 text-amber-600 text-xs">
           <AlertCircle className="size-3" />
@@ -128,7 +134,7 @@ function SpecimenSelectField({
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           id={id}
-          className={cn(error && "border-rose-500")}
+          className={cn("w-full", error && "border-rose-500")}
         >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
@@ -254,7 +260,7 @@ function LegacyCollectionFields({ formData, errors, onChange }) {
 
 function SpecimenCollectionFooter({ isSubmitting, onCancel, onSubmit }) {
   return (
-    <DialogFooter className="mt-6">
+    <DialogFooter>
       <Button
         variant="outline"
         onClick={onCancel}
@@ -385,7 +391,7 @@ const SpecimenCollectionDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={fromOrderPanel ? 'z-[150] sm:max-w-lg' : 'sm:max-w-lg'}
+      <DialogContent className={cn("max-h-[90dvh] overflow-y-auto sm:max-w-lg", fromOrderPanel && "z-[150]")}
         overlayClassName={fromOrderPanel ? 'z-[140]' : undefined}>
         <SpecimenCollectionHeader orderNumber={order?.order_number} />
         <OrderSummary order={order} />

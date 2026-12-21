@@ -4,7 +4,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { displayText } from '../model';
 
 export function CategoryDirectoryTable({ rows, onView }) {
-  return <Table aria-label="Inventory categories" selectionMode="none" stickyColumn={1}>
+  return <Table aria-label="Inventory categories" selectionMode="none" size="sm" stickyColumn={1}>
     <TableHeader>
       <TableColumn id="category" isRowHeader>Category</TableColumn>
       <TableColumn id="parent">Direct parent</TableColumn>

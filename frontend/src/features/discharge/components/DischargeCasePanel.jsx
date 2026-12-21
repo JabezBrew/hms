@@ -1,12 +1,10 @@
 import { lazy, Suspense, useMemo } from 'react'
-import Clock3 from 'lucide-react/dist/esm/icons/clock-3.js'
-import Receipt from 'lucide-react/dist/esm/icons/receipt-text.js'
-import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js'
 import format from 'date-fns/format'
 import { useNavigate } from 'react-router-dom'
+import { cn } from '@/lib/utils'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useDischargeCases } from '@/features/discharge/hooks/useDischargeCaseQueries'
@@ -23,7 +21,7 @@ const NURSING_QUEUE_ROLES = new Set(['admin', 'nurse', 'head_nurse', 'nurse_prac
 function formatDateTime(value) {
   if (!value) return 'Not set'
   try {
-    return format(new Date(value), 'PPP p')
+    return format(new Date(value), 'dd MMM yyyy, HH:mm')
   } catch {
     return value
   }
@@ -32,15 +30,15 @@ function formatDateTime(value) {
 function getStatusTone(status) {
   switch (status) {
     case 'awaiting_clearance':
-      return 'bg-amber-100 text-amber-800'
+      return 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
     case 'ready_for_finalization':
-      return 'bg-sky-100 text-sky-800'
+      return 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200'
     case 'finalized':
-      return 'bg-emerald-100 text-emerald-800'
+      return 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
     case 'cancelled':
-      return 'bg-rose-100 text-rose-800'
+      return 'bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200'
     case 'reopened':
-      return 'bg-zinc-200 text-zinc-900'
+      return 'bg-muted text-muted-foreground'
     default:
       return 'bg-muted text-foreground'
   }
@@ -88,15 +86,10 @@ export function DischargeCasePanel({ admissionId, patientId, dischargeCaseId, ti
   }
 
   return (
-    <Card className={className}>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <CardTitle className="text-base">{title}</CardTitle>
-            <CardDescription>
-              Operational clearance after medical discharge submission.
-            </CardDescription>
-          </div>
+    <Card className={cn('gap-3 py-4', className)}>
+      <CardHeader className="px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>{title}</CardTitle>
           {caseItem && (
             <Badge className={getStatusTone(caseItem.v2_status === 'requested' ? 'awaiting_clearance' : caseItem.status)}>
               {caseItem.v2_status === 'requested' ? 'Discharge requested' : caseItem.status.replace(/_/g, ' ')}
@@ -104,56 +97,38 @@ export function DischargeCasePanel({ admissionId, patientId, dischargeCaseId, ti
           )}
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3 px-4">
         {isLoading && !caseItem ? (
           <p className="text-sm text-muted-foreground">Loading discharge status…</p>
         ) : (
           <>
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="rounded-lg border p-3">
-                <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-                  <Clock3 className="size-3.5" />
-                  {caseItem.v2_status ? 'Requested' : 'Medical Ready'}
+            <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+              {[
+                [caseItem.v2_status ? 'Requested' : 'Medical ready', caseItem.medical_ready_at],
+                ['Billing cutoff', caseItem.billing_cutoff_at],
+                ['Finalized', caseItem.finalized_at],
+              ].filter(([, value]) => value).map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="font-medium tabular-nums">{formatDateTime(value)}</dd>
                 </div>
-                <p className="mt-2 text-sm font-medium">{formatDateTime(caseItem.medical_ready_at)}</p>
-              </div>
-              <div className="rounded-lg border p-3">
-                <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-                  <Receipt className="size-3.5" />
-                  Billing Cutoff
-                </div>
-                <p className="mt-2 text-sm font-medium">{formatDateTime(caseItem.billing_cutoff_at)}</p>
-              </div>
-              <div className="rounded-lg border p-3">
-                <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-                  <ClipboardCheck className="size-3.5" />
-                  Finalized
-                </div>
-                <p className="mt-2 text-sm font-medium">{formatDateTime(caseItem.finalized_at)}</p>
-              </div>
-            </div>
+              ))}
+            </dl>
 
-            <div className="flex flex-wrap gap-3 text-sm">
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
               {caseItem.blockers_available === false ? (
                 <p role="alert">Current discharge tasks are unavailable.</p>
               ) : (
                 <>
-                  <div className="rounded-full border px-3 py-1">
-                    Blocking tasks open: {openBlockers.length}
-                  </div>
-                  <div className="rounded-full border px-3 py-1">
-                    Advisory tasks open: {caseItem.advisory_tasks_open ?? 0}
-                  </div>
+                  <span>Blocking tasks open: {openBlockers.length}</span>
+                  <span>Advisory tasks open: {caseItem.advisory_tasks_open ?? 0}</span>
                 </>
               )}
-              <div className="rounded-full border px-3 py-1">
-                Review patient and insurer balances in Billing Discharges.
-              </div>
             </div>
 
             {openBlockers.length > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-sm">
-                <div className="mb-2 flex items-center gap-2 font-medium text-amber-900">
+              <div className="rounded-lg bg-amber-50 p-3 text-sm dark:bg-amber-950/50">
+                <div className="mb-2 flex items-center gap-2 font-medium text-amber-900 dark:text-amber-200">
                   <AlertTriangle className="size-4" />
                   Current blockers
                 </div>
@@ -163,7 +138,7 @@ export function DischargeCasePanel({ admissionId, patientId, dischargeCaseId, ti
                       key={`${blocker.task_type}-${blocker.status}`}
                       variant="outline"
                       size="sm"
-                      className="h-auto justify-start whitespace-normal"
+                      className="h-auto min-h-8 justify-start whitespace-normal text-left first-letter:uppercase"
                       onClick={() => blocker.workflow_path && navigate(blocker.workflow_path)}
                     >
                       {blocker.task_type.replace(/_/g, ' ')}: {blocker.status.replace(/_/g, ' ')}
@@ -198,6 +173,7 @@ export function DischargeCasePanel({ admissionId, patientId, dischargeCaseId, ti
               />
             </Suspense>}
 
+            <p className="text-sm text-muted-foreground">Review patient and insurer balances in Discharge billing.</p>
             {(BILLING_QUEUE_ROLES.has(userType) || NURSING_QUEUE_ROLES.has(userType)) && (
               <div className="flex flex-wrap gap-2">
                 {BILLING_QUEUE_ROLES.has(userType) && (

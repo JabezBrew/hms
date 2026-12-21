@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { TableViewport } from '@/components/ui/TableViewport';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
@@ -32,7 +33,7 @@ import {
   useItemStockByLocation,
 } from '@/features/inventory/hooks';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { format, parseISO } from 'date-fns';
+import { format, isFuture, parseISO } from 'date-fns';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
 import Edit from 'lucide-react/dist/esm/icons/pencil.js';
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js';
@@ -42,8 +43,6 @@ import Boxes from 'lucide-react/dist/esm/icons/boxes.js';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import ShoppingCart from 'lucide-react/dist/esm/icons/shopping-cart.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
-import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js';
-import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
 import Tag from 'lucide-react/dist/esm/icons/tag.js';
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
@@ -65,190 +64,91 @@ function formatCurrency(amount) {
 }
 
 function stockValue(item) {
-  return item.unit_price == null ? null : (item.total_stock || 0) * item.unit_price;
+  return item.unit_price == null || item.total_stock == null ? null : item.total_stock * item.unit_price;
 }
 
 /**
  * Format number
  */
 function formatNumber(value) {
-  return US_NUMBER_FORMATTER.format(value || 0);
+  return value == null ? '—' : US_NUMBER_FORMATTER.format(value);
 }
 
-/**
- * OverviewTab - Item overview information
- */
-function OverviewTab({ item, isLoading }) {
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="bg-card/30 border-border/50">
-          <CardHeader className="pb-3">
-            <Skeleton className="h-5 w-32" />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="flex justify-between">
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-4 w-32" />
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-        <Card className="bg-card/30 border-border/50">
-          <CardHeader className="pb-3">
-            <Skeleton className="h-5 w-32" />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="flex justify-between">
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-4 w-32" />
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
+function DetailGroup({ title, icon: Icon, children }) {
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      {/* Basic Information */}
-      <Card className="bg-card/30 border-border/50">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Package className="size-5 text-sky-500" />
-            Basic Information
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">SKU</span>
-            <span className="text-sm font-mono">{item.sku || '-'}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Category</span>
-            <span className="text-sm">{item.category_name || item.category || '-'}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Unit of Measure</span>
-            <span className="text-sm">{item.unit_of_measure || item.unit || '-'}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Controlled</span>
-            <Badge variant={item.is_controlled ? 'destructive' : 'secondary'}>
-              {item.is_controlled ? 'Yes' : 'No'}
-            </Badge>
-          </div>
-          {item.description && (
-            <div className="pt-2 border-t border-border">
-              <p className="text-sm text-muted-foreground mb-1">Description</p>
-              <p className="text-sm">{item.description}</p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+    <Card className="min-w-0 gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Icon className="size-4 text-muted-foreground" />
+          {title}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-4">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm [&>dt]:text-muted-foreground [&>dd]:text-right [&>dd]:tabular-nums [&>dd]:[overflow-wrap:anywhere]">
+          {children}
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
 
-      {/* Pricing & Reorder */}
-      <Card className="bg-card/30 border-border/50">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <DollarSign className="size-5 text-emerald-500" />
-            Pricing & Reorder
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Unit Price</span>
-            <span className="text-sm font-mono font-semibold">
-              {formatCurrency(item.unit_price)}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Reorder Level</span>
-            <span className="text-sm font-mono">{formatNumber(item.reorder_level)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Reorder Quantity</span>
-            <span className="text-sm font-mono">{formatNumber(item.reorder_quantity)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Max Stock</span>
-            <span className="text-sm font-mono">{formatNumber(item.max_stock_level)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Total Stock Value</span>
-            <span className="text-sm font-mono font-semibold text-emerald-500">
-              {formatCurrency(stockValue(item))}
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Supplier Information */}
+function OverviewTab({ item }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4">
+      <DetailGroup title="Item details" icon={Package}>
+        <dt>Item type</dt><dd className="capitalize">{item.item_type || '—'}</dd>
+        <dt>Controlled</dt><dd>{item.is_controlled ? 'Yes' : 'No'}</dd>
+        <dt>Reorder quantity</dt><dd>{formatNumber(item.reorder_quantity)}</dd>
+        <dt>Max stock</dt><dd>{formatNumber(item.max_stock_level)}</dd>
+        {item.description && <><dt>Description</dt><dd>{item.description}</dd></>}
+      </DetailGroup>
       {item.supplier_name && (
-        <Card className="bg-card/30 border-border/50">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Building2 className="size-5 text-amber-500" />
-              Supplier
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Name</span>
-              <span className="text-sm">{item.supplier_name}</span>
-            </div>
-            {item.supplier_code && (
-              <div className="flex justify-between">
-                <span className="text-sm text-muted-foreground">Supplier Code</span>
-                <span className="text-sm font-mono">{item.supplier_code}</span>
-              </div>
-            )}
-            {item.lead_time_days && (
-              <div className="flex justify-between">
-                <span className="text-sm text-muted-foreground">Lead Time</span>
-                <span className="text-sm">{item.lead_time_days} days</span>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <DetailGroup title="Supplier" icon={Building2}>
+          <dt>Name</dt><dd>{item.supplier_name}</dd>
+          {item.supplier_code && <><dt>Supplier code</dt><dd>{item.supplier_code}</dd></>}
+          {item.lead_time_days != null && <><dt>Lead time</dt><dd>{item.lead_time_days} days</dd></>}
+        </DetailGroup>
       )}
+      <DetailGroup title="Activity" icon={Clock}>
+        {item.created_at && <><dt>Created</dt><dd>{format(parseISO(item.created_at), 'MMM d, yyyy')}</dd></>}
+        {item.updated_at && <><dt>Last updated</dt><dd>{format(parseISO(item.updated_at), 'MMM d, yyyy HH:mm')}</dd></>}
+        <dt>Nearest expiry</dt>
+        <dd>{item.nearest_expiry ? format(parseISO(item.nearest_expiry), 'MMM d, yyyy') : '—'}</dd>
+        <dt>Status</dt>
+        <dd>
+          {item.is_active == null ? '—' : (
+            <Badge variant={item.is_active ? 'default' : 'secondary'}>{item.is_active ? 'Active' : 'Inactive'}</Badge>
+          )}
+        </dd>
+      </DetailGroup>
+    </div>
+  );
+}
 
-      {/* Metadata */}
-      <Card className="bg-card/30 border-border/50">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Clock className="size-5 text-muted-foreground" />
-            Activity
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {item.created_at && (
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Created</span>
-              <span className="text-sm font-mono">
-                {format(parseISO(item.created_at), 'MMM d, yyyy')}
-              </span>
-            </div>
-          )}
-          {item.updated_at && (
-            <div className="flex justify-between">
-              <span className="text-sm text-muted-foreground">Last Updated</span>
-              <span className="text-sm font-mono">
-                {format(parseISO(item.updated_at), 'MMM d, yyyy HH:mm')}
-              </span>
-            </div>
-          )}
-          <div className="flex justify-between">
-            <span className="text-sm text-muted-foreground">Status</span>
-            <Badge variant={item.is_active !== false ? 'default' : 'secondary'}>
-              {item.is_active !== false ? 'Active' : 'Inactive'}
-            </Badge>
+function StockSummary({ item }) {
+  const values = [
+    ['Total stock', formatNumber(item.total_stock)],
+    ['Reorder level', formatNumber(item.reorder_level)],
+    ['Unit price', formatCurrency(item.unit_price)],
+    ['Stock value', formatCurrency(stockValue(item))],
+  ];
+  return (
+    <div className="rounded-lg border bg-card px-4 py-3">
+      <dl className="grid grid-cols-2 gap-3 @[30rem]:grid-cols-4">
+        {values.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className={cn('mt-0.5 flex min-h-7 items-center tabular-nums [overflow-wrap:anywhere]',
+              value === 'Unavailable' ? 'text-sm text-muted-foreground' : 'text-lg font-semibold')}>
+              {value}
+            </dd>
           </div>
-        </CardContent>
-      </Card>
+        ))}
+      </dl>
+      {item.max_stock_level > 0 && item.reorder_level != null && item.total_stock != null && (
+        <StockLevelIndicator className="mt-3" stockLevel={item.total_stock}
+          reorderLevel={item.reorder_level} maxStock={item.max_stock_level} />
+      )}
     </div>
   );
 }
@@ -257,7 +157,9 @@ function OverviewTab({ item, isLoading }) {
  * StockByLocationTab - Stock levels across locations
  */
 function StockByLocationTab({ itemId }) {
-  const { data: stockData, isLoading } = useItemStockByLocation(itemId);
+  const onHandOnly = isRustV2ApiMode();
+  const { data: stockData, isLoading, isError, refetch } = useItemStockByLocation(itemId);
+  if (isError) return <PageState variant="error" fullHeight={false} title="Could not load stock by location" action={refetch} />;
 
   const locations = stockData?.results || stockData || [];
 
@@ -283,21 +185,21 @@ function StockByLocationTab({ itemId }) {
   }
 
   return (
-    <div className="border border-border rounded-lg overflow-hidden">
+    <TableViewport stickyColumn={1} className="overflow-x-auto rounded-lg border bg-card">
       <table className="w-full">
         <thead className="bg-muted/50 border-b border-border">
           <tr>
-            <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+            <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">
               Location
             </th>
-            <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-              Available
-            </th>
-            <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-              Reserved
-            </th>
-            <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-              Total
+            {!onHandOnly && (
+              <>
+                <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Available</th>
+                <th className="px-4 py-3 text-right text-sm font-medium text-muted-foreground">Reserved</th>
+              </>
+            )}
+            <th className="whitespace-nowrap px-4 py-3 text-right text-sm font-medium text-muted-foreground">
+              {onHandOnly ? 'On hand' : 'Total'}
             </th>
           </tr>
         </thead>
@@ -315,20 +217,25 @@ function StockByLocationTab({ itemId }) {
                   )}
                 </div>
               </td>
-              <td className="px-4 py-3 text-right font-mono text-sm">
-                {formatNumber(loc.available_quantity || loc.quantity || 0)}
-              </td>
-              <td className="px-4 py-3 text-right font-mono text-sm text-muted-foreground">
-                {formatNumber(loc.reserved_quantity || 0)}
-              </td>
-              <td className="px-4 py-3 text-right font-mono text-sm font-semibold">
-                {formatNumber((loc.available_quantity || loc.quantity || 0) + (loc.reserved_quantity || 0))}
+              {!onHandOnly && (
+                <>
+                  <td className="px-4 py-3 text-right text-sm tabular-nums">
+                    {formatNumber(loc.available_quantity ?? loc.quantity ?? 0)}
+                  </td>
+                  <td className="px-4 py-3 text-right text-sm tabular-nums text-muted-foreground">
+                    {formatNumber(loc.reserved_quantity ?? 0)}
+                  </td>
+                </>
+              )}
+              <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums">
+                {formatNumber(onHandOnly ? loc.quantity_on_hand
+                  : (loc.available_quantity ?? loc.quantity ?? 0) + (loc.reserved_quantity ?? 0))}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </TableViewport>
   );
 }
 
@@ -336,7 +243,8 @@ function StockByLocationTab({ itemId }) {
  * BatchesTab - Expiry tracking for batches
  */
 function BatchesTab({ itemId }) {
-  const { data: batchesData, isLoading } = useItemExpiryTrackers(itemId);
+  const { data: batchesData, isLoading, isError, refetch } = useItemExpiryTrackers(itemId);
+  if (isError) return <PageState variant="error" fullHeight={false} title="Could not load batches" action={refetch} />;
 
   const batches = batchesData?.results || batchesData || [];
 
@@ -368,24 +276,27 @@ function BatchesTab({ itemId }) {
     );
   }
 
+  // The earliest listed batch may already be expired or depleted.
+  const first = sortedBatches[0];
+  const highlightFirst = first.quantity > 0 && first.expiry_date && isFuture(parseISO(first.expiry_date));
   return (
-    <div className="border border-border rounded-lg overflow-hidden">
-      <table className="w-full">
+    <TableViewport stickyColumn={1} className="overflow-x-auto rounded-lg border bg-card">
+      <table className="w-full min-w-[36rem]">
         <thead className="bg-muted/50 border-b border-border">
           <tr>
-            <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+            <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">
               Batch Number
             </th>
-            <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-              Location
-            </th>
-            <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+            <th className="text-right px-4 py-3 text-sm font-medium text-muted-foreground">
               Quantity
             </th>
-            <th className="text-center px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+            <th className="text-left px-4 py-3 text-sm font-medium text-muted-foreground">
+              Location
+            </th>
+            <th aria-sort="ascending" className="text-center px-4 py-3 text-sm font-medium text-muted-foreground">
               Expiry Date
             </th>
-            <th className="text-center px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+            <th className="text-center px-4 py-3 text-sm font-medium text-muted-foreground">
               Status
             </th>
           </tr>
@@ -396,30 +307,28 @@ function BatchesTab({ itemId }) {
               key={batch.batch_id || batch.id || index}
               className={cn(
                 'hover:bg-muted/30 transition-colors',
-                index === 0 && 'bg-emerald-500/5' // Highlight first (FEFO recommended)
+                highlightFirst && index === 0 && 'bg-emerald-500/5'
               )}
             >
               <td className="px-4 py-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-mono">{batch.batch_number || '-'}</span>
-                  {index === 0 && (
-                    <Badge variant="outline" className="text-xs bg-emerald-500/10 text-emerald-600 border-emerald-500/30">
+                  {highlightFirst && index === 0 && (
+                    <Badge variant="outline" className="text-xs bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/30">
                       FEFO
                     </Badge>
                   )}
                 </div>
               </td>
-              <td className="px-4 py-3">
-                <span className="text-sm text-muted-foreground">
-                  {batch.location_name || '-'}
-                </span>
-              </td>
-              <td className="px-4 py-3 text-right font-mono text-sm">
+              <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums">
                 {formatNumber(batch.quantity)}
+              </td>
+              <td className="px-4 py-3 text-sm text-muted-foreground">
+                {batch.location_name || '—'}
               </td>
               <td className="px-4 py-3 text-center">
                 {batch.expiry_date ? (
-                  <span className="text-sm font-mono">
+                  <span className="whitespace-nowrap text-sm tabular-nums">
                     {format(parseISO(batch.expiry_date), 'MMM d, yyyy')}
                   </span>
                 ) : (
@@ -433,7 +342,7 @@ function BatchesTab({ itemId }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableViewport>
   );
 }
 
@@ -441,7 +350,8 @@ function BatchesTab({ itemId }) {
  * MovementsTab - Stock movement history
  */
 function MovementsTab({ itemId }) {
-  const { data: movementsData, isLoading } = useItemMovements(itemId, { page_size: 50 });
+  const { data: movementsData, isLoading, isError, refetch } = useItemMovements(itemId, { page_size: 50 });
+  if (isError) return <PageState variant="error" fullHeight={false} title="Could not load stock movements" action={refetch} />;
 
   const movements = movementsData?.results || movementsData || [];
 
@@ -458,34 +368,19 @@ function MovementsTab({ itemId }) {
  * OrdersTab - Related purchase orders and requisitions
  */
 function OrdersTab({ itemId, navigate }) {
-  // This would typically fetch related orders
-  // For now, showing a placeholder
   return (
-    <div className="space-y-6">
-      <Card className="bg-card/30 border-border/50">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <FileText className="size-5 text-amber-500" />
-            Purchase Orders
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <FileText className="size-10 text-muted-foreground/50 mb-3" />
-            <p className="text-sm text-muted-foreground mb-3">
-              No recent purchase orders for this item
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate(`/inventory/requisitions?action=create&items=${itemId}`)}
-            >
-              <ShoppingCart className="size-4 mr-2" />
-              Create Requisition
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
+      <p className="min-w-0 flex-[1_1_16rem] text-sm text-muted-foreground">
+        Item-specific order history is unavailable here. Browse all purchase orders or request this item.
+      </p>
+      <Button variant="outline" size="sm" onClick={() => navigate('/inventory/purchase-orders')}>
+        <FileText data-icon="inline-start" />
+        Purchase Orders
+      </Button>
+      <Button size="sm" onClick={() => navigate(`/inventory/requisitions?action=create&items=${itemId}`)}>
+        <ShoppingCart data-icon="inline-start" />
+        Create Requisition
+      </Button>
     </div>
   );
 }
@@ -594,39 +489,35 @@ export default function ItemDetailPage() {
   return (
     <PageShell>
       <PageHeader
+        contentClassName="[&>div:first-child]:basis-[25rem]"
         title={(
-          <span className="flex items-center gap-3">
-            <span className="truncate">{item.name}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="[overflow-wrap:anywhere]">{item.name}</span>
             {item.is_controlled && (
               <Badge variant="destructive">Controlled</Badge>
             )}
           </span>
         )}
         description={(
-          <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground [overflow-wrap:anywhere]">
             <span className="flex items-center gap-1.5">
               <Tag className="size-4" />
-              <span className="font-mono text-sm">{item.sku || 'No SKU'}</span>
+              <span className="font-mono text-sm">{item.sku || item.code || 'No SKU'}</span>
             </span>
-            {item.category_name && (
+            {(item.category_name || item.category) && (
               <span className="flex items-center gap-1.5">
                 <Package className="size-4" />
-                <span className="text-sm">{item.category_name}</span>
+                <span className="text-sm">{item.category_name || item.category}</span>
               </span>
             )}
-            {item.unit_of_measure && (
-              <span className="text-sm">Unit: {item.unit_of_measure}</span>
+            {(item.unit_of_measure || item.unit) && <span>Unit: {item.unit_of_measure || item.unit}</span>}
+            {item.total_stock != null && (
+              <StockLevelBadge stockLevel={item.total_stock} reorderLevel={item.reorder_level} showQuantity={false} />
             )}
           </div>
         )}
         actions={(
-          <div className="flex items-center gap-2 shrink-0">
-            <StockLevelBadge
-              stockLevel={item.total_stock || 0}
-              reorderLevel={item.reorder_level}
-              showQuantity={true}
-              size="lg"
-            />
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {itemMutationAvailable && (
               <Button variant="outline" onClick={handleEdit}>
                 <Edit className="size-4 mr-2" />
@@ -671,102 +562,67 @@ export default function ItemDetailPage() {
         </Button>
       </PageHeader>
 
-      <div className="p-4 sm:p-6 space-y-6">
-      {error ? <Alert variant="destructive">
-        <AlertTitle>Current item could not be refreshed</AlertTitle>
-        <AlertDescription>
-          <p>The last loaded item details are shown. Refresh before making another correction.</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>Retry item refresh</Button>
-        </AlertDescription>
-      </Alert> : null}
-      {!itemMutationAvailable && (
-        <Alert role="note"><AlertDescription>
-          Current metadata, dated corrections and active-state review are available in catalog administration. Stock and recorded operations stay separate.
-        </AlertDescription></Alert>
-      )}
+      <div className="@container min-w-0 space-y-4 p-4 lg:p-6">
+        {error ? <Alert variant="destructive">
+          <AlertTitle>Current item could not be refreshed</AlertTitle>
+          <AlertDescription>
+            <p>The last loaded item details are shown. Refresh before making another correction.</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>Retry item refresh</Button>
+          </AlertDescription>
+        </Alert> : null}
+        <StockSummary item={item} />
 
-      {/* Stock Summary Bar */}
-      <div className="bg-card/30 border border-border rounded-lg p-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div>
-            <p className="text-sm text-muted-foreground">Total Stock</p>
-            <p className="text-2xl font-mono font-semibold">
-              {formatNumber(item.total_stock || 0)}
-            </p>
-          </div>
-          <div>
-            <p className="text-sm text-muted-foreground">Reorder Level</p>
-            <p className="text-2xl font-mono font-semibold">
-              {formatNumber(item.reorder_level || 0)}
-            </p>
-          </div>
-          <div>
-            <p className="text-sm text-muted-foreground">Unit Price</p>
-            <p className="text-2xl font-mono font-semibold text-emerald-500">
-              {formatCurrency(item.unit_price)}
-            </p>
-          </div>
-          <div>
-            <p className="text-sm text-muted-foreground">Stock Value</p>
-            <p className="text-2xl font-mono font-semibold text-emerald-500">
-              {formatCurrency(stockValue(item))}
-            </p>
-          </div>
-        </div>
-        <div className="mt-4">
-          <StockLevelIndicator
-            stockLevel={item.total_stock || 0}
-            reorderLevel={item.reorder_level}
-            maxStock={item.max_stock_level}
-          />
-        </div>
-      </div>
+        {/* Tabs */}
+        <Tabs value={activeTab} onValueChange={handleTabChange}>
+          <TabsList className="h-auto w-full flex-wrap [&>button]:h-8 [&>button]:px-2">
+            <TabsTrigger value="overview" className="text-sm">
+              <Package className="size-4" />
+              Overview
+            </TabsTrigger>
+            <TabsTrigger value="locations" className="text-sm">
+              <MapPin className="size-4" />
+              Stock by Location
+            </TabsTrigger>
+            <TabsTrigger value="batches" className="text-sm">
+              <Boxes className="size-4" />
+              Batches
+            </TabsTrigger>
+            <TabsTrigger value="movements" className="text-sm">
+              <Activity className="size-4" />
+              Movements
+            </TabsTrigger>
+            <TabsTrigger value="orders" className="text-sm">
+              <ShoppingCart className="size-4" />
+              Orders
+            </TabsTrigger>
+          </TabsList>
 
-      {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={handleTabChange}>
-        <TabsList className="w-full sm:w-auto">
-          <TabsTrigger value="overview" className="font-mono text-xs">
-            <Package className="size-4 mr-2" />
-            Overview
-          </TabsTrigger>
-          <TabsTrigger value="locations" className="font-mono text-xs">
-            <MapPin className="size-4 mr-2" />
-            Stock by Location
-          </TabsTrigger>
-          <TabsTrigger value="batches" className="font-mono text-xs">
-            <Boxes className="size-4 mr-2" />
-            Batches
-          </TabsTrigger>
-          <TabsTrigger value="movements" className="font-mono text-xs">
-            <Activity className="size-4 mr-2" />
-            Movements
-          </TabsTrigger>
-          <TabsTrigger value="orders" className="font-mono text-xs">
-            <ShoppingCart className="size-4 mr-2" />
-            Orders
-          </TabsTrigger>
-        </TabsList>
+          <TabsContent value="overview" className="mt-2 min-w-0">
+            <OverviewTab item={item} />
+            {!itemMutationAvailable && (
+              <p className="mt-3 text-sm text-muted-foreground" role="note">
+                Current metadata, dated corrections and active-state review are available in catalog administration.
+                Stock and recorded operations stay separate.
+              </p>
+            )}
+          </TabsContent>
 
-        <TabsContent value="overview" className="mt-6">
-          <OverviewTab item={item} isLoading={isLoading} />
-        </TabsContent>
+          <TabsContent value="locations" className="mt-2 min-w-0">
+            <StockByLocationTab itemId={id} />
+          </TabsContent>
 
-        <TabsContent value="locations" className="mt-6">
-          <StockByLocationTab itemId={id} />
-        </TabsContent>
+          <TabsContent value="batches" className="mt-2 min-w-0">
+            <BatchesTab itemId={id} />
+          </TabsContent>
 
-        <TabsContent value="batches" className="mt-6">
-          <BatchesTab itemId={id} />
-        </TabsContent>
+          <TabsContent value="movements" className="mt-2 min-w-0">
+            <MovementsTab itemId={id} />
+          </TabsContent>
 
-        <TabsContent value="movements" className="mt-6">
-          <MovementsTab itemId={id} />
-        </TabsContent>
-
-        <TabsContent value="orders" className="mt-6">
-          <OrdersTab itemId={id} navigate={navigate} />
-        </TabsContent>
-      </Tabs>
+          <TabsContent value="orders" className="mt-2 min-w-0">
+            <OrdersTab itemId={id} navigate={navigate} />
+          </TabsContent>
+        </Tabs>
       </div>
     </PageShell>
   );

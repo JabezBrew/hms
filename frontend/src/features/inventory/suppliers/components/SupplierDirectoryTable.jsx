@@ -4,7 +4,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { displayText } from '../model';
 
 export function SupplierDirectoryTable({ rows, onView }) {
-  return <Table aria-label="Suppliers" selectionMode="none" stickyColumn={1}>
+  return <Table aria-label="Suppliers" selectionMode="none" size="sm" stickyColumn={1}>
     <TableHeader>
       <TableColumn id="supplier" isRowHeader>Supplier</TableColumn>
       <TableColumn id="status">Status</TableColumn>

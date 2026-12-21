@@ -143,6 +143,19 @@ describe('clinic Rust V2 read callers', () => {
     });
   });
 
+  it('retries the clinic details request after a failed clinic lookup', async () => {
+    clinicsApi.get.mockRejectedValueOnce(new Error('Temporary lookup failure'));
+    renderWithQuery(
+      <Routes>
+        <Route path="/clinics/:clinicId/waiting-room" element={<ClinicWaitingRoomPage />} />
+      </Routes>,
+      '/clinics/clinic-1/waiting-room',
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('General Clinic Waiting Room')).toBeVisible();
+    expect(clinicsApi.get).toHaveBeenCalledTimes(2);
+  });
+
   it.each([['waiting', 1], ['called', 1], ['ready_checkout', 1], ['in_consultation', 0]])(
     'counts only the cards shown for %s alongside visits already in care',
     async (status, expected) => {
@@ -185,6 +198,7 @@ describe('clinic Rust V2 read callers', () => {
         encounter_id: 'visit-2',
         patient_id: 'patient-2',
         patient_name: 'Patient Two',
+        patient_mrn: 'SYNTHETIC-02',
         queue_number: 2,
         visit_status: 'called',
         checked_in_at: '2026-01-01T10:05:00Z',
@@ -201,6 +215,8 @@ describe('clinic Rust V2 read callers', () => {
     expect(await screen.findByText(/Patient Two/)).toBeInTheDocument();
     const target = document.querySelector('[data-omni-target="true"]');
     expect(target).toHaveTextContent('Patient Two');
+    expect(target).toHaveTextContent('SYNTHETIC-02');
+    expect(screen.getByRole('button', { name: 'Start Consultation' })).toBeVisible();
   });
 
   it('threads React Query AbortSignal into triage assignment lookup reads', async () => {

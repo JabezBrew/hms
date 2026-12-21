@@ -2,25 +2,20 @@ import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import FileCheck2 from 'lucide-react/dist/esm/icons/file-check-2.js';
 import FlaskConical from 'lucide-react/dist/esm/icons/flask-conical.js';
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js';
 import { cn } from '@/lib/utils';
 import {
   URGENCY_STYLES,
   getAbnormalResults,
+  getBoardSafetyItems,
   getDischargeBlockerList,
-  getPatientDueMedicationCount,
-  getPatientBed,
-  getPatientId,
-  getPatientName,
-  getPatientOverdueTaskCount,
-  getTaskTitle,
+  getBoardDueWorkItems,
   formatTime,
 } from './wardBoardUtils';
 
 const SECTION_ACCENTS = {
-  rose: 'text-rose-600',
-  amber: 'text-amber-600',
-  sky: 'text-sky-600',
+  rose: 'text-rose-700 dark:text-rose-300',
+  amber: 'text-amber-700 dark:text-amber-300',
+  sky: 'text-sky-700 dark:text-sky-300',
 };
 
 function SectionHeader({ icon: Icon, label, count, accent, onViewAll }) {
@@ -29,7 +24,7 @@ function SectionHeader({ icon: Icon, label, count, accent, onViewAll }) {
     <div className="flex items-center justify-between gap-2 pb-2">
       <div className="flex items-center gap-1.5">
         <Icon className={cn('size-3.5', SECTION_ACCENTS[accent])} aria-hidden="true" />
-        <h3 className={cn('font-mono text-[11px] font-semibold uppercase tracking-wide', SECTION_ACCENTS[accent])}>
+        <h3 className={cn('text-sm font-semibold', SECTION_ACCENTS[accent])}>
           {label}
           {count != null ? ` (${count})` : ''}
         </h3>
@@ -38,7 +33,7 @@ function SectionHeader({ icon: Icon, label, count, accent, onViewAll }) {
         type="button"
         disabled={!canView}
         onClick={onViewAll}
-        className="font-mono text-[10px] text-muted-foreground transition-colors enabled:hover:text-amber-700 disabled:opacity-40"
+        className="shrink-0 text-xs text-primary transition-colors enabled:hover:underline disabled:opacity-40"
       >
         View all
       </button>
@@ -64,7 +59,7 @@ function WatchlistButton({ patientId, onOpenPatient, className, children }) {
       onClick={() => onOpenPatient?.(patientId)}
       className={cn(
         '[content-visibility:auto] [contain-intrinsic-size:auto_120px] group flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors',
-        interactive ? 'hover:bg-amber-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500' : 'cursor-default',
+        interactive ? 'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : 'cursor-default',
         className
       )}
     >
@@ -77,43 +72,10 @@ function itemPatientId(item) {
   return item?._patient_id ?? item?.patient_id ?? item?.patient?.id ?? item?.patient_uuid;
 }
 
-function getDueWorkList(patients) {
-  const list = [];
-  patients.forEach((patient) => {
-    const patientId = getPatientId(patient);
-    const patientName = getPatientName(patient);
-    const bed = getPatientBed(patient);
-    const overdueTasks = getPatientOverdueTaskCount(patient);
-    if (overdueTasks > 0) {
-      list.push({
-        id: `${patientId}:overdue-task`,
-        title: 'Overdue nursing task',
-        due_at: patient?.next_nursing_task_due_at,
-        _bed: bed,
-        _patient_id: patientId,
-        _patient_name: patientName,
-      });
-      return;
-    }
-    const dueMedications = getPatientDueMedicationCount(patient);
-    if (dueMedications > 0) {
-      list.push({
-        id: `${patientId}:due-medication`,
-        title: 'Medication due',
-        due_at: patient?.next_due_medication_at,
-        _bed: bed,
-        _patient_id: patientId,
-        _patient_name: patientName,
-      });
-    }
-  });
-  return list.slice(0, 7);
-}
-
 export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChange, className }) {
-  const critical = patients.filter((p) => Number(p?.active_alert_count ?? 0) > 0);
+  const critical = getBoardSafetyItems(patients);
   const abnormal = getAbnormalResults(boardData, patients);
-  const overdue = getDueWorkList(patients);
+  const dueWork = getBoardDueWorkItems(patients);
   const dischargeBlockers = getDischargeBlockerList(boardData, patients);
 
   return (
@@ -123,9 +85,9 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
         className
       )}
     >
-      <div className="flex h-12 items-center justify-between gap-2 border-b border-border px-4">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <h2 className="font-heading text-sm font-semibold text-foreground">Watchlist</h2>
-        <Settings2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        <span className="text-xs text-muted-foreground">Patients on this page</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
@@ -141,33 +103,24 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
             <QuietEmpty>No active safety alerts</QuietEmpty>
           ) : (
             <div className="space-y-1">
-              {critical.slice(0, 5).map((patient, index) => {
-                const patientId = getPatientId(patient);
-                const bed = getPatientBed(patient);
-                const criticalCount = Number(patient?.critical_alert_count ?? 0);
-                const activeCount = Number(patient?.active_alert_count ?? 0);
-                return (
-                  <WatchlistButton
-                    key={patientId ?? index}
-                    patientId={patientId}
-                    onOpenPatient={onOpenPatient}
-                    className="hover:bg-rose-50/60"
-                  >
-                    {bed ? (
-                      <span className="shrink-0 w-9 font-mono text-[10px] font-medium text-muted-foreground">{bed}</span>
-                    ) : null}
-                    <span className="min-w-0 flex-1 truncate font-display text-sm text-foreground group-hover:text-rose-700">
-                      {getPatientName(patient)}
-                    </span>
-                    <span className={cn(
-                      'shrink-0 rounded-sm border px-1 font-mono text-[9px] capitalize',
-                      criticalCount > 0 ? URGENCY_STYLES.critical : URGENCY_STYLES.moderate
-                    )}>
-                      {criticalCount > 0 ? `${criticalCount} critical` : `${activeCount} active`}
-                    </span>
-                  </WatchlistButton>
-                );
-              })}
+              {critical.slice(0, 5).map((item, index) => (
+                <WatchlistButton
+                  key={item.key ?? index}
+                  patientId={item.key}
+                  onOpenPatient={onOpenPatient}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-sm font-medium text-foreground">{item.label}</span>
+                    <span className="block font-mono text-[11px] text-muted-foreground">{item.bed ?? '—'}</span>
+                  </span>
+                  <span className={cn(
+                    'max-w-24 rounded-sm border px-1 text-right text-[11px]',
+                    item.critical ? URGENCY_STYLES.critical : URGENCY_STYLES.moderate
+                  )}>
+                    {item.badge}
+                  </span>
+                </WatchlistButton>
+              ))}
             </div>
           )}
         </section>
@@ -192,15 +145,15 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
                   patientId={itemPatientId(result)}
                   onOpenPatient={onOpenPatient}
                 >
-                  <span className="shrink-0 w-9 font-mono text-[10px] font-medium text-muted-foreground">
+                  <span className="shrink-0 w-14 break-words font-mono text-[11px] font-medium text-muted-foreground">
                       {result?._bed ?? '—'}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-[11px] text-foreground">
+                    <span className="block truncate text-xs font-medium text-foreground">
                       {result?.name ?? result?.test_name ?? 'Result review'}
                     </span>
                     {result?._patient_name ? (
-                      <span className="block truncate font-mono text-[10px] text-muted-foreground">{result._patient_name}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{result._patient_name}</span>
                     ) : null}
                   </span>
                 </WatchlistButton>
@@ -215,38 +168,38 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
           <SectionHeader
             icon={Clock}
             label="Due Work"
-            count={overdue.length}
+            count={dueWork.length}
             accent="amber"
             onViewAll={() => onViewChange?.('my-work')}
           />
-          {overdue.length === 0 ? (
+          {dueWork.length === 0 ? (
             <QuietEmpty>No due tasks or medications</QuietEmpty>
           ) : (
             <div className="space-y-1">
-              {overdue.slice(0, 7).map((task, index) => (
+              {dueWork.slice(0, 7).map((task, index) => (
                 <WatchlistButton
-                  key={task?.id ?? index}
-                  patientId={itemPatientId(task)}
+                  key={task.key ?? index}
+                  patientId={task.key}
                   onOpenPatient={onOpenPatient}
                 >
-                  <span className="shrink-0 w-9 font-mono text-[10px] font-medium text-muted-foreground">
-                    {task?._bed ?? '—'}
+                  <span className="shrink-0 w-14 break-words font-mono text-[11px] font-medium text-muted-foreground">
+                    {task.bed ?? '—'}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-[11px] text-foreground">
-                      {getTaskTitle(task)}
+                    <span className="block truncate text-xs font-medium text-foreground">
+                      {task.title}
                     </span>
-                    {task?._patient_name ? (
-                      <span className="block truncate font-mono text-[10px] text-muted-foreground">{task._patient_name}</span>
+                    {task.label ? (
+                      <span className="block truncate text-xs text-muted-foreground">{task.label}</span>
                     ) : null}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] text-rose-600">
-                    {formatTime(task?.due_at ?? task?.due_time) ?? '—'}
+                  <span className={cn('shrink-0 font-mono text-[11px]', task.critical ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
+                    {formatTime(task.dueAt) ?? '—'}
                   </span>
                 </WatchlistButton>
               ))}
-              {overdue.length > 7 ? (
-                <p className="px-1 font-mono text-[10px] text-muted-foreground">+{overdue.length - 7} more</p>
+              {dueWork.length > 7 ? (
+                <p className="px-1 text-xs text-muted-foreground">+{dueWork.length - 7} more</p>
               ) : null}
             </div>
           )}
@@ -272,15 +225,15 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
                   patientId={itemPatientId(item)}
                   onOpenPatient={onOpenPatient}
                 >
-                  <span className="shrink-0 w-9 font-mono text-[10px] font-medium text-muted-foreground">
+                  <span className="shrink-0 w-14 break-words font-mono text-[11px] font-medium text-muted-foreground">
                     {item?._bed ?? '—'}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-[11px] text-foreground">
+                    <span className="block truncate text-xs font-medium text-foreground">
                       {item?.title ?? item?.label ?? item?.summary ?? 'Discharge item'}
                     </span>
                     {item?._patient_name || item?.owner ? (
-                      <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                      <span className="block truncate text-xs text-muted-foreground">
                         {item?._patient_name ?? item.owner}
                       </span>
                     ) : null}

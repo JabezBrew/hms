@@ -15,6 +15,17 @@ describe('opsApi', () => {
     vi.clearAllMocks()
   })
 
+  it('keeps absent pool measurements unknown and preserves measured zeroes', async () => {
+    for (const [measurement, expectedStatus] of [[null, 'unknown'], [0, 'pass']]) {
+      v2Request
+        .mockResolvedValueOnce({ data: { pools: [{ name: 'primary', pressure: measurement, waiters: measurement }] } })
+        .mockResolvedValueOnce({ data: {} })
+
+      const { pool } = await opsApi.getDatabase()
+      expect(pool).toMatchObject({ pressure: measurement, waiters: measurement, status: expectedStatus })
+    }
+  })
+
   it('requests the Rust V2 ops dashboard with the TanStack Query abort signal', async () => {
     const signal = new AbortController().signal
     v2Request

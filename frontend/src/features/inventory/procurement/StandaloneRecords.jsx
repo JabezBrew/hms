@@ -17,9 +17,11 @@ const PAGE_SIZE = 50
 
 function RecordForm({ label, placeholder, rows, query, onPage, page, initialId, describe, mutation, payload, submitLabel, success, onSuccess, onCancel, empty }) {
   const id = useId()
-  const [choice, setChoice] = useState(initialId ?? '')
+  const [choice, setChoice] = useState('')
   const capture = useScopedNotifications()
-  const selected = rows.find(row => row.id === choice)
+  // A linked receipt is restricted to that exact order. Resolve it against
+  // current eligible rows even as the select's async options remount.
+  const selected = rows.find(row => row.id === (initialId || choice))
   const blocked = mutation.isPending || query.isFetching || query.isError
   const submit = async event => {
     event.preventDefault()
@@ -37,15 +39,16 @@ function RecordForm({ label, placeholder, rows, query, onPage, page, initialId, 
   return <form className="grid min-w-0 gap-3" onSubmit={submit}>
     <label htmlFor={id} className="text-sm font-medium">{label}</label>
     <Select required value={selected?.id ?? ''} onValueChange={setChoice} disabled={blocked || !rows.length}>
-      <SelectTrigger id={id} className="w-full min-w-0"><SelectValue placeholder={placeholder} /></SelectTrigger>
-      <SelectContent>
-        {rows.map(row => <SelectItem key={row.id} value={row.id}>{describe(row)}</SelectItem>)}
+      <SelectTrigger id={id} className="min-h-10 w-full min-w-0 whitespace-normal text-left data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none [overflow-wrap:anywhere]">
+        <SelectValue placeholder={placeholder}>{selected && describe(selected)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent className="max-w-[var(--radix-select-trigger-width)]">
+        {rows.map(row => <SelectItem key={row.id} value={row.id} className="[overflow-wrap:anywhere]">{describe(row)}</SelectItem>)}
       </SelectContent>
     </Select>
     {query.isFetching ? <p role="status">Loading choices…</p>
       : query.isError ? <p role="alert">Could not load choices. <Button type="button" variant="link" onClick={() => query.refetch()}>Retry</Button></p>
       : !rows.length && <p role="status">{empty}</p>}
-    {selected && <p className="break-all text-sm">{describe(selected)}</p>}
     {!initialId && (query.data?.next || page > 1) && !mutation.isPending && (
       <InventoryPagination data={query.data} page={page} pageSize={PAGE_SIZE}
         itemLabel="choices" onPageChange={next => { setChoice(''); onPage(next) }} />

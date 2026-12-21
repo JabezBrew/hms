@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FieldError, Input, Label, TextField } from 'react-aria-components';
+import Edit from 'lucide-react/dist/esm/icons/square-pen.js';
 import { Button } from '@/components/ui/button';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { useAuth } from '@/lib/auth';
@@ -13,13 +14,13 @@ import { createKeyFactory } from '@/shared/lib/queryKeys';
 import { contactDetailsPatch, contactValidationFields, patientContactApi } from '../api/contactDetails';
 
 const contactKeys = createKeyFactory('patient-contact-details');
-const fieldGrid = 'grid grid-cols-1 gap-4 sm:grid-cols-2';
+const fieldGrid = 'grid grid-cols-1 gap-x-4 gap-y-3 @lg:grid-cols-2';
 const contactGroups = [
   { title: 'Contact information', fields: [
     { name: 'email', label: 'Email', type: 'email' },
     { name: 'phone_number', label: 'Phone number', type: 'tel' },
   ] },
-  { title: 'Address', fields: [
+  { title: 'Address', grid: '@2xl:grid-cols-4 @2xl:[&>*:nth-child(-n+2)]:col-span-2', fields: [
     { name: 'address_line1', label: 'Address line 1' },
     { name: 'address_line2', label: 'Address line 2' },
     { name: 'city', label: 'City' },
@@ -27,7 +28,7 @@ const contactGroups = [
     { name: 'postal_code', label: 'Postal code' },
     { name: 'country', label: 'Country' },
   ] },
-  { title: 'Emergency contact', fields: [
+  { title: 'Emergency contact', grid: '@2xl:grid-cols-3', fields: [
     { name: 'emergency_contact_name', label: 'Contact name' },
     { name: 'emergency_contact_phone', label: 'Contact phone', type: 'tel' },
     { name: 'emergency_contact_relationship', label: 'Relationship' },
@@ -118,11 +119,12 @@ function ContactRecord({ patientId, scope, canWrite }) {
   }
 
   return (
-    <section aria-label="Patient contact details" className="space-y-4">
+    <section aria-label="Patient contact details" className="@container space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-lg text-foreground sm:text-xl">Contact details</h2>
+        <h2 className="font-display text-lg text-foreground">Contact details</h2>
         {current && canWrite && !editing && notice !== 'denied' && (
           <Button ref={focusEdit} type="button" variant="outline" size="sm" onClick={() => { setNotice(null); setEditing(true); }}>
+            <Edit className="size-4" />
             Edit contact details
           </Button>
         )}
@@ -145,19 +147,23 @@ function ContactRecord({ patientId, scope, canWrite }) {
 }
 
 function ContactValues({ record }) {
-  return contactGroups.map(({ title, fields }) => (
-    <div key={title} className="space-y-3 rounded-xl border border-border bg-card/50 p-4 sm:p-6">
-      <h3 className="text-sm font-semibold">{title}</h3>
-      <dl className={fieldGrid}>
-        {fields.map(({ name, label }) => (
-          <div key={name} className="min-w-0">
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="break-words text-sm">{record[name] || 'Not provided'}</dd>
-          </div>
-        ))}
-      </dl>
+  return (
+    <div className="divide-y divide-border">
+      {contactGroups.map(({ title, fields, grid = '' }, index) => (
+        <div key={title} className="space-y-2 py-3 first:pt-0 last:pb-0">
+          <h3 className={index ? 'text-sm font-semibold' : 'sr-only'}>{title}</h3>
+          <dl className={`${fieldGrid} ${grid}`}>
+            {fields.map(({ name, label }) => (
+              <div key={name} className="min-w-0">
+                <dt className="mb-1 text-xs font-medium text-muted-foreground">{label}</dt>
+                <dd className="text-sm wrap-anywhere">{record[name] || <span className="text-muted-foreground">Not provided</span>}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
     </div>
-  ));
+  );
 }
 
 function ContactEditor({ record, patientId, capture, onCancel, onFinish }) {
@@ -225,10 +231,10 @@ function ContactEditor({ record, patientId, capture, onCancel, onFinish }) {
 
   return (
     <form ref={form} aria-label="Edit contact details" noValidate onSubmit={submit} className="space-y-4">
-      {contactGroups.map(({ title, fields }) => (
-        <fieldset key={title} disabled={busy} className="min-w-0 rounded-xl border border-border bg-card/50 p-4 sm:p-6">
-          <legend className="px-1 text-sm font-semibold">{title}</legend>
-          <div className={fieldGrid}>
+      {contactGroups.map(({ title, fields, grid = '' }, index) => (
+        <fieldset key={title} disabled={busy} className="min-w-0">
+          <legend className={index ? 'mb-2 text-sm font-semibold' : 'sr-only'}>{title}</legend>
+          <div className={`${fieldGrid} ${grid}`}>
             {fields.map(({ name, label, type }) => (
               <TextField key={name} name={name} type={type} autoComplete="off"
                 value={draft[name] ?? baseline[name] ?? ''}
@@ -241,10 +247,10 @@ function ContactEditor({ record, patientId, capture, onCancel, onFinish }) {
                     setInvalidFields(next);
                   }
                 }}
-                className="flex min-w-0 flex-col gap-2">
+                className="flex min-w-0 flex-col gap-1.5">
                 <Label className="text-sm font-medium">{label}</Label>
                 <Input ref={name === 'email' ? firstField : undefined}
-                  className="h-10 min-w-0 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-invalid:border-destructive md:text-sm" />
+                  className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-invalid:border-destructive md:text-sm" />
                 <FieldError className="text-sm text-destructive">{contactFieldHint(type)}</FieldError>
               </TextField>
             ))}
@@ -252,7 +258,7 @@ function ContactEditor({ record, patientId, capture, onCancel, onFinish }) {
         </fieldset>
       ))}
       {firstInvalid && <p role="alert" className="text-sm text-destructive">Check the highlighted contact details.</p>}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap gap-2 border-t border-border pt-3">
         <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button type="submit" disabled={busy || !patch}>{busy ? 'Saving contact details…' : 'Save contact details'}</Button>
       </div>

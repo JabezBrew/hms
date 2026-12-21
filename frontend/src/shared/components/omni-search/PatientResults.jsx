@@ -118,11 +118,11 @@ function PatientIdentityNotice({ summaries }) {
       className="mx-1 mb-1 rounded-lg border border-border/70 bg-muted/35 px-3 py-2"
     >
       <div className="min-w-0">
-        <div className="font-heading text-xs font-semibold text-foreground">
+        <div className="break-words font-heading text-sm font-semibold text-foreground">
           {summaryText}
           {extraCount > 0 ? ` · ${extraCount} more same-name group${extraCount === 1 ? '' : 's'}` : ''}
         </div>
-        <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+        <div className="mt-0.5 text-sm text-muted-foreground">
           Use MRN, DOB, sex, and location to choose the correct record.
         </div>
       </div>
@@ -178,10 +178,10 @@ function PatientCommandItem({ patient, destination, action, actionLabel, patient
     >
       <div className="flex w-full min-w-0 items-start gap-3">
         <UserRound aria-hidden="true" className="mt-1 text-muted-foreground" />
-        <div className="grid min-w-0 flex-1 gap-1 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,auto)] sm:items-start">
+        <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-1">
           <div className="min-w-0">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="truncate font-display text-base text-foreground">{name}</span>
+              <span className="min-w-0 break-words font-display text-base text-foreground">{name}</span>
               {actionLabel && (
                 <span className="shrink-0 rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-xs text-secondary-foreground">
                   {actionLabel}
@@ -191,10 +191,10 @@ function PatientCommandItem({ patient, destination, action, actionLabel, patient
                 <span
                   key={`${id}:${warning}`}
                   className={cn(
-                    "shrink-0 rounded-full border px-2 py-0.5 font-mono text-xs",
+                    "rounded-md border px-2 py-0.5 text-xs font-medium",
                     warning === 'Identity needs verification'
-                      ? "border-rose-200 bg-rose-50 text-rose-700"
-                      : "border-amber-200 bg-amber-50 text-amber-700"
+                      ? "border-destructive/30 bg-destructive/10 text-destructive"
+                      : "badge-chronicle-amber"
                   )}
                 >
                   {warning}
@@ -205,10 +205,12 @@ function PatientCommandItem({ patient, destination, action, actionLabel, patient
               {identifierParts.length > 0 ? identifierParts.join('  ·  ') : 'No verified identifiers available'}
             </div>
           </div>
-          <div className="min-w-0 font-mono text-xs text-muted-foreground sm:text-right">
-            <div className="break-words text-foreground/75">{careContextParts[0]}</div>
-            <div className="break-words">{careContextParts.slice(1).join('  ·  ')}</div>
-          </div>
+          {careContextParts.length > 0 && (
+            <div className="min-w-0 break-words text-xs text-muted-foreground sm:text-right">
+              <div className="font-medium text-foreground">{careContextParts[0]}</div>
+              {careContextParts.slice(1).join('  ·  ')}
+            </div>
+          )}
         </div>
       </div>
     </CommandItem>

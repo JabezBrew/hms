@@ -44,6 +44,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 
 import { useWardSections, useCreateSection, useUpdateSection, useDeleteSection } from '@/features/wards/hooks/useWardQueries';
 import { toast } from 'sonner';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 /**
  * SectionManagement - Admin interface for managing ward sections
@@ -59,7 +60,7 @@ export function SectionManagement({ wardId }) {
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedSection, setSelectedSection] = useState(null);
 
-  const { data: sections = [], isLoading } = useWardSections(wardId, {
+  const { data: sections = [], isLoading, isError, refetch } = useWardSections(wardId, {
     enabled: !!wardId,
   });
 
@@ -98,10 +99,10 @@ export function SectionManagement({ wardId }) {
   const handleDelete = (sectionId) => {
     deleteMutation.mutate(sectionId, {
       onSuccess: () => {
-        toast.success('Section deleted successfully');
+        toast.success(isRustV2ApiMode() ? 'Section deactivated' : 'Section deleted successfully');
       },
       onError: (error) => {
-        toast.error(error.message || 'Failed to delete section');
+        toast.error(error.message || 'Failed to change section status');
       },
     });
   };
@@ -116,14 +117,21 @@ export function SectionManagement({ wardId }) {
     return <div>Loading sections…</div>;
   }
 
+  if (isError) {
+    return <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+      Unable to load ward sections.
+      <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
+    </div>;
+  }
+
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold text-foreground">Ward Sections</h3>
           <p className="text-sm text-muted-foreground">
-            Manage sections, gender restrictions, and accommodation tiers
+            {isRustV2ApiMode() ? 'Group beds by section within this ward.' : 'Manage sections, gender restrictions, and accommodation tiers'}
           </p>
         </div>
         <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
@@ -145,21 +153,13 @@ export function SectionManagement({ wardId }) {
 
       {/* Sections List */}
       {sections.length === 0 ? (
-        <div className="text-center py-12 border rounded-lg bg-muted/20">
-          <Users className="size-12 text-muted-foreground mx-auto mb-4" />
-          <h4 className="text-lg font-medium text-foreground mb-2">No sections configured</h4>
-          <p className="text-sm text-muted-foreground mb-4">
-            Create your first section to organize beds by gender, accommodation tier, or isolation capability
-          </p>
-          <Button onClick={() => setCreateDialogOpen(true)}>
-            <Plus className="size-4 mr-2" />
-            Create First Section
-          </Button>
-        </div>
+        <p className="rounded-lg border bg-muted/20 p-5 text-sm text-muted-foreground">
+          No sections configured
+        </p>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4">
           {sections
-            .sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+            .toSorted((a, b) => (a.display_order || 0) - (b.display_order || 0))
             .map((section) => (
               <SectionCard
                 key={section.id}
@@ -192,6 +192,7 @@ export function SectionManagement({ wardId }) {
  * SectionCard - Individual section display card
  */
 function SectionCard({ section, onEdit, onDelete }) {
+  const rust = isRustV2ApiMode();
   // Get icon for accommodation tier
   const getTierIcon = (tier) => {
     switch (tier) {
@@ -232,9 +233,10 @@ function SectionCard({ section, onEdit, onDelete }) {
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {getTierIcon(section.accommodation_tier)}
           <div className="min-w-0 flex-1">
-            <h4 className="font-semibold text-sm text-foreground truncate">
+            <h4 className="font-semibold text-sm text-foreground [overflow-wrap:anywhere]">
               {section.name}
             </h4>
+            {section.code && <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{section.code}</p>}
             {section.description && (
               <p className="text-xs text-muted-foreground truncate">
                 {section.description}
@@ -249,15 +251,14 @@ function SectionCard({ section, onEdit, onDelete }) {
         )}
       </div>
 
-      {/* Tier Badge */}
-      <div>
+      {section.accommodation_tier && <div>
         <Badge
           variant="outline"
           className={cn('text-xs', getTierColor(section.accommodation_tier))}
         >
           {section.accommodation_tier?.replace('_', ' ')}
         </Badge>
-      </div>
+      </div>}
 
       {/* Info */}
       <div className="space-y-2 text-sm">
@@ -271,10 +272,10 @@ function SectionCard({ section, onEdit, onDelete }) {
             {section.available_beds_count || 0}
           </span>
         </div>
-        <div className="flex justify-between">
+        {section.rate_multiplier != null && <div className="flex justify-between">
           <span className="text-muted-foreground">Rate Multiplier:</span>
           <span className="font-medium">{section.rate_multiplier}x</span>
-        </div>
+        </div>}
         {section.max_beds > 0 && (
           <div className="flex justify-between">
             <span className="text-muted-foreground">Max Beds:</span>
@@ -284,7 +285,7 @@ function SectionCard({ section, onEdit, onDelete }) {
       </div>
 
       {/* Badges */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 empty:hidden">
         {section.gender_restriction === 'male_only' && (
           <Badge variant="outline" className="text-xs text-sky-700 bg-sky-50 border-sky-200">
             Male Only
@@ -316,29 +317,29 @@ function SectionCard({ section, onEdit, onDelete }) {
         </Button>
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button variant="outline" size="sm" className="text-destructive">
-              <Trash2 className="size-3.5" />
+            <Button variant="outline" size="sm" className="text-destructive" disabled={rust && !section.is_active}>
+              {rust ? 'Deactivate' : <><Trash2 className="size-3.5" />Delete</>}
             </Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Delete Section</AlertDialogTitle>
+              <AlertDialogTitle>{rust ? 'Deactivate' : 'Delete'} Section</AlertDialogTitle>
               <AlertDialogDescription>
-                Are you sure you want to delete "{section.name}"? This action cannot be undone.
+                {rust ? `Mark "${section.name}" inactive?` : `Are you sure you want to delete "${section.name}"? This action cannot be undone.`}
                 {section.bed_count > 0 && (
-                  <div className="mt-2 p-2 bg-amber-50 border border-amber-200 rounded flex items-start gap-2">
+                  <span className="mt-2 p-2 bg-amber-50 border border-amber-200 rounded flex items-start gap-2">
                     <AlertCircle className="size-4 text-amber-600 mt-0.5 shrink-0" />
                     <span className="text-amber-900 text-sm">
                       This section has {section.bed_count} beds assigned to it.
                     </span>
-                  </div>
+                  </span>
                 )}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction onClick={onDelete} className="bg-destructive text-destructive-foreground">
-                Delete
+                {rust ? 'Deactivate' : 'Delete'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -351,7 +352,52 @@ function SectionCard({ section, onEdit, onDelete }) {
 /**
  * SectionForm - Form for creating/editing sections
  */
-function SectionForm({ wardId, section = null, onSubmit, isSubmitting }) {
+function SectionForm(props) {
+  return isRustV2ApiMode() ? <WardSectionFields {...props} /> : <LegacySectionForm {...props} />;
+}
+
+function WardSectionFields({ wardId, section, onSubmit, isSubmitting }) {
+  const submit = event => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const code = fields.get('code').trim();
+    onSubmit({
+      ward: wardId,
+      name: fields.get('name').trim(),
+      ...(code && { code }),
+      ...(section && { is_active: fields.has('active') }),
+    });
+  };
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <DialogHeader>
+        <DialogTitle>{section ? 'Edit Section' : 'Create Section'}</DialogTitle>
+        <DialogDescription>
+          {section ? 'Update the section name, code or active status.' : 'Leave the code blank to generate it from the section name.'}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-2">
+        <Label htmlFor="section-name">Section Name</Label>
+        <Input id="section-name" name="name" required maxLength={160} defaultValue={section?.name} />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="section-code">Section Code{!section && ' (optional)'}</Label>
+        <Input id="section-code" name="code" required={!!section} maxLength={64} defaultValue={section?.code} />
+      </div>
+      {section && <Label className="flex items-center gap-2">
+        <input className="size-4 accent-primary" type="checkbox" name="active" defaultChecked={section.is_active} />
+        Active
+      </Label>}
+      <DialogFooter>
+        <Button type="submit" disabled={isSubmitting}>
+          {isSubmitting ? 'Saving…' : section ? 'Update Section' : 'Create Section'}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function LegacySectionForm({ wardId, section = null, onSubmit, isSubmitting }) {
   const isEdit = !!section;
   const [formData, setFormData] = useState({
     ward: wardId,

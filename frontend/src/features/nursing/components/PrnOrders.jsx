@@ -73,9 +73,14 @@ function PrnOrdersWorkspace({ admissionId, patientId }) {
   const query = usePrnOrders(admissionId, patientId);
   const orders = query.data?.pages.flatMap((page) => page.items) || [];
   const hasDuplicate = new Set(orders.map(({ prescription_id }) => prescription_id)).size !== orders.length;
-  return <Card>
-    <CardHeader><CardTitle className="text-base">As-needed medications</CardTitle><CardDescription>Request one indicated dose, arrange pharmacy supply, then record what happened in the MAR. Earlier recorded and pending doses in linked courses count toward the reviewed limits, including when medication changes.</CardDescription></CardHeader>
-    <CardContent className="space-y-4">
+  return <Card className="min-w-0 gap-2 py-3 [overflow-wrap:anywhere]">
+    <CardHeader className="px-4">
+      <CardTitle className="text-base">As-needed medications</CardTitle>
+      {!query.isError && !hasDuplicate && orders.length > 0 && (
+        <CardDescription>Request one indicated dose, arrange pharmacy supply, then record what happened in the MAR. Earlier recorded and pending doses in linked courses count toward the reviewed limits, including when medication changes.</CardDescription>
+      )}
+    </CardHeader>
+    <CardContent className="space-y-4 px-4">
       {query.isError || hasDuplicate
         ? <Alert variant="destructive"><AlertDescription>As-needed orders could not be fully refreshed. <Button variant="link" disabled={query.isFetching} onClick={() => query.refetch()}>Reload orders</Button></AlertDescription></Alert>
         : query.isPending || !query.isFetchedAfterMount

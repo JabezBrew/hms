@@ -1,14 +1,7 @@
 import FileSpreadsheet from 'lucide-react/dist/esm/icons/file-spreadsheet.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
-import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Filter from 'lucide-react/dist/esm/icons/funnel.js';
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
-import Building from 'lucide-react/dist/esm/icons/building.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
-import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
-import Send from 'lucide-react/dist/esm/icons/send.js';
 import { useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -62,17 +55,22 @@ const RUST_V2_STATUS_OPTIONS = [
 ];
 
 const CLAIM_STATUS_BADGES = {
-  draft: { class: 'bg-muted text-muted-foreground', label: 'Draft', icon: Clock },
-  submitted: { class: 'badge-chronicle-sky', label: 'Submitted', icon: Send },
-  pending: { class: 'badge-chronicle-amber', label: 'Pending', icon: Clock },
-  approved: { class: 'badge-chronicle-emerald', label: 'Approved', icon: CheckCircle },
-  partially_approved: { class: 'badge-chronicle-sky', label: 'Partial', icon: CheckCircle },
-  rejected: { class: 'badge-chronicle-rose', label: 'Rejected', icon: XCircle },
-  paid: { class: 'badge-chronicle-emerald', label: 'Paid', icon: CheckCircle },
+  submitted: 'badge-chronicle-sky',
+  ready: 'badge-chronicle-sky',
+  pending: 'badge-chronicle-amber',
+  approved: 'badge-chronicle-emerald',
+  partially_approved: 'badge-chronicle-sky',
+  rejected: 'badge-chronicle-rose',
+  paid: 'badge-chronicle-emerald',
+  remitted: 'badge-chronicle-emerald',
 };
 
-function getClaimStatusBadge(status) {
-  return CLAIM_STATUS_BADGES[status] || { class: 'bg-muted text-muted-foreground', label: status, icon: Clock };
+function ClaimStatus({ status }) {
+  return (
+    <Badge variant="outline" className={cn('text-xs capitalize', CLAIM_STATUS_BADGES[status] || 'bg-muted text-muted-foreground')}>
+      {(status || 'Unknown').replaceAll('_', ' ')}
+    </Badge>
+  );
 }
 
 export default function ClaimsPage() {
@@ -128,7 +126,7 @@ export default function ClaimsPage() {
     {
       key: 'claim_number',
       header: 'Claim / Patient',
-      width: '190px',
+      width: '158px',
       render: (claim) => (
         <div className="[overflow-wrap:anywhere]">
           <p className="font-mono text-sm font-medium text-primary">{claim.claim_number}</p>
@@ -138,63 +136,45 @@ export default function ClaimsPage() {
     },
     {
       key: 'invoice',
-      header: 'Invoice',
-      width: '135px',
-      render: (claim) => <span className="text-muted-foreground [overflow-wrap:anywhere]">{claim.invoice_number || 'No invoice linked'}</span>,
-    },
-    {
-      key: 'provider',
-      header: 'Insurer',
+      header: 'Invoice / Insurer',
       width: '145px',
       render: (claim) => (
-        <span className="[overflow-wrap:anywhere] text-sm text-muted-foreground">
-          {claim.insurance_provider || '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'submitted',
-      header: 'Submitted',
-      width: '125px',
-      render: (claim) => (
-        <span className="font-mono text-sm text-muted-foreground">
-          {formatDate(claim.submitted_at || claim.created_at)}
-        </span>
+        <div className="[overflow-wrap:anywhere]">
+          <p>{claim.invoice_number || 'No invoice linked'}</p>
+          <p className="text-xs text-muted-foreground">{claim.insurance_provider || '—'}</p>
+        </div>
       ),
     },
     {
       key: 'status',
       header: 'Status',
-      width: '130px',
-      render: (claim) => {
-        const statusMap = {
-          draft: 'border-border bg-muted text-muted-foreground',
-          submitted: 'border-sky-200 bg-sky-50 text-sky-700',
-          pending: 'border-amber-200 bg-amber-50 text-amber-700',
-          approved: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-          partially_approved: 'border-sky-200 bg-sky-50 text-sky-700',
-          rejected: 'border-rose-200 bg-rose-50 text-rose-700',
-          paid: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-        };
-        return (
-          <Badge variant="outline" className={cn('text-xs capitalize', statusMap[claim.status] || statusMap.draft)}>
-            {(claim.status || 'draft').replaceAll('_', ' ')}
-          </Badge>
-        );
-      },
+      width: '165px',
+      render: (claim) => (
+        <div className="space-y-1">
+          <ClaimStatus status={claim.status} />
+          {claim.submitted_at ? (
+            <p className="text-xs text-muted-foreground">Submitted {formatDate(claim.submitted_at)}</p>
+          ) : claim.created_at && (
+            <p className="text-xs text-muted-foreground">Created {formatDate(claim.created_at)}</p>
+          )}
+        </div>
+      ),
     },
     {
       key: 'amounts',
-      header: 'Amounts',
-      width: '180px',
+      header: 'Claimed',
+      headerClassName: 'text-right',
+      width: '130px',
       render: (claim) => (
-        <div className="text-right">
+        <div className="text-right [overflow-wrap:anywhere]">
           <p className="font-mono text-sm font-semibold text-foreground">
             {formatCurrency(claim.claimed_amount)}
           </p>
-          <p className="font-mono text-xs text-muted-foreground">
-            Approved: {formatCurrency(claim.approved_amount || 0)}
-          </p>
+          {(rustV2Mode ? claim.approved_amount_minor : claim.approved_amount) != null && (
+            <p className="font-mono text-xs text-muted-foreground">
+              Approved: {formatCurrency(claim.approved_amount)}
+            </p>
+          )}
         </div>
       ),
     },
@@ -255,7 +235,7 @@ export default function ClaimsPage() {
           <Button
             variant="outline"
             onClick={() => refetch()}
-            className="font-mono text-xs w-full sm:w-auto"
+            className="text-xs"
           >
             <RefreshCw className="size-4 mr-2" />
             Refresh
@@ -263,13 +243,10 @@ export default function ClaimsPage() {
         )}
       />
 
-      <div className="p-4 sm:px-6 bg-card/50 border-b border-border">
-        {targetClaimId && (
-          <Button type="button" className="mb-1" variant="ghost" size="sm" onClick={() => selectClaim(null)}>Close selected claim</Button>
-        )}
+      <div className="px-4 pt-4 sm:px-6">
         {targetClaimId && (rustV2Mode
-          ? <NhisSelectedClaim claimId={targetClaimId} />
-          : <LegacySelectedClaim claimId={targetClaimId} />)}
+          ? <NhisSelectedClaim claimId={targetClaimId} onClose={() => selectClaim(null)} />
+          : <LegacySelectedClaim claimId={targetClaimId} onClose={() => selectClaim(null)} />)}
         <div className="flex flex-wrap gap-3">
           <div className="relative min-w-0 flex-[1_1_16rem]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -298,7 +275,7 @@ export default function ClaimsPage() {
       </div>
 
       {/* Claims List */}
-      <div className="p-4 sm:p-6">
+      <div className="p-4 sm:px-6">
         {loadingClaims ? (
           <Skeleton className="h-32 w-full" />
         ) : claims.length > 0 ? (
@@ -342,31 +319,29 @@ export default function ClaimsPage() {
   );
 }
 
-function LegacySelectedClaim({ claimId }) {
+function LegacySelectedClaim({ claimId, onClose }) {
   const query = useClaim(claimId);
-  return <TargetClaimPanel claim={query.error ? null : query.data} isLoading={query.isLoading} targetClaimId={claimId} />;
+  return <TargetClaimPanel onClose={onClose} claim={query.error ? null : query.data} isLoading={query.isLoading} targetClaimId={claimId} />;
 }
 
-function NhisSelectedClaim({ claimId }) {
+function NhisSelectedClaim({ claimId, onClose }) {
   const { claim, canRead, isLoading, refetch } = useNhisClaimReview(claimId);
   return (
-    <TargetClaimPanel claim={claim} isLoading={isLoading} targetClaimId={claimId} onRefresh={canRead ? () => refetch() : undefined}>
+    <TargetClaimPanel onClose={onClose} claim={claim} isLoading={isLoading} targetClaimId={claimId} onRefresh={canRead ? () => refetch() : undefined}>
       {claim && <NhisClaimReceivables claim={claim} />}
     </TargetClaimPanel>
   );
 }
 
-function TargetClaimPanel({ claim, isLoading, targetClaimId, onRefresh, children }) {
+function TargetClaimPanel({ claim, isLoading, targetClaimId, onRefresh, onClose, children }) {
   return (
     <section className="mb-4 space-y-3 rounded-xl border bg-card px-4 py-3" data-omni-target="true" aria-label="Selected claim">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {claim ? (
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-medium text-foreground [overflow-wrap:anywhere]">{claim.claim_number || targetClaimId}</p>
-              <Badge variant="outline" className={cn('text-xs capitalize', getClaimStatusBadge(claim.status).class)}>
-                {(claim.status || 'draft').replaceAll('_', ' ')}
-              </Badge>
+              <ClaimStatus status={claim.status} />
               {!children && <span className="font-mono text-sm text-foreground">{formatCurrency(claim.claimed_amount)}</span>}
             </div>
             <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{claim.patient_name || claim.patient_mrn || 'Patient claim'}</p>
@@ -376,87 +351,13 @@ function TargetClaimPanel({ claim, isLoading, targetClaimId, onRefresh, children
             {isLoading ? 'Loading selected claim…' : 'Claim unavailable.'}
           </p>
         )}
-        {onRefresh && <Button type="button" size="sm" variant="outline" aria-disabled={isLoading} onClick={isLoading ? undefined : onRefresh}>Refresh selected claim</Button>}
+        <div className="flex gap-2">
+          {onRefresh && <Button type="button" size="sm" variant="outline" aria-label="Refresh selected claim" disabled={isLoading} onClick={onRefresh}>Refresh</Button>}
+          <Button type="button" size="sm" variant="ghost" aria-label="Close selected claim" onClick={onClose}>Close</Button>
+        </div>
       </div>
       {children}
     </section>
-  );
-}
-
-function ClaimCard({ claim, index, onClick }) {
-  const badge = getClaimStatusBadge(claim.status);
-  const StatusIcon = badge.icon;
-  return (
-    <button
-      type="button"
-      className={cn(
-        'group relative w-full text-left bg-card border border-border rounded-xl p-4 sm:p-5',
-        'hover:border-primary/30 hover:shadow-[0_0_20px_-8px_var(--chronicle-amber)]',
-        'transition-all duration-300 cursor-pointer',
-        'animate-chronicle-enter'
-      )}
-      style={{ animationDelay: `${index * 50}ms` }}
-      onClick={onClick}
-    >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          {/* Claim Header */}
-          <div className="flex items-center gap-2 mb-2">
-            <FileSpreadsheet className="size-4 text-muted-foreground flex-shrink-0" />
-            <span className="font-mono text-sm text-primary font-medium">
-              {claim.claim_number}
-            </span>
-            <span className={cn('text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 rounded flex items-center gap-1', badge.class)}>
-              <StatusIcon className="size-3" />
-              {badge.label}
-            </span>
-          </div>
-
-          {/* Patient & Insurance */}
-          <h3 className="font-display text-lg sm:text-xl text-foreground truncate mb-2">
-            {claim.patient_name}
-          </h3>
-
-          {/* Meta Info */}
-          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-            {claim.insurance_provider && (
-              <span className="flex items-center gap-1.5">
-                <Building className="size-3" />
-                {claim.insurance_provider}
-              </span>
-            )}
-            <span className="flex items-center gap-1.5 font-mono text-xs">
-              <Calendar className="size-3" />
-              {formatDate(claim.submitted_at || claim.created_at)}
-            </span>
-            {claim.invoice_number && (
-              <span className="font-mono text-xs text-muted-foreground">
-                Invoice: {claim.invoice_number}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Amount */}
-        <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-border sm:pl-4">
-          <div className="text-right">
-            <p className="font-mono text-xs text-muted-foreground mb-1">Claimed</p>
-            <p className="font-mono text-lg sm:text-xl text-foreground font-medium">
-              {formatCurrency(claim.claimed_amount)}
-            </p>
-            {claim.approved_amount !== null && claim.approved_amount !== undefined && (
-              <div className="mt-1">
-                <p className="font-mono text-xs text-muted-foreground">Approved</p>
-                <p className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
-                  {formatCurrency(claim.approved_amount)}
-                </p>
-              </div>
-            )}
-          </div>
-          <ChevronRight className="size-5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity hidden sm:block" />
-        </div>
-      </div>
-    </button>
   );
 }
 

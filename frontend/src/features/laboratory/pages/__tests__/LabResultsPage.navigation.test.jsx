@@ -100,12 +100,16 @@ it('opens results immediately after their own order and keeps other orders indep
   const firstRow = first.closest('[role=row]');
   fireEvent.click(first);
   expect(first).toHaveAttribute('aria-expanded', 'true');
+  expect(firstRow).toHaveTextContent('First test');
+  expect(firstRow).toHaveTextContent('MRN: SYNTHETIC-28');
   expect(firstRow.nextElementSibling).toHaveTextContent('First test');
+  expect(firstRow.nextElementSibling).not.toHaveTextContent('Reference');
   expect(firstRow.nextElementSibling).not.toHaveTextContent('Second test');
   expect(firstRow.nextElementSibling.nextElementSibling).toContainElement(second);
   fireEvent.click(second);
   fireEvent.click(first);
-  expect(screen.queryByText('First test')).not.toBeInTheDocument();
+  expect(first).toHaveAttribute('aria-expanded', 'false');
+  expect(firstRow.nextElementSibling).toContainElement(second);
   expect(second.closest('[role=row]').nextElementSibling).toHaveTextContent('Second test');
 });
 

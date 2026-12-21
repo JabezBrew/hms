@@ -2,7 +2,7 @@ import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js';
+import PanelsTopLeft from 'lucide-react/dist/esm/icons/panels-top-left.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -11,6 +11,21 @@ import { cn } from '@/lib/utils';
 import { BOARD_VIEWS, PAGE_SIZE_OPTIONS } from './wardBoardUtils';
 
 const EMPTY_ASSIGNED_WARDS = [];
+
+// Manual activation avoids a network request on every arrow key press.
+function moveTabFocus(event) {
+  const tab = event.currentTarget;
+  const list = tab.parentElement;
+  const targets = {
+    ArrowRight: tab.nextElementSibling || list.firstElementChild,
+    ArrowLeft: tab.previousElementSibling || list.lastElementChild,
+    Home: list.firstElementChild,
+    End: list.lastElementChild,
+  };
+  if (!Object.hasOwn(targets, event.key)) return;
+  event.preventDefault();
+  targets[event.key].focus();
+}
 
 export function BoardToolbar({
   view,
@@ -57,18 +72,18 @@ export function BoardToolbar({
   };
 
   return (
-    <div className={cn('sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-sm', className)}>
-      <div className="flex min-h-12 flex-wrap items-center gap-3 px-4 py-2 sm:px-6">
+    <div className={cn('@container/toolbar relative z-20 border-b border-border bg-card', className)}>
+      <div className="flex min-h-12 flex-wrap items-center gap-2 px-3 py-1.5 sm:px-4">
         {searchEnabled && (
-          <div className="relative min-w-0 flex-1 basis-56 max-w-sm">
+          <div className="relative min-w-0 flex-1 basis-52 @[35rem]/toolbar:max-w-sm">
             <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
               id="ward-board-search"
               type="search"
               value={searchValue}
               onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Patient, MRN, bed or ward"
-              className="h-8 pl-8 font-mono text-xs"
+              placeholder="Patient, MRN, bed, ward"
+              className={cn('h-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden', searchValue && 'pr-7')}
               aria-label="Search ward board"
             />
             {searchValue ? (
@@ -85,13 +100,13 @@ export function BoardToolbar({
         )}
 
         {hasAssignedWardSwitcher ? (
-          <div className="relative shrink-0">
+          <div className="relative max-w-full shrink-0">
             <label className="sr-only" htmlFor="ward-board-assigned-ward">Assigned ward</label>
             <select
               id="ward-board-assigned-ward"
               value={currentWardId || ''}
               onChange={(event) => onAssignedWardChange?.(event.target.value)}
-              className="h-8 min-w-40 appearance-none rounded-md border border-input bg-background pl-3 pr-7 font-mono text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              className="h-8 max-w-full appearance-none rounded-md border border-input bg-background pl-3 pr-7 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
             >
               {!hasCurrentWardOption ? (
                 <option value={currentWardId}>{wardValue || 'Current ward'}</option>
@@ -107,13 +122,13 @@ export function BoardToolbar({
         ) : null}
 
         {!hasAssignedWardSwitcher && !fixedWard && !lockWardSelector ? (
-          <div className="relative shrink-0">
+          <div className="relative max-w-full shrink-0">
             <label className="sr-only" htmlFor="ward-board-ward">Ward</label>
             <select
               id="ward-board-ward"
               value={wardValue}
               onChange={(event) => onWardChange(event.target.value)}
-              className="h-8 appearance-none rounded-md border border-input bg-background pl-3 pr-7 font-mono text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              className="h-8 appearance-none rounded-md border border-input bg-background pl-3 pr-7 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
             >
               <option value="">Ward scope</option>
               <option value={wardValue || ''}>{wardValue || 'Select ward…'}</option>
@@ -122,20 +137,20 @@ export function BoardToolbar({
           </div>
         ) : null}
 
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <Button
             type="button"
             variant={handoverActive ? 'secondary' : 'outline'}
             size="sm"
             onClick={onHandoverMode}
-            className="h-8 gap-1.5 font-mono text-xs"
+            className="h-8 gap-1.5 px-2 text-xs"
           >
             <ClipboardList className="size-3.5" aria-hidden="true" />
             Handover
           </Button>
 
           {hasFilters ? (
-            <Button variant="ghost" size="sm" onClick={onClearFilters} className="h-8 px-2 font-mono text-xs text-muted-foreground">
+            <Button variant="ghost" size="sm" onClick={onClearFilters} className="h-8 px-2 text-xs text-muted-foreground">
               <X className="size-3.5" aria-hidden="true" />
               Clear
             </Button>
@@ -146,7 +161,7 @@ export function BoardToolbar({
             id="ward-board-page-size"
             value={pageSize}
             onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none"
           >
             {PAGE_SIZE_OPTIONS.map((size) => (
               <option key={size} value={size}>{size} rows</option>
@@ -175,18 +190,19 @@ export function BoardToolbar({
             size="sm"
             onClick={onOpenSummary}
             disabled={summaryDisabled}
+            id="board-summary-toggle"
             aria-label="Board summary"
             aria-controls={summaryOpen ? 'ward-board-summary' : undefined}
             aria-expanded={summaryOpen}
             className="h-8 gap-1.5 px-2 text-xs"
           >
-            <Settings2 className="size-3.5" aria-hidden="true" />
+            <PanelsTopLeft className="size-3.5" aria-hidden="true" />
             Summary
           </Button>
         </div>
       </div>
 
-      <div className="flex items-center gap-0 overflow-x-auto border-t border-border/60" role="tablist" aria-label="Ward board views">
+      <div className="flex flex-wrap items-center gap-0 border-t border-border/60" role="tablist" aria-label="Ward board views">
         {BOARD_VIEWS.map((item) => {
           const count = viewCounts[item.value];
           const active = view === item.value;
@@ -196,10 +212,12 @@ export function BoardToolbar({
               type="button"
               role="tab"
               aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              onKeyDown={moveTabFocus}
               className={cn(
-                'relative flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-4 font-mono text-xs transition-colors',
+                'relative flex h-8 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @[35rem]/toolbar:h-9 @[35rem]/toolbar:px-3 @[35rem]/toolbar:text-sm',
                 active
-                  ? 'border-amber-500 text-foreground'
+                  ? 'border-primary text-primary'
                   : 'border-transparent text-muted-foreground hover:text-foreground'
               )}
               onClick={() => onViewChange(item.value)}
@@ -209,7 +227,7 @@ export function BoardToolbar({
                 <span
                   className={cn(
                     'inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[10px] leading-none',
-                    active ? 'bg-amber-100 text-amber-700' : 'bg-muted text-muted-foreground'
+                    active ? 'bg-secondary text-primary' : 'bg-muted text-muted-foreground'
                   )}
                 >
                   {count}

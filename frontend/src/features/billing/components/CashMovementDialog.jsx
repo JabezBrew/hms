@@ -157,7 +157,7 @@ export function CashMovementDialog({ session, scope, actorId, mayRecord, mayReco
               <div className="space-y-1">
                 <Label htmlFor={`${fields}-kind`}>Movement type</Label>
                 <Select value={draft.kind} disabled={busy} onValueChange={(value) => change('kind', value)}>
-                  <SelectTrigger id={`${fields}-kind`}><SelectValue placeholder="Choose type" /></SelectTrigger>
+                  <SelectTrigger className="w-full" id={`${fields}-kind`}><SelectValue placeholder="Choose type" /></SelectTrigger>
                   <SelectContent>{Object.entries(TYPES).map(([value, text]) => <SelectItem key={value} value={value}>{text}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
@@ -165,7 +165,7 @@ export function CashMovementDialog({ session, scope, actorId, mayRecord, mayReco
                 <div className="space-y-1">
                   <Label htmlFor={`${fields}-direction`}>Direction</Label>
                   <Select value={draft.direction} disabled={busy} onValueChange={(value) => change('direction', value)}>
-                    <SelectTrigger id={`${fields}-direction`}><SelectValue placeholder="Choose direction" /></SelectTrigger>
+                    <SelectTrigger className="w-full" id={`${fields}-direction`}><SelectValue placeholder="Choose direction" /></SelectTrigger>
                     <SelectContent><SelectItem value="in">In</SelectItem><SelectItem value="out">Out</SelectItem></SelectContent>
                   </Select>
                 </div>

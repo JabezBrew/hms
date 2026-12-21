@@ -98,19 +98,23 @@ const getResultEntryKey = (order) => {
 
 function ResultEntryHeader({ order, onClose }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
+    <header className="flex shrink-0 items-center justify-between gap-2 px-4 py-3 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="hidden sm:block p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
           <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
         </div>
-        <div>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <h2 id="result-entry-title" className="font-display text-xl text-foreground">
             Enter Lab Results
           </h2>
           {order && (
-            <p className="font-mono text-xs text-muted-foreground mt-0.5 [overflow-wrap:anywhere]">
-              {order.order_number} &middot; {order.patient_name}
-            </p>
+            <>
+              <p className="text-sm font-medium">
+                {order.patient_name && order.patient_name !== order.patient_mrn && <span>{order.patient_name} · </span>}
+                <span className="font-mono">MRN: {order.patient_mrn || "Unavailable"}</span>
+              </p>
+              <p className="font-mono text-xs text-muted-foreground mt-0.5">Order {order.order_number}</p>
+            </>
           )}
         </div>
       </div>
@@ -130,8 +134,8 @@ function ResultEntryHeader({ order, onClose }) {
 
 function ResultEntryProgress({ enteredCount, totalCount, criticalCount, progressPercent }) {
   return (
-    <div className="px-6 py-3 border-b border-border bg-card/50">
-      <div className="flex items-center justify-between mb-2">
+    <div className="px-4 py-2 border-b border-border bg-card/50">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
         <span className="font-mono text-xs text-muted-foreground">
           Progress: {enteredCount} of {totalCount} entered
         </span>
@@ -158,7 +162,7 @@ function ResultEntryBody({
   onUnitConfirmation,
 }) {
   return (
-    <div className="flex-1 overflow-y-auto chronicle-scrollbar">
+    <div className="@container min-w-0">
       {results.length === 0 ? (
         <ResultEntryEmptyState />
       ) : (
@@ -222,11 +226,11 @@ function ResultEntryTable({
 
 function ResultEntryTableHeader({ rust }) {
   return (
-    <div className="sticky top-0 z-10 bg-card border-b border-border">
-      <div className="grid grid-cols-12 gap-2 px-6 py-3 text-xs font-mono uppercase text-muted-foreground">
+    <div className="sticky top-0 z-10 hidden border-b border-border bg-card @xl:block">
+      <div className="grid grid-cols-12 gap-3 px-4 py-2 text-xs font-mono uppercase text-muted-foreground">
         <div className="col-span-4">Test</div>
-        <div className="col-span-2">Value</div>
-        <div className={rust ? "col-span-6" : "col-span-2"}>{rust ? "Entered unit" : "Unit"}</div>
+        <div className={rust ? "col-span-3" : "col-span-2"}>Value</div>
+        <div className={rust ? "col-span-5" : "col-span-2"}>{rust ? "Entered unit" : "Unit"}</div>
         {!rust && <><div className="col-span-2">Ref Range</div><div className="col-span-2">Flag</div></>}
       </div>
     </div>
@@ -248,14 +252,12 @@ function ResultEntryRow({
   return (
     <div
       className={cn(
-        "grid grid-cols-12 gap-2 px-6 py-3 items-center transition-colors",
-        "animate-chronicle-enter",
+        "grid grid-cols-1 gap-3 px-4 py-3 transition-colors @xl:grid-cols-12 [overflow-wrap:anywhere]",
         isActive && "bg-sky-50/50 dark:bg-sky-900/10",
         result.flag?.includes("critical") && "bg-rose-50/50 dark:bg-rose-900/10"
       )}
-      style={{ animationDelay: `${index * 30}ms` }}
     >
-      <div className="col-span-4 min-w-0">
+      <div className="min-w-0 space-y-1 @xl:col-span-4">
         <p className="font-medium text-sm break-words [overflow-wrap:anywhere]">{result.test_name === '' ? 'Blank text' : result.test_name}</p>
         <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
         {result.test_code && (
@@ -265,7 +267,8 @@ function ResultEntryRow({
         )}
       </div>
 
-      <div className="col-span-2">
+      <div className={cn("min-w-0", result.rust ? "@xl:col-span-3" : "@xl:col-span-2")}>
+        <span className="mb-1 block text-xs font-medium @xl:hidden">Result value</span>
         <Input
           ref={(element) => (inputRefs.current[index] = element)}
           type="text"
@@ -284,16 +287,16 @@ function ResultEntryRow({
         />
       </div>
 
-      {result.rust ? <div className="col-span-6 min-w-0 space-y-2 text-xs">
+      {result.rust ? <div className="min-w-0 space-y-2 text-xs @xl:col-span-5">
         <label className="flex items-center gap-2"><input type="checkbox" checked={result.unit !== null} onChange={event => onUnitChange(index, event.target.checked ? '' : null)} />Record a unit</label>
         {result.unit !== null && <Input aria-label={`Entered unit for ${result.test_name}`} value={result.unit} onChange={event => onUnitChange(index, event.target.value)} />}
         {result.ordered_definition.state === 'captured' && <p className="text-muted-foreground">Catalog suggestion is editable.</p>}
         <label className="flex items-center gap-2"><input type="checkbox" checked={result.unitConfirmed} onChange={event => onUnitConfirmation(index, event.target.checked)} />Entered unit reviewed</label>
         <p className="text-muted-foreground">Assessment: Not assessed</p>
       </div> : <>
-        <div className="col-span-2"><span className="font-mono text-xs text-muted-foreground">{result.unit || '-'}</span></div>
-        <div className="col-span-2"><ReferenceRangeText result={result} /></div>
-        <div className="col-span-2">{flagConfig ? <ResultFlagBadge flagConfig={flagConfig} /> : <span className="text-xs text-muted-foreground">-</span>}</div>
+        <div className="@xl:col-span-2"><span className="text-xs @xl:hidden">Unit · </span><span className="font-mono text-xs text-muted-foreground">{result.unit || '-'}</span></div>
+        <div className="@xl:col-span-2"><span className="text-xs @xl:hidden">Ref Range · </span><ReferenceRangeText result={result} /></div>
+        <div className="@xl:col-span-2"><span className="text-xs @xl:hidden">Flag · </span>{flagConfig ? <ResultFlagBadge flagConfig={flagConfig} /> : <span className="text-xs text-muted-foreground">-</span>}</div>
       </>}
     </div>
   );
@@ -324,15 +327,15 @@ function ResultFlagBadge({ flagConfig }) {
 
 function ResultEntryFooter({ enteredCount, isSubmitting, canSave = true, onClose, onSave }) {
   return (
-    <footer className="px-6 py-4 border-t border-border bg-card">
-      <div className="flex items-center justify-between">
-        <div className="text-xs text-muted-foreground font-mono">
+    <footer className="px-4 py-3 border-t border-border bg-card">
+      <div className="flex items-center justify-between gap-3">
+        <div className="hidden text-xs text-muted-foreground sm:block">
           <span className="hidden sm:inline">Tab/Enter: next &middot; </span>
           <span className="hidden sm:inline">Arrows: navigate &middot; </span>
           <span className="hidden sm:inline">Esc: close</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             onClick={onClose}
@@ -344,7 +347,7 @@ function ResultEntryFooter({ enteredCount, isSubmitting, canSave = true, onClose
           <Button
             onClick={onSave}
             disabled={isSubmitting || !canSave || enteredCount === 0}
-            className="bg-sky-600 hover:bg-sky-700 text-white font-mono text-xs"
+            className="text-sm"
           >
             {isSubmitting ? (
               <>
@@ -571,14 +574,14 @@ const LabResultEntrySlideOverContent = ({
       aria-labelledby="result-entry-title"
       className={cn(
         "fixed inset-y-0 left-auto right-0 z-[100] w-full lg:w-2/3 xl:w-1/2 bg-background border-l border-border",
-        "m-0 max-h-none max-w-none p-0",
+        "m-0 h-dvh max-h-none max-w-none overflow-y-auto p-0 text-foreground",
         "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-2xl",
-        open ? "translate-x-0" : "translate-x-full"
+        "flex flex-col",
+        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
       )}
     >
       <ResultEntryHeader order={order} onClose={onClose} />
-      {rust && <div className="border-b border-border px-6 py-4">
+      {rust && <div className="border-b border-border px-4 py-2">
         <ResultEntrySpecimenSelect
           specimens={specimens}
           specimen={specimen}
@@ -596,7 +599,7 @@ const LabResultEntrySlideOverContent = ({
       />
       {unknown && <p role="alert" className="border-b border-border p-4 text-sm">Results may already be saved. Review the saved records before making another change.</p>}
       {specimenReviewChanged && <p role="alert" className="border-b border-border p-4 text-sm">The order or its specimens changed. Reopen result entry to review the current record.</p>}
-      <fieldset disabled={unknown || specimenReviewChanged || isSubmitting} className="min-h-0 flex-1 overflow-y-auto">
+      <fieldset disabled={unknown || specimenReviewChanged || isSubmitting} className="min-h-32 min-w-0 flex-1 overflow-y-auto chronicle-scrollbar">
       {canEnterResults && <ResultEntryBody
         focusedIndex={focusedIndex}
         inputRefs={inputRefs}

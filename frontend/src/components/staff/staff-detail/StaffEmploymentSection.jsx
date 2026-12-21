@@ -18,13 +18,13 @@ import { InfoItem } from './InfoItem';
 export function StaffEmploymentSection({ form, isEditing, view }) {
   return (
     <section>
-      <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
+      <h2 className="font-heading text-base font-semibold text-foreground mb-2 flex items-center gap-2">
         <Briefcase className="size-5 text-muted-foreground" />
         Employment
       </h2>
-      <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
+      <div className="@container/employment p-4 rounded-xl bg-card border border-border">
         {isEditing ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4">
             <FormField control={form.control} name="department" render={({ field }) => (
               <FormItem>
                 <FormLabel>Department</FormLabel>
@@ -50,7 +50,7 @@ export function StaffEmploymentSection({ form, isEditing, view }) {
             )} />
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-1 gap-4 @xs/employment:grid-cols-2 @2xl/employment:grid-cols-4">
             <InfoItem label="Department" value={view.department} icon={Building} />
             <InfoItem label="Position" value={view.position} icon={Briefcase} />
             <InfoItem label="Hire Date" value={view.hireDate} icon={Calendar} />

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { labKeys } from '@/features/laboratory/hooks';
+import { OrderedDefinitionStatus } from '../ordered-definition/components/OrderedDefinitionDetails';
 import { observationAdmitted, readObservation } from '../ordered-definition/readScope';
 import { VerificationActionButton, VerificationReviewActions } from './VerificationReviewActions';
 import { currentVerificationRead, uncertainVerificationFailure, verificationApi } from './api';
@@ -64,11 +65,26 @@ function ScopedVerificationFlow({ access, children }) {
   const flow = { prepare, canReview: access.canReview && !workflow.busy && workflow.phase !== 'unknown', busy: workflow.busy };
   return <FlowContext.Provider value={flow}>{children}
     {!selected && workflow.phase === 'unknown' && <Alert><AlertDescription>The verification outcome is unknown. Review the saved records and the verification notice before starting another verification.</AlertDescription></Alert>}
-    {selected && <Dialog open onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[90dvh] min-w-0 flex-col overflow-hidden sm:max-w-lg" onCloseAutoFocus={restoreFocus} onEscapeKeyDown={event => { if (workflow.dismissalLocked) event.preventDefault(); }} onInteractOutside={event => { if (workflow.dismissalLocked) event.preventDefault(); }}>
-      <DialogHeader><DialogTitle>{selected.purpose === 'order' ? 'Verify All Results' : 'Verify Lab Result'}</DialogTitle><DialogDescription>{selected.purpose === 'order' ? 'Review all pending results for this order, including results outside this page.' : 'Confirm the exact saved result before verification.'}</DialogDescription></DialogHeader>
-      <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto">
+    {selected && <Dialog open onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto p-4 sm:max-w-lg sm:p-6" onCloseAutoFocus={restoreFocus} onEscapeKeyDown={event => { if (workflow.dismissalLocked) event.preventDefault(); }} onInteractOutside={event => { if (workflow.dismissalLocked) event.preventDefault(); }}>
+      <DialogHeader className="text-left">
+        <DialogTitle>{selected.purpose === 'order' ? 'Verify All Results' : 'Verify Lab Result'}</DialogTitle>
+        <DialogDescription>
+          {selected.purpose === 'order'
+            ? 'Check individual results for critical flags. This order summary does not include them.'
+            : 'Confirm the exact saved result before verification.'}
+        </DialogDescription>
+      </DialogHeader>
+      {workflow.reviewValue && (
+        <div className="space-y-1 border-y py-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-medium">MRN <span className="font-mono">{workflow.reviewValue.patient_code || "Unavailable"}</span></p>
+          <p className="text-xs text-muted-foreground">Order <span className="font-mono">{selected.purpose === 'order' ? workflow.reviewValue.id : workflow.reviewValue.order_id}</span></p>
+        </div>
+      )}
+      <div className="min-w-0 space-y-4 [@media(min-height:640px)]:min-h-0 [@media(min-height:640px)]:overflow-y-auto">
         {workflow.busy && <p role="status" className="text-sm text-muted-foreground">{workflow.phase === 'writing' ? 'Submitting verification…' : 'Confirming the exact record and current access…'}</p>}
-        {workflow.reviewValue && selected.purpose === 'result' && <ResultReview value={workflow.reviewValue} />}
+        {workflow.reviewValue && (selected.purpose === 'result'
+          ? <ResultReview value={workflow.reviewValue} />
+          : <OrderReview order={workflow.reviewValue} />)}
         {deniedSelf && <Alert><AlertDescription>The server refused self-verification. Another authorized reviewer must verify this result or order.</AlertDescription></Alert>}
         {!access.canWrite && access.canReview && <Alert><AlertDescription>To verify results, confirm your password and use a connection that allows changes.</AlertDescription><div className="col-start-2 mt-3 flex flex-wrap gap-2">{access.requestReauthentication && <Button type="button" variant="outline" disabled={workflow.busy} onClick={access.requestReauthentication}>Confirm current credentials</Button>}</div></Alert>}
         {workflow.phase === 'saved' && <p role="status" className="text-sm">Verification completed.{workflow.error ? ' The saved records could not refresh; refresh them before continuing.' : ' Review the refreshed saved records for their current status.'}</p>}
@@ -77,10 +93,51 @@ function ScopedVerificationFlow({ access, children }) {
     </DialogContent></Dialog>}
   </FlowContext.Provider>;
 }
-function ResultReview({ value }) {
-  const name = value.ordered_definition.state === 'captured' ? value.ordered_definition.name : value.test_name;
-  return <dl className="space-y-3 rounded-xl border bg-muted/30 p-4 text-sm"><div><dt className="text-xs text-muted-foreground">Recorded test</dt><dd className="mt-1 [overflow-wrap:anywhere]">{name}</dd></div><div><dt className="text-xs text-muted-foreground">Entered result and unit</dt><dd className="mt-1 whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{value.value} {value.unit}</dd></div></dl>;
+function OrderReview({ order }) {
+  return (
+    <dl className="divide-y text-sm">
+      {order.order_tests.map(({ id, test, result }) => (
+        <div key={id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 [overflow-wrap:anywhere]">
+          <dt className="font-medium">
+            {test.ordered_definition.state === 'captured'
+              ? test.ordered_definition.name || "Blank text"
+              : <OrderedDefinitionStatus definition={test.ordered_definition} currentLabel={test.name} />}
+          </dt>
+          <dd>
+            {result ? (
+              <>
+                <span className="whitespace-pre-wrap font-mono">{result.value} {result.unit}</span>
+                <span className="ml-2 text-xs text-muted-foreground">{result.verified_at ? "Verified" : "Pending"}</span>
+              </>
+            ) : "No result"}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
+
+function ResultReview({ value }) {
+  const captured = value.ordered_definition.state === 'captured';
+  return (
+    <dl className="space-y-3 text-sm [overflow-wrap:anywhere]">
+      <div>
+        <dt className="text-muted-foreground">{captured ? 'Recorded test' : 'Test'}</dt>
+        <dd className="font-medium">
+          {captured
+            ? value.ordered_definition.name || "Blank text"
+            : <OrderedDefinitionStatus definition={value.ordered_definition} currentLabel={value.test_name} />}
+          {value.is_critical === true && <span className="ml-2 text-sm font-semibold text-destructive">Critical</span>}
+        </dd>
+      </div>
+      <div>
+        <dt className="text-muted-foreground">Entered result and unit</dt>
+        <dd className="whitespace-pre-wrap font-mono text-base">{value.value} {value.unit}</dd>
+      </div>
+    </dl>
+  );
+}
+
 export function ResultVerificationAction({ result }) {
   const flow = useContext(FlowContext), hint = resultVerificationHint(result);
   return <VerificationActionButton purpose="result" {...hint} canReview={flow?.canReview === true} onReview={opener => flow?.prepare('result', result.id, opener)} />;

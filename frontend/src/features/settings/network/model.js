@@ -2,9 +2,9 @@ import { userHasCapability } from '@/shared/lib/access';
 
 export const NETWORK_ADMIN_CAPABILITY = 'admin.authority.manage';
 export const NETWORK_MODES = [
-  { value: 'readonly', label: 'Read-only access', description: 'Allow clinical reads offsite; prevent workflow changes.' },
+  { value: 'readonly', label: 'Read-only access', description: 'Allow clinical reads offsite and prevent workflow changes.' },
   { value: 'deny', label: 'Deny workflow access', description: 'Require an approved network for clinical workflows.' },
-  { value: 'fresh_reauth', label: 'Require a fresh sign-in', description: 'Allow offsite workflow access while the existing credential reauthentication is current. This is not a claim of fresh multi-factor verification.' },
+  { value: 'fresh_reauth', label: 'Require a fresh sign-in', description: 'Allow offsite workflows for a limited time after users confirm their credentials. This step alone does not verify multiple factors.' },
 ];
 export const NETWORK_REASONS = new Set(['onsite', 'offsite_readonly', 'offsite_denied', 'offsite_fresh_reauth', 'reauth_required', 'policy_unconfigured', 'client_unknown']);
 

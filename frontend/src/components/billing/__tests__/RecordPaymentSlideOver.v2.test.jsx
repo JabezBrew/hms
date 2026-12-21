@@ -68,6 +68,8 @@ vi.mock('@/components/ui/select', () => ({
 const invoice = {
   id: 'invoice-1',
   invoice_number: 'INV-001',
+  patient_name: 'Synthetic Patient',
+  patient_mrn: 'P-TEST',
   balance_due: 75,
   total_amount: 100,
   amount_paid: 25,
@@ -115,6 +117,8 @@ describe('RecordPaymentSlideOver Rust V2 guards', () => {
     const user = userEvent.setup();
 
     renderPanel();
+    expect(screen.getByText('Synthetic Patient')).toBeVisible();
+    expect(screen.getByText('P-TEST · INV-001')).toBeVisible();
 
     const submit = screen.getByRole('button', { name: /record payment \(manual\)/i });
     expect(screen.getByRole('button', { name: 'Open Session' })).toBeDisabled();
@@ -268,7 +272,7 @@ describe('RecordPaymentSlideOver Rust V2 guards', () => {
     expect(screen.queryByText(/hubtel collection/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /send prompt/i })).not.toBeInTheDocument();
     expect(
-      screen.getByText(/hubtel payment prompts are not available in rust v2/i),
+      screen.getByText(/hubtel payment prompts are unavailable/i),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /record payment \(manual\)/i })).toBeInTheDocument();
   });

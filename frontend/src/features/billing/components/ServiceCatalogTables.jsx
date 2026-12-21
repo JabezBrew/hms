@@ -3,16 +3,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from '@/shared/components/boardui/Table';
 
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
-
-function formatCurrency(amount) {
-  const value = typeof amount === 'string' ? parseFloat(amount) : amount;
-  return GHS_CURRENCY_FORMATTER.format(Number.isFinite(value) ? value : 0);
-}
+import { formatInvoiceAmount } from '../invoiceMoney';
 
 function CatalogStatusBadge({ isActive }) {
   return (
@@ -38,9 +29,8 @@ export function ServiceCatalogTable({ rows, targetServiceId, onEdit, onReviewPri
   if (!rows.length) return null;
 
   return (
-    <Table aria-label="Services" selectionMode="none">
+    <Table stickyColumn={1} aria-label="Services" selectionMode="none">
       <TableHeader>
-        <TableColumn id="code">Code</TableColumn>
         <TableColumn id="service" isRowHeader>Service</TableColumn>
         <TableColumn id="base-price"><div className="text-end">Base Price</div></TableColumn>
         <TableColumn id="status">Status</TableColumn>
@@ -54,20 +44,20 @@ export function ServiceCatalogTable({ rows, targetServiceId, onEdit, onReviewPri
             textValue={service.name}
             className={service.id === targetServiceId ? 'bg-primary/5 ring-2 ring-primary/50 ring-inset' : undefined}
           >
-            <TableCell className="min-w-24 max-w-40 font-mono text-xs [overflow-wrap:anywhere]">
-              <span className="text-muted-foreground">{service.code || '—'}</span>
-            </TableCell>
             <TableCell className="w-full min-w-40 [overflow-wrap:anywhere]">
               <p className="font-medium">{service.name}</p>
-              <p className="text-xs text-muted-foreground">{service.category_name || 'Uncategorized'}</p>
+              <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                <span className="font-mono">{service.code || '—'}</span>
+                <span>{service.category_name || 'Uncategorized'}</span>
+              </div>
             </TableCell>
             <TableCell>
-              <div className="whitespace-nowrap text-end font-mono">{formatCurrency(service.base_price)}</div>
+              <div className="whitespace-nowrap text-end font-mono">{service.service_price_id === null ? 'Not priced' : formatInvoiceAmount(service.base_price, service.currency)}</div>
             </TableCell>
             <TableCell><CatalogStatusBadge isActive={service.is_active} /></TableCell>
             {onEdit || onReviewPrice ? (
               <TableCell>
-                <div className="text-end">
+                <div className="flex justify-end gap-2">
                   {onEdit ? <CatalogEditButton name={service.name} onClick={(event) => onEdit(service, event.currentTarget)} /> : null}
                   {onReviewPrice && service.is_active ? (
                     <Button type="button" variant="outline" size="sm" aria-label={`Price versions for ${service.name}`} onClick={() => onReviewPrice(service)}>Price versions</Button>
@@ -86,7 +76,7 @@ export function ServiceCategoryTable({ rows, onEdit }) {
   if (!rows.length) return null;
 
   return (
-    <Table aria-label="Service categories" selectionMode="none">
+    <Table stickyColumn={1} aria-label="Service categories" selectionMode="none">
       <TableHeader>
         <TableColumn id="category" isRowHeader>Category</TableColumn>
         <TableColumn id="status">Status</TableColumn>

@@ -37,16 +37,16 @@ function Lookup({ label, source, scope, selected, onChange }) {
   const options = source === 'Item'
     ? rows.filter(eligibleItem)
     : rows
-  return <div className="grid gap-2">
-    <label htmlFor={`${id}-query`}>Find {label.toLowerCase()}</label>
+  return <div className="grid min-w-0 grid-cols-1 content-start gap-2 text-sm">
+    <label className="font-medium" htmlFor={`${id}-query`}>Find {label.toLowerCase()}</label>
     <Input id={`${id}-query`} type="search" value={search} onChange={event => {
       setSearch(event.target.value)
       if (selected) onChange(undefined)
     }} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} />
-    <label htmlFor={id}>{label}</label>
+    <label className="font-medium" htmlFor={id}>{label}</label>
     <select
       id={id}
-      className="min-h-10 w-full rounded-md border bg-background px-2 text-foreground"
+      className="min-h-10 w-full min-w-0 rounded-md border bg-background px-2 text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       value={selected?.id ?? ''}
       disabled={term !== search.trim() || query.isFetching || query.isError}
       onChange={event => onChange(options.find(row => row.id === event.target.value))}
@@ -62,6 +62,7 @@ function Lookup({ label, source, scope, selected, onChange }) {
 }
 
 function LineList({ lines, onRemove, onQuantity }) {
+  if (!lines.length) return null
   return <ul className="grid gap-2">
     {lines.map(line => <li key={line.item_id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2">
       <span className="min-w-0 break-words">{line.name} {line.sku && `(${line.sku})`}</span>
@@ -128,18 +129,18 @@ function RequisitionEditor({ scope, blocked, onSubmit, onClose, initialItems = [
     setItem(undefined)
     setQuantity('')
   }
-  return <form className="grid min-w-0 gap-4 rounded-xl border bg-card p-4" onSubmit={event => {
+  return <form className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4 text-sm" onSubmit={event => {
     event.preventDefault()
     if (!blocked && ready) {
       onSubmit({ action: 'create', requesting_location_id: location.id, lines: lines.map(({ item_id, expected_unit, quantity }) => ({ item_id, expected_unit, quantity: Number(quantity) })) })
     }
   }}>
-    <fieldset className="grid min-w-0 gap-4" disabled={blocked}>
-      <legend className="text-lg font-semibold">New purchase requisition</legend>
+    <fieldset className="grid min-w-0 grid-cols-1 gap-4" disabled={blocked}>
+      <legend className="mb-3 text-lg font-semibold">New purchase requisition</legend>
       <Lookup label="Requesting location" source="Location" scope={scope} selected={location} onChange={setLocation} />
-      <div className="grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 border-y py-4 @[34rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Lookup label="Item" source="Item" scope={scope} selected={item} onChange={setItem} />
-        <div className="grid content-start gap-2">
+        <div className="grid min-w-0 content-start gap-2">
           <label htmlFor={quantityId}>{item ? `Quantity (${item.unit})` : 'Quantity'}</label>
           <Input id={quantityId} type="number" min="1" step="1" value={quantity} onChange={event => setQuantity(event.target.value)} />
           <Button type="button" variant="outline" onClick={addLine} disabled={!canAdd}>Add item</Button>
@@ -203,10 +204,10 @@ export function ProcurementActionForm({ record, action, scope, blocked, onSubmit
           })) } : {}
     onSubmit({ action, requisition_id: record.requisition.id, expected_version: record.requisition.version, ...details })
   }
-  return <form onSubmit={submit} className="grid min-w-0 gap-4 rounded-xl border bg-card p-4">
+  return <form onSubmit={submit} className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4 text-sm">
     <fieldset disabled={blocked} className="grid min-w-0 gap-4">
-      <legend className="text-lg font-semibold">{actionLabels[action]}</legend>
-      {action === 'convert' && <div className="grid gap-4 sm:grid-cols-2">
+      <legend className="mb-3 text-lg font-semibold">{actionLabels[action]}</legend>
+      {action === 'convert' && <div className="grid min-w-0 grid-cols-1 gap-4 @[34rem]:grid-cols-2">
         <Lookup label="Supplier" source="Supplier" scope={scope} selected={supplier} onChange={setSupplier} />
         <Lookup label="Delivery location" source="Location" scope={scope} selected={location} onChange={setLocation} />
       </div>}
@@ -220,7 +221,7 @@ export function ProcurementActionForm({ record, action, scope, blocked, onSubmit
             <label htmlFor={id} className="break-words font-medium">{line.item_name}</label>
             <span className="text-sm text-muted-foreground">{outstanding} {line.unit} remaining</span>
           </div>
-          {lot.included && <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+          {lot.included && <div className="grid min-w-0 grid-cols-1 gap-3 @[44rem]:grid-cols-3">
             <label className="grid gap-2">Batch number
               <Input required maxLength={120} value={lot.batch_number} onChange={event => setLotField(line.item_id, 'batch_number', event.target.value)} />
             </label>

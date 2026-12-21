@@ -77,7 +77,7 @@ export default function SessionManagement() {
     return (
       <div className="text-center py-8 bg-muted/30 border border-border rounded-xl">
         <p className="text-muted-foreground mb-4 text-sm">Failed to load sessions</p>
-        <Button variant="outline" size="sm" onClick={() => refetch()} className="font-mono text-xs">
+        <Button variant="outline" size="sm" onClick={() => refetch()} className="text-sm">
           <RefreshCw className="size-4 mr-2" />
           Retry
         </Button>
@@ -107,7 +107,7 @@ export default function SessionManagement() {
               <Button
                 variant="outline"
                 size="sm"
-                className="text-rose-400 border-rose-400/30 hover:text-rose-300 hover:bg-rose-500/10 font-mono text-xs"
+                className="text-destructive border-destructive/40 hover:text-destructive hover:bg-rose-500/10 text-sm"
                 disabled={revokeAllSessions.isPending}
               >
                 <LogOut className="size-4 mr-2" />
@@ -122,12 +122,12 @@ export default function SessionManagement() {
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel className="font-mono text-xs">Cancel</AlertDialogCancel>
+                <AlertDialogCancel className="text-sm">Cancel</AlertDialogCancel>
                 <AlertDialogAction
                   onClick={handleRevokeAll}
-                  className="bg-rose-500 text-white hover:bg-rose-600 font-mono text-xs"
+                  className="bg-rose-700 text-white hover:bg-rose-800 text-sm"
                 >
-                  Sign Out All
+                  Sign Out Other Sessions
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -137,11 +137,10 @@ export default function SessionManagement() {
 
       {/* Sessions List */}
       <div className="space-y-3">
-        {sessions.map((session, index) => (
+        {sessions.map((session) => (
           <SessionCard
             key={session.id}
             session={session}
-            index={index}
             onRevoke={() => handleRevokeSession(session.id, session.is_current)}
             isRevoking={revokeSession.isPending}
           />
@@ -154,24 +153,23 @@ export default function SessionManagement() {
 /**
  * SessionCard - Chronicle-styled individual session with full details
  */
-function SessionCard({ session, index, onRevoke, isRevoking }) {
+function SessionCard({ session, onRevoke, isRevoking }) {
   const deviceLabel = session.device_label || 'Unknown device';
-  const deviceIcon = getDeviceIcon(session.device_label);
-  const DeviceIcon = deviceIcon;
+  const DeviceIcon = getDeviceIcon(session.device_label);
+  const signOutLabel = session.is_current ? 'Sign out of this device' : `Sign out of ${deviceLabel}`;
 
   return (
     <div
       className={cn(
-        'flex items-start gap-4 p-4 rounded-xl border transition-all animate-chronicle-enter',
+        'flex items-start gap-2 p-3 rounded-xl border',
         session.is_current
           ? 'bg-emerald-500/5 border-emerald-500/20'
           : 'bg-card border-border hover:border-border/80'
       )}
-      style={{ animationDelay: `${index * 50}ms` }}
     >
       {/* Device Icon */}
       <div className={cn(
-        'p-2.5 rounded-lg shrink-0',
+        'p-1.5 rounded-lg shrink-0',
         session.is_current
           ? 'bg-emerald-500/10 border border-emerald-500/20'
           : 'bg-muted/50 border border-border'
@@ -179,7 +177,7 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
         <DeviceIcon
           className={cn(
             'size-5',
-            session.is_current ? 'text-emerald-400' : 'text-muted-foreground'
+            session.is_current ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'
           )}
           aria-hidden="true"
         />
@@ -187,12 +185,12 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
 
       {/* Session Details */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-1.5">
-          <span className="font-display text-sm font-medium text-foreground truncate">
+        <div className="flex flex-wrap items-center gap-2 mb-1.5">
+          <span className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
             {deviceLabel}
           </span>
           {session.is_current && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
               <Shield className="size-2.5" />
               Current
             </span>
@@ -204,10 +202,10 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
           {(session.location || session.ip_address) && (
             <div className="flex items-center gap-1.5 text-muted-foreground">
               <MapPin className="size-3 shrink-0" />
-              <span className="font-mono text-[11px]">
+              <span className="text-xs [overflow-wrap:anywhere]">
                 {session.location || 'Unknown location'}
                 {session.ip_address && (
-                  <span className="text-muted-foreground/60 ml-1.5">
+                  <span className="text-muted-foreground ml-1.5">
                     ({session.ip_address})
                   </span>
                 )}
@@ -218,7 +216,7 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
           {/* Created At */}
           <div className="flex items-center gap-1.5 text-muted-foreground">
             <Clock className="size-3 shrink-0" />
-            <span className="font-mono text-[11px]">
+            <span className="text-xs [overflow-wrap:anywhere]">
               Signed in{' '}
               {session.created_at
                 ? format(new Date(session.created_at), "MMM d, yyyy 'at' h:mm a")
@@ -228,7 +226,7 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
 
           {/* Last Activity - only show for non-current sessions */}
           {!session.is_current && (
-            <p className="font-mono text-[11px] text-muted-foreground/70 pl-[18px]">
+            <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground pl-[18px]">
               Last activity{' '}
               {session.last_seen_at
                 ? formatDistanceToNow(new Date(session.last_seen_at), { addSuffix: true })
@@ -247,13 +245,14 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
             className={cn(
               'shrink-0',
               session.is_current
-                ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-500/10'
-                : 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/10'
+                ? 'text-amber-800 dark:text-amber-300 hover:bg-amber-500/10'
+                : 'text-destructive hover:text-destructive hover:bg-rose-500/10'
             )}
             disabled={isRevoking}
+            title={signOutLabel}
           >
             <LogOut className="size-4" />
-            <span className="sr-only">Sign out this session</span>
+            <span className="sr-only">{signOutLabel}</span>
           </Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
@@ -266,23 +265,25 @@ function SessionCard({ session, index, onRevoke, isRevoking }) {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {session.is_current ? (
-                <span className="text-amber-400/90">
+                <span className="text-amber-800 dark:text-amber-300">
                   This will log you out immediately. You will need to sign in again to access the application.
                 </span>
               ) : (
-                'This will sign you out of this device. You will need to sign in again on that device.'
+                <span className="[overflow-wrap:anywhere]">
+                  You’ll need to sign in again on <strong>{deviceLabel}</strong>. Your current session will stay signed in.
+                </span>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="font-mono text-xs">Cancel</AlertDialogCancel>
+            <AlertDialogCancel className="text-sm">Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={onRevoke}
               className={cn(
-                'font-mono text-xs text-white',
+                'text-sm text-white',
                 session.is_current
-                  ? 'bg-amber-500 hover:bg-amber-600'
-                  : 'bg-rose-500 hover:bg-rose-600'
+                  ? 'bg-amber-800 hover:bg-amber-900'
+                  : 'bg-rose-700 hover:bg-rose-800'
               )}
             >
               {session.is_current ? 'Log Out Now' : 'Sign Out'}
@@ -304,38 +305,6 @@ function getDeviceIcon(deviceLabel) {
     return Smartphone;
   }
   return Monitor;
-}
-
-/**
- * Get device name from user agent string or device label
- * @deprecated - device_label now comes from backend
- */
-function getDeviceName(userAgent) {
-  if (!userAgent) return 'Unknown Device';
-
-  // If it's a simple device label (not a full user agent string), return as-is
-  if (!userAgent.includes('/') && !userAgent.includes('Mozilla')) {
-    return userAgent;
-  }
-
-  const ua = userAgent.toLowerCase();
-
-  // Browser detection
-  let browser = 'Browser';
-  if (ua.includes('chrome') && !ua.includes('edge')) browser = 'Chrome';
-  else if (ua.includes('firefox')) browser = 'Firefox';
-  else if (ua.includes('safari') && !ua.includes('chrome')) browser = 'Safari';
-  else if (ua.includes('edge')) browser = 'Edge';
-
-  // OS detection
-  let os = '';
-  if (ua.includes('windows')) os = 'Windows';
-  else if (ua.includes('mac')) os = 'macOS';
-  else if (ua.includes('linux')) os = 'Linux';
-  else if (ua.includes('android')) os = 'Android';
-  else if (ua.includes('iphone') || ua.includes('ipad')) os = 'iOS';
-
-  return os ? `${browser} on ${os}` : browser;
 }
 
 /**

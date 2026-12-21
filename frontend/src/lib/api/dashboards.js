@@ -151,6 +151,7 @@ export const dashboardsApi = {
           v2Api.getBillingDashboardSummary({ signal }),
         ]);
         const appointments = unwrapV2List(appointmentsResponse).map(adaptV2AppointmentForDashboard);
+        const outstanding = billingResponse?.data?.outstanding_invoices ?? billingResponse?.data?.open_invoices;
         const checkedInCount = appointments.filter((appointment) => (
           appointment.status === 'checked_in' || appointment.status === 'checked-in'
         )).length;
@@ -161,7 +162,7 @@ export const dashboardsApi = {
           stats: {
             todays_appointments_count: appointments.length,
             checked_in_count: checkedInCount,
-            pending_payments_count: Number(billingResponse?.data?.open_invoices || 0),
+            pending_payments_count: Number.isSafeInteger(outstanding) && outstanding >= 0 ? outstanding : null,
           },
         };
       }

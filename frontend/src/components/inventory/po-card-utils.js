@@ -15,49 +15,56 @@ const STATUS_CONFIG = {
     label: 'Pending Approval',
     variant: 'outline',
     bgColor: 'bg-amber-500/10',
-    textColor: 'text-amber-500',
+    textColor: 'text-amber-800 dark:text-amber-300',
     borderColor: 'border-amber-500/30',
   },
   approved: {
     label: 'Approved',
     variant: 'default',
     bgColor: 'bg-emerald-500/10',
-    textColor: 'text-emerald-500',
+    textColor: 'text-emerald-800 dark:text-emerald-300',
     borderColor: 'border-emerald-500/30',
+  },
+  ordered: {
+    label: 'Ordered',
+    variant: 'outline',
+    bgColor: 'bg-sky-500/10',
+    textColor: 'text-sky-800 dark:text-sky-300',
+    borderColor: 'border-sky-500/30',
   },
   sent: {
     label: 'Sent to Supplier',
     variant: 'default',
     bgColor: 'bg-sky-500/10',
-    textColor: 'text-sky-500',
+    textColor: 'text-sky-800 dark:text-sky-300',
     borderColor: 'border-sky-500/30',
   },
   acknowledged: {
     label: 'Acknowledged',
     variant: 'default',
     bgColor: 'bg-sky-500/10',
-    textColor: 'text-sky-500',
+    textColor: 'text-sky-800 dark:text-sky-300',
     borderColor: 'border-sky-500/30',
   },
   receiving: {
     label: 'Receiving',
     variant: 'default',
     bgColor: 'bg-violet-500/10',
-    textColor: 'text-violet-500',
+    textColor: 'text-violet-800 dark:text-violet-300',
     borderColor: 'border-violet-500/30',
   },
   partially_received: {
     label: 'Partially Received',
     variant: 'default',
     bgColor: 'bg-amber-500/10',
-    textColor: 'text-amber-500',
+    textColor: 'text-amber-800 dark:text-amber-300',
     borderColor: 'border-amber-500/30',
   },
   received: {
     label: 'Received',
     variant: 'default',
     bgColor: 'bg-emerald-500/10',
-    textColor: 'text-emerald-500',
+    textColor: 'text-emerald-800 dark:text-emerald-300',
     borderColor: 'border-emerald-500/30',
   },
   closed: {
@@ -70,13 +77,16 @@ const STATUS_CONFIG = {
     label: 'Cancelled',
     variant: 'destructive',
     bgColor: 'bg-rose-500/10',
-    textColor: 'text-rose-500',
+    textColor: 'text-rose-800 dark:text-rose-300',
     borderColor: 'border-rose-500/30',
   },
 };
 
 export function getPOStatusConfig(status) {
-  return STATUS_CONFIG[status?.toLowerCase()] || STATUS_CONFIG.draft;
+  return STATUS_CONFIG[status?.toLowerCase()] || {
+    ...STATUS_CONFIG.draft,
+    label: status || 'Unknown',
+  };
 }
 
 export function formatPOCurrency(amount) {

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NoteDraftSessionProvider } from '../components/NoteDraftSessionProvider';
 import { clearPatientNoteDrafts, useStageNoteDraft, useWardDraftCounts } from '../noteDraftSession';
 import { webcrypto } from 'node:crypto';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -59,7 +59,7 @@ beforeEach(() => {
   const principal = { id: actorId, facility_id: facilityId, active_profile: 'hospital' }; const guard = bindNetworkAccessGuard({ transportScope: getV2ClientScopeKey(), authorityScope: authorizationIdentity(user), principal }); guard.update({ confirmed: true, decision: { classification: 'onsite', access_allowed: true, read_only: false, policy_version: 1 } }); activateWriteUncertainty(principal);
   server = structuredClone(detail); currentTemplate = structuredClone(template); mode = 'saved'; saved = null; writes = []; deny = false; denyHistory = false; denyVersion = false; pendingResolve = null; pendingReject = null; globalThis.fetch = vi.fn(serve); client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: 2 } } });
 });
-afterEach(() => { client.clear(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = originalRuntime; });
+afterEach(() => { cleanup(); client.clear(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); globalThis.fetch = originalFetch; window.__HMS_RUNTIME_CONFIG__ = originalRuntime; });
 function SessionHost({ context }) {
   const stage = useStageNoteDraft();
   const count = useWardDraftCounts(ids[21]);
@@ -229,6 +229,37 @@ it('requires fresh template owner capability rather than a generic manage permis
 it('retains inactive templates and searches on the server without raw search text in query keys', async () => {
   currentTemplate.is_active = false; mount('catalog'); const events = userEvent.setup(); fireEvent.keyDown(screen.getByRole('combobox', { name: 'Availability' }), { key: 'ArrowDown' }); fireEvent.click(await screen.findByRole('option', { name: 'Inactive', exact: true })); await screen.findByRole('button', { name: /Synthetic history template/ }); expect(globalThis.fetch.mock.calls.some(([url]) => new URL(url).searchParams.get('activity') === 'inactive')).toBe(true);
   fireEvent.change(screen.getByLabelText('Search template titles'), { target: { value: 'no match' } }); await events.click(screen.getByRole('button', { name: 'Search templates' })); await screen.findByText('No templates match this page and search.'); expect(globalThis.fetch.mock.calls.some(([url]) => new URL(url).searchParams.get('search') === 'no match')).toBe(true); expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.queryKey))).not.toContain('no match');
+});
+it('restores catalog focus after reading a template and removes stale details when applying search', async () => {
+  mount('catalog');
+  const events = userEvent.setup();
+  const item = await screen.findByRole('button', { name: /Synthetic history template/ });
+  await events.click(item);
+  expect(item).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('tab', { name: 'Current template' })).toHaveFocus();
+  await events.click(screen.getByRole('button', { name: 'Back to templates' }));
+  expect(item).toHaveFocus();
+  await events.click(item);
+  await screen.findByText('Synthetic starter');
+  fireEvent.change(screen.getByLabelText('Search template titles'), { target: { value: 'no match' } });
+  expect(screen.getByText(/apply the changed title/)).toBeVisible();
+  await events.click(screen.getByRole('button', { name: 'Search templates' }));
+  await screen.findByText('No templates match this page and search.');
+  expect(screen.queryByText('Synthetic starter')).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+it('brings template feedback and review confirmation into focus without saving automatically', async () => {
+  mount('catalog');
+  const events = userEvent.setup();
+  await events.click(screen.getByRole('button', { name: 'Create note template' }));
+  const review = screen.getByRole('button', { name: 'Review template before saving' });
+  await events.click(review);
+  expect(screen.getByRole('alert')).toHaveFocus();
+  await events.type(screen.getByLabelText('Template title'), 'Synthetic new template');
+  await events.click(review);
+  expect(screen.getByLabelText('I reviewed the complete template content and availability.')).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Save reviewed template' })).toBeDisabled();
+  expect(writes).toHaveLength(0);
 });
 it('preserves a pending template command across catalog dialog close and exact receipt recovery', async () => {
   mode = 'lost'; mount('catalog'); const events = userEvent.setup(); await events.click(screen.getByRole('button', { name: 'Create note template' })); fireEvent.change(screen.getByLabelText('Template title'), { target: { value: 'Synthetic new template' } }); await events.click(screen.getByRole('button', { name: 'Review template before saving' })); await events.click(screen.getByLabelText('I reviewed the complete template content and availability.')); await events.click(screen.getByRole('button', { name: 'Save reviewed template' })); await screen.findByRole('button', { name: 'Check original template result' }); const original = structuredClone(writes[0]); await events.click(screen.getAllByRole('button', { name: 'Close', exact: true }).at(0)); await screen.findByRole('button', { name: 'Review pending template change' }); expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); await events.click(screen.getByRole('button', { name: 'Review pending template change' })); await events.click(screen.getByRole('button', { name: 'Check original template result' })); await screen.findByText(/Template revision saved/); expect(writes).toEqual([original]); expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);

@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useAuth } from '@/lib/auth';
-import { Button } from '@/components/ui/button';
+import styles from '@/components/ui/public-control-styles';
 import { dismissFactorRequirement, getFactorRequirement, subscribeFactorRequirement } from '@/shared/lib/factorRequiredSignal';
 import { useAuthScope } from './useAuthScope';
 
@@ -30,6 +30,9 @@ export function IdentityVerificationLoader({ load = loadNotice }) {
   const failed = state?.scope === scope && state.failed;
   return <aside role={failed ? 'alert' : 'status'} className="mx-auto my-3 max-w-3xl rounded-xl border bg-card p-4 text-sm">
     <p>{failed ? 'Identity verification could not be loaded. Your open workflow has been kept. Check the connection and try again.' : 'Loading identity verification…'}</p>
-    <div className="mt-3 flex gap-3">{failed && <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>Retry loading verification</Button>}<Button type="button" variant="ghost" onClick={dismissFactorRequirement}>Dismiss</Button></div>
+    <div className="mt-3 flex flex-wrap gap-3">
+      {failed && <button type="button" data-slot="button" className={styles.verification} onClick={() => setAttempt((value) => value + 1)}>Retry loading verification</button>}
+      <button type="button" data-slot="button" className={styles.dismiss} onClick={dismissFactorRequirement}>Dismiss</button>
+    </div>
   </aside>;
 }

@@ -81,6 +81,27 @@ it('discovers an emergency row without any socket event on a slow connection', a
   expect(screen.queryByText('New triage row')).toBeInTheDocument();
 });
 
+it.each([true, false])('shows only a fresh facility count on the doctor dashboard (stale: %s)', async (stale) => {
+  const original = { features: user.accessContext.features, capabilities: user.adminAccess.capabilities };
+  user.accessContext.features = [...original.features, 'appointments'];
+  user.adminAccess.capabilities = [...original.capabilities, 'appointment.view'];
+  try {
+    v2Api.getDashboardSnapshot.mockResolvedValueOnce({
+      data: { metrics: [{ key: 'waiting_visits', value: 4 }] },
+      meta: { ...snapshot.meta, is_stale: stale },
+    });
+    mount(DoctorDashboard);
+    await tick(100);
+    expect(screen.getByRole('link', { name: 'Open clinics' })).toHaveAttribute('href', '/care-areas/outpatient');
+    expect(screen.queryByText('4') !== null).toBe(!stale);
+    expect(screen.queryByText(/Waiting count unavailable/) !== null).toBe(stale);
+    expect(screen.queryByText(/No upcoming appointments/i)).not.toBeInTheDocument();
+  } finally {
+    user.accessContext.features = original.features;
+    user.adminAccess.capabilities = original.capabilities;
+  }
+});
+
 it('retains the adaptive doctor snapshot deadline after a projection hint', async () => {
   const read = v2Api.getDashboardSnapshot;
   mount(DoctorDashboard);

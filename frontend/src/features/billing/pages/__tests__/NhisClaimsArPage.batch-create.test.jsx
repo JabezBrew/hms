@@ -70,7 +70,9 @@ describe('NHIS batch creation through the active page', () => {
     const user = await open();
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('checkbox', { name: 'Select claim TERMINAL' })).toBeDisabled();
-    await user.click(screen.getByRole('checkbox', { name: 'Select claim DRAFT-PAGE-1' }));
+    const firstClaim = within(dialog).getByRole('checkbox', { name: 'Select claim DRAFT-PAGE-1' });
+    expect(firstClaim).toHaveAccessibleDescription(/Patient code SYNTHETIC.*draft.*80\.00/);
+    await user.click(firstClaim);
     expect(writes()).toHaveLength(0);
     await user.click(within(dialog).getByRole('button', { name: 'Go to next page' }));
     await screen.findByRole('checkbox', { name: 'Select claim DRAFT-PAGE-2' });

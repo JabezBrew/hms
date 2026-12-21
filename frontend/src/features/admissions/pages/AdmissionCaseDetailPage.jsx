@@ -1,6 +1,5 @@
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check-big.js'
-import BedDouble from 'lucide-react/dist/esm/icons/bed-double.js'
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js'
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js'
 import { useMemo, useState } from 'react'
@@ -40,7 +39,7 @@ function formatDateTime(value) {
     return 'Not set'
   }
   try {
-    return format(new Date(value), 'PPP p')
+    return format(new Date(value), 'dd MMM yyyy, HH:mm')
   } catch {
     return 'Not set'
   }
@@ -96,10 +95,10 @@ function AdmissionCaseHeaderActions({ admissionCase, cancelCase, onNavigate, can
 
 function AdmissionCaseHeaderBadges({ admissionCase }) {
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      {admissionCase.medical_record_number && <span className="font-mono text-sm text-muted-foreground [overflow-wrap:anywhere]">MRN {admissionCase.medical_record_number}</span>}
       <AdmissionStatusBadge status={admissionCase.status} />
       {admissionCase.active_reservation && <Badge variant="outline">Bed Reserved</Badge>}
-      {admissionCase.admission_id && <Badge variant="outline">Activated</Badge>}
     </div>
   )
 }
@@ -107,29 +106,31 @@ function AdmissionCaseHeaderBadges({ admissionCase }) {
 function SummaryField({ label, value }) {
   return (
     <div>
-      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1 text-sm">{value}</p>
+      <p className="text-sm text-muted-foreground">{label}</p>
+      <p className="text-sm font-medium [overflow-wrap:anywhere]">{value}</p>
     </div>
   )
 }
 
 function AdmissionCaseSummaryCard({ admissionCase }) {
+  const reserved = isRustV2ApiMode() && admissionCase.active_reservation
+  const placement = admissionCase.requested_bed_label || admissionCase.requested_ward_name || 'Not assigned'
   return (
-    <Card>
-      <CardHeader>
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle>Admission Summary</CardTitle>
-        <CardDescription>Request timing, placement state, and activation status.</CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-4 md:grid-cols-4">
-        <SummaryField label="Requested" value={formatDateTime(admissionCase.requested_at)} />
+      <CardContent className="grid grid-cols-[repeat(auto-fit,minmax(min(11rem,100%),1fr))] gap-3 px-4">
         <SummaryField
-          label="Requested Placement"
-          value={admissionCase.requested_bed_label || admissionCase.requested_ward_name || 'Not assigned'}
+          label={reserved ? 'Reserved bed' : 'Placement'}
+          value={reserved?.bed_number ? [reserved.ward_name, `Bed ${reserved.bed_number}`].filter(Boolean).join(' · ') : placement}
         />
-        {admissionCase.discharged_at
-          ? <SummaryField label="Discharged" value={formatDateTime(admissionCase.discharged_at)} />
-          : <SummaryField label="Ready for Activation" value={formatDateTime(admissionCase.ready_for_activation_at)} />}
-        <SummaryField label="Activated" value={formatDateTime(admissionCase.activated_at)} />
+        <SummaryField label="Requested" value={formatDateTime(admissionCase.requested_at)} />
+        {admissionCase.ready_for_activation_at && admissionCase.ready_for_activation_at !== admissionCase.requested_at && (
+          <SummaryField label="Ready for activation" value={formatDateTime(admissionCase.ready_for_activation_at)} />
+        )}
+        {admissionCase.activated_at && <SummaryField label="Activated" value={formatDateTime(admissionCase.activated_at)} />}
+        {admissionCase.discharged_at && <SummaryField label="Discharged" value={formatDateTime(admissionCase.discharged_at)} />}
       </CardContent>
     </Card>
   )
@@ -137,7 +138,7 @@ function AdmissionCaseSummaryCard({ admissionCase }) {
 
 function ReservedBedPanel({ reservation }) {
   return (
-    <div className="rounded-lg border border-border bg-muted/30 p-4">
+    <div className="text-sm">
       <p className="font-medium">{reservation.ward_name} · Bed {reservation.bed_number}</p>
       {reservation.reserved_at && (
         <p className="mt-1 text-sm text-muted-foreground">Reserved at {formatDateTime(reservation.reserved_at)}</p>
@@ -155,20 +156,16 @@ function AdmissionPlacementCard({
   reserveBed,
   selectedBed,
 }) {
-  if (admissionCase.admission_id) {
+  if (admissionCase.admission_id || (isRustV2ApiMode() && admissionCase.active_reservation)) {
     return null
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <BedDouble className="size-5" />
-          Placement
-        </CardTitle>
-        <CardDescription>Reserve a bed before activating the ward admission.</CardDescription>
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle>{admissionCase.active_reservation ? 'Reserved bed' : 'Choose a bed'}</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 px-4">
         {admissionCase.active_reservation ? (
           <ReservedBedPanel reservation={admissionCase.active_reservation} />
         ) : (
@@ -199,8 +196,8 @@ function AdmissionActivationCard({ admissionCase, activateCase, canActivateAdmis
   const automaticBed = isRustV2ApiMode() && !admissionCase.active_reservation
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="flex-row flex-wrap items-center justify-between gap-3 p-4">
+      <CardHeader className="min-w-0 flex-[1_1_20rem] px-0">
         <CardTitle>Ward Activation</CardTitle>
         <CardDescription>
           {automaticBed
@@ -210,7 +207,7 @@ function AdmissionActivationCard({ admissionCase, activateCase, canActivateAdmis
             : 'Activate this case to start the inpatient stay.'}
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-0">
         <Button onClick={() => activateCase.mutateAsync({ caseId: admissionCase.id, data: {} })} disabled={activateCase.isPending || (automaticBed && awaitingReservation)}>
           Activate Admission
         </Button>
@@ -231,8 +228,8 @@ function AdmissionIntakeCard({
   }
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle>Finish Admission Intake</CardTitle>
         <CardDescription>Close the admission case after the required intake tasks are complete.</CardDescription>
       </CardHeader>
@@ -250,14 +247,9 @@ function AdmissionIntakeCard({
 
 function AdmissionTaskReviewNotice() {
   return (
-    <div className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
-      <p className="font-mono text-xs uppercase tracking-wide">
-        Admission task review
-      </p>
-      <p className="mt-1">
-        Admission task clearance and intake completion are not available for this deployment yet.
-      </p>
-    </div>
+    <p className="text-sm text-muted-foreground">
+      Admission task clearance and intake completion are not available for this deployment yet.
+    </p>
   )
 }
 
@@ -337,16 +329,20 @@ function AdmissionTasksCard({
   onTaskComplete,
   userType,
 }) {
+  if (!admissionTaskMutationsAvailable && !admissionCase.tasks?.length) {
+    if (['discharged', 'cancelled'].includes(admissionCase.status)) return null
+    return <AdmissionTaskReviewNotice />
+  }
   return (
-    <Card>
-      <CardHeader>
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle className="flex items-center gap-2">
           <ClipboardList className="size-5" />
           Tasks
         </CardTitle>
         <CardDescription>{admissionTaskMutationsAvailable ? 'Blocking tasks must clear before activation or intake completion. Advisory tasks stay visible but do not block.' : 'System clearance and intake tasks remain separate from nonblocking admission follow-up in Patient Chronicle.'}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 px-4">
         {!admissionTaskMutationsAvailable && <AdmissionTaskReviewNotice />}
         {(admissionCase.tasks || []).map((task) => (
           <AdmissionTaskItem
@@ -480,7 +476,6 @@ function AdmissionCaseDetail({ caseId, user }) {
       {pageMeta}
       <PageHeader
         title={admissionCase.patient_name || 'Admission Case'}
-        description={admissionCase.medical_record_number ? `MRN ${admissionCase.medical_record_number}` : undefined}
         actions={(
           <AdmissionCaseHeaderActions
             admissionCase={admissionCase}
@@ -495,7 +490,7 @@ function AdmissionCaseDetail({ caseId, user }) {
         <AdmissionCaseHeaderBadges admissionCase={admissionCase} />
       </PageHeader>
 
-      <div className="space-y-6 p-6">
+      <div className="space-y-4 p-3 sm:p-4">
         <AdmissionCaseSummaryCard admissionCase={admissionCase} />
 
         {canChangeCase && (

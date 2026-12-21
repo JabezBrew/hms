@@ -172,10 +172,12 @@ function ChartCard({ children, description, title }) {
 
 function EmptyAnalyticsState({ body, title }) {
   return (
-    <div className="flex min-h-[260px] flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-6 py-10 text-center">
-      <CircleAlert className="mb-3 size-6 text-muted-foreground" />
-      <p className="font-heading text-sm font-semibold text-foreground">{title}</p>
-      <p className="mt-1 max-w-xl text-sm text-muted-foreground">{body}</p>
+    <div className="flex items-start gap-3 rounded-lg bg-muted/30 p-4">
+      <CircleAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <div>
+        <p className="font-heading text-sm font-semibold text-foreground">{title}</p>
+        <p className="mt-1 max-w-xl text-sm text-muted-foreground">{body}</p>
+      </div>
     </div>
   );
 }
@@ -319,7 +321,7 @@ function buildTrendLineOption({ occupancyData, selectedWard, wards }) {
 function TrendStatsTable({ occupancyData, rows, selectedWard, wards, rangeRate }) {
   if (occupancyData.length === 0) {
     return (
-      <Table>
+      <Table stickyColumn={1}>
         <TableHeader>
           <TableRow>
             <TableHead>Ward</TableHead>
@@ -346,7 +348,7 @@ function TrendStatsTable({ occupancyData, rows, selectedWard, wards, rangeRate }
   const names = selectedWardName ? [selectedWardName] : [...getTrendMetricKeys(occupancyData), 'Overall'];
 
   return (
-    <Table>
+    <Table stickyColumn={1}>
       <TableHeader>
         <TableRow>
           <TableHead>Ward</TableHead>
@@ -574,7 +576,7 @@ export function LengthOfStayPanel({
 
       <ChartCard title="Length of Stay Analysis">
         <ScrollArea className="max-h-[320px]">
-          <Table>
+          <Table stickyColumn={1}>
             <TableHeader>
               <TableRow>
                 <TableHead>Ward</TableHead>
@@ -693,7 +695,7 @@ export function UtilizationPanel({
 
       <ChartCard title="Ward Utilization Metrics">
         <ScrollArea className="max-h-[360px]">
-          <Table>
+          <Table stickyColumn={1}>
             <TableHeader>
               <TableRow>
                 <TableHead>Ward</TableHead>
@@ -828,7 +830,7 @@ export function AdmissionsPanel({
 
       <ChartCard title="Admission Statistics">
         <ScrollArea className="max-h-[320px]">
-          <Table>
+          <Table stickyColumn={1}>
             <TableHeader>
               <TableRow>
                 <TableHead>Ward</TableHead>

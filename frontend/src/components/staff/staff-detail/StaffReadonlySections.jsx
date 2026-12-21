@@ -9,11 +9,11 @@ export function StaffReadonlySections({ staff, view }) {
     <>
       {view.isPractitioner && view.practitionerId ? (
         <section>
-          <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
+          <h2 className="font-heading text-base font-semibold text-foreground mb-2 flex items-center gap-2">
             <Building2 className="size-5 text-muted-foreground" />
             Ward Assignments
           </h2>
-          <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
+          <div className="p-4 rounded-xl bg-card border border-border">
             <StaffWardAssignments
               practitionerId={view.practitionerId}
               practitionerName={view.fullName}
@@ -23,7 +23,7 @@ export function StaffReadonlySections({ staff, view }) {
       ) : null}
 
       <section>
-        <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
+        <h2 className="font-heading text-base font-semibold text-foreground mb-2 flex items-center gap-2">
           <History className="size-5 text-muted-foreground" />
           Activity Log
         </h2>

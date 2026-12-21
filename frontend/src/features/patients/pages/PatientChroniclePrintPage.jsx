@@ -14,6 +14,7 @@ import { useChronicleContext } from '@/hooks/useChronicleContext';
 import { fetchAllTimelineEntries, timelineKeys } from '@/hooks/useTimelineQueries';
 import { useAuth } from '@/lib/auth';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
+import { normalizeScalarVitals, scalarVital } from '@/features/patients/chronicle/scalarVitals';
 import { resolvePatientDisplayName } from '@/features/patients/utils/resolvePatientDisplayName';
 import {
   CHRONICLE_ALL_VISITS,
@@ -136,6 +137,16 @@ function normalizeTimelineEntryForPrint(entry) {
   }
 
   if (entry?.entry_type === 'vitals' && entry.data) {
+    const vital = scalarVital(entry.data);
+    if (vital) {
+      const generatedSummary = [entry.data.entry_type, entry.data.value, entry.data.unit].filter(Boolean).join(' ');
+      return {
+        ...entry,
+        title: entry.title && entry.title !== 'Vital sign' ? entry.title : vital.name,
+        content: entry.content === generatedSummary ? '' : entry.content,
+        data: { measurement: [vital.value, vital.unit].map(compactValue).filter(Boolean).join(' '), notes: entry.data.notes },
+      };
+    }
     return {
       ...entry,
       type: 'vitals',
@@ -269,16 +280,31 @@ function getMedicationLine(entry) {
   ]).join(' | ');
 }
 
+function getAllergyLabel(item) {
+  if (!item || typeof item !== 'object') return formatValue(item);
+  return [
+    item.substance || item.allergen || item.name || item.label || 'Unspecified allergen',
+    item.severity && titleize(item.severity),
+    item.reaction,
+    item.status && titleize(item.status),
+  ].filter(Boolean).join(' · ');
+}
+
 function getVitalsLine(entry) {
   const data = entry.data || {};
-  return uniqueValues([
-    data.blood_pressure && `BP ${data.blood_pressure}`,
-    data.heart_rate && `HR ${data.heart_rate}`,
-    data.temperature && `Temp ${data.temperature}`,
-    data.oxygen_saturation && `SpO2 ${data.oxygen_saturation}`,
-    data.respiratory_rate && `RR ${data.respiratory_rate}`,
-    data.pain_level && `Pain ${data.pain_level}`,
-  ]).join(' | ');
+  if (data.measurement) return data.measurement;
+  return [
+    ['BP', data.blood_pressure],
+    ['HR', data.heart_rate],
+    ['Temp', data.temperature],
+    ['SpO2', data.oxygen_saturation],
+    ['RR', data.respiratory_rate],
+    ['Weight', data.weight],
+    ['Pain', data.pain_level],
+  ].flatMap(([label, value]) => {
+    const measurement = compactValue(value);
+    return measurement ? [`${label} ${measurement}`] : [];
+  }).join(' | ');
 }
 
 function getLabLine(entry) {
@@ -407,9 +433,9 @@ function SupportingFields({ fields, isNote }) {
       {fields.map(([key, value]) => (
         <div
           key={key}
-          className={isNote ? 'border-l-2 border-neutral-300 pl-3' : 'grid grid-cols-[7.5rem_1fr] gap-2 border-t border-neutral-200 pt-1.5'}
+          className={isNote ? 'border-l-2 border-neutral-300 pl-3' : 'grid gap-x-2 border-t border-neutral-200 pt-1.5 sm:grid-cols-[7rem_minmax(0,1fr)]'}
         >
-          <dt className="font-mono text-[9px] uppercase tracking-[0.12em] text-neutral-500">
+          <dt className="font-mono text-[11px] uppercase tracking-[0.08em] text-neutral-600">
             {titleize(key)}
           </dt>
           <dd className="whitespace-pre-wrap text-[12px] leading-5 text-neutral-900">
@@ -435,7 +461,7 @@ function LabResults({ results }) {
   return (
     <table className="mt-1 w-full border-collapse text-left text-[11px] leading-4">
       <thead>
-        <tr className="border-b border-neutral-300 font-mono text-[9px] uppercase tracking-[0.1em] text-neutral-500">
+        <tr className="border-b border-neutral-300 font-mono text-[11px] uppercase tracking-[0.1em] text-neutral-600">
           <th className="py-1 pr-2 font-normal">Test</th>
           <th className="py-1 pr-2 font-normal">Result</th>
           <th className="py-1 pr-2 font-normal">Reference</th>
@@ -447,7 +473,7 @@ function LabResults({ results }) {
           const resultValue = [
             result.value ?? result.result_value ?? result.numeric_value,
             result.unit,
-          ].filter(Boolean).join(' ');
+          ].map(compactValue).filter(Boolean).join(' ');
           const flag = result.abnormal_flag || result.flag || result.status_display || result.status;
 
           return (
@@ -480,10 +506,10 @@ function PrintEntry({ entry }) {
 
   return (
     <article className="print-entry border-t border-neutral-200 py-3 first:border-t-0">
-      <div className="grid gap-2 sm:grid-cols-[8.5rem_1fr_9rem]">
-        <div className="font-mono text-[10px] leading-5 text-neutral-600">
+      <div className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_6.5rem]">
+        <div className="font-mono text-[11px] leading-5 text-neutral-600">
           <time>{formatDateTime(entry.timestamp)}</time>
-          {entry.author && <div className="text-neutral-500">{entry.author}</div>}
+          {entry.author && <div className="text-neutral-600">{entry.author}</div>}
         </div>
         <div>
           <h4 className="text-[14px] font-semibold leading-5 text-neutral-950">
@@ -501,7 +527,7 @@ function PrintEntry({ entry }) {
           )}
           <SupportingFields fields={supportingFields} isNote={isNote} />
         </div>
-        <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-neutral-500 sm:text-right">
+        <div className="font-mono text-[11px] uppercase tracking-[0.08em] text-neutral-600 sm:text-right">
           {titleize(entry.type || entry.entry_type)}
         </div>
       </div>
@@ -520,12 +546,12 @@ function EncounterSection({ encounter, entries }) {
         <div className="grid gap-3 sm:grid-cols-[1fr_14rem]">
           <div>
             <h3 className="text-[14px] font-semibold leading-5 text-neutral-950">{titleize(encounterType)}</h3>
-            <p className="font-mono text-[10px] text-neutral-600">
+            <p className="font-mono text-[11px] text-neutral-600">
               {formatDate(encounter?.start_time)}
               {encounter?.end_time ? ` to ${formatDate(encounter.end_time)}` : ''}
             </p>
           </div>
-          <div className="font-mono text-[10px] leading-5 text-neutral-600 sm:text-right">
+          <div className="font-mono text-[11px] leading-5 text-neutral-600 sm:text-right">
             {encounter?.status && <div>{titleize(encounter.status)}</div>}
             {practitioner && <div>{practitioner}</div>}
             {location && <div>{location}</div>}
@@ -541,20 +567,21 @@ function EncounterSection({ encounter, entries }) {
   );
 }
 
-function SummaryList({ title, items, getLabel }) {
+function SummaryList({ title, items, getLabel, measuredAt }) {
   return (
     <section className="break-inside-avoid border border-neutral-300">
-      <h3 className="border-b border-neutral-300 bg-neutral-50 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-neutral-600">
+      <h3 className="border-b border-neutral-300 bg-neutral-50 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-neutral-600">
         {title}
       </h3>
+      {measuredAt && <p className="px-3 pt-2 font-mono text-[11px] text-neutral-600">{formatDateTime(measuredAt)}</p>}
       {items.length > 0 ? (
-        <ul className="space-y-1.5 px-3 py-2 text-[12px] leading-5 text-neutral-900">
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-[12px] leading-5 text-neutral-900">
           {items.map((item, index) => (
-            <li key={item.id || index}>{getLabel(item)}</li>
+            <li key={item.id || index} className={measuredAt ? undefined : 'w-full'}>{getLabel(item)}</li>
           ))}
         </ul>
       ) : (
-        <p className="px-3 py-2 text-[12px] text-neutral-500">{EMPTY_VALUE}</p>
+        <p className="px-3 py-2 text-[12px] text-neutral-600">{EMPTY_VALUE}</p>
       )}
     </section>
   );
@@ -628,7 +655,12 @@ export default function PatientChroniclePrintPage() {
   }, [activeEncounter, encounters, resolvedVisitScope]);
   const allergies = chronicleContext?.allergies || [];
   const medications = chronicleContext?.active_medications || [];
-  const latestVitals = chronicleContext?.latest_vitals ? [chronicleContext.latest_vitals] : [];
+  const measurements = chronicleContext?.summaries?.vitals;
+  const scalarVitals = Array.isArray(measurements) ? normalizeScalarVitals(measurements) : [];
+  const measuredAt = scalarVitals.every(item => item.timestamp === scalarVitals[0].timestamp)
+    ? scalarVitals[0]?.timestamp : null;
+  const latestVitals = Array.isArray(measurements) ? scalarVitals
+    : chronicleContext?.latest_vitals ? [chronicleContext.latest_vitals] : [];
   const isLoading = isPatientLoading || isContextLoading || areEncountersLoading || timelineQuery.isLoading;
   const error = patientError || contextError || timelineQuery.error;
 
@@ -669,6 +701,7 @@ export default function PatientChroniclePrintPage() {
             max-width: none !important;
             box-shadow: none !important;
           }
+          .print-entry tr,
           .print-entry-data,
           .print-section-header {
             break-inside: avoid;
@@ -676,8 +709,8 @@ export default function PatientChroniclePrintPage() {
           }
         }
       `}</style>
-      <div className="min-h-screen bg-neutral-100 py-6 text-neutral-950 print:bg-white print:py-0">
-        <div className="no-print @container mx-auto mb-4 flex max-w-5xl items-center justify-between px-4">
+      <div className="min-h-screen bg-background py-3 text-foreground sm:py-6 print:bg-white print:py-0">
+        <div className="no-print @container mx-auto mb-3 flex max-w-5xl flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
           <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="font-mono text-xs">
             <ArrowLeft className="mr-2 size-4" />
             Back
@@ -689,7 +722,7 @@ export default function PatientChroniclePrintPage() {
           </Button>
         </div>
 
-        <main className="print-document mx-auto max-w-5xl bg-white p-7 shadow-sm print:p-0">
+        <main className="print-document mx-auto max-w-5xl bg-white p-4 text-neutral-950 shadow-sm [overflow-wrap:anywhere] sm:p-7 print:p-0">
           {isLoading ? (
             <div className="space-y-6">
               <Skeleton className="h-16 w-2/3" />
@@ -713,12 +746,12 @@ export default function PatientChroniclePrintPage() {
           ) : (
             <article className="space-y-5">
               <header className="border-b-2 border-neutral-950 pb-4">
-                <div className="grid gap-5 sm:grid-cols-[1fr_18rem]">
+                <div className="grid gap-2 sm:grid-cols-[1fr_18rem] sm:gap-5">
                   <div>
-                    <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-500">
+                    <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-600">
                       Patient Chronicle
                     </p>
-                    <h1 className="mt-1 text-3xl font-semibold leading-tight tracking-tight text-neutral-950">
+                    <h1 className="mt-1 font-display text-3xl leading-tight tracking-tight text-neutral-950">
                       {patientDetails.name}
                     </h1>
                   </div>
@@ -731,19 +764,19 @@ export default function PatientChroniclePrintPage() {
 
                 <dl className="mt-4 grid grid-cols-2 border border-neutral-300 text-[12px] sm:grid-cols-4">
                   <div>
-                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-neutral-500">MRN</dt>
+                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-neutral-600">MRN</dt>
                     <dd className="px-3 py-2 font-mono">{patientDetails.mrn}</dd>
                   </div>
                   <div className="border-l border-neutral-200">
-                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-neutral-500">DOB</dt>
+                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-neutral-600">DOB</dt>
                     <dd className="px-3 py-2">{formatDate(patientDetails.dateOfBirth)}</dd>
                   </div>
                   <div className="border-l border-neutral-200">
-                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-neutral-500">Sex</dt>
+                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-neutral-600">Sex</dt>
                     <dd className="px-3 py-2">{titleize(patientDetails.gender)}</dd>
                   </div>
                   <div className="border-l border-neutral-200">
-                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-neutral-500">Location</dt>
+                    <dt className="border-b border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-neutral-600">Location</dt>
                     <dd className="px-3 py-2">{patientDetails.location}</dd>
                   </div>
                 </dl>
@@ -753,7 +786,7 @@ export default function PatientChroniclePrintPage() {
                 <SummaryList
                   title="Allergies"
                   items={allergies}
-                  getLabel={(item) => formatValue(item)}
+                  getLabel={getAllergyLabel}
                 />
                 <SummaryList
                   title="Active Medications"
@@ -767,12 +800,11 @@ export default function PatientChroniclePrintPage() {
                 <SummaryList
                   title="Recent Vitals"
                   items={latestVitals}
-                  getLabel={(item) => [
-                    item.blood_pressure && `BP ${item.blood_pressure}`,
-                    item.heart_rate && `HR ${item.heart_rate}`,
-                    item.temperature && `Temp ${item.temperature}`,
-                    item.oxygen_saturation && `SpO2 ${item.oxygen_saturation}`,
-                  ].filter(Boolean).join(' | ') || EMPTY_VALUE}
+                  measuredAt={measuredAt}
+                  getLabel={(item) => scalarVitals.length
+                    ? <><span className="font-mono">{item.name} {item.value} {item.unit}</span>{' '}
+                      {!measuredAt && <span className="text-[11px] text-neutral-600">{formatDateTime(item.timestamp)}</span>}</>
+                    : getVitalsLine({ data: item }) || EMPTY_VALUE}
                 />
               </section>
 
@@ -780,7 +812,7 @@ export default function PatientChroniclePrintPage() {
                 <div className="flex flex-wrap items-end justify-between gap-3 border-b border-neutral-300 pb-2">
                   <div>
                     <h2 className="text-lg font-semibold leading-tight text-neutral-950">Timeline</h2>
-                    <p className="mt-0.5 font-mono text-[10px] text-neutral-600">
+                    <p className="mt-0.5 font-mono text-[11px] text-neutral-600">
                       {timelineQuery.data?.count ?? entries.length} entries
                       {requestedType !== 'all' ? ` | ${titleize(requestedType)}` : ''}
                       {requestedSearch ? ` | Search: ${requestedSearch}` : ''}
@@ -789,7 +821,7 @@ export default function PatientChroniclePrintPage() {
                 </div>
 
                 {groupedEntries.grouped.length === 0 && groupedEntries.unlinked.length === 0 ? (
-                  <p className="text-sm text-neutral-500">No chronicle entries found for this print scope.</p>
+                  <p className="text-sm text-neutral-600">No chronicle entries found for this print scope.</p>
                 ) : (
                   <div className="space-y-4">
                     {groupedEntries.grouped.map(({ encounter, entries: encounterEntries }) => (

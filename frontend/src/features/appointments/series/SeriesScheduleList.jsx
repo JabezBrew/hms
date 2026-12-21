@@ -218,8 +218,11 @@ export function SeriesScheduleListEntry({ context, scope }) {
   const [busy, setBusy] = useState(false);
   return <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}>
     <DialogTrigger asChild><Button type="button" variant="outline">Scheduled bookings</Button></DialogTrigger>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-      <DialogHeader><DialogTitle>Scheduled bookings</DialogTitle><DialogDescription>Your reviewed plans for {context.patientName || 'the selected patient'}.</DialogDescription></DialogHeader>
+    <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-[min(42rem,calc(100%-2rem))]">
+      <DialogHeader className="text-left">
+        <DialogTitle className="pr-6">Scheduled bookings</DialogTitle>
+        <DialogDescription className="[overflow-wrap:anywhere]">Your reviewed plans for {context.patientName || 'the selected patient'}.</DialogDescription>
+      </DialogHeader>
       {open && <ScheduleList scope={scope} patientId={context.patientId} onBusy={setBusy} />}
     </DialogContent>
   </Dialog>;

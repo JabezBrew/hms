@@ -1,1 +1,1 @@
-export { WardDashboard } from '@/components/wards/WardDashboard';
+export { WardDashboard, WardDashboardHeader } from '@/components/wards/WardDashboard';

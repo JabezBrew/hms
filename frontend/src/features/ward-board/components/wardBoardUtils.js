@@ -147,6 +147,50 @@ export function getPatientStatus(patient) {
   return String(raw).replace(/_/g, ' ');
 }
 
+// Keep derived fluid conditions distinct from manual safety alerts.
+export function getBoardSafetyItems(patients) {
+  return patients.flatMap((patient) => {
+    const active = asCount(patient?.active_alert_count);
+    const critical = asCount(patient?.critical_alert_count);
+    const fluid = asCount(patient?.fluid_condition_count);
+    const fluidCritical = asCount(patient?.fluid_critical_count);
+    if (!active && !critical && !fluid && !fluidCritical) return [];
+    const alerts = critical ? `${critical} critical` : active ? `${active} active` : '';
+    const conditions = fluidCritical ? `${fluidCritical} critical fluid` : fluid ? `${fluid} fluid` : '';
+    return [{
+      key: getPatientId(patient),
+      label: getPatientName(patient),
+      bed: getPatientBed(patient),
+      badge: [alerts, conditions].filter(Boolean).join(' · '),
+      critical: Boolean(critical || fluidCritical),
+    }];
+  });
+}
+
+// The Due Work view includes open nursing tasks even before they are overdue.
+// Keep overdue work and due medications ahead of other open work in previews.
+export function getBoardDueWorkItems(patients) {
+  const overdue = [];
+  const medications = [];
+  const open = [];
+  for (const patient of patients) {
+    const late = getPatientOverdueTaskCount(patient);
+    const due = getPatientDueMedicationCount(patient);
+    const tasks = getPatientTaskCount(patient);
+    if (!late && !due && !tasks) continue;
+    const item = {
+      key: getPatientId(patient),
+      bed: getPatientBed(patient),
+      label: getPatientName(patient),
+      dueAt: !late && due ? patient.next_due_medication_at : patient.next_nursing_task_due_at,
+    };
+    if (late) overdue.push({ ...item, critical: true, badge: `${late} overdue`, title: 'Overdue nursing task' });
+    else if (due) medications.push({ ...item, badge: `${due} ${due === 1 ? 'med' : 'meds'} due`, title: 'Medication due' });
+    else open.push({ ...item, badge: `${tasks} open`, title: 'Open nursing task' });
+  }
+  return [...overdue, ...medications, ...open];
+}
+
 export function getPatientUrgency(patient) {
   if (asCount(patient?.critical_alert_count) > 0 || asCount(patient?.fluid_critical_count) > 0 || asCount(patient?.critical_unverified_result_count) > 0) {
     return 'critical';
@@ -373,7 +417,7 @@ export function getAbnormalResults(boardData, patients) {
       });
     }
   });
-  return list.slice(0, 5);
+  return list;
 }
 
 export function getDischargeBlockerList(boardData, patients) {
@@ -399,7 +443,7 @@ export function getDischargeBlockerList(boardData, patients) {
       });
     }
   });
-  return list.slice(0, 7);
+  return list;
 }
 
 export function getTaskId(task) {

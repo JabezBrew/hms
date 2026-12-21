@@ -1,4 +1,4 @@
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -31,6 +31,7 @@ import {
   useRejectRequisition,
   useConvertRequisitionToPO,
 } from '@/features/inventory/hooks';
+import { stockRequestStatus } from './StockRequestColumn';
 import { toast } from 'sonner';
 import { format, parseISO } from 'date-fns';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
@@ -99,8 +100,8 @@ function RequisitionDetailLoadingState() {
           <Skeleton className="h-5 w-48 mt-2" />
         </div>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
           <Skeleton className="h-64" />
           <Skeleton className="h-48" />
         </div>
@@ -165,15 +166,15 @@ function RequisitionDetailHeader({
   return (
     <PageHeader
       title={(
-        <span className="flex items-center gap-3">
-          <span>{requisition.requisition_number || `REQ-${id}`}</span>
-          <Badge className={cn('text-xs', statusConfig.bgColor, statusConfig.color)}>
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="[overflow-wrap:anywhere]">{requisition.requisition_number || requisition.requesting_location_name || `REQ-${id.slice(0, 8)}`}</span>
+          <Badge className={cn('text-xs', statusConfig.bgColor, statusConfig.textColor ?? statusConfig.color)}>
             {statusConfig.label}
           </Badge>
         </span>
       )}
       description={(
-        <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-3 text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <Calendar className="size-4" />
             <span className="text-sm">
@@ -185,10 +186,10 @@ function RequisitionDetailHeader({
           <Badge variant="outline" className={cn('text-xs', priorityConfig.color)}>
             {priorityConfig.label} Priority
           </Badge>
-        </div>
+        </span>
       )}
       actions={(
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {canApprove && (
             <>
               <Button variant="outline" onClick={onRejectOpen}>
@@ -213,7 +214,7 @@ function RequisitionDetailHeader({
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon">
+              <Button variant="outline" size="icon" aria-label="Requisition actions">
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -251,10 +252,9 @@ function RequisitionConversionNotice({ requisitionConversionAvailable, status })
   }
 
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      Requisition conversion to purchase order is not available in Rust V2 mode yet.
-      Create purchase orders directly until the generated /api/v2 stock requisition
-      conversion contract exists.
+    <div className="rounded-lg border bg-muted/40 px-4 py-3 text-sm">
+      This stock request cannot be converted into a purchase order.{' '}
+      <Link to="/inventory/procurement" className="text-primary underline underline-offset-2">Open purchase requisitions</Link>
     </div>
   );
 }
@@ -366,8 +366,31 @@ function RequisitionRejectionReasonCard({ requisition }) {
 
 function RequisitionMainContent({ requisition, items, totalAmount }) {
   return (
-    <div className="lg:col-span-2 space-y-6">
-      <RequisitionItemsCard items={items} totalAmount={totalAmount} />
+    <div className="min-w-0 space-y-4 lg:col-span-2">
+      {isRustV2ApiMode() && !items.length ? (
+        <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4">
+          <h2 className="font-semibold">Stock request</h2>
+          <dl className="grid gap-3 text-sm">
+            <div>
+              <dt className="text-muted-foreground">Requisition ID</dt>
+              <dd className="break-all font-mono">{requisition.id}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Requesting location</dt>
+              <dd className="[overflow-wrap:anywhere]">{requisition.requesting_location_name || 'Not recorded'}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Item lines</dt>
+              <dd>{requisition.line_count ?? 'Unavailable'}</dd>
+            </div>
+          </dl>
+          {requisition.line_count > 0 && requisition.source_type === 'standing_order_template' ? (
+            <Link to={`/inventory/internal-requisitions?search=${encodeURIComponent(requisition.id)}`} className="inline-block text-sm text-primary underline underline-offset-2">
+              Review items in internal requisitions
+            </Link>
+          ) : <p className="text-sm text-muted-foreground">Item details are unavailable for this request.</p>}
+        </section>
+      ) : <RequisitionItemsCard items={items} totalAmount={totalAmount} />}
       <RequisitionNotesCard notes={requisition.notes} />
       <RequisitionRejectionReasonCard requisition={requisition} />
     </div>
@@ -375,6 +398,10 @@ function RequisitionMainContent({ requisition, items, totalAmount }) {
 }
 
 function RequisitionDetailsCard({ requisition, onOpenPurchaseOrder }) {
+  const requester = requisition.requested_by_name || requisition.created_by_name;
+  if (isRustV2ApiMode() && (!requester || requester === 'Not recorded')
+    && !requisition.department_name && !requisition.required_date
+    && !requisition.approved_by_name && !requisition.purchase_order) return null;
   return (
     <Card className="bg-card/30 border-border/50">
       <CardHeader className="pb-3">
@@ -385,7 +412,7 @@ function RequisitionDetailsCard({ requisition, onOpenPurchaseOrder }) {
           <User className="size-4 mt-0.5 text-muted-foreground" />
           <div>
             <p className="text-xs text-muted-foreground">Requested By</p>
-            <p className="text-sm">{requisition.requested_by_name || requisition.created_by_name || 'N/A'}</p>
+            <p className="text-sm">{requester || 'N/A'}</p>
           </div>
         </div>
 
@@ -448,11 +475,11 @@ function RequisitionDetailsCard({ requisition, onOpenPurchaseOrder }) {
 
 function RequisitionActivityCard({ requisition }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardHeader className="pb-3">
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4 pb-0">
         <CardTitle className="text-base">Activity</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-4">
         <div className="space-y-4">
           {requisition.created_at && (
             <div className="flex items-start gap-3">
@@ -506,7 +533,7 @@ function RequisitionActivityCard({ requisition }) {
 
 function RequisitionSidebar({ requisition, onOpenPurchaseOrder }) {
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4">
       <RequisitionDetailsCard
         requisition={requisition}
         onOpenPurchaseOrder={onOpenPurchaseOrder}
@@ -682,7 +709,7 @@ export default function RequisitionDetailPage() {
     return <RequisitionNotFoundState onBack={handleBack} />;
   }
 
-  const statusConfig = getStatusConfig(requisition.status);
+  const statusConfig = stockRequestStatus(requisition, getStatusConfig);
   const priorityConfig = getPriorityConfig(requisition.priority);
   const items = requisition.items || requisition.requisition_items || [];
   const totalAmount = items.reduce((sum, item) => sum + (item.quantity || 0) * (item.unit_price || item.estimated_price || 0), 0);
@@ -708,13 +735,13 @@ export default function RequisitionDetailPage() {
         onRefresh={refetch}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-4 p-4">
         <RequisitionConversionNotice
           requisitionConversionAvailable={requisitionConversionAvailable}
           status={requisition.status}
         />
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <RequisitionMainContent
             requisition={requisition}
             items={items}

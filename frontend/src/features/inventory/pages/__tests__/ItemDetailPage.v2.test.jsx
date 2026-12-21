@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ItemDetailPage from '../ItemDetailPage';
 
-const fixture = vi.hoisted(() => ({ unitPrice: 2.5 }));
+const fixture = vi.hoisted(() => ({ unitPrice: 2.5, failedLocations: false }));
 
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { adminAccess: { capabilities: [] } } }) }));
 
@@ -28,8 +28,16 @@ vi.mock('@/features/inventory/hooks', () => ({
     refetch: vi.fn(),
   }),
   useItemMovements: () => ({ data: { results: [] }, isLoading: false }),
-  useItemExpiryTrackers: () => ({ data: { results: [] }, isLoading: false }),
-  useItemStockByLocation: () => ({ data: { results: [] }, isLoading: false }),
+  useItemExpiryTrackers: () => ({
+    data: [{ id: 'lot-1', batch_number: 'Expired lot', quantity: 15, expiry_date: '2000-01-01' }],
+    isLoading: false,
+  }),
+  useItemStockByLocation: () => ({
+    data: [{ id: 'loc-1', location_name: 'Main Store', quantity_on_hand: 35, available_quantity: 35, reserved_quantity: 0 }],
+    isLoading: false,
+    isError: fixture.failedLocations,
+    refetch: vi.fn(),
+  }),
 }));
 
 vi.mock('@/components/ui/dropdown-menu', () => ({
@@ -44,9 +52,9 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenuSeparator: () => <hr />,
 }));
 
-function renderPage() {
+function renderPage(tab = 'overview') {
   return render(
-    <MemoryRouter initialEntries={['/inventory/items/item-1']}>
+    <MemoryRouter initialEntries={[`/inventory/items/item-1?tab=${tab}`]}>
       <Routes>
         <Route path="/inventory/items/:id" element={<ItemDetailPage />} />
       </Routes>
@@ -58,18 +66,47 @@ describe('ItemDetailPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fixture.unitPrice = 2.5;
+    fixture.failedLocations = false;
   });
 
   it('does not invent a zero price or stock value when no price is returned', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     fixture.unitPrice = undefined;
     renderPage();
-    expect(screen.getAllByText('Unavailable')).toHaveLength(4);
+    expect(screen.getByText('Unit price').nextElementSibling).toHaveTextContent('Unavailable');
+    expect(screen.getByText('Stock value').nextElementSibling).toHaveTextContent('Unavailable');
+    expect(screen.getByText('Reorder quantity').nextElementSibling).toHaveTextContent('—');
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   });
 
   afterEach(() => {
     delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it('shows the on-hand count without inferring reserved and available quantities', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    renderPage('locations');
+    expect(screen.getByRole('columnheader', { name: 'On hand' })).toBeVisible();
+    expect(screen.getByRole('row', { name: /Main Store/ })).toHaveTextContent('35');
+    expect(screen.queryByRole('columnheader', { name: 'Reserved' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Available' })).toBeNull();
+  });
+
+  it('offers a retry and hides the prior rows after a failed stock read', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    fixture.failedLocations = true;
+    renderPage('locations');
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load stock by location');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(screen.queryByText('Main Store')).toBeNull();
+    expect(screen.queryByText('No stock at any location')).toBeNull();
+  });
+
+  it('keeps an expired first batch visible without recommending it', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    renderPage('batches');
+    expect(screen.getByText('Expired lot')).toBeVisible();
+    expect(screen.queryByText('FEFO')).toBeNull();
   });
 
   it('keeps item details read-only in Rust V2 mode when item mutation contracts are absent', () => {

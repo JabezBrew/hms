@@ -1,9 +1,11 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import { SessionCapacityHint } from '../../../components/SessionCapacityHint';
+import { ScheduleSessionForm } from '../../../components/ScheduleSessionForm';
 import { slotAvailability, summarizeSlotCapacity } from '../../../components/doctor-availability-calendar/availabilityUtils';
 import { SessionRows } from '../AppointmentScheduleSections';
-import { sessionOverview } from '../appointmentsPageUtils';
+import { initialSessionForm, sessionOverview } from '../appointmentsPageUtils';
 
 const session = {
   id: 'block', name: 'Morning', clinic_id: 'clinic', mode: 'capacity_block',
@@ -16,10 +18,30 @@ const fixed = {
 };
 
 describe('Session capacity', () => {
+  it.each([false, true])('keeps the session and template controls linked to the matching fields (template %s)', async (template) => {
+    const user = userEvent.setup();
+    const onField = vi.fn();
+    const onSubmit = vi.fn((event) => event.preventDefault());
+    const name = template ? 'Template' : 'Session';
+    const form = { ...initialSessionForm(), name: 'Morning', starts_on: '2026-12-17', mode: 'fixed_slot' };
+    render(<ScheduleSessionForm {...{ form, template, onField, onSubmit }} clinics={[]} services={[]} />);
+    expect(screen.getByLabelText(`${name} name`)).toHaveValue('Morning');
+    expect(screen.getByLabelText(template ? 'Starts on' : 'Date')).toBeVisible();
+    expect(screen.getByLabelText('Capacity per slot')).toHaveValue(20);
+    expect(screen.getByLabelText('Slot minutes')).toHaveValue(30);
+    await user.click(screen.getByRole('switch', { name: 'Allow overbooking' }));
+    expect(onField).toHaveBeenCalledWith('allow_overbooking', true);
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: `Create ${name}` }));
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
   it('labels capacity per slot and shows the server count across all slots', () => {
     const { rows, remainingCapacity } = sessionOverview([fixed], []);
     expect(remainingCapacity).toBe(160);
-    render(<SessionRows sessions={rows} />);
+    render(<SessionRows sessions={rows} clinics={[{ id: 'clinic', name: 'Follow-up clinic' }]} />);
+    expect(screen.getByText('Follow-up clinic')).toBeVisible();
+    expect(screen.getByText('30 min slots')).toBeVisible();
     expect(screen.getByText('per slot')).toHaveTextContent('20');
     expect(screen.getByText('left in session')).toHaveTextContent('160');
   });

@@ -184,6 +184,28 @@ describe('dynamic sidebar', () => {
     expect(screen.queryByRole('link', { name: /Duty Roster/i })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['duty-roster', 'duty-roster'],
+    ['roster-builder', 'duty-roster'],
+    ['roster-setup/', 'duty-roster'],
+    ['unit-types', 'organization'],
+    ['leadership-roles', 'organization'],
+  ])('marks only the correct admin link for %s', (path, expected) => {
+    const sections = resolveSidebarSections({
+      sidebar: SIDEBARS.ADMIN,
+      user: {
+        role: ROLES.ADMIN,
+        id: 'admin',
+        adminAccess: { capabilities: ['admin.authority.manage'] },
+        accessContext: { facility_id: 'facility', active_profile: 'hospital', features: ['admin', 'department_rosters'] },
+      },
+      enabledFeatures: { admin: true, department_rosters: true },
+      location: { pathname: `/admin/organization/${path}` },
+    })
+    const active = sections.flatMap(section => section.items).filter(entry => entry.active)
+    expect(active.map(entry => entry.key)).toEqual([expected])
+  })
+
   it('marks the active leaf item', () => {
     renderSidebar({
       sidebar: SIDEBARS.BILLING,
@@ -244,6 +266,26 @@ describe('dynamic sidebar', () => {
     expect(screen.getByRole('link', { name: /Inbox/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Patient Directory/i })).toHaveAttribute('href', '/patients')
     expect(screen.queryByRole('link', { name: /Dashboard/i })).not.toBeInTheDocument()
+  })
+
+  it('only offers the Rust facility policy links with the authority grant', () => {
+    const runtime = window.__HMS_RUNTIME_CONFIG__
+    try {
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+      const user = { role: ROLES.ADMIN }
+      const sections = () => resolveSidebarSections({
+        sidebar: SIDEBARS.SETTINGS, user, location: { pathname: '/settings' },
+      })
+      const links = ['/settings/network-access', '/settings/fluid-monitoring', '/settings/scheduled-booking']
+      const visible = () => links.filter(href => sidebarHasHref(sections(), href))
+      expect(visible()).toEqual([])
+      user.adminAccess = { capabilities: ['admin.authority.manage'] }
+      expect(visible()).toEqual(links)
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'legacy' }
+      expect(visible()).toEqual([])
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = runtime
+    }
   })
 
   it('requires a facility grant for the service settings link in Rust mode', () => {

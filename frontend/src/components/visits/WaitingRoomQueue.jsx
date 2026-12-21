@@ -3,7 +3,8 @@ import User from 'lucide-react/dist/esm/icons/user.js';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
-import { ActionCard } from '@/components/dashboard';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { useWaitingRoom, useVisitActions } from '@/hooks/useVisitQueries';
 import { waitingRoomGroups } from '@/features/clinics/waitingRoomGroups';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -29,11 +30,11 @@ function VisitPatientButton({ visit, onPatientClick }) {
   return (
     <button
       type="button"
-      className="cursor-pointer bg-transparent p-0 text-left hover:underline"
+      className="rounded-sm text-left font-medium [overflow-wrap:anywhere] hover:underline focus-visible:ring-2 focus-visible:ring-ring"
       onClick={open}
       {...intent}
     >
-      #{visit.queue_number} {visit.patient_name}
+      {visit.queue_number != null ? `#${visit.queue_number} ` : ''}{visit.patient_name}
     </button>
   );
 }
@@ -182,7 +183,7 @@ export function WaitingRoomQueueContent({
   if (error) {
     return (
       <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4">
-        <p className="text-sm text-rose-400">Failed to load waiting room: {error.message}</p>
+        <p className="text-sm text-rose-800 dark:text-rose-200">Failed to load waiting room: {error.message}</p>
       </div>
     );
   }
@@ -198,121 +199,57 @@ export function WaitingRoomQueueContent({
 
   return (
     <>
-      <div className="space-y-6">
-        {readyCheckout.length > 0 && (
-          <div className="space-y-3">
-            <h3 className="font-heading text-sm font-semibold text-emerald-400 uppercase tracking-wide">
-              Ready For Checkout ({readyCheckout.length})
-            </h3>
-            <div className="space-y-3">
-              {readyCheckout.map((visit) => (
-                <ActionCard
-                  key={getVisitActionId(visit)}
-                  role="article"
-                  aria-label={visit.patient_name}
-                  title={<VisitPatientButton visit={visit} onPatientClick={onPatientClick} />}
-                  status="stable"
-                  className={targetVisitClassName(visit)}
-                  data-omni-target={isTargetVisit(visit) ? 'true' : undefined}
-                  badges={[
-                    {
-                      text: 'Ready for Checkout',
-                      color: 'emerald',
-                    },
-                    visit.consultation_ended_at && {
-                      text: formatDistanceToNow(new Date(visit.consultation_ended_at), { addSuffix: true }),
-                      color: 'sky',
-                    },
-                  ].filter(Boolean)}
-                  metadata={[
-                    {
-                      label: 'Checked In',
-                      value: formatDistanceToNow(new Date(visit.checked_in_at), { addSuffix: true }),
-                      icon: Clock,
-                    },
-                  ].filter(Boolean)}
-                  actions={getActions(visit)}
-                />
-              ))}
+      <div className="space-y-4">
+        {[
+          { label: 'Ready for checkout', visits: readyCheckout, timestamp: 'consultation_ended_at', event: 'Finished' },
+          { label: 'Called', visits: called, timestamp: 'called_at', event: 'Called' },
+          { label: 'Waiting', visits: waiting },
+        ].map(({ label, visits, timestamp, event }) => visits.length > 0 && (
+          <section key={label} className="rounded-lg border bg-card">
+            <h2 className="border-b bg-muted/30 px-3 py-2 font-heading text-sm font-semibold">
+              {label} ({visits.length})
+            </h2>
+            <div className="divide-y">
+              {visits.map((visit) => {
+                const code = visit.patient_mrn || visit.patient_code || visit.patient_identifier;
+                const actions = getActions(visit);
+                return (
+                  <article
+                    key={getVisitActionId(visit)}
+                    aria-label={visit.patient_name}
+                    className={cn('flex flex-wrap items-center justify-between gap-3 p-3', targetVisitClassName(visit))}
+                    data-omni-target={isTargetVisit(visit) ? 'true' : undefined}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <VisitPatientButton visit={visit} onPatientClick={onPatientClick} />
+                        {code && <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{code}</span>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        {visit.checked_in_at && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="size-3.5" aria-hidden="true" />
+                            Checked in {formatDistanceToNow(new Date(visit.checked_in_at), { addSuffix: true })}
+                          </span>
+                        )}
+                        {timestamp && visit[timestamp] && (
+                          <span>{event} {formatDistanceToNow(new Date(visit[timestamp]), { addSuffix: true })}</span>
+                        )}
+                      </div>
+                    </div>
+                    {actions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {actions.map(({ label: name, ...props }) => (
+                          <Button key={name} type="button" size="sm" {...props}>{name}</Button>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
             </div>
-          </div>
-        )}
-
-      {/* Called Section */}
-        {called.length > 0 && (
-          <div className="space-y-3">
-            <h3 className="font-heading text-sm font-semibold text-amber-400 uppercase tracking-wide">
-              Called ({called.length})
-            </h3>
-            <div className="space-y-3">
-              {called.map((visit) => (
-                <ActionCard
-                  key={getVisitActionId(visit)}
-                  role="article"
-                  aria-label={visit.patient_name}
-                  title={<VisitPatientButton visit={visit} onPatientClick={onPatientClick} />}
-                  status="warning"
-                  className={targetVisitClassName(visit)}
-                  data-omni-target={isTargetVisit(visit) ? 'true' : undefined}
-                  badges={[
-                    {
-                      text: 'Called',
-                      color: 'amber',
-                    },
-                    visit.called_at && {
-                      text: formatDistanceToNow(new Date(visit.called_at), { addSuffix: true }),
-                      color: 'sky',
-                    },
-                  ].filter(Boolean)}
-                  metadata={[
-                    {
-                      label: 'Checked In',
-                      value: formatDistanceToNow(new Date(visit.checked_in_at), { addSuffix: true }),
-                      icon: Clock,
-                    },
-                  ].filter(Boolean)}
-                  actions={getActions(visit)}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Waiting Section */}
-        {waiting.length > 0 && (
-          <div className="space-y-3">
-            <h3 className="font-heading text-sm font-semibold text-muted-foreground uppercase tracking-wide">
-              Waiting ({waiting.length})
-            </h3>
-            <div className="space-y-3">
-              {waiting.map((visit) => (
-                <ActionCard
-                  key={getVisitActionId(visit)}
-                  role="article"
-                  aria-label={visit.patient_name}
-                  title={<VisitPatientButton visit={visit} onPatientClick={onPatientClick} />}
-                  status="info"
-                  className={targetVisitClassName(visit)}
-                  data-omni-target={isTargetVisit(visit) ? 'true' : undefined}
-                  badges={[
-                    {
-                      text: 'Waiting',
-                      color: 'sky',
-                    },
-                  ]}
-                  metadata={[
-                    {
-                      label: 'Checked In',
-                      value: formatDistanceToNow(new Date(visit.checked_in_at), { addSuffix: true }),
-                      icon: Clock,
-                    },
-                  ].filter(Boolean)}
-                  actions={getActions(visit)}
-                />
-              ))}
-            </div>
-          </div>
-        )}
+          </section>
+        ))}
       </div>
 
       <CheckoutDialog

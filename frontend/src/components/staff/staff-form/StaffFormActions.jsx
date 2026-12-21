@@ -8,13 +8,12 @@ export function StaffFormActions({
   onNext,
 }) {
   return (
-    <div className="flex items-center justify-between pt-6">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
       <Button
         type="button"
         variant="outline"
         onClick={onBack}
         disabled={isFirstStep || isSubmitting}
-        className="font-mono text-sm"
       >
         Back
       </Button>
@@ -25,7 +24,6 @@ export function StaffFormActions({
           type="button"
           onClick={onNext}
           disabled={isSubmitting}
-          className="font-mono text-sm bg-primary hover:bg-primary/90"
         >
           Next
         </Button>
@@ -34,7 +32,6 @@ export function StaffFormActions({
           key="create-staff"
           type="submit"
           disabled={isSubmitting}
-          className="font-mono text-sm bg-primary hover:bg-primary/90"
         >
           {isSubmitting ? 'Saving…' : 'Create Staff Member'}
         </Button>

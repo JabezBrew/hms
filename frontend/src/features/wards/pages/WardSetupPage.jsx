@@ -15,7 +15,7 @@ export default function WardSetupPage() {
   return <PageShell>
     {meta}
     <PageHeader title="New ward" description="Create a ward, then add each bed using its code." />
-    {canManageWardBeds(user) ? <WardBedForm /> : <PageState variant="error" title="Ward setup unavailable"
+    {canManageWardBeds(user) ? <div className="mx-auto max-w-5xl p-4 sm:p-6"><WardBedForm /></div> : <PageState variant="error" title="Ward setup unavailable"
       description="You need permission to manage wards and beds at this facility." />}
   </PageShell>;
 }

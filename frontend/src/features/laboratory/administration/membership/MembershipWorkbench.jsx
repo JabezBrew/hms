@@ -25,6 +25,7 @@ function PanelMembership({ panelId, access, onDenied, flow, blocked, beginActivi
       {current && !editing && <Button type="button" variant="outline" disabled={blocked || !access.canWrite || flow.busy} onClick={() => setEditing(true)}>Edit membership</Button>}
       <Button type="button" variant="outline" aria-expanded={showHistory} onClick={() => setShowHistory(old => !old)}>{showHistory ? 'Hide membership history' : 'View membership history'}</Button>
     </div>
+    {current && !editing && !access.canWrite && <p className="text-sm text-muted-foreground">Editing panel membership requires a writable connection and current sign-in confirmation.</p>}
     {baseline.isFetching && <PageState variant="loading" title="Confirming panel membership" fullHeight={false} />}
     {!baseline.isFetching && !current && <PageState variant="error" title="Current panel membership unavailable" fullHeight={false} action={() => baseline.refetch()} />}
     {current && (editing ? <MembershipEditor key={value.review_digest} baseline={value} {...{ access, flow, blocked, onDenied, beginActivity, captureReturnFocus }}
@@ -92,9 +93,11 @@ function OwnedMembershipWorkbench({ baseAccess, panelId, blocked, pending, onDen
   ]), beginActivity);
   if (available !== true || (!panelId && !canFind && !flow.retained && !flow.result)) return null;
   return <section aria-label="Panel membership" className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 sm:p-6">
-    <h2 className="font-heading text-lg">Panel membership</h2>
-    {panelId && <Button type="button" className="w-fit" variant="outline" aria-expanded={show} disabled={busy}
-      onClick={() => setOpened(show ? null : panelId)}>{show ? 'Hide panel tests' : 'View panel tests'}</Button>}
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-heading text-lg">Panel membership</h2>
+      {panelId && <Button type="button" className="w-fit" variant="outline" aria-expanded={show} disabled={busy}
+        onClick={() => setOpened(show ? null : panelId)}>{show ? 'Hide panel tests' : 'View panel tests'}</Button>}
+    </div>
     {show && <PanelMembership key={panelId} {...{ panelId, access, flow, onDenied, captureReturnFocus, beginActivity }} blocked={blocked || flow.blocked || flow.retained} />}
     <MembershipOutcome {...{ flow, access, canFind }} />
   </section>;

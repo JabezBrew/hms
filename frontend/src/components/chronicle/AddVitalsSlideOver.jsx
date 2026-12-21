@@ -33,6 +33,7 @@ const AddVitalsSlideOverContent = ({
   onClose,
   patient,
   onVitalsRecorded,
+  renderMobileContextDock,
   resolvedPatientId,
   resolvedAdmissionId,
 }) => {
@@ -198,6 +199,7 @@ const AddVitalsSlideOverContent = ({
         isUnconfirmed={unconfirmed}
         onCancel={handleClose}
         onSubmit={handleSubmit}
+        renderMobileContextDock={renderMobileContextDock}
       />
     </div>
   );

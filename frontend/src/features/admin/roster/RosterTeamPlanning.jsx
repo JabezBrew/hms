@@ -73,8 +73,10 @@ function MembershipForm({ page, disabled, onReview, ...picker }) {
     <h3 className="font-semibold">Add membership</h3>
     <TeamSelect page={page} selected={team} onChange={setTeam} disabled={disabled} allowDepartment />
     <PractitionerPicker {...picker} disabled={disabled} selection={practitioner} onSelect={setPractitioner} />
-    <Field label="Effective from" type="date" value={from} disabled={disabled} required onChange={event => setFrom(event.target.value)} />
-    <Field label="Effective through" type="date" value={through} disabled={disabled} min={from || undefined} onChange={event => setThrough(event.target.value)} />
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+      <Field label="Effective from" type="date" value={from} disabled={disabled} required onChange={event => setFrom(event.target.value)} />
+      <Field label="Effective through" type="date" value={through} disabled={disabled} min={from || undefined} onChange={event => setThrough(event.target.value)} />
+    </div>
     <Button type="submit" className="justify-self-start" disabled={disabled || !valid}>Review membership</Button>
   </form>;
 }
@@ -112,20 +114,24 @@ function MembershipList({ scope, departmentId, onDenied, onReview, disabled }) {
 
 function TeamSetupContents(props) {
   const page = useTeams(props);
-  return <div className="grid gap-5 p-4">
-    <RosterReadState page={page} label="teams" empty="No teams have been named.">
-      <ul className="grid gap-1">{page.rows.map(team => <li key={team.id}>{team.name} · {team.code}</li>)}</ul>
-    </RosterReadState>
-    <TeamForm {...props} />
-    <MembershipForm {...props} page={page} />
-    <MembershipList {...props} />
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] items-start gap-5 px-4 pb-4 [overflow-wrap:anywhere]">
+    <div className="grid min-w-0 grid-cols-1 gap-4">
+      <RosterReadState page={page} label="teams" empty="No teams have been named.">
+        <ul className="grid gap-1">{page.rows.map(team => <li key={team.id}>{team.name} · {team.code}</li>)}</ul>
+      </RosterReadState>
+      <TeamForm {...props} />
+    </div>
+    <div className="grid min-w-0 grid-cols-1 gap-4">
+      <MembershipForm {...props} page={page} />
+      <MembershipList {...props} />
+    </div>
   </div>;
 }
 
 export function RosterTeamSetup(props) {
   const [open, setOpen] = useState(false);
   return <details className="rounded-xl border" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer p-4 font-medium">Teams and effective membership</summary>
+    <summary className="cursor-pointer rounded-xl p-4 font-medium focus-visible:ring-2 focus-visible:ring-ring">Teams and effective membership</summary>
     {open && <TeamSetupContents {...props} />}
   </details>;
 }
@@ -201,14 +207,14 @@ function TeamPlanContents({ departmentId, scope, onDenied, onReview, disabled })
     else setSequence(old => old.some(row => row.id === team.id) ? old : [...old, team]);
     setTeam(null);
   };
-  return <form className="grid gap-3 p-4" onSubmit={preview}>
+  return <form className="grid min-w-0 grid-cols-1 gap-3 px-4 pb-4 [overflow-wrap:anywhere]" onSubmit={preview}>
     <RosterSelect label="Plan source" value={mode} disabled={busy} onChange={event => setMode(event.target.value)}>
       <option value="sequential">Sequential team rotation</option><option value="fixed_weekly">Fixed weekly team rotation</option><option value="csv">Roster CSV</option>
     </RosterSelect>
     <Field label="UTC offset in minutes for all local shift times" type="number" min={-840} max={840} required
       value={offset} disabled={busy} onChange={event => setOffset(event.target.value)} />
     {!isCsv && <>
-      <div className="grid max-w-lg gap-3 sm:grid-cols-2">
+      <div className="grid max-w-lg grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         <Field label="First roster date" type="date" value={from} required disabled={busy} onChange={event => setDays([event.target.value, through])} />
         <Field label="Last roster date" type="date" value={through} required disabled={busy} onChange={event => setDays([from, event.target.value])} />
       </div>
@@ -227,7 +233,7 @@ function TeamPlanContents({ departmentId, scope, onDenied, onReview, disabled })
       <label className="flex items-center gap-2"><input type="checkbox" checked={skip} disabled={busy} onChange={event => setSkip(event.target.checked)} />Skip existing duties</label>
     </div>}
     <RosterPickerPage kind="dutyTypes" {...{ scope, departmentId, onDenied }} selection={duty} onSelect={setDuty} disabled={busy} />
-    <div className="grid max-w-lg gap-3 sm:grid-cols-2">
+    <div className="grid max-w-lg grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
       <Field label={isCsv ? 'Default local start' : 'Local start'} type="time" value={start} disabled={busy} onChange={event => setStart(event.target.value)} />
       <Field label={isCsv ? 'Default local end' : 'Local end'} type="time" value={end} disabled={busy} onChange={event => setEnd(event.target.value)} />
     </div>
@@ -245,7 +251,7 @@ function TeamPlanContents({ departmentId, scope, onDenied, onReview, disabled })
 export function RosterTeamPlanner(props) {
   const [open, setOpen] = useState(false);
   return <details className="rounded-xl border" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer p-4 font-medium">Plan team shifts or import a roster</summary>
+    <summary className="cursor-pointer rounded-xl p-4 font-medium focus-visible:ring-2 focus-visible:ring-ring">Plan team shifts or import a roster</summary>
     {open && <TeamPlanContents {...props} />}
   </details>;
 }

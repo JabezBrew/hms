@@ -128,7 +128,7 @@ function SortButton({ column, ordering, onOrderingChange }) {
     <button
       type="button"
       onClick={() => onOrderingChange(column.key)}
-      className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
+      className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
       aria-label={`Sort by ${column.label} ${nextDirection}`}
     >
       <span>{column.label}</span>
@@ -257,7 +257,7 @@ function PatientSearchResultRow({
   return (
     <TableRow
       {...intent}
-      className="cursor-pointer"
+      className="cursor-pointer [&>td]:py-2"
       data-onboarding={isFirstRow ? 'patient-list-row' : undefined}
       onPointerDown={() => onPointerDownPatient(patient)}
       onClick={() => onOpenPatient(patient)}
@@ -303,14 +303,14 @@ function PatientSearchResultRow({
                 {locationDisplay.label}
               </button>
             </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-[320px] font-mono text-[10px]">
+            <TooltipContent side="top" className="max-w-[320px] font-mono text-xs">
               {locationDisplay.tooltip}
             </TooltipContent>
           </Tooltip>
         )}
       </TableCell>
       <TableCell>
-        <Badge variant="outline" className="flex w-fit flex-col items-start gap-0.5 font-mono text-[10px] leading-tight">
+        <Badge variant="outline" className="flex w-fit flex-col items-start gap-0.5 font-mono text-xs leading-tight">
           <span>{formatAdmissionStatus(recordStatus)}</span>
           {vitalStatus && vitalStatus !== 'presumed_alive' ? (
             <span className="text-muted-foreground">{formatAdmissionStatus(vitalStatus)}</span>

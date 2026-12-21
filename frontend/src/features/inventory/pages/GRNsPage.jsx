@@ -31,6 +31,7 @@ import {
 } from '@/components/inventory';
 import { getGRNStatusConfig } from '@/components/inventory/grn-card-utils';
 import { InventoryPagination } from '@/features/inventory/components/InventoryPagination';
+import { standaloneRecordColumns } from '../procurement/standaloneColumns';
 import { ProcurementLink, StandaloneReceiptForm } from '../procurement/StandaloneRecords';
 import { useGRNs } from '@/features/inventory/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
@@ -182,7 +183,7 @@ function GRNsHeader({ totalCount, isLoading, onRefresh, onCreateGRN }) {
       title="Goods Received Notes"
       description={`${totalCount} GRN${totalCount !== 1 ? 's' : ''}`}
       actions={(
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onRefresh}>
             {isLoading ? (
               <LoadingSpinner className="mr-2 h-4 w-8" />
@@ -207,8 +208,8 @@ function RustV2GRNNotice({ grnRejectionAvailable }) {
   }
 
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-      These notes track inspection and acceptance only. GRN rejection is unavailable here. To record delivery lots and post stock, <ProcurementLink />.
+    <div className="text-sm text-muted-foreground">
+      GRN rejection is unavailable here. To record lots and post stock, <ProcurementLink />.
     </div>
   );
 }
@@ -216,9 +217,9 @@ function RustV2GRNNotice({ grnRejectionAvailable }) {
 function GRNStatusTabs({ status, statusTabs, onTabChange }) {
   return (
     <Tabs value={status} onValueChange={onTabChange}>
-      <TabsList className="w-full sm:w-auto overflow-x-auto">
+      <TabsList className="h-auto w-fit min-w-0 flex-wrap gap-0.5">
         {statusTabs.map((tab) => (
-          <TabsTrigger key={tab.value} value={tab.value} className="font-mono text-xs">
+          <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none px-2 text-sm">
             {tab.label}
           </TabsTrigger>
         ))}
@@ -229,14 +230,14 @@ function GRNStatusTabs({ status, statusTabs, onTabChange }) {
 
 function GRNFilters({ search, hasActiveFilters, onSearchChange, onClearFilters }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="relative min-w-0 max-w-xl flex-[2_1_16rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by GRN or PO number..."
+          aria-label="Search goods received notes" placeholder="Search by supplier, GRN or PO number"
           value={search}
           onChange={onSearchChange}
-          className="pl-9 font-mono text-sm"
+          className="w-full pl-9 text-sm"
         />
       </div>
 
@@ -421,14 +422,14 @@ function createGRNColumns({
       },
     },
   ];
-  return isRustV2ApiMode() ? columns.filter(col => !['items', 'accepted'].includes(col.key)) : columns;
+  return isRustV2ApiMode() ? standaloneRecordColumns(columns, 'GRN') : columns;
 }
 
 function GRNsTable({ grns, columns, hasActiveFilters, onOpenGRN, onCreateGRN }) {
   if (grns.length === 0) {
     return (
-      <div className="bg-card/50 border border-border rounded-2xl p-12 text-center">
-        <div className="size-16 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
+      <div className="rounded-xl border border-border bg-card px-4 py-6 text-center">
+        <div className="mb-2 flex justify-center">
           <Package className="size-8 text-muted-foreground" />
         </div>
         <h3 className="font-display text-xl text-foreground mb-2">
@@ -450,7 +451,7 @@ function GRNsTable({ grns, columns, hasActiveFilters, onOpenGRN, onCreateGRN }) 
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0">
       <VirtualizedTable
         rows={grns}
         rowKey={(grn) => grn.id}
@@ -458,7 +459,7 @@ function GRNsTable({ grns, columns, hasActiveFilters, onOpenGRN, onCreateGRN }) 
         columns={columns}
         onRowClick={(grn) => onOpenGRN(grn.id)}
         rowClassName="hover:bg-muted/30"
-        className="min-w-[980px]"
+        stickyColumn={1}
         headerClassName="bg-muted/50 border-b border-border"
       />
     </div>
@@ -597,7 +598,7 @@ export default function GRNsPage() {
         onCreateGRN={handleCreateGRN}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-3 p-3 sm:p-4">
         <RustV2GRNNotice grnRejectionAvailable={grnRejectionAvailable} />
 
         <>

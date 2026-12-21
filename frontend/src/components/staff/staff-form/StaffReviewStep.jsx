@@ -21,9 +21,9 @@ export function StaffReviewStep({ form, departmentNameById, includePersonalDetai
 
   return (
     <TabsContent value="review" className="space-y-4 mt-4">
-      <div className="space-y-3">
-        <div className="p-4 rounded-lg border border-border bg-card/40">
-          <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground mb-2">Identity</p>
+      <div className="grid gap-4 [overflow-wrap:anywhere] @xl/staff-form:grid-cols-2">
+        <div className="space-y-1">
+          <p className="border-b border-border pb-2 text-sm font-semibold mb-2">Identity</p>
           <p className="text-sm">
             <span className="font-medium">Name:</span> {form.getValues('first_name')} {form.getValues('last_name')}
           </p>
@@ -46,8 +46,8 @@ export function StaffReviewStep({ form, departmentNameById, includePersonalDetai
           {!includePersonalDetails && <p className="text-sm text-muted-foreground">Assign permissions in Authority after creating the account.</p>}
         </div>
 
-        <div className="p-4 rounded-lg border border-border bg-card/40">
-          <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground mb-2">Employment</p>
+        <div className="space-y-1">
+          <p className="border-b border-border pb-2 text-sm font-semibold mb-2">Employment</p>
           <p className="text-sm">
             <span className="font-medium">Department:</span>{' '}
             {departmentNameById.get(form.getValues('department')) || form.getValues('department') || 'Not set'}
@@ -62,8 +62,8 @@ export function StaffReviewStep({ form, departmentNameById, includePersonalDetai
         </div>
 
         {isPractitioner ? (
-          <div className="p-4 rounded-lg border border-border bg-card/40">
-            <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground mb-2">Credentials</p>
+          <div className="space-y-1">
+            <p className="border-b border-border pb-2 text-sm font-semibold mb-2">Credentials</p>
             <p className="text-sm">
               <span className="font-medium">License:</span> {form.getValues('license_number') || 'Not set'}
             </p>
@@ -76,8 +76,8 @@ export function StaffReviewStep({ form, departmentNameById, includePersonalDetai
           </div>
         ) : null}
 
-        {includePersonalDetails && <div className="p-4 rounded-lg border border-border bg-card/40">
-          <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground mb-2">Contact</p>
+        {includePersonalDetails && <div className="space-y-1">
+          <p className="border-b border-border pb-2 text-sm font-semibold mb-2">Contact</p>
           <p className="text-sm">
             <span className="font-medium">Address:</span> {getAddressSummary(form)}
           </p>

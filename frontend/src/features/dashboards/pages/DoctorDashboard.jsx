@@ -21,7 +21,10 @@ import {
 import { useAuth } from '@/lib/auth';
 import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canOpenCareArea } from '@/shared/lib/features';
+import { canReadAppointments } from '@/features/appointments/access';
 
 import { useVisitActions } from '@/hooks/useVisitQueries';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -29,7 +32,7 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 
 export default function DoctorDashboard() {
-  const { facilityCode } = useAuth();
+  const { facilityCode, user } = useAuth();
   const moduleGate = useDashboardModuleGates({ enabled: Boolean(facilityCode) });
   const dashboardEnabled = Boolean(facilityCode) && moduleGate.outpatientEncountersEnabled;
   const { isConnected: isLiveConnected } = useDoctorDashboardLiveUpdates({
@@ -45,7 +48,7 @@ export default function DoctorDashboard() {
   const { callPatient, startConsultation } = useVisitActions();
   const canUseAppointments = moduleGate.appointmentsEnabled;
   const canUsePatientChronicle = moduleGate.patientChronicleEnabled;
-  const canUseReferrals = moduleGate.referralsEnabled;
+  const canUseReferrals = moduleGate.referralsEnabled && canOpenCareArea(user, 'referrals');
   const canStartConsultation = moduleGate.outpatientEncountersEnabled && canUsePatientChronicle;
 
   if (!facilityCode) {
@@ -173,7 +176,7 @@ export default function DoctorDashboard() {
       <PageHeader
         meta={todayDate}
         title="Today's Clinic"
-        description={(
+        description={!isRustV2ApiMode() && (
           <span>
             {data.user_name && `Dr. ${data.user_name}`}
             {totalAppointments > 0 && (
@@ -195,40 +198,84 @@ export default function DoctorDashboard() {
         descriptionClassName="text-muted-foreground mt-2"
       />
 
-      <div className="p-6 space-y-6">
-        <CurrentPatientPanel
-          currentPatient={data.current_patient}
-          upcomingCount={data.upcoming?.length || 0}
-          canUseAppointments={canUseAppointments}
-          canUsePatientChronicle={canUsePatientChronicle}
-          canStartConsultation={canStartConsultation}
-          onViewPatient={handleViewPatient}
-          onStartConsultation={handleStartConsultation}
+      {isRustV2ApiMode() ? (
+        <ClinicSnapshot
+          data={data}
+          canUseAppointments={canUseAppointments && canReadAppointments(user)}
+          canUseClinics={canOpenCareArea(user, 'outpatient')}
         />
-        <WaitingRoomSection
-          visits={data.waiting_room || []}
-          canStartConsultation={canStartConsultation}
-          canUsePatientChronicle={canUsePatientChronicle}
-          callPatient={callPatient}
-          startConsultation={startConsultation}
-          onViewPatient={handleViewPatient}
-        />
-        <UpcomingAppointmentsSection
-          appointments={data.upcoming || []}
-          canUseAppointments={canUseAppointments}
-          canStartConsultation={canStartConsultation}
-          canUsePatientChronicle={canUsePatientChronicle}
-          onStartConsultation={handleStartConsultation}
-          onViewPatient={handleViewPatient}
-        />
-        <CompletedAppointmentsSection
-          appointments={data.completed || []}
-          canUseAppointments={canUseAppointments}
-          canUsePatientChronicle={canUsePatientChronicle}
-          onViewPatient={handleViewPatient}
-        />
-      </div>
+      ) : (
+        <div className="p-6 space-y-6">
+          <CurrentPatientPanel
+            currentPatient={data.current_patient}
+            upcomingCount={data.upcoming?.length || 0}
+            canUseAppointments={canUseAppointments}
+            canUsePatientChronicle={canUsePatientChronicle}
+            canStartConsultation={canStartConsultation}
+            onViewPatient={handleViewPatient}
+            onStartConsultation={handleStartConsultation}
+          />
+          <WaitingRoomSection
+            visits={data.waiting_room || []}
+            canStartConsultation={canStartConsultation}
+            canUsePatientChronicle={canUsePatientChronicle}
+            callPatient={callPatient}
+            startConsultation={startConsultation}
+            onViewPatient={handleViewPatient}
+          />
+          <UpcomingAppointmentsSection
+            appointments={data.upcoming || []}
+            canUseAppointments={canUseAppointments}
+            canStartConsultation={canStartConsultation}
+            canUsePatientChronicle={canUsePatientChronicle}
+            onStartConsultation={handleStartConsultation}
+            onViewPatient={handleViewPatient}
+          />
+          <CompletedAppointmentsSection
+            appointments={data.completed || []}
+            canUseAppointments={canUseAppointments}
+            canUsePatientChronicle={canUsePatientChronicle}
+            onViewPatient={handleViewPatient}
+          />
+        </div>
+      )}
     </PageShell>
+  );
+}
+
+// The Rust dashboard snapshot reports facility metrics, not individual visits.
+function ClinicSnapshot({ data, canUseAppointments, canUseClinics }) {
+  const waiting = Array.isArray(data.metrics)
+    ? data.metrics.find((metric) => metric?.key === 'waiting_visits')?.value
+    : null;
+  const timestamp = Date.parse(data.meta?.generated_at);
+  const available = !data.meta?.stale && Number.isFinite(timestamp) && Number.isSafeInteger(waiting) && waiting >= 0;
+  return (
+    <div className="space-y-4 p-4 sm:p-5">
+      {canUseClinics && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+          <div>
+            <h2 className="font-heading font-semibold">Clinic waiting rooms</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {available ? (
+                <>
+                  <strong className="text-foreground tabular-nums">{waiting}</strong> waiting or called across the facility
+                  {' · '}{new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                  {data.meta.projection_fresh_at ? ' · Refresh needed' : ''}
+                </>
+              ) : 'Waiting count unavailable. Open a clinic to check its queue.'}
+            </p>
+          </div>
+          <Button asChild size="sm"><Link to="/care-areas/outpatient">Open clinics <ChevronRight aria-hidden="true" /></Link></Button>
+        </section>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {canUseAppointments && (
+          <Button asChild variant="outline" size="sm"><Link to="/appointments"><Calendar aria-hidden="true" />Schedule</Link></Button>
+        )}
+        <Button asChild variant="outline" size="sm"><Link to="/my-work"><Stethoscope aria-hidden="true" />My Work</Link></Button>
+      </div>
+    </div>
   );
 }
 

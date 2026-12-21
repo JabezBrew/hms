@@ -53,7 +53,10 @@
     overflow-wrap: anywhere;
     white-space: normal;
 
-    &:is(th, td) { max-width: min(42cqi, 14rem); }
+    &:is(th, td) {
+      min-width: min(36cqi, 10rem);
+      max-width: min(42cqi, 14rem);
+    }
     &:is(thead th, [role="columnheader"]) { background-color: var(--muted); }
     & .truncate { white-space: normal; }
   }

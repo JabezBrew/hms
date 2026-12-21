@@ -1,6 +1,3 @@
-import Bed from 'lucide-react/dist/esm/icons/bed.js';
-import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import FileStack from 'lucide-react/dist/esm/icons/files.js';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
@@ -13,9 +10,7 @@ import { useWards } from '@/features/wards/hooks/useWardQueries';
 import { normalizeApiResults } from '@/lib/utils';
 
 import {
-  CareAreaCard,
   CareAreaEmptyState,
-  CareAreaGrid,
   CareAreaScaffold,
 } from '../components/CareAreaScaffold';
 import {
@@ -48,33 +43,20 @@ export default function InpatientCareAreaPage() {
       description="Ward census, admissions, and discharge work"
       breadcrumb={{ label: 'Inpatient', path: '/care-areas/inpatient' }}
       actions={(
-        <Button asChild size="sm" variant="outline" className="font-mono text-xs">
-          <Link to="/ward-board">Ward Board</Link>
-        </Button>
+        <>
+          <Button asChild size="sm">
+            <Link to="/ward-board">Ward Board</Link>
+          </Button>
+          {canOpenRequests && (
+            <Button asChild size="sm" variant="outline">
+              <Link to="/admissions/requests">Admission Requests</Link>
+            </Button>
+          )}
+        </>
       )}
     >
-      <CareAreaGrid>
-        <CareAreaCard
-          title="Ward Board"
-          description="Facility-wide inpatient board"
-          to="/ward-board"
-          icon={ClipboardList}
-          actionLabel="Open board"
-        />
-        {canOpenRequests ? (
-          <CareAreaCard
-            title="Admission Requests"
-            description="Admission placement and activation"
-            to="/admissions/requests"
-            icon={FileStack}
-            actionLabel="Open queue"
-          />
-        ) : null}
-      </CareAreaGrid>
-
       <CareAreaSection
         title="Assigned Wards"
-        description="Ward-board entry points scoped to your current inpatient assignments"
         action={boardContext?.can_view_all_wards ? (
           <Button asChild size="sm" variant="outline" className="font-mono text-xs">
             <Link to="/ward-board?scope=all">All wards</Link>
@@ -103,7 +85,7 @@ export default function InpatientCareAreaPage() {
       ) : error ? (
         <CareAreaEmptyState
           title="Unable to load wards"
-          description={error.message || 'Ward metadata could not be loaded.'}
+          description={error.message || 'Wards could not be loaded.'}
         />
       ) : wards.length === 0 ? (
         <CareAreaEmptyState
@@ -111,19 +93,34 @@ export default function InpatientCareAreaPage() {
           description="Active inpatient wards will appear here."
         />
       ) : (
-        <CareAreaGrid>
-          {wards.map((ward) => (
-            <CareAreaCard
-              key={ward.id}
-              title={ward.name || 'Ward'}
-              description={ward.department?.name || ward.unit_name || ward.ward_type || 'Inpatient ward'}
-              meta={ward.code || null}
-              to={`/patients/find-or-register?intent=inpatient&ward_id=${ward.id}`}
-              icon={Bed}
-              actionLabel="Find or register"
-            />
-          ))}
-        </CareAreaGrid>
+        <CareAreaSection title="Start an admission" description="Choose a ward to find or register a patient.">
+          <ul className="divide-y divide-border">
+            {wards.map((ward) => {
+              const name = ward.name || 'Ward';
+              const department = ward.department?.name || ward.unit_name;
+              return (
+                <li key={ward.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                  <div className="min-w-0 flex-1 basis-36">
+                    <p className="text-sm font-medium [overflow-wrap:anywhere]">{name}</p>
+                    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {[ward.code, department || (ward.ward_type !== ward.code && ward.ward_type)].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  {Number.isFinite(ward.available_beds_count) && (
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {ward.available_beds_count} {ward.available_beds_count === 1 ? 'bed' : 'beds'} available
+                    </span>
+                  )}
+                  <Button asChild size="sm" variant="outline">
+                    <Link to={`/patients/find-or-register?intent=inpatient&ward_id=${ward.id}`} aria-label={`Find or register ${name}`}>
+                      Find or register
+                    </Link>
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </CareAreaSection>
       )}
 
       {canAdmit && error ? (

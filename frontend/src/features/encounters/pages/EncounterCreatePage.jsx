@@ -15,13 +15,11 @@ export default function EncounterCreatePage() {
   return (
     <PageShell>
       {pageMeta}
-      <div className="space-y-6 p-6">
+      <div className="mx-auto max-w-2xl space-y-4 p-3 sm:p-5">
         <PageHeader
           title="New Encounter"
-          description="Create a new patient encounter record"
           wrap={false}
           className="border-none bg-transparent p-0"
-          titleClassName="text-3xl"
         />
         <EncounterForm />
       </div>

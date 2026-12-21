@@ -108,6 +108,20 @@ describe('StaffListPage directory', () => {
     })
   })
 
+  it('distinguishes a failed directory refresh from an empty staff list', async () => {
+    const user = userEvent.setup()
+    const refetch = vi.fn()
+    mockUseStaff.mockReturnValue({ data: staffPage, isLoading: false, isError: true, refetch })
+
+    renderStaffListPage()
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Staff directory unavailable')
+    expect(screen.queryByText(/active staff accounts/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledOnce()
+  })
+
   it('shows position options from server-backed facets', async () => {
     const user = userEvent.setup()
 

@@ -184,8 +184,8 @@ function ReportToolbar({
       aria-label="Report controls"
       className="rounded-lg border border-border bg-card/80 px-3 py-3 shadow-sm sm:px-4"
     >
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-        <div className="flex flex-wrap items-center gap-2 xl:min-h-9">
+      <div className="grid min-w-0 gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ReportModeBadge analyticsMeta={analyticsMeta} />
           <span className="font-mono text-xs text-muted-foreground">
             {dateRange.start && dateRange.end
@@ -194,8 +194,8 @@ function ReportToolbar({
           </span>
         </div>
 
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-end">
-          <div className="space-y-1.5 lg:w-44">
+        <div className="flex min-w-0 flex-wrap items-end gap-2">
+          <div className="min-w-0 flex-[2_1_12rem] space-y-1.5">
             <Label htmlFor="ward-report-ward" className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Ward</Label>
             <Select value={selectedWard} onValueChange={onWardChange}>
               <SelectTrigger id="ward-report-ward" className="h-9 w-full">
@@ -212,29 +212,29 @@ function ReportToolbar({
             </Select>
           </div>
 
-          <div className="space-y-1.5 lg:w-48">
+          <div className="min-w-0 flex-[1_1_10rem] space-y-1.5">
             <Label htmlFor="ward-report-start" className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Start</Label>
             <DatePicker
               id="ward-report-start"
               date={dateRange.start}
               setDate={(date) => onDateChange('start', date)}
               placeholder="Start date"
-              className="h-9 font-mono text-sm"
+              className="h-9 w-full min-w-0 text-sm"
             />
           </div>
 
-          <div className="space-y-1.5 lg:w-48">
+          <div className="min-w-0 flex-[1_1_10rem] space-y-1.5">
             <Label htmlFor="ward-report-end" className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">End</Label>
             <DatePicker
               id="ward-report-end"
               date={dateRange.end}
               setDate={(date) => onDateChange('end', date)}
               placeholder="End date"
-              className="h-9 font-mono text-sm"
+              className="h-9 w-full min-w-0 text-sm"
             />
           </div>
 
-          <Button onClick={onExport} variant="outline" className="h-9 font-mono text-xs lg:mb-0">
+          <Button onClick={onExport} variant="outline" className="h-9 text-sm">
             <Download className="mr-2 size-4" />
             Export Report
           </Button>
@@ -378,7 +378,7 @@ export function WardOccupancyReports() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4">
       <ReportToolbar
         analyticsMeta={analyticsMeta}
         dateRange={dateRange}

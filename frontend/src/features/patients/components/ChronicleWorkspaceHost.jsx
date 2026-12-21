@@ -10,6 +10,9 @@ const chronicleWorkspaceComponents = Object.freeze(Object.fromEntries(
   Object.entries(chronicleWorkspaceLoaders).map(([id, loader]) => [id, lazy(loader)]),
 ));
 const retainedIds = ['fluids', 'handover', 'note', 'noteTemplatePreview', 'admissionAdvisory', 'admissionMove', 'medicationCourses', 'referralResponse', 'consultation'];
+// These panels reserve space for Context alongside their own actions. A
+// floating trigger otherwise covers form inputs or the last visible row.
+const inlineContext = new Set(['vitals', 'fluids', 'handover', 'trends', 'treatmentSheet', 'insurance', 'medicationHistory']);
 function useRetainedClinicalWorkspaces(activeWorkspace, context) {
   const [visited, setVisited] = useState([]);
   const active = isRustV2ApiMode() && retainedIds.includes(activeWorkspace)
@@ -22,13 +25,16 @@ function useRetainedClinicalWorkspaces(activeWorkspace, context) {
   return retainedIds.filter((id) => isRustV2ApiMode() && canMountChronicleWorkspace(id, context)
     && (visited.includes(id) || active === id));
 }
-function RetainedWorkspace({ id, activeWorkspace, context }) {
+function RetainedWorkspace({ id, activeWorkspace, context, inlineDock }) {
   const Component = chronicleWorkspaceComponents[id];
   const props = buildChronicleWorkspaceProps(id, context);
   const modalContext = ownsModalContextDock(id) || (id === 'note' && Boolean(context.noteChart));
   const renderMobileContextDock = modalContext && activeWorkspace === id && context.mobileContext
     ? returnFocusRef => <MobileWorkspaceContextDock key={id} activeWorkspace={id} context={context.mobileContext} triggerPlacement="embedded" returnFocusRef={returnFocusRef} /> : null;
-  return props ? <Component {...props} open={activeWorkspace === id} {...(modalContext ? { renderMobileContextDock, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle } : {})} /> : null;
+  const contextProps = modalContext
+    ? { renderMobileContextDock, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle }
+    : activeWorkspace === id && inlineDock ? { renderMobileContextDock: inlineDock } : {};
+  return props ? <Component {...props} open={activeWorkspace === id} {...contextProps} /> : null;
 }
 function retainedKey(id, context) {
   if (id === 'admissionMove') return id;
@@ -49,11 +55,16 @@ const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
   const Component = chronicleWorkspaceComponents[active];
   const props = Component ? buildChronicleWorkspaceProps(active, workspaceContext) : null;
   if (!denied && !retained.length && !props) return null;
+  const showDock = activeWorkspace && !denied && workspaceContext.mobileContext
+    && !ownsModalContextDock(activeWorkspace) && !(activeWorkspace === 'note' && workspaceContext.noteChart);
+  const inlineDock = showDock && isRustV2ApiMode() && inlineContext.has(activeWorkspace)
+    ? () => <MobileWorkspaceContextDock activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} triggerPlacement="inline" />
+    : undefined;
   return <Suspense fallback={null}>
     {denied && <DeniedWorkspace onClose={workspaceContext.onClose} workspaceReturnFocus={workspaceContext.workspaceReturnFocus} workspaceFocusCycle={workspaceContext.workspaceFocusCycle} managedFocus={ownsModalContextDock(activeWorkspace)} />}
-    {retained.map((id) => <RetainedWorkspace key={retainedKey(id, workspaceContext)} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} />)}
-    {Component && props && <Component {...props} />}
-    {activeWorkspace && !denied && !ownsModalContextDock(activeWorkspace) && !(activeWorkspace === 'note' && workspaceContext.noteChart) && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
+    {retained.map((id) => <RetainedWorkspace key={retainedKey(id, workspaceContext)} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} inlineDock={inlineDock} />)}
+    {Component && props && <Component {...props} {...(inlineDock && { renderMobileContextDock: inlineDock })} />}
+    {showDock && !inlineDock && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
   </Suspense>;
 };
 export default ChronicleWorkspaceHost;

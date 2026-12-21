@@ -1,22 +1,12 @@
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
-import Users from 'lucide-react/dist/esm/icons/users.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
-import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
-import Phone from 'lucide-react/dist/esm/icons/phone.js';
-import Mail from 'lucide-react/dist/esm/icons/mail.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import React, { useMemo } from 'react';
+import { useId } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layout } from '@/components/layout/layout';
-import {
-  StatCard,
-  ActionCard,
-  DashboardSection,
-  DashboardGrid,
-} from '@/components/dashboard';
+import { canManageAppointments } from '@/features/appointments/access';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import {
   useDashboardModuleGates,
   useDashboardActions,
@@ -54,6 +44,7 @@ export default function ReceptionistDashboard() {
   // Fetch dashboard data with websocket-triggered refresh, polling fallback.
   const {
     data: dashboardData,
+    dataUpdatedAt,
     isLoading,
     error,
     refetch,
@@ -65,8 +56,7 @@ export default function ReceptionistDashboard() {
 
   // Action handlers
   const { checkInPatient } = useDashboardActions();
-  const generatedAt = dashboardData?.meta?.generated_at;
-  const nowMs = useMemo(() => getDashboardNowMs(generatedAt), [generatedAt]);
+  const nowMs = dataUpdatedAt || Date.parse(dashboardData?.meta?.generated_at);
 
   if (!facilityCode) {
     return (
@@ -74,7 +64,6 @@ export default function ReceptionistDashboard() {
         <PageShell>
           <PageHeader
             title="Reception Dashboard"
-            description="Manage check-ins, scheduling, and front desk operations"
           />
           <div className="p-4 sm:p-6">
             <FacilityRequiredPanel />
@@ -90,7 +79,6 @@ export default function ReceptionistDashboard() {
         <PageShell>
           <PageHeader
             title="Reception Dashboard"
-            description="Manage check-ins, scheduling, and front desk operations"
           />
           <PageState variant="loading" fullHeight={false} />
         </PageShell>
@@ -104,7 +92,6 @@ export default function ReceptionistDashboard() {
         <PageShell>
           <PageHeader
             title="Reception Dashboard"
-            description="Manage check-ins, scheduling, and front desk operations"
           />
           <PageState
             variant="error"
@@ -125,7 +112,6 @@ export default function ReceptionistDashboard() {
         <PageShell>
           <PageHeader
             title="Reception Dashboard"
-            description="Manage check-ins, scheduling, and front desk operations"
           />
           <PageState
             variant="empty"
@@ -145,7 +131,6 @@ export default function ReceptionistDashboard() {
         <PageShell>
           <PageHeader
             title="Reception Dashboard"
-            description="Manage check-ins, scheduling, and front desk operations"
           />
           <PageState
             variant="error"
@@ -164,15 +149,15 @@ export default function ReceptionistDashboard() {
   const recentRegistrations = dashboardData?.recent_registrations || [];
   const todaysAppointments = dashboardData?.todays_appointments || [];
   const stats = dashboardData?.stats || {};
+  const canManage = !isRustV2ApiMode() || canManageAppointments(user);
 
   return (
     <Layout>
       <PageShell>
         <PageHeader
           title="Reception Dashboard"
-          description="Manage patient check-ins, registrations, and appointments"
           actions={(
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {moduleGate.patientRegistrationEnabled ? (
                 <Button
                   variant="default"
@@ -210,330 +195,218 @@ export default function ReceptionistDashboard() {
           )}
         />
 
-        <div className="p-4 sm:p-6 space-y-6 sm:space-y-8">
-	        <ReceptionStats
-	          isLoading={isLoading}
-	          moduleGate={moduleGate}
-	          checkInCount={checkInQueue.length}
-	          recentRegistrationCount={recentRegistrations.length}
-	          stats={stats}
-	        />
+        <div className="@container/reception space-y-5 p-4 sm:p-5">
+          <ReceptionStats
+            isLoading={isLoading}
+            moduleGate={moduleGate}
+            checkInCount={checkInQueue.length}
+            recentRegistrationCount={recentRegistrations.length}
+            stats={stats}
+          />
 
-	        {/* Check-In Queue */}
-	        {moduleGate.appointmentsEnabled ? (
-	          <CheckInQueueSection
-	            isLoading={isLoading}
-	            appointments={checkInQueue}
-	            nowMs={nowMs}
-	            checkInPatient={checkInPatient}
-	            onViewAppointment={(appointmentId) => navigate(`/appointments/${appointmentId}`)}
-	          />
-	        ) : null}
+          {/* Check-In Queue */}
+          {moduleGate.appointmentsEnabled ? (
+            <CheckInQueueSection
+              isLoading={isLoading}
+              appointments={checkInQueue}
+              nowMs={nowMs}
+              checkInPatient={canManage ? checkInPatient : null}
+              onViewAppointment={(appointmentId) => navigate(`/appointments/${appointmentId}`)}
+            />
+          ) : null}
 
-	        {/* Today's Appointments */}
-	        {moduleGate.appointmentsEnabled ? (
-	          <TodaysAppointmentsSection
-	            isLoading={isLoading}
-	            appointments={todaysAppointments}
-	            onViewAll={() => navigate('/appointments')}
-	            onViewAppointment={(appointmentId) => navigate(`/appointments/${appointmentId}`)}
-	          />
-	        ) : null}
+          {/* Today's Appointments */}
+          {moduleGate.appointmentsEnabled ? (
+            <TodaysAppointmentsSection
+              isLoading={isLoading}
+              appointments={todaysAppointments}
+              onViewAll={() => navigate('/appointments')}
+              onViewAppointment={(appointmentId) => navigate(`/appointments/${appointmentId}`)}
+            />
+          ) : null}
 
-	        {/* Recent Registrations */}
-	        {moduleGate.patientRegistrationEnabled ? (
-	          <RecentRegistrationsSection
-	            isLoading={isLoading}
-	            patients={recentRegistrations}
-	            moduleGate={moduleGate}
-	            onScheduleAppointment={(patientId) => navigate(`/appointments/create?patient=${patientId}`)}
-	            onViewPatient={(patientId) => navigate(`/patients/${patientId}`)}
-	          />
-	        ) : null}
+          {/* Recent Registrations */}
+          {moduleGate.patientRegistrationEnabled ? (
+            <RecentRegistrationsSection
+              isLoading={isLoading}
+              patients={recentRegistrations}
+              moduleGate={moduleGate}
+              onScheduleAppointment={canManage ? (patientId) => navigate(`/appointments/create?patient=${patientId}`) : null}
+              onViewPatient={(patientId) => navigate(`/patients/${patientId}`)}
+            />
+          ) : null}
         </div>
       </PageShell>
     </Layout>
   );
 }
 
-function getDashboardNowMs(_generatedAt) {
-  return Date.now();
-}
-
 function ReceptionStats({ isLoading, moduleGate, checkInCount, recentRegistrationCount, stats }) {
-  if (isLoading) {
-    return (
-      <DashboardGrid columns="4">
-        {[...Array(4)].map((_, i) => (
-          <Skeleton key={i} className="h-32" />
-        ))}
-      </DashboardGrid>
-    );
-  }
+  const native = isRustV2ApiMode();
+  const entries = [
+    moduleGate.appointmentsEnabled && ['Awaiting check-in', checkInCount],
+    moduleGate.appointmentsEnabled && ['Checked in', stats.checked_in_count],
+    moduleGate.appointmentsEnabled && ["Today's appointments", stats.todays_appointments_count],
+    !native && moduleGate.patientRegistrationEnabled && ['New registrations', recentRegistrationCount],
+    moduleGate.billingEnabled && [native ? 'Outstanding invoices' : 'Pending payments', stats.pending_payments_count],
+  ].filter(Boolean);
+  if (!entries.length) return null;
 
   return (
-    <DashboardGrid columns="4">
-      {moduleGate.appointmentsEnabled ? (
-        <>
-          <StatCard
-            title="Check-In Queue"
-            value={checkInCount}
-            subtitle="Waiting to check in"
-            icon={Users}
-            color="amber"
-          />
-          <StatCard
-            title="Today's Appointments"
-            value={stats.todays_appointments_count || 0}
-            subtitle={`${stats.checked_in_count || 0} checked in`}
-            icon={Calendar}
-            color="sky"
-          />
-        </>
-      ) : null}
-      {moduleGate.patientRegistrationEnabled ? (
-        <StatCard
-          title="New Registrations"
-          value={recentRegistrationCount}
-          subtitle="Last 24 hours"
-          icon={UserPlus}
-          color="emerald"
-        />
-      ) : null}
-      {moduleGate.billingEnabled ? (
-        <StatCard
-          title="Pending Payments"
-          value={stats.pending_payments_count || 0}
-          subtitle="Requires processing"
-          icon={DollarSign}
-          color="rose"
-        />
-      ) : null}
-    </DashboardGrid>
+    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border @min-[34rem]/reception:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+      {entries.map(([label, count]) => (
+        <div key={label} className="flex flex-col justify-between gap-1 bg-card px-3 py-2.5 only:col-span-full">
+          <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
+          <dd className="font-display text-2xl tabular-nums">
+            {isLoading ? <Skeleton className="h-8 w-12" /> : count ?? '—'}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
-function CheckInQueueSection({
-  isLoading,
-  appointments,
-  nowMs,
-  checkInPatient,
-  onViewAppointment,
-}) {
+function ReceptionSection({ title, description, isLoading, empty, action, children }) {
   return (
-    <DashboardSection
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-heading text-lg font-semibold">{title}</h2>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
+        {action}
+      </div>
+      {isLoading ? (
+        <Skeleton className="h-20 rounded-xl" />
+      ) : children.length ? (
+        <ul className="divide-y rounded-xl border bg-card">{children}</ul>
+      ) : (
+        <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">{empty}</p>
+      )}
+    </section>
+  );
+}
+
+function formatDate(value, pattern) {
+  return Number.isFinite(Date.parse(value)) ? format(new Date(value), pattern) : null;
+}
+
+function PatientIdentity({ name, mrn, record, identityId }) {
+  return (
+    <div className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
+      <div id={identityId}>
+        <p className="text-sm font-semibold">{name}</p>
+        <p className="font-mono text-xs text-muted-foreground">{mrn || 'MRN unavailable'}</p>
+      </div>
+      {record.phone && <p className="text-xs text-muted-foreground">{record.phone}</p>}
+      {record.email && <p className="text-xs text-muted-foreground">{record.email}</p>}
+    </div>
+  );
+}
+
+function CheckInQueueSection({ isLoading, appointments, nowMs, checkInPatient, onViewAppointment }) {
+  const identity = useId();
+  return (
+    <ReceptionSection
       title="Check-In Queue"
-      subtitle="Patients with appointments today who haven't checked in"
+      description={isRustV2ApiMode() ? "Counts and queue cover up to 50 appointments today." : null}
+      isLoading={isLoading}
+      empty="No appointments awaiting check-in in this list."
     >
-      {isLoading ? (
-        <div className="space-y-3">
-          {[...Array(3)].map((_, i) => (
-            <Skeleton key={i} className="h-28" />
-          ))}
-        </div>
-      ) : appointments.length === 0 ? (
-        <div className="text-center py-12 rounded-xl border border-border bg-card/50">
-          <CheckCircle className="size-12 text-emerald-400 mx-auto mb-3" />
-          <p className="text-muted-foreground">All patients checked in</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {appointments.map((appointment) => (
-            <ActionCard
-              key={appointment.id}
-              title={appointment.patient_name}
-              subtitle={`MRN: ${appointment.patient_mrn || 'N/A'}`}
-              description={`Appointment with ${appointment.practitioner_name}`}
-              status={isAppointmentPast(appointment.start_time, nowMs) ? 'warning' : 'info'}
-              badges={buildCheckInBadges(appointment, nowMs)}
-              metadata={buildContactMetadata(appointment)}
-              actions={[
-                {
-                  label: 'Check In',
-                  variant: 'default',
-                  onClick: () => checkInPatient.mutate({ appointmentId: appointment.id }),
-                },
-                {
-                  label: 'View Details',
-                  variant: 'outline',
-                  onClick: () => onViewAppointment(appointment.id),
-                },
-              ]}
-            />
-          ))}
-        </div>
-      )}
-    </DashboardSection>
+      {appointments.map((appointment, index) => (
+        <li key={appointment.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <div className="min-w-20">
+            <p className="text-sm font-medium tabular-nums">{formatDate(appointment.start_time, 'h:mm a') || 'Time unavailable'}</p>
+            {Date.parse(appointment.start_time) < nowMs && (
+              <span className="text-xs text-amber-800 dark:text-amber-300">Past start</span>
+            )}
+          </div>
+          <PatientIdentity identityId={`${identity}-${index}`} name={appointment.patient_name} mrn={appointment.patient_mrn} record={appointment} />
+          {(appointment.appointment_type_name || appointment.appointment_type || appointment.practitioner_name) && (
+            <div className="min-w-0 flex-1 basis-28 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              <p>{appointment.appointment_type_name || appointment.appointment_type}</p>
+              <p>{appointment.practitioner_name}</p>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button aria-describedby={`${identity}-${index}`} size="sm" variant="outline" onClick={() => onViewAppointment(appointment.id)}>View Details</Button>
+            {checkInPatient && (
+              <Button
+                size="sm"
+                aria-describedby={`${identity}-${index}`}
+                disabled={checkInPatient.isPending || (isRustV2ApiMode() && !appointment.patient_id)}
+                onClick={() => checkInPatient.mutate({
+                  appointmentId: appointment.id,
+                  patientId: appointment.patient_id,
+                  clinicId: appointment.clinic_id,
+                })}
+              >
+                Check In
+              </Button>
+            )}
+          </div>
+        </li>
+      ))}
+    </ReceptionSection>
   );
 }
 
-function isAppointmentPast(startTime, nowMs) {
-  return Boolean(nowMs && startTime && Date.parse(startTime) < nowMs);
-}
-
-function buildCheckInBadges(appointment, nowMs) {
-  return [
-    {
-      text: format(new Date(appointment.start_time), 'h:mm a'),
-      color: isAppointmentPast(appointment.start_time, nowMs) ? 'rose' : 'sky',
-    },
-    appointment.appointment_type && {
-      text: appointment.appointment_type,
-      color: 'amber',
-    },
-  ].filter(Boolean);
-}
-
-function buildContactMetadata(record) {
-  return [
-    record.phone && {
-      label: 'Phone',
-      value: record.phone,
-      icon: Phone,
-    },
-    record.email && {
-      label: 'Email',
-      value: record.email,
-      icon: Mail,
-    },
-  ].filter(Boolean);
-}
-
-function TodaysAppointmentsSection({
-  isLoading,
-  appointments,
-  onViewAll,
-  onViewAppointment,
-}) {
+function TodaysAppointmentsSection({ isLoading, appointments, onViewAll, onViewAppointment }) {
   return (
-    <DashboardSection
+    <ReceptionSection
       title="Today's Appointments"
-      subtitle={`${appointments.length} appointments scheduled`}
-      actions={
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onViewAll}
-        >
-          View All
-        </Button>
-      }
+      isLoading={isLoading}
+      empty="No appointments scheduled for today."
+      action={<Button variant="outline" size="sm" onClick={onViewAll}>View All</Button>}
     >
-      {isLoading ? (
-        <div className="space-y-3">
-          {[...Array(4)].map((_, i) => (
-            <Skeleton key={i} className="h-24" />
-          ))}
-        </div>
-      ) : appointments.length === 0 ? (
-        <div className="text-center py-8 rounded-xl border border-border bg-card/50">
-          <Calendar className="size-10 text-muted-foreground mx-auto mb-3" />
-          <p className="text-muted-foreground">No appointments scheduled for today</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {appointments.map((appointment) => (
-            <AppointmentTile
-              key={appointment.id}
-              appointment={appointment}
-              onViewAppointment={onViewAppointment}
-            />
-          ))}
-        </div>
-      )}
-    </DashboardSection>
+      {appointments.map((appointment) => (
+        <li key={appointment.id}>
+          <button
+            type="button"
+            className="flex w-full flex-wrap items-center gap-3 rounded-lg px-4 py-3 text-left text-sm hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onViewAppointment(appointment.id)}
+          >
+            <span className="min-w-20 font-medium tabular-nums">{formatDate(appointment.start_time, 'h:mm a') || 'Time unavailable'}</span>
+            <span className="min-w-0 flex-1 basis-36 [overflow-wrap:anywhere]">
+              <span className="block font-semibold">{appointment.patient_name}</span>
+              <span className="block font-mono text-xs text-muted-foreground">{appointment.patient_mrn || 'MRN unavailable'}</span>
+            </span>
+            <span className="text-muted-foreground [overflow-wrap:anywhere]">{appointment.practitioner_name}</span>
+            <span className="rounded-md bg-secondary px-2 py-1 text-xs capitalize text-secondary-foreground">
+              {appointment.status?.replace(/[_-]/g, ' ') || 'Status unavailable'}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ReceptionSection>
   );
 }
 
-function AppointmentTile({ appointment, onViewAppointment }) {
+function RecentRegistrationsSection({ isLoading, patients, moduleGate, onScheduleAppointment, onViewPatient }) {
+  const identity = useId();
   return (
-    <button
-      type="button"
-      aria-label={`View appointment for ${appointment.patient_name}`}
-      className="w-full text-left rounded-xl border border-border bg-card p-4 hover:border-primary/30 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-      onClick={() => onViewAppointment(appointment.id)}
+    <ReceptionSection
+      title={isRustV2ApiMode() ? 'Active Patients' : 'Recent Registrations'}
+      description={isRustV2ApiMode() ? 'Up to 10 active patient records.' : 'New patients registered in the last 24 hours'}
+      isLoading={isLoading}
+      empty="No patient records in this list."
     >
-      <div className="flex items-start justify-between mb-2">
-        <div className="flex-1 min-w-0">
-          <h4 className="font-display text-base truncate">
-            {appointment.patient_name}
-          </h4>
-          <p className="font-mono text-xs text-muted-foreground">
-            {appointment.patient_mrn || 'N/A'}
-          </p>
-        </div>
-        <span className={appointmentStatusClassName(appointment.status)}>
-          {appointment.status}
-        </span>
-      </div>
-      <div className="space-y-1.5 text-xs text-muted-foreground">
-        <div className="flex items-center gap-1.5">
-          <Clock className="size-3" />
-          <span>{format(new Date(appointment.start_time), 'h:mm a')}</span>
-        </div>
-        <div className="truncate">
-          {appointment.practitioner_name}
-        </div>
-      </div>
-    </button>
-  );
-}
-
-function appointmentStatusClassName(status) {
-  if (status === 'checked-in') return 'badge-chronicle-emerald';
-  if (status === 'completed') return 'badge-chronicle-sky';
-  return 'badge-chronicle-amber';
-}
-
-function RecentRegistrationsSection({
-  isLoading,
-  patients,
-  moduleGate,
-  onScheduleAppointment,
-  onViewPatient,
-}) {
-  return (
-    <DashboardSection
-      title="Recent Registrations"
-      subtitle="New patients registered in the last 24 hours"
-    >
-      {isLoading ? (
-        <div className="space-y-3">
-          {[...Array(3)].map((_, i) => (
-            <Skeleton key={i} className="h-24" />
-          ))}
-        </div>
-      ) : patients.length === 0 ? (
-        <div className="text-center py-8 rounded-xl border border-border bg-card/50">
-          <UserPlus className="size-10 text-muted-foreground mx-auto mb-3" />
-          <p className="text-muted-foreground">No new registrations in the last 24 hours</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {patients.map((patient) => (
-            <ActionCard
-              key={patient.id}
-              title={patient.full_name}
-              subtitle={`MRN: ${patient.mrn}`}
-              description={`Registered ${format(new Date(patient.created_at), 'MMM d, yyyy h:mm a')}`}
-              badges={[{ text: 'NEW', color: 'emerald' }]}
-              metadata={buildContactMetadata(patient)}
-              actions={[
-                moduleGate.appointmentsEnabled && {
-                  label: 'Schedule Appointment',
-                  variant: 'default',
-                  onClick: () => onScheduleAppointment(patient.id),
-                },
-                moduleGate.patientChronicleEnabled && {
-                  label: 'View Profile',
-                  variant: 'outline',
-                  onClick: () => onViewPatient(patient.id),
-                },
-              ].filter(Boolean)}
-            />
-          ))}
-        </div>
-      )}
-    </DashboardSection>
+      {patients.map((patient, index) => (
+        <li key={patient.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <PatientIdentity identityId={`${identity}-${index}`} name={patient.full_name} mrn={patient.mrn} record={patient} />
+          {formatDate(patient.created_at, 'MMM d, yyyy h:mm a') && (
+            <p className="text-sm text-muted-foreground">Registered {formatDate(patient.created_at, 'MMM d, yyyy h:mm a')}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {moduleGate.patientChronicleEnabled && (
+              <Button aria-describedby={`${identity}-${index}`} variant="outline" size="sm" onClick={() => onViewPatient(patient.id)}>View Profile</Button>
+            )}
+            {moduleGate.appointmentsEnabled && onScheduleAppointment && (
+              <Button aria-describedby={`${identity}-${index}`} size="sm" onClick={() => onScheduleAppointment(patient.id)}>Schedule Appointment</Button>
+            )}
+          </div>
+        </li>
+      ))}
+    </ReceptionSection>
   );
 }

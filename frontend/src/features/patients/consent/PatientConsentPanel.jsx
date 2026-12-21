@@ -34,17 +34,17 @@ function GrantForm({ draft, onReview }) {
     }
     onReview({ scope, purpose, expiryField }, expiry?.toISOString() ?? null);
   }
-  return <form className="grid gap-3" onSubmit={submit}>
-    <label className="grid gap-1 text-sm font-medium">Consent scope
-      <select name="scope" required defaultValue={draft?.scope ?? ''} className="h-10 rounded-md border border-input bg-background px-3 font-normal">
+  return <form className="grid min-w-0 gap-3 border-t pt-4" onSubmit={submit}>
+    <label className="grid min-w-0 gap-1 text-sm font-medium">Consent scope
+      <select name="scope" required defaultValue={draft?.scope ?? ''} className="h-10 min-w-0 rounded-md border border-input bg-background px-3 font-normal">
         <option value="" disabled>Select scope</option>
         {Object.entries(consentScopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
     </label>
-    <label className="grid gap-1 text-sm font-medium">Purpose
+    <label className="grid min-w-0 gap-1 text-sm font-medium">Purpose
       <Textarea name="purpose" required maxLength={500} rows={2} defaultValue={draft?.purpose ?? ''} className="font-normal" />
     </label>
-    <label className="grid gap-1 text-sm font-medium">Expiration (optional, local time)
+    <label className="grid min-w-0 gap-1 text-sm font-medium">Expiration (optional, local time)
       <Input type="datetime-local" name="expiration" defaultValue={draft?.expiryField ?? ''} className="font-normal" />
     </label>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -138,18 +138,23 @@ function ConsentWorkspace({ patientId, access, busyChange }) {
   </div>;
 }
 
-export default function PatientConsentPanel({ open, onClose, patientId, patientName, workspaceReturnFocus, workspaceFocusCycle }) {
+export default function PatientConsentPanel({ open, onClose, patientId, patientName, patientCode, workspaceReturnFocus, workspaceFocusCycle }) {
   const access = usePatientConsentAccess();
   const focus = useWorkspaceDialogFocus(workspaceReturnFocus, open, workspaceFocusCycle);
   const [busy, setBusy] = useState(false);
   return <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <DialogContent ref={focus.ref} onCloseAutoFocus={focus.onCloseAutoFocus}
-      className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto sm:max-w-2xl"
+      className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] min-w-0 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-2xl"
       onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}
       onInteractOutside={(event) => { if (busy) event.preventDefault(); }}>
-      <DialogHeader>
+      <DialogHeader className="pr-6 text-left">
         <DialogTitle>Patient consent</DialogTitle>
-        <DialogDescription>{access && patientName ? patientName : 'Consent records for this facility.'}</DialogDescription>
+        <DialogDescription>
+          {access && patientName ? <>
+            <span className="font-medium text-foreground">{patientName}</span>
+            {patientCode && <span className="ml-2 font-mono text-xs">MRN {patientCode}</span>}
+          </> : 'Consent records for this facility.'}
+        </DialogDescription>
       </DialogHeader>
       {access && isConsentId(patientId)
         ? <ConsentWorkspace key={`${access.scope}:${hashQueryValue(patientId)}`} patientId={patientId} access={access} busyChange={setBusy} />

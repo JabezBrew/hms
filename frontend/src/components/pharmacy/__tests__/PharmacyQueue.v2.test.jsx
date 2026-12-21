@@ -74,8 +74,11 @@ describe('PharmacyQueue Rust V2 dispensing controls', () => {
     expect(screen.getByRole('button', { name: /^dispense$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /dispense selected/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByText('Selected')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'By Patient' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'All Medications' })).toHaveAttribute('aria-pressed', 'false');
     expect(
-      screen.getByText(/rust v2 dispensing is available per medication row/i),
+      screen.getByText(/dispense one medication at a time/i),
     ).toBeInTheDocument();
   });
 
@@ -87,7 +90,7 @@ describe('PharmacyQueue Rust V2 dispensing controls', () => {
     expect(screen.getByRole('button', { name: /^dispense$/i })).toBeInTheDocument();
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);
     expect(
-      screen.queryByText(/rust v2 dispensing is available per medication row/i),
+      screen.queryByText(/dispense one medication at a time/i),
     ).not.toBeInTheDocument();
   });
   it('shows the explicit PRN stock basis and prevents another issue after an uncertain save', async () => {

@@ -30,6 +30,8 @@ it('opens Rust unit type details from the keyboard and restores grid focus', asy
   ]);
 
   const grid = screen.getByRole('grid', { name: 'Unit types' });
+  expect(within(grid).getByRole('columnheader', { name: 'Root unit' })).toBeInTheDocument();
+  expect(within(grid).queryByRole('columnheader', { name: 'Level' })).not.toBeInTheDocument();
   const wardRow = within(grid).getByRole('rowheader', { name: 'Ward' }).closest('tr');
   await user.click(screen.getByRole('textbox', { name: 'Search unit types' }));
   await user.tab();
@@ -69,4 +71,17 @@ it('keeps search and pointer details for the legacy catalog shape', async () => 
   await user.clear(search);
   await user.type(search, 'missing');
   expect(within(grid).getByText('No unit types match your search')).toBeInTheDocument();
+});
+
+it('offers a retry rather than showing an empty type catalog when loading fails', async () => {
+  const refetch = vi.fn();
+  vi.mocked(useUnitTypes).mockReturnValue({ isError: true, refetch });
+  render(
+    <MemoryRouter>
+      <BreadcrumbProvider><HelmetProvider><UnitTypesPage /></HelmetProvider></BreadcrumbProvider>
+    </MemoryRouter>
+  );
+  expect(screen.queryByText('No unit types configured')).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+  expect(refetch).toHaveBeenCalledOnce();
 });

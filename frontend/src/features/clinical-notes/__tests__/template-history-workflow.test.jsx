@@ -93,6 +93,12 @@ async function reviewCopy(events) { await events.click(screen.getByRole('button'
 it('reads history without source ownership or FullClinical, then one exact immutable revision with distinct availability/provenance', async () => {
   mount(); const events = await openHistory(); expect(globalThis.fetch.mock.calls.some(([url]) => url.includes('/versions/'))).toBe(false); expect(screen.queryByRole('button', { name: 'Edit template and availability' })).not.toBeInTheDocument();
   await events.click(screen.getByRole('button', { name: /Revision 3 ·/ })); await screen.findByText('Saved synthetic starter'); expect(screen.getByText('Not recorded')).toBeInTheDocument(); expect(screen.getByText(/Imported historical evidence/)).toBeInTheDocument(); expect(screen.getByText('Availability recorded in this revision').nextSibling).toHaveTextContent('Active'); expect(screen.getByText('Current template availability').nextSibling).toHaveTextContent('Inactive · revision 5'); expect(screen.queryByText('Current synthetic starter')).not.toBeInTheDocument();
+  const button = screen.getByRole('button', { name: /Revision 3 ·/, expanded: true });
+  expect(button.nextElementSibling).toBe(screen.getByRole('region', { name: 'Saved revision 3' }));
+  await events.click(button);
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText('Saved synthetic starter')).toBeNull();
+  expect(globalThis.fetch.mock.calls.filter(([url]) => url.includes('/versions/'))).toHaveLength(1);
 });
 it('pages a 126-revision history explicitly past 100 without hidden requests or false completion', async () => {
   historyRows = Array.from({ length: 126 }, (_, index) => ({ ...originalRow, id: `90000000-0000-4000-8000-${String(index + 1000).padStart(12, '0')}`, version: 126 - index })); mount(); const events = userEvent.setup(); fireEvent.keyDown(screen.getByRole('combobox', { name: 'Availability' }), { key: 'ArrowDown' }); fireEvent.click(await screen.findByRole('option', { name: 'All templates' })); await events.click(await screen.findByRole('button', { name: /Synthetic history template/ })); await events.click(screen.getByRole('tab', { name: 'Revision history' })); await screen.findByRole('button', { name: /Revision 126 ·/ });

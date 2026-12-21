@@ -106,11 +106,33 @@ describe('Chart pages Rust V2 guards', () => {
     expect(screen.getByLabelText('Template name')).toHaveValue('Fluid Balance Chart');
     await user.click(screen.getByRole('button', { name: 'Review publication' }));
     expect(chartApi.publish).not.toHaveBeenCalled();
+    expect(screen.getByRole('region', { name: 'Review chart publication' })).toHaveFocus();
+    expect(screen.getByText('Admission · 5 fields · Available for new assignments')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Publish version' }));
     expect(chartApi.publish).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
       client_request_id: expect.any(String), expected_version: 0, active: true,
       schema: expect.objectContaining({ title: 'Fluid Balance Chart', scope: 'admission', fields: expect.arrayContaining([expect.objectContaining({ rule: expect.objectContaining({ kind: 'calculated' }) })]) }),
     }));
+  });
+
+  it('returns focus to invalid JSON and shows the reviewed scope and retirement state after correction', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const user = userEvent.setup();
+    renderWithRouter(<ChartBuilderPage />);
+    await user.type(screen.getByLabelText('Template name'), 'Synthetic review');
+    const editor = screen.getByLabelText('Field definitions (JSON)');
+    await user.clear(editor);
+    await user.click(screen.getByRole('button', { name: 'Review publication' }));
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveAccessibleDescription('Enter a valid JSON array of chart fields.');
+    await user.selectOptions(screen.getByLabelText('Starter template'), '1');
+    expect(editor).toHaveAttribute('aria-invalid', 'false');
+    await user.click(screen.getByLabelText('Available for new assignments'));
+    await user.click(screen.getByRole('button', { name: 'Review publication' }));
+    expect(screen.getByText('Visit · 6 fields · Retired for new assignments')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Edit definition' }));
+    expect(editor).toHaveFocus();
+    expect(chartApi.publish).not.toHaveBeenCalled();
   });
 
   it('keeps the chart builder form available outside Rust V2 mode', () => {

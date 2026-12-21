@@ -1,4 +1,4 @@
-import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
+import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right.js';
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -12,9 +12,7 @@ import { useClinics } from '@/hooks/useOrganization';
 import { normalizeApiResults } from '@/lib/utils';
 
 import {
-  CareAreaCard,
   CareAreaEmptyState,
-  CareAreaGrid,
   CareAreaScaffold,
 } from '../components/CareAreaScaffold';
 import {
@@ -70,7 +68,7 @@ export default function OutpatientCareAreaPage() {
       description="Clinic sessions and waiting-room patient flow"
       breadcrumb={{ label: 'Outpatient', path: '/care-areas/outpatient' }}
       actions={moduleGate.appointmentsEnabled ? (
-        <Button asChild size="sm" variant="outline" className="font-mono text-xs">
+        <Button asChild size="sm" variant="outline">
           <Link to="/appointments">Schedule</Link>
         </Button>
       ) : null}
@@ -90,30 +88,16 @@ export default function OutpatientCareAreaPage() {
           title="No active clinics"
           description="Active outpatient clinics will appear here."
         />
-      ) : clinics.length > 1 ? (
-        <CareAreaGrid>
-          {clinics.map((clinic) => (
-            <CareAreaCard
-              key={clinic.id}
-              title={clinic.name || 'Clinic'}
-              description={clinic.department?.name || clinic.department_name || 'Outpatient clinic'}
-              meta={clinic.code || null}
-              to={`/clinics/${clinic.id}/waiting-room`}
-              icon={Stethoscope}
-              actionLabel="Waiting room"
-            />
-          ))}
-        </CareAreaGrid>
       ) : null}
 
       {!isLoading && !error && clinics.length > 0 ? (
         <CareAreaSection
           title={clinics.length === 1 && selectedClinic ? selectedClinic.name || 'Clinic Queue' : 'Clinic Queue'}
           action={(
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               {clinics.length > 1 || !selectedClinic ? (
                 <Select value={selectedClinic?.id || ''} onValueChange={handleClinicChange}>
-                  <SelectTrigger aria-label="Clinic" className="h-9 w-64 max-w-full font-mono text-xs">
+                  <SelectTrigger aria-label="Clinic" className="h-9 w-64 max-w-full text-sm">
                     <SelectValue placeholder="Select clinic" />
                   </SelectTrigger>
                   <SelectContent>
@@ -126,12 +110,12 @@ export default function OutpatientCareAreaPage() {
                 </Select>
               ) : null}
               {waitingRoomHref ? (
-                <Button asChild size="sm" variant="outline" className="font-mono text-xs">
+                <Button asChild size="sm" variant="outline">
                   <Link to={waitingRoomHref}>Waiting room</Link>
                 </Button>
               ) : null}
               {intakeHref ? (
-                <Button asChild size="sm" className="font-mono text-xs">
+                <Button asChild size="sm">
                   <Link to={intakeHref}>Find or register</Link>
                 </Button>
               ) : null}
@@ -156,6 +140,32 @@ export default function OutpatientCareAreaPage() {
               waitingRoomHref={waitingRoomHref}
             />
           )}
+        </CareAreaSection>
+      ) : null}
+
+      {!isLoading && !error && clinics.length > 1 ? (
+        <CareAreaSection title="Waiting rooms">
+          <nav
+            aria-label="Clinic waiting rooms"
+            className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-x-5 gap-y-1 p-2"
+          >
+            {clinics.map((clinic) => (
+              <Link
+                key={clinic.id}
+                to={`/clinics/${clinic.id}/waiting-room`}
+                aria-label={`Waiting room ${clinic.name || clinic.code || 'Clinic'}`}
+                className="flex min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                  {clinic.name || 'Clinic'}
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {[clinic.code, clinic.department?.name || clinic.department_name].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </Link>
+            ))}
+          </nav>
         </CareAreaSection>
       ) : null}
 

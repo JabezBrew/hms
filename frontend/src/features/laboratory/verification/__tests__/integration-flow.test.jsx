@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VerificationFlowProvider, ResultVerificationAction, OrderVerificationAction } from '../VerificationFlow';
+import { unknown } from '../../ordered-definition/__tests__/fixtures';
 import { integrationResult, integrationOrder, orderId } from './integration-fixtures';
 
 const seams = vi.hoisted(() => ({ access: null, admitted: new WeakSet(), readResult: vi.fn(), readOrder: vi.fn(), writeResult: vi.fn(), writeOrder: vi.fn(), current: true }));
@@ -84,13 +85,41 @@ it('retains unknown outcome after dismissal and cannot start another action from
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled(); expect(seams.writeResult).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
 });
-it('does not show a single-result notes field and conceals the read value after access loss', async () => {
+it('shows criticality only from the fresh result and conceals the read after access loss', async () => {
+  seams.readResult.mockResolvedValueOnce(admitted(integrationResult({ is_critical: true })));
   const view = render(tree(<ResultVerificationAction result={admitted(integrationResult())} />)); fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
-  await screen.findByText('Synthetic recorded test'); expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(await screen.findByText('Critical')).toBeVisible();
+  expect(screen.getByText('Synthetic recorded test')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   await act(async () => { seams.access = { ...seams.access, canRead: false, canReview: false, canWrite: false }; view.rerender(tree(<ResultVerificationAction result={admitted(integrationResult())} />)); });
+  expect(screen.queryByText('Critical')).not.toBeInTheDocument();
   expect(screen.queryByText('Synthetic recorded test')).not.toBeInTheDocument(); expect(seams.writeResult).not.toHaveBeenCalled();
 });
 it('leaves the legacy child flow untouched without mounting the Rust verification workspace', () => {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' }; render(tree(<button type="button">Existing legacy verification</button>));
   expect(screen.getByRole('button', { name: 'Existing legacy verification' })).toBeEnabled(); expect(seams.readOrder).not.toHaveBeenCalled(); expect(seams.readResult).not.toHaveBeenCalled();
+});
+
+it('presents the fresh authorized order identity and included test results before confirmation', async () => {
+  const result = integrationResult();
+  const order = integrationOrder({
+    patient_code: 'SYN-EXACT',
+    order_tests: [
+      { id: result.id, test: { ordered_definition: result.ordered_definition }, result },
+      { id: 'other', test: { name: 'Current only', ordered_definition: unknown() }, result: null },
+    ],
+  });
+  seams.readOrder.mockResolvedValueOnce(admitted(order));
+  render(tree(<OrderVerificationAction orderId={orderId} results={[admitted(result)]} />));
+  fireEvent.click(screen.getByRole('button', { name: 'Verify All' }));
+  const review = within(await screen.findByRole('dialog'));
+  expect(await review.findByText('SYN-EXACT')).toBeVisible();
+  expect(review.getByText(orderId)).toBeVisible();
+  expect(review.getByText('Synthetic recorded test')).toBeVisible();
+  expect(review.getByText('4.2 mmol/L')).toBeVisible();
+  expect(review.getByText('Pending')).toBeVisible();
+  expect(review.getByText('Historical definition not recorded')).toBeVisible();
+  expect(review.getByText('Current label: Current only')).toBeVisible();
+  expect(review.getByText('No result')).toBeVisible();
+  expect(seams.writeOrder).not.toHaveBeenCalled();
 });

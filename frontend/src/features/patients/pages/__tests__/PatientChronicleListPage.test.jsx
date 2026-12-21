@@ -190,6 +190,10 @@ describe('PatientChronicleListPage directory behavior', () => {
       )
     })
     expect(await screen.findByText('Admission Date')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filters' })).toHaveAttribute('aria-expanded', 'true')
+    for (const label of ['Record Status', 'Vital Status', 'Admission Status', 'Ward']) {
+      expect(screen.getByLabelText(label)).toHaveRole('combobox')
+    }
   })
 
   it('keeps the applied range and usable rows until corrected ages are submitted', async () => {

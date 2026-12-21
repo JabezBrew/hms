@@ -32,6 +32,26 @@ const patient = {
 };
 
 describe('TrendReviewSlideOver', () => {
+  it('does not treat a placeholder page as confirmed empty vital signs', () => {
+    useVitalSignsTrends.mockReturnValueOnce({ data: [], isLoading: false, isPlaceholderData: true });
+    render(<TrendReviewSlideOver open patient={patient} allHistory onClose={vi.fn()} />);
+    expect(screen.getByText('Loading vital-sign trends...')).toBeInTheDocument();
+    expect(screen.queryByText('No vitals in this scope')).not.toBeInTheDocument();
+  });
+
+  it('keeps unsupported V2 visit-only trends distinct from an empty or patient-wide chart', () => {
+    const runtime = window.__HMS_RUNTIME_CONFIG__;
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    try {
+      render(<TrendReviewSlideOver open patient={patient} encounterId="visit" onClose={vi.fn()} />);
+      expect(useVitalSignsTrends).toHaveBeenLastCalledWith(patient.id, { encounter_id: 'visit' }, { enabled: false });
+      expect(screen.getByText('Vital signs cannot be filtered by this visit')).toBeInTheDocument();
+      expect(screen.queryByText('No vitals in this scope')).not.toBeInTheDocument();
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = runtime;
+    }
+  });
+
   it('shows only the vitals tab when there is no admission scope', () => {
     render(
       <TrendReviewSlideOver

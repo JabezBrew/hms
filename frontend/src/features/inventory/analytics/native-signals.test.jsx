@@ -112,7 +112,10 @@ it('uses server expiry filters, numeric windows, exact calendar dates and native
 it('uses a filtered dashboard preview and hides unsupported valuation and activity', async () => {
   open('/inventory', InventoryDashboardPage)
   expect(await screen.findByText('Depleted stock batches')).toBeInTheDocument()
-  expect(await screen.findByText(/FIRST-LOT/)).toBeInTheDocument()
+  expect(await screen.findByText(/FIRST-LOT/)).toHaveTextContent('Synthetic store')
+  expect(screen.getByRole('link', { name: 'View items' })).toHaveAttribute('href', '/inventory/items')
+  expect(screen.getByRole('link', { name: 'Item catalog' })).toHaveAttribute('href', '/inventory/catalog')
+  expect(screen.getByRole('link', { name: 'Controlled registers' })).toHaveAttribute('href', '/inventory/controlled')
   expect(fixtures.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/v2/inventory/stock-batches', query: { expiring_within_days: 30, limit: 5 } }))
   expect(screen.queryByText('Stock Value')).toBeNull()
   expect(screen.queryByText('No recent activity')).toBeNull()

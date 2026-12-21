@@ -11,13 +11,13 @@ import { TabsContent } from '@/components/ui/tabs';
 export function StaffContactStep({ form }) {
   return (
     <TabsContent value="contact" className="space-y-4 mt-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="address_line1"
           render={({ field }) => (
             <FormItem className="md:col-span-2">
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Address Line 1
               </FormLabel>
               <FormControl>
@@ -33,7 +33,7 @@ export function StaffContactStep({ form }) {
           name="address_line2"
           render={({ field }) => (
             <FormItem className="md:col-span-2">
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Address Line 2
               </FormLabel>
               <FormControl>
@@ -45,13 +45,13 @@ export function StaffContactStep({ form }) {
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="city"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 City
               </FormLabel>
               <FormControl>
@@ -67,7 +67,7 @@ export function StaffContactStep({ form }) {
           name="state"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 State/Province
               </FormLabel>
               <FormControl>
@@ -79,13 +79,13 @@ export function StaffContactStep({ form }) {
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="postal_code"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Postal Code
               </FormLabel>
               <FormControl>
@@ -101,7 +101,7 @@ export function StaffContactStep({ form }) {
           name="country"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Country
               </FormLabel>
               <FormControl>

@@ -30,6 +30,15 @@ function ReviewEvidence({ review }) {
 export function OrganizationChangeDialog({ selection, open, onClose, access, controller, onDenied, onDone, finishing, sourceToken }) {
   const [fields, setFields] = useState({ name: selection.unit?.name || '', code: '', unit_type: '', parent: null });
   const [review, setReview] = useState(null), [consent, setConsent] = useState(false), [error, setError] = useState(null), [preparing, setPreparing] = useState(false);
+  const reviewTarget = useRef(null);
+  const feedback = useRef(null);
+  useLayoutEffect(() => {
+    const target = error || controller.error ? feedback.current : reviewTarget.current;
+    if (open && target) {
+      target.focus();
+      target.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [open, review, error, controller.error]);
   const operation = useRef(null), capture = useScopedNotifications(access.scope);
   const source = useRef(sourceToken), sourceEpoch = useRef(0);
   useLayoutEffect(() => { if (source.current !== sourceToken) { source.current = sourceToken; sourceEpoch.current++; setReview(null); setConsent(false); } }, [sourceToken]);
@@ -52,13 +61,24 @@ export function OrganizationChangeDialog({ selection, open, onClose, access, con
     finally { if (operation.current === abort) operation.current = null; if (!abort.signal.aborted && lease.isCurrent()) setPreparing(false); }
   };
   const busy = preparing || controller.busy || finishing;
-  return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-2xl" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}><DialogHeader><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>Review a current exact unit before submitting. Staff membership, leadership, coverage and clinical service links are managed separately.</DialogDescription></DialogHeader>
-    <div className="min-h-0 flex-1 overflow-y-auto pr-1">{controller.unknown || controller.saved ? <SavedResult {...{ controller, canWrite: access.canWrite, canRecover: access.canRecover }} onDone={onDone} finishing={finishing} /> : <form id="organization-change" onSubmit={prepare} className="grid gap-5">
-      {(selection.action === 'create' || selection.action === 'rename') && <div className="grid gap-2"><Label htmlFor="organization-name">Unit name</Label><Input id="organization-name" value={fields.name} onChange={event => change({ name: event.target.value })} disabled={busy} required autoComplete="off" /><p className="text-xs text-muted-foreground">Up to 160 UTF-8 bytes; no control characters.</p></div>}
-      {selection.action === 'create' && <><div className="grid gap-2"><Label htmlFor="organization-code">Permanent code</Label><Input id="organization-code" value={fields.code} onChange={event => change({ code: event.target.value })} disabled={busy} required maxLength={48} pattern="[A-Za-z0-9_-]+" autoComplete="off" /><p className="text-xs text-muted-foreground">Up to 48 letters, numbers, underscores or hyphens.</p></div><div className="grid gap-2"><Label htmlFor="organization-type">Permanent unit type</Label><Select value={fields.unit_type} onValueChange={unit_type => change({ unit_type })} disabled={busy}><SelectTrigger id="organization-type"><SelectValue placeholder="Choose a type" /></SelectTrigger><SelectContent><SelectGroup>{Object.entries(UNIT_TYPES).map(([value,label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select></div><ParentPicker scope={access.scope} enabled={open} selected={fields.parent} onSelect={parent => change({ parent })} disabled={busy} onDenied={onDenied} /></>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}{controller.error && <p role="alert" className="text-sm text-destructive">{controller.error}</p>}
-      {review && <><ReviewEvidence review={review} /><label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={value => setConsent(value === true)} disabled={busy} aria-label="I reviewed this exact organization change" /><span>I reviewed this exact change and its current unit version.</span></label></>}
+  return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}><DialogContent className="flex max-h-[92dvh] w-[calc(100%-2rem)] min-w-0 flex-col overflow-hidden p-4 sm:max-w-2xl sm:p-6" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}><DialogHeader><DialogTitle>{titles[selection.action]}</DialogTitle><DialogDescription>{selection.unit
+      ? <span className="[overflow-wrap:anywhere]">{selection.unit.name} · {selection.unit.code}</span>
+      : 'The code, type and parent are permanent once you create the unit.'}</DialogDescription></DialogHeader>
+    <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 [overflow-wrap:anywhere]">{controller.unknown || controller.saved ? <SavedResult {...{ controller, canWrite: access.canWrite, canRecover: access.canRecover }} onDone={onDone} finishing={finishing} /> : <form id="organization-change" onSubmit={prepare} className="grid min-w-0 grid-cols-1 gap-3">
+      {(selection.action === 'create' || selection.action === 'rename') && <div className="grid gap-2"><Label htmlFor="organization-name">Unit name</Label><Input id="organization-name" value={fields.name} onChange={event => change({ name: event.target.value })} disabled={busy} required autoComplete="off" /><p className="text-xs text-muted-foreground">Up to 160 bytes without control characters.</p></div>}
+      {selection.action === 'create' && <><div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] items-start gap-3">
+        <div className="grid min-w-0 gap-2"><Label htmlFor="organization-code">Permanent code</Label><Input id="organization-code" value={fields.code} onChange={event => change({ code: event.target.value })} disabled={busy} required maxLength={48} pattern="[A-Za-z0-9_\-]+" autoComplete="off" /><p className="text-xs text-muted-foreground">Up to 48 letters, numbers, underscores or hyphens.</p></div>
+        <div className="grid min-w-0 gap-2"><Label htmlFor="organization-type">Permanent unit type</Label><Select value={fields.unit_type} onValueChange={unit_type => change({ unit_type })} disabled={busy}><SelectTrigger className="w-full" id="organization-type"><SelectValue placeholder="Choose a type" /></SelectTrigger><SelectContent><SelectGroup>{Object.entries(UNIT_TYPES).map(([value,label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select></div>
+      </div><ParentPicker scope={access.scope} enabled={open} selected={fields.parent} onSelect={parent => change({ parent })} disabled={busy} onDenied={onDenied} /></>}
+      {(error || controller.error) && <div ref={feedback} tabIndex={-1} role="alert" className="text-sm text-destructive">
+        {error && <p>{error}</p>}
+        {controller.error && <p>{controller.error}</p>}
+      </div>}
+      {review && <div ref={reviewTarget} tabIndex={-1} className="grid gap-3 rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <ReviewEvidence review={review} />
+        <label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={value => setConsent(value === true)} disabled={busy} aria-label="I reviewed this exact organization change" /><span>I reviewed this exact change and its current unit version.</span></label>
+      </div>}
     </form>}</div>
-    <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">{!controller.locked && <Button type="submit" form="organization-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current unit…' : 'Refresh and review change'}</Button>}{review && !controller.locked && <Button type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed change</Button>}<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close review</Button></DialogFooter>
+    <DialogFooter className="shrink-0 flex-row flex-wrap gap-2 border-t pt-3">{!controller.locked && <Button type="submit" form="organization-change" variant="outline" disabled={busy || !access.canWrite}>{preparing ? 'Confirming current unit…' : 'Refresh and review change'}</Button>}{review && !controller.locked && <Button type="button" disabled={busy || !consent || !access.canWrite} onClick={() => controller.run(review)}>Confirm reviewed change</Button>}<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close review</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

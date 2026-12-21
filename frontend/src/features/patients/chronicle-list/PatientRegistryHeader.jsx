@@ -23,8 +23,8 @@ const PatientRegistryFiltersPanel = lazy(() => import('./PatientRegistryFiltersP
 
 export function PatientRegistryHeader({ state, handlers }) {
   const headerActions = ['admin', 'receptionist'].includes(state.userRole) ? (
-    <Button onClick={handlers.onAddPatient} size="sm" className="font-mono text-xs">
-      <Plus className="size-4 mr-2" />
+    <Button onClick={handlers.onAddPatient} size="sm">
+      <Plus className="size-4" />
       Register Patient
     </Button>
   ) : null;
@@ -32,16 +32,15 @@ export function PatientRegistryHeader({ state, handlers }) {
   return (
     <PageHeader
       title="Patient Directory"
-      description="Search patient records and review recent registrations"
       size="md"
       actions={headerActions}
-      contentClassName="sm:items-start [&>div:first-child]:w-full"
     >
-      <div className="flex flex-col gap-3 mt-4">
+      <div className="mt-3 flex min-w-0 flex-col gap-2">
         <PatientRegistrySearchControls
           searchQuery={state.searchQuery}
           hasSearchQuery={state.hasSearchQuery}
           activeFilterCount={state.activeFilterCount}
+          filtersOpen={state.filtersOpen}
           onSearchChange={handlers.onSearchChange}
           onClearSearch={handlers.onClearSearch}
           onToggleFilters={handlers.onToggleFilters}
@@ -103,13 +102,14 @@ function PatientRegistrySearchControls({
   searchQuery,
   hasSearchQuery,
   activeFilterCount,
+  filtersOpen,
   onSearchChange,
   onClearSearch,
   onToggleFilters,
 }) {
   return (
-    <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-      <div className="relative w-full sm:max-w-3xl lg:max-w-4xl">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-0 max-w-3xl flex-auto basis-56">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" aria-hidden="true" />
         <Label htmlFor="patient-search" className="sr-only">Search by name, MRN, or NHIS ID</Label>
         <Input
@@ -117,7 +117,7 @@ function PatientRegistrySearchControls({
           placeholder="Name, MRN or NHIS ID"
           value={searchQuery}
           onChange={onSearchChange}
-          className="pl-10 pr-10 font-mono text-sm bg-background"
+          className="pl-9 pr-8 text-sm bg-background"
         />
         {hasSearchQuery && (
           <button
@@ -135,12 +135,13 @@ function PatientRegistrySearchControls({
           variant="outline"
           size="sm"
           onClick={onToggleFilters}
-          className="font-mono text-xs"
+          aria-expanded={filtersOpen}
+          className="h-10"
         >
-          <Filter className="size-4 mr-2" />
+          <Filter className="size-4" />
           Filters
           {activeFilterCount > 0 && (
-            <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-[10px]">
+            <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">
               {activeFilterCount}
             </Badge>
           )}
@@ -220,7 +221,7 @@ function ActiveFilterChips({
 
 function FilterChip({ label, onRemove }) {
   return (
-    <Badge variant="secondary" className="gap-1 pr-1 text-[10px] font-mono">
+    <Badge variant="secondary" className="gap-1 pr-1 text-xs font-mono">
       <span className="truncate max-w-[220px]">{label}</span>
       <button
         type="button"

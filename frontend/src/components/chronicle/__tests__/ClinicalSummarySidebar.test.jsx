@@ -152,6 +152,18 @@ describe('ClinicalSummarySidebar', () => {
 });
 
 describe('ProblemsSection', () => {
+  it('shows onset independently of primary, chronic or severity information', () => {
+    render(<ProblemsSection problems={[
+      { id: 'problem-1', label: 'Synthetic problem', status: 'active', onset_date: '2026-10-03' },
+      { id: 'problem-2', label: 'Earlier problem', status: 'resolved', severity: 'high' },
+    ]} />);
+
+    const [active, earlier] = screen.getAllByRole('listitem');
+    expect(active).toHaveTextContent('Onset 2026-10-03');
+    expect(earlier).toHaveTextContent('resolved · high severity');
+    expect(screen.getByRole('heading', { name: 'Problems' })).toBeInTheDocument();
+  });
+
   it('skips problem rows that do not have a displayable clinical label', () => {
     const { container } = render(
       <ProblemsSection

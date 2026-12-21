@@ -18,13 +18,11 @@ export default function EncounterEditPage() {
   return (
     <PageShell>
       {pageMeta}
-      <div className="space-y-6 p-6">
+      <div className="mx-auto max-w-2xl space-y-4 p-3 sm:p-5">
         <PageHeader
           title="Edit Encounter"
-          description="Update the details of this encounter"
           wrap={false}
           className="border-none bg-transparent p-0"
-          titleClassName="text-3xl"
         />
         <EncounterForm isEditing={true} />
       </div>

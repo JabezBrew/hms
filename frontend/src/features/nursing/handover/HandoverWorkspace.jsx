@@ -35,7 +35,7 @@ function ReviewConfirmation({ patientLabel, review, source, confirmed, onConfirm
     <div className="flex items-start gap-3"><Checkbox id="handover-reviewed" checked={confirmed} onCheckedChange={(value) => onConfirm(value === true)} /><Label htmlFor="handover-reviewed">{outpatient ? 'I confirmed the patient and outpatient consultation and reviewed every field.' : 'I confirmed this patient and admission and reviewed every field.'}</Label></div>
   </section>;
 }
-export function HandoverWorkspace({ open, onClose, patientId, admissionId, patientLabel, scope, actorId, list, onDenied, canWrite, onListFilter, includeVoided, allHistory, onHistoryScope, onSaved, outpatient, api }) {
+export function HandoverWorkspace({ open, onClose, patientId, admissionId, patientLabel, scope, actorId, list, onDenied, canWrite, onListFilter, includeVoided, allHistory, onHistoryScope, onSaved, outpatient, api, renderMobileContextDock }) {
   const command = useHandoverCommand(scope, patientId, onSaved, api);
   const [selected, setSelected] = useState(null);
   const [kind, setKind] = useState(null);
@@ -65,11 +65,11 @@ export function HandoverWorkspace({ open, onClose, patientId, admissionId, patie
   };
   if (!open) return null;
   return <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-    <DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-5xl" onEscapeKeyDown={(event) => { if (command.busy) event.preventDefault(); }} onInteractOutside={(event) => { if (command.busy) event.preventDefault(); }}>
-      <DialogHeader><DialogTitle>Patient handover</DialogTitle><DialogDescription>{patientLabel} · {outpatient ? outpatientLabel : admissionId ? 'Selected admission' : 'Patient history'}. Recorded narratives remain available with their revisions. Recipient receipt is not tracked.</DialogDescription></DialogHeader>
-      <div className="grid min-h-0 min-w-0 flex-1 gap-6 overflow-y-auto pr-1 lg:grid-cols-[16rem_minmax(0,1fr)]">
+    <DialogContent className="flex max-h-[92dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:max-w-5xl sm:p-5" onEscapeKeyDown={(event) => { if (command.busy) event.preventDefault(); }} onInteractOutside={(event) => { if (command.busy) event.preventDefault(); }}>
+      <DialogHeader className="shrink-0 gap-1 pr-6 text-left [overflow-wrap:anywhere]"><DialogTitle>Patient handover</DialogTitle><DialogDescription>{patientLabel} · {outpatient ? outpatientLabel : admissionId ? 'Selected admission' : 'Patient history'}. Revisions are retained. Recipient receipt is not tracked.</DialogDescription></DialogHeader>
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain p-1 [overflow-wrap:anywhere] lg:grid-cols-[16rem_minmax(0,1fr)]">
         <HandoverList {...{ admissionId, canWrite, locked, onListFilter, onHistoryScope, includeVoided, allHistory, list, outpatient, canRecord }} onStart={start} onSelect={(id) => { setSelected(id); setKind(null); }} />
-        <div className="grid min-w-0 content-start gap-5">
+        <div className="grid min-w-0 content-start gap-3">
           {command.saved || command.unknown ? <CommandResult {...{ command, patientLabel, canWrite }} onCurrent={() => { const id = command.saved.handover.id; command.reset(); setKind(null); setSelected(id); }} /> : kind ? <>
             {review ? <HandoverReview command={review} patientLabel={patientLabel} /> : <>
               <HandoverFields {...{ form, kind, scope, patientId, open, onDenied, api, outpatient }} admissionId={source?.admission_case_id || admissionId} sourceId={source?.id} disabled={command.busy || !canWrite} onChange={(value) => { setForm(value); setConfirmed(false); }} />
@@ -78,10 +78,11 @@ export function HandoverWorkspace({ open, onClose, patientId, admissionId, patie
             {validation && <p role="alert" className="text-sm text-destructive">{validation}</p>}
             {command.error && <p role="alert" className="text-sm text-destructive">{command.error}</p>}
             {review && <ReviewConfirmation {...{ patientLabel, review, source, confirmed, outpatient }} onConfirm={setConfirmed} />}
-          </> : selected ? <HandoverCurrent key={selected} {...{ selected, scope, patientId, admissionId, open, onDenied, canWrite, actorId, api, outpatient }} onStart={start} /> : <p className="rounded-xl border p-5 text-sm text-muted-foreground">Select a recorded handover to review its evidence and history.{!canRecord && (outpatient ? ' New reports require an active outpatient consultation.' : ' New reports require a current active admission.')}</p>}
+          </> : selected ? <HandoverCurrent key={selected} {...{ selected, scope, patientId, admissionId, open, onDenied, canWrite, actorId, api, outpatient }} onStart={start} /> : <p className="text-sm text-muted-foreground">{list.data?.rows.length > 0 && 'Select a recorded handover to review its evidence and history.'}{!canRecord && (outpatient ? ' New reports require an active outpatient consultation.' : ' New reports require a current active admission.')}</p>}
         </div>
       </div>
-      <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">
+      <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end gap-2 border-t pt-3">
+        {renderMobileContextDock?.()}
         {kind && !locked && (review ? <>
           <Button type="button" variant="outline" onClick={() => { setReview(null); setConfirmed(false); }}>Edit review</Button>
           <Button type="button" disabled={!confirmed || !canWrite} onClick={() => command.run(review)}>{kind === 'void' ? 'Confirm reviewed void' : 'Save reviewed handover'}</Button>

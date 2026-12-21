@@ -86,7 +86,7 @@ const RESULTS_PAGE_SIZE = 100;
 const LAB_RESULT_TABS = ['all', 'critical'];
 
 const RESULT_VERIFICATION_OPTIONS = [
-  { value: "all", label: "All Results" },
+  { value: "all", label: "Any verification" },
   { value: "verified", label: "Verified" },
   { value: "pending", label: "Pending Verification" },
 ];
@@ -113,12 +113,12 @@ function getLabResultFlagConfig(flag) {
     high: { label: "High", className: "text-amber-600", icon: TrendingUp },
     critical_low: {
       label: "Critical Low",
-      className: "text-rose-600 font-semibold",
+      className: "text-destructive font-semibold",
       icon: AlertTriangle,
     },
     critical_high: {
       label: "Critical High",
-      className: "text-rose-600 font-semibold",
+      className: "text-destructive font-semibold",
       icon: AlertTriangle,
     },
     abnormal: {
@@ -134,11 +134,11 @@ function getInterpretationConfidenceConfig(band) {
   const configs = {
     normal: {
       label: "Normal",
-      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      className: "bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 border-emerald-200",
     },
     advisory: {
       label: "Advisory",
-      className: "bg-amber-50 text-amber-700 border-amber-200",
+      className: "bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 border-amber-200",
     },
     needs_review: {
       label: "Needs Review",
@@ -168,7 +168,8 @@ function useGroupedLabResults(results) {
           ordering_provider: result.ordering_provider,
           results: [],
           panels: new Set(),
-          performed_at: result.performed_at,
+          performed_at: result.performed_at || result.entered_at,
+          pendingCount: 0,
           hasUnverified: false,
           hasCritical: false,
           _key: result.order_id || result.order_number,
@@ -182,6 +183,7 @@ function useGroupedLabResults(results) {
       }
 
       if (!result.is_verified) {
+        groups[groupKey].pendingCount += 1;
         groups[groupKey].hasUnverified = true;
       }
 
@@ -336,74 +338,50 @@ function createResultGroupColumns({
     {
       key: "patient",
       header: "Patient",
-      width: "190px",
+      width: "132px",
       render: (group) => (
         <div className="min-w-0 [overflow-wrap:anywhere]">
-          <p className="font-medium text-foreground">{group.patient_name || "Unknown Patient"}</p>
-          <p className="font-mono text-xs text-muted-foreground">MRN: {group.patient_mrn || "No MRN"}</p>
+          {group.patient_name && group.patient_name !== group.patient_mrn && (
+            <p className="font-medium text-foreground">{group.patient_name}</p>
+          )}
+          <p className={group.patient_name === group.patient_mrn ? "font-mono text-sm font-medium" : "font-mono text-xs text-muted-foreground"}>MRN: {group.patient_mrn || "No MRN"}</p>
+        </div>
+      ),
+    },
+    {
+      key: "summary",
+      header: "Tests on page",
+      width: "142px",
+      render: (group) => (
+        <div className="space-y-1 [overflow-wrap:anywhere]">
+          <p className="font-medium">
+            {(group.results.find(row => isCriticalLabFlag(row.flag)) || group.results[0]).test_name || "Unnamed test"}
+          </p>
+          <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            {group.results.length > 1 && <span>+{group.results.length - 1} more</span>}
+            <LabResultGroupStatus group={group} />
+            {group.hasCritical && <span>{group.hasUnverified ? `${group.pendingCount} pending` : "Verified"}</span>}
+          </div>
+          {group.panels.size > 0 && <LabResultPanelBadges panels={group.panels} />}
         </div>
       ),
     },
     {
       key: "order",
       header: "Order",
-      width: "180px",
+      width: "178px",
       render: (group) => (
-        <span className="font-mono text-sm font-medium text-primary [overflow-wrap:anywhere]">{group.order_number}</span>
-      ),
-    },
-    {
-      key: "provider",
-      header: "Ordering Provider",
-      width: "200px",
-      render: (group) => (
-        <span className="truncate text-sm text-muted-foreground">
-          {group.ordering_provider || "Unknown"}
-        </span>
-      ),
-    },
-    {
-      key: "panels",
-      header: "Panels",
-      width: "220px",
-      render: (group) => <LabResultPanelBadges panels={group.panels} />,
-    },
-    {
-      key: "summary",
-      header: "Summary",
-      width: "160px",
-      render: (group) => {
-        const unverifiedCount = group.results.filter((result) => !result.is_verified).length;
-        return (
-          <div className="space-y-1">
-            <p className="text-sm text-foreground">{group.results.length} {group.results.length === 1 ? "test" : "tests"}</p>
-            <p className="text-xs text-muted-foreground">
-              {unverifiedCount > 0 ? `${unverifiedCount} pending` : "Page verified"}
-            </p>
-          </div>
-        );
-      },
-    },
-    {
-      key: "status",
-      header: "Status",
-      width: "140px",
-      render: (group) => <LabResultGroupStatus group={group} />,
-    },
-    {
-      key: "performed",
-      header: "Performed",
-      width: "180px",
-      render: (group) => (
-        <span className="font-mono text-sm text-muted-foreground">
-          {formatLabResultDate(group.performed_at)}
-        </span>
+        <div className="space-y-1 [overflow-wrap:anywhere]">
+          <span className="font-mono text-xs text-primary">{group.order_number}</span>
+          <p className="text-xs text-muted-foreground">{formatLabResultDate(group.performed_at)}</p>
+          {group.ordering_provider && <p className="text-xs text-muted-foreground">{group.ordering_provider}</p>}
+        </div>
       ),
     },
     {
       key: "actions",
-      header: "",
-      width: "240px",
+      header: "Actions",
+      width: aiInterpretationAvailable ? "254px" : "162px",
       render: (group) => (
         <LabResultGroupActions
           aiInterpretationAvailable={aiInterpretationAvailable}
@@ -421,9 +399,6 @@ function createResultGroupColumns({
 
 function LabResultPanelBadges({ panels }) {
   const panelNames = Array.from(panels);
-  if (!panelNames.length) {
-    return <span className="text-sm text-muted-foreground">No panels</span>;
-  }
 
   return (
     <div className="flex flex-wrap gap-1">
@@ -442,10 +417,11 @@ function LabResultPanelBadges({ panels }) {
 }
 
 function LabResultGroupStatus({ group }) {
-  const unverifiedCount = group.results.filter((result) => !result.is_verified).length;
+  const unverifiedCount = group.pendingCount;
+  const pendingLabel = group.results.length > 1 ? `${unverifiedCount} pending` : "Pending";
   if (group.hasCritical) {
     return (
-      <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700 text-xs">
+      <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200 text-xs">
         Critical
       </Badge>
     );
@@ -455,10 +431,10 @@ function LabResultGroupStatus({ group }) {
     <Badge
       variant="outline"
       className={unverifiedCount === 0
-        ? "border-emerald-200 bg-emerald-50 text-emerald-700 text-xs"
-        : "border-amber-200 bg-amber-50 text-amber-700 text-xs"}
+        ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 text-xs"
+        : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 text-xs"}
     >
-      {unverifiedCount === 0 ? "Verified" : "Pending"}
+      {unverifiedCount === 0 ? "Verified" : pendingLabel}
     </Badge>
   );
 }
@@ -478,7 +454,7 @@ function LabResultGroupActions({
     && orderVerificationHint(group.order_id, group.results).rule === 'no_pending_results';
 
   return (
-    <div className="flex items-center justify-end gap-2">
+    <div className="flex flex-wrap items-center gap-1">
       {aiInterpretationAvailable ? (
         <Button
           variant="ghost"
@@ -534,7 +510,7 @@ function LabResultsHeader({ isFetching, isLoading, onRefresh, stats, countExact,
           {countExact ? totalCount : `At least ${totalCount}`} matching {totalCount === 1 ? "result" : "results"}
           <span className="block text-muted-foreground">
             This page · {stats.visible} {stats.visible === 1 ? "result" : "results"} across {stats.orders} {stats.orders === 1 ? "order" : "orders"} · {stats.pending} pending ·{" "}
-            <span className={stats.critical > 0 ? "text-destructive font-semibold" : undefined}>
+            <span className={cn("whitespace-nowrap", stats.critical > 0 && "text-destructive font-semibold")}>
               {stats.critical} critical
             </span>
           </span>
@@ -564,12 +540,12 @@ function LabResultsTabs({ activeTab, onTabChange, stats }) {
   return (
     <LabToolbar className="py-2">
       <Tabs value={activeTab} onValueChange={onTabChange}>
-        <TabsList className="h-auto bg-muted/50 p-1">
-          <TabsTrigger value="all" className="font-mono text-xs">
+        <TabsList className="h-auto flex-wrap bg-muted/50 p-1">
+          <TabsTrigger value="all" className="px-2 text-xs">
             All Results
           </TabsTrigger>
-          <TabsTrigger value="critical" className="font-mono text-xs">
-            <AlertTriangle className="size-4 mr-2" />
+          <TabsTrigger value="critical" className="px-2 text-xs">
+            <AlertTriangle className="size-4" />
             Critical / Needs Review
             {stats.critical > 0 ? (
               <Badge variant="destructive" className="ml-2 h-5 px-1.5">
@@ -608,7 +584,7 @@ function LabResultsFilters({
             value={verificationFilter}
             onValueChange={onVerificationFilterChange}
           >
-            <SelectTrigger aria-label="Verification status" className="w-[180px] font-mono text-sm">
+            <SelectTrigger aria-label="Verification status" className="w-[188px] text-sm">
               <SelectValue placeholder="Verification" />
             </SelectTrigger>
             <SelectContent>
@@ -719,8 +695,8 @@ function LabResultsEmptyState({
         searchQuery || verificationFilter !== "all"
           ? "Try adjusting your filters to see more results."
           : activeTab === "critical"
-            ? "No critical results require attention."
-            : "No lab results have been entered yet."
+            ? "No results are flagged as critical in this view."
+            : "No lab results are available in this view."
       }
       action={hasActiveFilters ? (
         <Button
@@ -739,7 +715,7 @@ function LabResultsEmptyState({
 function TargetLabResultPanel({ isLoading, result }) {
   if (isLoading) {
     return (
-      <Card data-omni-target="loading" className="border-primary/30 bg-primary/5">
+      <Card data-omni-target="loading" className="border-primary/30 bg-primary/5 py-0">
         <CardContent className="space-y-3 p-4">
           <Skeleton className="h-4 w-32" />
           <Skeleton className="h-5 w-64" />
@@ -751,7 +727,7 @@ function TargetLabResultPanel({ isLoading, result }) {
 
   if (!result) {
     return (
-      <Card data-omni-target="missing" className="border-amber-200 bg-amber-50/50">
+      <Card data-omni-target="missing" className="border-amber-200 bg-amber-50/50 py-0 dark:border-amber-900 dark:bg-amber-950/30">
         <CardContent className="p-4">
           <p className="text-sm font-medium text-foreground">Selected result is not available</p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -766,23 +742,23 @@ function TargetLabResultPanel({ isLoading, result }) {
   const flagConfig = getLabResultFlagConfig(flag);
 
   return (
-    <Card data-omni-target="true" className="border-primary/30 bg-primary/5">
-      <CardContent className="grid gap-3 p-4 md:grid-cols-[1fr_auto] md:items-center">
+    <Card data-omni-target="true" className="border-primary/30 bg-primary/5 py-0">
+      <CardContent className="grid gap-3 p-4 md:grid-cols-2 md:items-center">
         <div className="min-w-0">
           <p className="font-mono text-[11px] uppercase text-muted-foreground">Selected result</p>
-          <h3 className="mt-1 truncate text-sm font-semibold text-foreground">
+          <h3 className="mt-1 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
             {result.test_name === '' ? 'Blank text' : result.test_name || "Lab result"}
           </h3>
           <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
-          <p className="mt-1 text-xs text-muted-foreground">
-            {result.patient_name || "Unknown patient"} · Order {result.order_number || result.order_id || "unknown"}
+          <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {result.patient_name === result.patient_mrn && result.patient_mrn ? `MRN: ${result.patient_mrn}` : result.patient_name || "Unknown patient"} · Order {result.order_number || result.order_id || "unknown"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 md:justify-end">
           <Badge variant="outline" className={cn("text-xs", flagConfig.className)}>
             {flagConfig.label}
           </Badge>
-          <span className={cn("font-mono text-sm", flagConfig.className)}>
+          <span className={cn("font-mono text-sm [overflow-wrap:anywhere]", flagConfig.className)}>
             {result.value || "-"} {result.unit || ""}
           </span>
           <span className="font-mono text-xs text-muted-foreground">
@@ -805,17 +781,17 @@ function ExpandedResultGroupCard({
   onVerifyResult,
   targetResultId,
 }) {
-  const unverifiedCount = group.results.filter((result) => !result.is_verified).length;
+  const unverifiedCount = group.pendingCount;
   const panelNames = Array.from(group.panels);
 
   return (
     <Card
       className={cn(
-        "animate-chronicle-enter overflow-hidden",
-        group.hasCritical && "border-rose-200 bg-rose-50/30"
+        "animate-chronicle-enter gap-0 overflow-hidden rounded-none border-x-0 py-0 shadow-none",
+        group.hasCritical && "border-rose-200 bg-rose-50/30 dark:border-rose-900 dark:bg-rose-950/20"
       )}
     >
-      <CardHeader className="pb-3">
+      <CardHeader className="px-3 py-3">
         <ExpandedResultGroupHeader
           aiInterpretationAvailable={aiInterpretationAvailable}
           canVerify={canVerify}
@@ -828,7 +804,7 @@ function ExpandedResultGroupCard({
         />
       </CardHeader>
 
-      <CardContent className="pt-0">
+      <CardContent className="px-3 pb-3 pt-0">
         <ExpandedResultTable
           aiInterpretationAvailable={aiInterpretationAvailable}
           canVerify={canVerify}
@@ -861,7 +837,11 @@ function ExpandedResultGroupHeader({
         <ExpandedResultPatientSummary group={group} panelNames={panelNames} unverifiedCount={unverifiedCount} />
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* Repeat pending V2 actions only when the row controls can scroll out of view. */}
+      <div className={cn(
+        "flex min-w-0 flex-wrap items-center gap-2",
+        isRustV2ApiMode() && unverifiedCount > 0 && "[.hms-table-viewport:not([data-overflow])_&]:hidden",
+      )}>
         {aiInterpretationAvailable ? (
           <Button
             variant="outline"
@@ -906,10 +886,10 @@ function ExpandedResultPatientSummary({ group, panelNames, unverifiedCount }) {
           to={`/patients/${group.patient_id}/chronicle`}
           className="font-display text-lg text-foreground transition-colors hover:text-sky-600 [overflow-wrap:anywhere]"
         >
-          {group.patient_name || "Unknown Patient"}
+          {group.patient_name === group.patient_mrn && group.patient_mrn ? `MRN: ${group.patient_mrn}` : group.patient_name || "Unknown Patient"}
         </Link>
         {group.hasCritical ? (
-          <Badge variant="outline" className="border-rose-300 bg-rose-100 text-rose-700">
+          <Badge variant="outline" className="border-rose-300 bg-rose-100 text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200">
             <AlertTriangle className="mr-1 size-3" />
             Critical
           </Badge>
@@ -922,10 +902,12 @@ function ExpandedResultPatientSummary({ group, panelNames, unverifiedCount }) {
         ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-        <span className="flex items-center gap-1 font-mono">
-          <User className="size-3" />
-          {group.patient_mrn || "No MRN"}
-        </span>
+        {group.patient_name !== group.patient_mrn && (
+          <span className="flex items-center gap-1 font-mono">
+            <User className="size-3" />
+            {group.patient_mrn || "No MRN"}
+          </span>
+        )}
         <span className="font-mono text-xs [overflow-wrap:anywhere]">Order: {group.order_number}</span>
         {group.ordering_provider ? (
           <span className="flex items-center gap-1">
@@ -960,14 +942,15 @@ function ExpandedResultTable({
   onVerifyResult,
   targetResultId,
 }) {
+  const showReference = group.results.some(result => result.reference_low != null || result.reference_high != null);
   return (
     <div className="rounded-lg border border-border">
-      <Table stickyColumn={1} className="min-w-[760px]">
+      <Table stickyColumn={1} className={showReference ? "min-w-[760px]" : "min-w-[650px]"}>
         <thead className="bg-muted/50">
           <tr className="text-xs uppercase text-muted-foreground font-mono">
             <th className="px-4 py-2 text-left">Test</th>
             <th className="px-4 py-2 text-left">Result</th>
-            <th className="px-4 py-2 text-left">Reference</th>
+            {showReference && <th className="px-4 py-2 text-left">Reference</th>}
             <th className="px-4 py-2 text-left">Flag</th>
             <th className="px-4 py-2 text-left">Status</th>
             <th className="px-4 py-2 text-right">Actions</th>
@@ -983,6 +966,7 @@ function ExpandedResultTable({
               onResultInterpretation={onResultInterpretation}
               onVerifyResult={onVerifyResult}
               result={result}
+              showReference={showReference}
               targetResultId={targetResultId}
             />
           ))}
@@ -999,6 +983,7 @@ function ExpandedResultRow({
   onResultInterpretation,
   onVerifyResult,
   result,
+  showReference,
   targetResultId,
 }) {
   const flagConfig = getLabResultFlagConfig(result.flag);
@@ -1026,16 +1011,18 @@ function ExpandedResultRow({
       <td className="px-4 py-2.5">
         <div className="flex items-center gap-1.5">
           {FlagIcon ? <FlagIcon className={cn("size-4", flagConfig.className)} /> : null}
-          <span className={cn("font-mono", flagConfig.className)}>
+          <span className={cn("font-mono whitespace-pre-wrap [overflow-wrap:anywhere]", flagConfig.className)}>
             {result.value} {result.unit}
           </span>
         </div>
       </td>
-      <td className="px-4 py-2.5">
-        <span className="font-mono text-xs text-muted-foreground">
-          {result.reference_low || "-"} - {result.reference_high || "-"}
-        </span>
-      </td>
+      {showReference && (
+        <td className="px-4 py-2.5">
+          <span className="font-mono text-xs text-muted-foreground">
+            {result.reference_low ?? "—"} – {result.reference_high ?? "—"}
+          </span>
+        </td>
+      )}
       <td className="px-4 py-2.5">
         <span className={cn("text-xs", flagConfig.className)}>{flagConfig.label}</span>
       </td>
@@ -1075,7 +1062,7 @@ function ExpandedResultRow({
 function LabResultVerificationBadge({ isVerified }) {
   if (isVerified) {
     return (
-      <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 text-xs">
+      <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 text-xs">
         <CheckCircle2 className="mr-1 size-3" />
         Verified
       </Badge>
@@ -1083,7 +1070,7 @@ function LabResultVerificationBadge({ isVerified }) {
   }
 
   return (
-    <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 text-xs">
+    <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 text-xs">
       <Clock className="mr-1 size-3" />
       Pending
     </Badge>
@@ -1125,7 +1112,7 @@ function LabInterpretationDialog({
 }) {
   return (
     <Dialog open={interpretDialogOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="flex max-h-[90dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle className="font-display text-xl flex items-center gap-2">
             <Sparkles className="size-5 text-amber-600" />
@@ -1137,7 +1124,7 @@ function LabInterpretationDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
+        <div className="min-h-0 space-y-3 overflow-y-auto [overflow-wrap:anywhere]">
           <InterpretationContextBadges interpretContext={interpretContext} />
 
           <Tabs value={interpretAudience} onValueChange={onAudienceChange}>
@@ -1264,7 +1251,7 @@ function InterpretationSummary({
           </Badge>
         ) : null}
         {activeInterpretation.data?.requires_human_review ? (
-          <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 border-amber-200">
+          <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 border-amber-200">
             Human Review Required
           </Badge>
         ) : null}
@@ -1281,8 +1268,8 @@ function InterpretationSuggestedChecks({ checks }) {
   if (checks.length === 0) return null;
 
   return (
-    <div className="rounded-lg border bg-background p-3">
-      <h4 className="text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">
+    <div className="border-t pt-3">
+      <h4 className="mb-2 text-sm font-semibold">
         Suggested Next Checks
       </h4>
       <ul className="space-y-1">
@@ -1300,8 +1287,8 @@ function InterpretationResultBreakdown({ items }) {
   if (items.length === 0) return null;
 
   return (
-    <div className="rounded-lg border bg-background p-3">
-      <h4 className="text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">
+    <div className="border-t pt-3">
+      <h4 className="mb-2 text-sm font-semibold">
         Result Breakdown
       </h4>
       <div className="space-y-2">
@@ -1332,8 +1319,8 @@ function InterpretationEvidence({ citations }) {
   if (citations.length === 0) return null;
 
   return (
-    <div className="rounded-lg border bg-background p-3">
-      <h4 className="text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">
+    <div className="border-t pt-3">
+      <h4 className="mb-2 text-sm font-semibold">
         Evidence
       </h4>
       <div className="space-y-1">

@@ -1,5 +1,4 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
-import Layers from 'lucide-react/dist/esm/icons/layers.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
@@ -74,17 +73,10 @@ function ServiceCatalogHeader({
 }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <span className="p-3 rounded-xl bg-primary/10">
-            <Layers className="size-6 text-primary" />
-          </span>
-          Service Catalog
-        </span>
-      )}
+      title="Service Catalog"
       description="Manage billable services, categories, and base pricing"
       actions={(
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -121,6 +113,7 @@ function ServiceCatalogHeader({
 }
 
 function ServicesTab({
+  loading,
   activeFilter,
   onEditService,
   onReviewPrice,
@@ -139,19 +132,19 @@ function ServicesTab({
 
   return (
     <TabsContent value="services" className="mt-4 space-y-3">
-      <div className="flex flex-col sm:flex-row gap-2">
-        <div className="relative flex-1 max-w-xl">
+      <div className="flex flex-col @md:flex-row gap-2">
+        <div className="relative min-w-0 flex-1 max-w-xl">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
             value={serviceSearch}
             onChange={(event) => setServiceSearch(event.target.value)}
             aria-label="Search services"
-            placeholder="Search services (name, code, category)"
-            className="pl-9 font-mono text-sm"
+            placeholder="Service name, code or category"
+            className="pl-9 text-sm"
           />
         </div>
         <Select value={activeFilter} onValueChange={setActiveFilter}>
-          <SelectTrigger aria-label="Service status" className="w-full sm:w-[180px] font-mono text-sm">
+          <SelectTrigger aria-label="Service status" className="w-full @md:w-44 text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -161,25 +154,34 @@ function ServicesTab({
         </Select>
       </div>
 
-      <ServiceCatalogTable rows={services} targetServiceId={targetServiceId} onEdit={onEditService} onReviewPrice={onReviewPrice} />
+      {loading || !services.length ? (
+        <p role="status" className="py-6 text-sm text-muted-foreground">
+          {loading ? 'Loading services…' : 'No services match these filters.'}
+        </p>
+      ) : (
+        <ServiceCatalogTable rows={services} targetServiceId={targetServiceId} onEdit={onEditService} onReviewPrice={onReviewPrice} />
+      )}
 
-      <TablePagination
-        currentPage={servicePage}
-        totalCount={serviceCount}
-        pageSize={servicePageSize}
-        countExact={serviceCountExact}
-        totalPages={serviceData?.total_pages}
-        hasNextPage={Boolean(serviceData?.next)}
-        hasPrevPage={servicePage > 1}
-        canJumpToPage={false}
-        onPageChange={setServicePage}
-        itemLabel="services"
-      />
+      {!loading && (services.length > 0 || servicePage > 1) && (
+        <TablePagination
+          currentPage={servicePage}
+          totalCount={serviceCount}
+          pageSize={servicePageSize}
+          countExact={serviceCountExact}
+          totalPages={serviceData?.total_pages}
+          hasNextPage={Boolean(serviceData?.next)}
+          hasPrevPage={servicePage > 1}
+          canJumpToPage={false}
+          onPageChange={setServicePage}
+          itemLabel="services"
+        />
+      )}
     </TabsContent>
   );
 }
 
 function CategoriesTab({
+  loading,
   categories,
   onEditCategory,
   categorySearch,
@@ -187,18 +189,24 @@ function CategoriesTab({
 }) {
   return (
     <TabsContent value="categories" className="mt-4 space-y-3">
-      <div className="relative flex-1 max-w-xl">
+      <div className="relative min-w-0 flex-1 max-w-xl">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
           value={categorySearch}
           onChange={(event) => setCategorySearch(event.target.value)}
           aria-label="Search categories"
           placeholder="Search categories"
-          className="pl-9 font-mono text-sm"
+          className="pl-9 text-sm"
         />
       </div>
 
-      <ServiceCategoryTable rows={categories} onEdit={onEditCategory} />
+      {loading || !categories.length ? (
+        <p role="status" className="py-6 text-sm text-muted-foreground">
+          {loading ? 'Loading categories…' : 'No categories found.'}
+        </p>
+      ) : (
+        <ServiceCategoryTable rows={categories} onEdit={onEditCategory} />
+      )}
     </TabsContent>
   );
 }
@@ -507,7 +515,6 @@ export default function ServiceCatalogPage() {
     is_active: true,
   });
 
-  const isLoading = categoriesQuery.isLoading || servicesQuery.isLoading;
   const error = (catalogMutationsAvailable ? categoriesQuery.error : null) || servicesQuery.error;
 
   const handleRefresh = async () => {
@@ -663,12 +670,6 @@ export default function ServiceCatalogPage() {
     }
   };
 
-  if (isLoading && !categoriesQuery.data && !servicesQuery.data) {
-    return (
-      <PageState variant="loading" />
-    );
-  }
-
   if (error) {
     return (
       <PageState
@@ -692,7 +693,7 @@ export default function ServiceCatalogPage() {
         tab={tab}
       />
 
-      <div className="p-4 sm:p-6 space-y-4">
+      <div className="@container p-3 sm:p-5 space-y-4">
         {!catalogMutationsAvailable && <BillingCatalogChangeRecovery key={access.scope} access={access} onSaved={refreshMetadata} />}
 
         <Tabs value={tab} onValueChange={setTab}>
@@ -702,6 +703,7 @@ export default function ServiceCatalogPage() {
           </TabsList>
 
           <ServicesTab
+            loading={servicesQuery.isLoading}
             activeFilter={activeFilter}
             onEditService={catalogMutationsAvailable ? openEditServiceDialog
               : access.canWrite ? (service, trigger) => openMetadata('service', service.id, trigger) : undefined}
@@ -716,7 +718,7 @@ export default function ServiceCatalogPage() {
           />
 
           {catalogMutationsAvailable ? (
-            <CategoriesTab categories={categories} onEditCategory={openEditCategoryDialog}
+            <CategoriesTab loading={categoriesQuery.isLoading} categories={categories} onEditCategory={openEditCategoryDialog}
               categorySearch={categorySearch} setCategorySearch={setCategorySearch} />
           ) : (
             <TabsContent value="categories" className="mt-4">

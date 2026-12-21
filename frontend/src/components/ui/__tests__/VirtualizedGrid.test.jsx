@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import VirtualizedGrid from '@/components/ui/VirtualizedGrid'
 
@@ -40,5 +40,24 @@ describe('VirtualizedGrid', () => {
 
     const rendered = screen.getAllByTestId('grid-item')
     expect(rendered.length).toBeLessThan(items.length)
+  })
+
+  it('keeps the vertical gap after actual row heights replace the estimates', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(50)
+    try {
+      const { container } = render(
+        <VirtualizedGrid
+          items={[1, 2, 3]}
+          threshold={1}
+          useWindow={false}
+          rowHeight={80}
+          gap={9}
+          renderItem={item => <span>{item}</span>}
+        />
+      )
+      expect(container.querySelector('[data-index="1"]')).toHaveStyle({ transform: 'translateY(59px)' })
+    } finally {
+      height.mockRestore()
+    }
   })
 })

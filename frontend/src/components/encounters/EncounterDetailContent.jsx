@@ -1,70 +1,35 @@
-import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import Edit from 'lucide-react/dist/esm/icons/square-pen.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
-
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { TimelineEntry } from '@/components/chronicle';
-import { cn } from '@/lib/utils';
-import { formatEncounterDate } from './encounterDetailUtils';
-
-function EncounterInfoItem({ label, value, icon: Icon, className }) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <div className="flex items-center gap-1.5 mb-1">
-        {Icon && <Icon className="size-3.5 text-muted-foreground" />}
-        <p className="font-mono text-[9px] sm:text-[10px] uppercase tracking-wider text-muted-foreground">
-          {label}
-        </p>
-      </div>
-      <p className="text-sm sm:text-base text-foreground truncate">
-        {value || <span className="text-muted-foreground">-</span>}
-      </p>
-    </div>
-  );
-}
+import TimelineEntry from '@/components/chronicle/TimelineEntry';
+import { formatEncounterDate, getEncounterChroniclePath, getEncounterPatientId } from './encounterDetailUtils';
 
 function EncounterDetailsSection({ encounter }) {
-  return (
-    <section>
-      <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
-        <FileText className="size-5 text-muted-foreground" />
-        Details
-      </h2>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
-        <EncounterInfoItem
-          label="Start Time"
-          value={formatEncounterDate(encounter.start_time)}
-          icon={Clock}
-        />
-        <EncounterInfoItem
-          label="End Time"
-          value={formatEncounterDate(encounter.end_time) || 'Ongoing'}
-          icon={Clock}
-        />
-        <EncounterInfoItem
-          label="Service Type"
-          value={encounter.service_type}
-          icon={Activity}
-        />
-        <EncounterInfoItem
-          label="Reason"
-          value={encounter.reason}
-          icon={FileText}
-          className="col-span-2 sm:col-span-1"
-        />
-      </div>
+  const end = formatEncounterDate(encounter.end_time);
+  const fields = [
+    ['Start Time', formatEncounterDate(encounter.start_time) || 'Unavailable'],
+    ['End Time', end || (encounter.status === 'in-progress' && !encounter.end_time ? 'Ongoing' : 'Unavailable')],
+    ['Practitioner', encounter.practitioner_name],
+    ['Location', encounter.location],
+    ['Service Type', encounter.service_type],
+    ['Reason', encounter.reason],
+    ['Diagnosis', encounter.diagnosis],
+  ];
 
-      {encounter.diagnosis && (
-        <div className="mt-4 p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
-          <h3 className="font-mono text-[10px] sm:text-xs uppercase tracking-wider text-muted-foreground mb-2">
-            Diagnosis
-          </h3>
-          <p className="text-foreground">{encounter.diagnosis}</p>
-        </div>
-      )}
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-xl">Details</h2>
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4 rounded-xl border bg-card p-4">
+        {fields.map(([label, value]) => value ? (
+          <div key={label}>
+            <dt className="mb-1 text-sm text-muted-foreground">{label}</dt>
+            <dd className="whitespace-pre-wrap font-medium [overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ) : null)}
+      </dl>
     </section>
   );
 }
@@ -108,56 +73,36 @@ function EncounterTimelineSection({ isLoadingNotes, timelineEntries }) {
   );
 }
 
-function EncounterQuickActions({ actionState, encounter, encounterId, onNavigate }) {
+export function EncounterDetailContent({ rustV2Mode, encounter, isLoadingNotes, onNavigate, timelineEntries }) {
+  const chronicle = getEncounterChroniclePath(encounter);
+  const patientId = getEncounterPatientId(encounter);
+
   return (
-    <section className="pt-4 border-t border-border">
-      <div className="flex flex-wrap gap-2">
-        {encounter.patient && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onNavigate(`/patients/${encounter.patient}`)}
-          >
-            <User className="size-4 mr-2" />
+    <div className="mx-auto max-w-5xl space-y-5 px-4 py-5 sm:px-6">
+      <EncounterDetailsSection encounter={encounter} />
+      {rustV2Mode ? (
+        <h2 className="font-display text-xl">Clinical Notes</h2>
+      ) : (
+        <EncounterTimelineSection isLoadingNotes={isLoadingNotes} timelineEntries={timelineEntries} />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {rustV2Mode && (chronicle ? (
+          <Button asChild size="sm">
+            <Link to={chronicle}>
+              <FileText className="size-4" />
+              Review in Patient Chronicle
+            </Link>
+          </Button>
+        ) : (
+          <p className="text-sm text-muted-foreground">Patient Chronicle is unavailable for this encounter.</p>
+        ))}
+        {patientId && (
+          <Button variant="outline" size="sm" onClick={() => onNavigate(`/patients/${patientId}`)}>
+            <User className="size-4" />
             View Patient Record
           </Button>
         )}
-        {actionState.canEdit && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onNavigate(`/encounters/${encounterId}/edit`)}
-          >
-            <Edit className="size-4 mr-2" />
-            Edit Encounter
-          </Button>
-        )}
       </div>
-    </section>
-  );
-}
-
-export function EncounterDetailContent({
-  actionState,
-  encounter,
-  encounterId,
-  isLoadingNotes,
-  onNavigate,
-  timelineEntries,
-}) {
-  return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
-      <EncounterDetailsSection encounter={encounter} />
-      <EncounterTimelineSection
-        isLoadingNotes={isLoadingNotes}
-        timelineEntries={timelineEntries}
-      />
-      <EncounterQuickActions
-        actionState={actionState}
-        encounter={encounter}
-        encounterId={encounterId}
-        onNavigate={onNavigate}
-      />
     </div>
   );
 }

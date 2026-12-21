@@ -18,7 +18,7 @@ export function ResultEntrySpecimenSelect({ specimens, specimen, showSelect, onS
   const [portalContainer, setPortalContainer] = useState(null);
   if (!specimens.length) return <p role="status" className="text-sm text-muted-foreground">No specimen is available for result entry.</p>;
   if (!showSelect) return (
-    <p className="break-words text-sm">
+    <p className="[overflow-wrap:anywhere] text-sm">
       <span className="font-medium">Specimen</span> {specimenLabel(specimen)}
     </p>
   );
@@ -32,15 +32,15 @@ export function ResultEntrySpecimenSelect({ specimens, specimen, showSelect, onS
       placeholder="Select a specimen"
     >
       <Label className="text-sm font-medium">Specimen</Label>
-      <Button className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 text-left text-sm text-foreground outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-ring data-[disabled]:opacity-50">
-        <SelectValue className="min-w-0 break-words data-[placeholder]:text-muted-foreground" />
+      <Button className="flex min-w-0 min-h-10 items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 text-left text-sm text-foreground outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-ring data-[disabled]:opacity-50">
+        <SelectValue className="min-w-0 [overflow-wrap:anywhere] data-[placeholder]:text-muted-foreground" />
         <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </Button>
       <Popover isNonModal UNSTABLE_portalContainer={portalContainer ?? undefined} className="z-[200] max-h-64 w-[var(--trigger-width)] overflow-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-md">
         <ListBox items={specimens} className="outline-none">
           {(candidate) => {
             const label = specimenLabel(candidate);
-            return <ListBoxItem id={candidate.id} textValue={label} className="cursor-default break-words rounded-lg px-2.5 py-2 text-sm outline-none data-[focused]:bg-accent data-[selected]:bg-accent data-[selected]:font-medium">{label}</ListBoxItem>;
+            return <ListBoxItem id={candidate.id} textValue={label} className="cursor-default [overflow-wrap:anywhere] rounded-lg px-2.5 py-2 text-sm outline-none data-[focused]:bg-accent data-[selected]:bg-accent data-[selected]:font-medium">{label}</ListBoxItem>;
           }}
         </ListBox>
       </Popover>

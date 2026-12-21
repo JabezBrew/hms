@@ -44,7 +44,7 @@ function createRequestError(code) {
 }
 
 function RequisitionsTable({ rows }) {
-  return <Table aria-label="Purchase requisitions">
+  return <Table aria-label="Purchase requisitions" stickyColumn={1}>
     <TableHeader>
       <TableColumn isRowHeader>Requisition</TableColumn>
       <TableColumn>Status</TableColumn>
@@ -52,7 +52,12 @@ function RequisitionsTable({ rows }) {
     </TableHeader>
     <TableBody items={rows} renderEmptyState={() => 'No purchase requisitions'}>
       {row => <TableRow id={row.id}>
-        <TableCell><Link className="break-all font-mono text-primary underline underline-offset-2" to={requisitionHref(row.id)}>{row.id}</Link></TableCell>
+        <TableCell>
+          <Link className="font-mono text-primary underline underline-offset-2" to={requisitionHref(row.id)} title={row.id} aria-label={`Requisition ${row.id}`}>
+            <span className="@[44rem]:hidden">{row.id.slice(0, 8)}…{row.id.slice(-4)}</span>
+            <span className="hidden @[44rem]:inline">{row.id}</span>
+          </Link>
+        </TableCell>
         <TableCell>{stages[row.status]?.[0] ?? 'Unavailable'}</TableCell>
         <TableCell><time dateTime={row.created_at}>{dateLabel.format(new Date(row.created_at))}</time></TableCell>
       </TableRow>}
@@ -64,7 +69,7 @@ function OrderLines({ record }) {
   const lots = new Map(record.receipt?.lots.map(lot => [lot.item_id, lot]))
   const progress = new Map(record.delivery_progress?.map(line => [line.item_id, line]))
   const deliveryLabel = record.requisition.status === 'receipt_review' ? 'Under review' : 'Latest delivery'
-  return <Table aria-label="Reviewed purchase lines">
+  return <Table aria-label="Reviewed purchase lines" size="sm" stickyColumn={1}>
     <TableHeader>
       <TableColumn isRowHeader>Item</TableColumn>
       <TableColumn>Ordered</TableColumn>
@@ -76,8 +81,8 @@ function OrderLines({ record }) {
     </TableHeader>
     <TableBody items={record.lines.map(line => ({ ...line, id: line.item_id }))} dependencies={[record.receipt, record.delivery_progress]}>
       {line => <TableRow id={line.id}>
-        <TableCell>{line.item_name}</TableCell>
-        <TableCell>{line.quantity} {line.unit}</TableCell>
+        <TableCell><span className="block min-w-24 [overflow-wrap:anywhere]">{line.item_name}</span></TableCell>
+        <TableCell><span className="whitespace-nowrap">{line.quantity} {line.unit}</span></TableCell>
         <TableCell>{progress.get(line.id)?.posted_quantity ?? '—'}</TableCell>
         <TableCell>{progress.get(line.id)?.remaining_quantity ?? '—'}</TableCell>
         <TableCell>{lots.get(line.id)?.quantity_received ?? '—'}</TableCell>
@@ -97,16 +102,16 @@ function RequisitionOverview({ record, scope }) {
     retry: false,
   })
   const locationName = place.isError ? null : place.data?.data?.name
-  return <section className="grid min-w-0 gap-4 rounded-xl border bg-card p-4">
-    <dl className="grid min-w-0 gap-3 text-sm sm:grid-cols-3">
-      <div><dt className="text-muted-foreground">Requisition</dt><dd className="break-all font-mono">{record.requisition.id}</dd></div>
+  return <section className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4">
+    <dl className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3 text-sm">
+      <div><dt className="text-muted-foreground">Requisition</dt><dd className="break-all font-mono text-xs leading-5">{record.requisition.id}</dd></div>
       <div><dt className="text-muted-foreground">Status</dt><dd>{stages[record.requisition.status]?.[0] ?? 'Unavailable'}</dd></div>
       {record.order && <>
-        <div><dt className="text-muted-foreground">Purchase order</dt><dd className="break-all font-mono">{record.order.id}</dd></div>
+        <div><dt className="text-muted-foreground">Purchase order</dt><dd className="break-all font-mono text-xs leading-5">{record.order.id}</dd></div>
         <div><dt className="text-muted-foreground">Supplier</dt><dd className="break-words">{record.order.supplier_name}</dd></div>
-        <div><dt className="text-muted-foreground">Delivery location</dt><dd className="break-all">{locationName || deliveryId}</dd></div>
+        <div><dt className="text-muted-foreground">Delivery location</dt><dd className="[overflow-wrap:anywhere]">{locationName || deliveryId}</dd></div>
       </>}
-      {record.receipt && <div><dt className="text-muted-foreground">{record.requisition.status === 'receipt_review' ? 'Delivery under review' : 'Latest posted delivery'}</dt><dd className="break-all font-mono">{record.receipt.id}</dd></div>}
+      {record.receipt && <div><dt className="text-muted-foreground">{record.requisition.status === 'receipt_review' ? 'Delivery under review' : 'Latest posted delivery'}</dt><dd className="break-all font-mono text-xs leading-5">{record.receipt.id}</dd></div>}
     </dl>
     <OrderLines record={record} />
   </section>
@@ -235,7 +240,7 @@ function Workspace({ id, scope, canManage }) {
     <PageHeader title={id ? 'Purchase requisition' : 'Inventory procurement'} actions={id
       ? <Button asChild variant="outline"><Link to={PATH} onClick={() => setView(null)}>Back to requisitions</Link></Button>
       : canManage && !creating && <Button type="button" disabled={locked || query.isError} onClick={() => navigate(`${PATH}?action=create`)}>New requisition</Button>} />
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div className="@container grid min-w-0 grid-cols-1 gap-4 p-4">
       {uncertain && canManage && <Recovery capture={capture} onRecovered={finish} />}
       {saving && <p role="status">Recording procurement command…</p>}
       {notice && <p role="status">{notice}</p>}

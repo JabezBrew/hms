@@ -21,13 +21,13 @@ export function StaffProfessionalSection({ form, isEditing, view, practitioner, 
 
   return (
     <section>
-      <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
+      <h2 className="font-heading text-base font-semibold text-foreground mb-2 flex items-center gap-2">
         <GraduationCap className="size-5 text-muted-foreground" />
         Professional
       </h2>
-      <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border space-y-6">
+      <div className="p-4 rounded-xl bg-card border border-border space-y-6">
         {isEditing ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-4">
             <FormField control={form.control} name="license_number" render={({ field }) => (
               <FormItem>
                 <FormLabel>License Number</FormLabel>
@@ -51,21 +51,20 @@ export function StaffProfessionalSection({ form, isEditing, view, practitioner, 
             )} />
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-6">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
             <InfoItem label="License Number" value={practitioner?.license_number} icon={FileText} />
             <InfoItem label="Specialization" value={practitioner?.specialization} icon={Award} />
             <InfoItem
               label="Qualification"
               value={practitioner?.qualification}
               icon={GraduationCap}
-              className="col-span-2 sm:col-span-1"
             />
           </div>
         )}
 
         {!isEditing && view.userType === 'doctor' ? (
           <div className="pt-4 border-t border-border">
-            <Button variant="outline" className="w-full sm:w-auto" onClick={onManageSchedule}>
+            <Button variant="outline" className="h-auto min-h-10 w-full max-w-full whitespace-normal sm:w-auto" onClick={onManageSchedule}>
               <Calendar className="size-4 mr-2" />
               Manage Schedule & Availability
               <ExternalLink className="size-3 ml-2" />

@@ -3,7 +3,7 @@ import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js'
 import Clipboard from 'lucide-react/dist/esm/icons/clipboard.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 
-import { Button } from '@/components/ui/button'
+import styles from '@/components/ui/public-control-styles'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatBuildLabel } from '@/lib/build-info'
 import { formatRuntimeDiagnostics } from '@/lib/runtime-diagnostics'
@@ -58,19 +58,19 @@ export default function AppFailureState({
           )}
 
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button onClick={onPrimaryAction} className="flex-1">
+            <button data-slot="button" type="button" onClick={onPrimaryAction} className={styles.recovery}>
               <RefreshCw className="mr-2 size-4" />
               {primaryActionLabel}
-            </Button>
-            <Button
+            </button>
+            <button
+              data-slot="button"
               type="button"
-              variant="outline"
-              className="flex-1"
+              className={styles.recoveryOutline}
               onClick={() => globalThis?.window?.location?.assign('/')}
             >
               Go Home
-            </Button>
-            <Button type="button" variant="outline" className="flex-1" onClick={handleCopyDiagnostics}>
+            </button>
+            <button data-slot="button" type="button" className={styles.recoveryOutline} onClick={handleCopyDiagnostics}>
               <Clipboard className="mr-2 size-4" />
               {copyStatus === 'copied'
                 ? 'Copied'
@@ -79,7 +79,7 @@ export default function AppFailureState({
                   : copyStatus === 'failed'
                     ? 'Copy Failed'
                     : 'Copy Diagnostics'}
-            </Button>
+            </button>
           </div>
 
           {diagnostics && (

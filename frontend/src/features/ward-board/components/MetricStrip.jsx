@@ -8,23 +8,23 @@ import { cn } from '@/lib/utils';
 
 const METRIC_ACCENTS = {
   neutral: 'text-foreground',
-  rose: 'text-rose-600',
-  amber: 'text-amber-600',
+  rose: 'text-rose-700 dark:text-rose-300',
+  amber: 'text-amber-700 dark:text-amber-300',
   emerald: 'text-emerald-600',
-  sky: 'text-sky-600',
+  sky: 'text-sky-700 dark:text-sky-300',
 };
 
 function Metric({ icon: Icon, label, value, accent }) {
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <span className={cn('hidden size-7 shrink-0 items-center justify-center rounded-md bg-muted/60 @[56rem]/board:flex', METRIC_ACCENTS[accent])}>
+    <div className="flex min-w-0 items-start gap-2">
+      <span className={cn('mt-0.5 hidden size-5 shrink-0 items-center justify-center @[56rem]/board:flex', METRIC_ACCENTS[accent])}>
         <Icon className="size-3.5" aria-hidden="true" />
       </span>
       <div>
         <p className={cn('font-mono text-base font-semibold leading-none tabular-nums @[56rem]/board:text-xl', METRIC_ACCENTS[accent])}>
           {value ?? 0}
         </p>
-        <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
+        <p className="mt-0.5 text-xs leading-tight text-muted-foreground">{label}</p>
       </div>
     </div>
   );
@@ -34,7 +34,7 @@ export function MetricStrip({ summary, className }) {
   return (
     <div
       className={cn(
-        'grid grid-cols-3 gap-x-2 gap-y-2 rounded-lg border border-border bg-card/70 px-3 py-2 @[38rem]/board:grid-cols-6',
+        'grid grid-cols-3 gap-x-2 gap-y-1.5 @[38rem]/board:grid-cols-6',
         className
       )}
       aria-label="Ward board metrics"

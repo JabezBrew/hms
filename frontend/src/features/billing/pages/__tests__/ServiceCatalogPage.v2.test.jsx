@@ -20,7 +20,7 @@ vi.mock('@/features/billing/hooks/useInsuranceLifecycleAccess', () => ({ useBill
 vi.mock('@/features/billing/api/billingCatalogMetadata', async (load) => ({ ...(await load()), billingCatalogMetadataApi: metadataApi }));
 
 vi.mock('@/features/billing/hooks', () => ({
-  useServiceCategories: () => ({
+  useServiceCategories: (_, { enabled }) => !enabled ? {} : ({
     data: {
       count: 1,
       results: [
@@ -36,7 +36,9 @@ vi.mock('@/features/billing/hooks', () => ({
     error: null,
     refetch: vi.fn(),
   }),
-  useServices: ({ page = 1, service_id: serviceId } = {}) => {
+  useServices: ({ page = 1, service_id: serviceId, search } = {}) => {
+    if (search === 'loading') return { isLoading: true };
+    if (search === 'loadingmore') return { data: { results: [] } };
     const targeted = serviceId === 'service-target';
     const followUp = targeted || page === 2;
     return {
@@ -112,6 +114,24 @@ describe('ServiceCatalogPage Rust V2 guards', () => {
     expect(categories.getByRole('rowheader', { name: /Consultation/i })).toBeInTheDocument();
     expect(categories.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New Category' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the search field focused while service results load and identifies an empty search', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const user = userEvent.setup();
+    renderPage();
+
+    const search = screen.getByLabelText('Search services');
+    await user.type(search, 'loading');
+    expect(await screen.findByText('Loading services…')).toBeVisible();
+    expect(search).toHaveFocus();
+    expect(screen.queryByText('General Consultation')).not.toBeInTheDocument();
+    await user.keyboard('more');
+    expect(await screen.findByText('No services match these filters.')).toBeVisible();
+    expect(search).toHaveFocus();
+    await user.clear(search);
+    const identity = await screen.findByRole('rowheader', { name: /General Consultation/i });
+    expect(identity).toHaveTextContent('CONS-GEN');
   });
 
   it('loads the exact service record and reviews metadata before saving', async () => {

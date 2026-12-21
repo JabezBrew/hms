@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogFooter } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuthScope } from '@/features/auth/useAuthScope';
@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/auth';
 import { keyWith } from '@/shared/lib/queryKeys';
 import { getTriageAssignmentStaff } from '../api';
 import { triageActionsFor } from '../workflow';
+import { TriageDialogContent } from './TriageDialogContent';
 
 export function TriageStaffAssignmentDialog({ entry, onClose }) {
   const { user, facilityCode } = useAuth();
@@ -52,13 +53,10 @@ function StaffAssignmentForm({ entry, onClose, scope }) {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !assignment.isPending) onClose(); }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Assign Triage</DialogTitle>
-          <DialogDescription>{entry.patient_name}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="grid gap-4">
-          <div className="grid gap-2">
+      <TriageDialogContent title="Assign Triage" entry={entry}>
+        <form onSubmit={submit} className="grid min-w-0 gap-4">
+          {entry.assigned_to_name && <p className="text-sm">Currently assigned to {entry.assigned_to_name}</p>}
+          <div className="grid min-w-0 gap-2">
             <Label htmlFor={staffId}>Staff member</Label>
             <Select value={selectedStaff?.user_id ?? ''} onValueChange={setSelectedUserId} disabled={assignment.isPending || !staffRows.length}>
               <SelectTrigger id={staffId} className="w-full">
@@ -94,7 +92,7 @@ function StaffAssignmentForm({ entry, onClose, scope }) {
             <Button type="submit" disabled={!canAssign}>{assignment.isPending ? 'Assigning…' : 'Assign'}</Button>
           </DialogFooter>
         </form>
-      </DialogContent>
+      </TriageDialogContent>
     </Dialog>
   );
 }

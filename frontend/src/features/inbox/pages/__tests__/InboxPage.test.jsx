@@ -48,6 +48,17 @@ describe('Inbox notification actions', () => {
     expect(inbox.read).toHaveBeenCalledWith(notification.id);
   });
 
+  it('marks the active filter without double-counting an unread action', () => {
+    inbox.items.mockReturnValue({ data: { results: [{ ...notification, is_action_required: true }] } });
+    inbox.counts.mockReturnValue({ data: { total: 1, unread: 1, action_required: 1 } });
+    showInbox();
+    const all = screen.getByRole('button', { name: 'All 1', pressed: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Action Required 1' }));
+    expect(all).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Action Required 1', pressed: true })).toBeVisible();
+    expect(screen.getByRole('article')).toHaveTextContent(notification.summary);
+  });
+
   it('only opens explicit internal destinations', () => {
     const results = ['/referrals/inbox', '//invalid.example', '/\\invalid.example', 'https://invalid.example']
       .map((action_url, id) => ({ ...notification, id, action_url }));

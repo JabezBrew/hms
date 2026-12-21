@@ -61,6 +61,15 @@ export default defineConfig(({ mode }) => {
           if (id === path.resolve(__dirname, "src/components/ui/public-control-styles.js")) {
             return `export default ${JSON.stringify(publicControlStyles)}`
           }
+          if (id === path.resolve(__dirname, "src/index.css")) {
+            // The public entry uses only the resolved button combinations.
+            // All variants remain available in the workspace stylesheet.
+            const classes = [...new Set(Object.values(publicControlStyles).join(" ").split(/\s+/))]
+            return fs.readFileSync(id, "utf8").replace(
+              '@source "./components/ui/button-variants.js";',
+              `@source inline(${JSON.stringify(classes.join(" "))});`,
+            )
+          }
         },
       },
       swPrecache(buildInfo, {

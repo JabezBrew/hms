@@ -119,8 +119,8 @@ function InvoiceHeader({
       title={(
         <span className="flex flex-wrap items-center gap-3">
           <FileText className="size-6 text-primary" />
-          {invoice.invoice_number}
-          <span className={cn("text-xs px-2 py-1 rounded flex items-center gap-1", badge.class)}>
+          <span className="[overflow-wrap:anywhere]">{invoice.invoice_number}</span>
+          <span className={cn("font-sans text-xs tracking-normal px-2 py-1 rounded flex items-center gap-1", badge.class)}>
             <StatusIcon className="size-3" />
             {badge.label}
           </span>
@@ -187,19 +187,19 @@ function InvoiceHeader({
 
 function PatientBillingSection({ invoice, patient, onOpenPatient }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <h2 className="font-display text-lg text-foreground mb-4 flex items-center gap-2">
+    <section className="bg-card border border-border rounded-2xl p-4">
+      <h2 className="font-display text-lg text-foreground mb-2 flex items-center gap-2">
         <User className="size-5 text-muted-foreground" />
         Patient Information
       </h2>
-      <div className="grid grid-cols-1 @md:grid-cols-2 gap-4 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap gap-x-10 gap-y-3 [overflow-wrap:anywhere]">
         <div>
           <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
             Patient Name
           </p>
           <button
             type="button"
-            className="text-left text-foreground font-medium cursor-pointer hover:text-primary transition-colors"
+            className="text-left text-primary font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => onOpenPatient(invoice.patient)}
           >
             {patient.name}
@@ -233,7 +233,7 @@ function PatientBillingSection({ invoice, patient, onOpenPatient }) {
 function InvoiceItemsSection({ invoice }) {
   return (
     <section className="bg-card border border-border rounded-2xl overflow-hidden">
-      <header className="px-5 sm:px-6 py-4 border-b border-border">
+      <header className="px-4 py-3 border-b border-border">
         <h2 className="font-display text-lg text-foreground">Invoice Items</h2>
       </header>
       {invoice.items?.length ? (
@@ -287,7 +287,7 @@ function InvoiceItemsSection({ invoice }) {
 
 function InvoiceTotals({ invoice }) {
   return (
-    <div className="px-5 sm:px-6 py-4 border-t border-border bg-muted/20">
+    <div className="px-4 py-3 border-t border-border bg-muted/20">
       <div className="flex flex-col gap-2 max-w-xs ml-auto">
         <div className="flex justify-between">
           <span className="font-mono text-sm text-muted-foreground">Subtotal</span>
@@ -306,7 +306,7 @@ function InvoiceTotals({ invoice }) {
         {invoice.discount_amount > 0 && (
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Discount</span>
-            <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
+            <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">
               -{formatInvoiceAmount(invoice.discount_amount, invoice.currency)}
             </span>
           </div>
@@ -314,7 +314,7 @@ function InvoiceTotals({ invoice }) {
         {invoice.insurance_coverage > 0 && (
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Insurance</span>
-            <span className="font-mono text-sm text-[oklch(0.70_0.15_230)]">
+            <span className="font-mono text-sm text-sky-700 dark:text-sky-400">
               -{formatInvoiceAmount(invoice.insurance_coverage, invoice.currency)}
             </span>
           </div>
@@ -328,7 +328,7 @@ function InvoiceTotals({ invoice }) {
         {invoice.amount_paid > 0 && (
           <div className="flex justify-between">
             <span className="font-mono text-sm text-muted-foreground">Paid</span>
-            <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
+            <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">
               -{formatInvoiceAmount(invoice.amount_paid, invoice.currency)}
             </span>
           </div>
@@ -337,7 +337,7 @@ function InvoiceTotals({ invoice }) {
           <span className="font-mono text-sm font-medium text-foreground">Balance Due</span>
           <span className={cn(
             "font-mono text-lg font-medium",
-            invoice.balance_due > 0 ? "text-primary" : "text-[oklch(0.70_0.17_155)]"
+            invoice.balance_due > 0 ? "text-primary" : "text-emerald-700 dark:text-emerald-400"
           )}>
             {formatInvoiceAmount(invoice.balance_due, invoice.currency)}
           </span>
@@ -354,9 +354,9 @@ function PaymentHistorySection({ payments, printingId, targetPaymentId, onPrintR
 
   return (
     <section className="bg-card border border-border rounded-2xl overflow-hidden">
-      <header className="px-5 sm:px-6 py-4 border-b border-border">
+      <header className="px-4 py-3 border-b border-border">
         <h2 className="font-display text-lg text-foreground flex items-center gap-2">
-          <CreditCard className="size-5 text-[oklch(0.70_0.17_155)]" />
+          <CreditCard className="size-5 text-emerald-700 dark:text-emerald-400" />
           Payment History
         </h2>
       </header>
@@ -365,7 +365,7 @@ function PaymentHistorySection({ payments, printingId, targetPaymentId, onPrintR
           <div
             key={payment.id || index}
             className={cn(
-              'px-5 sm:px-6 py-4',
+              'px-4 py-3',
               payment.id === targetPaymentId ? 'bg-primary/5 ring-2 ring-inset ring-primary/40' : null,
             )}
             data-omni-target={payment.id === targetPaymentId ? 'true' : undefined}
@@ -378,12 +378,12 @@ function PaymentHistorySection({ payments, printingId, targetPaymentId, onPrintR
                   {payment.reference_number && ` · Ref: ${payment.reference_number}`}
                 </p>
               </div>
-              <span className="font-mono text-lg text-[oklch(0.70_0.17_155)]">
+              <span className="font-mono text-lg text-emerald-700 dark:text-emerald-400">
                 +{formatInvoiceAmount(payment.amount, payment.currency)}
               </span>
             </div>
             {payment.receipt_number && (
-              <div className="mt-3 pt-3 border-t border-border/50 flex items-center justify-between">
+              <div className="mt-3 pt-3 border-t border-border/50 flex flex-wrap gap-2 items-center justify-between [overflow-wrap:anywhere]">
                 <div className="flex items-center gap-2">
                   <FileText className="size-4 text-muted-foreground" />
                   <span className="font-mono text-xs text-muted-foreground">
@@ -418,38 +418,12 @@ function PaymentHistorySection({ payments, printingId, targetPaymentId, onPrintR
   );
 }
 
-function InvoiceSidebar({ invoice, badge, facility, onOpenEncounter }) {
+function InvoiceSidebar({ invoice, facility, onOpenEncounter }) {
   return (
-    <div className="space-y-6">
-      <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-        <h2 className="font-display text-lg text-foreground mb-4">Summary</h2>
-        <div className="space-y-4">
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Status</span>
-            <span className={cn("text-xs px-2 py-1 rounded", badge.class)}>
-              {badge.label}
-            </span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Total Amount</span>
-            <span className="font-mono text-foreground">{formatInvoiceAmount(invoice.total_amount, invoice.currency)}</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Amount Paid</span>
-            <span className="font-mono text-[oklch(0.70_0.17_155)]">{formatInvoiceAmount(invoice.amount_paid, invoice.currency)}</span>
-          </div>
-          <div className="flex justify-between items-center pt-2 border-t border-border">
-            <span className="font-medium text-foreground">Balance Due</span>
-            <span className="font-mono text-lg font-medium text-primary">
-              {formatInvoiceAmount(invoice.balance_due, invoice.currency)}
-            </span>
-          </div>
-        </div>
-      </section>
-
+    <div className="space-y-4 [overflow-wrap:anywhere]">
       {facility.name && (
-        <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-          <h2 className="font-display text-lg text-foreground mb-4 flex items-center gap-2">
+        <section className="bg-card border border-border rounded-2xl p-4">
+          <h2 className="font-display text-lg text-foreground mb-2 flex items-center gap-2">
             <Building className="size-5 text-muted-foreground" />
             Facility
           </h2>
@@ -461,8 +435,8 @@ function InvoiceSidebar({ invoice, badge, facility, onOpenEncounter }) {
       )}
 
       {invoice.encounter && (
-        <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-          <h2 className="font-display text-lg text-foreground mb-4 flex items-center gap-2">
+        <section className="bg-card border border-border rounded-2xl p-4">
+          <h2 className="font-display text-lg text-foreground mb-2 flex items-center gap-2">
             <Calendar className="size-5 text-muted-foreground" />
             Related Encounter
           </h2>
@@ -478,8 +452,8 @@ function InvoiceSidebar({ invoice, badge, facility, onOpenEncounter }) {
       )}
 
       {invoice.notes && (
-        <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-          <h2 className="font-display text-lg text-foreground mb-4">Notes</h2>
+        <section className="bg-card border border-border rounded-2xl p-4">
+          <h2 className="font-display text-lg text-foreground mb-2">Notes</h2>
           <p className="text-sm text-muted-foreground">{invoice.notes}</p>
         </section>
       )}
@@ -489,7 +463,6 @@ function InvoiceSidebar({ invoice, badge, facility, onOpenEncounter }) {
 
 function InvoiceDetailContent({
   invoice,
-  badge,
   patient,
   facility,
   printingId,
@@ -498,10 +471,11 @@ function InvoiceDetailContent({
   onOpenEncounter,
   onPrintReceipt,
 }) {
+  const hasSidebar = Boolean(facility.name || invoice.encounter || invoice.notes);
   return (
-    <div className="@container p-4 sm:p-6 space-y-6">
-      <div className="grid grid-cols-1 @4xl:grid-cols-3 gap-6">
-        <div className="min-w-0 @4xl:col-span-2 space-y-6">
+    <div className="@container p-3 sm:p-5">
+      <div className={cn("grid grid-cols-1 gap-4", hasSidebar && "@4xl:grid-cols-3")}>
+        <div className={cn("min-w-0 space-y-4", hasSidebar && "@4xl:col-span-2")}>
           <PatientBillingSection
             invoice={invoice}
             patient={patient}
@@ -516,12 +490,13 @@ function InvoiceDetailContent({
           />
         </div>
 
-        <InvoiceSidebar
-          invoice={invoice}
-          badge={badge}
-          facility={facility}
-          onOpenEncounter={onOpenEncounter}
-        />
+        {hasSidebar && (
+          <InvoiceSidebar
+            invoice={invoice}
+            facility={facility}
+            onOpenEncounter={onOpenEncounter}
+          />
+        )}
       </div>
     </div>
   );
@@ -602,7 +577,6 @@ export default function InvoiceDetailPage() {
 
       <InvoiceDetailContent
         invoice={invoice}
-        badge={badge}
         patient={patient}
         facility={facility}
         printingId={printingId}

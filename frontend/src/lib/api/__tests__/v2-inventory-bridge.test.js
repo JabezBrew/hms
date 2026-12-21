@@ -870,7 +870,7 @@ describe('Rust V2 inventory bridge', () => {
 
     await expect(inventoryApi.getRequisition('req-1', {
       signal: controller.signal,
-    })).resolves.toMatchObject({ id: 'req-1' });
+    })).resolves.toMatchObject({ id: 'req-1', status: 'pending', stock_status: 'requested' });
     await expect(inventoryApi.getInternalRequisition('internal-req-1', {
       signal: controller.signal,
     })).resolves.toMatchObject({ id: 'internal-req-1' });

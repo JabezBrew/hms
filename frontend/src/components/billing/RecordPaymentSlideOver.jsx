@@ -2,7 +2,7 @@
 import X from 'lucide-react/dist/esm/icons/x.js';
 import CreditCard from 'lucide-react/dist/esm/icons/credit-card.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
+import { formatInvoiceAmount } from '@/features/billing/invoiceMoney';
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js';
 import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js';
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js';
@@ -40,12 +40,6 @@ import { currentNetworkPrincipal } from '@/lib/api/v2/networkAccessGuard';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
 import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
-
 const PAYMENT_METHODS = [
   { value: 'cash', label: 'Cash' },
   { value: 'mobile_money', label: 'Mobile Money' },
@@ -78,10 +72,6 @@ function getPaymentFormKey(invoice) {
   return `${invoice.id}:${invoice.balance_due ?? ''}:${invoice.patient_phone ?? ''}`;
 }
 
-function formatGhsCurrency(amount) {
-  return GHS_CURRENCY_FORMATTER.format(amount || 0);
-}
-
 /**
  * RecordPaymentSlideOver - Slide-over panel for recording invoice payments
  *
@@ -101,10 +91,10 @@ export default function RecordPaymentSlideOver({
   return (
     <div
       className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-[480px] bg-background border-l border-border',
+        'fixed inset-y-0 right-0 z-[100] w-full max-w-[480px] bg-background border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-2xl',
-        open ? 'translate-x-0' : 'translate-x-full'
+        'flex flex-col',
+        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
       )}
     >
       {open && invoice ? (
@@ -121,17 +111,14 @@ export default function RecordPaymentSlideOver({
 
 function RecordPaymentHeader({ invoice, isRecording, onClose }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-[oklch(0.70_0.17_155_/_0.1)]">
-          <CreditCard className="size-5 text-[oklch(0.70_0.17_155)]" />
-        </div>
-        <div>
-          <h2 className="font-display text-xl text-foreground">Record Payment</h2>
-          <p className="font-mono text-xs text-muted-foreground">
-            {invoice?.invoice_number}
-          </p>
-        </div>
+    <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border bg-card">
+      <div className="min-w-0 break-words">
+        <h2 className="font-display text-xl text-foreground">Record Payment</h2>
+        <p className="text-sm font-medium">{invoice.patient_name || invoice.patient_mrn || 'Patient'}</p>
+        <p className="font-mono text-xs text-muted-foreground">
+          {invoice.patient_mrn && invoice.patient_name && invoice.patient_mrn !== invoice.patient_name && `${invoice.patient_mrn} · `}
+          {invoice.invoice_number}
+        </p>
       </div>
       <Button
         variant="ghost"
@@ -343,69 +330,45 @@ function MobileMoneyCollectionPanel({
 
 function ManualMobileMoneyNotice() {
   return (
-    <div className="mb-6 rounded-xl border border-border bg-muted/30 p-4">
-      <div className="flex items-start gap-3">
-        <div className="p-2 rounded-lg bg-[oklch(0.70_0.15_230_/_0.1)]">
-          <Smartphone className="size-5 text-[oklch(0.70_0.15_230)]" />
-        </div>
-        <div>
-          <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider">
-            Rust V2 manual Mobile Money
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Hubtel payment prompts are not available in Rust V2 mode yet. Record the Mobile Money payment manually with the transaction reference.
-          </p>
-        </div>
-      </div>
-    </div>
+    <p className="mb-3 border-l-2 border-primary bg-muted/30 px-3 py-2 text-sm">
+      Hubtel payment prompts are unavailable. Record only a confirmed Mobile Money payment.
+    </p>
   );
 }
 
 function InvoiceSummary({ invoice }) {
   return (
-    <div className="bg-muted/30 rounded-xl p-4 mb-6">
-      <div className="flex items-center gap-2 mb-3">
-        <DollarSign className="size-4 text-muted-foreground" />
-        <span className="font-mono text-xs text-muted-foreground uppercase tracking-wider">
-          Invoice Summary
-        </span>
+    <dl className="mb-4 grid grid-cols-2 gap-x-3 gap-y-2 border-b border-border pb-3 text-sm">
+      <div>
+        <dt className="text-muted-foreground">Invoice total</dt>
+        <dd className="break-words font-mono">{formatInvoiceAmount(invoice.total_amount, invoice.currency)}</dd>
       </div>
-      <div className="space-y-2">
-        <div className="flex justify-between">
-          <span className="text-sm text-muted-foreground">Total Amount</span>
-          <span className="font-mono text-sm text-foreground">
-            {formatGhsCurrency(invoice?.total_amount)}
-          </span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-sm text-muted-foreground">Amount Paid</span>
-          <span className="font-mono text-sm text-[oklch(0.70_0.17_155)]">
-            {formatGhsCurrency(invoice?.amount_paid)}
-          </span>
-        </div>
-        <div className="flex justify-between pt-2 border-t border-border">
-          <span className="text-sm font-medium text-foreground">{requiresPatientShare(invoice) ? 'Invoice balance' : 'Balance Due'}</span>
-          <span className="font-mono text-lg font-medium text-primary">
-            {formatGhsCurrency(invoice?.balance_due)}
-          </span>
-        </div>
+      <div>
+        <dt className="text-muted-foreground">Amount paid</dt>
+        <dd className="break-words font-mono">{formatInvoiceAmount(invoice.amount_paid, invoice.currency)}</dd>
       </div>
-    </div>
+      <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 font-medium">
+        <dt>{requiresPatientShare(invoice) ? 'Invoice balance' : 'Balance Due'}</dt>
+        <dd className="break-words font-mono text-lg text-primary">{formatInvoiceAmount(invoice.balance_due, invoice.currency)}</dd>
+      </div>
+    </dl>
   );
 }
 
 function PaymentAmountField({ error, invoice, value, onChange }) {
   return (
     <div className="space-y-2">
-      <Label htmlFor="amount" className="font-mono text-xs uppercase tracking-wider">
+      <Label htmlFor="amount" className="text-sm">
         Payment Amount <span className="text-destructive">*</span>
       </Label>
       <div className="relative">
         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-mono text-sm">
-          GHS
+          {invoice.currency || 'GHS'}
         </span>
         <Input
           id="amount"
+          aria-invalid={!!error}
+          aria-describedby={error ? 'amount-error' : undefined}
           type="number"
           step="0.01"
           min="0"
@@ -420,7 +383,7 @@ function PaymentAmountField({ error, invoice, value, onChange }) {
         />
       </div>
       {error && (
-        <p className="text-xs text-destructive">{error}</p>
+        <p id="amount-error" role="alert" className="text-sm text-destructive">{error}</p>
       )}
       {requiresPatientShare(invoice) ? (
         <p className="text-sm text-muted-foreground">Enter only the verified patient share. The invoice may include insurer charges.</p>
@@ -453,14 +416,14 @@ function PaymentAmountField({ error, invoice, value, onChange }) {
 function PaymentMethodField({ error, methods, value, onChange }) {
   return (
     <div className="space-y-2">
-      <Label className="font-mono text-xs uppercase tracking-wider">
+      <Label htmlFor="payment-method" className="text-sm">
         Payment Method <span className="text-destructive">*</span>
       </Label>
       <Select
         value={value}
         onValueChange={onChange}
       >
-        <SelectTrigger className={cn(error && 'border-destructive')}>
+        <SelectTrigger id="payment-method" className={cn('w-full', error && 'border-destructive')}>
           <SelectValue placeholder="Select method" />
         </SelectTrigger>
         <SelectContent className="z-[200]">
@@ -594,7 +557,7 @@ function RecordPaymentFooter({
   onSubmit,
 }) {
   return (
-    <footer className="border-t border-border bg-card px-6 py-4 flex items-center justify-between">
+    <footer className="border-t border-border bg-card p-3 flex flex-wrap items-center justify-between gap-2">
       <Button
         variant="outline"
         onClick={onClose}
@@ -606,7 +569,7 @@ function RecordPaymentFooter({
       <Button
         onClick={onSubmit}
         disabled={cannotRecord || isRecording || isPaymentIntentPending || hasPendingIntent}
-        className="font-mono text-xs bg-[oklch(0.70_0.17_155)] hover:bg-[oklch(0.65_0.17_155)]"
+        className="text-sm"
       >
         {isRecording ? (
           <>
@@ -801,7 +764,7 @@ function RecordPaymentSlideOverContent({
       <RecordPaymentHeader invoice={invoice} isRecording={recordPaymentMutation.isPending} onClose={closePayment} />
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {missingLegacyCashSession && (
           <CashSessionRequiredPanel
             isOpening={openCashSessionMutation.isPending}
@@ -840,7 +803,7 @@ function RecordPaymentSlideOverContent({
             onRecovered={finishPaymentReview}
           />
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <PaymentFormFields
               cashDrawer={isV2Cash ? (
                 <PaymentCashDrawer

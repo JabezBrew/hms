@@ -1,19 +1,9 @@
-import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
-import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '@/components/ui/dialog';
+import { Dialog, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -21,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useTriageActions } from '@/hooks/useVisitQueries';
 import { invalidateChartEntryMutationQueries, useCreateChartEntries } from '@/hooks/useChartQueries';
+import { TriageDialogContent } from '@/features/triage/components/TriageDialogContent';
 import { recordTriageVitals } from '@/features/triage/api/assessment';
 import { ChronicleIntentLink } from '@/features/patients/components/ChronicleIntentLink';
 import { useAuth } from '@/lib/auth';
@@ -29,6 +20,22 @@ import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 import { currentNetworkAuthorityScope, currentNetworkReadOwnerValue } from '@/lib/api/v2/networkAccessGuard';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { toast } from 'sonner';
+
+const acuities = [
+  { value: 'emergency', label: 'Emergency', tone: 'text-[var(--chronicle-rose-foreground)]' },
+  { value: 'urgent', label: 'Urgent', tone: 'text-[var(--chronicle-amber-foreground)]' },
+  { value: 'routine', label: 'Routine', tone: 'text-[var(--chronicle-sky-foreground)]' },
+];
+
+const vitalFields = [
+  { name: 'temperature', label: 'Temperature (C)', fractional: true },
+  { name: 'pulse', label: 'Pulse (bpm)' },
+  { name: 'respiratory_rate', label: 'Respiratory Rate (/min)' },
+  { name: 'oxygen_saturation', label: 'Oxygen Saturation (%)' },
+  { name: 'systolic', label: 'Systolic (mmHg)' },
+  { name: 'diastolic', label: 'Diastolic (mmHg)' },
+  { name: 'weight', label: 'Weight (kg)', fractional: true },
+];
 
 const optionalNumericField = z.string().trim().optional().refine(
   (value) => value === undefined || value === '' || Number.isFinite(Number(value)),
@@ -152,6 +159,7 @@ export function TriageAssessmentDialog({ open, onClose, entry, onSuccess }) {
 }
 
 function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
+  const formId = useId();
   const { triagePatient } = useTriageActions();
   const createChartEntries = useCreateChartEntries();
   const client = useQueryClient();
@@ -199,15 +207,7 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
         })
       : [];
 
-    if (!patientId && [
-      data.temperature,
-      data.pulse,
-      data.respiratory_rate,
-      data.systolic,
-      data.diastolic,
-      data.oxygen_saturation,
-      data.weight,
-    ].some(hasValue)) {
+    if (!patientId && vitalFields.some(({ name }) => hasValue(data[name]))) {
       toast.error('Patient context is required before vitals can be recorded');
       return;
     }
@@ -284,132 +284,66 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle className="font-display text-xl">
-            Triage Assessment
-          </DialogTitle>
-          <DialogDescription className="sr-only">Record triage acuity and observations.</DialogDescription>
-        </DialogHeader>
-
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-          {/* Patient Info */}
-          <div className="rounded-lg border border-border bg-card p-4">
-            <h4 className="font-heading font-semibold mb-1">
-              {entry.patient_name}
-            </h4>
-            {entry.patient_identifier && <p className="text-sm text-muted-foreground">{entry.patient_identifier}</p>}
-            {entry.chief_complaint && (
-              <p className="text-sm text-muted-foreground">
-                Chief complaint: {entry.chief_complaint}
-              </p>
-            )}
-          </div>
-
-          {/* Priority Selection */}
-          <div className="space-y-3">
-            <Label>Priority Level</Label>
+      <TriageDialogContent
+        title="Triage Assessment"
+        entry={entry}
+        className="sm:max-w-[min(42rem,calc(100%-2rem))]"
+        footer={(
+          <DialogFooter className="flex-row flex-wrap justify-end">
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={handleClose}>
+              {recording ? 'Close' : 'Cancel'}
+            </Button>
+            <Button type="submit" form={formId} disabled={isSubmitting || Boolean(recording?.unconfirmed.length)}>
+              {isSubmitting ? 'Saving…' : 'Save Assessment'}
+            </Button>
+          </DialogFooter>
+        )}
+      >
+        <form id={formId} onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          {entry.chief_complaint && (
+            <p className="text-sm [overflow-wrap:anywhere]">Chief complaint: {entry.chief_complaint}</p>
+          )}
+          <div className="@container space-y-2">
+            <span id="triage-priority" className="text-sm font-medium">Acuity</span>
             <RadioGroup
+              aria-labelledby="triage-priority"
               value={priority}
               disabled={isSubmitting}
               onValueChange={(value) => setValue('priority', value)}
-              className="grid grid-cols-3 gap-3"
+              className="grid-cols-1 gap-2 @min-[19rem]:grid-cols-[1.3fr_1fr_1fr] @min-[23rem]:grid-cols-3"
             >
-              <div>
-                <RadioGroupItem
-                  value="emergency"
-                  id="emergency"
-                  className="peer sr-only"
-                />
-                <Label
-                  htmlFor="emergency"
-                  className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-rose-500 peer-data-[state=checked]:bg-rose-500/10"
-                >
-                  <AlertTriangle className="size-6 text-rose-400 mb-2" />
-                  <span className="text-sm font-medium text-rose-400">
-                    Emergency
-                  </span>
+              {acuities.map(({ value, label, tone }) => (
+                <Label key={value} htmlFor={`${formId}-${value}`}
+                  className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-2 hover:bg-accent has-[[aria-checked=true]]:border-current has-[[aria-checked=true]]:bg-muted has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${tone}`}>
+                  <RadioGroupItem id={`${formId}-${value}`} value={value} className="shrink-0 border-current text-current" />
+                  {label}
                 </Label>
-              </div>
-              <div>
-                <RadioGroupItem
-                  value="urgent"
-                  id="urgent"
-                  className="peer sr-only"
-                />
-                <Label
-                  htmlFor="urgent"
-                  className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-amber-500 peer-data-[state=checked]:bg-amber-500/10"
-                >
-                  <AlertCircle className="size-6 text-amber-400 mb-2" />
-                  <span className="text-sm font-medium text-amber-400">
-                    Urgent
-                  </span>
-                </Label>
-              </div>
-              <div>
-                <RadioGroupItem
-                  value="routine"
-                  id="routine"
-                  className="peer sr-only"
-                />
-                <Label
-                  htmlFor="routine"
-                  className="flex flex-col items-center justify-center rounded-lg border-2 border-border bg-card p-4 cursor-pointer hover:bg-accent peer-data-[state=checked]:border-sky-500 peer-data-[state=checked]:bg-sky-500/10"
-                >
-                  <Clock className="size-6 text-sky-400 mb-2" />
-                  <span className="text-sm font-medium text-sky-400">
-                    Routine
-                  </span>
-                </Label>
-              </div>
+              ))}
             </RadioGroup>
             {errors.priority && (
-              <p className="text-sm text-rose-400">{errors.priority.message}</p>
+              <p className="text-sm text-destructive">{errors.priority.message}</p>
             )}
           </div>
 
-          {canRecordVitals ? <fieldset className="space-y-3" disabled={isSubmitting || Boolean(recording)}>
+          {canRecordVitals ? <fieldset className="min-w-0 space-y-2" disabled={isSubmitting || Boolean(recording)}>
             <legend className="text-sm font-medium">Vitals</legend>
             {rust && <p className="text-sm text-muted-foreground">Entered vitals are recorded in Chronicle before the assessment is completed.</p>}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="temperature" className="text-xs text-muted-foreground">Temperature (C)</Label>
-                <Input id="temperature" type="number" step="0.1" inputMode="decimal" {...register('temperature')} />
-                {errors.temperature && <p className="text-xs text-rose-400">{errors.temperature.message}</p>}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pulse" className="text-xs text-muted-foreground">Pulse (bpm)</Label>
-                <Input id="pulse" type="number" inputMode="numeric" {...register('pulse')} />
-                {errors.pulse && <p className="text-xs text-rose-400">{errors.pulse.message}</p>}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="respiratory_rate" className="text-xs text-muted-foreground">Respiratory Rate (/min)</Label>
-                <Input id="respiratory_rate" type="number" inputMode="numeric" {...register('respiratory_rate')} />
-                {errors.respiratory_rate && <p className="text-xs text-rose-400">{errors.respiratory_rate.message}</p>}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="oxygen_saturation" className="text-xs text-muted-foreground">Oxygen Saturation (%)</Label>
-                <Input id="oxygen_saturation" type="number" inputMode="numeric" {...register('oxygen_saturation')} />
-                {errors.oxygen_saturation && <p className="text-xs text-rose-400">{errors.oxygen_saturation.message}</p>}
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="systolic" className="text-xs text-muted-foreground">Systolic</Label>
-                  <Input id="systolic" type="number" inputMode="numeric" {...register('systolic')} />
-                  {errors.systolic && <p className="text-xs text-rose-400">{errors.systolic.message}</p>}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {vitalFields.map(({ name, label, fractional }) => (
+                <div key={name} className="space-y-1.5 last:col-span-2">
+                  <Label htmlFor={name} className="text-xs text-muted-foreground">{label}</Label>
+                  <Input
+                    id={name}
+                    type="number"
+                    step={fractional ? '0.1' : '1'}
+                    inputMode={fractional ? 'decimal' : 'numeric'}
+                    aria-invalid={Boolean(errors[name])}
+                    aria-describedby={errors[name] ? `${name}-error` : undefined}
+                    {...register(name)}
+                  />
+                  {errors[name] && <p id={`${name}-error`} role="alert" className="text-xs text-destructive">{errors[name].message}</p>}
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="diastolic" className="text-xs text-muted-foreground">Diastolic</Label>
-                  <Input id="diastolic" type="number" inputMode="numeric" {...register('diastolic')} />
-                  {errors.diastolic && <p className="text-xs text-rose-400">{errors.diastolic.message}</p>}
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="weight" className="text-xs text-muted-foreground">Weight (kg)</Label>
-                <Input id="weight" type="number" step="0.1" inputMode="decimal" {...register('weight')} />
-                {errors.weight && <p className="text-xs text-rose-400">{errors.weight.message}</p>}
-              </div>
+              ))}
             </div>
           </fieldset> : (
             <p className="text-sm text-muted-foreground">Recording vitals requires clinical documentation access. You can still save acuity and notes.</p>
@@ -424,8 +358,9 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
               readOnly={isSubmitting}
               aria-invalid={Boolean(errors.notes)}
               aria-describedby={errors.notes ? 'triage-notes-error' : undefined}
-              placeholder="Enter assessment notes, vital signs, observations..."
-              rows={4}
+              placeholder="Assessment notes and observations"
+              rows={2}
+              className="min-h-16"
             />
             {errors.notes && <p id="triage-notes-error" role="alert" className="text-sm text-destructive">{errors.notes.message}</p>}
           </div>
@@ -442,17 +377,8 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
                 className="font-medium text-primary underline">Review Chronicle</ChronicleIntentLink>
             </div>
           )}
-
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={isSubmitting} onClick={handleClose}>
-              {recording ? 'Close' : 'Cancel'}
-            </Button>
-            <Button type="submit" disabled={isSubmitting || Boolean(recording?.unconfirmed.length)}>
-              {isSubmitting ? 'Saving…' : 'Save Assessment'}
-            </Button>
-          </DialogFooter>
         </form>
-      </DialogContent>
+      </TriageDialogContent>
     </Dialog>
   );
 }

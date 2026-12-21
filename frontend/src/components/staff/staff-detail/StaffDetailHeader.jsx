@@ -55,25 +55,15 @@ export function StaffDetailHeader({
   return (
     <PageHeader
       title={(
-        <span className="flex items-center gap-4">
-          <span
-            className={cn(
-              'size-16 sm:size-20 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0',
-              view.roleConfig.badgeClass.replace('text-', 'bg-').replace('/10', '/20')
-            )}
-          >
-            <RoleIcon className="size-8 sm:size-10 text-foreground/70" />
-          </span>
-          <span className="flex flex-wrap items-center gap-2">
-            {view.fullName}
-            {!view.isActive ? <Badge variant="secondary" className="text-xs">Inactive</Badge> : null}
-          </span>
+        <span className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+          {view.fullName}
+          {!view.isActive ? <Badge variant="secondary" className="text-xs">Inactive</Badge> : null}
         </span>
       )}
       description={headerDescription}
       descriptionClassName="mt-2"
       actions={(
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {isEditing ? (
             <>
               <Button variant="outline" size="sm" onClick={onCancelEdit}>
@@ -101,7 +91,7 @@ export function StaffDetailHeader({
               ) : null}
               <Button variant="outline" size="sm" onClick={onEdit}>
                 <Edit className="size-4 mr-2" />
-                <span className="hidden sm:inline">Edit</span>
+                Edit
               </Button>
               {view.isActive ? (
                 <AlertDialog>
@@ -111,8 +101,8 @@ export function StaffDetailHeader({
                       size="sm"
                       className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     >
-                      <Trash2 className="size-4 sm:mr-2" />
-                      <span className="hidden sm:inline">Deactivate</span>
+                      <Trash2 className="size-4 mr-2" />
+                      Deactivate
                     </Button>
                   </AlertDialogTrigger>
                   <AlertDialogContent>

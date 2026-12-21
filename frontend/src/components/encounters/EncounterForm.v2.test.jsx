@@ -90,6 +90,22 @@ describe('EncounterForm Rust V2 bridge', () => {
     expect(Boolean(screen.queryByRole('option', { name: 'Triage' }))).toBe(allowed);
   });
 
+  it('identifies the fixed patient and preserves their ID when editing', async () => {
+    encounter = {
+      patient_id: 'patient-1', patient_name: 'Demo Name', patient_mrn: 'TEST-1',
+      encounter_type: 'outpatient', status: 'in-progress',
+    };
+    render(<MemoryRouter><EncounterForm isEditing /></MemoryRouter>);
+    expect(screen.getByText('Demo Name')).toBeVisible();
+    expect(screen.getByText('MRN TEST-1')).toBeVisible();
+    expect(screen.queryByPlaceholderText('Search for a patient...')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Update Encounter' }));
+    expect(updateEncounter).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { patient_id: 'patient-1', encounter_type: 'outpatient' } }),
+      expect.any(Object),
+    );
+  });
+
   it('never reclassifies an existing emergency encounter as outpatient after shutdown', () => {
     emergencyEncountersEnabled = false;
     encounter = { patient_id: 'patient-1', encounter_type: 'emergency', status: 'in-progress' };

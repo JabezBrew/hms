@@ -1,5 +1,4 @@
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
-import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import StaffForm from '@/components/staff/StaffForm';
@@ -45,37 +44,17 @@ const StaffCreatePage = () => {
   return (
     <PageShell>
       {pageMeta}
-      <div className="border-b border-border bg-card/50">
-        <div className="max-w-4xl mx-auto p-6">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate('/staff')}
-            className="mb-4 -ml-2 font-mono text-xs"
-          >
-            <ChevronLeft className="size-4 mr-1" />
-            Back to Staff Directory
-          </Button>
-
-          <div className="flex items-start gap-4">
-            <div className="p-3 rounded-xl bg-primary/10">
-              <UserPlus className="size-6 text-primary" />
-            </div>
-            <PageHeader
-              title="Add Staff Member"
-              description="Capture identity, role assignment, credentials, and contact details"
-              size="md"
-              wrap={false}
-              className="border-none bg-transparent p-0"
-              contentClassName="items-start"
-              titleClassName="text-3xl md:text-4xl"
-              descriptionClassName="mt-1 font-mono text-sm"
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-4xl mx-auto px-6 py-8">
+      <PageHeader
+        title="Add Staff Member"
+        description="Enter the staff profile and employment details for review."
+        contentClassName="mx-auto w-full max-w-4xl"
+      >
+        <Button variant="ghost" size="sm" onClick={() => navigate('/staff')} className="self-start -ml-2">
+          <ChevronLeft className="size-4 mr-1" />
+          Back to Staff Directory
+        </Button>
+      </PageHeader>
+      <div className="mx-auto w-full max-w-4xl p-4 sm:p-5">
         <StaffForm onSuccess={handleSuccess} />
       </div>
     </PageShell>

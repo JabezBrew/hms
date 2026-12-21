@@ -40,3 +40,13 @@ it('renders only history flags and revisions without description snapshots, acto
   render(<CategoryHistory rows={[{ id: historyId, action: 'correct', recorded_at: stamp, before_version: 1, after_version: 2, name_changed: false, description_changed: true, parent_changed: false, active_changed: false }]} />);
   expect(screen.getByText('Description changed')).toBeInTheDocument(); expect(screen.getByText('Before revision')).toBeInTheDocument(); expect(screen.getByText('Recorded revision')).toBeInTheDocument(); expect(screen.queryByText(/recorded by/i)).not.toBeInTheDocument(); expect(screen.queryByText('Empty text')).not.toBeInTheDocument();
 });
+
+it('keeps the category revision visible while long reference details expand on demand', async () => {
+  const user = userEvent.setup();
+  render(<CategoryCurrent category={category} eligibility={{}} access={{ canManage: false }} />);
+  expect(screen.getByText('Revision 1', { exact: false })).toBeVisible();
+  expect(screen.getByText(category.id)).not.toBeVisible();
+  await user.click(screen.getByText('Reference and dates'));
+  expect(screen.getByText(category.id)).toBeVisible();
+  expect(screen.getByText(category.created_at)).toBeVisible();
+});

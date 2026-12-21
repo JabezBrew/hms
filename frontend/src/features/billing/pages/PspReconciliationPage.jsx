@@ -1,5 +1,6 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
-import CreditCard from 'lucide-react/dist/esm/icons/credit-card.js';
+import { formatBillingListCount } from '../billingListCount';
+import { formatInvoiceAmount } from '../invoiceMoney';
 import Upload from 'lucide-react/dist/esm/icons/upload.js';
 import Download from 'lucide-react/dist/esm/icons/download.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
@@ -37,17 +38,6 @@ import {
   useImportSettlement,
   useSettlementLines,
 } from '@/features/billing/hooks';
-
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
-
-function formatCurrency(amount) {
-  const n = typeof amount === 'string' ? parseFloat(amount) : amount;
-  return GHS_CURRENCY_FORMATTER.format(Number.isFinite(n) ? n : 0);
-}
 
 function formatDate(dateString) {
   if (!dateString) return '—';
@@ -136,7 +126,7 @@ const PAYMENT_INTENT_COLUMNS = [
     cellClassName: 'text-right',
     render: (row) => (
       <span className="font-mono text-sm text-foreground">
-        {formatCurrency(row.amount)}
+        {formatInvoiceAmount(row.amount, row.currency)}
       </span>
     ),
   },
@@ -163,7 +153,7 @@ const PAYMENT_INTENT_COLUMNS = [
     header: 'Provider Ref',
     width: '220px',
     render: (row) => (
-      <span className="font-mono text-xs text-muted-foreground">
+      <span className="[overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
         {row.provider_reference || '—'}
       </span>
     ),
@@ -190,7 +180,7 @@ function createSettlementColumns(onViewLines) {
       header: 'File',
       width: '260px',
       render: (row) => (
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="[overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
           {row.file_name || '—'}
         </span>
       ),
@@ -229,7 +219,7 @@ const SETTLEMENT_LINE_COLUMNS = [
     header: 'Provider Ref',
     width: '220px',
     render: (row) => (
-      <span className="font-mono text-xs text-muted-foreground">
+      <span className="[overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
         {row.provider_reference || '—'}
       </span>
     ),
@@ -242,7 +232,7 @@ const SETTLEMENT_LINE_COLUMNS = [
     cellClassName: 'text-right',
     render: (row) => (
       <span className="font-mono text-sm text-foreground">
-        {formatCurrency(row.amount_gross)}
+        {formatInvoiceAmount(row.amount_gross, row.currency)}
       </span>
     ),
   },
@@ -254,7 +244,7 @@ const SETTLEMENT_LINE_COLUMNS = [
     cellClassName: 'text-right',
     render: (row) => (
       <span className="font-mono text-sm text-muted-foreground">
-        {formatCurrency(row.fee_amount)}
+        {formatInvoiceAmount(row.fee_amount, row.currency)}
       </span>
     ),
   },
@@ -288,49 +278,65 @@ const SETTLEMENT_LINE_COLUMNS = [
   },
 ];
 
-function PspCollectionsHeader({ onRefresh }) {
+function PspCollectionsHeader({ onRefresh, refreshing }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <CreditCard className="size-7 text-[oklch(0.70_0.17_155)]" />
-          PSP Collections
-        </span>
-      )}
-      description="Payment intents, webhooks, and settlement reconciliation (Hubtel)."
+      title="PSP Collections"
+      description="Review payment requests and settlement batches."
       actions={(
         <Button
           variant="outline"
           className="font-mono text-xs"
+          disabled={refreshing}
           onClick={onRefresh}
         >
-          <RefreshCw className="size-4 mr-2" />
-          Refresh
+          <RefreshCw aria-hidden className="size-4" />
+          {refreshing ? 'Refreshing…' : 'Refresh'}
         </Button>
       )}
     />
   );
 }
 
+function CollectionList({ query, label, children }) {
+  if (query.isLoading) {
+    return (
+      <PageState variant="loading" fullHeight={false} title={`Loading ${label}…`}>
+        <Skeleton className="h-36 rounded-xl" />
+      </PageState>
+    );
+  }
+  if (query.error) {
+    return (
+      <PageState
+        variant="error"
+        title={`Could not load ${label}`}
+        fullHeight={false}
+        action={() => query.refetch()}
+      />
+    );
+  }
+  return children;
+}
+
 function PaymentIntentsSection({
   canJumpToPage,
   intentsData,
   intents,
-  intentsTotal,
   intentPage,
   onPageChange,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="font-display text-lg text-foreground">Payment Intents</h2>
-        <p className="font-mono text-xs text-muted-foreground">{intentsTotal} total</p>
+    <section className="bg-card border border-border rounded-2xl p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium text-base text-foreground">Payment Intents</h2>
+        <p className="font-mono text-xs text-muted-foreground">{formatBillingListCount(intentsData, 'intent')}</p>
       </div>
 
       {intents.length === 0 ? (
         <p className="text-sm text-muted-foreground">No payment intents found.</p>
       ) : (
-        <VirtualizedTable rows={intents} columns={PAYMENT_INTENT_COLUMNS} threshold={50} />
+        <VirtualizedTable stickyColumn={2} rows={intents} columns={PAYMENT_INTENT_COLUMNS} threshold={50} />
       )}
 
       <BillingPagination
@@ -354,8 +360,8 @@ function SettlementImportPanel({
   isImporting,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <h2 className="font-display text-lg text-foreground mb-4">Import Settlement Statement</h2>
+    <section className="bg-card border border-border rounded-2xl p-3">
+      <h2 className="font-medium text-base text-foreground mb-4">Import Settlement Statement</h2>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="space-y-2">
           <Label className="font-mono text-xs uppercase tracking-wider">Statement Date (Optional)</Label>
@@ -421,18 +427,9 @@ function SettlementImportPanel({
 
 function SettlementImportsReadOnlyNotice() {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className="flex items-start gap-3">
-        <AlertTriangle className="size-5 text-[oklch(0.72_0.17_70)] mt-0.5" />
-        <div>
-          <h2 className="font-display text-lg text-foreground">Settlement Imports Deferred</h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            Settlement imports are not available in Rust V2 mode yet. Existing settlement
-            batches remain read-only until the PSP provider import contract is implemented.
-          </p>
-        </div>
-      </div>
-    </section>
+    <p className="border-l-2 border-primary bg-muted/40 px-3 py-2 text-sm">
+      Settlement batches are read-only. Importing new statements is unavailable.
+    </p>
   );
 }
 
@@ -440,22 +437,21 @@ function SettlementBatchesSection({
   canJumpToPage,
   settlementBatches,
   settlementsData,
-  settlementsTotal,
   settlementPage,
   onPageChange,
   columns,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="font-display text-lg text-foreground">Settlement Batches</h2>
-        <p className="font-mono text-xs text-muted-foreground">{settlementsTotal} total</p>
+    <section className="bg-card border border-border rounded-2xl p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium text-base text-foreground">Settlement Batches</h2>
+        <p className="font-mono text-xs text-muted-foreground">{formatBillingListCount(settlementsData, 'batch', 'batches')}</p>
       </div>
 
       {settlementBatches.length === 0 ? (
         <p className="text-sm text-muted-foreground">No settlement batches found.</p>
       ) : (
-        <VirtualizedTable rows={settlementBatches} columns={columns} threshold={50} />
+        <VirtualizedTable stickyColumn={2} rows={settlementBatches} columns={columns} threshold={50} />
       )}
 
       <BillingPagination
@@ -484,15 +480,16 @@ function SettlementLinesDialog({
       open={linesDialog.open}
       onOpenChange={onOpenChange}
     >
-      <DialogContent className="max-w-4xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[min(56rem,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle>Settlement Lines</DialogTitle>
           <DialogDescription>
-            Review unmatched/mismatched lines for reconciliation.
+            {linesDialog.batch?.file_name && <span className="block break-all">{linesDialog.batch.file_name}</span>}
+            Review unmatched lines and differences in settlement amounts.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3">
           {linesQuery.isLoading ? (
             <div className="space-y-2">
               {[...Array(4)].map((_, i) => (
@@ -503,11 +500,16 @@ function SettlementLinesDialog({
             <p className="text-sm text-destructive">{linesQuery.error.message}</p>
           ) : (
             <>
-              <VirtualizedTable
-                rows={linesQuery.data?.results || []}
-                threshold={50}
-                columns={SETTLEMENT_LINE_COLUMNS}
-              />
+              {linesQuery.data?.results?.length ? (
+                <VirtualizedTable
+                  stickyColumn={1}
+                  rows={linesQuery.data.results}
+                  threshold={50}
+                  columns={SETTLEMENT_LINE_COLUMNS}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">No settlement lines found.</p>
+              )}
               <BillingPagination
                 canJumpToPage={canJumpToPage}
                 data={linesQuery.data}
@@ -545,11 +547,11 @@ export default function PspReconciliationPage() {
 
   // Intents
   const [intentPage, setIntentPage] = useState(1);
-  const intentsQuery = usePaymentIntents({ page: intentPage, page_size: 20 });
+  const intentsQuery = usePaymentIntents({ page: intentPage, page_size: 20 }, { enabled: tab === 'intents' });
 
   // Settlements
   const [settlementPage, setSettlementPage] = useState(1);
-  const settlementsQuery = useSettlementBatches({ page: settlementPage, page_size: 20 });
+  const settlementsQuery = useSettlementBatches({ page: settlementPage, page_size: 20 }, { enabled: tab === 'settlements' });
   const importSettlementMutation = useImportSettlement();
   const [statementDate, setStatementDate] = useState('');
   const settlementFileRef = useRef(null);
@@ -580,14 +582,10 @@ export default function PspReconciliationPage() {
     { enabled: linesDialog.open }
   );
 
-  const isLoading = intentsQuery.isLoading || settlementsQuery.isLoading;
-  const error = intentsQuery.error || settlementsQuery.error;
-
+  const activeQuery = tab === 'settlements' ? settlementsQuery : intentsQuery;
   const intents = intentsQuery.data?.results || [];
-  const intentsTotal = intentsQuery.data?.count || 0;
 
   const settlementBatches = settlementsQuery.data?.results || [];
-  const settlementsTotal = settlementsQuery.data?.count || 0;
 
   const settlementColumns = useMemo(() => createSettlementColumns((row) => {
     setLinesPage(1);
@@ -614,62 +612,30 @@ export default function PspReconciliationPage() {
     }
   };
 
-  const handleRefresh = async () => {
-    await Promise.allSettled([
-      intentsQuery.refetch(),
-      settlementsQuery.refetch(),
-    ]);
-    toast.success('Refreshed');
-  };
-
-  if (isLoading) {
-    return (
-      <PageState variant="loading">
-        <Skeleton className="h-12 w-64" />
-        <Skeleton className="h-8 w-48" />
-        <div className="space-y-3">
-          {[...Array(6)].map((_, i) => (
-            <Skeleton key={i} className="h-16 rounded-xl" />
-          ))}
-        </div>
-      </PageState>
-    );
-  }
-
-  if (error) {
-    return (
-      <PageState
-        variant="error"
-        title="Error Loading PSP"
-        description={error.message}
-        action={() => handleRefresh()}
-      />
-    );
-  }
-
   return (
     <PageShell>
-      <PspCollectionsHeader onRefresh={handleRefresh} />
+      <PspCollectionsHeader refreshing={activeQuery.isFetching} onRefresh={() => activeQuery.refetch()} />
 
-      <div className="p-4 sm:p-6">
+      <div className="p-3 lg:p-5">
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="grid grid-cols-2 w-full sm:w-auto">
-            <TabsTrigger value="intents" className="font-mono text-xs">Payment Intents</TabsTrigger>
-            <TabsTrigger value="settlements" className="font-mono text-xs">Settlements</TabsTrigger>
+          <TabsList className="grid w-full max-w-sm grid-cols-2">
+            <TabsTrigger value="intents" className="text-sm">Payment Intents</TabsTrigger>
+            <TabsTrigger value="settlements" className="text-sm">Settlements</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="intents" className="mt-6 space-y-6">
-            <PaymentIntentsSection
-              canJumpToPage={!rustV2Mode}
-              intentsData={intentsQuery.data}
-              intents={intents}
-              intentsTotal={intentsTotal}
-              intentPage={intentPage}
-              onPageChange={setIntentPage}
-            />
+          <TabsContent value="intents" className="mt-3 space-y-3">
+            <CollectionList query={intentsQuery} label="payment intents">
+              <PaymentIntentsSection
+                canJumpToPage={!rustV2Mode}
+                intentsData={intentsQuery.data}
+                intents={intents}
+                intentPage={intentPage}
+                onPageChange={setIntentPage}
+              />
+            </CollectionList>
           </TabsContent>
 
-          <TabsContent value="settlements" className="mt-6 space-y-6">
+          <TabsContent value="settlements" className="mt-3 space-y-3">
             {settlementImportsAvailable ? (
               <SettlementImportPanel
                 statementDate={statementDate}
@@ -683,15 +649,16 @@ export default function PspReconciliationPage() {
               <SettlementImportsReadOnlyNotice />
             )}
 
-            <SettlementBatchesSection
-              canJumpToPage={!rustV2Mode}
-              settlementBatches={settlementBatches}
-              settlementsData={settlementsQuery.data}
-              settlementsTotal={settlementsTotal}
-              settlementPage={settlementPage}
-              onPageChange={setSettlementPage}
-              columns={settlementColumns}
-            />
+            <CollectionList query={settlementsQuery} label="settlement batches">
+              <SettlementBatchesSection
+                canJumpToPage={!rustV2Mode}
+                settlementBatches={settlementBatches}
+                settlementsData={settlementsQuery.data}
+                settlementPage={settlementPage}
+                onPageChange={setSettlementPage}
+                columns={settlementColumns}
+              />
+            </CollectionList>
           </TabsContent>
         </Tabs>
       </div>

@@ -127,11 +127,13 @@ function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorit
           </div>
         )}
       />
-      <div className="space-y-4 p-4 sm:p-6">
-        {isRustV2 && (
-          <TriageFilter label="Triage status" options={VIEW_LABELS} value={view} onChange={onViewChange} />
-        )}
-        <TriageFilter label="Triage acuity" options={ACUITY_LABELS} value={priority} onChange={onPriorityChange} />
+      <div className="space-y-3 p-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {isRustV2 && (
+            <TriageFilter label="Triage status" options={VIEW_LABELS} value={view} onChange={onViewChange} />
+          )}
+          <TriageFilter label="Triage acuity" options={ACUITY_LABELS} value={priority} onChange={onPriorityChange} />
+        </div>
 
         <TriageQueueContent isRustV2={isRustV2} queue={queue} entries={entries} onAction={onAction} cancelPending={cancelEntry.isPending} canBookHandoff={canBookHandoff} />
         {isRustV2 && (cursors.length > 1 || nextCursor) && (
@@ -225,7 +227,7 @@ function TriageFilter({ label, options, value, onChange }) {
       onSelectionChange={(keys) => onChange([...keys][0])}
     >
       {Object.entries(options).map(([id, option]) => (
-        <ToggleButton key={id} id={id} className={buttonVariants({ size: 'sm', variant: value === id ? 'outline' : 'ghost' })}>
+        <ToggleButton key={id} id={id} className={buttonVariants({ size: 'sm', variant: value === id ? 'outline' : 'ghost', className: 'grow px-2 data-[selected]:font-semibold' })}>
           {option}
         </ToggleButton>
       ))}

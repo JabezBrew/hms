@@ -124,28 +124,10 @@ export default function AppointmentList() {
     navigate('/appointments/create');
   };
 
-  if (isLoading) {
-    return <AppointmentListLoadingState />;
-  }
-
-  if (isError) {
-    return (
-      <PageState
-        variant="error"
-        title="Error Loading Appointments"
-        description={error?.message || 'Failed to load appointments.'}
-        action={() => refetch()}
-        fullHeight={false}
-        className="min-h-[60vh]"
-      />
-    );
-  }
-
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-3">
       <AppointmentListToolbar
         filtersState={{ hasActiveFilters: effectiveHasActiveFilters, showFilters }}
-        onCreateAppointment={createAppointment}
         onSearchChange={handleSearch}
         onToggleFilters={() => setShowFilters((visible) => !visible)}
         search={search}
@@ -165,8 +147,16 @@ export default function AppointmentList() {
         />
       )}
 
-      {appointments.length === 0 ? (
-        <AppointmentListEmptyState onCreateAppointment={createAppointment} />
+      {isLoading ? <AppointmentListLoadingState /> : isError ? (
+        <PageState
+          variant="error"
+          title="Error Loading Appointments"
+          description={error?.message || 'Failed to load appointments.'}
+          action={() => refetch()}
+          fullHeight={false}
+        />
+      ) : appointments.length === 0 ? (
+        <AppointmentListEmptyState onCreateAppointment={createAppointment} onClearFilters={effectiveHasActiveFilters ? clearFilters : undefined} />
       ) : (
         <AppointmentListTable
           appointments={appointments}
@@ -176,7 +166,7 @@ export default function AppointmentList() {
         />
       )}
 
-      <AppointmentListPagination
+      {!isLoading && !isError && <AppointmentListPagination
         canJumpToPage={!rustV2Mode}
         countExact={countExact}
         hasNextPage={hasNextPage}
@@ -185,7 +175,7 @@ export default function AppointmentList() {
         setPage={setPage}
         totalCount={totalCount}
         totalPages={totalPages}
-      />
+      />}
 
       {contextOpen && contextAppointment && (
         <PatientContextPanel

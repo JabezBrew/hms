@@ -4,7 +4,9 @@ import Palette from 'lucide-react/dist/esm/icons/palette.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import Settings from 'lucide-react/dist/esm/icons/settings.js';
+import CalendarClock from 'lucide-react/dist/esm/icons/calendar-clock.js';
+import Activity from 'lucide-react/dist/esm/icons/activity.js';
+import Lock from 'lucide-react/dist/esm/icons/lock.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js';
 import { useNavigate } from 'react-router-dom';
@@ -22,7 +24,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { canOpenNoteTemplateCatalog, NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess';
 
 /**
- * SettingsHubPage - Central hub for user settings with role-based category cards
+ * Account and facility settings grouped by destination.
  * Chronicle Design: Magazine-style layout with editorial typography
  */
 const SettingsHubPage = () => {
@@ -40,15 +42,14 @@ const SettingsHubPage = () => {
 
   // Define all settings categories with role visibility
   const categories = [
-    { id: 'network-access', title: 'Network Access', description: 'Review approved facility networks and offsite workflow access', icon: Shield, color: 'sky', route: '/settings/network-access', roles: null, capabilities: ['admin.authority.manage'], rustV2Only: true },
-    { id: 'scheduled-booking', title: 'Scheduled appointment booking', description: 'Manage facility opt-in for reviewed appointment plans', icon: Settings, color: 'sky', route: '/settings/scheduled-booking', roles: null, capabilities: ['admin.authority.manage'], rustV2Only: true },
-    { id: 'fluid-monitoring', title: 'Fluid monitoring', description: 'Review facility thresholds for effective daily intake, output and balance', icon: Stethoscope, color: 'sky', route: '/settings/fluid-monitoring', roles: ['admin'], capabilities: ['admin.authority.manage'] },
+    { id: 'network-access', title: 'Network Access', description: 'Review approved facility networks and offsite workflow access', icon: Shield, route: '/settings/network-access', roles: null, capabilities: ['admin.authority.manage'], rustV2Only: true },
+    { id: 'scheduled-booking', title: 'Scheduled appointment booking', description: 'Manage automatic booking of reviewed plans', icon: CalendarClock, route: '/settings/scheduled-booking', roles: null, capabilities: ['admin.authority.manage'], rustV2Only: true },
+    { id: 'fluid-monitoring', title: 'Fluid monitoring', description: 'Set daily intake, output and balance thresholds', icon: Activity, route: '/settings/fluid-monitoring', roles: rust ? [] : ['admin'], capabilities: ['admin.authority.manage'] },
     {
       id: 'profile',
       title: 'Profile',
-      description: 'Manage your personal information and contact details',
+      description: 'Update your name and view your email',
       icon: User,
-      color: 'amber',
       route: '/settings/profile',
       roles: null, // All roles
     },
@@ -56,17 +57,15 @@ const SettingsHubPage = () => {
       id: 'security',
       title: 'Security',
       description: 'Password and active sessions',
-      icon: Shield,
-      color: 'rose',
+      icon: Lock,
       route: '/settings/security',
       roles: null, // All roles
     },
     {
       id: 'preferences',
       title: 'Preferences',
-      description: 'Light, dark, or device appearance for your workspace',
+      description: 'Choose a light, dark or device theme',
       icon: Palette,
-      color: 'sky',
       route: '/settings/preferences',
       roles: null, // All roles
     },
@@ -75,7 +74,6 @@ const SettingsHubPage = () => {
       title: 'Clinical Templates',
       description: 'Review and manage reusable clinical note templates',
       icon: Stethoscope,
-      color: 'emerald',
       route: NOTE_TEMPLATE_CATALOG_PATH,
     },
     {
@@ -83,7 +81,6 @@ const SettingsHubPage = () => {
       title: 'Facility Settings',
       description: 'Organization structure, departments, and system configuration',
       icon: Building2,
-      color: 'amber',
       route: '/admin/organization',
       roles: ['admin'],
       capabilities: [ADMIN_CAPABILITIES.ORGANIZATION_MANAGE],
@@ -93,7 +90,6 @@ const SettingsHubPage = () => {
       title: 'Audit Logs',
       description: 'View system activity and security events',
       icon: FileText,
-      color: 'sky',
       route: '/admin/audit-logs',
       roles: ['admin'],
       capabilities: [ADMIN_CAPABILITIES.AUDIT_VIEW],
@@ -105,7 +101,6 @@ const SettingsHubPage = () => {
         ? 'Choose which services this facility offers'
         : 'Manage clinic, hospital, and network product modules',
       icon: Boxes,
-      color: 'emerald',
       route: '/settings/feature-entitlements',
       roles: rust ? [] : ['admin'],
       features: rust ? ['admin'] : [],
@@ -126,129 +121,48 @@ const SettingsHubPage = () => {
     });
   });
 
-  const handleCategoryClick = (category) => {
-    navigate(category.route);
-  };
+  const account = new Set(['profile', 'security', 'preferences']);
+  const personal = visibleCategories.filter(category => account.has(category.id));
+  const facility = visibleCategories.filter(category => !account.has(category.id));
 
   return (
     <PageShell>
       {pageMeta}
-        <PageHeader
-          title={(
-            <span className="flex items-center gap-3 sm:gap-4">
-              <span className="p-2.5 sm:p-3 rounded-xl bg-primary/10 border border-primary/20">
-                <Settings className="size-6 sm:h-7 sm:w-7 text-primary" aria-hidden="true" />
-              </span>
-              Settings
-            </span>
-          )}
-          description="Manage your account and preferences"
-          contentClassName="max-w-4xl mx-auto w-full"
-          descriptionClassName="text-xs sm:text-sm text-muted-foreground font-mono"
-        />
-
-        {/* Settings Categories Grid */}
-        <div className="p-4 sm:p-6 lg:p-8">
-          <div className="max-w-4xl mx-auto">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-              {visibleCategories.map((category, index) => (
-                <SettingsCategoryCard
-                  key={category.id}
-                  category={category}
-                  index={index}
-                  onClick={() => handleCategoryClick(category)}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </PageShell>
+      <PageHeader title="Settings" />
+      <div className={cn('grid items-start gap-6 p-4 sm:p-6', facility.length ? 'max-w-6xl md:grid-cols-[2fr_3fr]' : 'max-w-2xl')}>
+        <SettingsGroup title="Your account" items={personal} navigate={navigate} />
+        <SettingsGroup title="Facility and clinical settings" items={facility} navigate={navigate} />
+      </div>
+    </PageShell>
   );
 };
 
-/**
- * SettingsCategoryCard - Chronicle-styled card for settings navigation
- */
-const SettingsCategoryCard = ({ category, index, onClick }) => {
-  const { title, description, icon: Icon, color } = category;
-
-  const colorConfig = {
-    amber: {
-      iconBg: 'bg-primary/10',
-      iconBorder: 'border-primary/20',
-      iconColor: 'text-primary',
-      hoverBorder: 'hover:border-primary/40',
-      glowColor: 'group-hover:shadow-primary/20',
-    },
-    emerald: {
-      iconBg: 'bg-emerald-500/10',
-      iconBorder: 'border-emerald-500/20',
-      iconColor: 'text-emerald-700 dark:text-emerald-400',
-      hoverBorder: 'hover:border-emerald-500/40',
-      glowColor: 'group-hover:shadow-emerald-500/20',
-    },
-    rose: {
-      iconBg: 'bg-rose-500/10',
-      iconBorder: 'border-rose-500/20',
-      iconColor: 'text-rose-700 dark:text-rose-400',
-      hoverBorder: 'hover:border-rose-500/40',
-      glowColor: 'group-hover:shadow-rose-500/20',
-    },
-    sky: {
-      iconBg: 'bg-sky-500/10',
-      iconBorder: 'border-sky-500/20',
-      iconColor: 'text-sky-700 dark:text-sky-400',
-      hoverBorder: 'hover:border-sky-500/40',
-      glowColor: 'group-hover:shadow-sky-500/20',
-    },
-  };
-
-  const config = colorConfig[color];
-
+function SettingsGroup({ title, items, navigate }) {
+  if (items.length === 0) return null;
   return (
-    <button
-      type="button"
-      className={cn(
-        'group relative rounded-2xl p-5 sm:p-6 text-left',
-        'bg-card border border-border',
-        'transition-colors duration-150 ease-out',
-        'cursor-pointer',
-        config.hoverBorder,
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-        'animate-chronicle-enter'
-      )}
-      style={{ animationDelay: `${index * 75}ms` }}
-      onClick={onClick}
-      aria-label={`${title}: ${description}`}
-    >
-      {/* Icon */}
-      <div className={cn(
-        'size-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center mb-4',
-        config.iconBg,
-        config.iconBorder,
-        'border'
-      )}>
-        <Icon className={cn('size-6 sm:h-7 sm:w-7', config.iconColor)} aria-hidden="true" />
-      </div>
-
-      {/* Content */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg sm:text-xl font-medium text-foreground">
-            {title}
-          </h2>
-          <ChevronRight
-            className="size-5 text-muted-foreground/50 group-hover:text-foreground group-hover:translate-x-1 transition-all"
-            aria-hidden="true"
-          />
-        </div>
-        <p className="text-sm text-muted-foreground leading-relaxed">
-          {description}
-        </p>
-      </div>
-
-    </button>
+    <section className="min-w-0">
+      <h2 className="mb-2 font-display text-xl">{title}</h2>
+      <ul className="divide-y rounded-xl border bg-card">
+        {items.map(({ id, title: label, description, route, icon: Icon }) => (
+          <li key={id}>
+            <button
+              type="button"
+              className="group flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => navigate(route)}
+              aria-label={`${label}: ${description}`}
+            >
+              <Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{label}</span>
+                <span className="block text-sm leading-snug text-muted-foreground">{description}</span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
-};
+}
 
 export default SettingsHubPage;

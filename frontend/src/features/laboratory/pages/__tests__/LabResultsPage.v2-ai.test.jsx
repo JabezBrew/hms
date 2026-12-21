@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -43,8 +43,11 @@ vi.mock('@/features/laboratory/hooks', () => ({
     isFetching: false,
     refetch: vi.fn(),
   }),
-  useLabInterpretation: () => ({
-    data: null,
+  useLabInterpretation: ({ audience }) => ({
+    data: {
+      result: { mode: 'order', summary: 'Synthetic ' + audience + ' guidance' },
+      requires_human_review: true,
+    },
     isLoading: false,
     isError: false,
     error: null,
@@ -119,6 +122,18 @@ describe('LabResultsPage Rust V2 AI guard', () => {
     renderPage()
 
     expect(screen.getByRole('button', { name: /^interpret$/i })).toBeInTheDocument()
+  })
+
+  it('keeps both interpretation audiences and their advisory in the legacy dialog', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' }
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /^interpret$/i }))
+    const panel = within(await screen.findByRole('dialog'))
+    expect(panel.getByText(/Advisory output/)).toBeVisible()
+    expect(panel.getByText('Synthetic clinician guidance')).toBeVisible()
+    fireEvent.keyDown(panel.getByRole('tab', { name: 'Patient View' }), { key: 'Enter' })
+    expect(panel.getByText('Synthetic patient guidance')).toBeVisible()
+    expect(panel.getByText('Human Review Required')).toBeVisible()
   })
 
   it('shows the selected result from a result deep link', () => {

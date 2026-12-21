@@ -28,6 +28,7 @@ import { navigateToReturnTo } from '@/shared/lib/returnTo';
 import { userHasCapability } from '@/shared/lib/access';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { inputClasses, labelClasses } from '@/components/ui/field-classes';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Form,
@@ -171,19 +172,19 @@ function PatientDemographicsLoadingState({ pageMeta }) {
       {pageMeta}
       <div className="min-h-[calc(100svh-10rem)] bg-transparent">
         <header className="bg-card border-b border-border">
-          <div className="max-w-4xl mx-auto p-4 sm:p-6">
-            <Skeleton className="h-8 w-32 mb-4" />
-            <div className="flex items-start gap-4">
-              <Skeleton className="size-16 rounded-xl" />
+          <div className="max-w-5xl mx-auto px-4 py-3">
+            <Skeleton className="mb-2 h-8 w-32" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <Skeleton className="h-8 w-48 mb-2" />
-                <Skeleton className="h-4 w-32" />
+                <Skeleton className="mb-1 h-8 w-48" />
+                <Skeleton className="h-4 w-40" />
               </div>
+              <Skeleton className="h-8 w-56" />
             </div>
           </div>
         </header>
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-          <Skeleton className="h-48 w-full rounded-xl" />
+        <div className="max-w-5xl mx-auto p-4 space-y-4">
+          <Skeleton className="h-32 w-full rounded-xl" />
           <Skeleton className="h-32 w-full rounded-xl" />
         </div>
       </div>
@@ -207,96 +208,59 @@ function PatientDemographicsErrorState({ error, onBack, pageMeta }) {
   );
 }
 
-function DemographicsHeader({
-  canEdit,
-  dob,
-  fullName,
-  isEditing,
-  isSaving,
-  mrn,
-  onBack,
-  onCancelEdit,
-  onEdit,
-  onSave,
-  rustV2,
-}) {
+function DemographicsHeader({ children, dob, fullName, mrn, onBack }) {
   return (
-    <header className="bg-card border-b border-border">
-      <div className="max-w-4xl mx-auto p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onBack}
-            className="self-start -ml-2"
-          >
-            <ChevronLeft className="size-4 mr-1" />
-            Patient Directory
-          </Button>
-
-          <div className="flex flex-wrap gap-2">
-            {isEditing ? (
-              <>
-                <Button variant="outline" size="sm" onClick={onCancelEdit}>
-                  <X className="size-4 mr-2" />
-                  Cancel
-                </Button>
-                <Button size="sm" onClick={onSave} disabled={isSaving}>
-                  <Save className="size-4 mr-2" />
-                  {isSaving ? 'Saving...' : rustV2 ? 'Save personal information' : 'Save'}
-                </Button>
-              </>
-            ) : canEdit ? (
-              <Button variant="outline" size="sm" onClick={onEdit}>
-                <Edit className="size-4 mr-2" />
-                {rustV2 ? 'Edit personal information' : 'Edit'}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-          <div className="size-16 sm:w-20 sm:h-20 rounded-xl sm:rounded-2xl bg-sky-500/20 flex items-center justify-center shrink-0">
-            <User className="size-8 sm:h-10 sm:w-10 text-sky-600" />
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              <h1 className="font-display text-2xl sm:text-3xl text-foreground tracking-tight">
-                {fullName || 'Unknown Patient'}
-              </h1>
+    <header className="border-b border-border bg-card">
+      <div className="mx-auto max-w-5xl px-4 pb-4 pt-2 @2xl:px-6">
+        <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 mb-1">
+          <ChevronLeft className="size-4" />
+          Patient Directory
+        </Button>
+        <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:justify-between">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl tracking-tight text-foreground wrap-anywhere">
+              {fullName || 'Unknown Patient'}
+            </h1>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              <span className="wrap-anywhere">MRN <span className="font-mono text-foreground">{mrn}</span></span>
+              {dob && <span>Born {format(parseISO(dob), 'MMM d, yyyy')}</span>}
             </div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-xs font-medium bg-sky-500/10 text-sky-600 border-sky-500/30">
-                <User className="size-3" />
-                Patient
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {mrn}
-              </span>
-            </div>
-            {dob && (
-              <p className="text-sm text-muted-foreground">
-                Born {format(parseISO(dob), 'MMMM d, yyyy')}
-              </p>
-            )}
           </div>
+          {children}
         </div>
       </div>
     </header>
   );
 }
 
-function PersonalInformationSection({ form, identity, isEditing, nhisId, rustV2 }) {
+function PersonalInformationSection({
+  canEdit, form, identity, isEditing, isSaving, nhisId, onCancelEdit, onEdit, onSave, rustV2,
+}) {
   return (
-    <section>
-      <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
-        <User className="size-5 text-muted-foreground" />
-        Personal Information
-      </h2>
-      <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-display text-lg text-foreground">Personal Information</h2>
         {isEditing ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={onCancelEdit}>
+              <X className="size-4" />
+              Cancel
+            </Button>
+            <Button size="sm" onClick={onSave} disabled={isSaving}>
+              <Save className="size-4" />
+              {isSaving ? 'Saving...' : rustV2 ? 'Save personal information' : 'Save'}
+            </Button>
+          </div>
+        ) : canEdit ? (
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            <Edit className="size-4" />
+            {rustV2 ? 'Edit personal information' : 'Edit'}
+          </Button>
+        ) : null}
+      </div>
+      <div>
+        {isEditing ? (
+          <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @4xl:grid-cols-4">
             <FormField
               control={form.control}
               name="first_name"
@@ -338,10 +302,10 @@ function PersonalInformationSection({ form, identity, isEditing, nhisId, rustV2 
             />
             {rustV2 && <FormField control={form.control} name="sex" render={({ field }) => (
               <FormItem>
-                <Select name={field.name} selectedKey={field.value ?? null} onSelectionChange={field.onChange}>
-                  <Label className="text-sm font-medium">Sex</Label>
+                <Select className="grid gap-2" name={field.name} selectedKey={field.value ?? null} onSelectionChange={field.onChange}>
+                  <Label className={cn(labelClasses)}>Sex</Label>
                   <AriaButton ref={field.ref} onBlur={field.onBlur}
-                    className="mt-2 flex h-9 w-full items-center justify-between rounded-md border border-input px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
+                    className={cn(inputClasses, 'items-center justify-between')}>
                     <SelectValue />
                     <span aria-hidden="true">⌄</span>
                   </AriaButton>
@@ -371,10 +335,10 @@ function PersonalInformationSection({ form, identity, isEditing, nhisId, rustV2 
             />}
           </div>
         ) : (
-          <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-4">
-            <InfoItem label="First Name" value={identity.first_name} icon={User} />
-            <InfoItem label="Last Name" value={identity.last_name} icon={User} />
-            <InfoItem label="Date of Birth" value={identity.date_of_birth ? format(parseISO(identity.date_of_birth), 'MMM d, yyyy') : null} icon={Calendar} />
+          <div className="grid grid-cols-2 @xl:grid-cols-4 gap-4">
+            <InfoItem label="First Name" value={identity.first_name} />
+            <InfoItem label="Last Name" value={identity.last_name} />
+            <InfoItem label="Date of Birth" value={identity.date_of_birth ? format(parseISO(identity.date_of_birth), 'MMM d, yyyy') : null} />
             {rustV2 && <InfoItem label="Sex" value={SEX_LABELS[identity.gender]} />}
             {!rustV2 && <InfoItem label="NHIS ID" value={nhisId} icon={FileText} />}
           </div>
@@ -551,14 +515,11 @@ function EmergencyContactFormFields({ form }) {
 
 function InsuranceSection({ insurance }) {
   return (
-    <section>
-      <h2 className="font-display text-lg sm:text-xl text-foreground mb-4 flex items-center gap-2">
-        <Shield className="size-5 text-muted-foreground" />
-        Insurance
-      </h2>
-      <div className="p-4 sm:p-6 rounded-xl sm:rounded-2xl bg-card/50 border border-border">
+    <section className="space-y-2 rounded-xl border border-border bg-card p-4">
+      <h2 className="font-display text-lg text-foreground">Insurance</h2>
+      <div>
         {insurance ? (
-          <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 @xl:grid-cols-4 gap-4">
             <InfoItem label="Provider" value={insurance.plan_details?.provider_name || insurance.provider_name} icon={Shield} />
             <InfoItem label="Plan" value={insurance.plan_details?.name || insurance.plan_name} />
             <InfoItem label="Policy Number" value={insurance.policy_number} />
@@ -570,38 +531,6 @@ function InsuranceSection({ insurance }) {
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">No insurance information on file</p>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function DemographicsQuickActions({
-  canEdit,
-  canWalkInCheckIn,
-  isEditing,
-  onEdit,
-  onScheduleAppointment,
-  onWalkInCheckIn,
-}) {
-  return (
-    <section className="pt-4 border-t border-border">
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={onScheduleAppointment}>
-          <CalendarPlus className="size-4 mr-2" />
-          Schedule Appointment
-        </Button>
-        {canWalkInCheckIn && (
-          <Button variant="default" size="sm" onClick={onWalkInCheckIn}>
-            <Stethoscope className="size-4 mr-2" />
-            Arrived Now
-          </Button>
-        )}
-        {canEdit && !isEditing && (
-          <Button variant="outline" size="sm" onClick={onEdit}>
-            <Edit className="size-4 mr-2" />
-            Edit Information
-          </Button>
         )}
       </div>
     </section>
@@ -727,52 +656,64 @@ const PatientDemographicsPage = () => {
       {pageMeta}
       <div ref={profile} className="@container min-h-[calc(100svh-10rem)] bg-transparent">
         <DemographicsHeader
-          canEdit={canEdit}
           dob={identity.date_of_birth}
           fullName={fullName}
-          isEditing={editing}
-          isSaving={updateMutation.isPending}
           mrn={mrn}
           onBack={() => navigateToReturnTo(navigate, location, '/patients')}
-          onCancelEdit={handleCancelEdit}
-          onEdit={handleEdit}
-          onSave={form.handleSubmit(onSubmit)}
-          rustV2={rustV2}
-        />
+        >
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/appointments/create', { state: { patientId: id, fromPatientProfile: true } })}
+            >
+              <CalendarPlus className="size-4" />
+              Schedule Appointment
+            </Button>
+            {canWalkInCheckIn && (
+              <Button size="sm" onClick={() => setWalkInOwner(owner)}>
+                <Stethoscope className="size-4" />
+                Arrived Now
+              </Button>
+            )}
+          </div>
+        </DemographicsHeader>
 
-      {/* Content */}
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
-        <Form {...form}>
-          <PersonalInformationSection
-            form={form}
-            identity={identity}
-            isEditing={editing}
-            nhisId={nhisId}
-            rustV2={rustV2}
-          />
+        <div className="mx-auto max-w-5xl space-y-4 p-4 @2xl:px-6">
+          <Form {...form}>
+            <PersonalInformationSection
+              canEdit={canEdit}
+              form={form}
+              identity={identity}
+              isEditing={editing}
+              isSaving={updateMutation.isPending}
+              nhisId={nhisId}
+              onCancelEdit={handleCancelEdit}
+              onEdit={handleEdit}
+              onSave={form.handleSubmit(onSubmit)}
+              rustV2={rustV2}
+            />
 
-          {!rustV2 && (
-            <>
-              <ContactInformationSection email={email} form={form} isEditing={editing} phone={phone} />
-              <AddressSection form={form} isEditing={editing} patient={patient} />
-              <EmergencyContactSection form={form} isEditing={editing} patient={patient} />
-            </>
+            {!rustV2 && (
+              <>
+                <ContactInformationSection email={email} form={form} isEditing={editing} phone={phone} />
+                <AddressSection form={form} isEditing={editing} patient={patient} />
+                <EmergencyContactSection form={form} isEditing={editing} patient={patient} />
+              </>
+            )}
+          </Form>
+
+          {rustV2 && id && patient?.id?.toLowerCase() === id.toLowerCase() && <PatientContactDetails patientId={id} />}
+
+          <InsuranceSection insurance={insurance} />
+
+          {canEdit && !editing && (
+            <Button variant="ghost" size="sm" onClick={handleEdit}>
+              <Edit className="size-4" />
+              Edit Information
+            </Button>
           )}
-        </Form>
-
-        {rustV2 && id && patient?.id?.toLowerCase() === id.toLowerCase() && <PatientContactDetails patientId={id} />}
-
-        <InsuranceSection insurance={insurance} />
-
-        <DemographicsQuickActions
-          canEdit={canEdit}
-          canWalkInCheckIn={canWalkInCheckIn}
-          isEditing={editing}
-          onEdit={handleEdit}
-          onScheduleAppointment={() => navigate('/appointments/create', { state: { patientId: id, fromPatientProfile: true } })}
-          onWalkInCheckIn={() => setWalkInOwner(owner)}
-        />
-      </div>
+        </div>
 
         {rustV2 && canWalkInCheckIn && walkInOpen && (
           <PatientArrivalDialog
@@ -807,11 +748,11 @@ const InfoItem = ({ label, value, icon: Icon, className }) => {
     <div className={cn("min-w-0", className)}>
       <div className="flex items-center gap-1.5 mb-1">
         {Icon && <Icon className="size-3.5 text-muted-foreground" />}
-        <p className="font-mono text-[9px] sm:text-[10px] uppercase tracking-wider text-muted-foreground">
+        <p className="text-xs font-medium text-muted-foreground">
           {label}
         </p>
       </div>
-      <p className="text-sm sm:text-base text-foreground break-words">
+      <p className="text-sm text-foreground wrap-anywhere">
         {value || <span className="text-muted-foreground">-</span>}
       </p>
     </div>

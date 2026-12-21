@@ -37,10 +37,11 @@ export function EncounterDetail({ encounter: initialEncounter, loading: initialL
     ? localEncounter
     : initialEncounter ?? null;
 
+  const rustV2Mode = isRustV2ApiMode();
   const {
     data: clinicalNotes = [],
     isLoading: isLoadingNotes,
-  } = useNoteEntriesForEncounter(id, { page_size: 200 });
+  } = useNoteEntriesForEncounter(id, { page_size: 200, enabled: !rustV2Mode });
 
   const timelineEntries = useMemo(
     () => buildEncounterTimelineEntries(clinicalNotes),
@@ -95,13 +96,12 @@ export function EncounterDetail({ encounter: initialEncounter, loading: initialL
     return <EncounterDetailNotFoundState onBack={() => navigate('/encounters')} />;
   }
 
-  const rustV2Mode = isRustV2ApiMode();
   const actionState = getEncounterActionState(encounter, rustV2Mode);
   const statusConfig = getEncounterStatusConfig(encounter.status);
   const typeConfig = getEncounterTypeConfig(encounter.encounter_type);
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-w-0">
       <EncounterDetailHeader
         actionState={actionState}
         encounter={encounter}
@@ -114,15 +114,15 @@ export function EncounterDetail({ encounter: initialEncounter, loading: initialL
       />
 
       <EncounterDetailContent
-        actionState={actionState}
+        rustV2Mode={rustV2Mode}
         encounter={encounter}
-        encounterId={id}
         isLoadingNotes={isLoadingNotes}
         onNavigate={navigate}
         timelineEntries={timelineEntries}
       />
 
       <EncounterDetailDialogs
+        encounter={encounter}
         actionInProgress={actionInProgress}
         onCancelEncounter={handleCancel}
         onDischargePatient={handleDischarge}

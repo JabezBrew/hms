@@ -6,7 +6,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 
-export function CloseCashSessionDialog({ expected, isClosing, onCancel, onCloseSession }) {
+export function CloseCashSessionDialog({ drawerCode, expected, isClosing, onCancel, onCloseSession }) {
   const inputId = useId();
   const [count, setCount] = useState('');
   const amount = Number(count);
@@ -19,10 +19,10 @@ export function CloseCashSessionDialog({ expected, isClosing, onCancel, onCloseS
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !isClosing) onCancel(); }}>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Close Cash Session</DialogTitle>
-          <DialogDescription>Enter the counted cash. Enter 0 if the drawer is empty.</DialogDescription>
+          <DialogDescription>{drawerCode && <span className="block break-words font-mono text-foreground">{drawerCode}</span>}Enter the counted cash. Enter 0 if the drawer is empty.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <div className="space-y-2">

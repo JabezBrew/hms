@@ -13,22 +13,31 @@ import { useHistoryAccess } from './useHistoryAccess';
 
 const sectionLabels = [['interval_history', 'Interval history'], ['examination', 'Examination'], ['assessment', 'Assessment'], ['plan', 'Plan']];
 function HistoryEvidence({ detail }) {
-  return <article className="min-w-0 space-y-6">
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-muted/30 px-4 py-3 text-xs">
+  return <article className="min-w-0 space-y-4">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-y py-2 text-xs">
       <span className="font-medium text-foreground">Completed · Read only</span>
-      <span className="font-mono text-muted-foreground">Version {detail.version}</span>
-      <span className="min-w-0 font-mono text-muted-foreground [overflow-wrap:anywhere]">Signed <time dateTime={detail.signedAt}>{new Date(detail.signedAt).toLocaleString()}</time></span>
+      <span className="tabular-nums text-muted-foreground">Version {detail.version}</span>
+      <span className="min-w-0 tabular-nums text-muted-foreground [overflow-wrap:anywhere]">Signed <time dateTime={detail.signedAt}>{new Date(detail.signedAt).toLocaleString()}</time></span>
     </div>
-    <section aria-label="Saved narrative" className="space-y-3">
+    <section aria-label="Saved narrative" className="space-y-1">
       <h3 className="font-heading text-base font-semibold">Saved narrative</h3>
-      <p className="whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">{detail.narrative === null || detail.narrative === '' ? 'No narrative was recorded.' : detail.narrative}</p>
+      <p className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">{detail.narrative === null || detail.narrative === '' ? 'No narrative was recorded.' : detail.narrative}</p>
     </section>
-    <section aria-label="Recorded sections" className="space-y-4 border-t pt-5">
+    <section aria-label="Recorded sections" className="space-y-2 border-t pt-3">
       <h3 className="font-heading text-base font-semibold">Recorded sections</h3>
-      <dl className="space-y-4">{sectionLabels.map(([key, label]) => <div key={key} className="space-y-1"><dt className="text-xs font-medium text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">{detail.sections[key] === null || detail.sections[key] === '' ? 'Not recorded' : detail.sections[key]}</dd></div>)}</dl>
+      <dl className="space-y-2">
+        {sectionLabels.map(([key, label]) => (
+          <div key={key} className="grid gap-x-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
+            <dt className="text-sm font-medium leading-6 text-muted-foreground">{label}</dt>
+            <dd className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">
+              {detail.sections[key] === null || detail.sections[key] === '' ? 'Not recorded' : detail.sections[key]}
+            </dd>
+          </div>
+        ))}
+      </dl>
       {detail.sections.clinical_readiness_blockers.length > 0 && <div className="space-y-1"><h4 className="text-xs font-medium text-muted-foreground">Recorded readiness notes</h4><p className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">{detail.sections.clinical_readiness_blockers.join('\n')}</p></div>}
     </section>
-    {detail.artifacts.length > 0 && <section aria-label="Action results" className="space-y-3 border-t pt-5">
+    {detail.artifacts.length > 0 && <section aria-label="Action results" className="space-y-2 border-t pt-3">
       <h3 className="font-heading text-base font-semibold">Action results</h3>
       <ul className="list-disc space-y-2 pl-5 text-sm">
         {detail.artifacts.map(({ key, title }) => <li key={key} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{title.trim() ? title : 'Title not recorded'}</li>)}
@@ -39,8 +48,8 @@ function HistoryEvidence({ detail }) {
 function HistoryFrame({ patient, onOpenChange, children }) {
   const { ref, onCloseAutoFocus } = useWorkspaceDialogFocus();
   return <Dialog open onOpenChange={onOpenChange}><DialogContent ref={ref} onCloseAutoFocus={onCloseAutoFocus} aria-modal="true" className="flex max-h-[90dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl motion-reduce:animate-none">
-    <DialogHeader className="shrink-0 pr-6"><DialogTitle>Completed Ward round</DialogTitle><DialogDescription>{patient ? `${patient.name} · ${patient.code}` : 'Read-only historical clinical record'}</DialogDescription></DialogHeader>
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">{children}</div>
+    <DialogHeader className="shrink-0 gap-1 pr-6 text-left [overflow-wrap:anywhere]"><DialogTitle>Completed Ward round</DialogTitle><DialogDescription>{patient ? `${patient.name} · ${patient.code}` : 'Read-only historical clinical record'}</DialogDescription></DialogHeader>
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-1">{children}</div>
     <DialogFooter className="shrink-0 border-t pt-4"><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Close record</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

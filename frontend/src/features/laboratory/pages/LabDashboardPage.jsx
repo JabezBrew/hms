@@ -10,10 +10,10 @@ import { usePageMeta } from '@/shared/hooks/usePageMeta';
  */
 export default function LabDashboardPage() {
   const pageMeta = usePageMeta({
-    title: 'Lab Dashboard | HMS',
+    title: 'Laboratory Worklist | HMS',
     breadcrumbs: [
       { label: 'Laboratory', href: '/laboratory' },
-      { label: 'Dashboard' },
+      { label: 'Worklist' },
     ],
   });
 

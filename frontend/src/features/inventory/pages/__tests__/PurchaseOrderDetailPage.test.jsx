@@ -67,4 +67,23 @@ describe('PurchaseOrderDetailPage', () => {
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
   });
+
+  it('keeps the full standalone reference separate from the heading and identifies ordered records', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const id = 'a4ac19a5-0000-4000-8000-000000000001';
+    usePurchaseOrder.mockReturnValueOnce({ data: {
+      id, po_number: id, status: 'ordered', supplier_name: 'Test Supplier', created_at: '2026-05-12T08:00:00Z',
+    } });
+    render(
+      <MemoryRouter initialEntries={[`/inventory/purchase-orders/${id}`]}>
+        <Routes>
+          <Route path="/inventory/purchase-orders/:id" element={<PurchaseOrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('heading', { name: 'Purchase order Ordered', level: 1 })).toBeVisible();
+    expect(screen.getByText(id)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Purchase order actions' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
 });

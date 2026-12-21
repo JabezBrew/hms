@@ -26,3 +26,28 @@ it('publishes only a reviewed complete facility version with reason and explicit
 it('retains an unknown rule command and retries the exact UUID/version/values with no automatic retry', async () => { unknown = true; page(); await review(); fireEvent.click(screen.getByRole('button', { name: 'Publish reviewed rules' })); await screen.findByText(/This change may already be saved/); expect(writes).toHaveLength(1); expect(screen.getByLabelText('Intake target (ml per UTC day)')).toBeDisabled(); expect(screen.queryByRole('button', { name: 'Reload current rules' })).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Retry exact rule change' })); await waitFor(() => expect(writes).toHaveLength(2)); expect(writes[1]).toEqual(writes[0]); });
 it('requires a fresh explicit review after a definite optimistic-version conflict', async () => { conflict = true; page(); await review(); fireEvent.click(screen.getByRole('button', { name: 'Publish reviewed rules' })); await screen.findByText(/Facility rules changed/); fireEvent.click(screen.getByRole('button', { name: 'Reload current rules' })); await screen.findByText('Facility rules · version 2'); expect(screen.getByLabelText('Reason for this rule version')).toHaveValue(''); expect(writes).toHaveLength(1); });
 it('does not load or expose facility writes without explicit configuration permission', () => { allowed = false; page(); expect(screen.getByText('Facility configuration access required')).toBeInTheDocument(); expect(globalThis.fetch).not.toHaveBeenCalled(); });
+
+it.each([
+  ['Intake target (ml per UTC day)', 'min_daily_intake_target'],
+  ['High output threshold (ml per UTC day)', 'max_daily_output_threshold'],
+  ['Negative balance threshold (ml)', 'negative_balance_alert_threshold'],
+  ['Positive balance threshold (ml)', 'positive_balance_alert_threshold'],
+])('requires an explicit value for %s and accepts zero', async (label, key) => {
+  page();
+  const field = await screen.findByLabelText(label);
+  fireEvent.change(field, { target: { value: '' } });
+  fireEvent.change(screen.getByLabelText('Reason for this rule version'), { target: { value: 'Synthetic rule review' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review rule change' }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveAccessibleDescription('Enter a threshold in millilitres.');
+  expect(screen.queryByRole('button', { name: 'Publish reviewed rules' })).toBeNull();
+  expect(writes).toHaveLength(0);
+
+  fireEvent.change(field, { target: { value: '0' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review rule change' }));
+  expect(writes).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Publish reviewed rules' }));
+  expect(await screen.findByText('Facility rule version 2 confirmed.')).toBeInTheDocument();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].values[key]).toBe(0);
+});

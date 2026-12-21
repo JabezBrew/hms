@@ -15,6 +15,22 @@ import {
 } from '@/features/patients/chronicle/workspaceRegistry';
 
 describe('chronicle workspace registry', () => {
+  it.each(['patientConsent', 'configuredCharts'])('binds %s identity to the selected patient', (id) => {
+    const patient = {
+      id: 'patient-1', name: 'Synthetic patient',
+      local_data: { id: 'patient-1', medical_record_number: 'TEST-001' },
+    };
+    const build = (selected) => buildChronicleWorkspaceProps(id, { patientId: 'patient-1', patient: selected });
+    expect(build(patient)).toMatchObject({ patientName: patient.name, patientCode: 'TEST-001' });
+    for (const mismatch of [
+      { ...patient, id: 'patient-2' },
+      { ...patient, local_data: { ...patient.local_data, id: 'patient-2' } },
+    ]) {
+      expect(build(mismatch)).not.toHaveProperty('patientName');
+      expect(build(mismatch)).not.toHaveProperty('patientCode');
+    }
+  });
+
   it('exposes the expected workspace ids in a stable order', () => {
     expect(chronicleWorkspaceIds).toEqual([
       'copilot',

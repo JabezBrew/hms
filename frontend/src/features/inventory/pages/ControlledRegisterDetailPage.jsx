@@ -3,6 +3,7 @@ import { lazy, Suspense, useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Button } from '@/components/ui/button';
+import { TableViewport } from '@/components/ui/TableViewport';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -52,14 +53,14 @@ const ReconciliationDialog = lazy(() => import('@/features/inventory/reconciliat
   .then(({ ReconciliationDialog: Component }) => ({ default: Component })));
 
 const ENTRY_TYPE_CONFIG = {
-  receipt: { label: 'Receipt', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10', icon: Plus },
-  dispense: { label: 'Dispense', color: 'text-rose-500', bgColor: 'bg-rose-500/10', icon: Minus },
-  wastage: { label: 'Wastage', color: 'text-amber-500', bgColor: 'bg-amber-500/10', icon: Trash2 },
-  count: { label: 'Count', color: 'text-sky-500', bgColor: 'bg-sky-500/10', icon: ClipboardCheck },
-  adjustment: { label: 'Adjustment', color: 'text-violet-500', bgColor: 'bg-violet-500/10', icon: FileText },
-  reconciliation: { label: 'Reconciliation', color: 'text-violet-500', bgColor: 'bg-violet-500/10', icon: ClipboardCheck },
-  transfer_in: { label: 'Transfer In', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10', icon: Plus },
-  transfer_out: { label: 'Transfer Out', color: 'text-rose-500', bgColor: 'bg-rose-500/10', icon: Minus },
+  receipt: { label: 'Receipt', color: 'text-emerald-800 dark:text-emerald-200', bgColor: 'bg-emerald-500/10', icon: Plus },
+  dispense: { label: 'Dispense', color: 'text-rose-800 dark:text-rose-200', bgColor: 'bg-rose-500/10', icon: Minus },
+  wastage: { label: 'Wastage', color: 'text-amber-800 dark:text-amber-200', bgColor: 'bg-amber-500/10', icon: Trash2 },
+  count: { label: 'Count', color: 'text-sky-800 dark:text-sky-200', bgColor: 'bg-sky-500/10', icon: ClipboardCheck },
+  adjustment: { label: 'Adjustment', color: 'text-violet-800 dark:text-violet-200', bgColor: 'bg-violet-500/10', icon: FileText },
+  reconciliation: { label: 'Reconciliation', color: 'text-violet-800 dark:text-violet-200', bgColor: 'bg-violet-500/10', icon: ClipboardCheck },
+  transfer_in: { label: 'Transfer In', color: 'text-emerald-800 dark:text-emerald-200', bgColor: 'bg-emerald-500/10', icon: Plus },
+  transfer_out: { label: 'Transfer Out', color: 'text-rose-800 dark:text-rose-200', bgColor: 'bg-rose-500/10', icon: Minus },
 };
 
 function getEntryTypeConfig(type) {
@@ -74,9 +75,11 @@ function formatNumber(value) {
  * EntriesTable - Register entries with balance tracking
  */
 function EntriesTable({ registerId, page, onPageChange }) {
-  const { data: entriesData, isLoading } = useControlledRegisterEntries(registerId, { page, page_size: 20 });
+  const { data: entriesData, isLoading, isError, refetch } = useControlledRegisterEntries(registerId, { page, page_size: 20 });
 
   const entries = entriesData?.results || entriesData || [];
+  const signedChanges = isRustV2ApiMode();
+  const showStaff = Array.isArray(entries) && entries.some(entry => entry.performed_by_name || entry.created_by_name);
 
   if (isLoading) {
     return (
@@ -86,6 +89,10 @@ function EntriesTable({ registerId, page, onPageChange }) {
         ))}
       </div>
     );
+  }
+
+  if (isError) {
+    return <PageState variant="error" fullHeight={false} title="Register entries unavailable" action={() => refetch()} />;
   }
 
   if (!entries.length) {
@@ -101,32 +108,31 @@ function EntriesTable({ registerId, page, onPageChange }) {
 
   return (
     <div className="space-y-4">
-      <div className="border border-border rounded-lg overflow-hidden">
-        <table className="w-full">
+      <TableViewport stickyColumn={1} className="border border-border rounded-lg overflow-x-auto">
+        <table aria-label="Register entries" className="w-full min-w-[35rem]">
           <thead className="bg-muted/50 border-b border-border">
             <tr>
-              <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-                #
+              <th className="text-left px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
+                Entry / Date
               </th>
-              <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-                Date/Time
-              </th>
-              <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+              <th className="text-left px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
                 Type
               </th>
-              <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-                Qty
+              <th className="text-right px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
+                {signedChanges ? 'Change' : 'Qty'}
               </th>
-              <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+              <th className="text-right px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
                 Before
               </th>
-              <th className="text-right px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+              <th className="text-right px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
                 After
               </th>
-              <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
-                By
-              </th>
-              <th className="text-left px-4 py-3 text-xs font-mono text-muted-foreground uppercase tracking-wider">
+              {showStaff && (
+                <th className="text-left px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
+                  By
+                </th>
+              )}
+              <th className="text-left px-3 py-2 text-xs font-mono text-muted-foreground font-medium">
                 Witness
               </th>
             </tr>
@@ -135,60 +141,56 @@ function EntriesTable({ registerId, page, onPageChange }) {
             {entries.map((entry, index) => {
               const typeConfig = getEntryTypeConfig(entry.entry_type || entry.type);
               const TypeIcon = typeConfig.icon;
-              const isPositive = ['receipt', 'transfer_in', 'adjustment'].includes(entry.entry_type?.toLowerCase()) && entry.quantity > 0;
+              // Rust returns the signed ledger delta, including count and reconciliation movements.
+              const isPositive = entry.quantity > 0 && (signedChanges || ['receipt', 'transfer_in', 'adjustment'].includes(entry.entry_type?.toLowerCase()));
               const isCount = entry.entry_type?.toLowerCase() === 'count';
 
               return (
                 <tr key={entry.id || index} className="hover:bg-muted/30 transition-colors">
-                  <td className="px-4 py-3 font-mono text-sm text-muted-foreground">
-                    {entry.entry_number || index + 1}
-                  </td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-2 font-mono text-sm">
+                    <span className="font-medium">#{entry.entry_number || index + 1}</span>
                     {entry.created_at ? (
-                      <div>
-                        <p className="text-sm font-mono">
-                          {format(parseISO(entry.created_at), 'MMM d, yyyy')}
-                        </p>
-                        <p className="text-xs font-mono text-muted-foreground">
-                          {format(parseISO(entry.created_at), 'HH:mm')}
-                        </p>
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground">-</span>
-                    )}
+                      <time dateTime={entry.created_at} className="block text-xs text-muted-foreground">
+                        {format(parseISO(entry.created_at), 'MMM d, yyyy HH:mm')}
+                      </time>
+                    ) : null}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-2">
                     <Badge variant="outline" className={cn('text-xs', typeConfig.bgColor, typeConfig.color)}>
                       <TypeIcon className="size-3 mr-1" />
                       {typeConfig.label}
                     </Badge>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-3 py-2 text-right">
                     <span className={cn(
                       'font-mono text-sm font-semibold',
-                      isCount ? 'text-sky-500' : (isPositive ? 'text-emerald-500' : 'text-rose-500')
+                      isCount ? 'text-sky-700 dark:text-sky-300' : (isPositive ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300')
                     )}>
-                      {isCount ? '' : (isPositive ? '+' : '-')}{formatNumber(Math.abs(entry.quantity))}
+                      {signedChanges
+                        ? (isPositive ? '+' : '') + formatNumber(entry.quantity)
+                        : (isCount ? '' : (isPositive ? '+' : '-')) + formatNumber(Math.abs(entry.quantity))}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right font-mono text-sm text-muted-foreground">
+                  <td className="px-3 py-2 text-right font-mono text-sm text-muted-foreground">
                     {formatNumber(entry.balance_before)}
                   </td>
-                  <td className="px-4 py-3 text-right font-mono text-sm font-semibold">
+                  <td className="px-3 py-2 text-right font-mono text-sm font-semibold">
                     {formatNumber(entry.balance_after)}
                   </td>
-                  <td className="px-4 py-3 text-sm">
-                    {entry.performed_by_name || entry.created_by_name || '-'}
-                  </td>
-                  <td className="px-4 py-3 text-sm text-muted-foreground">
-                    {entry.witness_name || '-'}
+                  {showStaff && (
+                    <td className="px-3 py-2 text-sm">
+                      {entry.performed_by_name || entry.created_by_name || '—'}
+                    </td>
+                  )}
+                  <td className="px-3 py-2 text-sm text-muted-foreground">
+                    {entry.witness_name || (entry.witness_user_id ? 'Recorded' : '—')}
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </TableViewport>
 
       <InventoryPagination
         data={entriesData}
@@ -250,7 +252,7 @@ function DiscrepanciesTab({ registerId }) {
         <Card
           key={discrepancy.id}
           className={cn(
-            'bg-card/30',
+            'bg-card/30 py-0',
             discrepancy.status === 'resolved'
               ? 'border-emerald-500/30'
               : discrepancy.status === 'escalated'
@@ -259,8 +261,8 @@ function DiscrepanciesTab({ registerId }) {
           )}
         >
           <CardContent className="p-4">
-            <div className="flex items-start justify-between mb-3">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge
                   variant="outline"
                   className={cn(
@@ -361,7 +363,7 @@ function ControlledRegisterErrorState({ error, onBack, onRetry }) {
       title="Error Loading Register"
       description={error.message}
       action={(
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="outline" onClick={onBack}>
             <ArrowLeft className="size-4 mr-2" />
             Back to Registers
@@ -404,17 +406,13 @@ function ControlledRegisterHeader({
 }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <span>{register.item_name || register.name}</span>
-          <Badge variant="outline" className="text-[10px] bg-rose-500/10 text-rose-500 border-rose-500/30">
+      title={register.item_name || register.name}
+      description={(
+        <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
+          <Badge variant="outline" className="text-xs bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30">
             <Shield className="size-3 mr-1" />
             Controlled
           </Badge>
-        </span>
-      )}
-      description={(
-        <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
           {register.location_name && (
             <span className="flex items-center gap-1.5">
               <MapPin className="size-4" />
@@ -429,7 +427,7 @@ function ControlledRegisterHeader({
         </div>
       )}
       actions={(
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onOpenCount}>
             <ClipboardCheck className="size-4 mr-2" />
             Count
@@ -489,13 +487,13 @@ function ControlledRegisterAlerts({ register, hasDiscrepancy, auditDue, lastAudi
   }
 
   return (
-    <div className="space-y-2">
+    <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))]">
       {hasDiscrepancy && (
-        <Card className="bg-rose-500/5 border-rose-500/30">
+        <Card className="bg-rose-500/5 border-rose-500/30 py-0">
           <CardContent className="py-3 px-4 flex items-center gap-3">
             <AlertOctagon className="size-5 text-rose-500" />
             <div>
-              <p className="text-sm font-medium text-rose-500">
+              <p className="text-sm font-medium text-rose-800 dark:text-rose-200">
                 {rustV2Mode ? 'Recorded count discrepancies' : 'Unresolved Discrepancy'}
               </p>
               {!rustV2Mode && (
@@ -508,11 +506,11 @@ function ControlledRegisterAlerts({ register, hasDiscrepancy, auditDue, lastAudi
         </Card>
       )}
       {auditDue && (
-        <Card className="bg-amber-500/5 border-amber-500/30">
+        <Card className="bg-amber-500/5 border-amber-500/30 py-0">
           <CardContent className="py-3 px-4 flex items-center gap-3">
             <AlertTriangle className="size-5 text-amber-500" />
             <div>
-              <p className="text-sm font-medium text-amber-500">Audit Overdue</p>
+              <p className="text-sm font-medium text-amber-900 dark:text-amber-200">Audit Overdue</p>
               <p className="text-xs text-muted-foreground">
                 Last audit was {lastAuditDays} days ago. Physical count recommended.
               </p>
@@ -526,21 +524,13 @@ function ControlledRegisterAlerts({ register, hasDiscrepancy, auditDue, lastAudi
 
 function ControlledRegisterBalanceCard({ register }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardContent className="py-6">
-        <div className="flex items-center justify-center">
-          <div className="text-center">
-            <p className="text-sm text-muted-foreground mb-1">Current Balance</p>
-            <p className="text-6xl font-mono font-bold">
-              {formatNumber(register.current_balance || 0)}
-            </p>
-            <p className="text-sm text-muted-foreground mt-2">
-              {register.unit_of_measure || 'units'}
-            </p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-card/30 px-4 py-3">
+      <p className="text-sm text-muted-foreground">Current Balance</p>
+      <p className="flex flex-wrap items-baseline gap-x-2 [overflow-wrap:anywhere]">
+        <span className="font-mono text-2xl font-semibold">{formatNumber(register.current_balance || 0)}</span>
+        <span className="text-sm text-muted-foreground">{register.unit_of_measure || 'units'}</span>
+      </p>
+    </div>
   );
 }
 
@@ -555,7 +545,7 @@ function ControlledRegisterTabs({
 }) {
   return (
     <Tabs value={activeTab} onValueChange={onTabChange}>
-      <TabsList className="w-full sm:w-auto">
+      <TabsList className="h-auto max-w-full flex-wrap">
         <TabsTrigger value="entries" className="font-mono text-xs">
           <FileText className="size-4 mr-2" />
           Entries
@@ -571,7 +561,7 @@ function ControlledRegisterTabs({
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="entries" className="mt-6">
+      <TabsContent value="entries" className="mt-3">
         <EntriesTable
           registerId={registerId}
           page={entriesPage}
@@ -579,20 +569,20 @@ function ControlledRegisterTabs({
         />
       </TabsContent>
 
-      <TabsContent value="discrepancies" className="mt-6">
+      <TabsContent value="discrepancies" className="mt-3">
         <DiscrepanciesTab key={registerId} registerId={registerId} />
       </TabsContent>
     </Tabs>
   );
 }
 
-function ControlledRegisterDetailsCard({ register, auditDue }) {
+function ControlledRegisterDetailsCard({ register, auditDue, rustV2Mode }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardHeader className="pb-3">
+    <Card className="bg-card/30 border-border/50 gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle className="text-base">Details</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3 px-4">
         <div className="flex items-start gap-3">
           <MapPin className="size-4 mt-0.5 text-muted-foreground" />
           <div>
@@ -618,13 +608,13 @@ function ControlledRegisterDetailsCard({ register, auditDue }) {
             {register.last_audit_date ? (
               <p className={cn(
                 'text-sm font-mono',
-                auditDue && 'text-amber-500'
+                auditDue && 'text-amber-900 dark:text-amber-200'
               )}>
                 {format(parseISO(register.last_audit_date), 'MMM d, yyyy')}
                 {auditDue && ' (Overdue)'}
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">Never</p>
+              <p className="text-sm text-muted-foreground">{rustV2Mode ? 'Unavailable' : 'Never'}</p>
             )}
           </div>
         </div>
@@ -633,7 +623,7 @@ function ControlledRegisterDetailsCard({ register, auditDue }) {
           <div className="flex items-start gap-3">
             <Clock className="size-4 mt-0.5 text-muted-foreground" />
             <div>
-              <p className="text-xs text-muted-foreground">Register Created</p>
+              <p className="text-xs text-muted-foreground">{rustV2Mode ? 'Register entry date' : 'Register Created'}</p>
               <p className="text-sm font-mono">
                 {format(parseISO(register.created_at), 'MMM d, yyyy')}
               </p>
@@ -647,30 +637,30 @@ function ControlledRegisterDetailsCard({ register, auditDue }) {
 
 function ControlledRegisterActivitySummary({ register, rustV2Mode }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardHeader className="pb-3">
+    <Card className="bg-card/30 border-border/50 gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle className="text-base">Activity Summary</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex justify-between text-sm">
+      <CardContent className="space-y-3 px-4">
+        <div className="flex justify-between gap-3 text-sm">
           <span className="text-muted-foreground">Total Entries</span>
           <span className="font-mono">{formatNumber(register.entry_count || 0)}</span>
         </div>
-        <div className="flex justify-between text-sm">
+        <div className="flex justify-between gap-3 text-sm">
           <span className="text-muted-foreground">Total Dispensed</span>
-          <span className="font-mono text-rose-500">
+          <span className="font-mono text-rose-700 dark:text-rose-300">
             {formatNumber(register.total_dispensed || 0)}
           </span>
         </div>
-        <div className="flex justify-between text-sm">
+        <div className="flex justify-between gap-3 text-sm">
           <span className="text-muted-foreground">Total Received</span>
-          <span className="font-mono text-emerald-500">
+          <span className="font-mono text-emerald-700 dark:text-emerald-300">
             {formatNumber(register.total_received || 0)}
           </span>
         </div>
-        <div className="flex justify-between text-sm">
+        <div className="flex justify-between gap-3 text-sm">
           <span className="text-muted-foreground">{rustV2Mode ? 'Total Stock Reductions' : 'Total Wastage'}</span>
-          <span className="font-mono text-amber-500">
+          <span className="font-mono text-amber-900 dark:text-amber-200">
             {formatNumber(register.total_wastage || 0)}
           </span>
         </div>
@@ -812,7 +802,7 @@ export default function ControlledRegisterDetailPage() {
         onRefresh={refetch}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="p-4 sm:px-6 space-y-4">
         <ControlledRegisterAlerts
           register={register}
           hasDiscrepancy={hasDiscrepancy}
@@ -821,8 +811,8 @@ export default function ControlledRegisterDetailPage() {
           rustV2Mode={rustV2Mode}
         />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
+      <div className="grid min-w-0 gap-4">
+        <div className="min-w-0 space-y-4">
           <ControlledRegisterBalanceCard register={register} />
 
           <ControlledRegisterTabs
@@ -836,8 +826,8 @@ export default function ControlledRegisterDetailPage() {
           />
         </div>
 
-        <div className="space-y-6">
-          <ControlledRegisterDetailsCard register={register} auditDue={auditDue} />
+        <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))] [overflow-wrap:anywhere]">
+          <ControlledRegisterDetailsCard register={register} auditDue={auditDue} rustV2Mode={rustV2Mode} />
 
           <ControlledRegisterActivitySummary register={register} rustV2Mode={rustV2Mode} />
         </div>

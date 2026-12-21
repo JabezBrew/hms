@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
@@ -83,8 +83,8 @@ export function PatientRegistryFiltersPanel({
   };
 
   return (
-    <div className="rounded-xl border border-border bg-muted/30 p-4 space-y-4">
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-4">
+    <div className="@container/filters rounded-xl border border-border bg-muted/30 p-3 space-y-3">
+      <div className="grid gap-3 @min-[29rem]/filters:grid-cols-2 @min-[45rem]/filters:grid-cols-3 @min-[60rem]/filters:grid-cols-4">
         <SelectFilter
           label="Record Status"
           value={draftFilters.recordStatus}
@@ -140,7 +140,7 @@ export function PatientRegistryFiltersPanel({
             variant="ghost"
             size="sm"
             onClick={onClearFilters}
-            className="font-mono text-xs"
+            className="text-sm"
           >
             Reset
           </Button>
@@ -148,7 +148,7 @@ export function PatientRegistryFiltersPanel({
             size="sm"
             onClick={onApplyFilters}
             disabled={Boolean(ageError)}
-            className="font-mono text-xs"
+            className="text-sm"
           >
             Apply Filters
           </Button>
@@ -160,8 +160,8 @@ export function PatientRegistryFiltersPanel({
 
 function AdmissionDateFilter({ draftFilters, onDraftFilterChange }) {
   return (
-    <div className="space-y-2">
-      <Label className="text-xs font-mono text-muted-foreground">Admission Date</Label>
+    <fieldset className="min-w-0 space-y-1.5 @min-[29rem]/filters:col-span-2">
+      <legend className="text-xs font-medium text-muted-foreground">Admission Date</legend>
       <DateRangePicker
         from={draftFilters.admissionStart}
         to={draftFilters.admissionEnd}
@@ -169,23 +169,24 @@ function AdmissionDateFilter({ draftFilters, onDraftFilterChange }) {
           admissionStart: from,
           admissionEnd: to,
         })}
-        pickerClassName="min-w-0 flex-1 font-mono text-xs"
+        pickerClassName="min-w-0 flex-1 text-sm"
       />
-    </div>
+    </fieldset>
   );
 }
 
 function SelectFilter({ label, value, options, placeholder, onChange }) {
+  const id = useId();
   return (
-    <div className="space-y-2">
-      <Label className="text-xs font-mono text-muted-foreground">{label}</Label>
+    <div className="min-w-0 space-y-1.5">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="w-full font-mono text-xs">
+        <SelectTrigger id={id} className="w-full text-sm">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem key={option.value} value={option.value} className="font-mono text-xs">
+            <SelectItem key={option.value} value={option.value} className="text-sm">
               {option.label}
             </SelectItem>
           ))}
@@ -196,17 +197,18 @@ function SelectFilter({ label, value, options, placeholder, onChange }) {
 }
 
 function WardFilter({ value, isLoading, wardOptions, onChange }) {
+  const id = useId();
   return (
-    <div className="space-y-2">
-      <Label className="text-xs font-mono text-muted-foreground">Ward</Label>
+    <div className="min-w-0 space-y-1.5">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">Ward</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="w-full font-mono text-xs">
+        <SelectTrigger id={id} className="w-full text-sm">
           <SelectValue placeholder={isLoading ? 'Loading...' : 'Any ward'} />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all" className="font-mono text-xs">Any ward</SelectItem>
+          <SelectItem value="all" className="text-sm">Any ward</SelectItem>
           {wardOptions.map((option) => (
-            <SelectItem key={option.value} value={option.value} className="font-mono text-xs">
+            <SelectItem key={option.value} value={option.value} className="text-sm">
               {option.label}
             </SelectItem>
           ))}
@@ -224,8 +226,8 @@ function AttendingClinicianFilter({
   onPractitionerSearch,
 }) {
   return (
-    <div className="space-y-2">
-      <Label className="text-xs font-mono text-muted-foreground">Attending Clinician</Label>
+    <div className="min-w-0 space-y-1.5">
+      <Label className="text-xs text-muted-foreground">Attending Clinician</Label>
       <Combobox
         options={practitionerOptions}
         value={draftFilters.attending?.id || null}
@@ -237,11 +239,11 @@ function AttendingClinicianFilter({
           onPractitionerSearch?.('');
         }}
         onInputChange={onPractitionerSearch || (() => {})}
-        displayValue={() => draftFilters.attending?.name || 'Select clinician'}
+        placeholder={draftFilters.attending?.name || 'Select clinician'}
         searchPlaceholder="Search clinicians..."
         emptyMessage="No clinicians found."
         isLoading={isLoading}
-        className="font-mono text-xs"
+        className="text-sm"
       />
     </div>
   );
@@ -249,8 +251,8 @@ function AttendingClinicianFilter({
 
 function AgeRangeFilter({ draftFilters, onDraftFilterChange, error }) {
   return (
-    <fieldset className="min-w-0 space-y-2">
-      <legend className="text-xs font-mono text-muted-foreground">Age Range</legend>
+    <fieldset className="min-w-0 space-y-1.5">
+      <legend className="text-xs font-medium text-muted-foreground">Age Range</legend>
       <div className="flex items-center gap-2">
         <Input
           inputMode="numeric"
@@ -260,7 +262,7 @@ function AgeRangeFilter({ draftFilters, onDraftFilterChange, error }) {
           placeholder="Min"
           value={draftFilters.ageMin}
           onChange={(event) => onDraftFilterChange({ ageMin: event.target.value })}
-          className="w-20 font-mono text-xs"
+          className="min-w-0 flex-1 text-sm"
         />
         <span className="text-xs text-muted-foreground">to</span>
         <Input
@@ -271,7 +273,7 @@ function AgeRangeFilter({ draftFilters, onDraftFilterChange, error }) {
           placeholder="Max"
           value={draftFilters.ageMax}
           onChange={(event) => onDraftFilterChange({ ageMax: event.target.value })}
-          className="w-20 font-mono text-xs"
+          className="min-w-0 flex-1 text-sm"
         />
       </div>
       {error && <p id="patient-age-error" role="alert" className="text-sm text-destructive">{error}</p>}

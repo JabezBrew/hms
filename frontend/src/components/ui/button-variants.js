@@ -8,7 +8,7 @@ export const buttonVariants = cva(
         default:
           "bg-primary text-primary-foreground shadow-[var(--shadow-control)] hover:bg-[var(--primary-hover)]",
         destructive:
-          "bg-destructive text-white shadow-[var(--shadow-control)] hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/80",
+          "bg-destructive text-destructive-foreground shadow-[var(--shadow-control)] hover:bg-destructive/90 focus-visible:ring-destructive",
         outline:
           "border border-input bg-card text-foreground shadow-[var(--shadow-control)] hover:bg-accent hover:text-accent-foreground hover:border-input dark:bg-input/25 dark:hover:bg-input/40",
         secondary:

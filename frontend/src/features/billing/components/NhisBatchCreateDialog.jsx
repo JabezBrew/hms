@@ -8,7 +8,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { BillingPagination } from './BillingPagination';
 
 function money(amountMinor, currency) {
@@ -62,10 +61,10 @@ export function NhisBatchCreateDialog({ onClose }) {
   };
 
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+    <DialogContent className="block max-h-[90dvh] space-y-3 overflow-y-auto p-4 sm:w-[calc(100%-2rem)] sm:max-w-3xl sm:p-6">
       <DialogHeader>
         <DialogTitle>Create NHIS batch</DialogTitle>
-        <DialogDescription>Select claims from the current page. Only unbatched draft or ready claims of one currency can be saved; eligibility is checked again when you create the batch. This creates a draft batch for review.</DialogDescription>
+        <DialogDescription>Choose unbatched draft or ready claims in one currency. HMS checks eligibility again when you create the draft batch.</DialogDescription>
       </DialogHeader>
       {create.data ? <>
         <Alert role="status"><AlertTitle>Batch saved</AlertTitle><AlertDescription>
@@ -74,36 +73,59 @@ export function NhisBatchCreateDialog({ onClose }) {
           <p>Status: {create.data.status}. The batch has not been submitted to NHIS.</p>
         </AlertDescription></Alert>
         <DialogFooter><Button type="button" onClick={close}>Done</Button></DialogFooter>
-      </> : <form onSubmit={submit} className="grid gap-4">
-        <fieldset disabled={locked} className="grid gap-4">
+      </> : <form onSubmit={submit} className="space-y-3">
+        <fieldset disabled={locked} className="min-w-0 space-y-3">
           <legend className="sr-only">Claims for the new batch</legend>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
             <div className="grid gap-2"><Label htmlFor={`${id}-search`}>Find claims</Label><Input id={`${id}-search`} placeholder="Search claim or invoice" value={filters.search} onChange={(event) => updateFilters({ search: event.target.value, page: 1 })} /></div>
             <div className="grid gap-2"><Label htmlFor={`${id}-status`}>Claim status</Label><Select value={filters.status} onValueChange={(status) => updateFilters({ status, page: 1 })} disabled={locked}>
-              <SelectTrigger id={`${id}-status`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="draft">Draft</SelectItem><SelectItem value="ready">Ready</SelectItem></SelectContent>
+              <SelectTrigger className="w-full" id={`${id}-status`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="draft">Draft</SelectItem><SelectItem value="ready">Ready</SelectItem></SelectContent>
             </Select></div>
           </div>
           {claimsQuery.error ? <Alert variant="destructive"><AlertDescription>Claims could not be refreshed. <Button type="button" variant="outline" size="sm" onClick={() => claimsQuery.refetch()}>Retry claims</Button></AlertDescription></Alert> : null}
-          <Table>
-            <TableCaption>Selection applies to this page only. Changing the page or filters clears it.</TableCaption>
-            <TableHeader><TableRow>
-              <TableHead><Checkbox aria-label="Select all eligible claims on this page" checked={eligible.length > 0 && selected.length === eligible.length ? true : selected.length ? 'indeterminate' : false} disabled={disabled || eligible.length === 0} onCheckedChange={(checked) => setSelection({ scope: selectionScope, ids: checked ? eligible.slice(0, 100).map((claim) => claim.id) : [] })} /></TableHead>
-              <TableHead>Claim</TableHead><TableHead>Patient code</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Claimed amount</TableHead>
-            </TableRow></TableHeader>
-            <TableBody>
-              {claims.map((claim) => <TableRow key={claim.id} data-state={selected.some((row) => row.id === claim.id) ? 'selected' : undefined}>
-                <TableCell><Checkbox aria-label={`Select claim ${claim.claim_number}`} checked={selected.some((row) => row.id === claim.id)} disabled={disabled || !eligible.includes(claim)} onCheckedChange={(checked) => toggle(claim.id, checked === true)} /></TableCell>
-                <TableCell className="font-mono text-xs">{claim.claim_number}</TableCell><TableCell>{claim.patient_code || '—'}</TableCell><TableCell>{claim.status}</TableCell><TableCell className="text-right font-mono">{money(claim.amount_minor, claim.currency)}</TableCell>
-              </TableRow>)}
-              {!claims.length && <TableRow><TableCell colSpan={5}>{claimsQuery.isLoading || changingSearch ? 'Loading claims…' : 'No matching claims on this page.'}</TableCell></TableRow>}
-            </TableBody>
-          </Table>
+          <div className="rounded-lg border text-sm">
+            <div className="flex items-center justify-between gap-3 border-b bg-muted/50 px-3 py-2">
+              <label className="flex items-center gap-3">
+                <Checkbox aria-label="Select all eligible claims on this page"
+                  checked={eligible.length > 0 && selected.length === eligible.length ? true : selected.length ? 'indeterminate' : false}
+                  disabled={disabled || eligible.length === 0}
+                  onCheckedChange={(checked) => setSelection({ scope: selectionScope, ids: checked ? eligible.slice(0, 100).map((claim) => claim.id) : [] })} />
+                Select eligible claims
+              </label>
+              <span className="text-right text-xs text-muted-foreground">Claimed amount</span>
+            </div>
+            {claims.length ? (
+              <ul className="divide-y" aria-label="Claims on this page">
+                {claims.map((claim, index) => {
+                  const checked = selected.some((row) => row.id === claim.id);
+                  const descriptionId = `${id}-claim-${index}`;
+                  return <li key={claim.id} className={checked ? 'bg-secondary/70' : undefined}>
+                    <label className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,35%)] items-center gap-3 px-3 py-2 [overflow-wrap:anywhere]">
+                      <Checkbox
+                        aria-label={`Select claim ${claim.claim_number}`}
+                        aria-describedby={`${descriptionId} ${descriptionId}-amount`}
+                        checked={checked}
+                        disabled={disabled || !eligible.includes(claim)}
+                        onCheckedChange={(next) => toggle(claim.id, next === true)}
+                      />
+                      <span>
+                        <span className="block font-mono">{claim.claim_number}</span>
+                        <span id={descriptionId} className="text-xs text-muted-foreground">Patient code {claim.patient_code || '—'} · {claim.status}</span>
+                      </span>
+                      <span id={`${descriptionId}-amount`} className="text-right font-mono">{money(claim.amount_minor, claim.currency)}</span>
+                    </label>
+                  </li>;
+                })}
+              </ul>
+            ) : <p className="p-3">{claimsQuery.isLoading || changingSearch ? 'Loading claims…' : 'No matching claims on this page.'}</p>}
+          </div>
+          <p className="text-sm text-muted-foreground">Changing the page or filters clears your selection.</p>
           <BillingPagination data={claimsQuery.data} itemLabel="claims" onPageChange={changePage} page={filters.page} pageSize={25} />
         </fieldset>
         <p className="text-sm" aria-live="polite">{selected.length} selected{selected.length > 0 && currencies.size === 1 ? ` · ${money(total, selected[0].currency)}` : ''}</p>
         {currencies.size > 1 && <p role="alert" className="text-sm text-destructive">Choose claims with the same currency.</p>}
         {create.error && <Alert variant="destructive"><AlertTitle>{unconfirmed ? 'Save status unknown' : 'Batch not saved'}</AlertTitle><AlertDescription>{create.error.message}</AlertDescription></Alert>}
-        <DialogFooter>
+        <DialogFooter className="flex-row flex-wrap justify-end">
           <Button type="button" variant="outline" disabled={create.isPending} onClick={close}>{unconfirmed ? 'Close and review batches' : 'Cancel'}</Button>
           <Button type="submit" disabled={disabled || !valid}>{create.isPending ? 'Creating…' : 'Create batch'}</Button>
         </DialogFooter>

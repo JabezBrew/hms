@@ -2,10 +2,10 @@
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
 import Clipboard from 'lucide-react/dist/esm/icons/clipboard.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
+import Receipt from 'lucide-react/dist/esm/icons/receipt.js';
 import { useCallback, useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -56,12 +56,12 @@ function formatAdmissionDate(dateString, includeTime = false) {
 function AdmissionStatusBadge({ status }) {
   switch (status) {
     case 'admitted':
-      return <Badge className="bg-green-100 text-green-800">Admitted</Badge>;
+      return <Badge variant="secondary">Admitted</Badge>;
     case 'discharge_pending':
     case 'pending_discharge':
-      return <Badge className="bg-amber-100 text-amber-900">Pending Discharge</Badge>;
+      return <Badge className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">Pending Discharge</Badge>;
     case 'discharged':
-      return <Badge className="bg-blue-100 text-blue-800">Discharged</Badge>;
+      return <Badge className="bg-muted text-muted-foreground">Discharged</Badge>;
     case 'transferred':
       return <Badge className="bg-yellow-100 text-yellow-800">Transferred</Badge>;
     case 'deceased':
@@ -140,7 +140,7 @@ function AdmissionActionError({ message }) {
   if (!message) return null;
 
   return (
-    <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+    <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">
       {message}
     </div>
   );
@@ -167,7 +167,7 @@ function buildDischargeWorkflowPath({ dischargeCase, patientId, wardId }) {
   return `${basePath}?${params.toString()}`;
 }
 
-function AdmissionSummaryField({ label, value, className = '' }) {
+function AdmissionSummaryField({ label, value, className = 'text-sm font-medium [overflow-wrap:anywhere]' }) {
   return (
     <div>
       <h3 className="text-sm font-medium text-muted-foreground">{label}</h3>
@@ -187,19 +187,12 @@ function AdmissionSummaryCard({
   rustV2Mode,
 }) {
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <div className="flex justify-between items-start">
-          <div>
-            <CardTitle className="text-2xl">Admission Summary</CardTitle>
-            <CardDescription>
-              {rustV2Mode ? 'Current ward assignment and recorded admission time.' : 'Key dates, ward assignment, and billing overview.'}
-            </CardDescription>
-          </div>
-        </div>
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle>Admission Summary</CardTitle>
       </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <CardContent className="px-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(11rem,100%),1fr))] gap-3">
           <AdmissionSummaryField label="Admission Date" value={formatAdmissionDate(admission.admission_date || admission.admitted_at, rustV2Mode)} />
           <AdmissionSummaryField label="Ward & Bed" value={bedLocationLabel} />
           {rustV2Mode ? (
@@ -262,17 +255,17 @@ function AdmissionClinicalTabs({
           Vital Signs
         </TabsTrigger>
         <TabsTrigger value="billing">
-          <DollarSign className="size-4 mr-2" />
+          <Receipt className="size-4 mr-2" />
           Billing
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="notes" className="mt-4">
-        <Card>
-          <CardHeader>
+      <TabsContent value="notes" className="mt-2">
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
             <CardTitle>Admission Notes</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="px-4">
             {admission.admission_notes ? (
               <div className="whitespace-pre-wrap">{admission.admission_notes}</div>
             ) : (
@@ -286,25 +279,25 @@ function AdmissionClinicalTabs({
         </Card>
 
         {admission.discharge_notes && (
-          <Card className="mt-4">
-            <CardHeader>
+          <Card className="mt-2">
+            <CardHeader className="px-4">
               <CardTitle>Discharge Notes</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="px-4">
               <div className="whitespace-pre-wrap">{admission.discharge_notes}</div>
             </CardContent>
           </Card>
         )}
       </TabsContent>
 
-      <TabsContent value="vitals" className="mt-4">
-        <Card>
-          <CardHeader>
+      <TabsContent value="vitals" className="mt-2">
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
             <CardTitle>Vital Signs</CardTitle>
           </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground">Review observations in Patient Chronicle.</p>
-            <div className="mt-4 flex flex-wrap gap-2">
+          <CardContent className="px-4">
+            <p className="text-sm text-muted-foreground">Review observations in Patient Chronicle.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="outline" disabled={!patientPath} onClick={() => navigate(patientPath)}>
                 Open Patient Chronicle
               </Button>
@@ -319,12 +312,12 @@ function AdmissionClinicalTabs({
         </Card>
       </TabsContent>
 
-      <TabsContent value="billing" className="mt-4">
-        <Card>
-          <CardHeader>
+      <TabsContent value="billing" className="mt-2">
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
             <CardTitle>Billing Information</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="px-4">
             <div className="space-y-4">
               {!rustV2Mode && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -524,7 +517,6 @@ function AdmissionDetail({ admissionId, navigate, user }) {
       {pageMeta}
       <PageHeader
         title={patientName || 'Admission'}
-        description={admission.medical_record_number ? `MRN ${admission.medical_record_number}` : patientId ? `Patient ID: ${patientId}` : undefined}
         actions={(
           <AdmissionHeaderActions
             admission={admission}
@@ -540,12 +532,17 @@ function AdmissionDetail({ admissionId, navigate, user }) {
           />
         )}
       >
-        <div className="mt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {(admission.medical_record_number || patientId) && (
+            <span className="font-mono text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              {admission.medical_record_number ? `MRN ${admission.medical_record_number}` : `Patient ID: ${patientId}`}
+            </span>
+          )}
           <AdmissionStatusBadge status={admission.status} />
         </div>
       </PageHeader>
 
-      <div className="p-6 space-y-6">
+      <div className="space-y-4 p-3 sm:p-4">
         <AdmissionActionError message={actionError} />
 
         <AdmissionSummaryCard

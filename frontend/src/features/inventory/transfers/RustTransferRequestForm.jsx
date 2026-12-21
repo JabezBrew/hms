@@ -38,7 +38,7 @@ function TransferDraft({ scope, userId, canWrite, decision, initialToLocation, o
   const chooseFrom = row => { setFrom(row); setUnavailable(false); };
   const chooseTo = row => { setTo(row); setUnavailable(false); };
   // An initial destination is only a hint; it never grants active eligibility.
-  return <div className="flex flex-col gap-6">
+  return <div className="@container flex min-w-0 flex-col gap-4">
     <p className="text-sm text-muted-foreground">Request one item in its current recorded unit. This creates a request; it does not move stock.</p>
     {initialToLocation && !to && <p className="text-sm">Select the destination explicitly from current active locations.</p>}
     {!canWrite && <Alert><AlertDescription>Transfer requests require inventory management authority and current writable network access.</AlertDescription></Alert>}
@@ -51,8 +51,10 @@ function TransferEditorSources({ scope, item, from, to, canWrite, chooseItem, ch
   const [locked, setLocked] = useState(false);
   return <>
     <TransferSourcePicker kind="items" label="Item" scope={scope} selectedId={item?.id} onSelect={chooseItem} disabled={locked} onUnavailable={dropSources} />
-    <TransferSourcePicker kind="locations" label="Source location" scope={scope} selectedId={from?.id} onSelect={chooseFrom} disabled={locked} onUnavailable={dropSources} />
-    <TransferSourcePicker kind="locations" label="Destination location" scope={scope} selectedId={to?.id} onSelect={chooseTo} disabled={locked} onUnavailable={dropSources} />
+    <div className="grid min-w-0 gap-4 @lg:grid-cols-2">
+      <TransferSourcePicker kind="locations" label="Source location" scope={scope} selectedId={from?.id} onSelect={chooseFrom} disabled={locked} onUnavailable={dropSources} />
+      <TransferSourcePicker kind="locations" label="Destination location" scope={scope} selectedId={to?.id} onSelect={chooseTo} disabled={locked} onUnavailable={dropSources} />
+    </div>
     {item ? <TransferSubmission key={`${item.id}:${item.selectionSerial}`} {...{ scope, item, from, to, canWrite, userId, decision, onSuccess, onCancel, onBusyChange, dropSources }} onLockChange={setLocked} /> : <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>}
   </>;
 }

@@ -149,11 +149,11 @@ function ControlledSubstancesLoadingState() {
   );
 }
 
-function ControlledSubstancesHeader({ totalCount, isLoading, onRefresh }) {
+function ControlledSubstancesHeader({ totalCount, countExact, isLoading, onRefresh }) {
   return (
     <PageHeader
       title="Controlled Substances"
-      description={`${totalCount} register${totalCount !== 1 ? 's' : ''}`}
+      description={`${countExact ? '' : 'At least '}${totalCount} register${totalCount !== 1 ? 's' : ''}`}
       actions={(
         <Button variant="outline" onClick={onRefresh}>
           {isLoading ? (
@@ -171,9 +171,9 @@ function ControlledSubstancesHeader({ totalCount, isLoading, onRefresh }) {
 function ControlledSubstancesTabs({ tab, onTabChange }) {
   return (
     <Tabs value={tab} onValueChange={onTabChange}>
-      <TabsList className="w-full sm:w-auto">
+      <TabsList className="h-auto max-w-full flex-wrap">
         {VIEW_TABS.map((item) => (
-          <TabsTrigger key={item.value} value={item.value} className="font-mono text-xs">
+          <TabsTrigger key={item.value} value={item.value} className="px-2 text-xs">
             {item.label}
           </TabsTrigger>
         ))}
@@ -192,19 +192,20 @@ function ControlledSubstancesFilters({
   onClearFilters,
 }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-0 max-w-md flex-[1_1_16rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by substance name..."
+          aria-label="Search by substance name"
+          placeholder="Search substances"
           value={search}
           onChange={onSearchChange}
-          className="pl-9 font-mono text-sm"
+          className="pl-9 text-sm"
         />
       </div>
 
       <Select value={location || 'all'} onValueChange={onLocationChange}>
-        <SelectTrigger className="w-full lg:w-[200px] font-mono text-sm">
+        <SelectTrigger aria-label="Storage location" className="min-w-0 flex-[1_1_12rem] text-sm lg:max-w-56">
           <Filter className="size-4 mr-2 text-muted-foreground" />
           <SelectValue placeholder="Location" />
         </SelectTrigger>
@@ -231,36 +232,39 @@ function createRegisterColumns({ rustV2Mode, onDispense, onCount, onAdjustment }
     {
       key: 'item',
       header: 'Substance',
-      width: '260px',
+      width: '195px',
       render: (register) => (
         <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{register.item_name || register.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{register.location_name || 'No location'}</p>
+          <p className="[overflow-wrap:anywhere] font-medium text-foreground">{register.item_name || register.name}</p>
+          <p className="[overflow-wrap:anywhere] text-xs text-muted-foreground">{register.location_name || 'No location'}</p>
         </div>
       ),
     },
     {
       key: 'balance',
       header: 'Balance',
-      width: '120px',
+      width: '88px',
       render: (register) => (
-        <span className="font-mono text-sm text-foreground">{register.current_balance || 0}</span>
+        <div className="[overflow-wrap:anywhere]">
+          <span className="font-mono text-sm text-foreground">{register.current_balance || 0}</span>
+          <p className="text-xs text-muted-foreground">{register.unit_of_measure}</p>
+        </div>
       ),
     },
     {
       key: 'audit',
       header: 'Last Audit',
-      width: '160px',
+      width: '132px',
       render: (register) => (
         <span className="font-mono text-sm text-muted-foreground">
-          {register.last_audit_date ? format(parseISO(register.last_audit_date), 'MMM d, yyyy') : 'Never'}
+          {register.last_audit_date ? format(parseISO(register.last_audit_date), 'MMM d, yyyy') : (rustV2Mode ? 'Unavailable' : 'Never')}
         </span>
       ),
     },
     {
       key: 'alerts',
       header: 'Alerts',
-      width: '180px',
+      width: '123px',
       render: (register) => {
         const hasDiscrepancy = register.has_discrepancy || register.discrepancy_count > 0;
         const lastAuditDays = register.last_audit_date
@@ -270,12 +274,12 @@ function createRegisterColumns({ rustV2Mode, onDispense, onCount, onAdjustment }
         return (
           <div className="flex flex-wrap gap-1">
             {hasDiscrepancy && (
-              <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700 text-xs">
+              <Badge variant="outline" className="border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200 text-xs">
                 Discrepancy
               </Badge>
             )}
             {auditDue && (
-              <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 text-xs">
+              <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200 text-xs">
                 Audit Due
               </Badge>
             )}
@@ -288,10 +292,11 @@ function createRegisterColumns({ rustV2Mode, onDispense, onCount, onAdjustment }
     },
     {
       key: 'actions',
-      header: '',
-      width: '220px',
+      header: 'Actions',
+      headerClassName: 'text-right',
+      width: rustV2Mode ? '184px' : '255px',
       render: (register) => (
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           {!rustV2Mode && (
             <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={(event) => { event.stopPropagation(); onDispense(register.id); }}>
               Dispense
@@ -330,15 +335,15 @@ function ControlledSubstancesTable({
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0">
       <VirtualizedTable
         rows={registers}
         rowKey={(register) => register.id}
         rowHeight={68}
         columns={columns}
         onRowClick={(register) => onOpenRegister(register.id)}
-        rowClassName="hover:bg-muted/30"
-        className="min-w-[1080px]"
+        rowClassName="hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        stickyColumn={1}
         headerClassName="bg-muted/50 border-b border-border"
       />
     </div>
@@ -409,9 +414,9 @@ export default function ControlledSubstancesPage() {
 
   return (
     <PageShell>
-      <ControlledSubstancesHeader totalCount={totalCount} isLoading={isLoading} onRefresh={refetch} />
+      <ControlledSubstancesHeader totalCount={totalCount} countExact={registersData?.count_exact !== false} isLoading={isLoading} onRefresh={refetch} />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="p-4 sm:px-6 space-y-4">
         <>
           <ControlledSubstancesTabs tab={tab} onTabChange={handleTabChange} />
 

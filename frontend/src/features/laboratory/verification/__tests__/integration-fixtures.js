@@ -4,5 +4,5 @@ export const captured = { state: 'captured', catalog_version: '1', captured_at: 
 export const integrationResult = (extra = {}) => ({ id: resultId, order_id: orderId, patient_id: patientId,
   test_name: 'Synthetic current catalog name', value: '4.2', unit: 'mmol/L', ordered_definition: { ...captured },
   status: 'entered', verified_at: null, verification_eligibility: 'eligible', order_verification_eligibility: 'eligible', ...extra });
-export const integrationOrder = (extra = {}) => ({ id: orderId, order_verification_eligibility: 'eligible', order_tests: [{ test: { ordered_definition: { ...captured } } }], ...extra });
+export const integrationOrder = (extra = {}) => ({ id: orderId, order_verification_eligibility: 'eligible', order_tests: [{ id: integrationIds[5], test: { ordered_definition: { ...captured } } }], ...extra });
 export const integrationJson = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });

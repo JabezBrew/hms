@@ -49,6 +49,21 @@ describe('standalone procurement records', () => {
     expect(screen.queryByText(/direct receipt/i)).not.toBeInTheDocument()
   })
 
+  it('resolves a changed link against the current sent orders without retaining the prior selection', async () => {
+    const user = userEvent.setup()
+    const receipt = id => <MemoryRouter><StandaloneReceiptForm initialPOId={id} /></MemoryRouter>
+    const view = render(receipt(sent.id))
+    api.orders.mockReturnValue({ isFetching: true })
+    view.rerender(receipt('po-other'))
+    expect(screen.getByRole('button', { name: 'Create GRN' })).toBeDisabled()
+    expect(screen.getByRole('combobox')).not.toHaveTextContent(sent.id)
+    api.orders.mockReturnValue({ data: { results: [sent, { ...sent, id: 'po-other' }] } })
+    view.rerender(receipt('po-other'))
+    expect(screen.getByRole('combobox')).toHaveTextContent('po-other')
+    await user.click(screen.getByRole('button', { name: 'Create GRN' }))
+    expect(api.create).toHaveBeenCalledExactlyOnceWith({ purchase_order_id: 'po-other' })
+  })
+
   it('resolves and submits a linked sent order without collecting unused stock fields', async () => {
     const user = userEvent.setup()
     render(<MemoryRouter><StandaloneReceiptForm initialPOId={sent.id} /></MemoryRouter>)

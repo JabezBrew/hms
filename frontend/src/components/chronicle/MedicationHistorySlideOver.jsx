@@ -1,4 +1,4 @@
-import X from 'lucide-react/dist/esm/icons/x.js';
+import { ChroniclePanelHeader } from './ChroniclePanelHeader';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -22,7 +22,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 const STATUS_BADGE_CLASS = {
   administered: 'bg-emerald-600 text-white',
-  scheduled: 'border-slate-300 text-slate-700',
+  scheduled: 'border-border text-foreground',
   missed: 'bg-rose-600 text-white',
   refused: 'bg-amber-600 text-white',
   held: 'bg-slate-700 text-white',
@@ -42,6 +42,7 @@ const MedicationHistorySlideOver = ({
   open,
   onClose,
   patient,
+  renderMobileContextDock,
 }) => {
   const patientId = patient?.local_data?.id || patient?.id;
   const patientName = patient?.local_data?.user_details
@@ -105,42 +106,21 @@ const MedicationHistorySlideOver = ({
       className={cn(
         'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
         'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col shadow-[var(--shadow-card)]',
-        open ? 'translate-x-0' : 'translate-x-full',
+        'flex flex-col',
+        open ? 'translate-x-0 shadow-[var(--shadow-card)]' : 'translate-x-full',
       )}
     >
-      <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-[10px] bg-secondary text-primary">
-            <Pill className="size-5" />
-          </div>
-          <div>
-            <h2 className="font-display text-xl text-foreground">Medication History</h2>
-            <p className="font-mono text-xs text-muted-foreground mt-0.5">{patientName}</p>
-          </div>
-        </div>
+      <ChroniclePanelHeader
+        title="Medication History"
+        patient={patient}
+        patientName={patientName}
+        onClose={onClose}
+        renderMobileContextDock={renderMobileContextDock}
+      />
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onClose}
-        >
-          <X className="size-4 mr-1.5" />
-          Close
-        </Button>
-      </header>
-
-      <div className="px-6 py-3 border-b border-border bg-muted/20">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-              Historical MAR
-            </p>
-            <p className="text-sm text-muted-foreground">
-              Recent medication administration records across the patient&apos;s care history.
-            </p>
-          </div>
-
+      <div className="border-b border-border bg-muted/20 px-4 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium">Medication administration records</p>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger aria-label="Medication status" className="w-full sm:w-[190px] font-mono">
               <SelectValue placeholder="All statuses" />
@@ -158,7 +138,7 @@ const MedicationHistorySlideOver = ({
         </div>
       </div>
 
-      <ScrollArea className="flex-1 p-6">
+      <ScrollArea className="min-h-0 flex-1 p-4 [overflow-wrap:anywhere] sm:p-6">
         {isLoading || isPlaceholderData ? (
           <div className="flex items-center justify-center py-16">
             <LoadingSpinner className="size-6 text-muted-foreground" />
@@ -186,12 +166,12 @@ const MedicationHistorySlideOver = ({
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-display text-lg text-foreground">
+                      <h3 className="text-base font-semibold text-foreground">
                         {record.medication_name}
                       </h3>
                       <Badge
                         variant="outline"
-                        className={cn('font-mono text-[10px]', STATUS_BADGE_CLASS[record.status])}
+                        className={cn('font-mono text-xs', STATUS_BADGE_CLASS[record.status])}
                       >
                         {record.prescription_held ? 'Prescription on hold' : record.status_display}
                       </Badge>
@@ -213,7 +193,7 @@ const MedicationHistorySlideOver = ({
 
                   <div className="grid gap-2 sm:grid-cols-2 lg:min-w-[280px]">
                     <div className="rounded-lg border border-border bg-muted/20 px-3 py-2">
-                      <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+                      <div className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
                         <Clock className="size-3" />
                         Scheduled
                       </div>
@@ -222,7 +202,7 @@ const MedicationHistorySlideOver = ({
                       </p>
                     </div>
                     <div className="rounded-lg border border-border bg-muted/20 px-3 py-2">
-                      <div className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+                      <div className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
                         <Clock className="size-3" />
                         Administered
                       </div>

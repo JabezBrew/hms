@@ -227,6 +227,7 @@ describe('FindOrRegisterPatientPage', () => {
 
     expect(mocks.toastError).toHaveBeenCalledWith('Select a duplicate review reason');
     expect(mocks.registerMutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByRole('combobox', { name: 'Reason' })).toHaveFocus();
 
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Reason' }), { key: 'ArrowDown' });
     await user.click(await screen.findByRole('option', { name: 'Different person confirmed' }));

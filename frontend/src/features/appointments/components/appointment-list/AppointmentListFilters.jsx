@@ -31,9 +31,9 @@ export function AppointmentListFilters({
   statusOptions = STATUS_OPTIONS,
 }) {
   return (
-    <div className={cn('rounded-2xl border border-border bg-card p-6', 'animate-chronicle-enter')}>
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="font-display text-lg text-foreground">Filter Appointments</h3>
+    <div className={cn('rounded-md border border-border bg-card p-3', 'animate-chronicle-enter')}>
+      <div className="mb-2 flex flex-wrap items-center justify-between">
+        <h3 className="font-medium text-sm text-foreground">Filter Appointments</h3>
         {hasActiveFilters && (
           <Button
             variant="ghost"
@@ -46,16 +46,16 @@ export function AppointmentListFilters({
           </Button>
         )}
       </div>
-      <div className="flex flex-wrap gap-4">
+      <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))]">
         {showStatus && (
           <div className="space-y-2">
-            <span className="block font-mono text-xs uppercase tracking-wider text-muted-foreground">
+            <span className="block text-sm text-muted-foreground">
               Status
             </span>
             <Select value={status} onValueChange={onStatusChange}>
               <SelectTrigger
                 aria-label="Filter appointments by status"
-                className="w-[180px] font-mono text-sm"
+                className="w-full text-sm"
               >
                 <SelectValue placeholder="All Statuses" />
               </SelectTrigger>
@@ -71,14 +71,14 @@ export function AppointmentListFilters({
         )}
 
         <div className="space-y-2">
-          <span className="block font-mono text-xs uppercase tracking-wider text-muted-foreground">
+          <span className="block text-sm text-muted-foreground">
             Date
           </span>
           <Popover>
             <PopoverTrigger asChild>
               <Button
                 variant="outline"
-                className="w-[180px] justify-start font-mono text-sm"
+                className="w-full justify-start text-sm"
                 aria-label="Filter appointments by date"
               >
                 <CalendarIcon className="mr-2 size-4" />

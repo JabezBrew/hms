@@ -92,19 +92,22 @@ function ChangeForm({ access, current, mode, command, reload }) {
         <Textarea id={`${field}-description`} rows={3} maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} />
       </div>
       {service ? (
-        <div className="space-y-2">
-          {selection.action === 'assign' ? <p>Category {selection.name}</p> : null}
-          {selection.action === 'clear' ? <p>Category will be removed.</p> : null}
-          {!choosing ? <Button type="button" variant="outline" size="sm" onClick={() => setChoosing(true)}>Choose a category</Button> : null}
-          {current.category_id ? <Button type="button" variant="outline" size="sm"
-            onClick={() => { setChoosing(false); setSelection({ action: 'clear' }); }}>Remove assignment</Button> : null}
-          {choosing || selection.action !== 'retain' ? <Button type="button" variant="outline" size="sm"
-            onClick={() => { setChoosing(false); setSelection({ action: 'retain' }); }}>Keep current assignment</Button> : null}
+        <fieldset className="min-w-0 space-y-2">
+          <legend className="text-sm font-medium">Category</legend>
+          {selection.action === 'assign' ? <p className="text-sm [overflow-wrap:anywhere]">{selection.name}</p> : null}
+          {selection.action === 'clear' ? <p className="text-sm">Category will be removed.</p> : null}
+          <div className="flex flex-wrap gap-2">
+            {!choosing ? <Button type="button" variant="outline" size="sm" onClick={() => setChoosing(true)}>Choose a category</Button> : null}
+            {current.category_id ? <Button type="button" variant="outline" size="sm"
+              onClick={() => { setChoosing(false); setSelection({ action: 'clear' }); }}>Remove assignment</Button> : null}
+            {choosing || selection.action !== 'retain' ? <Button type="button" variant="outline" size="sm"
+              onClick={() => { setChoosing(false); setSelection({ action: 'retain' }); }}>Keep current assignment</Button> : null}
+          </div>
           {choosing ? <CategoryChoice access={access} onChoose={(row) => {
             setSelection({ action: 'assign', id: row.id, expected_version: row.version, name: row.name });
             setChoosing(false);
           }} /> : null}
-        </div>
+        </fieldset>
       ) : null}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={choosing}>Review changes</Button>

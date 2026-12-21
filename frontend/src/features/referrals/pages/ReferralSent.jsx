@@ -1,9 +1,6 @@
-import User from 'lucide-react/dist/esm/icons/user.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import Search from 'lucide-react/dist/esm/icons/search.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import Send from 'lucide-react/dist/esm/icons/send.js';
 import Eye from 'lucide-react/dist/esm/icons/eye.js';
@@ -15,8 +12,8 @@ import { cn } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ReferralCardHeader, ReferralCounts, ReferralListError, ReferralSearch } from './ReferralListParts';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -166,14 +163,10 @@ function SentReferralsHeader({ referralCount, breachedCount }) {
       title="Sent Referrals"
       description="Track the status of referrals you've sent to specialists"
       actions={(
-        <div className="flex items-center gap-2 flex-wrap justify-end">
-          <span className="badge-chronicle-amber text-base px-3 py-1">
-            {referralCount} Referrals
-          </span>
-          <span className="badge-chronicle-rose text-base px-3 py-1">
-            {breachedCount} SLA Breached
-          </span>
-        </div>
+        <ReferralCounts
+          referralCount={referralCount}
+          breachedCount={breachedCount}
+        />
       )}
     />
   );
@@ -181,39 +174,14 @@ function SentReferralsHeader({ referralCount, breachedCount }) {
 
 function SentReferralStatusCounts({ statusCounts }) {
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-      {Object.entries(statusConfig).map(([status, config]) => {
-        const count = statusCounts[status] || 0;
-        return (
-          <Card key={status} className="bg-card border-border">
-            <CardContent className="pt-4 pb-3">
-              <div className="text-center">
-                <div className="font-mono text-2xl font-bold text-foreground mb-1">
-                  {count}
-                </div>
-                <span className={cn('text-xs px-2 py-0.5 rounded-full', config.badgeClass)}>
-                  {config.label}
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-        );
-      })}
-    </div>
-  );
-}
-
-function SentReferralSearch({ searchQuery, onSearchChange }) {
-  return (
-    <div className="relative">
-      <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 size-4 text-muted-foreground" />
-      <Input
-        placeholder="Search by patient name, MRN, department, or reason..."
-        value={searchQuery}
-        onChange={(e) => onSearchChange(e.target.value)}
-        className="pl-10 bg-card border-border"
-      />
-    </div>
+    <dl aria-label="Referrals shown by status" className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+      {Object.entries(statusConfig).map(([status, config]) => (
+        <div key={status} className="flex items-baseline gap-1.5">
+          <dt className="text-muted-foreground">{config.label}</dt>
+          <dd className="font-mono font-semibold tabular-nums">{statusCounts[status] || 0}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -255,69 +223,13 @@ function SentReferralBadges({ referral }) {
   );
 }
 
-function SentReferralCardHeader({ referral, onViewDetails }) {
-  return (
-    <CardHeader>
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <div className="flex items-center gap-2 mb-2 flex-wrap">
-            <CardTitle className="font-heading text-lg text-foreground">
-              Referral #{referral.referral_number}
-            </CardTitle>
-            <SentReferralBadges referral={referral} />
-          </div>
-          <CardDescription className="space-y-1">
-            <div className="flex items-center gap-4 flex-wrap text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <User className="size-3" />
-                {referral.patientName}
-              </span>
-              {referral.patientMrn && (
-                <span className="font-mono">
-                  MRN: {referral.patientMrn}
-                </span>
-              )}
-              {referral.created_at && (
-                <span className="flex items-center gap-1 font-mono text-xs">
-                  <Calendar className="size-3" />
-                  {format(new Date(referral.created_at), 'MMM dd, yyyy')}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Building2 className="size-3" />
-              <span className="capitalize">
-                {referral.referred_to_department?.replace(/_/g, ' ')}
-              </span>
-              {referral.referred_to_specialty && referral.referred_to_specialty !== referral.referred_to_department && (
-                <span className="opacity-60">
-                  • {referral.referred_to_specialty}
-                </span>
-              )}
-            </div>
-          </CardDescription>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onViewDetails(referral)}
-          className="font-mono text-xs"
-        >
-          <Eye className="size-4 mr-2" />
-          View Details
-        </Button>
-      </div>
-    </CardHeader>
-  );
-}
-
 function SentReferralProgression({ referral }) {
   if (referral.status === 'declined') {
     return (
-      <div className="px-6 py-3 border-t border-border bg-rose-50/50 dark:bg-rose-900/10">
+      <div className="px-4 py-2 border-t border-border bg-rose-50/50 dark:bg-rose-900/10">
         <div className="flex items-center gap-2">
           <XCircle className="size-4 text-rose-500" />
-          <span className="text-sm font-medium text-rose-600 dark:text-rose-400">
+          <span className="text-sm font-medium text-rose-800 dark:text-rose-300">
             Referral Declined
           </span>
           {referral.decline_reason && (
@@ -332,50 +244,26 @@ function SentReferralProgression({ referral }) {
   }
 
   return (
-    <div className="px-6 py-3 border-t border-border bg-muted/30">
-      <div className="flex items-center justify-between">
-        {progressionSteps.map((step, index) => {
-          const StepIcon = step.icon;
-          const currentIndex = getStepIndex(referral.status);
-          const isCompleted = index <= currentIndex;
-          const isCurrent = index === currentIndex;
-
-          return (
-            <div key={step.key} className="flex items-center flex-1">
-              <div className="flex flex-col items-center">
-                <div
-                  className={cn(
-                    'size-8 rounded-full flex items-center justify-center transition-all',
-                    isCompleted
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-muted text-muted-foreground',
-                    isCurrent && 'ring-2 ring-emerald-500/50 ring-offset-2 ring-offset-background'
-                  )}
-                >
-                  <StepIcon className="size-4" />
-                </div>
-                <span
-                  className={cn(
-                    'font-mono text-[10px] mt-1 text-center',
-                    isCompleted ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
-                  )}
-                >
-                  {step.label}
-                </span>
-              </div>
-              {index < progressionSteps.length - 1 && (
-                <div
-                  className={cn(
-                    'flex-1 h-0.5 mx-2 transition-colors',
-                    index < currentIndex ? 'bg-emerald-500' : 'bg-muted'
-                  )}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    <ol aria-label="Referral progress" className="flex flex-wrap items-center gap-x-4 gap-y-1 border-y bg-muted/30 px-4 py-2">
+      {progressionSteps.map((step, index) => {
+        const StepIcon = step.icon;
+        const currentIndex = getStepIndex(referral.status);
+        return (
+          <li
+            key={step.key}
+            aria-current={index === currentIndex ? 'step' : undefined}
+            className={cn(
+              'inline-flex items-center gap-1 text-xs text-muted-foreground',
+              index <= currentIndex && 'text-emerald-800 dark:text-emerald-300',
+              index === currentIndex && 'font-semibold underline underline-offset-4',
+            )}
+          >
+            <StepIcon className="size-3.5" aria-hidden="true" />
+            {step.label}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -383,17 +271,15 @@ function SentReferralStatusPanels({ referral }) {
   return (
     <>
       {referral.status === 'pending' && (
-        <div className="bg-[oklch(0.75_0.18_55_/_0.1)] border border-[oklch(0.75_0.18_55_/_0.3)] rounded-lg p-3">
-          <p className="text-xs text-[oklch(0.75_0.18_55)]">
-            <Clock className="inline size-3 mr-1" />
-            Awaiting specialist response
-          </p>
-        </div>
+        <p className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200">
+          <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+          Awaiting specialist response
+        </p>
       )}
 
       {referral.status === 'accepted' && referral.acceptanceNotes && (
         <div className="bg-[oklch(0.70_0.17_155_/_0.1)] border border-[oklch(0.70_0.17_155_/_0.3)] rounded-lg p-3">
-          <p className="text-xs font-heading font-medium text-[oklch(0.70_0.17_155)] mb-1">
+          <p className="text-xs font-heading font-medium text-emerald-900 dark:text-emerald-200 mb-1">
             Specialist Response:
           </p>
           <p className="text-sm text-foreground">
@@ -404,7 +290,7 @@ function SentReferralStatusPanels({ referral }) {
 
       {referral.status === 'declined' && referral.decline_reason && (
         <div className="bg-[oklch(0.65_0.22_15_/_0.1)] border border-[oklch(0.65_0.22_15_/_0.3)] rounded-lg p-3">
-          <p className="text-xs font-heading font-medium text-[oklch(0.65_0.22_15)] mb-1">
+          <p className="text-xs font-heading font-medium text-rose-900 dark:text-rose-200 mb-1">
             Decline Reason:
           </p>
           <p className="text-sm text-foreground">{referral.decline_reason}</p>
@@ -415,7 +301,7 @@ function SentReferralStatusPanels({ referral }) {
         <div className="space-y-2">
           {!isRustV2ApiMode() && referral.specialist_notes && (
             <div className="bg-[oklch(0.70_0.15_230_/_0.1)] border border-[oklch(0.70_0.15_230_/_0.3)] rounded-lg p-3">
-              <p className="text-xs font-heading font-medium text-[oklch(0.70_0.15_230)] mb-1">
+              <p className="text-xs font-heading font-medium text-sky-900 dark:text-sky-200 mb-1">
                 Specialist Notes:
               </p>
               <p className="text-sm text-foreground whitespace-pre-wrap">
@@ -425,7 +311,7 @@ function SentReferralStatusPanels({ referral }) {
           )}
           {!isRustV2ApiMode() && referral.recommendations && (
             <div className="bg-[oklch(0.70_0.15_230_/_0.1)] border border-[oklch(0.70_0.15_230_/_0.3)] rounded-lg p-3">
-              <p className="text-xs font-heading font-medium text-[oklch(0.70_0.15_230)] mb-1">
+              <p className="text-xs font-heading font-medium text-sky-900 dark:text-sky-200 mb-1">
                 Recommendations:
               </p>
               <p className="text-sm text-foreground whitespace-pre-wrap">
@@ -441,10 +327,20 @@ function SentReferralStatusPanels({ referral }) {
 
 function SentReferralCard({ referral, onViewDetails }) {
   return (
-    <Card className="bg-card border-border animate-chronicle-enter">
-      <SentReferralCardHeader referral={referral} onViewDetails={onViewDetails} />
+    <Card className="animate-chronicle-enter gap-3 py-4 [overflow-wrap:anywhere]">
+      <ReferralCardHeader
+        referral={referral}
+        action={(
+          <Button variant="outline" size="sm" onClick={() => onViewDetails(referral)}>
+            <Eye className="size-4" aria-hidden="true" />
+            View Details
+          </Button>
+        )}
+      >
+        <SentReferralBadges referral={referral} />
+      </ReferralCardHeader>
       <SentReferralProgression referral={referral} />
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-2 px-4">
         <div>
           <p className="text-sm font-heading font-medium text-foreground mb-1 flex items-center gap-1">
             <FileText className="size-3" />
@@ -565,24 +461,24 @@ function ReferralPatientInfoPanel({ referral }) {
     <div className="bg-muted border border-border rounded-lg p-4">
       <h3 className="font-heading font-semibold text-foreground mb-3">Patient Information</h3>
       <div className="space-y-2 text-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <span className="text-muted-foreground">Name:</span>
           <span className="font-semibold text-foreground">{referral.patientName}</span>
         </div>
         {referral.patientMrn && (
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="text-muted-foreground">MRN:</span>
             <span className="font-mono text-foreground">{referral.patientMrn}</span>
           </div>
         )}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <span className="text-muted-foreground">Department:</span>
           <span className="capitalize text-foreground">
             {referral.referred_to_department?.replace(/_/g, ' ')}
           </span>
         </div>
-        {referral.referred_to_specialty && (
-          <div className="flex items-center justify-between">
+        {referral.referred_to_specialty && referral.referred_to_specialty !== referral.referred_to_department && (
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="text-muted-foreground">Specialty:</span>
             <span className="text-foreground">{referral.referred_to_specialty}</span>
           </div>
@@ -623,25 +519,25 @@ function ReferralSpecialistResponsePanel({ referral }) {
       <div className="space-y-3">
         {referral.acceptanceNotes && (
           <div className="bg-[oklch(0.70_0.17_155_/_0.1)] border border-[oklch(0.70_0.17_155_/_0.3)] rounded-lg p-4">
-            <p className="text-sm font-heading font-medium text-[oklch(0.70_0.17_155)] mb-2">Acceptance Notes:</p>
+            <p className="text-sm font-heading font-medium text-emerald-900 dark:text-emerald-200 mb-2">Acceptance Notes:</p>
             <p className="text-sm text-foreground">{referral.acceptanceNotes}</p>
           </div>
         )}
         {referral.decline_reason && (
           <div className="bg-[oklch(0.65_0.22_15_/_0.1)] border border-[oklch(0.65_0.22_15_/_0.3)] rounded-lg p-4">
-            <p className="text-sm font-heading font-medium text-[oklch(0.65_0.22_15)] mb-2">Decline Reason:</p>
+            <p className="text-sm font-heading font-medium text-rose-900 dark:text-rose-200 mb-2">Decline Reason:</p>
             <p className="text-sm text-foreground">{referral.decline_reason}</p>
           </div>
         )}
         {!isRustV2ApiMode() && referral.specialist_notes && (referral.status === 'completed' || !referral.acceptanceNotes) && (
           <div className="bg-[oklch(0.70_0.15_230_/_0.1)] border border-[oklch(0.70_0.15_230_/_0.3)] rounded-lg p-4">
-            <p className="text-sm font-heading font-medium text-[oklch(0.70_0.15_230)] mb-2">Specialist Notes:</p>
+            <p className="text-sm font-heading font-medium text-sky-900 dark:text-sky-200 mb-2">Specialist Notes:</p>
             <p className="text-sm text-foreground whitespace-pre-wrap">{referral.specialist_notes}</p>
           </div>
         )}
         {!isRustV2ApiMode() && referral.recommendations && (
           <div className="bg-[oklch(0.70_0.15_230_/_0.1)] border border-[oklch(0.70_0.15_230_/_0.3)] rounded-lg p-4">
-            <p className="text-sm font-heading font-medium text-[oklch(0.70_0.15_230)] mb-2">Recommendations:</p>
+            <p className="text-sm font-heading font-medium text-sky-900 dark:text-sky-200 mb-2">Recommendations:</p>
             <p className="text-sm text-foreground whitespace-pre-wrap">{referral.recommendations}</p>
           </div>
         )}
@@ -656,13 +552,13 @@ function ReferralTimelinePanel({ referral }) {
       <h3 className="font-heading font-semibold text-foreground mb-3">Timeline</h3>
       <div className="space-y-2 text-sm">
         {referral.created_at && (
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="text-muted-foreground">Created:</span>
             <span className="font-mono text-foreground">{format(new Date(referral.created_at), 'MMM dd, yyyy HH:mm')}</span>
           </div>
         )}
         {referral.updated_at && (
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="text-muted-foreground">Last Updated:</span>
             <span className="font-mono text-foreground">{format(new Date(referral.updated_at), 'MMM dd, yyyy HH:mm')}</span>
           </div>
@@ -681,8 +577,8 @@ function ReferralDetailDialog({
 }) {
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto bg-card border-border">
-        <DialogHeader>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-2xl">
+        <DialogHeader className="pr-5 text-left">
           <DialogTitle className="font-display text-xl">
             Referral #{selectedReferral?.referral_number}
           </DialogTitle>
@@ -692,13 +588,13 @@ function ReferralDetailDialog({
         </DialogHeader>
 
         {selectedReferral && (
-          <div className="space-y-6 py-4">
+          <div className="space-y-4">
             <ReferralDetailStatusBadges referral={selectedReferral} />
-            <ReferralSlaPanel selectedSlaState={selectedSlaState} />
             <ReferralPatientInfoPanel referral={selectedReferral} />
+            <ReferralSlaPanel selectedSlaState={selectedSlaState} />
             <ReferralDetailPanel referral={selectedReferral} />
             <ReferralSpecialistResponsePanel referral={selectedReferral} />
-            {isRustV2ApiMode() && <Button variant="outline" onClick={() => onReviewResponse(selectedReferral)}>Review response in Chronicle</Button>}
+            {isRustV2ApiMode() && <Button variant="outline" className="h-auto whitespace-normal" onClick={() => onReviewResponse(selectedReferral)}>Review response in Chronicle</Button>}
             <ReferralTimelinePanel referral={selectedReferral} />
           </div>
         )}
@@ -717,7 +613,7 @@ const ReferralSent = () => {
   const [selectedReferral, setSelectedReferral] = useState(null);
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
 
-  const { data: sentData, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useReferralsSent();
+  const { data: sentData, isLoading, isError, isFetching, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useReferralsSent();
   const { data: slaDashboard } = useReferralSlaDashboard();
 
   const normalizedReferrals = useMemo(
@@ -741,13 +637,13 @@ const ReferralSent = () => {
   }, [normalizedReferrals, searchQuery]);
 
   const statusCounts = useMemo(() => {
-    return normalizedReferrals.reduce((acc, referral) => {
+    return filteredReferrals.reduce((acc, referral) => {
       acc[referral.status] = (acc[referral.status] || 0) + 1;
       return acc;
     }, {});
-  }, [normalizedReferrals]);
+  }, [filteredReferrals]);
 
-  const breachedCount = slaDashboard?.risk_summary?.breached || 0;
+  const breachedCount = slaDashboard?.risk_summary?.breached;
 
   const shouldFetchSelectedSla = Boolean(
     detailDialogOpen &&
@@ -773,23 +669,27 @@ const ReferralSent = () => {
   return (
     <PageShell>
       <SentReferralsHeader
-        referralCount={filteredReferrals.length}
+        referralCount={isError && !sentData ? null : filteredReferrals.length}
         breachedCount={breachedCount}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
-        <SentReferralStatusCounts statusCounts={statusCounts} />
+      <div className="space-y-4 p-4 sm:p-6">
+        {(!isError || sentData) && <SentReferralStatusCounts statusCounts={statusCounts} />}
 
-        <SentReferralSearch
+        {isError && <ReferralListError onRetry={refetch} isFetching={isFetching} />}
+        <ReferralSearch
+          includeDepartment
           searchQuery={searchQuery}
           onSearchChange={updateSearch}
         />
 
-        <SentReferralList
-          referrals={filteredReferrals}
-          hasActiveFilters={hasActiveFilters}
-          onViewDetails={handleViewDetails}
-        />
+        {(!isError || sentData) && (
+          <SentReferralList
+            referrals={filteredReferrals}
+            hasActiveFilters={hasActiveFilters}
+            onViewDetails={handleViewDetails}
+          />
+        )}
         {hasNextPage && <Button variant="outline" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>Load more referrals</Button>}
 
         <ReferralDetailDialog

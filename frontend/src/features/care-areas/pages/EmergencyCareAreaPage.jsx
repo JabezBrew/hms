@@ -1,5 +1,3 @@
-import Activity from 'lucide-react/dist/esm/icons/activity.js';
-import Siren from 'lucide-react/dist/esm/icons/siren.js';
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
 import { Link } from 'react-router-dom';
 
@@ -9,11 +7,7 @@ import { useTriageQueue } from '@/hooks/useVisitQueries';
 import { useAuth } from '@/lib/auth';
 import { canStartIntake, canUseEmergencyEncounters } from '@/shared/lib/features';
 
-import {
-  CareAreaCard,
-  CareAreaGrid,
-  CareAreaScaffold,
-} from '../components/CareAreaScaffold';
+import { CareAreaScaffold } from '../components/CareAreaScaffold';
 import {
   CareAreaSection,
   EmergencyQueueTable,
@@ -26,6 +20,7 @@ export default function EmergencyCareAreaPage() {
   const {
     data: triageQueue,
     isLoading,
+    isFetching,
     error,
     refetch,
   } = useTriageQueue({ status: 'waiting', page_size: 25 });
@@ -34,62 +29,47 @@ export default function EmergencyCareAreaPage() {
   return (
     <CareAreaScaffold
       title="Emergency"
-      description="Triage and emergency patient flow"
       breadcrumb={{ label: 'Emergency', path: '/care-areas/emergency' }}
       actions={(
-        <Button asChild size="sm" className="font-mono text-xs">
-          <Link to="/triage">Open triage</Link>
-        </Button>
+        <>
+          <Button asChild size="sm">
+            <Link to="/triage">Open triage</Link>
+          </Button>
+          {canIntake && moduleGate.patientRegistrationEnabled && moduleGate.patientChronicleEnabled && (
+            <Button asChild size="sm" variant="outline">
+              <Link to="/patients/find-or-register?intent=emergency" aria-label="Add Walk-In, start emergency registration">
+                <UserPlus aria-hidden="true" />Add Walk-In
+              </Link>
+            </Button>
+          )}
+          {moduleGate.emergencyEncountersEnabled && moduleGate.outpatientEncountersEnabled && canUseEmergencyEncounters(user, 'encounter.view') && (
+            <Button asChild size="sm" variant="outline">
+              <Link to="/encounters?tab=emergency" aria-label="Open list Emergency Encounters">Emergency Encounters</Link>
+            </Button>
+          )}
+        </>
       )}
     >
-      <CareAreaGrid>
-        <CareAreaCard
-          title="Triage Queue"
-          description="Waiting triage, acuity, assignment"
-          to="/triage"
-          icon={Siren}
-          actionLabel="Open queue"
-        />
-        {canIntake && moduleGate.patientRegistrationEnabled && moduleGate.patientChronicleEnabled ? (
-          <CareAreaCard
-            title="Add Walk-In"
-            description="Find or register an emergency patient"
-            to="/patients/find-or-register?intent=emergency"
-            icon={UserPlus}
-            actionLabel="Start"
-          />
-        ) : null}
-        {moduleGate.emergencyEncountersEnabled && moduleGate.outpatientEncountersEnabled && canUseEmergencyEncounters(user, 'encounter.view') ? (
-          <CareAreaCard
-            title="Emergency Encounters"
-            description="Current emergency encounter list"
-            to="/encounters?tab=emergency"
-            icon={Activity}
-            actionLabel="Open list"
-          />
-        ) : null}
-      </CareAreaGrid>
-
       <CareAreaSection
         title="Emergency Queue"
-        description="Waiting triage patients ordered by arrival"
+        description={triageQueue?.next ? `Showing ${triageEntries.length} waiting for triage. Open triage for more.` : 'Waiting for triage, by arrival'}
         action={(
-          <Button type="button" size="sm" variant="outline" className="font-mono text-xs" onClick={() => refetch()}>
-            Refresh
+          <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+            {isFetching && !isLoading ? 'Refreshing…' : 'Refresh'}
           </Button>
         )}
       >
         {isLoading ? (
-          <p className="px-4 py-8 text-sm text-muted-foreground">Loading emergency queue</p>
+          <p role="status" className="px-4 py-8 text-sm text-muted-foreground">Loading emergency queue…</p>
         ) : error ? (
           <div className="space-y-3 px-4 py-6">
-            <p className="text-sm text-muted-foreground">{error.message || 'Emergency queue could not be loaded.'}</p>
+            <p role="alert" className="text-sm text-muted-foreground">Emergency queue could not be loaded.</p>
             <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
               Retry
             </Button>
           </div>
         ) : (
-          <EmergencyQueueTable entries={triageEntries} />
+          <EmergencyQueueTable entries={triageEntries} emptyLabel="No patients waiting for triage" />
         )}
       </CareAreaSection>
     </CareAreaScaffold>

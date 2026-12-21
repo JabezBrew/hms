@@ -120,7 +120,7 @@ const AppointmentDetail = ({ appointmentId, onBack }) => {
   const actionState = getAppointmentActionState(appointment, isRustV2ApiMode());
 
   return (
-    <div className="space-y-6 animate-chronicle-enter">
+    <div className="@container min-w-0 space-y-3 p-3 sm:p-4 lg:p-5 animate-chronicle-enter [overflow-wrap:anywhere]">
       <AppointmentDetailHeader
         actionState={actionState}
         appointment={appointment}
@@ -128,6 +128,7 @@ const AppointmentDetail = ({ appointmentId, onBack }) => {
         cancelAppointmentMutation={cancelAppointmentMutation}
         deleteMutation={deleteMutation}
         onBack={handleBack}
+        onNavigate={navigate}
         onCancelAppointment={handleCancelAppointment}
         onDelete={handleDelete}
         onEdit={handleEdit}
@@ -139,13 +140,7 @@ const AppointmentDetail = ({ appointmentId, onBack }) => {
         updateStatusMutation={updateStatusMutation}
       />
 
-      <AppointmentDetailContent
-        appointment={appointment}
-        onNavigate={navigate}
-        patient={patient}
-        practitioner={practitioner}
-        timeRange={timeRange}
-      />
+      <AppointmentDetailContent appointment={appointment} rustV2Mode={actionState.rustV2Mode} />
       {isRustV2ApiMode() && appointment.series_id && <Link to={`/appointments/series/${appointment.series_id}`} className="inline-flex rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">Review appointment group</Link>}
     </div>
   );

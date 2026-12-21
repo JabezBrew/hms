@@ -164,7 +164,8 @@ function createBatchColumns({
     {
       key: 'period',
       header: rustV2Mode ? 'Batch' : 'Period',
-      width: '260px',
+      width: '190px',
+      cellClassName: '[overflow-wrap:anywhere]',
       render: (row) => (
         <div>
           <p className="font-mono text-sm text-foreground">
@@ -179,13 +180,13 @@ function createBatchColumns({
     {
       key: 'status',
       header: 'Status',
-      width: '140px',
+      width: '168px',
       render: (row) => <BatchStatusBadge status={row.status} recordOnly={rustV2Mode} />,
     },
     {
       key: 'claim_count',
       header: 'Claims',
-      width: '110px',
+      width: '86px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
@@ -295,7 +296,7 @@ function createExportColumns({ exportDownloadsAvailable, exportsQuery }) {
     {
       key: 'created_at',
       header: 'Created',
-      width: '200px',
+      width: '158px',
       render: (row) => (
         <div>
           <p className="font-mono text-sm text-foreground">{formatDate(row.created_at)}</p>
@@ -308,9 +309,9 @@ function createExportColumns({ exportDownloadsAvailable, exportsQuery }) {
     {
       key: 'batch',
       header: 'Batch',
-      width: '220px',
+      width: '185px',
       render: (row) => (
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
           {row.batch}
         </span>
       ),
@@ -321,18 +322,14 @@ function createExportColumns({ exportDownloadsAvailable, exportsQuery }) {
       width: '140px',
       render: (row) => <ExportStatusBadge status={row.status} />,
     },
-    {
+    ...(exportDownloadsAvailable ? [{
       key: 'actions',
       header: 'Actions',
-      width: '220px',
+      width: '150px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
-      render: (row) => (
-        exportDownloadsAvailable ? (
-          <ExportDownloadButton row={row} exportsQuery={exportsQuery} />
-        ) : null
-      ),
-    },
+      render: (row) => <ExportDownloadButton row={row} exportsQuery={exportsQuery} />,
+    }] : []),
   ];
 }
 
@@ -373,7 +370,7 @@ function createRemittanceColumns({ rustV2Mode, setLinesPage, setLinesDialog }) {
     {
       key: 'created_at',
       header: 'Created',
-      width: '200px',
+      width: '158px',
       render: (row) => (
         <div>
           <p className="font-mono text-sm text-foreground">{formatDate(row.created_at)}</p>
@@ -655,12 +652,7 @@ export default function NhisClaimsArPage() {
   return (
     <PageShell>
       <PageHeader
-        title={(
-          <span className="flex items-center gap-3">
-            <FileSpreadsheet className="size-7 text-[oklch(0.70_0.15_230)]" />
-            NHIS Claims + AR
-          </span>
-        )}
+        title="NHIS Claims + AR"
         description={rustV2Mode ? 'Claim batches, internal export records, and receivables.' : 'Claim batching, export, remittance posting, and insurance receivables.'}
         actions={(
           <Button
@@ -674,14 +666,14 @@ export default function NhisClaimsArPage() {
         )}
       />
 
-      <div className="p-4 sm:p-6">
+      <div className="p-4 sm:px-6">
         {error && <Alert variant="destructive" className="mb-4">
           <AlertTitle>NHIS records could not be refreshed</AlertTitle>
           <AlertDescription className="flex flex-col items-start gap-2"><p>The last loaded records are shown. Refresh successfully before creating another batch or export record.</p><Button type="button" variant="outline" size="sm" onClick={handleRefresh}>Retry NHIS refresh</Button></AlertDescription>
         </Alert>}
         <Tabs value={tab} onValueChange={setTab}>
           <div ref={tabsHeader}>
-            <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full sm:w-auto">
+            <TabsList className="flex h-auto w-full flex-wrap gap-1 sm:w-fit">
               <TabsTrigger value="batches" className="font-mono text-xs">Batches</TabsTrigger>
               <TabsTrigger value="exports" className="font-mono text-xs">{rustV2Mode ? 'Export records' : 'Exports'}</TabsTrigger>
               <TabsTrigger value="remittances" className="font-mono text-xs">Remittances</TabsTrigger>
@@ -807,7 +799,7 @@ function BatchesTab({
   canJumpToPage,
 }) {
   return (
-    <TabsContent value="batches" className="mt-6 space-y-6">
+    <TabsContent value="batches" className="mt-4 space-y-4">
       {periodBatchCreationAvailable ? (
         <CreateBatchSection
           periodStart={periodStart}
@@ -818,8 +810,8 @@ function BatchesTab({
           setBatchNotes={setBatchNotes}
           createBatchMutation={createBatchMutation}
         />
-      ) : <section className="flex flex-col items-start gap-3 rounded-lg border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div><h2 className="font-display text-lg">Create a batch from selected claims</h2><p className="text-sm text-muted-foreground">{selectedBatchCreationAvailable ? 'Review and select draft or ready claims from a single page before saving a draft batch.' : 'Creating batches requires NHIS claims management permission. Existing batches remain available for review.'}</p></div>
+      ) : <section className="flex flex-wrap items-center justify-between gap-3 [&>div]:min-w-0 [&>div]:flex-[1_1_18rem]">
+        <div><h2 className="font-display text-lg">New claim batch</h2><p className="text-sm text-muted-foreground">{selectedBatchCreationAvailable ? 'Select draft or ready claims from one page to create a draft batch.' : 'Creating batches requires NHIS claims management permission. Existing batches remain available for review.'}</p></div>
         {selectedBatchCreationAvailable && <Button type="button" onClick={onCreateSelectedBatch} disabled={batchCreationDisabled}>Select claims for batch</Button>}
       </section>}
 
@@ -925,7 +917,7 @@ function ExportsTab({
   canJumpToPage,
 }) {
   return (
-    <TabsContent value="exports" className="mt-6 space-y-6">
+    <TabsContent value="exports" className="mt-4 space-y-4">
       {!exportDownloadsAvailable && (
         <Alert><AlertTitle>Internal export records</AlertTitle><AlertDescription>Records confirm a saved batch summary. They do not generate a file or submit claims to NHIS.</AlertDescription></Alert>
       )}
@@ -935,6 +927,7 @@ function ExportsTab({
         emptyText={exportDownloadsAvailable ? 'No export jobs found.' : 'No export records found.'}
         rows={exportJobs}
         columns={exportColumns}
+        stickyColumn={2}
         page={exportPage}
         data={exportsData}
         pageSize={20}
@@ -962,7 +955,7 @@ function RemittancesTab({
   canJumpToPage,
 }) {
   return (
-    <TabsContent value="remittances" className="mt-6 space-y-6">
+    <TabsContent value="remittances" className="mt-4 space-y-4">
       {remittanceFileImportAvailable ? (
         <ImportRemittanceSection
           selectedPayer={selectedPayer}
@@ -984,6 +977,7 @@ function RemittancesTab({
         emptyText="No remittance imports found."
         rows={remittanceJobs}
         columns={remittanceColumns}
+        stickyColumn={2}
         page={remittancePage}
         data={remittancesData}
         pageSize={20}
@@ -1077,6 +1071,7 @@ function PaginatedTableSection({
   emptyText,
   rows,
   columns,
+  stickyColumn = 1,
   page,
   data,
   pageSize,
@@ -1084,16 +1079,18 @@ function PaginatedTableSection({
   canJumpToPage,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className="flex items-center justify-between mb-4">
+    <section className="min-w-0">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
         <h2 className="font-display text-lg text-foreground">{title}</h2>
-        <p className="font-mono text-xs text-muted-foreground">{total} total</p>
+        <p className="text-sm tabular-nums text-muted-foreground">
+          {data?.count_exact === false || data?.total_is_lower_bound ? `At least ${total}` : `${total} total`}
+        </p>
       </div>
 
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">{emptyText}</p>
       ) : (
-        <VirtualizedTable rows={rows} columns={columns} threshold={50} />
+        <VirtualizedTable stickyColumn={stickyColumn} rows={rows} columns={columns} threshold={50} />
       )}
 
       <BillingPagination
@@ -1122,7 +1119,7 @@ function UnavailableNotice({ label, description }) {
 function ClaimReceivablesTab() {
   return (
     <TabsContent value="ar" className="mt-6">
-      <section className="flex flex-col items-start gap-3 rounded-lg border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
+      <section className="flex flex-wrap items-center justify-between gap-3 [&>div]:min-w-0 [&>div]:flex-[1_1_18rem]">
         <div>
           <h2 className="font-display text-lg">Claim receivables</h2>
           <p className="text-sm text-muted-foreground">Open a claim to review its payer receivable, patient liability, and write-offs. Aggregate aging and DSO are unavailable.</p>
@@ -1135,7 +1132,7 @@ function ClaimReceivablesTab() {
 
 function ArTab({ arBasis, setArBasis, aging, dso, queue }) {
   return (
-    <TabsContent value="ar" className="mt-6 space-y-6">
+    <TabsContent value="ar" className="mt-4 space-y-4">
       <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3 flex-col sm:flex-row">
           <div>

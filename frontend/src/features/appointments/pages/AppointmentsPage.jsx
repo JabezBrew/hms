@@ -209,7 +209,7 @@ const AppointmentsPage = () => {
   ) : sessionsLoading ? (
     <PageState variant="loading" fullHeight={false} className="min-h-0 rounded-md border border-border" />
   ) : (
-    <SessionRows sessions={rows} overlaps={overlaps} emptyTitle="No sessions today" targetClinicId={targetClinicId} />
+    <SessionRows sessions={rows} clinics={clinics} overlaps={overlaps} emptyTitle="No sessions today" targetClinicId={targetClinicId} />
   );
 
   return (
@@ -217,7 +217,6 @@ const AppointmentsPage = () => {
       {pageMeta}
       <PageHeader
         title="Schedule"
-        description="Appointments, sessions, arrivals, and waitlist demand"
         meta={todayDate}
         size="lg"
         actions={(
@@ -228,7 +227,7 @@ const AppointmentsPage = () => {
         )}
       />
 
-      <div className="space-y-6 p-6">
+      <div className="@container min-w-0 space-y-3 p-3 sm:p-4 lg:p-5">
         <AppointmentMetrics
           remainingCapacity={sessionsLoading || sessionsFailed ? '—' : remainingCapacity}
           sessionCount={sessionsLoading || sessionsFailed ? '—' : sessions.length}
@@ -236,47 +235,47 @@ const AppointmentsPage = () => {
           capacityIcon={UsersRound}
         />
 
-        <Tabs value={view} onValueChange={setView} className="w-full">
-          <TabsList aria-label="Schedule views" className="h-auto w-full flex-wrap gap-1 rounded-md border border-border bg-card p-1">
-            <TabsTrigger value="today" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+        <Tabs value={view} onValueChange={setView} className="w-full min-w-0 gap-4">
+          <TabsList aria-label="Schedule views" className="h-auto w-full flex-wrap gap-1 rounded-md [&_svg]:hidden @3xl:[&_svg]:block">
+            <TabsTrigger value="today" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <Clock className="size-4" />
               Today
             </TabsTrigger>
-            <TabsTrigger value="appointments" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+            <TabsTrigger value="appointments" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <Calendar className="size-4" />
               Appointments
             </TabsTrigger>
-            <TabsTrigger value="sessions" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+            <TabsTrigger value="sessions" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <Plus className="size-4" />
               Sessions
             </TabsTrigger>
-            <TabsTrigger value="templates" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+            <TabsTrigger value="templates" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <RefreshCw className="size-4" />
               Templates
             </TabsTrigger>
-            <TabsTrigger value="waitlist" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+            <TabsTrigger value="waitlist" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <ListChecks className="size-4" />
               Waitlist
             </TabsTrigger>
-            <TabsTrigger value="exceptions" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+            <TabsTrigger value="exceptions" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <CircleOff className="size-4" />
               Exceptions
             </TabsTrigger>
-            <TabsTrigger value="services" className="h-auto gap-1.5 rounded-sm px-2 py-2 text-sm">
+            <TabsTrigger value="services" className="h-auto gap-1.5 rounded-sm px-2 py-1.5 text-sm">
               <Settings className="size-4" />
               Services
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="today" className="animate-chronicle-enter space-y-6 pt-6">
+          <TabsContent value="today" className="animate-chronicle-enter min-w-0 space-y-4">
             {todayRows}
           </TabsContent>
 
-          <TabsContent value="appointments" className="animate-chronicle-enter pt-6">
+          <TabsContent value="appointments" className="animate-chronicle-enter min-w-0">
             <AppointmentList />
           </TabsContent>
 
-          <TabsContent value="sessions" className="animate-chronicle-enter space-y-6 pt-6">
+          <TabsContent value="sessions" className="animate-chronicle-enter min-w-0 space-y-4">
             <SessionForm
               form={sessionForm}
               clinics={clinics}
@@ -290,7 +289,7 @@ const AppointmentsPage = () => {
             {todayRows}
           </TabsContent>
 
-          <TabsContent value="templates" className="animate-chronicle-enter space-y-6 pt-6">
+          <TabsContent value="templates" className="animate-chronicle-enter min-w-0 space-y-4">
             <SchedulingTemplatesPanel
               clinics={clinics}
               services={services}
@@ -298,7 +297,7 @@ const AppointmentsPage = () => {
             />
           </TabsContent>
 
-          <TabsContent value="waitlist" className="animate-chronicle-enter pt-6">
+          <TabsContent value="waitlist" className="animate-chronicle-enter min-w-0">
             <AppointmentWaitlist
               targetEntryId={targetWaitlistId}
               onPromote={(entry) => {
@@ -309,7 +308,7 @@ const AppointmentsPage = () => {
             />
           </TabsContent>
 
-          <TabsContent value="exceptions" className="animate-chronicle-enter space-y-6 pt-6">
+          <TabsContent value="exceptions" className="animate-chronicle-enter min-w-0 space-y-4">
             <ExceptionForm
               form={exceptionForm}
               sessions={sessions}
@@ -327,7 +326,7 @@ const AppointmentsPage = () => {
             )}
           </TabsContent>
 
-          <TabsContent value="services" className="animate-chronicle-enter pt-6">
+          <TabsContent value="services" className="animate-chronicle-enter min-w-0">
             <BookableServicesPanel services={services} isLoading={servicesLoading} />
           </TabsContent>
         </Tabs>

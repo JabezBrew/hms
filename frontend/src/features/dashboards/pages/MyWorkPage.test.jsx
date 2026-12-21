@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MyWorkPage from './MyWorkPage';
+import ProviderDashboard from './ProviderDashboard';
 
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 const actor = {
@@ -10,10 +11,11 @@ const actor = {
   accessContext: { features: ['wards', 'appointments', 'patients'], patient_visibility: ['demographics'] },
 };
 const probe = vi.hoisted(() => ({ clinic: vi.fn(), work: vi.fn(), canUse: vi.fn() }));
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor }) }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor, facilityCode: 'TEST' }) }));
 vi.mock('@/features/dashboards/hooks', () => ({
   useDashboardModuleGates: () => ({
     hasFeatureMap: true,
+    appointmentsEnabled: true,
     isResolving: false,
     canUse: probe.canUse,
   }),
@@ -34,6 +36,14 @@ describe('My Work access', () => {
   afterEach(() => {
     window.__HMS_RUNTIME_CONFIG__ = runtime;
     vi.clearAllMocks();
+  });
+  it('uses the assigned work preview and permitted schedule actions on the provider dashboard', () => {
+    probe.work.mockReturnValue({ data: { inpatient: { assigned_wards: [{ ward_id: 'w1', ward_name: 'Synthetic Ward' }] } } });
+    render(<MemoryRouter><ProviderDashboard /></MemoryRouter>);
+    expect(screen.getByText('Synthetic Ward')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Schedule' })).toHaveAttribute('href', '/appointments');
+    expect(screen.queryByText('New Appointment')).not.toBeInTheDocument();
+    expect(screen.queryByText(/tasks pending/)).not.toBeInTheDocument();
   });
   it('lets registration-only facilities reach Patient Directory without Chronicle', () => {
     probe.canUse.mockImplementation((features) => features.every((feature) => feature === 'patient_registration'));

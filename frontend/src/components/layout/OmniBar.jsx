@@ -37,7 +37,7 @@ export function OmniBar({ clinical = false }) {
         <header className={cn("fixed inset-x-0 top-0 z-50 flex w-full items-center border-b border-border/70 px-2 lg:gap-3 lg:px-5", clinical
             ? "h-14 gap-1 bg-[#153e35] text-white dark:bg-[#102f28] [&_button]:text-white [&_button:hover]:bg-white/15 [&_button:focus-visible]:ring-white [&_button_svg]:text-white"
             : "h-16 gap-2 bg-background/95 backdrop-blur-sm")}>
-            <SidebarTrigger className={cn("rounded-[10px] hover:bg-accent hover:text-foreground", !clinical && 'text-muted-foreground')} />
+            <SidebarTrigger aria-keyshortcuts="Meta+B Control+B" title="Toggle navigation" className={cn("rounded-[10px] hover:bg-accent hover:text-foreground", !clinical && 'text-muted-foreground')} />
             {clinical && <ChronicleNavigation />}
 
             <div className="@container flex min-w-16 max-w-xl flex-1 items-center justify-center gap-1 lg:gap-2">

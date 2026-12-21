@@ -112,6 +112,15 @@ export function prefetchChronicleWorkspaceResources(
   }
 }
 
+function panelIdentity(patient, patientId) {
+  const local = patient?.local_data;
+  if (!patientId || (local?.id || patient?.id) !== patientId || (patient?.id && patient.id !== patientId)) return {};
+  return {
+    patientName: patient.name || patient.display_name || local?.name,
+    patientCode: local?.medical_record_number || patient.medical_record_number || patient.mrn,
+  };
+}
+
 export function buildChronicleWorkspaceProps(workspaceId, context) {
   if (!isChronicleWorkspace(workspaceId) || !context) {
     return null;
@@ -149,7 +158,7 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
 
   switch (workspaceId) {
     case 'configuredCharts':
-      return { open: true, onClose, patientId, encounterId: selectedEncounterId, admissionId: selectedAdmissionId, allHistory: chronicleAllHistory === true, canManage: context.clinicalPermissions?.can_add_note === true, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle };
+      return { open: true, onClose, patientId, ...panelIdentity(patient, patientId), encounterId: selectedEncounterId, admissionId: selectedAdmissionId, allHistory: chronicleAllHistory === true, canManage: context.clinicalPermissions?.can_add_note === true, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle };
     case 'admissionMove':
       return { open: true, onClose, patient, selectedAdmissionId: selectedAdmissionId || null, requestedAdmissionId: context.requestedMoveAdmissionId || null, allHistory: chronicleAllHistory === true, placementRevision: !context.requestedMoveAdmissionId || context.requestedMoveAdmissionId === selectedAdmissionId ? context.selectedPlacementRevision ?? null : null, onMoved: context.onAdmissionMoved };
     case 'copilot':
@@ -220,7 +229,7 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         open: true,
         onClose,
         patientId,
-        patientName: patient?.name || patient?.display_name || patient?.local_data?.name,
+        ...panelIdentity(patient, patientId),
         workspaceReturnFocus: context.workspaceReturnFocus,
         workspaceFocusCycle: context.workspaceFocusCycle,
       };

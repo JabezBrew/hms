@@ -27,8 +27,8 @@ export default function PharmacyDispensingPage() {
       />
 
       {/* Main Content */}
-      <div className="px-4 sm:px-6 py-6">
-        <div className="mx-auto max-w-7xl space-y-6">
+      <div className="px-4 sm:px-6 py-4">
+        <div className="mx-auto max-w-7xl space-y-4">
           {isRustV2ApiMode() && <Suspense fallback={null}>
             <TakeHomeDischargeSupply pharmacy discharge={discharge} />
           </Suspense>}

@@ -67,6 +67,20 @@ describe('care area work tables', () => {
     );
 
     expect(screen.getByText('Dr Assigned')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Disposition' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Location' })).toBeNull();
     expect(screen.getByRole('link', { name: /chronicle/i })).toHaveAttribute('href', '/patients/patient-1?visit=encounter-1');
+  });
+
+  it('preserves explicit emergency context without assuming a disposition for other patients', () => {
+    renderWithRouter(
+      <EmergencyQueueTable entries={[
+        { id: 'triage-1', patient_id: 'patient-1', location: 'Bay 1', disposition: 'under_review' },
+        { id: 'triage-2', patient_id: 'patient-2' },
+      ]} />,
+    );
+    expect(screen.getByText('Bay 1')).toBeVisible();
+    expect(screen.getByText('Under Review')).toBeVisible();
+    expect(screen.queryByText('Pending')).toBeNull();
   });
 });

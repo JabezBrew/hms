@@ -25,6 +25,24 @@ async function choose(user, field, option) {
   await user.click(screen.getByRole('option', { name: option }));
 }
 
+it('identifies the patient once and distinguishes historical and current labels before collection', () => {
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  const specimenOrder = {
+    ...order, patient_mrn: 'SYN-101', patient_name: 'SYN-101',
+    order_tests: [
+      { test: { name: 'Test A', ordered_definition: { state: 'captured' } } },
+      { test: { name: 'Test B', ordered_definition: { state: 'legacy_unknown' } } },
+    ],
+  };
+  render(<SpecimenCollectionDialog open order={specimenOrder} onOpenChange={vi.fn()} />);
+  expect(screen.getAllByText(/SYN-101/)).toHaveLength(1);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('Order LAB-01');
+  expect(dialog).toHaveTextContent('MRN: SYN-101');
+  expect(dialog).toHaveTextContent('Test A, Current label: Test B (historical definition not recorded)');
+  expect(calls.create).not.toHaveBeenCalled();
+});
+
 it('records only the native collection fields with one command', async () => {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
   const user = userEvent.setup();

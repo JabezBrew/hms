@@ -1,14 +1,12 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import { formatBillingListCount } from '../billingListCount';
-import Wallet from 'lucide-react/dist/esm/icons/wallet.js';
+import { useBillingListParams } from '../hooks/useBillingListParams';
 import Flag from 'lucide-react/dist/esm/icons/flag.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
-import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
-import { useMemo, useState, useCallback, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useMemo, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
@@ -18,6 +16,7 @@ import { useAuthScope } from '@/features/auth/useAuthScope';
 import { userHasCapability } from '@/shared/lib/access';
 import { useDebounce } from '@/hooks/use-debounce';
 import { VirtualizedTable } from '@/components/ui/VirtualizedTable';
+import { OpenCashDrawerForm } from '../components/OpenCashDrawerForm';
 import { CloseCashSessionDialog } from '../components/CloseCashSessionDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -80,27 +79,26 @@ function createCashSessionColumns({
   return [
     {
       key: 'opened_at',
-      header: 'Opened',
-      width: '220px',
+      header: 'Drawer / Opened',
+      width: '192px',
       render: (row) => (
         <div>
-          <p className="font-mono text-sm text-foreground">{formatDateTime(row.opened_at)}</p>
-          <p className="font-mono text-xs text-muted-foreground">
-            Opened by {row.opened_by_name || '—'}
-          </p>
+          <p className="break-words text-sm font-medium">{row.drawer_code || 'Cash drawer'}</p>
+          <p className="font-mono text-xs">{formatDateTime(row.opened_at)}</p>
+          <p className="break-words text-xs text-muted-foreground">{row.opened_by_display_name || row.opened_by_name || '—'}</p>
         </div>
       ),
     },
     {
       key: 'status',
       header: 'Status',
-      width: '120px',
+      width: '104px',
       render: (row) => <CashSessionStatusBadge status={row.status} />,
     },
     {
       key: 'cash',
       header: 'Expected Cash',
-      width: '140px',
+      width: '120px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
@@ -112,7 +110,7 @@ function createCashSessionColumns({
     {
       key: 'counted',
       header: 'Counted',
-      width: '140px',
+      width: '120px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
@@ -124,7 +122,7 @@ function createCashSessionColumns({
     {
       key: 'variance',
       header: 'Variance',
-      width: '140px',
+      width: '120px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
@@ -139,7 +137,7 @@ function createCashSessionColumns({
     {
       key: 'flag',
       header: 'Flag',
-      width: '120px',
+      width: '104px',
       render: (row) => (
         row.is_flagged ? (
           <span className="inline-flex items-center gap-1 font-mono text-xs px-2 py-1 rounded badge-chronicle-rose">
@@ -154,13 +152,13 @@ function createCashSessionColumns({
     {
       key: 'actions',
       header: 'Actions',
-      width: '160px',
+      width: '190px',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (row) => (
-        <div className="flex justify-end gap-1">
+        <div className="flex flex-wrap justify-end gap-1">
           {onMovements ? (
-            <Button variant="ghost" size="sm" className="font-mono text-xs h-8 px-2" onClick={() => onMovements(row)}>
+            <Button variant="ghost" size="sm" className="text-xs h-8 px-2" onClick={() => onMovements(row)}>
               Movements
             </Button>
           ) : null}
@@ -168,7 +166,7 @@ function createCashSessionColumns({
             <Button
               variant="ghost"
               size="sm"
-              className="font-mono text-xs h-8 px-2"
+              className="text-xs h-8 px-2"
               onClick={() => onReviewSession(row)}
             >
               Review
@@ -183,15 +181,8 @@ function createCashSessionColumns({
 function CashSessionsHeader({ onBack, onRefresh }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <span className="p-3 rounded-xl bg-primary/10">
-            <Wallet className="size-6 text-primary" />
-          </span>
-          Cash Sessions
-        </span>
-      )}
-      description="Cash controls and close-of-day reconciliation"
+      title="Cash Sessions"
+      description="Open a drawer or reconcile counted cash."
       actions={(
         <div className="flex items-center gap-2">
           <Button
@@ -217,24 +208,11 @@ function CashSessionsHeader({ onBack, onRefresh }) {
   );
 }
 
-function CurrentSessionStatus({ currentSession }) {
-  return currentSession ? (
-    <span className="inline-flex items-center gap-2 font-mono text-xs px-2.5 py-1 rounded badge-chronicle-amber">
-      <AlertTriangle className="size-3.5" />
-      Open
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-2 font-mono text-xs px-2.5 py-1 rounded bg-muted text-muted-foreground">
-      <CheckCircle className="size-3.5" />
-      None
-    </span>
-  );
-}
-
 function CurrentSessionSection({
   closeCashSessionMutation,
   currentSession,
   currentTotalsData,
+  scope,
   onOpenSession,
   onOpenCloseDialog,
   openCashSessionMutation,
@@ -242,56 +220,47 @@ function CurrentSessionSection({
   setOpenFloat,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="font-display text-lg text-foreground mb-1">Current Session</h2>
-          <p className="font-mono text-xs text-muted-foreground">
-            Your active cashier session in this facility context.
-          </p>
-        </div>
-        <CurrentSessionStatus currentSession={currentSession} />
-      </div>
-
+    <section className="@container rounded-2xl border border-border bg-card p-4">
       {currentSession ? (
-        <div className="mt-5 grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="rounded-xl bg-muted/20 border border-border/50 p-4">
-            <p className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Opened At</p>
-            <p className="font-mono text-sm text-foreground">{formatDateTime(currentSession.opened_at)}</p>
-            <p className="font-mono text-xs text-muted-foreground mt-2">
-              Float: {formatCurrency(currentSession.opening_float_amount)}
-            </p>
+        <div className="grid items-center gap-4 @[34rem]:grid-cols-[1fr_1fr_auto]">
+          <div className="min-w-0">
+            <h2 className="break-words text-base font-semibold">Current session · {currentSession.drawer_code || 'Cash drawer'}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Opened {formatDateTime(currentSession.opened_at)}</p>
+            <p className="text-sm text-muted-foreground">Opening float <span className="font-mono">{formatCurrency(currentSession.opening_float_amount)}</span></p>
           </div>
-          <div className="rounded-xl bg-muted/20 border border-border/50 p-4">
-            <p className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Expected Cash So Far</p>
-            <p className="font-display text-2xl text-foreground">
-              {formatCurrency(currentTotalsData?.expected_cash_amount || 0)}
+          <div>
+            <p className="text-sm font-medium">Expected cash</p>
+            <p className="font-mono text-xl font-medium">
+              {currentTotalsData?.expected_cash_amount == null ? 'Unavailable' : formatCurrency(currentTotalsData.expected_cash_amount)}
             </p>
-            <p className="font-mono text-xs text-muted-foreground mt-1">
-              Includes float + movements + cash payments
-            </p>
+            <p className="text-xs text-muted-foreground">Includes float, movements and cash payments</p>
           </div>
-          <div className="rounded-xl bg-muted/20 border border-border/50 p-4 flex flex-col justify-between">
-            <div>
-              <p className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Closeout</p>
-              <p className="text-sm text-foreground">
-                Enter counted cash to close and record variance.
-              </p>
-            </div>
-            <Button
-              className="mt-4 font-mono text-xs"
-              disabled={closeCashSessionMutation.isPending}
-              onClick={onOpenCloseDialog}
-            >
-              Close Session
-            </Button>
+          <Button
+            className="justify-self-start"
+            disabled={closeCashSessionMutation.isPending}
+            onClick={onOpenCloseDialog}
+          >
+            Close Session
+          </Button>
+        </div>
+      ) : isRustV2ApiMode() ? (
+        <div className="grid items-center gap-3 @[48rem]:grid-cols-[minmax(12rem,1fr)_2fr]">
+          <div>
+            <h2 className="font-semibold">Start your cash session</h2>
+            <p className="text-sm text-muted-foreground">Choose your drawer and enter the starting cash.</p>
           </div>
+          <OpenCashDrawerForm key={scope} />
         </div>
       ) : (
-        <div className="mt-5 flex flex-col sm:flex-row gap-3 sm:items-end">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 basis-44 self-center">
+            <h2 className="font-semibold">No open cash session</h2>
+            <p className="text-sm text-muted-foreground">Enter the starting cash in the drawer.</p>
+          </div>
           <div className="flex-1 space-y-2">
-            <Label className="font-mono text-xs uppercase tracking-wider">Opening Float (GHS)</Label>
+            <Label htmlFor="cash-opening-float">Opening float (GHS)</Label>
             <Input
+              id="cash-opening-float"
               type="number"
               step="0.01"
               min="0"
@@ -330,47 +299,49 @@ function CashSessionsFilters({
   supportsSearch,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className={cn("grid grid-cols-1 gap-4", supportsSearch || supportsFlagged ? "md:grid-cols-3" : "md:grid-cols-2")}>
+    <section aria-label="Session filters" className="@container">
+      <div className="grid grid-cols-2 items-end gap-3 @[34rem]:grid-cols-[minmax(12rem,1fr)_9rem_10rem]">
         {supportsSearch && (
-          <div className="space-y-2">
-            <Label className="font-mono text-xs uppercase tracking-wider">Search</Label>
+          <div className="col-span-full space-y-1 @[34rem]:col-span-1">
+            <Label htmlFor="session-search">Search</Label>
             <div className="relative">
               <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
               <Input
+                id="session-search"
+                type="search"
                 value={search}
                 onChange={onSearchChange}
-                placeholder="Drawer, notes, staff..."
-                className="pl-9 font-mono"
+                placeholder="Drawer, notes or staff"
+                className="pl-9 text-sm"
               />
             </div>
           </div>
         )}
 
         <div className="space-y-2">
-          <Label className="font-mono text-xs uppercase tracking-wider">Status</Label>
+          <Label htmlFor="session-status">Status</Label>
           <Select value={status} onValueChange={(value) => onFilterChange('status', value)}>
-            <SelectTrigger className="font-mono">
+            <SelectTrigger id="session-status" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all" className="font-mono text-sm">All</SelectItem>
-              <SelectItem value="open" className="font-mono text-sm">Open</SelectItem>
-              <SelectItem value="closed" className="font-mono text-sm">Closed</SelectItem>
+              <SelectItem value="all" className="text-sm">All</SelectItem>
+              <SelectItem value="open" className="text-sm">Open</SelectItem>
+              <SelectItem value="closed" className="text-sm">Closed</SelectItem>
             </SelectContent>
           </Select>
         </div>
 
         {supportsFlagged && (
           <div className="space-y-2">
-            <Label className="font-mono text-xs uppercase tracking-wider">Flagged</Label>
+            <Label htmlFor="session-flagged">Flagged</Label>
             <Select value={flagged} onValueChange={(value) => onFilterChange('flagged', value)}>
-              <SelectTrigger className="font-mono">
+              <SelectTrigger id="session-flagged" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all" className="font-mono text-sm">All</SelectItem>
-                <SelectItem value="flagged" className="font-mono text-sm">Flagged only</SelectItem>
+                <SelectItem value="all" className="text-sm">All</SelectItem>
+                <SelectItem value="flagged" className="text-sm">Flagged only</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -388,9 +359,9 @@ function CashSessionsList({
   sessions,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
+    <section className="bg-card border border-border rounded-2xl p-3">
       <div className="flex items-center justify-between mb-4">
-        <h2 className="font-display text-lg text-foreground">Sessions</h2>
+        <h2 className="text-base font-semibold text-foreground">Sessions</h2>
         <p className="font-mono text-xs text-muted-foreground">
           {formatBillingListCount(sessionsData, 'session')}
         </p>
@@ -402,6 +373,7 @@ function CashSessionsList({
         <VirtualizedTable
           rows={sessions}
           columns={columns}
+          stickyColumn={1}
           threshold={50}
         />
       )}
@@ -480,19 +452,13 @@ export default function CashSessionsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const reviewScope = useAuthScope(user);
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams, { search }] = useBillingListParams('billing:cashSessionFilters');
   const rustV2Mode = isRustV2ApiMode();
 
   const currentPage = parseInt(searchParams.get('page') || '1', 10);
   const status = searchParams.get('status') || 'all';
   const flagged = searchParams.get('flagged') || 'all';
-  const urlSearch = searchParams.get('search') || '';
-  const [search, setSearch] = useState(urlSearch);
   const debouncedSearch = useDebounce(search, 250);
-
-  useEffect(() => {
-    setSearch((current) => (current === urlSearch ? current : urlSearch));
-  }, [urlSearch]);
 
   const filters = useMemo(() => {
     const params = { page: currentPage, page_size: 20 };
@@ -509,7 +475,7 @@ export default function CashSessionsPage() {
     refetch,
   } = useCashSessions(filters);
 
-  const { data: currentSessionData, refetch: refetchCurrent } = useCurrentCashSession();
+  const { data: currentSessionData, refetch: refetchCurrent, isPending: checkingSession, isError: sessionError } = useCurrentCashSession();
   const currentSession = currentSessionData?.session || null;
   const { data: currentTotalsData } = useCashSessionTotals(currentSession?.id, { enabled: !!currentSession?.id });
 
@@ -529,14 +495,11 @@ export default function CashSessionsPage() {
 
   const handleSearchChange = useCallback((event) => {
     const value = event.target.value;
-    setSearch(value);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      if (value) next.set('search', value);
-      else next.delete('search');
       next.set('page', '1');
       return next;
-    });
+    }, { filters: { search: value } });
   }, [setSearchParams]);
 
   const handleFilterChange = useCallback((key, value) => {
@@ -617,15 +580,6 @@ export default function CashSessionsPage() {
   const movementSession = movementDialog && movementDialog.scope === reviewScope ? movementDialog.session : null;
   const mayRecoverMovement = canReview && movementSession?.opened_by_user_id === user?.id;
 
-  if (isLoading && !sessionsData) {
-    return (
-      <PageState variant="loading">
-        <Skeleton className="h-12 w-64" />
-        <Skeleton className="h-64 rounded-2xl" />
-      </PageState>
-    );
-  }
-
   if (error) {
     return (
       <PageState
@@ -647,18 +601,27 @@ export default function CashSessionsPage() {
         }}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
-
-        <CurrentSessionSection
-          closeCashSessionMutation={closeCashSessionMutation}
-          currentSession={currentSession}
-          currentTotalsData={currentTotalsData}
-          onOpenCloseDialog={handleOpenCloseDialog}
-          onOpenSession={handleOpenSession}
-          openCashSessionMutation={openCashSessionMutation}
-          openFloat={openFloat}
-          setOpenFloat={setOpenFloat}
-        />
+      <div className="space-y-3 p-3 lg:p-5">
+        {checkingSession ? (
+          <Skeleton className="h-28 rounded-2xl" />
+        ) : sessionError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            Your current cash session could not be checked.
+            <Button size="sm" variant="outline" onClick={() => refetchCurrent()}>Retry</Button>
+          </div>
+        ) : (
+          <CurrentSessionSection
+            scope={reviewScope}
+            closeCashSessionMutation={closeCashSessionMutation}
+            currentSession={currentSession}
+            currentTotalsData={currentTotalsData}
+            onOpenCloseDialog={handleOpenCloseDialog}
+            onOpenSession={handleOpenSession}
+            openCashSessionMutation={openCashSessionMutation}
+            openFloat={openFloat}
+            setOpenFloat={setOpenFloat}
+          />
+        )}
 
         <CashSessionsFilters
           flagged={flagged}
@@ -670,17 +633,22 @@ export default function CashSessionsPage() {
           supportsSearch
         />
 
-        <CashSessionsList
-          columns={columns}
-          currentPage={currentPage}
-          onPageChange={handlePageChange}
-          sessionsData={sessionsData}
-          sessions={sessions}
-        />
+        {isLoading && !sessionsData ? (
+          <Skeleton className="h-64 rounded-2xl" />
+        ) : (
+          <CashSessionsList
+            columns={columns}
+            currentPage={currentPage}
+            onPageChange={handlePageChange}
+            sessionsData={sessionsData}
+            sessions={sessions}
+          />
+        )}
       </div>
 
       {closingSessionId && currentSession?.id === closingSessionId && (
         <CloseCashSessionDialog
+          drawerCode={currentSession.drawer_code}
           expected={currentTotalsData?.expected_cash_amount == null
             ? 'Unavailable' : formatCurrency(currentTotalsData.expected_cash_amount)}
           isClosing={closeCashSessionMutation.isPending}
@@ -705,6 +673,7 @@ export default function CashSessionsPage() {
           <CashSessionReviewDialog
             key={reviewDialog.session.id}
             sessionId={reviewDialog.session.id}
+            drawerCode={reviewDialog.session.drawer_code}
             scope={reviewScope}
             onClose={() => setReviewDialog({ open: false, session: null })}
           />

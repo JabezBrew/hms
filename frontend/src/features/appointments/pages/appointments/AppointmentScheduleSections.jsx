@@ -1,5 +1,4 @@
 import CircleOff from 'lucide-react/dist/esm/icons/circle-off.js';
-import Plus from 'lucide-react/dist/esm/icons/plus.js';
 
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -14,13 +13,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { TimePicker } from '@/components/ui/time-picker';
 import { PageState } from '@/shared/components/page/PageState';
-import { SessionCapacityHint } from '../../components/SessionCapacityHint';
+import { ScheduleSessionForm } from '../../components/ScheduleSessionForm';
 
 import {
-  ANY_SERVICE_VALUE,
   dateFromIso,
   EMPTY_SELECT_VALUE,
   formatDateTime,
@@ -29,7 +26,7 @@ import {
   statusClass,
 } from './appointmentsPageUtils';
 
-export function SessionRows({ sessions, overlaps, emptyTitle, targetClinicId = '' }) {
+export function SessionRows({ sessions, clinics = [], overlaps, emptyTitle, targetClinicId = '' }) {
   if (!sessions?.length) {
     return (
       <PageState
@@ -42,8 +39,9 @@ export function SessionRows({ sessions, overlaps, emptyTitle, targetClinicId = '
     );
   }
 
+  const clinicNames = new Map(clinics.map(({ id, name }) => [id, name]));
   return (
-    <div className="divide-y divide-border rounded-md border border-border bg-card">
+    <div className="@container/sessions divide-y divide-border rounded-xl border border-border bg-card">
       {sessions.map((session) => {
         const status = sessionStatus(session);
         const isTargetClinic = Boolean(targetClinicId) && session.clinic_id === targetClinicId;
@@ -52,28 +50,27 @@ export function SessionRows({ sessions, overlaps, emptyTitle, targetClinicId = '
             key={session.id}
             data-omni-target={isTargetClinic ? 'true' : undefined}
             className={cn(
-              "grid gap-3 p-4 lg:grid-cols-[1fr_auto] lg:items-center",
+              "grid min-w-0 gap-3 px-4 py-3 @min-[40rem]/sessions:grid-cols-[minmax(0,1fr)_18rem] @min-[40rem]/sessions:items-center",
               isTargetClinic && "bg-primary/5 ring-1 ring-inset ring-primary/30",
             )}
           >
-            <div>
+            <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-semibold text-foreground">{session.name}</h3>
-                <Badge className={cn('font-mono text-[11px]', statusClass(status))}>
+                <h3 className="wrap-anywhere text-base font-semibold text-foreground">{session.name}</h3>
+                <Badge className={cn('text-xs capitalize', statusClass(status))}>
                   {status}
                 </Badge>
-                <Badge variant="outline" className="font-mono text-[11px]">
-                  {session.mode === 'fixed_slot' ? 'fixed slots' : 'capacity block'}
-                </Badge>
-                {overlaps?.has(session.id) && (
-                  <span className="text-xs text-muted-foreground">Overlaps another session in this clinic</span>
-                )}
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {formatDateTime(session.starts_at)} - {formatDateTime(session.ends_at)}
+              <p className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+                <span className="tabular-nums text-foreground">{formatDateTime(session.starts_at, session.ends_at)}</span>
+                {clinicNames.has(session.clinic_id) && <span className="wrap-anywhere">{clinicNames.get(session.clinic_id)}</span>}
+                <span>{session.mode === 'fixed_slot' ? `${session.slot_minutes || 30} min slots` : 'Capacity block'}</span>
               </p>
+              {overlaps?.has(session.id) && (
+                <p className="text-sm text-muted-foreground">Overlaps another session in this clinic</p>
+              )}
             </div>
-            <div className="grid grid-cols-3 gap-2 text-right font-mono text-xs">
+            <div className="grid grid-cols-[1fr_1fr_1.35fr] gap-2 text-sm text-muted-foreground @min-[40rem]/sessions:text-right [&_b]:font-mono">
               <span>
                 <b className="block text-base text-foreground">{session.capacity}</b>
                 {session.mode === 'fixed_slot' ? 'per slot' : 'capacity'}
@@ -108,25 +105,20 @@ export function ExceptionRows({ exceptions, sessionsById }) {
   }
 
   return (
-    <div className="divide-y divide-border rounded-md border border-border bg-card">
+    <div className="@container/exceptions divide-y divide-border rounded-xl border border-border bg-card">
       {exceptions.map((exception) => {
         const session = sessionsById.get(exception.session_id);
         return (
-          <div key={exception.id} className="grid gap-3 p-4 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div key={exception.id} className="grid gap-1 px-4 py-3 wrap-anywhere @min-[35rem]/exceptions:grid-cols-2 @min-[35rem]/exceptions:items-center">
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-semibold text-foreground">
-                  {session?.name || 'Practitioner unavailable'}
-                </h3>
-                <Badge className="badge-chronicle-amber font-mono text-[11px]">
-                  exception
-                </Badge>
-              </div>
+              <h3 className="text-base font-semibold text-foreground">
+                {session?.name || (exception.session_id ? 'Unavailable session' : 'Practitioner unavailable')}
+              </h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                {formatDateTime(exception.starts_at)} - {formatDateTime(exception.ends_at)}
+                {formatDateTime(exception.starts_at, exception.ends_at)}
               </p>
             </div>
-            <p className="max-w-md text-sm text-muted-foreground lg:text-right">
+            <p className="text-sm text-foreground @min-[35rem]/exceptions:text-right">
               {exception.reason}
             </p>
           </div>
@@ -136,159 +128,8 @@ export function ExceptionRows({ exceptions, sessionsById }) {
   );
 }
 
-export function SessionForm({
-  form,
-  clinics,
-  services,
-  servicesLoading,
-  createSession,
-  onField,
-  onSubmit,
-}) {
-  return (
-    <form onSubmit={onSubmit} className="rounded-md border border-border bg-card p-4">
-      <div className="grid gap-4 lg:grid-cols-4">
-        <div className="lg:col-span-2">
-          <Label htmlFor="session-name">Session name</Label>
-          <Input
-            id="session-name"
-            value={form.name}
-            onChange={(event) => onField('name', event.target.value)}
-            placeholder="Antenatal clinic morning"
-          />
-        </div>
-        <div>
-          <Label htmlFor="session-clinic">Clinic</Label>
-          <Select
-            value={form.clinic_id || EMPTY_SELECT_VALUE}
-            onValueChange={(value) => onField('clinic_id', value === EMPTY_SELECT_VALUE ? '' : value)}
-          >
-            <SelectTrigger id="session-clinic" className="w-full">
-              <SelectValue placeholder="Select clinic" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={EMPTY_SELECT_VALUE}>Select clinic</SelectItem>
-              {clinics.map((clinic) => (
-                <SelectItem key={clinic.id} value={clinic.id}>
-                  {clinic.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="session-service">Service</Label>
-          <Select
-            value={form.service_id || ANY_SERVICE_VALUE}
-            onValueChange={(value) => onField('service_id', value === ANY_SERVICE_VALUE ? '' : value)}
-            disabled={servicesLoading}
-          >
-            <SelectTrigger id="session-service" className="w-full">
-              <SelectValue placeholder="Any service" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY_SERVICE_VALUE}>Any service</SelectItem>
-              {services.map((service) => (
-                <SelectItem key={service.id} value={service.id}>
-                  {service.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="session-mode">Mode</Label>
-          <Select value={form.mode} onValueChange={(value) => onField('mode', value)}>
-            <SelectTrigger id="session-mode" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="capacity_block">Capacity block</SelectItem>
-              <SelectItem value="fixed_slot">Fixed slots</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="session-date">Date</Label>
-          <DatePicker
-            id="session-date"
-            date={dateFromIso(form.date)}
-            setDate={(date) => onField('date', isoDateFromDate(date))}
-            placeholder="Select date"
-          />
-        </div>
-        <div>
-          <Label htmlFor="session-start">Start</Label>
-          <TimePicker
-            id="session-start"
-            value={form.start_time}
-            onChange={(value) => onField('start_time', value)}
-          />
-        </div>
-        <div>
-          <Label htmlFor="session-end">End</Label>
-          <TimePicker
-            id="session-end"
-            value={form.end_time}
-            onChange={(value) => onField('end_time', value)}
-          />
-        </div>
-        <div>
-          <Label htmlFor="session-capacity">{form.mode === 'fixed_slot' ? 'Capacity per slot' : 'Block capacity'}</Label>
-          <Input
-            id="session-capacity"
-            type="number"
-            required
-            min="1"
-            value={form.capacity}
-            onChange={(event) => onField('capacity', event.target.value)}
-          />
-        </div>
-        {form.mode === 'fixed_slot' ? (
-          <div>
-            <Label htmlFor="session-slot-minutes">Slot minutes</Label>
-            <Input
-              id="session-slot-minutes"
-              type="number"
-              required
-              min="1"
-              value={form.slot_minutes}
-              onChange={(event) => onField('slot_minutes', event.target.value)}
-            />
-          </div>
-        ) : null}
-        <div className="flex min-h-10 items-center justify-between gap-3 rounded-md border border-border px-3">
-          <Label htmlFor="session-overbooking" className="font-mono text-xs">
-            Allow overbooking
-          </Label>
-          <Switch
-            id="session-overbooking"
-            checked={Boolean(form.allow_overbooking)}
-            onCheckedChange={(checked) => onField('allow_overbooking', checked)}
-          />
-        </div>
-        {form.allow_overbooking ? (
-          <div>
-            <Label htmlFor="session-overbook-limit">Overbook limit</Label>
-            <Input
-              id="session-overbook-limit"
-              type="number"
-              min="0"
-              value={form.overbook_limit}
-              onChange={(event) => onField('overbook_limit', event.target.value)}
-            />
-          </div>
-        ) : null}
-      </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <SessionCapacityHint form={form} />
-        <Button type="submit" disabled={createSession.isPending} className="gap-2">
-          <Plus className="size-4" />
-          Create Session
-        </Button>
-      </div>
-    </form>
-  );
+export function SessionForm({ createSession, ...props }) {
+  return <ScheduleSessionForm {...props} isPending={createSession.isPending} />;
 }
 
 export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId, emptyTitle = 'No active waitlist entries' }) {
@@ -322,15 +163,16 @@ export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId, emp
             key={entry.id}
             data-omni-target={isTargetEntry ? 'true' : undefined}
             className={cn(
-              'grid gap-3 p-4 lg:grid-cols-[1fr_auto] lg:items-center',
+              'grid min-w-0 gap-2 p-3 @md:grid-cols-[minmax(0,1fr)_auto] @md:items-center',
               isTargetEntry && 'bg-primary/5 ring-1 ring-inset ring-primary/30',
             )}
           >
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-baseline gap-2">
                 <h3 className="text-sm font-semibold text-foreground">
                   {entry.patient_name || 'Unknown patient'}
                 </h3>
+                <span className="font-mono text-xs text-muted-foreground">{entry.patient_mrn || 'No MRN'}</span>
                 <Badge className="badge-chronicle-amber font-mono text-[11px]">
                   {entry.priority}
                 </Badge>
@@ -339,7 +181,7 @@ export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId, emp
                 </Badge>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {entry.service} · {entry.patient_mrn || 'No MRN'}
+                {entry.service || 'Service unspecified'}
               </p>
             </div>
             <Button variant="outline" size="sm" onClick={() => onPromote(entry)}>
@@ -360,22 +202,22 @@ export function ExceptionForm({
   onSubmit,
 }) {
   return (
-    <form onSubmit={onSubmit} className="rounded-md border border-border bg-card p-4">
-      <div className="grid gap-4 lg:grid-cols-5">
-        <div className="lg:col-span-2">
+    <form onSubmit={onSubmit} aria-label="Block session time" className="@container/exception min-w-0 rounded-xl border border-border bg-card p-4">
+      <div className="grid grid-cols-1 items-end gap-3 @min-[23rem]/exception:grid-cols-2 @min-[51rem]/exception:grid-cols-5 [&>div]:min-w-0 [&>div]:space-y-1.5">
+        <div className="@min-[51rem]/exception:col-span-2">
           <Label htmlFor="exception-session">Session</Label>
           <Select
             value={form.session_id || EMPTY_SELECT_VALUE}
             onValueChange={(value) => onField('session_id', value === EMPTY_SELECT_VALUE ? '' : value)}
           >
-            <SelectTrigger id="exception-session" className="w-full">
+            <SelectTrigger id="exception-session" className="w-full [&_[data-slot=select-value]]:truncate">
               <SelectValue placeholder="Select session" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={EMPTY_SELECT_VALUE}>Select session</SelectItem>
               {sessions.map((session) => (
                 <SelectItem key={session.id} value={session.id}>
-                  {session.name}
+                  {session.name} · {formatDateTime(session.starts_at)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -387,6 +229,7 @@ export function ExceptionForm({
             id="exception-date"
             date={dateFromIso(form.date)}
             setDate={(date) => onField('date', isoDateFromDate(date))}
+            closeOnSelect
             placeholder="Select date"
           />
         </div>
@@ -406,17 +249,18 @@ export function ExceptionForm({
             onChange={(value) => onField('end_time', value)}
           />
         </div>
-        <div className="lg:col-span-4">
+        <div className="@min-[51rem]/exception:col-span-4">
           <Label htmlFor="exception-reason">Reason</Label>
           <Input
             id="exception-reason"
             value={form.reason}
             onChange={(event) => onField('reason', event.target.value)}
-            placeholder="Public holiday, room unavailable, practitioner absence"
+            placeholder="e.g. Room unavailable"
+            required
           />
         </div>
         <div className="flex items-end justify-end">
-          <Button type="submit" disabled={createException.isPending} className="w-full gap-2 lg:w-auto">
+          <Button type="submit" disabled={createException.isPending} className="w-full gap-2">
             <CircleOff className="size-4" />
             Block Time
           </Button>

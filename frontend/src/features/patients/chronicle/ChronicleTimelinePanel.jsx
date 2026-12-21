@@ -84,7 +84,7 @@ function ChronicleFilterTabs({ activeFilter, onFilterChange, rustV2Mode }) {
           onClick={() => onFilterChange(filter.key)}
           data-onboarding={filter.onboardingId}
           className={cn(
-            'min-h-8 rounded-[8px] px-2.5 text-[13px] font-medium transition-colors',
+            'min-h-8 rounded-[8px] px-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
             activeFilter === filter.key
               ? 'bg-card text-foreground shadow-xs'
               : 'text-muted-foreground hover:text-foreground',

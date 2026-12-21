@@ -75,17 +75,20 @@ export default function ChangePasswordForm() {
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
       {/* Current Password */}
       <div className="space-y-2">
-        <Label htmlFor="oldPassword" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="oldPassword" className="text-sm font-medium">
           Current Password
         </Label>
         <div className="relative">
           <Input
             id="oldPassword"
+            autoComplete="current-password"
+            aria-invalid={Boolean(errors.oldPassword)}
+            aria-describedby={errors.oldPassword ? 'oldPassword-error' : undefined}
             type={showOldPassword ? 'text' : 'password'}
             {...register('oldPassword')}
             placeholder="Enter current password"
             className={cn(
-              'pr-10 font-mono',
+              'pr-10',
               errors.oldPassword && 'border-destructive focus-visible:ring-destructive'
             )}
           />
@@ -95,7 +98,7 @@ export default function ChangePasswordForm() {
             size="sm"
             className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
             onClick={() => setShowOldPassword(!showOldPassword)}
-            aria-label={showOldPassword ? 'Hide password' : 'Show password'}
+            aria-label={showOldPassword ? 'Hide current password' : 'Show current password'}
           >
             {showOldPassword ? (
               <EyeOff className="size-4 text-muted-foreground" />
@@ -105,23 +108,26 @@ export default function ChangePasswordForm() {
           </Button>
         </div>
         {errors.oldPassword && (
-          <p className="text-xs text-destructive font-mono">{errors.oldPassword.message}</p>
+          <p id="oldPassword-error" role="alert" className="text-sm text-destructive">{errors.oldPassword.message}</p>
         )}
       </div>
 
       {/* New Password */}
       <div className="space-y-2">
-        <Label htmlFor="newPassword" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="newPassword" className="text-sm font-medium">
           New Password
         </Label>
         <div className="relative">
           <Input
             id="newPassword"
+            autoComplete="new-password"
+            aria-invalid={Boolean(errors.newPassword)}
+            aria-describedby={errors.newPassword ? 'newPassword-error' : undefined}
             type={showNewPassword ? 'text' : 'password'}
             {...register('newPassword')}
             placeholder="Enter new password"
             className={cn(
-              'pr-10 font-mono',
+              'pr-10',
               errors.newPassword && 'border-destructive focus-visible:ring-destructive'
             )}
           />
@@ -131,7 +137,7 @@ export default function ChangePasswordForm() {
             size="sm"
             className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
             onClick={() => setShowNewPassword(!showNewPassword)}
-            aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+            aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
           >
             {showNewPassword ? (
               <EyeOff className="size-4 text-muted-foreground" />
@@ -141,13 +147,13 @@ export default function ChangePasswordForm() {
           </Button>
         </div>
         {errors.newPassword && (
-          <p className="text-xs text-destructive font-mono">{errors.newPassword.message}</p>
+          <p id="newPassword-error" role="alert" className="text-sm text-destructive">{errors.newPassword.message}</p>
         )}
 
         {/* Password Requirements - Chronicle styled */}
         {newPassword && (
           <div className="mt-3 p-3 rounded-lg bg-muted/30 border border-border space-y-1.5">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mb-2">
+            <p className="text-sm font-medium mb-2">
               Password Requirements
             </p>
             {passwordChecks.map((check) => (
@@ -159,13 +165,13 @@ export default function ChangePasswordForm() {
                   <Check
                     className={cn(
                       'size-2.5',
-                      check.met ? 'text-emerald-400' : 'text-muted-foreground/30'
+                      check.met ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground/30'
                     )}
                   />
                 </div>
                 <span className={cn(
-                  'text-xs font-mono',
-                  check.met ? 'text-emerald-400' : 'text-muted-foreground'
+                  'text-sm',
+                  check.met ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'
                 )}>
                   {check.label}
                 </span>
@@ -177,17 +183,20 @@ export default function ChangePasswordForm() {
 
       {/* Confirm Password */}
       <div className="space-y-2">
-        <Label htmlFor="confirmPassword" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="confirmPassword" className="text-sm font-medium">
           Confirm New Password
         </Label>
         <div className="relative">
           <Input
             id="confirmPassword"
+            autoComplete="new-password"
+            aria-invalid={Boolean(errors.confirmPassword)}
+            aria-describedby={errors.confirmPassword ? 'confirmPassword-error' : undefined}
             type={showConfirmPassword ? 'text' : 'password'}
             {...register('confirmPassword')}
             placeholder="Confirm new password"
             className={cn(
-              'pr-10 font-mono',
+              'pr-10',
               errors.confirmPassword && 'border-destructive focus-visible:ring-destructive'
             )}
           />
@@ -197,7 +206,7 @@ export default function ChangePasswordForm() {
             size="sm"
             className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-            aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+            aria-label={showConfirmPassword ? 'Hide password confirmation' : 'Show password confirmation'}
           >
             {showConfirmPassword ? (
               <EyeOff className="size-4 text-muted-foreground" />
@@ -207,7 +216,7 @@ export default function ChangePasswordForm() {
           </Button>
         </div>
         {errors.confirmPassword && (
-          <p className="text-xs text-destructive font-mono">{errors.confirmPassword.message}</p>
+          <p id="confirmPassword-error" role="alert" className="text-sm text-destructive">{errors.confirmPassword.message}</p>
         )}
       </div>
 
@@ -216,7 +225,7 @@ export default function ChangePasswordForm() {
         <Button
           type="submit"
           disabled={changePassword.isPending}
-          className="w-full sm:w-auto font-mono text-xs"
+          className="w-full sm:w-auto"
         >
           {changePassword.isPending ? 'Changing Password...' : 'Change Password'}
         </Button>

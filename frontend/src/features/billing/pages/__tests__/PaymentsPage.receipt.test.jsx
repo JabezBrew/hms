@@ -45,6 +45,13 @@ describe('Payment History', () => {
     vi.clearAllMocks();
   });
 
+  it('renders a usable empty history when no payments match', () => {
+    payments.mockReturnValue({ data: { count: 0, count_exact: true, next: null, results: [] } });
+    renderHistory();
+    expect(screen.getByText('No payments found')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
+  });
+
   it('distinguishes minimum page counts, labels date direction, and keeps search mounted during loading', () => {
     const { rerender } = renderHistory();
     expect(screen.getByText('At least 21 payments found')).toBeVisible();

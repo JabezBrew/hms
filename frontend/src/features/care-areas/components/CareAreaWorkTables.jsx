@@ -13,6 +13,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { ChronicleIntentLink } from '@/features/patients/components/ChronicleIntentLink';
+import { TriageAcuityBadge } from '@/features/triage/components/TriageAcuityBadge';
 import { cn } from '@/lib/utils';
 import { useIntentPrefetch } from '@/shared/hooks/useIntentPrefetch';
 
@@ -113,11 +114,11 @@ export function OutpatientVisitTable({
   }
 
   return (
-    <Table>
+    <Table stickyColumn={1} aria-label={clinicName ? `${clinicName} visits` : 'Clinic visits'}>
       <TableHeader>
         <TableRow>
-          {['Patient', 'Clinic', 'Visit State', 'Checked In', 'Triage', 'Clinician', 'Next'].map((column) => (
-            <TableHead key={column} className="font-mono text-[10px] uppercase text-muted-foreground">
+          {['Patient', 'Visit State', 'Checked In', 'Triage', 'Clinician', 'Next'].map((column) => (
+            <TableHead key={column} className="text-xs text-muted-foreground">
               {column}
             </TableHead>
           ))}
@@ -127,26 +128,25 @@ export function OutpatientVisitTable({
         {visits.map((visit) => (
           <TableRow key={visit.id || visit.visit_id}>
             <TableCell>
-              <div className="min-w-0">
-                <p className="truncate font-medium text-foreground">{patientLabel(visit)}</p>
-                {patientCode(visit) ? <p className="font-mono text-[10px] text-muted-foreground">{patientCode(visit)}</p> : null}
+              <div className="min-w-28 max-w-44 whitespace-normal [overflow-wrap:anywhere]">
+                <p className="font-medium text-foreground">{patientLabel(visit)}</p>
+                {patientCode(visit) ? <p className="font-mono text-xs text-muted-foreground">{patientCode(visit)}</p> : null}
               </div>
             </TableCell>
-            <TableCell>{clinicName || visit.clinic_name || visit.clinic_id || '-'}</TableCell>
             <TableCell><WorkStatusBadge value={visit.visit_status || visit.status} /></TableCell>
             <TableCell className="font-mono text-xs">{formatTime(visit.checked_in_at)}</TableCell>
             <TableCell>{humanize(visit.triage_status, 'Not recorded')}</TableCell>
             <TableCell>{visit.practitioner_name || visit.clinician_name || 'Not assigned'}</TableCell>
             <TableCell>
               <div className="flex items-center gap-2">
-                <Button asChild size="sm" variant="outline" className="font-mono text-xs">
+                <Button asChild size="sm" variant="outline">
                   <ChronicleIntentLink {...workItemTarget(visit)}>
                     Chronicle
-                    <ExternalLink className="ml-2 size-3.5" aria-hidden="true" />
+                    <ExternalLink className="size-3.5" aria-hidden="true" />
                   </ChronicleIntentLink>
                 </Button>
                 {waitingRoomHref ? (
-                  <Button asChild size="sm" variant="ghost" className="font-mono text-xs">
+                  <Button asChild size="sm" variant="ghost">
                     <Link to={waitingRoomHref}>Room</Link>
                   </Button>
                 ) : null}
@@ -164,15 +164,19 @@ export function EmergencyQueueTable({ entries, emptyLabel = 'No emergency queue 
     return <p className="px-4 py-8 text-sm text-muted-foreground">{emptyLabel}</p>;
   }
 
+  const showLocation = entries.some((entry) => entry.location);
+  const showDisposition = entries.some((entry) => entry.disposition);
   return (
-    <Table>
+    <Table aria-label="Emergency queue" stickyColumn={1}>
       <TableHeader>
         <TableRow>
-          {['Patient', 'Acuity', 'State', 'Waiting', 'Assigned', 'Location', 'Disposition', 'Next'].map((column) => (
-            <TableHead key={column} className="font-mono text-[10px] uppercase text-muted-foreground">
-              {column}
-            </TableHead>
-          ))}
+          <TableHead scope="col">Patient</TableHead>
+          <TableHead scope="col">Acuity</TableHead>
+          <TableHead scope="col">Waiting</TableHead>
+          <TableHead scope="col">Status &amp; staff</TableHead>
+          {showLocation && <TableHead scope="col">Location</TableHead>}
+          {showDisposition && <TableHead scope="col">Disposition</TableHead>}
+          <TableHead scope="col">Next</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -180,21 +184,23 @@ export function EmergencyQueueTable({ entries, emptyLabel = 'No emergency queue 
           <TableRow key={entry.id}>
             <TableCell>
               <div className="min-w-0">
-                <p className="truncate font-medium text-foreground">{patientLabel(entry)}</p>
-                {patientCode(entry) ? <p className="font-mono text-[10px] text-muted-foreground">{patientCode(entry)}</p> : null}
+                <p className="font-medium text-foreground">{patientLabel(entry)}</p>
+                {patientCode(entry) ? <p className="font-mono text-xs text-muted-foreground">{patientCode(entry)}</p> : null}
               </div>
             </TableCell>
-            <TableCell><WorkStatusBadge value={entry.acuity || entry.priority} /></TableCell>
-            <TableCell><WorkStatusBadge value={entry.status} /></TableCell>
+            <TableCell><TriageAcuityBadge acuity={entry.acuity || entry.priority} /></TableCell>
             <TableCell className="font-mono text-xs">{waitingTime(entry.created_at)}</TableCell>
-            <TableCell>{entry.assigned_to_name || entry.assigned_to_display || 'Unassigned'}</TableCell>
-            <TableCell>{entry.location || 'Emergency'}</TableCell>
-            <TableCell>{humanize(entry.disposition, 'Pending')}</TableCell>
+            <TableCell className="whitespace-normal">
+              <span className="block">{humanize(entry.status)}</span>
+              <span className="text-xs text-muted-foreground">{entry.assigned_to_name || entry.assigned_to_display || 'Unassigned'}</span>
+            </TableCell>
+            {showLocation && <TableCell>{entry.location || '—'}</TableCell>}
+            {showDisposition && <TableCell>{humanize(entry.disposition, '—')}</TableCell>}
             <TableCell>
-              <Button asChild size="sm" variant="outline" className="font-mono text-xs">
+              <Button asChild size="sm" variant="outline">
                 <ChronicleIntentLink {...workItemTarget(entry)}>
                   Chronicle
-                  <ArrowRight className="ml-2 size-3.5" aria-hidden="true" />
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
                 </ChronicleIntentLink>
               </Button>
             </TableCell>
@@ -222,10 +228,10 @@ export function MyWorkPreviewList({ items, type }) {
           ? [item.role_name, item.is_primary ? 'Primary' : null].filter(Boolean).join(' / ')
           : [patientCode(item), item.context_kind ? humanize(item.context_kind) : null].filter(Boolean).join(' / ');
         return (
-          <PreviewLink key={item.assignment_id || item.id || item.ward_id || item.patient_id} {...target} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40">
+          <PreviewLink key={item.assignment_id || item.id || item.ward_id || item.patient_id} {...target} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
             <span className="min-w-0">
-              <span className="block truncate text-sm font-medium text-foreground">{title}</span>
-              {meta ? <span className="block truncate font-mono text-[10px] text-muted-foreground">{meta}</span> : null}
+              <span className="block text-sm font-medium text-foreground [overflow-wrap:anywhere]">{title}</span>
+              {meta ? <span className="block font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{meta}</span> : null}
             </span>
             <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           </PreviewLink>

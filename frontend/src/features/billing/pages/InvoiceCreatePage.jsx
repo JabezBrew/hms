@@ -56,14 +56,7 @@ function getDefaultDueDate() {
 function InvoiceCreateHeader({ rustV2, onBack }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <span className="p-3 rounded-xl bg-primary/10">
-            <FileText className="size-6 text-primary" />
-          </span>
-          Create Invoice
-        </span>
-      )}
+      title="Create Invoice"
       description={rustV2 ? 'Select one service and enter its quantity.' : 'Add services and generate a new invoice'}
       contentClassName="max-w-4xl mx-auto w-full"
     >
@@ -71,7 +64,7 @@ function InvoiceCreateHeader({ rustV2, onBack }) {
         variant="ghost"
         size="sm"
         onClick={onBack}
-        className="font-mono text-xs -ml-2 mb-4"
+        className="font-mono text-xs -ml-2"
       >
         <ArrowLeft className="size-4 mr-2" />
         Back to Invoices
@@ -87,14 +80,14 @@ function PatientInformationSection({
   error,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <h2 className="font-display text-lg text-foreground mb-4 flex items-center gap-2">
+    <section className="bg-card border border-border rounded-2xl p-4 @lg:p-5">
+      <h2 className="font-display text-lg text-foreground mb-3 flex items-center gap-2">
         <User className="size-5 text-muted-foreground" />
         Patient Information
       </h2>
 
       {selectedPatient ? (
-        <div className="flex items-center justify-between p-4 bg-muted/30 rounded-xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]">
           <div>
             <p className="font-display text-lg text-foreground">{selectedPatient.name}</p>
             {selectedPatient.mrn && (
@@ -127,8 +120,8 @@ function PatientInformationSection({
 
 function InvoiceDetailsSection({ dueDate, onDueDateChange }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <h2 className="font-display text-lg text-foreground mb-4 flex items-center gap-2">
+    <section className="bg-card border border-border rounded-2xl p-4 @lg:p-5">
+      <h2 className="font-display text-lg text-foreground mb-3 flex items-center gap-2">
         <Calendar className="size-5 text-muted-foreground" />
         Invoice Details
       </h2>
@@ -161,12 +154,13 @@ function InvoiceItemCard({
   onRemoveItem,
 }) {
   const serviceField = useId();
+  const quantityField = useId();
   const unitPrice = getEstimatedUnitPrice(item.service, services);
   const subtotal = (parseFloat(item.quantity) || 0) * (parseFloat(unitPrice) || 0);
 
   return (
     <div
-      className="p-4 bg-muted/20 rounded-xl border border-border/50 space-y-4"
+      className={rustV2 ? 'space-y-4' : 'p-4 bg-muted/20 rounded-xl border border-border/50 space-y-4'}
     >
       {!rustV2 && (
         <div className="flex items-center justify-between">
@@ -188,21 +182,21 @@ function InvoiceItemCard({
       )}
 
       <div className="space-y-2">
-        <Label htmlFor={serviceField} className="font-mono text-[10px] text-muted-foreground uppercase">
+        <Label htmlFor={serviceField} className="text-sm font-medium">
           Service <span className="text-destructive">*</span>
         </Label>
         <Select
           value={item.service}
           onValueChange={(value) => onItemChange(index, 'service', value)}
         >
-          <SelectTrigger id={serviceField}>
+          <SelectTrigger id={serviceField} className="w-full min-w-0">
             <SelectValue placeholder="Select from service catalog..." />
           </SelectTrigger>
           <SelectContent>
             {services.map((service) => (
               <SelectItem key={service.id} value={service.id} className="font-mono text-sm">
-                <span className="flex items-center justify-between gap-4">
-                  <span>{service.name}</span>
+                <span className="flex min-w-0 items-center justify-between gap-3">
+                  <span className="truncate">{service.name}</span>
                   <span className="text-muted-foreground">
                     {formatCurrency(service.base_price ?? service.total_price ?? service.price)}
                   </span>
@@ -215,7 +209,7 @@ function InvoiceItemCard({
 
       {!rustV2 && (
         <div className="space-y-2">
-          <Label className="font-mono text-[10px] text-muted-foreground uppercase">
+          <Label className="text-sm font-medium">
             Description
           </Label>
           <Input
@@ -226,12 +220,13 @@ function InvoiceItemCard({
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-3">
-        <div className="space-y-2">
-          <Label className="font-mono text-[10px] text-muted-foreground uppercase">
-            Qty
+      <div className="grid grid-cols-2 @sm:grid-cols-3 gap-3 [overflow-wrap:anywhere]">
+        <div className="col-span-2 @sm:col-span-1 space-y-2">
+          <Label htmlFor={quantityField} className="text-sm font-medium">
+            Quantity
           </Label>
           <Input
+            id={quantityField}
             type="number"
             min="1"
             value={item.quantity}
@@ -240,23 +235,19 @@ function InvoiceItemCard({
           />
         </div>
         <div className="space-y-2">
-          <Label className="font-mono text-[10px] text-muted-foreground uppercase">
-            Unit Price (Est.)
-          </Label>
-          <div className="h-10 px-3 flex items-center bg-muted/50 rounded-md">
+          <p className="text-sm font-medium">Unit Price (Est.)</p>
+          <div className="min-h-10 px-2 flex items-center bg-muted/50 rounded-md">
             <span className="font-mono text-sm text-foreground">
               {unitPrice == null ? 'Unavailable' : formatCurrency(unitPrice)}
             </span>
           </div>
         </div>
         <div className="space-y-2">
-          <Label className="font-mono text-[10px] text-muted-foreground uppercase">
-            Subtotal
-          </Label>
-          <div className="h-10 px-3 flex items-center bg-muted/50 rounded-md">
-            <span className="font-mono text-sm text-foreground">
-              {formatCurrency(subtotal)}
-            </span>
+          <p className="text-sm font-medium">{rustV2 ? 'Total Amount' : 'Subtotal'}</p>
+          <div className="min-h-10 px-2 flex items-center bg-muted/50 rounded-md">
+            <output className="font-mono text-sm font-semibold text-foreground">
+              {unitPrice == null ? 'Unavailable' : formatCurrency(subtotal)}
+            </output>
           </div>
         </div>
       </div>
@@ -275,8 +266,8 @@ function InvoiceItemsSection({
   onRemoveItem,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <div className="flex items-center justify-between mb-4">
+    <section className="bg-card border border-border rounded-2xl p-4 @lg:p-5">
+      <div className="flex items-center justify-between mb-3">
         <h2 className="font-display text-lg text-foreground flex items-center gap-2">
           <DollarSign className="size-5 text-muted-foreground" />
           {rustV2 ? 'Invoice Item' : 'Invoice Items'}
@@ -296,7 +287,7 @@ function InvoiceItemsSection({
       </div>
 
       {error && (
-        <p className="text-xs text-destructive mb-4">{error}</p>
+        <p className="text-xs text-destructive mb-3">{error}</p>
       )}
 
       <div className="space-y-4">
@@ -314,24 +305,26 @@ function InvoiceItemsSection({
         ))}
       </div>
 
-      <div className="flex justify-end mt-6 pt-4 border-t border-border">
-        <div className="text-right">
-          <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
-            Total Amount
-          </p>
-          <p className="font-display text-3xl text-foreground">
-            {formatCurrency(total)}
-          </p>
+      {!rustV2 && (
+        <div className="flex justify-end mt-4 pt-3 border-t border-border">
+          <div className="text-right">
+            <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
+              Total Amount
+            </p>
+            <p className="font-display text-3xl text-foreground">
+              {formatCurrency(total)}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }
 
 function InvoiceNotesSection({ notes, onNotesChange }) {
   return (
-    <section className="bg-card border border-border rounded-2xl p-5 sm:p-6">
-      <h2 className="font-display text-lg text-foreground mb-4">Notes</h2>
+    <section className="bg-card border border-border rounded-2xl p-4 @lg:p-5">
+      <h2 className="font-display text-lg text-foreground mb-3">Notes</h2>
       <Textarea
         value={notes}
         onChange={(event) => onNotesChange(event.target.value)}
@@ -344,7 +337,7 @@ function InvoiceNotesSection({ notes, onNotesChange }) {
 
 function InvoiceActions({ isSubmitting, onCancel }) {
   return (
-    <div className="flex items-center justify-between pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <Button
         type="button"
         variant="outline"
@@ -558,9 +551,9 @@ function InvoiceDraft({ preselectedPatientId }) {
     <PageShell>
       <InvoiceCreateHeader rustV2={rustV2} onBack={() => navigate('/billing/invoices')} />
 
-      <div className="p-4 sm:p-6">
+      <div className="@container p-3 sm:p-5">
         <div className="max-w-4xl mx-auto">
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <PatientInformationSection
               selectedPatient={selectedPatient}
               onPatientSelect={handlePatientSelect}

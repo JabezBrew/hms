@@ -10,12 +10,12 @@ export function VerificationActionButton({ purpose, rule, current = false, canRe
     : !canReview
       ? 'Verification access is unavailable in this session.'
       : verificationRuleCopy(purpose, rule);
-  return <div className="flex min-w-0 flex-col gap-1">
-    <Button type="button" variant="outline" disabled={!allowed || busy} aria-describedby={descriptionId}
+  return <div className="relative flex min-w-0 flex-col gap-1">
+    <Button type="button" variant="outline" size="sm" disabled={!allowed || busy} aria-describedby={descriptionId}
       onClick={event => { event.stopPropagation(); if (allowed && !busy) onReview?.(event.currentTarget); }}>
       {busy ? 'Checking…' : purpose === 'order' ? 'Verify All' : 'Verify'}
     </Button>
-    <p id={descriptionId} className="text-xs text-muted-foreground">{message}</p>
+    <p id={descriptionId} className={allowed ? "sr-only" : "text-xs text-muted-foreground"}>{message}</p>
   </div>;
 }
 

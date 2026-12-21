@@ -23,6 +23,7 @@ import {
 import { TablePagination } from "@/components/ui/table-pagination";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from '@/shared/components/boardui/Table';
 import { PageHeader } from "@/shared/components/page/PageHeader";
+import { PageState } from "@/shared/components/page/PageState";
 import { PageShell } from "@/shared/components/page/PageShell";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useRouteTableState } from "@/shared/hooks/useRouteTableState";
@@ -61,9 +62,9 @@ export function StaffDirectoryTable({ rows, onOpenProfile }) {
 
   return (
     <div onKeyDownCapture={handleSpace}>
-      <Table aria-label="Staff directory" selectionMode="none" className="table-fixed" style={{ minWidth: 1050 }}>
+      <Table aria-label="Staff directory" selectionMode="none" className="table-fixed [&_td]:[overflow-wrap:anywhere]" stickyColumn={1} style={{ minWidth: 820 }}>
         <TableHeader>
-          <TableColumn id="staff" isRowHeader className="w-[25%]">Staff</TableColumn>
+          <TableColumn id="staff" isRowHeader className="w-[min(25%,42cqi)]">Staff</TableColumn>
           <TableColumn id="employee_id" className="w-[14%]">Employee ID</TableColumn>
           <TableColumn id="role" className="w-[15%]">Role</TableColumn>
           <TableColumn id="department" className="w-[17%]">Department</TableColumn>
@@ -89,12 +90,12 @@ export function StaffDirectoryTable({ rows, onOpenProfile }) {
                 className={staffId ? 'cursor-pointer data-[hovered]:bg-muted/30' : undefined}
               >
                 <TableCell>
-                  <p className="truncate font-medium">{displayName}</p>
-                  <p className="truncate font-mono text-xs text-muted-foreground">{email}</p>
+                  <p className="[overflow-wrap:anywhere] font-medium">{displayName}</p>
+                  <p className="[overflow-wrap:anywhere] text-xs text-muted-foreground">{email}</p>
                 </TableCell>
                 <TableCell className="font-mono text-muted-foreground">{member?.employee_id || '—'}</TableCell>
                 <TableCell>
-                  <Badge variant="outline" className="text-xs">{formatRoleLabel(getStaffUserType(member) || 'staff')}</Badge>
+                  <Badge variant="outline" className="max-w-full whitespace-normal text-xs">{formatRoleLabel(getStaffUserType(member) || 'staff')}</Badge>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{member?.department || '—'}</TableCell>
                 <TableCell className="text-muted-foreground">{member?.position || '—'}</TableCell>
@@ -144,7 +145,7 @@ function StaffDirectoryHeader({ onAddStaff, stats }) {
   return (
     <PageHeader
       title="Staff Directory"
-      description={(
+      description={stats && (
         <span>
           {stats.totalLabel} {stats.accountLabel}
           {stats.visible !== stats.total || !stats.exact ? (
@@ -155,7 +156,7 @@ function StaffDirectoryHeader({ onAddStaff, stats }) {
         </span>
       )}
       actions={(
-        <Button onClick={onAddStaff} size="sm" className="font-mono text-xs w-full sm:w-auto">
+        <Button onClick={onAddStaff} size="sm" className="w-full sm:w-auto">
           <Plus className="size-4 mr-2" />
           Add Staff Member
         </Button>
@@ -184,17 +185,18 @@ function StaffDirectoryFilters({
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by name, email, department, or employee ID..."
+          aria-label="Search by name, email, department, or employee ID"
+          placeholder="Name, email, department or employee ID"
           value={searchQuery}
           onChange={onSearchChange}
-          className="pl-10 font-mono text-sm bg-background"
+          className="pl-10 text-sm bg-background"
         />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {positionOptions.length > 0 ? (
           <Select value={selectedRole} onValueChange={onRoleChange}>
-            <SelectTrigger className="w-full sm:w-[160px] font-mono text-xs h-9">
+            <SelectTrigger aria-label="Position" className="min-w-36 flex-1 sm:max-w-48 h-9">
               <Filter className="size-3.5 mr-2" />
               <SelectValue placeholder="All Positions" />
             </SelectTrigger>
@@ -211,7 +213,7 @@ function StaffDirectoryFilters({
 
         {departmentOptions.length > 0 ? (
           <Select value={selectedDepartment} onValueChange={onDepartmentChange}>
-            <SelectTrigger className="w-full sm:w-[180px] font-mono text-xs h-9">
+            <SelectTrigger aria-label="Department" className="min-w-40 flex-1 sm:max-w-56 h-9">
               <SelectValue placeholder="All Departments" />
             </SelectTrigger>
             <SelectContent>
@@ -229,12 +231,13 @@ function StaffDirectoryFilters({
           variant="ghost"
           size="icon"
           onClick={onRefresh}
+          aria-label="Refresh staff directory"
           className="shrink-0 size-9"
         >
           <RefreshCw className="size-4" />
         </Button>
 
-        <label htmlFor="staff-list-include-inactive" className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 font-mono text-xs text-muted-foreground">
+        <label htmlFor="staff-list-include-inactive" className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm text-muted-foreground">
           <Switch
             id="staff-list-include-inactive"
             checked={includeInactive}
@@ -249,7 +252,7 @@ function StaffDirectoryFilters({
             variant="ghost"
             size="sm"
             onClick={onClearFilters}
-            className="font-mono text-xs h-9"
+            className="h-9"
           >
             <X className="size-4 mr-1" />
             Clear
@@ -263,10 +266,15 @@ function StaffDirectoryFilters({
 function StaffDirectoryContent({
   hasActiveFilters,
   isLoading,
+  isError,
+  onRetry,
   onClearFilters,
   onOpenProfile,
   staffRows,
 }) {
+  if (isError) {
+    return <PageState variant="error" title="Staff directory unavailable" action={() => onRetry()} fullHeight={false} />;
+  }
   if (isLoading) return <LoadingSkeleton />;
   if (staffRows.length === 0) {
     return <EmptyState hasFilters={hasActiveFilters} onClear={onClearFilters} />;
@@ -275,16 +283,6 @@ function StaffDirectoryContent({
   return <StaffDirectoryTable rows={staffRows} onOpenProfile={onOpenProfile} />;
 }
 
-/**
- * StaffListPage - Chronicle-style staff directory
- *
- * Features:
- * - Chronicle-style staff cards
- * - Search and filter functionality
- * - Toggle between grid and list views
- * - Position and department filtering
- * - Staggered animations on load
- */
 const StaffListPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -347,6 +345,7 @@ const StaffListPage = () => {
   const {
     data: staffData = [],
     isLoading,
+    isError,
     refetch
   } = useStaff(staffFilters);
   const {
@@ -427,7 +426,7 @@ const StaffListPage = () => {
     <PageShell>
       <StaffDirectoryHeader
         onAddStaff={handleAddStaff}
-        stats={stats}
+        stats={isLoading || isError ? null : stats}
       />
 
       <div className="p-4 sm:p-6 space-y-4">
@@ -450,23 +449,27 @@ const StaffListPage = () => {
         <StaffDirectoryContent
           hasActiveFilters={hasActiveFilters}
           isLoading={isLoading}
+          isError={isError}
+          onRetry={refetch}
           onClearFilters={handleClearFilters}
           onOpenProfile={handleOpenProfile}
           staffRows={staffList}
         />
 
-        <TablePagination
-          currentPage={staffData?.page || page}
-          totalCount={staffData?.count ?? staffList.length}
-          pageSize={staffData?.page_size || STAFF_PAGE_SIZE}
-          countExact={staffData?.count_exact !== false && staffData?.total_is_lower_bound !== true}
-          totalPages={staffData?.total_pages}
-          hasNextPage={Boolean(staffData?.next)}
-          hasPrevPage={(staffData?.page || page) > 1}
-          canJumpToPage={false}
-          onPageChange={setPage}
-          itemLabel="staff"
-        />
+        {!isLoading && !isError && (
+          <TablePagination
+            currentPage={staffData?.page || page}
+            totalCount={staffData?.count ?? staffList.length}
+            pageSize={staffData?.page_size || STAFF_PAGE_SIZE}
+            countExact={staffData?.count_exact !== false && staffData?.total_is_lower_bound !== true}
+            totalPages={staffData?.total_pages}
+            hasNextPage={Boolean(staffData?.next)}
+            hasPrevPage={(staffData?.page || page) > 1}
+            canJumpToPage={false}
+            onPageChange={setPage}
+            itemLabel="staff"
+          />
+        )}
       </div>
     </PageShell>
   );
@@ -489,28 +492,22 @@ const LoadingSkeleton = () => {
 /**
  * EmptyState - No staff found state
  */
-const EmptyState = ({ hasFilters, onClear }) => {
-  return (
-    <div className="flex flex-col items-center justify-center py-16 text-center">
-      <div className="size-16 rounded-full bg-muted flex items-center justify-center mb-4">
-        <Users className="size-8 text-muted-foreground" />
-      </div>
-      <h3 className="font-display text-xl text-foreground mb-2">
-        {hasFilters ? 'No matching staff' : 'No staff members'}
-      </h3>
-      <p className="text-muted-foreground text-sm mb-4 max-w-md">
-        {hasFilters
-          ? 'Try adjusting your search or filter criteria.'
-          : 'Start by adding a new staff member to see them appear here.'}
-      </p>
-      {hasFilters && (
-        <Button variant="outline" size="sm" onClick={onClear}>
-          <X className="size-4 mr-2" />
-          Clear Filters
-        </Button>
-      )}
-    </div>
-  );
-};
+const EmptyState = ({ hasFilters, onClear }) => (
+  <PageState
+    variant="empty"
+    icon={Users}
+    fullHeight={false}
+    title={hasFilters ? 'No matching staff' : 'No staff members'}
+    description={hasFilters
+      ? 'Try adjusting your search or filter criteria.'
+      : 'No staff accounts were found in this view.'}
+    action={hasFilters && (
+      <Button variant="outline" size="sm" onClick={onClear}>
+        <X className="size-4 mr-2" />
+        Clear Filters
+      </Button>
+    )}
+  />
+);
 
 export default StaffListPage;

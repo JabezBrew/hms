@@ -92,18 +92,18 @@ export function PageBreadcrumb() {
   }
 
   return (
-    <Breadcrumb aria-label="breadcrumb" className="px-5 pt-4 pb-1 sm:px-7">
+    <Breadcrumb aria-label="breadcrumb" className="px-5 pt-3 sm:px-7">
       <BreadcrumbList className="text-xs text-muted-foreground">
         {breadcrumbs.map((crumb, index) => {
           const isLast = index === breadcrumbs.length - 1;
 
           return (
             <React.Fragment key={index}>
-              <BreadcrumbItem>
+              <BreadcrumbItem className="min-w-0 max-w-full [overflow-wrap:anywhere]">
                 {isLast || !crumb.path ? (
                   <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
                 ) : (
-                  <BreadcrumbLink asChild>
+                  <BreadcrumbLink asChild className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                     <Link to={crumb.path}>{crumb.label}</Link>
                   </BreadcrumbLink>
                 )}

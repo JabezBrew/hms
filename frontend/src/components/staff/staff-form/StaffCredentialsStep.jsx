@@ -17,19 +17,17 @@ export function StaffCredentialsStep({ form, isPractitioner, userType }) {
   return (
     <TabsContent value="credentials" className="space-y-4 mt-4">
       <div className="space-y-4">
-        <div className="rounded-lg border border-border bg-muted/20 p-4">
-          <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
-            Practitioner credentials are required for {staffRoleLabels[userType]?.toLowerCase()} roles.
-          </p>
-        </div>
+        <p className="text-sm text-muted-foreground">
+          Practitioner credentials are required for {staffRoleLabels[userType]?.toLowerCase()} roles.
+        </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
           <FormField
             control={form.control}
             name="license_number"
             render={({ field }) => (
               <FormItem>
-                <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                <FormLabel className="text-sm font-medium text-foreground">
                   License Number <span className="text-rose-500">*</span>
                 </FormLabel>
                 <FormControl>
@@ -45,7 +43,7 @@ export function StaffCredentialsStep({ form, isPractitioner, userType }) {
             name="specialization"
             render={({ field }) => (
               <FormItem>
-                <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                <FormLabel className="text-sm font-medium text-foreground">
                   Specialization <span className="text-rose-500">*</span>
                 </FormLabel>
                 <FormControl>
@@ -62,7 +60,7 @@ export function StaffCredentialsStep({ form, isPractitioner, userType }) {
           name="qualification"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Qualification <span className="text-rose-500">*</span>
               </FormLabel>
               <FormControl>

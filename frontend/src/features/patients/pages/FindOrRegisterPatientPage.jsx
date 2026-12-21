@@ -85,7 +85,7 @@ function PatientLookupForm({
 }) {
   return (
     <section className="rounded-lg border border-border bg-card p-4">
-      <form className="space-y-4" onSubmit={onSubmit}>
+      <form className="space-y-3" onSubmit={onSubmit}>
         <div className="space-y-2">
           <Label htmlFor="patient-code">MRN / Hospital Number</Label>
           <Input
@@ -94,9 +94,6 @@ function PatientLookupForm({
             onChange={(event) => onFieldChange('patient_code', event.target.value)}
             autoComplete="off"
           />
-          <p className="text-xs text-muted-foreground">
-            Optional. Use only when the patient already has a hospital number.
-          </p>
         </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <div className="space-y-2">
@@ -131,7 +128,7 @@ function PatientLookupForm({
           <div className="space-y-2">
             <Label htmlFor="sex">Sex</Label>
             <Select value={form.sex} onValueChange={(value) => onFieldChange('sex', value)}>
-              <SelectTrigger id="sex">
+              <SelectTrigger id="sex" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -144,10 +141,10 @@ function PatientLookupForm({
           </div>
         </div>
         <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          Search by MRN, or enter date of birth plus a first or last name.
+          Use an MRN or a date of birth with either name.
         </div>
         <Button type="submit" className="w-full" disabled={lookupDisabled || lookupPending}>
-          <Search className="mr-2 size-4" />
+          <Search className="size-4" />
           Check for Existing Patient
         </Button>
       </form>
@@ -206,12 +203,12 @@ function MatchingRecordsPanel({
           Lookup expired. Run the check again.
         </p>
       ) : status === 'idle' ? (
-        <p className="px-4 py-8 text-sm text-muted-foreground">No lookup run.</p>
+        <p className="px-4 py-8 text-sm text-muted-foreground">Check for an existing record before registering a patient.</p>
       ) : candidates.length === 0 ? (
         <p className="px-4 py-8 text-sm text-muted-foreground">
           {lookupState.registrationDetailsAvailable
             ? 'No matching records. Continue new registration with the details entered.'
-            : 'No matching records. Re-enter identity details to continue new registration.'}
+            : 'No matching records. Provide both names and a date of birth to register.'}
         </p>
       ) : (
         <ul className="divide-y divide-border">
@@ -239,7 +236,7 @@ function MatchingRecordsPanel({
                       disabled={isBusy}
                       onClick={() => onOpenChronicle(action.canonicalId || candidateId(candidate))}
                     >
-                      <FileText className="mr-2 size-4" />
+                      <FileText className="size-4" />
                       Open Chronicle
                     </Button>
                   ) : null}
@@ -249,7 +246,7 @@ function MatchingRecordsPanel({
                     disabled={isBusy || !canStartCareContext || action.disabled}
                     onClick={() => onUseCandidate.handle(candidate)}
                   >
-                    <ArrowRight className="mr-2 size-4" />
+                    <ArrowRight className="size-4" />
                     {action.label}
                   </Button>
                 </div>
@@ -283,34 +280,24 @@ function NewPatientRegistrationPanel({
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">New Patient Registration</h2>
-          <p className="text-sm text-muted-foreground">
-            {!hasRequiredDetails
-              ? 'Lookup results restored. Re-enter identity details before registering a new record.'
-              : candidates.length > 0
-                ? 'Duplicate review required.'
-                : 'No match found. A hospital number will be generated after registration.'}
-          </p>
-        </div>
-        <Button
-          type="button"
-          disabled={isBusy || !hasRequiredDetails || !canStartCareContext}
-          onClick={onRegister}
-        >
-          <UserPlus className="mr-2 size-4" />
-          {candidates.length > 0 ? 'Register New Distinct Patient' : 'Continue New Registration'}
-        </Button>
+    <div className="space-y-3 rounded-lg border border-border bg-card p-4">
+      <div>
+        <h2 className="text-base font-semibold">New Patient Registration</h2>
+        <p className="text-sm text-muted-foreground">
+          {!hasRequiredDetails
+            ? 'Re-enter identity details before registering a new record.'
+            : candidates.length > 0
+              ? 'Duplicate review required.'
+              : 'No match found. A hospital number will be generated after registration.'}
+        </p>
       </div>
       {candidates.length > 0 ? (
         <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
           <div className="space-y-2">
             <Label htmlFor="duplicate-reason">Reason</Label>
             <Select value={overrideReasonCode} onValueChange={setOverrideReasonCode}>
-              <SelectTrigger id="duplicate-reason">
-                <SelectValue placeholder="Select reason" />
+              <SelectTrigger id="duplicate-reason" className="w-full" aria-required="true">
+                <SelectValue placeholder="Select a reason (required)" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="different_person_confirmed">Different person confirmed</SelectItem>
@@ -330,6 +317,14 @@ function NewPatientRegistrationPanel({
           </div>
         </div>
       ) : null}
+      <Button
+        type="button"
+        disabled={isBusy || !hasRequiredDetails || !canStartCareContext}
+        onClick={onRegister}
+      >
+        <UserPlus className="size-4" />
+        {candidates.length > 0 ? 'Register New Distinct Patient' : 'Continue New Registration'}
+      </Button>
     </div>
   );
 }
@@ -555,6 +550,7 @@ function useFindOrRegisterPatientWorkflow() {
       return;
     }
     if (candidates.length > 0 && !overrideReasonCode.trim()) {
+      document.getElementById('duplicate-reason')?.focus();
       toast.error('Select a duplicate review reason');
       return;
     }

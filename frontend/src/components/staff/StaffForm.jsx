@@ -207,8 +207,8 @@ const StaffForm = ({ onSuccess }) => {
   const hasFormErrors = Object.keys(formErrors).length > 0;
 
   return (
-    <Card className="w-full border-border">
-      <CardContent className="pt-6">
+    <Card className="@container/staff-form w-full border-border py-0">
+      <CardContent className="p-4 @2xl/staff-form:p-6">
         {showValidation && hasFormErrors ? (
           <StaffValidationAlert
             errors={formErrors}
@@ -219,8 +219,6 @@ const StaffForm = ({ onSuccess }) => {
 
         <Tabs value={activeStep} onValueChange={setActiveStep}>
           <StaffStepNavigation
-            activeStep={activeStep}
-            currentStepIndex={currentStepIndex}
             stepDefs={stepDefs}
             stepErrorCounts={stepErrorCounts}
           />

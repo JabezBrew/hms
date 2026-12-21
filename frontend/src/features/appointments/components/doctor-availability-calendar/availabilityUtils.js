@@ -75,11 +75,12 @@ export function buildAvailabilityState({
     const isPast = isBefore(iterDate, today);
     const blocked = isDateBlocked(iterDate, blockedTimes);
     const dateStr = format(iterDate, 'yyyy-MM-dd');
-    const hasSlots = map[dateStr]?.some((slot) => slotAvailability(slot).selectable);
+    const slotsForDay = map[dateStr];
+    const hasOpenSlot = slotsForDay?.some((slot) => slotAvailability(slot).selectable);
 
-    if (!isPast && !blocked && hasSlots) {
+    if (!isPast && !blocked && hasOpenSlot) {
       available.push(new Date(iterDate));
-    } else if (hasSlots || blocked) {
+    } else if (slotsForDay?.length || blocked) {
       unavailable.push(new Date(iterDate));
     }
 

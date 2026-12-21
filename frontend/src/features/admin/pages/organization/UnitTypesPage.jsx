@@ -1,4 +1,4 @@
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js';
+import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
@@ -8,7 +8,6 @@ import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -27,6 +26,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { useUnitTypes } from '@/features/admin/hooks';
 import { PageHeader } from '@/shared/components/page/PageHeader';
+import { PageState } from '@/shared/components/page/PageState';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
@@ -46,12 +46,12 @@ function CapabilityBadge({ enabled, label }) {
   return (
     <div className="flex items-center gap-1.5">
       {enabled ? (
-        <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+        <Check className="size-3.5 text-primary" aria-hidden="true" />
       ) : (
         <X className="size-3.5 text-muted-foreground" aria-hidden="true" />
       )}
       <span className={cn(
-        'text-xs',
+        'text-sm',
         enabled ? 'text-foreground' : 'text-muted-foreground'
       )}>
         {label}
@@ -70,14 +70,17 @@ export default function UnitTypesPage() {
   const searchRef = useRef(null);
   const detailOriginRef = useRef(null);
 
-  const { data: typesData, isLoading } = useUnitTypes();
+  const { data: typesData, isLoading, isError, refetch } = useUnitTypes();
   const types = Array.isArray(typesData) ? typesData : typesData?.data?.results || typesData?.results || [];
+  const hasLevels = types.some(type => type.level != null);
+  const hasMoreCapabilities = types.some(type =>
+    UNIT_TYPE_CAPABILITIES.slice(1).some(([field]) => typeof type[field] === 'boolean'));
   const knownCapabilities = selectedType
     ? UNIT_TYPE_CAPABILITIES.filter(([field]) => typeof selectedType[field] === 'boolean')
     : [];
 
   // Filter types based on search
-  const normalizedSearch = searchQuery.toLowerCase();
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredTypes = types.filter((type) =>
     type.name.toLowerCase().includes(normalizedSearch) ||
     type.code.toLowerCase().includes(normalizedSearch)
@@ -111,33 +114,25 @@ export default function UnitTypesPage() {
     <PageShell>
       {pageMeta}
       <PageHeader
-        title={(
-          <span className="inline-flex items-center gap-3">
-            <span className="size-10 rounded-lg bg-amber-100 flex items-center justify-center">
-              <Settings2 className="size-5 text-amber-700" />
-            </span>
-            <span>Unit Types</span>
-          </span>
-        )}
-        description="View organizational unit types and their capabilities"
+        title="Unit Types"
         actions={(
-          <Button variant="ghost" size="icon" asChild>
+          <Button variant="outline" size="sm" asChild>
             <Link to="/admin/organization" aria-label="Back to organization">
-              <ChevronLeft className="size-5" />
+              <ChevronLeft className="size-4" aria-hidden="true" /> Organization
             </Link>
           </Button>
         )}
       />
 
-      <div className="mx-auto max-w-6xl p-4 sm:p-6">
+      <div className="min-w-0 p-4 sm:p-5">
 
         {/* Search */}
-        <div className="relative mb-6">
+        <div className="relative mb-4">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
             ref={searchRef}
             aria-label="Search unit types"
-            placeholder="Search unit types..."
+            placeholder="Search by name or code"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-9 max-w-sm"
@@ -145,76 +140,57 @@ export default function UnitTypesPage() {
         </div>
 
         {/* Table */}
-        <Table aria-label="Unit types" aria-busy={isLoading} selectionMode="none">
-          <TableHeader>
-            <TableColumn id="name" isRowHeader className="w-[200px]">Name</TableColumn>
-            <TableColumn id="code" className="w-[100px]">Code</TableColumn>
-            <TableColumn id="description">Description</TableColumn>
-            <TableColumn id="capabilities" className="w-[250px]">Capabilities</TableColumn>
-            <TableColumn id="level" className="w-[80px]">Level</TableColumn>
-          </TableHeader>
-          <TableBody renderEmptyState={() => (
-            <div className="py-12 text-center text-muted-foreground">
-              {searchQuery ? 'No unit types match your search' : 'No unit types configured'}
-            </div>
-          )}>
-            {isLoading ? (
-              [...Array(5)].map((_, i) => (
-                <TableRow key={i}>
-                  <TableCell><Skeleton className="h-5 w-32" /></TableCell>
-                  <TableCell><Skeleton className="h-5 w-16" /></TableCell>
-                  <TableCell><Skeleton className="h-5 w-full" /></TableCell>
-                  <TableCell><Skeleton className="h-5 w-40" /></TableCell>
-                  <TableCell><Skeleton className="h-5 w-8" /></TableCell>
-                </TableRow>
-              ))
-            ) : (
-              filteredTypes.map((type) => (
-                <TableRow
-                  key={type.id}
-                  id={type.id}
-                  textValue={type.name}
-                  className="cursor-pointer hover:bg-muted/50"
-                  onAction={() => openDetail(type)}
-                >
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Building2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{type.name}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="[overflow-wrap:anywhere]">
-                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono">
-                      {type.code}
-                    </code>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                    {type.description || '—'}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      {type.can_be_root && (
-                        <Badge variant="outline" className="text-xs">Root</Badge>
-                      )}
-                      {type.can_admit_patients && (
-                        <Badge variant="outline" className="badge-chronicle-emerald text-xs">Admits</Badge>
-                      )}
-                      {type.can_consult && (
-                        <Badge variant="outline" className="badge-chronicle-sky text-xs">Consults</Badge>
-                      )}
-                      {type.can_have_budget && (
-                        <Badge variant="outline" className="badge-chronicle-amber text-xs">Budget</Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className="font-mono text-sm">{type.level ?? '—'}</span>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+        {isError ? <PageState variant="error" fullHeight={false} title="Could not load unit types" action={() => refetch()} /> : (
+          <Table aria-label="Unit types" aria-busy={isLoading} selectionMode="none" stickyColumn={1} className="min-w-0!">
+            <TableHeader>
+              <TableColumn id="name" isRowHeader>Name</TableColumn>
+              <TableColumn id="code">Code</TableColumn>
+              <TableColumn id="capabilities">{hasMoreCapabilities ? 'Capabilities' : 'Root unit'}</TableColumn>
+              {hasLevels && <TableColumn id="level">Level</TableColumn>}
+            </TableHeader>
+            <TableBody renderEmptyState={() => (
+              <div className="py-12 text-center text-muted-foreground">
+                {searchQuery ? 'No unit types match your search' : 'No unit types configured'}
+              </div>
+            )}>
+              {isLoading ? (
+                [...Array(5)].map((_, i) => (
+                  <TableRow key={i}>
+                    <TableCell><Skeleton className="h-5 w-32" /></TableCell>
+                    <TableCell><Skeleton className="h-5 w-16" /></TableCell>
+                    <TableCell><Skeleton className="h-5 w-16" /></TableCell>
+                    {hasLevels && <TableCell><Skeleton className="h-5 w-8" /></TableCell>}
+                  </TableRow>
+                ))
+              ) : (
+                filteredTypes.map((type) => (
+                  <TableRow
+                    key={type.id}
+                    id={type.id}
+                    textValue={type.name}
+                    className="cursor-pointer hover:bg-muted/50"
+                    onAction={() => openDetail(type)}
+                  >
+                    <TableCell className="min-w-32 max-w-80 [overflow-wrap:anywhere]">
+                      <div className="flex items-center gap-1 font-medium">
+                        {type.name}
+                        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      </div>
+                      {type.description && <p className="text-sm text-muted-foreground">{type.description}</p>}
+                    </TableCell>
+                    <TableCell><code className="font-mono text-xs">{type.code}</code></TableCell>
+                    <TableCell>
+                      {hasMoreCapabilities
+                        ? UNIT_TYPE_CAPABILITIES.filter(([field]) => type[field] === true).map(([, label]) => label).join(', ') || '—'
+                        : typeof type.can_be_root === 'boolean' ? (type.can_be_root ? 'Yes' : 'No') : '—'}
+                    </TableCell>
+                    {hasLevels && <TableCell className="font-mono text-sm">{type.level ?? '—'}</TableCell>}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        )}
       </div>
 
       {/* Detail Sheet */}
@@ -228,7 +204,7 @@ export default function UnitTypesPage() {
           </SheetHeader>
 
           {selectedType && (
-            <div className="mt-6 space-y-6">
+            <div className="space-y-5">
               {/* Basic Info */}
               <div className="space-y-4">
                 <div>

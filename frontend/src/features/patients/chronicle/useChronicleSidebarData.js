@@ -1,7 +1,7 @@
 import { labSummaryTime } from './labSummaryTime';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useMemo } from "react";
-import { SCALAR_VITAL_LABELS } from './scalarVitals';
+import { normalizeScalarVitals } from './scalarVitals';
 
 const VITAL_SIDEBAR_FIELDS = [
   {
@@ -120,27 +120,6 @@ function normalizeLatestVitalsForSidebar(latestVitals) {
       abnormal_direction: abnormalDirection,
     }];
   });
-}
-
-function normalizeScalarVitals(entries) {
-  const latestByType = new Map();
-
-  // Chronicle startup orders observations by measured time, newest first.
-  for (const entry of entries) {
-    const type = entry?.entry_type;
-    const name = SCALAR_VITAL_LABELS.get(type);
-    if (!name || latestByType.has(type) || !hasDisplayValue(entry.value)) continue;
-
-    latestByType.set(type, {
-      id: entry.id,
-      name,
-      value: entry.value,
-      unit: entry.unit ?? null,
-      timestamp: entry.measured_at,
-    });
-  }
-
-  return Array.from(latestByType.values());
 }
 
 function normalizeLabResultsForSidebar(results) {

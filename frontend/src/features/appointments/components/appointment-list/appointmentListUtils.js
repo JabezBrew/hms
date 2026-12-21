@@ -5,7 +5,7 @@ export function formatAppointmentDateTime(dateTimeString) {
   if (!dateTimeString) return 'N/A';
   try {
     const dateTime = parseISO(dateTimeString);
-    return format(dateTime, 'MMM d, yyyy h:mm a');
+    return format(dateTime, 'MMM d, yyyy h:mm\u00a0a');
   } catch {
     return 'Invalid date';
   }
@@ -45,17 +45,17 @@ export function getPractitionerName(appointment) {
 export function getStatusConfig(status) {
   switch (status) {
     case 'proposed':
-      return { className: 'border-sky-200 bg-sky-50 text-sky-700', label: 'Proposed' };
+      return { className: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-200', label: 'Proposed' };
     case 'pending':
-      return { className: 'border-amber-200 bg-amber-50 text-amber-700', label: 'Pending' };
+      return { className: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200', label: 'Pending' };
     case 'booked':
-      return { className: 'border-emerald-200 bg-emerald-50 text-emerald-700', label: 'Booked' };
+      return { className: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200', label: 'Booked' };
     case 'arrived':
-      return { className: 'border-amber-200 bg-amber-50 text-amber-700', label: 'Arrived' };
+      return { className: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200', label: 'Arrived' };
     case 'fulfilled':
-      return { className: 'border-emerald-200 bg-emerald-50 text-emerald-700', label: 'Fulfilled' };
+      return { className: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200', label: 'Fulfilled' };
     case 'cancelled':
-      return { className: 'border-rose-200 bg-rose-50 text-rose-700', label: 'Cancelled' };
+      return { className: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-200', label: 'Cancelled' };
     case 'noshow':
       return { className: 'border-border bg-muted text-muted-foreground', label: 'No Show' };
     default:

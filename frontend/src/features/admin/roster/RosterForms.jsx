@@ -9,11 +9,11 @@ import { rosterApi } from './api';
 import { useRosterPage } from './queries';
 import { RosterPageControls, RosterReadState } from './RosterControls';
 
-const selectStyles = 'h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+const selectStyles = 'h-10 min-w-0 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
 export function RosterSelect({ label, children, className, ...props }) {
   const id = useId();
-  return <div className={cn('grid min-w-0 max-w-md gap-2', className)}>
+  return <div className={cn('grid min-w-0 grid-cols-1 gap-2', className)}>
     <Label htmlFor={id}>{label}</Label>
     <select id={id} className={selectStyles} {...props}>{children}</select>
   </div>;
@@ -49,7 +49,7 @@ export function PractitionerPicker(props) {
   return <div className="grid gap-2">
     <div className="grid gap-2">
       <Label htmlFor={id}>Search practitioners</Label>
-      <div className="flex max-w-md items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <Input id={id} value={search} maxLength={80} disabled={props.disabled} onChange={event => setSearch(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); setTerm(search.trim()); } }} />
         <Button type="button" variant="outline" disabled={props.disabled} onClick={() => setTerm(search.trim())}>Search</Button>
@@ -75,10 +75,10 @@ export function DutyTypeForm({ disabled, onReview }) {
   };
   return <form className="grid gap-4 rounded-xl border p-4" onSubmit={submit}>
     <h2 className="font-heading text-lg font-medium">Add duty type</h2>
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] items-end gap-3">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] items-end gap-3">
       <div className="grid min-w-0 gap-2"><Label htmlFor={nameId}>Duty name</Label><Input id={nameId} value={name} maxLength={120} required disabled={disabled} onChange={event => setName(event.target.value)} /></div>
       <div className="grid min-w-0 gap-2"><Label htmlFor={codeId}>Duty code</Label><Input id={codeId} value={code} maxLength={40} required disabled={disabled} onChange={event => setCode(event.target.value)} /></div>
-      <RosterSelect className="max-w-none" label="Category" value={category} disabled={disabled} onChange={event => setCategory(event.target.value)}>
+      <RosterSelect label="Category" value={category} disabled={disabled} onChange={event => setCategory(event.target.value)}>
         {Object.entries(dutyCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </RosterSelect>
     </div>
@@ -119,16 +119,18 @@ export function ShiftForm({ scope, departmentId, source, onReview, onDenied, dis
     });
   };
   const picker = { departmentId, scope, onDenied, disabled };
-  return <form className="grid gap-4 rounded-xl border p-4" onSubmit={submit}>
+  return <form className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-4" onSubmit={submit}>
     <h2 className="font-heading text-lg font-medium">{source ? 'Change published coverage' : 'Add draft shift'}</h2>
-    {source ? <p className="text-sm">{source.duty_type_name} · {source.practitioner_name} · {shiftTime(source.starts_at)} to {shiftTime(source.ends_at)} UTC</p>
-      : <RosterPickerPage {...picker} kind="dutyTypes" selection={duty} onSelect={setDuty} />}
-    <PractitionerPicker {...picker} selection={practitioner} onSelect={setPractitioner} />
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] items-start gap-3">
+      {source ? <p className="text-sm">{source.duty_type_name} · {source.practitioner_name} · {shiftTime(source.starts_at)} to {shiftTime(source.ends_at)} UTC</p>
+        : <RosterPickerPage {...picker} kind="dutyTypes" selection={duty} onSelect={setDuty} />}
+      <PractitionerPicker {...picker} selection={practitioner} onSelect={setPractitioner} />
+    </div>
     {source ? <div className="grid max-w-md gap-2"><Label htmlFor={reasonId}>Coverage change reason</Label><Input id={reasonId} value={reason} maxLength={255} required disabled={disabled} onChange={event => setReason(event.target.value)} /></div>
-      : <div className="grid max-w-lg gap-4 sm:grid-cols-2">
+      : <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
         <div className="grid min-w-0 gap-2"><Label htmlFor={startId}>Shift starts (UTC)</Label><Input id={startId} type="datetime-local" value={start} required disabled={disabled} onChange={event => setStart(event.target.value)} /></div>
         <div className="grid min-w-0 gap-2"><Label htmlFor={endId}>Shift ends (UTC)</Label><Input id={endId} type="datetime-local" value={end} required disabled={disabled} onChange={event => setEnd(event.target.value)} /></div>
-        {startsAt && endsAt && (duration <= 0 || duration > 26 * 60 * 60 * 1000) && <p className="text-sm sm:col-span-2">Choose an end time after the start and a shift of up to 26 hours.</p>}
+        {startsAt && endsAt && (duration <= 0 || duration > 26 * 60 * 60 * 1000) && <p className="col-span-full text-sm">Choose an end time after the start and a shift of up to 26 hours.</p>}
       </div>}
     <Button type="submit" className="justify-self-start" disabled={disabled || !valid}>{source ? 'Review coverage change' : 'Review draft shift'}</Button>
   </form>;

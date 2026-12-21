@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DirectoryFilters as CategoryFilters } from '../categories/components/DirectoryControls';
 import { DirectoryFilters as SupplierFilters } from '../suppliers/components/DirectoryControls';
 import { DirectoryFilters as CatalogFilters } from '../catalog/components/DirectoryControls';
-import { DirectoryFilters as LocationFilters } from '../locations/components/DirectoryControls';
+import { DirectoryFilters as LocationFilters, DirectoryPagination } from '../locations/components/DirectoryControls';
 import { SupplierFields } from '../suppliers/components/SupplierFields';
 import { InventoryChangeFeedback } from './InventoryChangeFeedback';
 
@@ -72,4 +72,12 @@ it('flags an incomplete replacement email and retains the existing server syntax
   expect(email).toBeValid();
   rerender(view(''));
   expect(email).toBeValid();
+});
+
+it('hides unavailable pagination on one-page directories while preserving backwards navigation', () => {
+  const { rerender } = render(<DirectoryPagination page={0} hasNext={false} />);
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  rerender(<DirectoryPagination page={1} hasNext={false} />);
+  expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
 });

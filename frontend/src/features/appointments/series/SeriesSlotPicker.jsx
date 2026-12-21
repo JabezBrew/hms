@@ -12,7 +12,7 @@ export function SeriesSlotPicker({ context, rows, onAdd, disabled }) {
   const selected = new Set(rows.map(slotKey));
   const slots = query.data || [];
   return <section className="grid gap-3" aria-label="Choose appointment slots">
-    <div className="grid max-w-xs gap-2"><Label htmlFor={`${id}-day`}>Find session slots on (UTC)</Label><Input id={`${id}-day`} type="date" value={day} min={utcDay()} max={latest.toISOString().slice(0, 10)} disabled={disabled} onChange={(event) => setDay(event.target.value)} /></div>
+    <div className="grid max-w-xs gap-2"><Label htmlFor={`${id}-day`}>Session date (UTC)</Label><Input id={`${id}-day`} type="date" value={day} min={utcDay()} max={latest.toISOString().slice(0, 10)} disabled={disabled} onChange={(event) => setDay(event.target.value)} /></div>
     {query.isError ? <Alert variant="destructive"><AlertDescription>Current availability could not be loaded. <Button type="button" variant="outline" size="sm" onClick={() => query.refetch()}>Retry availability</Button></AlertDescription></Alert> : query.isFetching ? <p role="status" className="text-sm text-muted-foreground">Loading current session slots…</p> : <div className="grid max-h-64 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2 overflow-y-auto">{slots.map((slot) => {
       const overbook = Number(slot.capacity?.remaining) <= 0 && Number(slot.capacity?.overbook_remaining) > 0;
       const started = Date.parse(slot.start) <= Date.now();
@@ -27,7 +27,7 @@ export function SeriesSlotPicker({ context, rows, onAdd, disabled }) {
           key={slotKey(slot)}
           type="button"
           variant="outline"
-          className="h-auto justify-start whitespace-normal p-3 text-left"
+          className="h-auto justify-start whitespace-normal p-3 text-left disabled:bg-muted/40 disabled:text-muted-foreground disabled:opacity-100"
           disabled={disabled || started || unavailable || added || rows.length >= 50}
           onClick={() => onAdd({ ...slot, requires_overbook: overbook, overbook_reason: '' })}
         >
@@ -39,6 +39,6 @@ export function SeriesSlotPicker({ context, rows, onAdd, disabled }) {
       );
     })}</div>}
     {!query.isError && !query.isFetching && slots.length === 0 && <p className="text-sm text-muted-foreground">No matching session slots on this date.</p>}
-    <p className="text-xs text-muted-foreground">Up to 100 matching slots are shown for the selected date. Capacity is checked again when the whole group is booked.</p>
+    <p className="text-xs text-muted-foreground">Showing up to 100 slots. Capacity is checked again when you book.</p>
   </section>;
 }

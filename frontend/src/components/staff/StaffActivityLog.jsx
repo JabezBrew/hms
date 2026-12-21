@@ -87,10 +87,9 @@ const StaffActivityLog = ({ userId }) => {
 
 function StaffActivityUnavailable() {
   return (
-    <div className="p-6 rounded-xl bg-muted/30 border border-border text-center">
-      <History className="size-8 text-muted-foreground mx-auto mb-2" />
+    <div className="p-4 rounded-xl bg-muted/30 border border-border">
       <p className="text-sm text-muted-foreground">
-        Staff-specific activity logs are not available in Rust V2 mode yet.
+        Individual staff activity is unavailable in this deployment.
       </p>
     </div>
   );

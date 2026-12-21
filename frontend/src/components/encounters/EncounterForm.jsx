@@ -316,69 +316,61 @@ function EncounterFormEditor({ encounterData, encounterId, isEditing }) {
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>{isEditing ? 'Edit Encounter' : 'New Encounter'}</CardTitle>
-          <CardDescription>
-            {isEditing
-              ? 'Update the details of this encounter'
-              : 'Enter the details for a new patient encounter'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <EncounterPatientField
+    <Card className="py-4 sm:py-5">
+      <CardContent className="px-4 sm:px-5">
+        <Form {...form}>
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+            <EncounterPatientField
+              control={form.control}
+              disabled={submitting}
+              isEditing={isEditing}
+              patientName={encounterData?.patient_name}
+              patientMrn={encounterData?.patient_mrn}
+              isLoadingPatients={isLoadingPatients}
+              patientOptions={patientOptions}
+              onPatientSearch={setPatientSearchTerm}
+            />
+
+            <EncounterTypeField
+              control={form.control}
+              disabled={submitting}
+              emergencyEnabled={emergencyEnabled}
+              isEditing={isEditing}
+              rustV2Mode={rustV2Mode}
+              status={status}
+            />
+
+            {!rustV2Mode && (
+              <LegacyEncounterFields
                 control={form.control}
                 disabled={submitting}
-                isEditing={isEditing}
-                isLoadingPatients={isLoadingPatients}
-                patientOptions={patientOptions}
-                onPatientSearch={setPatientSearchTerm}
+                encounterType={encounterType}
+                endTimeDisabled={status === 'planned'}
+                isLoadingPractitioners={isLoadingPractitioners}
+                practitionerId={practitionerId}
+                practitionerOptions={practitionerOptions}
+                showManualTime={!slotSelected && (isEditing || status !== 'planned')}
+                slotSelected={slotSelected}
+                startTime={startTime}
+                endTime={endTime}
+                onPractitionerSearch={setPractitionerSearchTerm}
+                onSlotSelect={(slot) => {
+                  form.setValue('start_time', new Date(slot.start));
+                  form.setValue('end_time', new Date(slot.end));
+                  setSlotSelected(true);
+                }}
               />
+            )}
 
-              <EncounterTypeField
-                control={form.control}
-                disabled={submitting}
-                emergencyEnabled={emergencyEnabled}
-                isEditing={isEditing}
-                rustV2Mode={rustV2Mode}
-                status={status}
-              />
-
-              {!rustV2Mode && (
-                <LegacyEncounterFields
-                  control={form.control}
-                  disabled={submitting}
-                  encounterType={encounterType}
-                  endTimeDisabled={status === 'planned'}
-                  isLoadingPractitioners={isLoadingPractitioners}
-                  practitionerId={practitionerId}
-                  practitionerOptions={practitionerOptions}
-                  showManualTime={!slotSelected && (isEditing || status !== 'planned')}
-                  slotSelected={slotSelected}
-                  startTime={startTime}
-                  endTime={endTime}
-                  onPractitionerSearch={setPractitionerSearchTerm}
-                  onSlotSelect={(slot) => {
-                    form.setValue('start_time', new Date(slot.start));
-                    form.setValue('end_time', new Date(slot.end));
-                    setSlotSelected(true);
-                  }}
-                />
-              )}
-
-              <EncounterFormActions
-                disabled={submitting}
-                isEditing={isEditing}
-                submitting={submitting}
-                onCancel={() => navigate(-1)}
-              />
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
-    </div>
+            <EncounterFormActions
+              disabled={submitting}
+              isEditing={isEditing}
+              submitting={submitting}
+              onCancel={() => navigate(-1)}
+            />
+          </form>
+        </Form>
+      </CardContent>
+    </Card>
   );
 }

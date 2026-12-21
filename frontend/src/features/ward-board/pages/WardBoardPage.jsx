@@ -63,11 +63,11 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
   }
 
   return (
-    <div className="flex-1 bg-[oklch(0.98_0.005_60)] px-6 py-8 text-foreground dark:bg-[oklch(0.14_0.01_50)]">
+    <div className="flex-1 bg-background px-4 py-5 text-foreground sm:px-6">
       <div className="mx-auto flex max-w-5xl flex-col gap-5">
         <header>
           <h1 className="font-display text-3xl text-foreground">Ward Board</h1>
-          <p className="mt-1 font-mono text-xs text-muted-foreground">Assigned inpatient wards</p>
+          <p className="mt-1 text-sm text-muted-foreground">{assignedWards.length ? 'Assigned inpatient wards' : 'No assigned wards'}</p>
         </header>
 
         {assignedWards.length > 0 ? (
@@ -77,11 +77,11 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
                 key={assignment.assignment_id || assignment.ward_id}
                 type="button"
                 onClick={() => onOpenWard(assignment.ward_id)}
-                className="[content-visibility:auto] [contain-intrinsic-size:auto_120px] flex min-h-28 items-start justify-between gap-4 rounded-lg border border-border bg-card px-4 py-3 text-left shadow-xs transition-colors hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="[content-visibility:auto] [contain-intrinsic-size:auto_120px] flex min-h-20 items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-left shadow-xs transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="min-w-0">
-                  <span className="block truncate font-display text-lg text-foreground">{assignment.ward_name || 'Ward'}</span>
-                  <span className="mt-1 block font-mono text-[11px] text-muted-foreground">
+                  <span className="block break-words font-heading text-base font-semibold text-foreground">{assignment.ward_name || 'Ward'}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">
                     {assignment.role_name || 'Assigned'}{assignment.is_primary ? ' · Primary' : ''}
                   </span>
                 </span>
@@ -93,7 +93,7 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
 
         {canViewAllWards ? (
           <div className="border-t border-border pt-4">
-            <Button type="button" variant="outline" onClick={onOpenAllWards} className="gap-2 font-mono text-xs">
+            <Button type="button" variant="outline" onClick={onOpenAllWards} className="gap-2 text-sm">
               <Building2 className="size-4" aria-hidden="true" />
               All inpatient wards
             </Button>
@@ -106,21 +106,14 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
 
 function WardBoardHeader({ title, isFetching, isPreviousPage, isLiveConnected, summary }) {
   return (
-    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="@container/board shrink-0 border-b border-border bg-card/80 px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl text-foreground">{title}</h1>
-          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-            Ward Board · Live clinical task board
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            {isLiveConnected
-              ? <Wifi className="size-3.5 text-emerald-500" aria-hidden="true" />
-              : <WifiOff className="size-3.5 text-muted-foreground" aria-hidden="true" />}
-            <span role="status">{isPreviousPage ? 'Updating patient list…' : isFetching ? 'Refreshing...' : isLiveConnected ? 'Live' : 'Fallback'}</span>
-          </div>
+    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="@container/board shrink-0 border-b border-border bg-card px-3 py-2 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h1 className="min-w-0 break-words font-display text-2xl text-foreground @[38rem]/board:text-3xl">{title}</h1>
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {isLiveConnected
+            ? <Wifi className="size-3.5 text-primary" aria-hidden="true" />
+            : <WifiOff className="size-3.5" aria-hidden="true" />}
+          <span role="status">{isPreviousPage ? 'Updating patient list…' : isFetching ? 'Refreshing…' : isLiveConnected ? 'Live updates' : 'Live updates unavailable'}</span>
         </div>
       </div>
 
@@ -164,7 +157,7 @@ function WardBoardPatientsMain({ board, actions }) {
   return (
     <div ref={scrollRef} className="@container/rows flex min-w-0 flex-1 flex-col overflow-auto">
       {isError ? (
-        <div className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200">
           {error?.message || 'Ward board refresh failed.'}
         </div>
       ) : null}
@@ -222,7 +215,7 @@ function WardBoardReadyBody({ board, actions }) {
   return (
     <>
       <BoardToolbar
-        className="relative shrink-0"
+        className="shrink-0"
         view={board.view}
         searchValue={board.searchParam}
         patientValue={board.queryPatient}
@@ -326,7 +319,7 @@ function WardBoardReadyView({ pageMeta, board, actions }) {
   // Grow from zero into the space below the app toolbar and breadcrumbs.
   // On short screens the header can scroll away before the patient rows do.
   return (
-    <div className="flex h-0 flex-auto flex-col overflow-y-auto bg-[oklch(0.98_0.005_60)] text-foreground dark:bg-[oklch(0.14_0.01_50)]">
+    <div className="flex h-0 flex-auto flex-col overflow-y-auto bg-background text-foreground">
       {pageMeta}
 
       <WardBoardHeader

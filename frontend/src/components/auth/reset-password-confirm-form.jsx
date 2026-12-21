@@ -11,7 +11,7 @@ import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { Alert, AlertDescription } from '../ui/alert'
 import { notifications } from '../../lib/notifications'
-import { passwordMeetsPolicy, passwordPolicyErrorMessage } from '../../lib/password-policy'
+import { PASSWORD_POLICY_MIN_LENGTH, passwordMeetsPolicy, passwordPolicyErrorMessage } from '../../lib/password-policy'
 
 const initialResetConfirmState = {
   isValidating: true,
@@ -57,7 +57,7 @@ export function ResetPasswordConfirmForm() {
       if (!token) {
         dispatch({
           type: 'patch',
-          patch: { isValidating: false, error: 'No reset token provided.' },
+          patch: { isValidating: false, error: 'This link is incomplete. Open the full link in your email or request a new one.' },
         })
         return
       }
@@ -72,13 +72,13 @@ export function ResetPasswordConfirmForm() {
         } else {
           dispatch({
             type: 'patch',
-            patch: { error: response.detail || 'Invalid or expired reset token.' },
+            patch: { error: 'This link is invalid or has expired. Request a new one to continue.' },
           })
         }
       } catch {
         dispatch({
           type: 'patch',
-          patch: { error: 'Failed to validate token. Please request a new reset link.' },
+          patch: { error: 'We couldn’t verify this link. Check your connection and reopen it, or request a new link.' },
         })
       } finally {
         dispatch({ type: 'patch', patch: { isValidating: false } })
@@ -122,44 +122,45 @@ export function ResetPasswordConfirmForm() {
 
   if (isValidating) {
     return (
-      <div className="mx-auto flex w-full flex-col items-center justify-center gap-y-6 sm:w-[400px]">
+      <div className="mx-auto flex w-full flex-col items-center justify-center gap-y-6">
         <LoadingSpinner className="size-8 text-primary" aria-hidden="true" />
-        <p className="text-sm text-muted-foreground">Validating reset link…</p>
+        <p role="status" className="text-sm text-muted-foreground">Validating reset link…</p>
       </div>
     )
   }
 
   if (isSuccess) {
     return (
-      <div className="mx-auto flex w-full flex-col items-center justify-center gap-y-6 sm:w-[400px]">
-        <CheckCircle className="size-16 text-green-500" aria-hidden="true" />
+      <div className="mx-auto flex w-full flex-col items-center justify-center gap-y-6">
+        <CheckCircle className="size-10 text-primary" aria-hidden="true" />
         <div className="text-center">
-          <h1 className="text-2xl font-semibold">Password Reset Complete</h1>
+          <h1 className="font-display text-3xl text-foreground">Password Reset Complete</h1>
           <p className="mt-2 text-sm text-muted-foreground">Redirecting to login…</p>
         </div>
-        <Button asChild><a href="/login">Go to Login</a></Button>
+        <Button className="h-11 w-full" asChild><a href="/login">Go to Login</a></Button>
       </div>
     )
   }
 
   if (!isTokenValid) {
     return (
-      <div className="mx-auto flex w-full flex-col items-center justify-center gap-y-6 sm:w-[400px]">
-        <XCircle className="size-16 text-red-500" aria-hidden="true" />
+      <div className="mx-auto flex w-full flex-col items-center justify-center gap-y-6">
+        <XCircle className="size-10 text-destructive" aria-hidden="true" />
         <div className="text-center">
-          <h1 className="text-2xl font-semibold">Invalid Reset Link</h1>
+          <h1 className="font-display text-3xl text-foreground">Invalid Reset Link</h1>
           <p className="mt-2 text-sm text-muted-foreground">{error}</p>
         </div>
-        <Button asChild><a href="/reset-password">Request New Reset Link</a></Button>
+        <Button className="h-11 w-full" asChild><a href="/reset-password">Request New Reset Link</a></Button>
+        <a href="/login" className="text-sm font-medium text-primary underline-offset-4 hover:underline">Back to login</a>
       </div>
     )
   }
 
   return (
-    <div className="mx-auto flex w-full flex-col justify-center gap-y-6 sm:w-[400px]">
+    <div className="mx-auto flex w-full flex-col justify-center gap-y-6">
       <div className="flex flex-col gap-y-2 text-center">
-        <h1 className="text-2xl font-semibold">Create New Password</h1>
-        <p className="text-sm text-muted-foreground">
+        <h1 className="font-display text-3xl text-foreground">Create New Password</h1>
+        <p className="break-words text-sm text-muted-foreground">
           {userEmail ? `Enter a new password for ${userEmail}` : 'Enter a new password to complete the reset.'}
         </p>
       </div>
@@ -176,35 +177,42 @@ export function ResetPasswordConfirmForm() {
               value={password}
               onChange={(e) => dispatch({ type: 'patch', patch: { password: e.target.value } })}
               required
-              minLength={8}
+              minLength={PASSWORD_POLICY_MIN_LENGTH}
               disabled={isSubmitting}
-              className="pr-10"
+              className="h-11 pr-11"
+              autoComplete="new-password"
+              aria-describedby="password-policy"
             />
             <button
               type="button"
               onClick={() => dispatch({ type: 'patch', patch: { showPassword: !showPassword } })}
               aria-label={showPassword ? "Hide password" : "Show password"}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors p-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="absolute right-1 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
             </button>
           </div>
+          <p id="password-policy" className="text-sm text-muted-foreground">
+            Use at least {PASSWORD_POLICY_MIN_LENGTH} characters with uppercase and lowercase letters, a number and a special character.
+          </p>
         </div>
 
         <div className="grid gap-2">
           <Label htmlFor="passwordConfirm">Confirm Password</Label>
           <Input
             id="passwordConfirm"
+            className="h-11"
+            autoComplete="new-password"
             type={showPassword ? 'text' : 'password'}
             value={passwordConfirm}
             onChange={(e) => dispatch({ type: 'patch', patch: { passwordConfirm: e.target.value } })}
             required
-            minLength={8}
+            minLength={PASSWORD_POLICY_MIN_LENGTH}
             disabled={isSubmitting}
           />
         </div>
 
-        <Button type="submit" disabled={isSubmitting}>
+        <Button className="h-11" type="submit" disabled={isSubmitting}>
           {isSubmitting ? <><LoadingSpinner className="mr-2 size-4" />Resetting…</> : 'Reset Password'}
         </Button>
       </form>

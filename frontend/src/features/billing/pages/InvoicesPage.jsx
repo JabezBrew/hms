@@ -56,12 +56,12 @@ const RUST_V2_STATUS_OPTIONS = [
 ];
 
 const STATUS_STYLES = {
-  issued: 'border-amber-200 bg-amber-50 text-amber-700',
+  issued: 'badge-chronicle-amber',
   draft: 'border-border bg-muted text-muted-foreground',
-  pending: 'border-amber-200 bg-amber-50 text-amber-700',
-  partially_paid: 'border-sky-200 bg-sky-50 text-sky-700',
-  paid: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  overdue: 'border-rose-200 bg-rose-50 text-rose-700',
+  pending: 'badge-chronicle-amber',
+  partially_paid: 'badge-chronicle-sky',
+  paid: 'badge-chronicle-emerald',
+  overdue: 'badge-chronicle-rose',
   cancelled: 'border-border bg-muted text-muted-foreground',
   void: 'border-border bg-muted text-muted-foreground',
 };
@@ -257,9 +257,9 @@ function InvoiceFilters({
   onClearFilters,
 }) {
   return (
-    <div className="@container p-4 sm:px-6 bg-card/50 border-b border-border">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col @lg:flex-row gap-3">
+    <div className="@container p-3 sm:px-5 bg-card/50 border-b border-border">
+      <div className="flex flex-col @4xl:flex-row @4xl:items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-col @lg:flex-row gap-3">
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
@@ -268,11 +268,11 @@ function InvoiceFilters({
               placeholder="Invoice number or patient"
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
-              className="pl-9 font-mono text-sm"
+              className="pl-9 text-sm"
             />
           </div>
           <Select value={status} onValueChange={onStatusChange}>
-            <SelectTrigger aria-label="Invoice status" className="w-full @lg:w-[180px] font-mono text-sm">
+            <SelectTrigger aria-label="Invoice status" className="w-full @lg:w-44 text-sm">
               <Filter className="size-4 mr-2 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
@@ -287,7 +287,7 @@ function InvoiceFilters({
         </div>
 
         <div className="flex flex-col @lg:flex-row items-start @lg:items-center gap-3">
-          <span className="font-mono text-xs text-muted-foreground whitespace-nowrap">Date Range:</span>
+          <span className="text-sm text-muted-foreground whitespace-nowrap">Date range</span>
           <div className="flex flex-wrap items-center gap-2">
             <DateRangePicker
               from={dateFrom ? parseISO(dateFrom) : null}
@@ -318,7 +318,7 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
     {
       key: 'invoice',
       header: 'Invoice / Patient',
-      width: '196px',
+      width: '166px',
       render: (invoice) => (
         <div className="min-w-0">
           <p className="font-mono text-sm font-medium text-primary break-words">
@@ -334,19 +334,9 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
       ),
     },
     {
-      key: 'date',
-      header: 'Issued',
-      width: '160px',
-      render: (invoice) => (
-        <span className="font-mono text-sm text-muted-foreground">
-          {formatDate(invoice.issued_at || invoice.created_at)}
-        </span>
-      ),
-    },
-    {
       key: 'status',
       header: 'Status',
-      width: '140px',
+      width: '130px',
       render: (invoice) => (
         <Badge variant="outline" className={cn('text-xs capitalize', STATUS_STYLES[invoice.status] || STATUS_STYLES.draft)}>
           {(invoice.status || 'draft').replaceAll('_', ' ')}
@@ -356,7 +346,8 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
     {
       key: 'amounts',
       header: 'Amounts',
-      width: '180px',
+      headerClassName: 'text-right',
+      width: '160px',
       render: (invoice) => (
         <div className="text-right">
           <p className="font-mono text-sm font-semibold text-foreground">
@@ -369,9 +360,20 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
       ),
     },
     {
+      key: 'date',
+      header: 'Issued',
+      width: '120px',
+      render: (invoice) => (
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {formatDate(invoice.issued_at || invoice.created_at)}
+        </span>
+      ),
+    },
+    {
       key: 'actions',
-      header: '',
-      width: '160px',
+      header: 'Actions',
+      headerClassName: 'text-right',
+      width: '146px',
       render: (invoice) => (
         <div className="flex items-center justify-end gap-2">
           <Button
@@ -526,7 +528,7 @@ export default function InvoicesPage() {
       />
 
       {isLoading ? <InvoicesLoadingState /> : (
-        <div className="p-4 sm:p-6">
+        <div className="p-3 sm:p-5">
           <InvoicesTable
             invoices={invoices}
             columns={invoiceColumns}

@@ -1,3 +1,4 @@
+import { stockRequestColumns, stockRequestStatus } from './StockRequestColumn';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { cn } from '@/lib/utils';
@@ -193,7 +194,8 @@ function createRequisitionColumns({
   onReject,
   onConvertToPO,
 }) {
-  return [
+  const rustV2Mode = isRustV2ApiMode();
+  const columns = [
     {
       key: 'number',
       header: 'Requisition #',
@@ -210,9 +212,9 @@ function createRequisitionColumns({
     {
       key: 'status',
       header: 'Status',
-      width: '140px',
+      width: '156px',
       render: (requisition) => {
-        const statusConfig = getRequisitionStatusConfig(requisition.status);
+        const statusConfig = stockRequestStatus(requisition, getRequisitionStatusConfig);
         return (
           <Badge
             variant="outline"
@@ -255,12 +257,12 @@ function createRequisitionColumns({
     {
       key: 'items',
       header: 'Items',
-      width: '100px',
+      width: '84px',
       headerClassName: 'text-center',
       cellClassName: 'text-center',
       render: (requisition) => (
         <span className="text-sm font-mono">
-          {requisition.items_count || requisition.item_count || 0}
+          {rustV2Mode ? requisition.line_count ?? '—' : requisition.items_count || requisition.item_count || 0}
         </span>
       ),
     },
@@ -279,10 +281,10 @@ function createRequisitionColumns({
     {
       key: 'priority',
       header: 'Priority',
-      width: '120px',
+      width: '108px',
       render: (requisition) => {
         const priorityConfig = getRequisitionPriorityConfig(requisition.priority);
-        return requisition.priority && requisition.priority !== 'normal' ? (
+        return requisition.priority ? (
           <span className={cn('text-xs font-medium', priorityConfig.color)}>
             {priorityConfig.label}
           </span>
@@ -298,12 +300,12 @@ function createRequisitionColumns({
       render: (requisition) => {
         const canApprove = requisition.status === 'pending';
         const canReject = requisition.status === 'pending';
-        const canConvert = requisition.status === 'approved';
+        const canConvert = !rustV2Mode && requisition.status === 'approved';
 
         return (
           <DropdownMenu>
             <DropdownMenuTrigger asChild onClick={(event) => event.stopPropagation()}>
-              <Button variant="ghost" size="sm" className="size-8 p-0">
+              <Button variant="ghost" size="sm" className="size-8 p-0" aria-label={`Actions for requisition ${requisition.id}`}>
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -339,6 +341,7 @@ function createRequisitionColumns({
       },
     },
   ];
+  return rustV2Mode ? stockRequestColumns(columns) : columns;
 }
 
 function RequisitionsLoadingState() {
@@ -369,7 +372,7 @@ function RequisitionsHeader({ totalCount, isLoading, onRefresh, onCreateRequisit
   return (
     <PageHeader
       title={isRustV2ApiMode() ? 'Stock requisitions' : 'Purchase Requisitions'}
-      description={`${totalCount} requisition${totalCount !== 1 ? 's' : ''}`}
+      description={isRustV2ApiMode() ? 'Review requests for stock by location.' : `${totalCount} requisition${totalCount !== 1 ? 's' : ''}`}
       actions={(
         <div className="flex flex-wrap items-center gap-2">
           {isRustV2ApiMode() && (
@@ -398,9 +401,9 @@ function RequisitionsHeader({ totalCount, isLoading, onRefresh, onCreateRequisit
 function RequisitionStatusTabs({ status, statusTabs, onStatusChange }) {
   return (
     <Tabs value={status} onValueChange={onStatusChange}>
-      <TabsList className="w-full sm:w-auto">
+      <TabsList className="h-auto w-fit max-w-full flex-wrap justify-start">
         {statusTabs.map((tab) => (
-          <TabsTrigger key={tab.value} value={tab.value} className="font-mono text-xs">
+          <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none px-3 text-sm">
             {tab.label}
           </TabsTrigger>
         ))}
@@ -418,19 +421,19 @@ function RequisitionsFilters({
   onClearFilters,
 }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-[min(100%,14rem)] max-w-md flex-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
-          placeholder="Search by number or requester..."
+          placeholder={isRustV2ApiMode() ? 'Location or full request ID' : 'Search by number or requester...'}
           value={search}
           onChange={onSearchChange}
-          className="pl-9 font-mono text-sm"
+          aria-label="Search requisitions" className="pl-9 text-sm"
         />
       </div>
 
       <Select value={priority || 'all'} onValueChange={onPriorityChange}>
-        <SelectTrigger className="w-full lg:w-[180px] font-mono text-sm">
+        <SelectTrigger aria-label="Priority" className="w-44 text-sm">
           <SelectValue placeholder="Priority" />
         </SelectTrigger>
         <SelectContent>
@@ -459,15 +462,15 @@ function RequisitionsFilters({
 
 function RequisitionsTable({ requisitions, columns, onOpenRequisition }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0">
       <VirtualizedTable
+        stickyColumn={1}
         rows={requisitions}
         rowKey={(requisition) => requisition.id}
         rowHeight={64}
         columns={columns}
         onRowClick={(requisition) => onOpenRequisition(requisition.id)}
         rowClassName="hover:bg-muted/30"
-        className="min-w-[960px]"
         headerClassName="bg-muted/50 border-b border-border"
       />
     </div>
@@ -476,7 +479,7 @@ function RequisitionsTable({ requisitions, columns, onOpenRequisition }) {
 
 function RequisitionsEmptyState({ hasActiveFilters, onCreateRequisition }) {
   return (
-    <div className="bg-card/50 border border-border rounded-2xl p-12 text-center">
+    <div className="bg-card/50 border border-border rounded-xl px-4 py-8 text-center">
       <div className="size-16 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
         <ClipboardList className="size-8 text-muted-foreground" />
       </div>
@@ -647,7 +650,7 @@ function RequisitionList({ rustV2Mode }) {
         onCreateRequisition={handleCreateRequisition}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-4 p-4">
         <>
           <RequisitionStatusTabs
             status={status}

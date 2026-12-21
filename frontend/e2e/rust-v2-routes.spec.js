@@ -1058,7 +1058,8 @@ test('Rust V2 my patients page renders context patients from the generated endpo
   if (contextPatient.patient_code) {
     await expect(patientRow).toContainText(contextPatient.patient_code);
   }
-  await expect(patientRow).toContainText('Context');
+  await expect(page.getByRole('columnheader', { name: /Context/ })).toBeVisible();
+  await expect(patientRow).toContainText(contextPatient.context_kind, { ignoreCase: true });
 
   const detailResponsePromise = page.waitForResponse((response) => (
     new URL(response.url()).pathname === `/api/v2/patients/${contextPatient.id}/chronicle`

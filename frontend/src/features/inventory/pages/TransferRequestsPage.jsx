@@ -366,7 +366,7 @@ function TransferRequestsHeader({ totalCount, pageCount, rustV2Mode, isLoading, 
       title="Transfer Requests"
       description={rustV2Mode ? `${pageCount} request${pageCount === 1 ? '' : 's'} on this page` : `${totalCount} transfer${totalCount !== 1 ? 's' : ''}`}
       actions={(
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onRefresh}>
             {isLoading ? (
               <LoadingSpinner className="mr-2 h-4 w-8" />
@@ -388,9 +388,9 @@ function TransferRequestsHeader({ totalCount, pageCount, rustV2Mode, isLoading, 
 function TransferStatusTabs({ status, statusTabs, onStatusChange }) {
   return (
     <Tabs value={status} onValueChange={onStatusChange}>
-      <TabsList className="w-full sm:w-auto overflow-x-auto">
+      <TabsList className="h-auto w-fit min-w-0 flex-wrap gap-0.5">
         {statusTabs.map((tab) => (
-          <TabsTrigger key={tab.value} value={tab.value} className="font-mono text-xs">
+          <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none px-2 text-sm">
             {tab.label}
           </TabsTrigger>
         ))}
@@ -412,19 +412,20 @@ function TransferFilters({
   onClearFilters,
 }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="relative min-w-0 max-w-xl flex-[2_1_16rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
+          aria-label="Search transfer requests"
           placeholder={rustV2Mode ? 'Search by reference or item' : 'Search by transfer number...'}
           value={search}
           onChange={onSearchChange}
-          className="pl-9 font-mono text-sm"
+          className="w-full pl-9 text-sm"
         />
       </div>
 
       <Select value={fromLocation || 'all'} onValueChange={onFromLocationChange}>
-        <SelectTrigger className="w-full lg:w-[180px] font-mono text-sm">
+        <SelectTrigger aria-label="Source location" className="min-w-0 max-w-full flex-[1_1_10rem] text-sm">
           <Filter className="size-4 mr-2 text-muted-foreground" />
           <SelectValue placeholder="From" />
         </SelectTrigger>
@@ -437,7 +438,7 @@ function TransferFilters({
       </Select>
 
       <Select value={toLocation || 'all'} onValueChange={onToLocationChange}>
-        <SelectTrigger className="w-full lg:w-[180px] font-mono text-sm">
+        <SelectTrigger aria-label="Destination location" className="min-w-0 max-w-full flex-[1_1_10rem] text-sm">
           <SelectValue placeholder="To" />
         </SelectTrigger>
         <SelectContent>
@@ -646,7 +647,7 @@ export default function TransferRequestsPage({ readScope, onReadState, lifecycle
         onCreate={handleCreate}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-3 p-3 sm:p-4">
         <>
           <TransferStatusTabs
             status={status}

@@ -1,4 +1,3 @@
-import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Edit from 'lucide-react/dist/esm/icons/square-pen.js';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js';
 import Users from 'lucide-react/dist/esm/icons/users.js';
@@ -82,7 +81,7 @@ export function WardStaffManagement({ wardId }) {
   const [selectedAssignment, setSelectedAssignment] = useState(null);
 
   // Fetch assignments for this ward
-  const { data: assignmentsData = [], isLoading } = useStaffAssignments(
+  const { data: assignmentsData = [], isLoading, isError, refetch } = useStaffAssignments(
     { ward: wardId },
     { enabled: !!wardId }
   );
@@ -147,6 +146,13 @@ export function WardStaffManagement({ wardId }) {
     );
   }
 
+  if (isError) {
+    return <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+      Unable to load ward staff.
+      <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
+    </div>;
+  }
+
   // Group assignments by category for display
   const nursingStaff = assignments.filter(a => a.role_category === 'nursing');
   const medicalStaff = assignments.filter(a => a.role_category === 'medical');
@@ -155,7 +161,7 @@ export function WardStaffManagement({ wardId }) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold text-foreground">Ward Staff</h3>
           <p className="text-sm text-muted-foreground">
@@ -182,17 +188,9 @@ export function WardStaffManagement({ wardId }) {
 
       {/* Staff List */}
       {assignments.length === 0 ? (
-        <div className="text-center py-12 border rounded-lg bg-muted/20">
-          <Users className="size-12 text-muted-foreground mx-auto mb-4" />
-          <h4 className="text-lg font-medium text-foreground mb-2">No staff assigned</h4>
-          <p className="text-sm text-muted-foreground mb-4">
-            Assign nurses, doctors, and allied health staff to this ward
-          </p>
-          <Button onClick={() => setAssignDialogOpen(true)}>
-            <UserPlus className="size-4 mr-2" />
-            Assign First Staff Member
-          </Button>
-        </div>
+        <p className="rounded-lg border bg-muted/20 p-5 text-sm text-muted-foreground">
+          No staff assigned
+        </p>
       ) : (
         <div className="space-y-6">
           {/* Nursing Staff */}
@@ -261,7 +259,7 @@ function StaffSection({ title, icon, assignments, onEdit, onDelete, readOnly = f
           {assignments.length}
         </Badge>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
         {assignments.map((assignment) => (
           <StaffCard
             key={assignment.id}
@@ -290,7 +288,7 @@ function StaffCard({ assignment, onEdit, onDelete, readOnly = false }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h4 className="font-medium text-sm text-foreground truncate">
+            <h4 className="font-medium text-sm text-foreground [overflow-wrap:anywhere]">
               {assignment.practitioner_name}
             </h4>
             {assignment.is_primary && (
@@ -309,7 +307,7 @@ function StaffCard({ assignment, onEdit, onDelete, readOnly = false }) {
       </div>
 
       {/* Badges */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 empty:hidden">
         {assignment.is_primary && (
           <Badge variant="outline" className="text-xs text-amber-700 bg-amber-50 border-amber-200">
             Primary Ward
@@ -326,7 +324,8 @@ function StaffCard({ assignment, onEdit, onDelete, readOnly = false }) {
           </Button>
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="outline" size="sm" className="text-destructive">
+              <Button variant="outline" size="sm" className="text-destructive"
+                aria-label={`Remove assignment for ${assignment.practitioner_name}`}>
                 <Trash2 className="size-3.5" />
               </Button>
             </AlertDialogTrigger>
@@ -390,7 +389,7 @@ function StaffAssignmentForm({
   const practitioners = normalizeApiResults(searchResults);
 
   // Fetch roles (small list, OK to preload)
-  const { data: rolesData = [] } = useStaffRoles();
+  const { data: rolesData = [], isLoading: loadingRoles, isError: rolesError, refetch: retryRoles } = useStaffRoles();
   const roles = normalizeApiResults(rolesData);
 
   // Filter out already assigned practitioners from search results
@@ -468,11 +467,6 @@ function StaffAssignmentForm({
               disabled={isEdit}
             />
           )}
-          {!isEdit && (
-            <p className="text-xs text-muted-foreground">
-              Search by name to find staff members
-            </p>
-          )}
           {isEdit && (
             <p className="text-xs text-muted-foreground">
               Staff member cannot be changed. Remove and create new assignment instead.
@@ -487,8 +481,8 @@ function StaffAssignmentForm({
             value={formData.role}
             onValueChange={(value) => handleChange('role', value)}
           >
-            <SelectTrigger>
-              <SelectValue placeholder="Select role" />
+            <SelectTrigger id="role" className="w-full" disabled={loadingRoles || !roles.length}>
+              <SelectValue placeholder={loadingRoles ? 'Loading roles…' : 'Select role'} />
             </SelectTrigger>
             <SelectContent>
               {nursingRoles.length > 0 && (
@@ -529,6 +523,14 @@ function StaffAssignmentForm({
               )}
             </SelectContent>
           </Select>
+          {rolesError ? (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+              Unable to load ward roles.
+              <Button type="button" size="sm" variant="outline" onClick={() => retryRoles()}>Retry</Button>
+            </div>
+          ) : !loadingRoles && !roles.length && (
+            <p className="text-sm text-muted-foreground">No ward roles available.</p>
+          )}
         </div>
 
         {/* Primary Ward */}

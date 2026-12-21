@@ -49,9 +49,11 @@ export function EncounterList() {
     <div className="min-w-0 bg-transparent">
       <EncounterListHeader
         canFilter={controller.canFilter}
+        expanded={controller.showFilters}
         countExact={controller.countExact}
         currentPage={controller.currentPage}
         hasActiveFilters={controller.hasActiveFilters}
+        isLoading={controller.isLoading}
         onCreateEncounter={() => controller.navigate('/encounters/new')}
         onToggleFilters={() => controller.setShowFilters(!controller.showFilters)}
         totalCount={controller.totalCount}

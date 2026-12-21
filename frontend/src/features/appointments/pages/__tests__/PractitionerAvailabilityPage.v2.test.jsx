@@ -75,6 +75,10 @@ describe('PractitionerAvailabilityPage Rust V2 guards', () => {
       screen.getByText(/availability rule and blocked-time management is not available in this deployment/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/rust v2/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/active rules|active blocks|this week/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Practitioner')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Personal Calendar' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Personal calendar rules are unavailable here.')).toBeVisible();
   });
 
   it('keeps availability mutation controls available outside Rust V2 mode', () => {

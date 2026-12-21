@@ -119,12 +119,12 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
             disabled={!isClickable || !onAdminister}
             aria-label={`${isClickable ? 'Record outcome' : statusLabel}: ${dose.medication_name || medication.medication_name}, dose ${dose.dose_number}, ${date}${scheduledTime ? `, ${scheduledTime}` : ''}`}
             className={cn(
-              "size-7 rounded-full border-2 flex items-center justify-center transition-all",
+              "size-7 rounded-full border-2 flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
               status.bg,
               status.border,
               status.text,
               status.pulse && "animate-pulse",
-              isClickable && "hover:scale-110 hover:shadow-md cursor-pointer hover:border-blue-500",
+              isClickable && "cursor-pointer hover:ring-2 hover:ring-ring",
               !isClickable && "cursor-default"
             )}
           >
@@ -166,7 +166,9 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
 
 // Day cell showing dose indicators
 function DayDoses({ dayData, medication, date, onAdminister }) {
-  if (!dayData) return <span className="text-slate-300">-</span>;
+  if (!dayData || (!dayData.doses.length && !dayData.doses_required)) {
+    return <span className="text-muted-foreground"><span aria-hidden="true">—</span><span className="sr-only">No scheduled doses</span></span>;
+  }
 
   const { doses, doses_given, doses_required } = dayData;
 
@@ -205,25 +207,25 @@ function MedicationRow({ medication, dateHeaders, onAdminister }) {
 
   return (
     <div className="border-b border-border last:border-b-0 hover:bg-muted/20 transition-colors">
-      <div className="flex items-center">
+      <div className="flex items-stretch">
         {/* Medication info column */}
-        <div className="w-64 min-w-64 p-3 border-r border-border">
+        <div className="sticky left-0 z-[1] w-40 shrink-0 self-stretch border-r bg-card p-2 [overflow-wrap:anywhere] sm:w-56 sm:p-3 lg:w-64">
           <div className="flex items-start gap-2">
             <Pill className="size-4 text-primary mt-0.5 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="font-medium text-sm truncate">{medication.medication_name}</p>
-              <p className="text-xs text-muted-foreground truncate">
+              <p className="text-sm font-medium">{medication.medication_name}</p>
+              <p className="text-xs text-muted-foreground">
                 {medication.dosage} · {medication.route_display}
                 {durationDays && ` · ${durationDays} day${durationDays !== 1 ? 's' : ''}`}
               </p>
-              <p className="text-xs text-muted-foreground truncate">
+              <p className="text-xs text-muted-foreground">
                 {medication.frequency_display}
               </p>
 
               {/* Course progress */}
               {medication.total_doses_required > 0 && (
                 <div className="mt-2 space-y-1">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
                     <span className="text-muted-foreground">{medication.progress_scope === 'selected_period' ? 'Given in selected period' : 'Course progress'}</span>
                     <span className={cn(
                       "font-medium",
@@ -234,7 +236,7 @@ function MedicationRow({ medication, dateHeaders, onAdminister }) {
                   </div>
                   <Progress value={progressPercent} className="h-1.5" />
                   {(medication.course_complete || medication.period_complete) && (
-                    <Badge variant="outline" className="text-emerald-600 border-emerald-300 text-xs">
+                    <Badge variant="outline" className="h-auto max-w-full whitespace-normal border-emerald-300 text-xs text-emerald-700 dark:text-emerald-300">
                       <Check className="size-3 mr-1" />
                       {medication.progress_scope === 'selected_period' ? 'All shown doses recorded' : 'Complete'}
                     </Badge>
@@ -250,7 +252,7 @@ function MedicationRow({ medication, dateHeaders, onAdminister }) {
           <div
             key={header.date}
             className={cn(
-              "flex-1 min-w-28 p-3 flex justify-center border-r border-border last:border-r-0",
+              "flex-1 min-w-24 p-2 flex items-center justify-center border-r border-border last:border-r-0",
               header.is_today && "bg-primary/5"
             )}
           >
@@ -404,13 +406,17 @@ function TreatmentSheetWorkspace({
       )}
 
       {!showHeader && (
-        <div className="sticky top-0 z-20 border-b border-border bg-background/95 px-6 py-3 backdrop-blur">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="sticky top-0 z-20 border-b border-border bg-background/95 px-4 py-2 sm:px-5 backdrop-blur">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+              <p className="text-sm font-medium">
                 Selected admission{rustV2Mode ? ' · UTC' : ''}
               </p>
-              <p className="text-sm text-muted-foreground">{headerDescription}</p>
+              {marData?.date_range && (
+                <p className="text-xs tabular-nums text-muted-foreground">
+                  {marData.date_range.start} to {marData.date_range.end}
+                </p>
+              )}
             </div>
             <TreatmentSheetActions
               compact
@@ -423,12 +429,12 @@ function TreatmentSheetWorkspace({
         </div>
       )}
 
-      <div className="p-6 space-y-4">
+      <div className="space-y-3 p-4 sm:p-5">
 
       {rustV2Mode && !error && <PrnOrders admissionId={admissionId} patientId={patientId} />}
 
       {/* Legend */}
-      <div className="flex items-center gap-4 text-sm flex-wrap">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
         <span className="text-muted-foreground font-medium">Legend:</span>
         <div className="flex items-center gap-1.5">
           <div className="size-5 rounded-full bg-emerald-500 flex items-center justify-center">
@@ -480,19 +486,27 @@ function TreatmentSheetWorkspace({
 
       {/* MAR Grid */}
       {marData && (
-        <Card className="overflow-hidden">
-          <CardContent className="p-0 overflow-x-auto">
-            <div className="min-w-[900px]">
+        <Card className="gap-0 overflow-hidden py-0">
+          {marData.medications?.length > 0 && (
+            <p className="border-b px-3 py-2 text-xs text-muted-foreground xl:hidden">Scroll horizontally to see the full week.</p>
+          )}
+          <CardContent
+            className="overflow-x-auto scroll-pl-40 p-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:scroll-pl-56 lg:scroll-pl-64"
+            role="region"
+            aria-label="Medication schedule by day"
+            tabIndex={0}
+          >
+            <div className={marData.medications?.length ? 'min-w-[52rem] sm:min-w-[56rem] lg:min-w-[58rem]' : undefined}>
               {/* Date Headers */}
-              <div className="flex border-b-2 border-border bg-muted sticky top-0 z-10">
-                <div className="w-64 min-w-64 p-3 font-semibold text-sm border-r border-border">
+              {marData.medications?.length > 0 && <div className="sticky top-0 z-10 flex border-b border-border bg-muted">
+                <div className="sticky left-0 z-[1] w-40 shrink-0 self-stretch border-r bg-muted p-2 text-sm font-medium sm:w-56 sm:p-3 lg:w-64">
                   Medication
                 </div>
                 {marData.date_headers?.map((header) => (
                   <div
                     key={header.date}
                     className={cn(
-                      "flex-1 min-w-28 p-2 text-center border-r border-border last:border-r-0",
+                      "flex-1 min-w-24 p-2 text-center border-r border-border last:border-r-0",
                       header.is_today && "bg-primary/10"
                     )}
                   >
@@ -505,7 +519,7 @@ function TreatmentSheetWorkspace({
                     </time>
                   </div>
                 ))}
-              </div>
+              </div>}
 
               {/* Medication Rows */}
               {marData.medications?.length > 0 ? (
@@ -518,9 +532,9 @@ function TreatmentSheetWorkspace({
                   />
                 ))
               ) : (
-                <div className="p-12 text-center text-muted-foreground">
-                  <CircleDot className="size-12 mx-auto mb-4 opacity-20" />
-                  <p className="text-lg font-medium">No doses in this period</p>
+                <div className="px-4 py-6 text-center text-muted-foreground">
+                  <CircleDot className="size-5 mx-auto mb-2" />
+                  <p className="text-base font-medium text-foreground">No doses in this period</p>
                   <p className="text-sm mt-2">
                     Scheduled and recorded doses will appear here. As-needed orders are listed separately.
                   </p>
@@ -532,7 +546,7 @@ function TreatmentSheetWorkspace({
       )}
 
       {/* Date range info */}
-      {marData?.date_range && (
+      {showHeader && marData?.date_range && (
         <p className="text-xs text-muted-foreground text-center">
           Showing {marData.date_range.start} to {marData.date_range.end}
         </p>
@@ -564,7 +578,7 @@ function TreatmentSheetActions({
         </Button>
         <Button variant="outline" size="sm" onClick={onToday}>
           <Calendar className="size-4 sm:mr-2" />
-          <span className={compact ? 'sr-only' : 'hidden sm:inline'}>Today</span>
+          <span className={compact ? 'inline' : 'hidden sm:inline'}>Today</span>
         </Button>
         <Button variant="outline" size="sm" onClick={onNextWeek}>
           <span className={compact ? 'sr-only' : 'hidden sm:inline mr-1'}>Next Week</span>

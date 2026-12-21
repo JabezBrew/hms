@@ -30,19 +30,22 @@ function RequestState({ query, subject }) {
 export function NativeExpiryPreview({ scope }) {
   const query = useExpiryPage(scope, String(DASHBOARD_DAYS), DASHBOARD_LIMIT, null)
   const rows = query.data?.data ?? []
-  return <Card>
-    <CardHeader>
-      <CardTitle>Stock expiring within 30 days</CardTitle>
+  return <Card className="min-w-0 gap-2 py-4">
+    <CardHeader className="flex flex-wrap items-center justify-between gap-2 px-4">
+      <CardTitle className="text-base">Stock expiring within 30 days</CardTitle>
+      <Button asChild size="sm" variant="outline"><Link to={EXPIRY_PATH}>View expiry report</Link></Button>
     </CardHeader>
-    <CardContent className="grid gap-3">
+    <CardContent className="px-4">
       {query.isError || query.isPending ? <RequestState query={query} subject="expiring batches" />
-        : rows.length ? <ul className="grid gap-2">
-          {rows.map(row => <li key={row.id} className="flex min-w-0 flex-wrap justify-between gap-2 border-b py-2 text-sm">
-            <span className="min-w-0 break-words">{row.item_name} · {row.batch_number}</span>
-            <time dateTime={row.expires_on}>{formatDate(row.expires_on, dateFormat)}</time>
+        : rows.length ? <ul className="divide-y">
+          {rows.map(row => <li key={row.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm">
+            <div className="min-w-0 flex-[1_1_10rem] [overflow-wrap:anywhere]">
+              <p className="font-medium">{row.item_name}</p>
+              <p className="text-muted-foreground">{row.location_name} · {row.batch_number}</p>
+            </div>
+            <time className="whitespace-nowrap tabular-nums" dateTime={row.expires_on}>{formatDate(row.expires_on, dateFormat)}</time>
           </li>)}
         </ul> : <p>No stocked batches expire in this window.</p>}
-      <div><Button asChild variant="outline"><Link to={EXPIRY_PATH}>View expiry report</Link></Button></div>
     </CardContent>
   </Card>
 }
@@ -57,7 +60,7 @@ function ExpiryReport({ scope }) {
   return <>
     <div className="flex flex-wrap items-center gap-3">
       <label htmlFor="stock-expiry-window" className="text-sm font-medium">Expiry window</label>
-      <select id="stock-expiry-window" className="min-h-10 rounded-md border bg-background px-2 text-foreground"
+      <select id="stock-expiry-window" className="min-h-9 max-w-full rounded-md border bg-background px-2 text-sm text-foreground"
         value={window} onChange={event => { setWindow(event.target.value); setCursors([null]) }}>
         <option value="7">Within 7 days</option>
         <option value="30">Within 30 days</option>
@@ -67,21 +70,21 @@ function ExpiryReport({ scope }) {
       </select>
     </div>
     {query.isPending || query.isError ? <RequestState query={query} subject="stock expiry" /> : <>
-      <Table aria-label="Stock expiry by batch">
+      <Table stickyColumn={1} aria-label="Stock expiry by batch">
         <TableHeader>
           <TableColumn isRowHeader>Item</TableColumn>
           <TableColumn>Batch</TableColumn>
           <TableColumn>Location</TableColumn>
           <TableColumn>Expires on</TableColumn>
-          <TableColumn>On hand</TableColumn>
+          <TableColumn><span className="block text-right">On hand</span></TableColumn>
         </TableHeader>
         <TableBody items={rows} renderEmptyState={() => 'No stocked batches match this expiry window.'}>
           {row => <TableRow id={row.id}>
-            <TableCell>{row.item_name}</TableCell>
-            <TableCell>{row.batch_number}</TableCell>
+            <TableCell><span className="block min-w-[min(9rem,35cqi)] font-semibold">{row.item_name}</span></TableCell>
+            <TableCell><span className="whitespace-nowrap">{row.batch_number}</span></TableCell>
             <TableCell>{row.location_name}</TableCell>
-            <TableCell><time dateTime={row.expires_on}>{formatDate(row.expires_on, dateFormat)}</time></TableCell>
-            <TableCell>{numbers.format(row.quantity_on_hand)}</TableCell>
+            <TableCell><time className="whitespace-nowrap tabular-nums" dateTime={row.expires_on}>{formatDate(row.expires_on, dateFormat)}</time></TableCell>
+            <TableCell><span className="block text-right tabular-nums">{numbers.format(row.quantity_on_hand)}</span></TableCell>
           </TableRow>}
         </TableBody>
       </Table>
@@ -123,10 +126,10 @@ export function NativeInventoryAnalytics() {
 
   return <PageShell>
     <PageHeader title="Inventory Analytics" />
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div className="grid min-w-0 grid-cols-1 gap-4 p-4 lg:p-6">
       {canReadDispensing && !unavailableReport ? <nav aria-label="Inventory reports" className="flex flex-wrap gap-2">
-        <Button asChild variant={dispensing ? 'outline' : 'secondary'}><Link to={EXPIRY_PATH} aria-current={dispensing ? undefined : 'page'}>Stock expiry</Link></Button>
-        <Button asChild variant={dispensing ? 'secondary' : 'outline'}><Link to={DISPENSING_PATH} aria-current={dispensing ? 'page' : undefined}>Posted dispensing</Link></Button>
+        <Button asChild variant={dispensing ? 'outline' : 'default'}><Link to={EXPIRY_PATH} aria-current={dispensing ? undefined : 'page'}>Stock expiry</Link></Button>
+        <Button asChild variant={dispensing ? 'default' : 'outline'}><Link to={DISPENSING_PATH} aria-current={dispensing ? 'page' : undefined}>Posted dispensing</Link></Button>
       </nav> : null}
       <InventoryReport scope={scope} tab={tab} canReadDispensing={canReadDispensing}
         period={period} onPeriodChange={setPeriod} />

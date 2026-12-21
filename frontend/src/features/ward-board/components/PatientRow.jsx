@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import { cn } from '@/lib/utils';
 import {
+  URGENCY_STYLES,
   formatTime,
   formatTimestamp,
   getPatientBed,
@@ -23,8 +24,8 @@ import {
 } from './wardBoardUtils';
 
 const DISCHARGE_STATUS_STYLES = {
-  requested: 'border-amber-200 bg-amber-50 text-amber-700',
-  completed: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  requested: URGENCY_STYLES.moderate,
+  completed: URGENCY_STYLES.stable,
   cancelled: 'border-border bg-muted text-muted-foreground',
 };
 
@@ -38,14 +39,14 @@ function SafetyCell({ patient }) {
   }
   return (
     <div className="space-y-0.5">
-      {fluidCount > 0 && <Badge variant={fluidCritical > 0 ? 'destructive' : 'outline'}>{fluidCount} fluid {fluidCount === 1 ? 'condition' : 'conditions'}{fluidCritical > 0 ? ' · critical balance' : ''}</Badge>}
+      {fluidCount > 0 && <Badge variant={fluidCritical > 0 ? 'destructive' : 'outline'} className="max-w-full whitespace-normal rounded-md px-1.5 text-[11px]">{fluidCount} fluid {fluidCount === 1 ? 'condition' : 'conditions'}{fluidCritical > 0 ? ' · critical balance' : ''}</Badge>}
       {critical > 0 ? (
-        <Badge variant="outline" className="border-rose-200 bg-rose-50 font-mono text-[10px] text-rose-700">
+        <Badge variant="outline" className={cn('px-1.5 text-[11px]', URGENCY_STYLES.critical)}>
           {critical} critical
         </Badge>
       ) : null}
       {active > critical ? (
-        <p className="font-mono text-[10px] text-amber-600">{active - critical} active</p>
+        <p className="text-xs text-amber-700 dark:text-amber-300">{active - critical} active</p>
       ) : null}
     </div>
   );
@@ -62,11 +63,11 @@ function DischargeCell({ patient }) {
   const styleClass = DISCHARGE_STATUS_STYLES[status] ?? 'border-border bg-muted text-foreground';
   return (
     <div className="space-y-0.5">
-      <Badge variant="outline" className={cn('font-mono text-[10px] capitalize', styleClass)}>
+      <Badge variant="outline" className={cn('max-w-full whitespace-normal rounded-md px-1.5 text-[11px] capitalize', styleClass)}>
         {status || 'pending'}
       </Badge>
       {count > 0 ? (
-        <p className="font-mono text-[10px] text-muted-foreground">{count} {count === 1 ? 'blocker' : 'blockers'}</p>
+        <p className="text-[11px] text-muted-foreground">{count} {count === 1 ? 'blocker' : 'blockers'}</p>
       ) : null}
     </div>
   );
@@ -79,7 +80,7 @@ function TaskCell({ patient }) {
     <div>
       <span className="font-mono text-sm text-foreground">{total}</span>
       {Number(overdue) > 0 ? (
-        <p className="font-mono text-[11px] text-rose-600">{overdue} overdue</p>
+        <p className="text-xs text-rose-700 dark:text-rose-300">{overdue} overdue</p>
       ) : patient?.next_nursing_task_due_at ? (
         <p className="font-mono text-[11px] text-muted-foreground">{formatTime(patient.next_nursing_task_due_at)}</p>
       ) : null}
@@ -96,7 +97,7 @@ function MedicationCell({ patient }) {
     <div>
       <span className="font-mono text-sm text-foreground">{due}</span>
       {patient?.next_due_medication_at ? (
-        <p className="font-mono text-[11px] text-amber-600">{formatTime(patient.next_due_medication_at)}</p>
+        <p className="font-mono text-[11px] text-amber-700 dark:text-amber-300">{formatTime(patient.next_due_medication_at)}</p>
       ) : null}
     </div>
   );
@@ -106,11 +107,11 @@ function StatusCell({ patient }) {
   const status = getPatientStatus(patient);
   const normalized = String(status).toLowerCase();
   const className = normalized.includes('discharge')
-    ? 'border-amber-200 bg-amber-50 text-amber-700'
-    : 'border-emerald-200 bg-emerald-50 text-emerald-700';
+    ? URGENCY_STYLES.moderate
+    : URGENCY_STYLES.stable;
 
   return (
-    <Badge variant="outline" className={cn('font-mono text-[10px] capitalize', className)}>
+    <Badge variant="outline" className={cn('max-w-full whitespace-normal rounded-md px-1.5 text-[11px] capitalize', className)}>
       {status}
     </Badge>
   );
@@ -129,17 +130,17 @@ function ResultCell({ patient }) {
         <Badge
           variant="outline"
           className={cn(
-            'font-mono text-[10px]',
+            'px-1.5 text-[11px]',
             critical > 0
-              ? 'border-rose-200 bg-rose-50 text-rose-700'
-              : 'border-sky-200 bg-sky-50 text-sky-700'
+              ? URGENCY_STYLES.critical
+              : URGENCY_STYLES.info
           )}
         >
           {critical > 0 ? `${critical} critical` : `${count} review`}
         </Badge>
       ) : null}
       {pendingOrders > 0 ? (
-        <p className="font-mono text-[10px] text-muted-foreground">{pendingOrders} ordered</p>
+        <p className="text-[11px] text-muted-foreground">{pendingOrders} ordered</p>
       ) : null}
     </div>
   );
@@ -155,7 +156,7 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
   const urgency = getPatientUrgency(patient);
   const lastEvent = patient?.last_event_at ?? patient?.updated_at ?? patient?.last_updated;
   const lastObs = patient?.last_vitals_recorded_at ?? patient?.last_obs_at;
-  const isCritical = ['critical', 'urgent', 'high'].includes(urgency);
+  const isCritical = urgency === 'critical';
   const handleKeyDown = (event) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
@@ -170,9 +171,8 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
       data-index={rowIndex}
       aria-rowindex={rowIndex == null ? undefined : rowIndex + 2}
       className={cn(
-        'group cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500',
-        selected && 'bg-amber-50/50 dark:bg-amber-950/10',
-        isCritical ? 'bg-rose-50/30 dark:bg-rose-950/10' : 'bg-card hover:bg-muted/20'
+        'group cursor-pointer bg-card transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        selected && 'bg-secondary'
       )}
       onClick={onOpenDetail}
       onKeyDown={handleKeyDown}
@@ -182,50 +182,51 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
       <th
         scope="row"
         className={cn(
-          'sticky left-0 z-[1] border-r border-b border-border bg-card px-3 py-2 align-middle font-normal',
-          isCritical && 'bg-rose-50 dark:bg-rose-950',
-          selected && 'bg-amber-50 dark:bg-amber-950',
+          'sticky left-0 z-[1] border-r border-b border-border bg-card px-2.5 py-1.5 text-left align-middle font-normal',
+          isCritical && 'border-l-[3px] border-l-rose-600 pl-2 dark:border-l-rose-400',
+          (urgency === 'urgent' || urgency === 'high') && 'border-l-[3px] border-l-amber-500 pl-2 dark:border-l-amber-400',
+          selected && 'bg-secondary',
         )}
       >
-        <p className="truncate font-display text-base leading-tight text-foreground">{name}</p>
-        <p className="truncate font-mono text-[11px] text-muted-foreground">{mrn}</p>
+        <p title={name} className="truncate font-display text-base leading-tight text-foreground">{name}</p>
+        <p title={mrn} className="truncate font-mono text-[11px] text-muted-foreground">{mrn}</p>
         <div className="flex gap-1.5 font-mono text-[11px]">
           <span className="max-w-full shrink-0 truncate font-medium text-foreground">{bed ?? '—'}</span>
-          {wardName && <span className="truncate text-muted-foreground">{wardName}</span>}
+          {wardName && <span title={wardName} className="truncate text-muted-foreground">{wardName}</span>}
         </div>
       </th>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <StatusCell patient={patient} />
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <SafetyCell patient={patient} />
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <TaskCell patient={patient} />
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <MedicationCell patient={patient} />
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <ResultCell patient={patient} />
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <DischargeCell patient={patient} />
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <span className={cn('font-mono text-[11px]', lastObs ? 'text-foreground' : 'text-muted-foreground')}>
           {lastObs ? formatTimestamp(lastObs) : '—'}
         </span>
       </td>
 
-      <td className="p-3 align-middle">
+      <td className="px-2 py-1.5 align-middle">
         <div className="flex items-center justify-between gap-1">
           <span className="font-mono text-[11px] text-muted-foreground">
             {lastEvent ? formatTimestamp(lastEvent) : '—'}
@@ -262,30 +263,30 @@ export function PatientTable({ children, rowCount, paddingTop, paddingBottom }) 
   return (
     <table
       aria-rowcount={rowCount + 1}
-      className="w-full min-w-[calc(62rem+clamp(9rem,38cqw,16rem))] shrink-0 table-fixed border-separate border-spacing-0 text-left [&_td]:border-b [&_td]:border-border"
+      className="w-full min-w-[calc(45rem+clamp(9rem,38cqw,12rem))] shrink-0 table-fixed border-separate border-spacing-0 text-left [&_td]:border-b [&_td]:border-border"
     >
       <colgroup>
-        <col className="w-[clamp(9rem,38cqw,16rem)]" />
-        <col className="w-28" />
-        <col className="w-28" />
-        <col className="w-24" />
-        <col className="w-24" />
-        <col className="w-32" />
-        <col className="w-28" />
-        <col className="w-36" />
+        <col className="w-[clamp(9rem,38cqw,12rem)]" />
+        <col className="w-22" />
+        <col className="w-22" />
+        <col className="w-20" />
+        <col className="w-20" />
+        <col className="w-22" />
+        <col className="w-23" />
+        <col className="w-22" />
         <col />
       </colgroup>
       <thead className="sticky top-0 z-10">
         <tr className="bg-muted">
-          <th scope="col" className="sticky left-0 border-r border-border bg-muted px-3 py-2 font-mono text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          <th scope="col" className="sticky left-0 border-r border-border bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
             Patient / Bed
-            <span className="ml-1 @[78rem]/rows:hidden" title="Scroll horizontally for more columns">↔</span>
+            <span className="ml-1 @[57rem]/rows:hidden" title="Scroll horizontally for more columns">↔</span>
           </th>
           {['Status', 'Safety', 'Tasks', 'Meds', 'Results', 'Discharge', 'Last Obs', 'Updated'].map((col) => (
             <th
               key={col}
               scope="col"
-              className="px-3 py-2 font-mono text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+              className="px-2 py-2 text-xs font-medium text-muted-foreground"
             >
               {col}
             </th>

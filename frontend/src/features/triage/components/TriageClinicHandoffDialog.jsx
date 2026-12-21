@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -14,6 +14,7 @@ import { keyWith } from '@/shared/lib/queryKeys';
 import { bookClinicHandoff, getClinicHandoff, getClinicHandoffSlots, getLinkedAppointmentStatus, recheckClinicHandoff } from '../api/clinicHandoff';
 import { TriageChoiceSelect, TriageClinicChoice } from './TriageClinicChoice';
 import { TriageHandoffRecovery } from './TriageHandoffRecovery';
+import { TriageDialogContent } from './TriageDialogContent';
 
 const initialChoices = { clinic: null, service: null, date: '', slotId: '', manual: false, start: '', reason: '' };
 const queryOptions = { retry: false, gcTime: 0, refetchOnMount: 'always' };
@@ -125,14 +126,10 @@ export function TriageClinicHandoffDialog({ entry, scope, trigger, onClose, pend
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={restoreFocus}>
-        <DialogHeader>
-          <DialogTitle>Clinic Handoff</DialogTitle>
-          <DialogDescription>{entry.patient_name}{entry.patient_identifier && ` · ${entry.patient_identifier}`}</DialogDescription>
-        </DialogHeader>
+      <TriageDialogContent title="Clinic Handoff" entry={entry} onCloseAutoFocus={restoreFocus}>
         <HandoffDialogBody {...{ entry, scope, choices, setChoices, canWrite, blocked, query, current, state, busy, unknown, save, close }} />
         <TriageHandoffRecovery entry={entry} scope={scope} busy={busy} onRecovered={acceptRecovered} />
-      </DialogContent>
+      </TriageDialogContent>
     </Dialog>
   );
 }
@@ -211,7 +208,7 @@ function HandoffBookingForm({ scope, choices, setChoices, busy, state, save, clo
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} className="space-y-3">
       <TriageClinicChoice label="Clinic" kind="clinics" scope={scope} choice={clinic} onChange={chooseClinic} disabled={busy} />
       <TriageClinicChoice label="Service" kind="services" scope={scope} choice={service} onChange={chooseService} disabled={busy} />
       <div className="flex items-center gap-2">

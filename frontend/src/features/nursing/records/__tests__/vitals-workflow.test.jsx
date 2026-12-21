@@ -57,6 +57,21 @@ it.each(['Heart Rate', 'Systolic blood pressure'])('rejects a fractional %s with
   if (label === 'Systolic blood pressure') fireEvent.change(screen.getByLabelText('Diastolic blood pressure'), { target: { value: '80' } });
   fireEvent.change(screen.getByLabelText(label), { target: { value: label === 'Heart Rate' ? '80.5' : '120.9' } }); fireEvent.click(screen.getByRole('button', { name: 'Record Vitals' }));
   expect(screen.getByText('Enter a whole number')).toBeInTheDocument(); expect(fetch).not.toHaveBeenCalled(); expect(onRecorded).not.toHaveBeenCalled();
+  expect(screen.getByLabelText(label)).toHaveAccessibleDescription('Enter a whole number');
+  expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+});
+
+it('associates the missing reading error only with the empty blood pressure field', () => {
+  render(<Harness />);
+  const systolic = screen.getByLabelText('Systolic blood pressure');
+  const diastolic = screen.getByLabelText('Diastolic blood pressure');
+  fireEvent.change(systolic, { target: { value: '120' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Record Vitals' }));
+  expect(diastolic).toHaveAccessibleDescription('Required with systolic');
+  expect(diastolic).toHaveAttribute('aria-invalid', 'true');
+  expect(systolic).toHaveAttribute('aria-invalid', 'false');
+  expect(systolic).not.toHaveAttribute('aria-describedby');
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 

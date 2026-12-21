@@ -50,10 +50,24 @@ export function EncounterPatientField({
   control,
   disabled,
   isEditing,
+  patientName,
+  patientMrn,
   isLoadingPatients,
   patientOptions,
   onPatientSearch,
 }) {
+  if (isEditing) {
+    return (
+      <dl className="space-y-1 border-b pb-4">
+        <dt className="text-sm text-muted-foreground">Patient</dt>
+        <dd className="flex flex-wrap items-baseline gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+          <span className="font-medium">{patientName || 'Name unavailable'}</span>
+          <span className="font-mono text-sm text-muted-foreground">{patientMrn ? `MRN ${patientMrn}` : 'MRN unavailable'}</span>
+        </dd>
+      </dl>
+    );
+  }
+
   return (
     <FormField
       control={control}
@@ -70,13 +84,13 @@ export function EncounterPatientField({
               placeholder="Search for a patient..."
               emptyMessage={isLoadingPatients ? 'Searching...' : 'No patients found.'}
               searchPlaceholder="Search by name, MRN, or NHIS ID..."
-              disabled={disabled || isEditing}
+              disabled={disabled}
               maxHeight="20rem"
               isLoading={isLoadingPatients}
             />
           </FormControl>
           <p className="text-xs text-muted-foreground">
-            Search for a patient by name, medical record number (MRN), or NHIS ID.
+            Search by name, MRN or NHIS ID.
           </p>
           <FormMessage />
         </FormItem>
@@ -112,9 +126,6 @@ export function EncounterTypeField({ control, disabled, emergencyEnabled, isEdit
               {rustV2Mode && emergencyEnabled && <SelectItem value="triage">Triage</SelectItem>}
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">
-            The type of encounter determines the workflow and required information.
-          </p>
           <FormMessage />
         </FormItem>
       )}
@@ -460,7 +471,7 @@ export function LegacyEncounterFields({
 
 export function EncounterFormActions({ disabled, isEditing, submitting, onCancel }) {
   return (
-    <div className="flex justify-end gap-4 pt-4">
+    <div className="flex flex-wrap justify-end gap-2 pt-2">
       <Button
         type="button"
         variant="outline"

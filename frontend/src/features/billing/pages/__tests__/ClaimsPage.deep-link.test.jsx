@@ -98,7 +98,10 @@ describe('ClaimsPage Omni Search deep links', () => {
   it('keeps claim row navigation on the registered claims route', () => {
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: /CLM-001/i }));
+    const row = screen.getByRole('button', { name: /CLM-001/i });
+    expect(row).toHaveTextContent(/Approved: .*0\.00/);
+    expect(row).toHaveTextContent('Created');
+    fireEvent.click(row);
 
     expect(screen.getByTestId('location-probe')).toHaveTextContent('/billing/claims?claim=claim-1');
   });

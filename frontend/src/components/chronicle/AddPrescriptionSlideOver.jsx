@@ -542,8 +542,8 @@ const AddPrescriptionSlideOverContent = ({
       className={cn(
         "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
         "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-[var(--shadow-card)]",
-        open ? "translate-x-0" : "translate-x-full"
+        "flex flex-col",
+        open ? "translate-x-0 shadow-[var(--shadow-card)]" : "translate-x-full"
       )}
     >
       <PrescriptionSlideOverHeader patientName={patientName} onClose={handleClose} />

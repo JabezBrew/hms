@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 
 import { useScheduleMappings, useScheduleSlots } from '@/features/appointments/hooks/useAppointmentQueries';
 import { usePractitioner } from '@/features/staff/hooks';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageState } from '@/shared/components/page/PageState';
@@ -32,7 +33,7 @@ const ScheduleSlotsPage = () => {
 
     // Find the specific schedule mapping by ID
     const schedule = Array.isArray(scheduleMappings) && scheduleMappings.length > 0
-        ? scheduleMappings.find(s => s.id === id) || scheduleMappings[0]
+        ? scheduleMappings.find(s => String(s.id) === id)
         : null;
 
     const pageMeta = usePageMeta({
@@ -147,13 +148,16 @@ const ScheduleSlotsPage = () => {
     }
 
     if (!schedule) {
+        const unavailable = isRustV2ApiMode();
         return (
             <>
                 {pageMeta}
                 <PageState
                     variant="empty"
-                    title="Schedule not found"
-                    description="We could not find a schedule for the selected slot set."
+                    title={unavailable ? 'Schedule slots unavailable' : 'Schedule not found'}
+                    description={unavailable
+                        ? 'Individual schedule mappings are unavailable here. Use the practitioner calendar to check availability.'
+                        : 'We could not find a schedule for the selected slot set.'}
                     action={
                         <Button variant="outline" onClick={() => navigate('/practitioner-availability')}>
                             <ArrowLeft className="mr-2 size-4" />

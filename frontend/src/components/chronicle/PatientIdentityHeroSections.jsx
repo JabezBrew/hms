@@ -47,7 +47,7 @@ function PatientStatusHeading({ displayName, status, compact }) {
           CRITICAL
         </span>
       )}
-      <h1 className={cn("min-w-0 [overflow-wrap:anywhere] font-display text-foreground tracking-tight", compact ? "text-3xl" : "text-4xl md:text-5xl")}>
+      <h1 className={cn("min-w-0 [overflow-wrap:anywhere] font-display text-foreground tracking-tight", compact ? "text-2xl sm:text-3xl" : "text-4xl md:text-5xl")}>
         {displayName}
       </h1>
     </div>
@@ -68,17 +68,14 @@ function PatientDemographics({
   onStartDischarge,
   phone,
 }) {
+  const demographics = [Number.isFinite(age) && age >= 0 && `${age} yrs`, gender].filter(Boolean).join(' · ');
   return (
     <div className={cn("flex min-w-0 flex-wrap items-center text-muted-foreground", compact ? "gap-x-3 gap-y-1" : "gap-x-6 gap-y-2")}>
       <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-sm">
         MRN: <span className="text-foreground">{mrn}</span>
       </span>
 
-      {age !== null && gender && (
-        <span className="font-mono text-sm">
-          {age} yrs · {gender}
-        </span>
-      )}
+      {demographics && <span className="font-mono text-sm">{demographics}</span>}
 
       {dob && (
         <span className="flex items-center gap-1.5 font-mono text-sm">
@@ -88,7 +85,7 @@ function PatientDemographics({
       )}
 
       {phone && (
-        <span className="flex items-center gap-1.5 font-mono text-sm">
+        <span className="flex min-w-0 items-center gap-1.5 font-mono text-sm [overflow-wrap:anywhere]">
           <Phone className="size-3.5" />
           {phone}
         </span>
@@ -127,7 +124,7 @@ function PatientDemographics({
           type="button"
           onClick={onManageInsurance}
           className={cn(
-            "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full transition-colors",
+            "inline-flex min-w-0 items-center gap-1.5 text-xs font-medium [overflow-wrap:anywhere] px-2.5 py-0.5 rounded-full transition-colors",
             "hover:bg-accent cursor-pointer border",
             compact ? "border-border bg-card text-foreground" : insurance.length > 0
               ? "text-[var(--chronicle-sky-foreground)] border-[var(--chronicle-sky-border)] bg-[var(--chronicle-sky-bg)]"
@@ -197,7 +194,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
         onPointerEnter={() => prefetchAction('note')}
         onFocus={() => prefetchAction('note')}
       >
-        <FileText className="size-3.5 mr-1.5" />
+        <FileText className="size-3.5" />
         Add Note
       </Button>
       )}
@@ -211,7 +208,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
         onPointerEnter={() => prefetchAction('vitals')}
         onFocus={() => prefetchAction('vitals')}
       >
-        <Activity className="size-3.5 mr-1.5" />
+        <Activity className="size-3.5" />
         Vitals
       </Button>
       )}
@@ -226,7 +223,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
         onPointerEnter={() => prefetchAction('prescription')}
         onFocus={() => prefetchAction('prescription')}
       >
-        <Pill className="size-3.5 mr-1.5" />
+        <Pill className="size-3.5" />
         Prescribe
       </Button>
       )}
@@ -240,7 +237,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
           onPointerEnter={() => prefetchAction('labs')}
           onFocus={() => prefetchAction('labs')}
         >
-          <FlaskConical className="size-3.5 mr-1.5" />
+          <FlaskConical className="size-3.5" />
           Order Labs
         </Button>
       )}
@@ -257,7 +254,7 @@ function PrimaryActions({ actions, activeAdmission, prefetchAction, compact }) {
           className="text-[13px]"
           onClick={actions.onViewTreatmentSheet}
         >
-          <ClipboardList className="size-3.5 mr-1.5" />
+          <ClipboardList className="size-3.5" />
           Treatment Sheet
         </Button>
       )}
@@ -454,7 +451,7 @@ export function PatientIdentityHeroLayout({
 }) {
   if (compact) {
     return (
-      <header className={cn('min-w-0 space-y-2.5 border-b bg-card px-3 py-3 sm:px-4', className)}>
+      <header className={cn('min-w-0 space-y-2 border-b bg-card px-3 py-2.5 sm:px-4', className)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <PatientStatusHeading compact {...patientSummary} />
           <AllergyWarnings compact allergies={patientSummary.allergies} />

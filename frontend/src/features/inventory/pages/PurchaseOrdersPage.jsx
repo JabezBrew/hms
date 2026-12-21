@@ -39,6 +39,7 @@ import {
 } from '@/components/inventory';
 import { formatPOCurrency, getPOStatusConfig } from '@/components/inventory/po-card-utils';
 import { InventoryPagination } from '@/features/inventory/components/InventoryPagination';
+import { standaloneRecordColumns } from '../procurement/standaloneColumns';
 import { ProcurementLink, StandaloneOrderForm } from '../procurement/StandaloneRecords';
 import { usePurchaseOrders, useSuppliers } from '@/features/inventory/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
@@ -294,7 +295,7 @@ function createPurchaseOrderColumns({ onOpenPO, onSend, onCreateGRN, onPrint }) 
         return (
           <DropdownMenu>
             <DropdownMenuTrigger asChild onClick={(event) => event.stopPropagation()}>
-              <Button variant="ghost" size="sm" className="size-8 p-0">
+              <Button variant="ghost" size="sm" className="size-8 p-0" aria-label={`Actions for ${po.po_number || po.id}`}>
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -326,7 +327,7 @@ function createPurchaseOrderColumns({ onOpenPO, onSend, onCreateGRN, onPrint }) 
       },
     },
   ];
-  return isRustV2ApiMode() ? columns.filter(col => !['items', 'total', 'expected'].includes(col.key)) : columns;
+  return isRustV2ApiMode() ? standaloneRecordColumns(columns, 'PO') : columns;
 }
 
 function PurchaseOrdersLoadingState() {
@@ -359,7 +360,7 @@ function PurchaseOrdersHeader({ totalCount, isLoading, onRefresh, onCreatePO }) 
       title="Purchase Orders"
       description={`${totalCount} purchase order${totalCount !== 1 ? 's' : ''}`}
       actions={(
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onRefresh}>
             {isLoading ? (
               <LoadingSpinner className="mr-2 h-4 w-8" />
@@ -381,9 +382,9 @@ function PurchaseOrdersHeader({ totalCount, isLoading, onRefresh, onCreatePO }) 
 function PurchaseOrderStatusTabs({ status, statusTabs, onStatusChange }) {
   return (
     <Tabs value={status} onValueChange={onStatusChange}>
-      <TabsList className="w-full sm:w-auto overflow-x-auto">
+      <TabsList className="h-auto w-fit min-w-0 flex-wrap gap-0.5">
         {statusTabs.map((tab) => (
-          <TabsTrigger key={tab.value} value={tab.value} className="font-mono text-xs">
+          <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none px-2 text-sm">
             {tab.label}
           </TabsTrigger>
         ))}
@@ -403,19 +404,19 @@ function PurchaseOrdersFilters({
   onClearFilters,
 }) {
   return (
-    <div className="flex flex-col lg:flex-row gap-3">
-      <div className="relative flex-1 max-w-md">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="relative min-w-0 max-w-xl flex-[2_1_16rem]">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
         <Input
           placeholder="Search by supplier or order ID" aria-label="Search purchase orders"
           value={search}
           onChange={onSearchChange}
-          className="pl-9 font-mono text-sm"
+          className="w-full pl-9 text-sm"
         />
       </div>
 
       <Select value={supplier || 'all'} onValueChange={onSupplierChange}>
-        <SelectTrigger className="w-full lg:w-[200px] font-mono text-sm">
+        <SelectTrigger aria-label="Filter by supplier" className="min-w-0 max-w-full flex-[1_1_12rem] text-sm">
           <Filter className="size-4 mr-2 text-muted-foreground" />
           <SelectValue placeholder="Supplier" />
         </SelectTrigger>
@@ -452,7 +453,7 @@ function PurchaseOrdersFilters({
 
 function PurchaseOrdersTable({ purchaseOrders, columns, onOpenPO }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0">
       <VirtualizedTable
         rows={purchaseOrders}
         rowKey={(po) => po.id}
@@ -460,7 +461,7 @@ function PurchaseOrdersTable({ purchaseOrders, columns, onOpenPO }) {
         columns={columns}
         onRowClick={(po) => onOpenPO(po.id)}
         rowClassName="hover:bg-muted/30"
-        className={isRustV2ApiMode() ? 'min-w-[740px]' : 'min-w-[980px]'}
+        stickyColumn={1}
         headerClassName="bg-muted/50 border-b border-border"
       />
     </div>
@@ -469,8 +470,8 @@ function PurchaseOrdersTable({ purchaseOrders, columns, onOpenPO }) {
 
 function PurchaseOrdersEmptyState({ hasActiveFilters, onCreatePO }) {
   return (
-    <div className="bg-card/50 border border-border rounded-2xl p-12 text-center">
-      <div className="size-16 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
+    <div className="rounded-xl border border-border bg-card px-4 py-6 text-center">
+      <div className="mb-2 flex justify-center">
         <FileText className="size-8 text-muted-foreground" />
       </div>
       <h3 className="font-display text-xl text-foreground mb-2">
@@ -626,9 +627,9 @@ export default function PurchaseOrdersPage() {
         onCreatePO={handleCreatePO}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
-        {rustV2Mode && <p className="text-sm">
-          These records track supplier and status only. For item quantities, <ProcurementLink />.
+      <div className="min-w-0 space-y-3 p-3 sm:p-4">
+        {rustV2Mode && <p className="text-sm text-muted-foreground">
+          Orders here track supplier and status. For item quantities, <ProcurementLink />.
         </p>}
         <>
           <PurchaseOrderStatusTabs

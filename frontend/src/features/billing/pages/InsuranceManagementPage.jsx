@@ -66,10 +66,11 @@ function createInsuranceColumns({
     {
       key: 'patient',
       header: 'Patient',
-      width: '180px',
+      width: '165px',
       render: (insurance) => (
         <div className="min-w-0">
           <p className="[overflow-wrap:anywhere] font-medium text-foreground">{insurance.patient_name || 'Unknown Patient'}</p>
+          {insurance.patient_code && <p className="[overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">{insurance.patient_code}</p>}
           <p className="[overflow-wrap:anywhere] text-xs text-muted-foreground">Policy: {insurance.policy_number || '—'}</p>
         </div>
       ),
@@ -77,11 +78,11 @@ function createInsuranceColumns({
     {
       key: 'coverage',
       header: 'Coverage',
-      width: '240px',
+      width: '170px',
       render: (insurance) => (
         <div className="min-w-0">
-          <p className="truncate text-sm text-foreground">{insurance.provider_name || insurance.plan_name || '—'}</p>
-          <p className="truncate text-xs text-muted-foreground">{insurance.plan_name || 'No plan name'}</p>
+          <p className="[overflow-wrap:anywhere] text-sm text-foreground">{insurance.provider_name || '—'}</p>
+          <p className="[overflow-wrap:anywhere] text-xs text-muted-foreground">{insurance.plan_name || 'No plan name'}</p>
         </div>
       ),
     },
@@ -97,35 +98,22 @@ function createInsuranceColumns({
     }] : []),
     {
       key: 'validity',
-      header: 'Validity',
-      width: '220px',
+      header: 'Status / Validity',
+      width: '155px',
       render: (insurance) => (
-        <span className="font-mono text-xs text-muted-foreground">
-          {formatDate(insurance.valid_from)}
-          {insurance.valid_until ? ` - ${formatDate(insurance.valid_until)}` : ' - No expiry'}
-        </span>
+        <div className="text-xs tabular-nums">
+          <Badge variant="outline" className={insurance.is_active ? 'badge-chronicle-emerald text-xs' : 'text-xs'}>
+            {insurance.is_active ? 'Active' : 'Inactive'}
+          </Badge>
+          <p>From {formatDate(insurance.valid_from)}</p>
+          <p className="text-muted-foreground">{insurance.valid_until ? `Until ${formatDate(insurance.valid_until)}` : 'No expiry'}</p>
+        </div>
       ),
     },
-    {
-      key: 'status',
-      header: 'Status',
-      width: '120px',
-      render: (insurance) => (
-        <Badge
-          variant="outline"
-          className={insurance.is_active
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 text-xs'
-            : 'text-xs'
-          }
-        >
-          {insurance.is_active ? 'Active' : 'Inactive'}
-        </Badge>
-      ),
-    },
-    {
+    ...(insuranceMutationsAvailable || onReviewPolicy ? [{
       key: 'actions',
-      header: '',
-      width: '160px',
+      header: 'Actions',
+      width: insuranceMutationsAvailable ? '148px' : '102px',
       render: (insurance) => (
         insuranceMutationsAvailable ? (
           <div className="flex items-center justify-end gap-2">
@@ -153,23 +141,17 @@ function createInsuranceColumns({
             </Button>
           </div>
         ) : onReviewPolicy && insuranceId(insurance.id) ? (
-          <Button type="button" variant="outline" size="sm" onClick={(event) => onReviewPolicy(insurance, event.currentTarget)}>Review reported policy</Button>
+          <Button type="button" variant="outline" size="sm" aria-label="Review reported policy" onClick={(event) => onReviewPolicy(insurance, event.currentTarget)}>Review</Button>
         ) : null
       ),
-    },
+    }] : []),
   ];
 }
 
 function InsuranceHeader({ insuranceMutationsAvailable, onAddInsurance }) {
   return (
     <PageHeader
-      title={(
-        <span className="flex items-center gap-3">
-          <Shield className="size-7 text-[oklch(0.70_0.15_230)]" />
-          Patient Insurance
-        </span>
-      )}
-      description="Manage patient insurance records and coverage"
+      title="Patient Insurance"
       actions={insuranceMutationsAvailable ? (
         <Button onClick={onAddInsurance} className="font-mono text-xs">
           <Plus className="size-4 mr-2" />
@@ -182,9 +164,10 @@ function InsuranceHeader({ insuranceMutationsAvailable, onAddInsurance }) {
 
 function InsurancePolicyNotice({ canWrite, onRecord }) {
   return (
-    <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-      <div><h2 className="font-display text-lg">Reported patient policies</h2><p className="text-sm text-muted-foreground">Eligibility is unverified.</p>
-        <p className="text-sm text-muted-foreground">Member and subscriber IDs are hidden in this list.{canWrite && ' Review a policy to see its identifiers.'}</p>
+    <section className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 [&>div]:min-w-0 [&>div]:flex-[1_1_18rem]">
+      <div><h2 className="font-display text-lg">Reported patient policies</h2>
+        <p className="text-sm text-muted-foreground">Eligibility is unverified.</p>
+        <p className="text-sm text-muted-foreground">Member and subscriber IDs are hidden{canWrite ? ' until you review a policy.' : ' in this list.'}</p>
       </div>
       {canWrite && <Button type="button" onClick={(event) => onRecord(event.currentTarget)}>Record reported policy</Button>}
     </section>
@@ -488,7 +471,7 @@ export default function InsuranceManagementPage() {
         onAddInsurance={handleAddInsurance}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="space-y-3 p-4 sm:px-6">
         {lifecycleAccess.canRead && <InsuranceLifecycleCatalog key={`catalog-${lifecycleAccess.scope}`} access={lifecycleAccess} onOpen={openRecord} refresh={catalogRefresh} />}
         {lifecycleAccess.canManage && <InsuranceLifecycleRecovery key={`recovery-${lifecycleAccess.scope}`} access={lifecycleAccess} onSaved={refreshInsurance} />}
         {rustV2Mode && <InsurancePolicyNotice canWrite={lifecycleAccess.canWrite} onRecord={(opener) => openRecord('patient_policy', null, opener)} />}

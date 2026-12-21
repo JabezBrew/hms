@@ -16,16 +16,16 @@ import FluidBalanceTrendsChart from '@/components/nursing/FluidBalanceTrendsChar
 
 function TrendStatCard({ label, value, accent = 'text-foreground', meta = null }) {
   return (
-    <Card className="border-border/70 bg-card/80">
-      <CardContent className="space-y-1 p-4">
-        <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+    <Card className="min-w-0 border-border/70 bg-card/80 py-0 [overflow-wrap:anywhere]">
+      <CardContent className="space-y-1 p-3">
+        <p className="text-xs font-medium text-muted-foreground">
           {label}
         </p>
-        <p className={cn('font-display text-2xl leading-none', accent)}>
+        <p className={cn('text-lg font-semibold leading-snug tabular-nums', accent)}>
           {value}
         </p>
         {meta ? (
-          <p className="font-mono text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {meta}
           </p>
         ) : null}
@@ -63,43 +63,43 @@ function TrendReviewHeader({
   allHistory,
   encounterId,
   onClose,
+  renderMobileContextDock,
   patientName,
   scopeLabel,
 }) {
   return (
-    <header className="border-b border-border bg-card px-6 py-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-2">
+    <header className="border-b border-border bg-card px-4 py-3 sm:px-5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
           <div className="flex items-center gap-3">
-            <div className="rounded-[10px] bg-secondary p-2 text-primary">
+            <div className="hidden shrink-0 rounded-lg bg-primary/10 p-2 text-primary sm:block">
               <BarChart3 className="size-5" />
             </div>
             <div>
               <h2 className="font-display text-xl text-foreground">Trend Review</h2>
-              <p className="font-mono text-xs text-muted-foreground">{patientName}</p>
+              <p className="text-sm text-muted-foreground">{patientName}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="font-mono text-[11px] uppercase tracking-[0.16em]">
+            <Badge variant="outline" className="h-auto whitespace-normal text-xs">
               {scopeLabel}
             </Badge>
             {encounterId && !allHistory ? (
-              <Badge variant="secondary" className="font-mono text-[11px]">Vitals follow the selected visit</Badge>
+              <Badge variant="secondary" className="h-auto whitespace-normal text-xs">Vitals follow the selected visit</Badge>
             ) : null}
             {admissionId && !allHistory ? (
-              <Badge variant="secondary" className="font-mono text-[11px]">{isRustV2ApiMode() ? 'Vital signs follow the admission' : 'Fluid balance follows the admission'}</Badge>
+              <Badge variant="secondary" className="h-auto whitespace-normal text-xs">{isRustV2ApiMode() ? 'Vital signs follow the admission' : 'Fluid balance follows the admission'}</Badge>
             ) : null}
           </div>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onClose}
-        >
-          <X className="mr-1.5 size-4" />
-          Close
-        </Button>
+        <div className="flex shrink-0 flex-col-reverse items-end gap-2 sm:flex-row sm:items-center">
+          {renderMobileContextDock?.()}
+          <Button variant="outline" size="sm" onClick={onClose}>
+            <X className="mr-1.5 size-4" />
+            Close
+          </Button>
+        </div>
       </div>
     </header>
   );
@@ -107,7 +107,7 @@ function TrendReviewHeader({
 
 function VitalsSummary({ latestVitals }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
       <TrendStatCard
         label="Latest Temperature"
         value={latestVitals?.temperature != null ? `${latestVitals.temperature.toFixed(1)} °C` : '—'}
@@ -133,12 +133,12 @@ function VitalsSummary({ latestVitals }) {
 
 function VitalsChartCard({ title, description, children }) {
   return (
-    <Card>
-      <CardHeader>
+    <Card className="min-w-0 gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle className="font-heading text-base">{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
       </CardHeader>
-      <CardContent>{children}</CardContent>
+      <CardContent className="min-w-0 px-3">{children}</CardContent>
     </Card>
   );
 }
@@ -221,7 +221,16 @@ function VitalsTrendTab({
   scopeLabel,
   vitalsLoading,
   vitalsError,
+  visitUnavailable,
 }) {
+  if (visitUnavailable) {
+    return (
+      <EmptyState
+        title="Vital signs cannot be filtered by this visit"
+        body="Close Trend Review, then select an admission or All history in Chronicle."
+      />
+    );
+  }
   if (vitalsError) return <div role="alert" className="rounded-xl border border-destructive/30 p-4 text-sm text-destructive">Vital-sign trends could not be fully loaded. {vitalsError.message || 'Reopen this view to try again.'}</div>;
   if (vitalsLoading) {
     return <LoadingState label="Loading vital-sign trends..." />;
@@ -246,7 +255,7 @@ function VitalsTrendTab({
 
 function FluidSummary({ fluidSummary, latestFluidPoint }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
       <TrendStatCard
         label="Total Intake"
         value={`${fluidSummary.totalIntake} mL`}
@@ -273,14 +282,14 @@ function FluidSummary({ fluidSummary, latestFluidPoint }) {
 
 function FluidTrendCard({ formattedFluidTrendData }) {
   return (
-    <Card>
-      <CardHeader>
+    <Card className="min-w-0 gap-3 py-4">
+      <CardHeader className="px-4">
         <CardTitle className="font-heading text-base">Fluid Balance Trend</CardTitle>
         <CardDescription>
           Review daily intake, output, and net balance without leaving the patient chronicle.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 px-3">
         <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
           <Clock3 className="size-4" />
           Daily totals are aggregated from recorded intake and output entries.
@@ -334,12 +343,14 @@ export function TrendReviewSlideOverPanel({
   latestFluidPoint,
   latestVitals,
   onClose,
+  renderMobileContextDock,
   onTabChange,
   patientName,
   scopeLabel,
   showFluidTab,
   vitalsLoading,
   vitalsError,
+  visitUnavailable,
 }) {
   return (
     <div
@@ -355,13 +366,14 @@ export function TrendReviewSlideOverPanel({
         allHistory={allHistory}
         encounterId={encounterId}
         onClose={onClose}
+        renderMobileContextDock={renderMobileContextDock}
         patientName={patientName}
         scopeLabel={scopeLabel}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-6 chronicle-scrollbar">
-        <div className="space-y-6 pb-8">
-          <Tabs value={activeTab} onValueChange={onTabChange} className="space-y-6">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 chronicle-scrollbar">
+        <div className="space-y-4 pb-8">
+          <Tabs value={activeTab} onValueChange={onTabChange} className="space-y-4">
             <TabsList className={cn('grid w-full bg-muted/50', showFluidTab ? 'grid-cols-2' : 'grid-cols-1')}>
               <TabsTrigger value="vitals" className="font-mono text-xs">
                 <Activity className="mr-1.5 size-3.5" />
@@ -375,18 +387,19 @@ export function TrendReviewSlideOverPanel({
               ) : null}
             </TabsList>
 
-            <TabsContent value="vitals" className="space-y-6">
+            <TabsContent value="vitals" className="space-y-4">
               <VitalsTrendTab
                 formattedVitals={formattedVitals}
                 latestVitals={latestVitals}
                 scopeLabel={scopeLabel}
                 vitalsLoading={vitalsLoading}
                 vitalsError={vitalsError}
+                visitUnavailable={visitUnavailable}
               />
             </TabsContent>
 
             {showFluidTab ? (
-              <TabsContent value="fluids" className="space-y-6">
+              <TabsContent value="fluids" className="space-y-4">
                 <FluidBalanceTab
                   fluidLoading={fluidLoading}
                   fluidError={fluidError}

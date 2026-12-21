@@ -105,17 +105,17 @@ function statusBadge(status) {
 
 function MetricCard({ icon: Icon, label, value, subvalue, status = 'normal' }) {
   return (
-    <Card className="gap-3 py-4">
+    <Card className="@container/metric min-w-0 gap-3 py-3">
       <CardContent className="px-4">
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-1">
-            <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground">{label}</p>
-            <p className="font-display text-3xl text-foreground">{value}</p>
+            <p className="text-sm font-medium text-muted-foreground">{label}</p>
+            <p className="font-display text-2xl tabular-nums text-foreground [overflow-wrap:anywhere]">{value}</p>
             {subvalue ? <p className="text-xs text-muted-foreground">{subvalue}</p> : null}
           </div>
           <div
             className={cn(
-              'rounded-lg border p-2',
+              'hidden @min-[14rem]/metric:block rounded-lg border p-2',
               status === 'critical' && 'border-rose-500/30 bg-rose-500/10 text-rose-500',
               status === 'warning' && 'border-amber-500/30 bg-amber-500/10 text-amber-500',
               status === 'normal' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500',
@@ -469,7 +469,7 @@ export default function AdminDashboard() {
         </div>
 
         {showDashboardBody ? (
-          <div className="space-y-6 p-4 sm:p-6">
+          <div className="space-y-4 p-4 sm:p-5">
             <OperationalPostureCard
               generatedAt={generatedAt}
               isLiveConnected={isLiveConnected}
@@ -548,50 +548,49 @@ function AdminDashboardActions({
 function OperationalPostureCard({ generatedAt, isLiveConnected, isStale, metricsUnavailable, refreshRequested }) {
   const hasTimestamp = Number.isFinite(Date.parse(generatedAt));
   return (
-    <Card className="gap-3 border-border bg-card py-4">
-      <CardContent className="px-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-1" role="status">
-            <p className="font-heading text-sm text-foreground">
-              {metricsUnavailable
-                ? (hasTimestamp ? 'Dashboard metrics are out of date.' : 'Dashboard metrics are not available yet.')
-                : 'Current operational posture'}
-            </p>
-            {hasTimestamp && <p className="text-xs text-muted-foreground">Last updated {formatTime(generatedAt)}</p>}
-            {metricsUnavailable && (
-              <p className="text-sm text-muted-foreground">
-                {refreshRequested ? 'A background update was requested. ' : ''}
-                Refresh to check again. If metrics stay unavailable, ask your administrator to check dashboard updates.
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={cn(
-                'inline-flex items-center rounded-full border px-2 py-1 text-[10px] font-mono tracking-wide',
-                isLiveConnected
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-primary/20 bg-primary/5 text-primary',
-              )}
-            >
-              {isLiveConnected ? 'Automatic updates' : 'Periodic updates'}
-            </span>
-            {isStale ? (
-              <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] font-mono tracking-wide text-amber-800 dark:text-amber-300">
-                Refresh needed
-              </span>
-            ) : null}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <div className={cn(
+      'flex flex-wrap items-center justify-between gap-2',
+      metricsUnavailable && 'rounded-lg border bg-card p-4',
+    )}>
+      <div className="space-y-1" role="status">
+        {metricsUnavailable && (
+          <p className="font-heading text-sm text-foreground">
+            {hasTimestamp ? 'Dashboard metrics are out of date.' : 'Dashboard metrics are not available yet.'}
+          </p>
+        )}
+        {hasTimestamp && <p className="text-sm text-muted-foreground">Last updated {formatTime(generatedAt)}</p>}
+        {metricsUnavailable && (
+          <p className="text-sm text-muted-foreground">
+            {refreshRequested ? 'A background update was requested. ' : ''}
+            Refresh to check again. If metrics stay unavailable, ask your administrator to check dashboard updates.
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            'inline-flex items-center rounded-full border px-2 py-1 text-xs font-medium',
+            isLiveConnected
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-primary/20 bg-primary/5 text-primary',
+          )}
+        >
+          {isLiveConnected ? 'Automatic updates' : 'Periodic updates'}
+        </span>
+        {isStale ? (
+          <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+            Refresh needed
+          </span>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
 function MetricCardsGrid({ loading, metricCards }) {
   if (loading) {
     return (
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
         {Array.from({ length: 6 }).map((_, index) => (
           <Skeleton key={index} className="h-28" />
         ))}
@@ -600,7 +599,7 @@ function MetricCardsGrid({ loading, metricCards }) {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
       {metricCards.map((metric) => (
         <MetricCard
           key={metric.key ?? metric.label}
@@ -620,7 +619,10 @@ function NativeDashboardMetrics({ data }) {
     const { key, label, value } = metric || {};
     const icon = NATIVE_METRIC_ICONS.get(key);
     return icon && typeof label === 'string' && label && Number.isSafeInteger(value) && value >= 0
-      ? [{ key, label, icon, value: metricCountFormat.format(value), status: 'neutral' }]
+      ? [{
+        key, label, icon, value: metricCountFormat.format(value), status: 'neutral',
+        subvalue: key === 'waiting_visits' ? 'Waiting or called' : undefined,
+      }]
       : [];
   });
 
@@ -640,7 +642,7 @@ function AlertsAndQueue({ alerts, actionQueue, onNavigate }) {
 
 function TopAlertsCard({ alerts, onNavigate }) {
   return (
-    <Card className="gap-3 py-4">
+    <Card className="@container/metric min-w-0 gap-3 py-3">
       <CardHeader className="px-4 py-0">
         <CardTitle className="font-heading text-base">Top Alerts</CardTitle>
         <CardDescription>Highest-priority issues requiring immediate attention</CardDescription>
@@ -682,7 +684,7 @@ function TopAlertsCard({ alerts, onNavigate }) {
 
 function ActionQueueCard({ actionQueue, onNavigate }) {
   return (
-    <Card className="gap-3 py-4">
+    <Card className="@container/metric min-w-0 gap-3 py-3">
       <CardHeader className="px-4 py-0">
         <CardTitle className="font-heading text-base">Action Queue</CardTitle>
         <CardDescription>Prioritized interventions</CardDescription>
@@ -781,7 +783,7 @@ function CapacitySectionDetails({ data, showWaitTime }) {
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className={showWaitTime ? 'grid grid-cols-1 gap-3 lg:grid-cols-2' : undefined}>
         {showWaitTime ? <div className="rounded-lg border border-border p-3">
           <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Wait time</p>
           <p className="mt-1 text-sm text-foreground">
@@ -791,14 +793,14 @@ function CapacitySectionDetails({ data, showWaitTime }) {
             P95 {data?.wait_time?.p95_minutes || 0} min
           </p>
         </div> : null}
-        <div className="rounded-lg border border-border p-3">
-          <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground">High occupancy wards</p>
-          <p className="mt-1 text-sm text-foreground">
+        <div className={showWaitTime ? 'rounded-lg border border-border p-3' : 'flex flex-wrap items-center gap-2'}>
+          <p className="text-sm text-muted-foreground">High occupancy wards</p>
+          <p className="text-sm font-medium tabular-nums text-foreground">
             {data?.summary?.high_occupancy_wards || 0} of {data?.summary?.ward_count || 0}
           </p>
         </div>
       </div>
-      <div className="space-y-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-2">
         {(data?.wards || []).slice(0, 8).map((ward) => (
           <div key={ward.ward_id} className="rounded-lg border border-border p-3">
             <div className="mb-2 flex items-center justify-between gap-2">

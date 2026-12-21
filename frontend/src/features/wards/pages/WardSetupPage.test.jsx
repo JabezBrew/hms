@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PageBreadcrumb } from '@/components/layout/PageBreadcrumb';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 import { PageMetaProvider } from '@/shared/hooks/usePageMeta';
 import WardSetupPage from './WardSetupPage';
+import EditWardPage from './EditWardPage';
+import { SectionManagement } from '../components/SectionManagement';
 
 const seams = vi.hoisted(() => ({ writable: true }));
 vi.mock('@/contexts/ReadOnlyModeContext', () => ({
@@ -109,4 +111,56 @@ it('does not add a bed to an unconfirmed ward or replay creation', async () => {
   expect(screen.queryByLabelText('Bed code')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Create ward' })).toBeDisabled();
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+function renderWardAdmin(user, element = <EditWardPage />) {
+  return render(
+    <AuthContext.Provider value={{ user, sessionReady: true }}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/wards/' + ward.id + '/edit']}>
+          <PageMetaProvider>
+            <Routes>
+              <Route path="/wards/:wardId/edit" element={element} />
+              <Route path="/wards/:wardId" element={<p>Ward overview</p>} />
+            </Routes>
+          </PageMetaProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </AuthContext.Provider>,
+  );
+}
+
+it('limits ward editing to the name, code and active status supported by V2', async () => {
+  renderWardAdmin({ ...actor, role: 'admin' });
+  expect(await screen.findByLabelText('Ward Code')).toHaveValue('WEST');
+  expect(screen.queryByLabelText(/Base Rate|Ward Type|Total Beds/i)).not.toBeInTheDocument();
+  edit('Ward Code', 'WEST-2');
+  fireEvent.click(screen.getByRole('button', { name: 'Update Ward' }));
+  await screen.findByText('Ward overview');
+  const patch = fetch.mock.calls.find(([, request]) => request.method === 'PATCH');
+  expect(JSON.parse(patch[1].body)).toEqual({ name: ward.name, code: 'WEST-2', status: 'active' });
+});
+
+it('requires viewing and bed management access before fetching an edit target', () => {
+  renderWardAdmin({ ...actor, role: 'admin', adminAccess: { capabilities: ['ward.view'] } });
+  expect(screen.getByText('Ward editing unavailable')).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('only offers persisted section fields and describes inactive status instead of permanent deletion', async () => {
+  const section = { ...ward, ward_id: ward.id, name: 'East bay', code: 'E', id: bed.id };
+  fetch.mockResolvedValueOnce(json([section]));
+  renderWardAdmin({ ...actor, role: 'admin' }, <SectionManagement wardId={ward.id} />);
+  await screen.findByText('East bay');
+  expect(screen.getByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.queryByText(/tier|gender restriction|isolation/i)).not.toBeInTheDocument();
+  expect(dialog.getByLabelText('Section Code')).toHaveValue('E');
+  edit('Section Name', 'East wing');
+  fireEvent.click(dialog.getByRole('button', { name: 'Update Section' }));
+  await waitFor(() => {
+    const patch = fetch.mock.calls.find(([, request]) => request.method === 'PATCH');
+    expect(JSON.parse(patch[1].body)).toEqual({ code: 'E', name: 'East wing', status: 'active' });
+  });
 });

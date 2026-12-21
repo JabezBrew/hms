@@ -163,28 +163,33 @@ export function AdmissionBillingWorkspace() {
 
   return <PageShell>
     {pageMeta}<PageHeader title="Discharge billing" />
-    <div className="grid items-start gap-6 p-4 sm:p-6 md:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
-      <nav aria-label="Discharge billing cases" className="min-w-0 space-y-3">
-        <h2 className="font-semibold">Open finance tasks</h2>
-        {queue.isPending && <PageState variant="loading" fullHeight={false} />}
-        {queue.isError && <PageState variant="error" fullHeight={false} title="Unable to load discharge cases" action={<Button onClick={() => queue.refetch()}>Retry</Button>} />}
-        {queue.isSuccess && rows.length === 0 && <p className="text-muted-foreground">No open finance tasks.</p>}
-        {rows.length > 0 && <ul className="max-h-48 divide-y overflow-y-auto rounded-lg border bg-card md:max-h-[60vh]">{rows.map(row => <li key={row.discharge_case_id}>
-          <Link className="block break-words border-l-4 border-transparent px-3 py-2 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 aria-[current=page]:border-primary aria-[current=page]:bg-accent"
-            aria-current={selected === row.discharge_case_id ? 'page' : undefined} to={`?case=${row.discharge_case_id}`}>
-            {row.patient_display_name}
-            {Number.isFinite(Date.parse(row.requested_at)) && <time className="block text-sm text-muted-foreground" dateTime={row.requested_at}>{taskDate.format(new Date(row.requested_at))}</time>}
-          </Link>
-        </li>)}</ul>}
-        {queue.hasNextPage && <Button variant="outline" disabled={queue.isFetchingNextPage} onClick={() => queue.fetchNextPage()}>Load more cases</Button>}
-      </nav>
-      <section aria-labelledby="admission-balances" className="min-w-0 max-w-xl space-y-3">
-        <h2 id="admission-balances" className="break-words text-xl font-semibold">{selectedCase?.patient_display_name || 'Admission balances'}</h2>
-        {!selected && <p className="text-muted-foreground">Select a discharge case.</p>}
-        {selected && (balance.isPending || queue.isPending) && <PageState variant="loading" fullHeight={false} />}
-        {selected && !queue.isPending && (balance.isError || mismatch) && <PageState variant="error" fullHeight={false} title="Unable to load the selected balance" action={<Button onClick={() => { void queue.refetch(); void balance.refetch() }}>Retry</Button>} />}
-        {queue.isSuccess && balance.isSuccess && !mismatch && <Balances key={scope} balance={balance.data} canApprove={canApprove} network={network} taskKey={taskKey} />}
-      </section>
+    <div className="@container p-3 sm:p-4">
+      <div className="grid items-start gap-4 @2xl:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]">
+        <nav aria-label="Discharge billing cases" className="min-w-0 space-y-3">
+          <h2 className="font-semibold">Open finance tasks</h2>
+          {queue.isPending && <PageState variant="loading" fullHeight={false} />}
+          {queue.isError && <PageState variant="error" fullHeight={false} title="Unable to load discharge cases" action={<Button onClick={() => queue.refetch()}>Retry</Button>} />}
+          {queue.isSuccess && rows.length === 0 && <p className="text-sm text-muted-foreground">No open finance tasks.</p>}
+          {rows.length > 0 && <ul className="max-h-36 divide-y overflow-y-auto rounded-xl border bg-card @2xl:max-h-[60vh]">{rows.map(row => <li key={row.discharge_case_id}>
+            <Link className="block [overflow-wrap:anywhere] border-l-4 border-transparent px-3 py-2 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 aria-[current=page]:border-primary aria-[current=page]:bg-accent"
+              aria-current={selected === row.discharge_case_id ? 'page' : undefined} to={`?case=${row.discharge_case_id}`}>
+              {row.patient_display_name}
+              {Number.isFinite(Date.parse(row.requested_at)) && <time className="block text-sm text-muted-foreground" dateTime={row.requested_at}>{taskDate.format(new Date(row.requested_at))}</time>}
+            </Link>
+          </li>)}</ul>}
+          {queue.hasNextPage && <Button variant="outline" disabled={queue.isFetchingNextPage} onClick={() => queue.fetchNextPage()}>Load more cases</Button>}
+        </nav>
+        {(selected || rows.length > 0) && <section aria-labelledby="admission-balances" className="min-w-0 max-w-xl space-y-3">
+          <h2 id="admission-balances" className="text-lg font-semibold [overflow-wrap:anywhere]">{selectedCase?.patient_display_name || 'Admission balances'}</h2>
+          {selectedCase && Number.isFinite(Date.parse(selectedCase.requested_at)) && (
+            <p className="text-sm text-muted-foreground">Requested <time dateTime={selectedCase.requested_at}>{taskDate.format(new Date(selectedCase.requested_at))}</time></p>
+          )}
+          {!selected && rows.length > 0 && <p className="text-sm text-muted-foreground">Select a discharge case.</p>}
+          {selected && (balance.isPending || queue.isPending) && <PageState variant="loading" fullHeight={false} />}
+          {selected && !queue.isPending && (balance.isError || mismatch) && <PageState variant="error" fullHeight={false} title="Unable to load the selected balance" action={<Button onClick={() => { void queue.refetch(); void balance.refetch() }}>Retry</Button>} />}
+          {queue.isSuccess && balance.isSuccess && !mismatch && <Balances key={scope} balance={balance.data} canApprove={canApprove} network={network} taskKey={taskKey} />}
+        </section>}
+      </div>
     </div>
   </PageShell>
 }

@@ -45,7 +45,7 @@ function ModalFrame({ close, busy, children }) {
   return (
     <Dialog open onOpenChange={next => { if (!next) close(); }}>
       <DialogContent
-        className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl"
+        className="flex max-h-[94dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:max-w-[min(48rem,calc(100%-2rem))] sm:p-6"
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
         onInteractOutside={event => { if (busy) event.preventDefault(); }}
       >
@@ -189,7 +189,7 @@ function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, 
           onBusy={setSubmissionBusy}
         />}
       </div>
-      <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4">
+      <DialogFooter className="shrink-0 flex-row flex-wrap justify-end gap-2 border-t pt-3 [&_button]:h-auto [&_button]:whitespace-normal [&_button]:py-2 max-sm:[&_button]:px-2">
         {controller.unknown ? <NoteCommandActions {...{ controller, canWrite }} />
           : recording && !previewOnly && !savedNote && <NoteFormActions
             {...{ patient, encounterId, controller, draft }}

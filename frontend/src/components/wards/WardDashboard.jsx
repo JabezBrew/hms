@@ -60,32 +60,32 @@ const STAT_CARD_COLOR_CLASSES = {
   },
   emerald: {
     bg: 'bg-emerald-500/10',
-    text: 'text-emerald-600',
-    icon: 'text-emerald-600',
+    text: 'text-emerald-700 dark:text-emerald-400',
+    icon: 'text-emerald-700 dark:text-emerald-400',
     active: 'ring-2 ring-emerald-500',
   },
   rose: {
     bg: 'bg-rose-500/10',
-    text: 'text-rose-600',
-    icon: 'text-rose-600',
+    text: 'text-rose-700 dark:text-rose-400',
+    icon: 'text-rose-700 dark:text-rose-400',
     active: 'ring-2 ring-rose-500',
   },
   amber: {
     bg: 'bg-amber-500/10',
-    text: 'text-amber-600',
-    icon: 'text-amber-600',
+    text: 'text-amber-700 dark:text-amber-400',
+    icon: 'text-amber-700 dark:text-amber-400',
     active: 'ring-2 ring-amber-500',
   },
   slate: {
     bg: 'bg-slate-500/10',
-    text: 'text-slate-600',
-    icon: 'text-slate-600',
+    text: 'text-slate-600 dark:text-slate-300',
+    icon: 'text-slate-600 dark:text-slate-300',
     active: 'ring-2 ring-slate-500',
   },
   sky: {
     bg: 'bg-sky-500/10',
-    text: 'text-sky-600',
-    icon: 'text-sky-600',
+    text: 'text-sky-700 dark:text-sky-400',
+    icon: 'text-sky-700 dark:text-sky-400',
     active: 'ring-2 ring-sky-500',
   },
 };
@@ -106,11 +106,11 @@ function getSectionTierIcon(tier) {
 function getSectionTierColor(tier) {
   switch (tier) {
     case 'vip':
-      return 'text-amber-600 bg-amber-50 border-amber-200';
+      return 'text-amber-700 dark:text-amber-400 bg-amber-500/10 border-amber-500/30';
     case 'private':
       return 'text-sky-600 bg-sky-50 border-sky-200';
     case 'semi_private':
-      return 'text-emerald-600 bg-emerald-50 border-emerald-200';
+      return 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
     case 'open':
       return 'text-stone-600 bg-stone-50 border-stone-200';
     default:
@@ -119,9 +119,9 @@ function getSectionTierColor(tier) {
 }
 
 function getSectionOccupancyColor(rate) {
-  if (rate >= 90) return 'text-rose-600';
-  if (rate >= 70) return 'text-amber-600';
-  return 'text-emerald-600';
+  if (rate >= 90) return 'text-rose-700 dark:text-rose-400';
+  if (rate >= 70) return 'text-amber-700 dark:text-amber-400';
+  return 'text-emerald-700 dark:text-emerald-400';
 }
 
 function canonicalBedStatus(status) {
@@ -279,7 +279,7 @@ function hasWardFilters(filters) {
 
 function WardDashboardLoadingState() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex items-center justify-between">
         <Skeleton className="h-10 w-48" />
         <Skeleton className="h-10 w-32" />
@@ -326,39 +326,39 @@ function WardDashboardNotFoundState({ onBack }) {
   );
 }
 
-function WardDashboardHeader({ ward, onNewAdmission }) {
+export function WardDashboardHeader({ ward, onNewAdmission }) {
   return (
-    <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
       <div>
-        <div className="flex items-center gap-3 mb-2">
-          <h1 className="text-2xl font-display font-bold text-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-display font-semibold text-foreground [overflow-wrap:anywhere]">
             {ward.name}
           </h1>
           <span className={cn(
             "px-2.5 py-1 rounded-full text-xs font-mono",
             ward.is_active
-              ? "bg-emerald-500/10 text-emerald-600"
+              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
               : "bg-muted text-muted-foreground"
           )}>
             {ward.is_active ? 'Active' : 'Inactive'}
           </span>
         </div>
-        <p className="text-muted-foreground">
-          {WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type}
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          {ward.code || WARD_TYPE_LABELS[ward.ward_type] || ward.ward_type}
           {ward.description && ` — ${ward.description}`}
         </p>
       </div>
-      <Button onClick={onNewAdmission} className="shrink-0">
+      {onNewAdmission && <Button size="sm" onClick={onNewAdmission} className="shrink-0">
         <UserPlus className="size-4 mr-2" />
         New Admission
-      </Button>
+      </Button>}
     </div>
   );
 }
 
 function WardStatsGrid({ canFilterByStatus, filters, onFilterChange, stats }) {
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
       <StatCard icon={Bed} label="Total Beds" value={stats.total} color="primary" />
       <StatCard
         icon={Activity}
@@ -407,7 +407,7 @@ function WardSectionOverview({ sectionStats }) {
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-semibold text-foreground">Section Overview</h3>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
         {sectionStats.map((section) => (
           <SectionStatCard key={section.id} section={section} />
         ))}
@@ -547,7 +547,7 @@ function WardBedsContent({
  * - Grid/List view toggle
  * - Beautiful bed visualization
  */
-export function WardDashboard() {
+export function WardDashboard({ embedded = false }) {
   const { wardId } = useParams();
   const navigate = useNavigate();
   const [viewMode, setViewMode] = useState('grid');
@@ -618,8 +618,8 @@ export function WardDashboard() {
   }
 
   return (
-    <div className="space-y-6">
-      <WardDashboardHeader ward={ward} onNewAdmission={handleNewAdmission} />
+    <div className="space-y-4">
+      {!embedded && <WardDashboardHeader ward={ward} onNewAdmission={handleNewAdmission} />}
 
       <WardStatsGrid
         canFilterByStatus={canFilterByStatus}
@@ -681,21 +681,21 @@ function StatCard({ icon: Icon, label, value, color = 'primary', onClick, active
     <CardElement
       {...interactiveProps}
       className={cn(
-        "rounded-xl p-4 border border-border/50 transition-all text-left",
-        onClick && "w-full bg-transparent",
+        "rounded-lg px-3 py-2 border border-border bg-card transition-colors text-left",
+        onClick && "w-full",
         onClick && "cursor-pointer hover:border-border hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         active && colors.active
       )}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2">
         {Icon && (
-          <div className={cn("p-2 rounded-lg", colors.bg)}>
+          <div className={cn("hidden p-1.5 rounded-md lg:block", colors.bg)}>
             <Icon className={cn("size-4", colors.icon)} aria-hidden="true" />
           </div>
         )}
         <div>
           <p className={cn("font-mono text-xl font-bold", colors.text)}>{value}</p>
-          <p className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
+          <p className="text-xs text-muted-foreground">
             {label}
           </p>
         </div>
@@ -709,12 +709,12 @@ function StatCard({ icon: Icon, label, value, color = 'primary', onClick, active
  */
 function SectionStatCard({ section }) {
   return (
-    <div className="rounded-xl p-4 border border-border/50 bg-card/50 space-y-3">
+    <div className="rounded-lg border border-border/70 bg-card px-3 py-2 space-y-2">
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {getSectionTierIcon(section.accommodation_tier)}
-          <h4 className="font-semibold text-sm text-foreground truncate">
+          <h4 className="font-semibold text-sm text-foreground [overflow-wrap:anywhere]">
             {section.name}
           </h4>
         </div>
@@ -728,32 +728,23 @@ function SectionStatCard({ section }) {
         )}
       </div>
 
-      {/* Stats */}
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <p className="font-mono text-xs text-muted-foreground">Beds</p>
-          <p className="font-mono text-lg font-bold text-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="flex items-baseline gap-1.5">
+          <span className="font-mono text-base font-semibold text-foreground">
             {section.availableBeds}/{section.totalBeds}
-          </p>
-          <p className="font-mono text-[10px] text-muted-foreground">available</p>
+          </span>
+          beds available
         </div>
-
-        <div className="text-right space-y-1">
-          <p className="font-mono text-xs text-muted-foreground">Occupancy</p>
-          <p className={cn(
-            "font-mono text-lg font-bold",
-            getSectionOccupancyColor(section.occupancyRate)
-          )}>
+        <div className="flex items-baseline gap-1.5">
+          <span className={cn('font-mono text-base font-semibold', getSectionOccupancyColor(section.occupancyRate))}>
             {section.occupancyRate}%
-          </p>
-          <p className="font-mono text-[10px] text-muted-foreground">
-            {section.occupiedBeds} occupied
-          </p>
+          </span>
+          <span>{section.occupiedBeds} occupied</span>
         </div>
       </div>
 
       {/* Badges */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 empty:hidden">
         {section.gender_restriction === 'male_only' && (
           <Badge variant="outline" className="text-xs text-sky-700 bg-sky-50 border-sky-200">
             Male Only

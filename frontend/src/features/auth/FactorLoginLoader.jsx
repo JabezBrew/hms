@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { Button } from '@/components/ui/button';
+import styles from '@/components/ui/public-control-styles';
 
 const loadFactorLogin = () => import('./FactorLogin');
 
@@ -23,7 +23,7 @@ export function FactorLoginLoader({ load = loadFactorLogin }) {
   const failed = state?.pendingFactor === pendingFactor && state.failed;
   return <div role={failed ? 'alert' : 'status'} className="mx-auto grid w-full max-w-md gap-4 px-5 py-6">
     <p>{failed ? 'Sign-in verification could not be loaded. Your account has not opened. Check the connection and try again, or restart sign-in.' : 'Loading sign-in verification…'}</p>
-    {failed && <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>Retry loading sign-in verification</Button>}
-    <Button type="button" variant="ghost" onClick={cancelPendingLogin}>Cancel and restart sign-in</Button>
+    {failed && <button type="button" data-slot="button" className={styles.verification} onClick={() => setAttempt((value) => value + 1)}>Retry loading sign-in verification</button>}
+    <button type="button" data-slot="button" className={styles.dismiss} onClick={cancelPendingLogin}>Cancel and restart sign-in</button>
   </div>;
 }

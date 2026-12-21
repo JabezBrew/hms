@@ -6,7 +6,7 @@ const statusLabels = { active: 'Active', revoked: 'Revoked', expired: 'Expired' 
 
 export function ConsentRecords({ rows, canRevoke, onRevoke, paging }) {
   return <>
-    {rows.length ? <Table aria-label="Consent records" size="sm" selectionMode="none">
+    {rows.length ? <Table stickyColumn={1} aria-label="Consent records" size="sm" selectionMode="none">
       <TableHeader>
         <TableColumn isRowHeader>Consent</TableColumn>
         <TableColumn>Expiration</TableColumn>

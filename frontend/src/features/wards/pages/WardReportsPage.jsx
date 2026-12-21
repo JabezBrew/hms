@@ -1,5 +1,4 @@
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
-import BarChart3 from 'lucide-react/dist/esm/icons/chart-column.js';
 import { lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -33,7 +32,6 @@ const ReportsLoadingFallback = () => (
  * WardReportsPage - Chronicle-style ward reports page
  *
  * Features:
- * - Editorial header with icon and typography
  * - Comprehensive ward analytics
  * - Export capabilities
  */
@@ -55,18 +53,11 @@ export default function WardReportsPage() {
 
       {/* Page Header */}
       <div className="border-b border-border bg-card/50">
-        <div className="max-w-7xl mx-auto p-6">
+        <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
           <PageHeader
             wrap={false}
-            title={(
-              <span className="flex items-center gap-4">
-                <span className="p-3 rounded-xl bg-primary/10">
-                  <BarChart3 className="size-6 text-primary" />
-                </span>
-                <span>Ward Occupancy Reports</span>
-              </span>
-            )}
-            description="Analytics on occupancy rates, length of stay, and ward utilization"
+            title="Ward Occupancy Reports"
+            size="md"
             actions={canOpenDirectory && (
               <Button
                 variant="ghost"
@@ -83,7 +74,7 @@ export default function WardReportsPage() {
       </div>
 
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
         <Suspense fallback={<ReportsLoadingFallback />}>
           <WardOccupancyReports />
         </Suspense>

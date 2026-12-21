@@ -1,8 +1,7 @@
+import { getLabOrderPriorityConfig, getLabOrderStatusConfig } from '@/features/laboratory/components/orderBadges';
 import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -21,7 +20,6 @@ import { PageShell } from '@/shared/components/page/PageShell';
 import { useRouteTableState } from '@/shared/hooks/useRouteTableState';
 import {
   LabEmptyState,
-  LabMetricGrid,
   LabSearchField,
   LabTableSkeleton,
   LabToolbar,
@@ -127,12 +125,12 @@ const LAB_ORDER_COLUMNS = [
     render: (order) => {
       const statusConfig = getLabOrderStatusConfig(order.status);
       return (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           <Badge variant="outline" className={cn("text-xs", statusConfig.className)}>
             {order.status_display || statusConfig.label}
           </Badge>
           {order.has_critical_results ? (
-            <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-700 text-xs">
+            <Badge variant="outline" className="badge-chronicle-rose">
               Critical
             </Badge>
           ) : null}
@@ -154,27 +152,6 @@ const LAB_ORDER_COLUMNS = [
 
 // The V2 worklist does not supply provider or preparation information.
 const V2_ORDER_COLUMNS = LAB_ORDER_COLUMNS.filter(({ key }) => key !== 'provider' && key !== 'notes');
-
-function getLabOrderStatusConfig(status) {
-  const configs = {
-    ordered: { label: "Ordered", className: "border-sky-300 bg-sky-100 text-sky-700" },
-    collected: { label: "Collected", className: "border-amber-300 bg-amber-100 text-amber-700" },
-    received: { label: "Received", className: "border-violet-300 bg-violet-100 text-violet-700" },
-    processing: { label: "Processing", className: "border-indigo-300 bg-indigo-100 text-indigo-700" },
-    completed: { label: "Completed", className: "border-emerald-300 bg-emerald-100 text-emerald-700" },
-    cancelled: { label: "Cancelled", className: "border-rose-300 bg-rose-100 text-rose-700" },
-  };
-  return configs[status] || { label: status || "Unknown", className: "border-stone-300 bg-stone-100 text-stone-700" };
-}
-
-function getLabOrderPriorityConfig(priority) {
-  const configs = {
-    routine: { label: "Routine", className: "border-stone-300 bg-stone-100 text-stone-600" },
-    urgent: { label: "Urgent", className: "border-amber-300 bg-amber-100 text-amber-700" },
-    stat: { label: "STAT", className: "border-rose-300 bg-rose-100 text-rose-700 font-semibold" },
-  };
-  return configs[priority] || configs.routine;
-}
 
 function formatLabOrderDate(dateString) {
   if (!dateString) return "-";
@@ -205,37 +182,22 @@ function useLabOrderStats(orders, totalCount, countExact) {
   }, [orders, totalCount, countExact]);
 }
 
-function useLabOrderMetrics(stats) {
-  return useMemo(() => ([
-    { title: "Matching", label: "Matching", value: stats.total, icon: TestTube2, color: "sky" },
-    { title: "Visible", label: "Visible", value: stats.visible, icon: UserRound, color: "sky" },
-    { title: "Pending Page", label: "Pending Page", value: stats.pending, icon: Clock, color: "amber" },
-    { title: "Completed Page", label: "Completed Page", value: stats.completed, icon: CheckCircle2, color: "emerald" },
-  ]), [stats]);
-}
-
-function LabOrdersHeader({ isDoctor, isFetching, metrics, onRefresh, stats }) {
+function LabOrdersHeader({ isDoctor, isFetching, onRefresh, stats }) {
   return (
     <PageHeader
       title="Lab Orders"
       description={(
-        <span>
-          {isDoctor
-            ? "Records view of lab orders you've placed — track status, results, and cancel if needed."
-            : "Records view of all lab orders. For active specimen collection, processing, and result entry, use the Worklist."}
-          <span className="ml-2 text-muted-foreground">
+        <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm tabular-nums">
+          <span className="font-medium text-foreground">
             {stats.total} {isDoctor ? "matching orders placed by you" : "matching orders"}
-            {stats.total !== stats.visible ? (
-              <span className="ml-1">
-                (showing {stats.visible} on this page)
-              </span>
-            ) : null}
           </span>
-          {stats.critical > 0 ? (
-            <span className="text-rose-600 ml-2">
-              ({stats.critical} critical on this page)
-            </span>
-          ) : null}
+          <span>{stats.visible} on this page</span>
+          <span>{stats.pending} pending</span>
+          <span>{stats.processing} processing</span>
+          <span>{stats.completed} completed</span>
+          {stats.critical > 0 && (
+            <span className="font-medium text-rose-700 dark:text-rose-300">{stats.critical} critical on this page</span>
+          )}
         </span>
       )}
       actions={(
@@ -254,9 +216,7 @@ function LabOrdersHeader({ isDoctor, isFetching, metrics, onRefresh, stats }) {
           Refresh
         </Button>
       )}
-    >
-      <LabMetricGrid metrics={metrics} className="mt-4 sm:mt-6" />
-    </PageHeader>
+    />
   );
 }
 
@@ -275,19 +235,21 @@ function LabOrdersFilters({
   statusFilter,
 }) {
   return (
-    <LabToolbar>
-      <div className="flex flex-col gap-3">
+    <LabToolbar className="@container p-3 sm:px-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor="lab-orders-search">Search by order number, patient name or MRN</label>
         <LabSearchField
           id="lab-orders-search"
-          placeholder="Search by order number, patient name, or MRN..."
+          placeholder="Order, patient or MRN"
+          className="min-w-[min(100%,15rem)]"
           value={searchQuery}
           onChange={onSearchChange}
         />
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-2 w-full @lg:w-auto">
           {isLabStaff ? (
             <Select value={selectedDoctorFilter} onValueChange={onDoctorFilterChange}>
-              <SelectTrigger className="w-full font-mono text-sm sm:w-[200px]">
+              <SelectTrigger aria-label="Ordering provider" className="w-full text-sm @lg:w-[185px]">
                 <div className="flex items-center gap-2">
                   <UserRound className="size-4 text-muted-foreground" />
                   <SelectValue placeholder="Ordering Doctor" />
@@ -305,7 +267,7 @@ function LabOrdersFilters({
           ) : null}
 
           <Select value={statusFilter} onValueChange={onStatusFilterChange}>
-            <SelectTrigger className="w-full font-mono text-sm sm:w-[160px]">
+            <SelectTrigger aria-label="Order status" className="min-w-0 flex-1 text-sm @lg:w-36 @lg:flex-none">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -318,7 +280,7 @@ function LabOrdersFilters({
           </Select>
 
           <Select value={priorityFilter} onValueChange={onPriorityFilterChange}>
-            <SelectTrigger className="w-full font-mono text-sm sm:w-[160px]">
+            <SelectTrigger aria-label="Order priority" className="min-w-0 flex-1 text-sm @lg:w-36 @lg:flex-none">
               <SelectValue placeholder="Priority" />
             </SelectTrigger>
             <SelectContent>
@@ -356,7 +318,7 @@ function LabOrdersContent({
   orders,
 }) {
   return (
-    <div className="p-4 sm:p-6">
+    <div className="p-3 sm:p-4">
       {isLoading ? (
         <LabTableSkeleton rows={6} />
       ) : orders.length === 0 ? (
@@ -402,7 +364,7 @@ function LabOrdersPagination({ countExact, hasNextPage, onPageChange, page, tota
   if (totalCount <= ORDERS_PAGE_SIZE && !hasNextPage) return null;
 
   return (
-    <div className="px-4 sm:px-6 pb-6">
+    <div className="px-3 pb-3 sm:px-4">
       <TablePagination
         currentPage={page}
         totalCount={totalCount}
@@ -544,7 +506,6 @@ export default function LabOrdersPage() {
 
   const countExact = ordersData?.count_exact !== false && ordersData?.total_is_lower_bound !== true;
   const stats = useLabOrderStats(orders, totalCount, countExact);
-  const metrics = useLabOrderMetrics(stats);
   const showOrdersBody = useAfterInitialPaint({
     minimumDelayMs: 200,
     timeoutMs: 350,
@@ -625,7 +586,6 @@ export default function LabOrdersPage() {
         <LabOrdersHeader
           isDoctor={isDoctor}
           isFetching={isFetching}
-          metrics={metrics}
           onRefresh={refetch}
           stats={stats}
         />
@@ -675,7 +635,7 @@ export default function LabOrdersPage() {
           />
         </>
       ) : (
-        <div className="p-4 sm:p-6">
+        <div className="p-3 sm:p-4">
           <LabTableSkeleton rows={4} />
         </div>
       )}

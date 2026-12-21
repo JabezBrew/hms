@@ -6,7 +6,6 @@ import { normalizeApiResults } from '@/lib/utils';
 import { BedAssignment } from './BedAssignment';
 import {
   AdmissionDateSection,
-  AdmissionDetailsCard,
   AdmissionDoctorSection,
   AdmissionErrorCard,
   AdmissionFormActions,
@@ -61,8 +60,8 @@ function AdmissionFormContent({ wardId, wardData, scope }) {
     staleTime: 60 * 1000,
   });
   const patients = useMemo(
-    () => patientSearchEnabled ? normalizeApiResults(patientSearchResults) : [],
-    [patientSearchEnabled, patientSearchResults]
+    () => patientSearchEnabled && patientSearchQuery === debouncedPatientQuery ? normalizeApiResults(patientSearchResults) : [],
+    [patientSearchEnabled, patientSearchResults, patientSearchQuery, debouncedPatientQuery]
   );
 
   const [practitionerSearchQuery, setPractitionerSearchQuery] = useState("");
@@ -191,11 +190,10 @@ function AdmissionFormContent({ wardId, wardData, scope }) {
   const patientOptions = buildAdmissionPatientOptions(patients);
   const practitionerOptions = buildAdmissionPractitionerOptions(practitioners);
 
-  const patientEmptyMessage = isLoadingPatients
-    ? "Searching..."
-    : isPatientSearchError
-      ? "Failed to search patients."
-      : "No patients found.";
+  const searchPending = patientSearchQuery.length >= 2 && patientSearchQuery !== debouncedPatientQuery;
+  const patientEmptyMessage = patientSearchQuery.length < 2
+    ? "Type at least two characters."
+    : isPatientSearchError ? "Failed to search patients." : "No patients found.";
   const practitionerEmptyMessage = isLoadingPractitioners
     ? "Searching..."
     : isPractitionerSearchError
@@ -204,10 +202,10 @@ function AdmissionFormContent({ wardId, wardData, scope }) {
 
   return (
     <form onSubmit={handleSubmit}>
-      <div className="space-y-6">
+      <div className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
         <AdmissionErrorCard error={error} onDismiss={() => setError(null)} />
 
-        <AdmissionDetailsCard>
+        <div className="space-y-4">
           <AdmissionPatientSection
             options={patientOptions}
             value={formData.patient}
@@ -215,13 +213,9 @@ function AdmissionFormContent({ wardId, wardData, scope }) {
             onInputChange={setPatientSearchQuery}
             emptyMessage={patientEmptyMessage}
             disabled={submitting}
-            isLoading={isLoadingPatients}
+            isLoading={isLoadingPatients || searchPending}
           />
-          {rustV2 ? (
-            <p className="text-sm text-muted-foreground">
-              Choose a ward to start a case or select a bed to admit now. The admission time is recorded when the stay begins.
-            </p>
-          ) : (
+          {!rustV2 && (
             <>
               <AdmissionTypeSection
                 value={formData.admission_type}
@@ -248,7 +242,7 @@ function AdmissionFormContent({ wardId, wardData, scope }) {
               />
             </>
           )}
-        </AdmissionDetailsCard>
+        </div>
 
         <BedAssignment
           onBedSelect={handleBedSelect}
@@ -258,6 +252,11 @@ function AdmissionFormContent({ wardId, wardData, scope }) {
           wardData={wardData}
         />
 
+        {rustV2 && (
+          <p className="border-t pt-3 text-sm text-muted-foreground">
+            Choose a ward to start a case or select a bed to admit now. The admission time is recorded when the stay begins.
+          </p>
+        )}
         <AdmissionFormActions
           submitting={submitting}
           canSubmit={Boolean(formData.patient && (!rustV2 || selectedWard))}

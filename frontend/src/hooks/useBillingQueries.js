@@ -437,10 +437,11 @@ export function useGenerateReceipt() {
 // PSP Payment Intents
 // =========================================================================
 
-export function usePaymentIntents(filters = {}) {
+export function usePaymentIntents(filters = {}, { enabled = true } = {}) {
   return useQuery({
     queryKey: billingKeys.paymentIntentList(filters),
     queryFn: ({ signal }) => billingApi.getPaymentIntents(filters, { signal }),
+    enabled,
   });
 }
 
@@ -458,10 +459,11 @@ export function useCreatePaymentIntent() {
   });
 }
 
-export function useSettlementBatches(filters = {}) {
+export function useSettlementBatches(filters = {}, { enabled = true } = {}) {
   return useQuery({
     queryKey: billingKeys.settlementBatchList(filters),
     queryFn: ({ signal }) => billingApi.getSettlementBatches(filters, { signal }),
+    enabled,
   });
 }
 

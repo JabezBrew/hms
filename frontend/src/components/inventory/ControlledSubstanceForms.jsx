@@ -105,18 +105,19 @@ function WitnessVerificationSection({
   rustV2Mode,
   staffOptions,
   staffLoading,
+  staffError,
   description,
 }) {
   return (
-    <Card className="bg-amber-500/5 border-amber-500/30">
-      <CardHeader className="pb-3">
+    <Card className="gap-2 border-amber-500/30 bg-amber-500/5 py-3">
+      {!rustV2Mode && <CardHeader className="px-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <User className="size-4 text-amber-500" />
-          {rustV2Mode ? 'Witness' : 'Witness Verification'}
+          Witness Verification
         </CardTitle>
-        {!rustV2Mode && <CardDescription className="text-xs">{description}</CardDescription>}
-      </CardHeader>
-      <CardContent className="space-y-4">
+        <CardDescription className="text-xs">{description}</CardDescription>
+      </CardHeader>}
+      <CardContent className="space-y-3 px-3">
         {rustV2Mode ? (
           <FormField
             control={form.control}
@@ -127,11 +128,11 @@ function WitnessVerificationSection({
                 <Select
                   onValueChange={field.onChange}
                   value={field.value}
-                  disabled={staffLoading}
+                  disabled={staffLoading || staffOptions.length === 0}
                 >
                   <FormControl>
-                    <SelectTrigger>
-                    <SelectValue placeholder={staffLoading ? 'Loading staff...' : 'Select witness'} />
+                    <SelectTrigger className="w-full min-w-0">
+                      <SelectValue placeholder={staffLoading ? 'Loading staff…' : 'Select witness'} />
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
@@ -145,6 +146,11 @@ function WitnessVerificationSection({
                     })}
                   </SelectContent>
                 </Select>
+                {staffError ? (
+                  <FormDescription role="alert" className="text-destructive">The witness directory could not be loaded.</FormDescription>
+                ) : !staffLoading && !staffOptions.length ? (
+                  <FormDescription role="status">No eligible witnesses were found. A witness is required to continue.</FormDescription>
+                ) : null}
                 <FormMessage />
               </FormItem>
             )}
@@ -200,6 +206,12 @@ const dispenseSchema = z.object({
   notes: z.string().optional(),
 });
 
+function RegisterContext({ register }) {
+  const identity = [register?.location_name, register?.item_sku, register?.unit_of_measure].filter(Boolean);
+  if (!identity.length) return null;
+  return <p className="text-sm font-medium">{identity.join(' · ')}</p>;
+}
+
 /**
  * ControlledDispenseForm - Form for dispensing controlled substances
  */
@@ -212,7 +224,7 @@ export function ControlledDispenseForm({
   const dispenseMutation = useDispenseControlledSubstance();
   const { user } = useAuth();
   const rustV2Mode = isRustV2ApiMode();
-  const { data: staffData = [], isLoading: staffLoading } = useStaff(
+  const { data: staffData = [], isLoading: staffLoading, isError: staffError } = useStaff(
     { page_size: 100 },
     { enabled: rustV2Mode && open },
   );
@@ -260,8 +272,8 @@ export function ControlledDispenseForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      <DialogContent className="max-h-[92dvh] min-w-0 grid-cols-1 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] sm:p-6">
+        <DialogHeader className="pr-5 text-left">
           <DialogTitle className="flex items-center gap-2">
             <Pill className="size-5 text-rose-500" />
             Dispense Controlled Substance
@@ -270,12 +282,13 @@ export function ControlledDispenseForm({
             Record dispensing of {register?.item_name || 'controlled substance'}.
             A witness signature is required.
           </DialogDescription>
+          <RegisterContext register={register} />
         </DialogHeader>
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             {/* Balance Display */}
-            <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/50 rounded-lg">
               <div>
                 <p className="text-xs text-muted-foreground">Current Balance</p>
                 <p className="text-xl font-mono font-semibold">{currentBalance}</p>
@@ -383,6 +396,7 @@ export function ControlledDispenseForm({
               rustV2Mode={rustV2Mode}
               staffOptions={staffOptions}
               staffLoading={staffLoading}
+              staffError={staffError}
               description="A second authorized staff member must verify this transaction"
             />
 
@@ -449,7 +463,7 @@ export function ControlledCountForm({
   const countMutation = useRecordControlledCount();
   const { user } = useAuth();
   const rustV2Mode = isRustV2ApiMode();
-  const { data: staffData = [], isLoading: staffLoading } = useStaff(
+  const { data: staffData = [], isLoading: staffLoading, isError: staffError } = useStaff(
     { page_size: 100 },
     { enabled: rustV2Mode && open },
   );
@@ -514,8 +528,8 @@ export function ControlledCountForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      <DialogContent className="max-h-[92dvh] min-w-0 grid-cols-1 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] sm:p-6">
+        <DialogHeader className="pr-5 text-left">
           <DialogTitle className="flex items-center gap-2">
             <ClipboardCheck className="size-5 text-sky-500" />
             Physical Count
@@ -524,12 +538,13 @@ export function ControlledCountForm({
             Record a physical count of {register?.item_name || 'controlled substance'}.
             Any discrepancy will be flagged for investigation.
           </DialogDescription>
+          <RegisterContext register={register} />
         </DialogHeader>
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             {/* Balance Display */}
-            <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/50 rounded-lg">
               <div>
                 <p className="text-xs text-muted-foreground">Expected</p>
                 <p className="text-xl font-mono font-semibold">{expectedBalance}</p>
@@ -586,6 +601,7 @@ export function ControlledCountForm({
               rustV2Mode={rustV2Mode}
               staffOptions={staffOptions}
               staffLoading={staffLoading}
+              staffError={staffError}
               description="A second authorized staff member must verify this count"
             />
 
@@ -617,7 +633,7 @@ export function ControlledCountForm({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={countMutation.isPending}>
+              <Button type="submit" disabled={countMutation.isPending || (rustV2Mode && !staffOptions.length)}>
                 {countMutation.isPending ? (
                   <LoadingSpinner className="size-4 mr-2" />
                 ) : (
@@ -702,7 +718,7 @@ export function WastageForm({
   const wastageMutation = useRecordControlledWastage();
   const { user } = useAuth();
   const rustV2Mode = isRustV2ApiMode();
-  const { data: staffData = [], isLoading: staffLoading } = useStaff(
+  const { data: staffData = [], isLoading: staffLoading, isError: staffError } = useStaff(
     { page_size: 100 },
     { enabled: rustV2Mode && open },
   );
@@ -741,8 +757,8 @@ export function WastageForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      <DialogContent className="max-h-[92dvh] min-w-0 grid-cols-1 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] sm:p-6">
+        <DialogHeader className="pr-5 text-left">
           <DialogTitle className="flex items-center gap-2">
             <Trash2 className="size-5 text-amber-500" />
             {formMode.title}
@@ -750,12 +766,13 @@ export function WastageForm({
           <DialogDescription>
             {formMode.description(register?.item_name || 'the controlled substance')}
           </DialogDescription>
+          <RegisterContext register={register} />
         </DialogHeader>
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             {/* Balance Display */}
-            <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/50 rounded-lg">
               <div>
                 <p className="text-xs text-muted-foreground">Current Balance</p>
                 <p className="text-xl font-mono font-semibold">{currentBalance}</p>
@@ -846,6 +863,7 @@ export function WastageForm({
               rustV2Mode={rustV2Mode}
               staffOptions={staffOptions}
               staffLoading={staffLoading}
+              staffError={staffError}
               description="A second authorized staff member must witness the destruction"
             />
 
@@ -871,7 +889,7 @@ export function WastageForm({
               </Button>
               <Button
                 type="submit"
-                disabled={wastageMutation.isPending || newBalance < 0}
+                disabled={wastageMutation.isPending || newBalance < 0 || (rustV2Mode && !staffOptions.length)}
                 className="font-medium"
               >
                 {wastageMutation.isPending ? (

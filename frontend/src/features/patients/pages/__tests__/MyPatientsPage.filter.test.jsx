@@ -13,6 +13,7 @@ const data = Array.from({ length: 50 }, (_, index) => ({
   id: `item-${index}`,
   display_name: `Record ${index}`,
   patient_code: `CODE-${String(index).padStart(3, '0')}`,
+  context_kind: index % 2 === 0 ? 'assigned' : 'recent',
   updated_at: '2026-01-01T00:00:00Z',
 }));
 let client;
@@ -92,6 +93,28 @@ describe('My Patients local filter', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Consult' }));
     expect(screen.getByText('item-49')).toBeInTheDocument();
+  });
+
+  it('keeps the patient, MRN and specific context with their action', async () => {
+    mount();
+    const name = await screen.findByText('Record 0');
+    const row = name.closest('[role="row"]');
+    expect(screen.getByRole('columnheader', { name: 'Context Updated' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Filter this list by name or MRN' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Refresh my patients' })).toBeVisible();
+    expect(name.closest('[data-identity-cell]')).toHaveTextContent('CODE-000');
+    expect(within(row).getByText('assigned')).toBeVisible();
+    expect(within(row).getByRole('button', { name: 'Consult' })).toBeEnabled();
+  });
+
+  it('distinguishes a failed load from an empty list and can refresh', async () => {
+    fetch.mockResolvedValueOnce(new Response('{}', { status: 403 }));
+    mount();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your patient list could not load');
+    expect(screen.queryByText('No patients in your list')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh my patients' }));
+    expect(await screen.findByText('Record 0')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('clears a settled name filter immediately without replaying pending input', async () => {

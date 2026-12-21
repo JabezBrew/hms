@@ -140,7 +140,7 @@ const CancelOrderDialog = ({
           </AlertDialogCancel>
           <AlertDialogAction
             onClick={handleCancel}
-            className="bg-rose-600 hover:bg-rose-700 text-white"
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive"
             disabled={cancelMutation.isPending}
           >
             {cancelMutation.isPending ? (

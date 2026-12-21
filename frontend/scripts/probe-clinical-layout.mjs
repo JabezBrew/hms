@@ -89,8 +89,8 @@ async function selectNext(page, from, to) {
   const tab = name => page.getByRole('tab', { name, exact: true })
   await tab(from).focus()
   await page.keyboard.press('ArrowRight')
-  await page.waitForFunction(expected => document.activeElement?.getAttribute('role') === 'tab'
-    && document.activeElement.textContent.trim() === expected, to)
+  // Automatic activation can load the critical count before the focus check.
+  await tab(to).and(page.locator(':focus')).waitFor()
   metrics.step = 'activate-tab'
   await page.keyboard.press('Enter')
   await page.getByRole('tab', { name: to, selected: true, exact: true }).waitFor()
@@ -125,6 +125,9 @@ async function checkTable(page, endTarget) {
   metrics.step = 'overflow-control'
   await page.locator('[data-sticky-column="1"][data-overflow="end"]').waitFor()
   await container.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await container.evaluate(node => Promise.all(node.getAnimations({ subtree: true })
+    .filter(animation => animation.effect.getComputedTiming().iterations !== Infinity)
+    .map(animation => animation.finished.catch(() => {}))))
   const start = await identity.boundingBox()
   const next = container.getByRole('button', { name: 'Scroll to later columns' })
   await next.focus()
@@ -134,7 +137,8 @@ async function checkTable(page, endTarget) {
   await page.locator('[data-sticky-column="1"][data-overflow="start"]').waitFor()
   metrics.step = 'pinned-position'
   assert(await container.evaluate(node => node.scrollLeft > 0 && node.scrollWidth - node.clientWidth - node.scrollLeft < 2))
-  assert(Math.abs((await identity.boundingBox()).x - start.x) < 2)
+  metrics.identityShift = Math.abs((await identity.boundingBox()).x - start.x)
+  assert(metrics.identityShift < 2)
   metrics.step = 'identity-hit-test'
   await unobscured(identity)
   metrics.step = 'last-column-hit-test'
@@ -164,8 +168,16 @@ async function run(page, origin) {
   await page.getByRole('cell', { name: 'Outpatient' }).waitFor()
   await page.setViewportSize({ width: 650, height: 526 })
   metrics.stage = 'encounter-identity'
-  await checkTable(page, page.getByRole('columnheader', { name: 'Location' }))
+  // The V2 table fits at 650px now that it omits fields absent from the
+  // projection. Check both ends here, then exercise sticky scrolling at 480px.
+  const lastHeader = page.getByRole('columnheader', { name: 'Start time' })
+  await lastHeader.scrollIntoViewIfNeeded()
+  await unobscured(lastHeader)
+  await unobscured(page.getByText('Sample One', { exact: true }))
+  await page.setViewportSize({ width: 480, height: 526 })
+  await checkTable(page, lastHeader)
   metrics.stage = 'directory-identity'
+  await page.setViewportSize({ width: 650, height: 526 })
   await page.goto(origin + '/patients')
   await checkTable(page, page.getByRole('button', { name: /^Sort by Record Status/i }))
   metrics.stage = 'triage-identity-and-action'
@@ -191,7 +203,7 @@ async function run(page, origin) {
   assert(await expanded.evaluate(button => button.closest('[role=row]').nextElementSibling?.textContent.includes('Synthetic assay 0')))
   await expanded.click()
   metrics.stage = 'results-keyboard'
-  await selectNext(page, 'All Results', 'Critical / Needs Review')
+  await selectNext(page, 'All Results', /^Critical \/ Needs Review(?:\s*1)?$/)
   await page.getByText('1 critical', { exact: true }).waitFor()
   metrics.stage = 'template-catalog'
   await page.goto(origin + '/clinical-notes/templates')

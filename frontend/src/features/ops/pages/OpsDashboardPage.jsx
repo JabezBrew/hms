@@ -22,8 +22,10 @@ import Server from 'lucide-react/dist/esm/icons/server.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import Timer from 'lucide-react/dist/esm/icons/timer.js'
 import TriangleAlert from 'lucide-react/dist/esm/icons/triangle-alert.js'
+import { toNumber } from '../metricValue'
 import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 import {
   Table,
@@ -164,11 +166,6 @@ function valueFrom(...values) {
 
 function asArray(value) {
   return Array.isArray(value) ? value : EMPTY_ARRAY
-}
-
-function toNumber(value) {
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? numeric : null
 }
 
 function normalizeStatus(value) {
@@ -578,7 +575,7 @@ function collectIncidents({ budgets, routes, database, frontend, deploys, servic
   return incidents
 }
 
-function dashboardDiagnosis({ incidents, routes, dashboard }) {
+function dashboardDiagnosis({ incidents, budgets, routes, dashboard }) {
   const source = dashboard.source || {}
   const sourceAvailable = source.available !== false
   const degradedRoutes = asArray(routes).filter((route) => ['fail', 'warn'].includes(routeStatus(route)))
@@ -597,19 +594,27 @@ function dashboardDiagnosis({ incidents, routes, dashboard }) {
     return {
       status: failed ? 'fail' : 'warn',
       title: failed
-        ? `${failed} failed ops signal${failed === 1 ? '' : 's'} need review`
-        : `${warnings} warning signal${warnings === 1 ? '' : 's'} need review`,
+        ? `${failed} failed ops signal${failed === 1 ? ' needs' : 's need'} review`
+        : `${warnings} warning signal${warnings === 1 ? ' needs' : 's need'} review`,
       why: degradedRoutes.length
-        ? `${degradedRoutes.length} route family${degradedRoutes.length === 1 ? '' : 'ies'} exceed or approach the p99 budget.`
+        ? `${degradedRoutes.length} route ${degradedRoutes.length === 1 ? 'family exceeds or approaches' : 'families exceed or approach'} the p99 budget.`
         : 'One or more budget, database, frontend, or service health signals is outside target.',
       action: degradedRoutes.length ? 'Open Routes, then inspect related DB fingerprints and payload size.' : 'Open Incidents and follow the next action for the highest severity row.',
+    }
+  }
+  if (!budgets.some((budget) => normalizeStatus(budget.status) === 'pass' && budget.sample_count > 0)) {
+    return {
+      status: 'unknown',
+      title: 'Waiting for performance samples',
+      why: 'There are too few measured requests to assess the current window.',
+      action: 'Choose a longer time window or refresh when more samples are available.',
     }
   }
   return {
     status: 'pass',
     title: 'No breached ops signals with current samples',
-    why: 'Current sampled route, database, payload, RUM, and deploy health signals are within configured thresholds.',
-    action: 'Keep monitoring; compare against previous windows before making performance changes.',
+    why: 'The measured signals are within their configured thresholds.',
+    action: 'Compare against previous windows before making performance changes.',
   }
 }
 
@@ -631,14 +636,15 @@ function StatusPill({ status }) {
 
 function WindowSelector({ value, onChange }) {
   return (
-    <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1" aria-label="Time window">
+    <div role="group" className="inline-flex flex-wrap rounded-lg border border-border bg-muted/40 p-1" aria-label="Time window">
       {WINDOW_OPTIONS.map((option) => (
         <button
           key={option.value}
           type="button"
+          aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            'rounded-md px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors',
+            'rounded-md px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring',
             value === option.value && 'bg-background text-foreground shadow-sm',
           )}
         >
@@ -649,55 +655,40 @@ function WindowSelector({ value, onChange }) {
   )
 }
 
-function TabNav({ activeTab, onChange }) {
+function TabNav() {
   return (
-    <div className="overflow-x-auto border-b border-border">
-      <div className="flex min-w-max gap-1 px-4 sm:px-6" role="tablist" aria-label="Ops dashboard sections">
-        {TABS.map((tab) => {
-          const Icon = tab.icon
-          const selected = activeTab === tab.id
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => onChange(tab.id)}
-              className={cn(
-                'inline-flex items-center gap-2 border-b-2 px-3 py-3 font-mono text-xs text-muted-foreground transition-colors',
-                selected ? 'border-foreground text-foreground' : 'border-transparent hover:text-foreground',
-              )}
-            >
-              <Icon className="size-4" aria-hidden="true" />
-              {tab.label}
-            </button>
-          )
-        })}
-      </div>
-    </div>
+    <TabsList
+      className="h-auto w-full flex-wrap gap-1 rounded-none border-b border-border bg-transparent px-4 py-0 sm:px-6"
+      aria-label="Ops dashboard sections"
+    >
+      {TABS.map(({ id, label, icon: Icon }) => (
+        <TabsTrigger
+          key={id}
+          value={id}
+          className="h-10 flex-none rounded-none border-0 border-b-2 px-2 data-[state=active]:border-primary data-[state=active]:shadow-none dark:data-[state=active]:border-primary"
+        >
+          <Icon className="size-4" aria-hidden="true" />
+          {label}
+        </TabsTrigger>
+      ))}
+    </TabsList>
   )
 }
 
 function BudgetCard({ budget }) {
   const normalized = normalizeStatus(budget.status)
   return (
-    <article className="rounded-lg border border-border bg-card p-4 shadow-sm">
+    <article className="rounded-lg border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-mono text-[11px] uppercase text-muted-foreground">{budget.label}</p>
-          <p className="mt-2 font-display text-2xl text-foreground">{budget.value}</p>
+          <p className="text-sm font-medium text-muted-foreground">{budget.label}</p>
+          <p className="mt-1 text-lg font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">{budget.value}</p>
         </div>
         <StatusPill status={normalized} />
       </div>
-      <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-muted">
-        <div
-          className={cn('h-full rounded-full', STATUS_STYLES[normalized].bar)}
-          style={{ width: normalized === 'pass' ? '100%' : normalized === 'warn' ? '66%' : normalized === 'fail' ? '34%' : '18%' }}
-        />
-      </div>
-      <p className="mt-3 font-mono text-[11px] text-muted-foreground">{budget.target}</p>
-      <div className="mt-3 grid gap-1 font-mono text-[11px] text-muted-foreground">
-        <span>{formatNumber(budget.sample_count)} samples · {formatConfidence(budget.confidence)}</span>
+      <p className="mt-2 font-mono text-xs text-muted-foreground">{budget.target}</p>
+      <div className="mt-3 grid gap-1 text-xs text-muted-foreground">
+        <span>{budget.sample_count > 0 && `${formatNumber(budget.sample_count)} ${budget.sample_count === 1 ? 'sample' : 'samples'} · `}{formatConfidence(budget.confidence)}</span>
         <span>{safeText(budget.delta_label, 'Previous-window baseline pending', 80)}</span>
         <span>Next: {safeText(budget.next_action, 'Review related drilldown', 80)}</span>
       </div>
@@ -711,8 +702,8 @@ function MetricBox({ icon: Icon, label, value, detail, status = 'unknown' }) {
     <div className="rounded-lg border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-mono text-[11px] uppercase text-muted-foreground">{label}</p>
-          <p className="mt-2 font-display text-2xl text-foreground">{value}</p>
+          <p className="text-sm font-medium text-muted-foreground">{label}</p>
+          <p className="mt-1 text-lg font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">{value}</p>
           {detail ? <p className="mt-1 text-xs text-muted-foreground">{detail}</p> : null}
         </div>
         <Icon className={cn('size-5 shrink-0', STATUS_STYLES[normalized].icon)} aria-hidden="true" />
@@ -731,7 +722,7 @@ function SourceNotes({ source }) {
       {notes.map((note) => (
         <div key={note.key} className="rounded-lg border border-border bg-muted/20 p-3">
           <div className="flex items-center justify-between gap-3">
-            <p className="font-mono text-[11px] uppercase text-muted-foreground">{note.key}</p>
+            <p className="text-sm font-medium text-muted-foreground">{note.key}</p>
             <StatusPill status={note.status} />
           </div>
           <p className="mt-2 text-sm text-muted-foreground">{note.note}</p>
@@ -746,7 +737,7 @@ function DiagnosisPanel({ diagnosis }) {
     <div className="rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-mono text-[11px] uppercase text-muted-foreground">Current diagnosis</p>
+          <p className="text-sm font-medium text-muted-foreground">Current diagnosis</p>
           <h3 className="mt-1 font-heading text-lg text-foreground">{diagnosis.title}</h3>
         </div>
         <StatusPill status={diagnosis.status} />
@@ -789,7 +780,7 @@ function RouteLatencyTable({ rows, compact = false }) {
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <Table>
+      <Table stickyColumn={1}>
         <TableHeader>
           <TableRow>
             <TableHead>Route</TableHead>
@@ -836,8 +827,10 @@ function RouteLatencyTable({ rows, compact = false }) {
 }
 
 function PressureBar({ value, status }) {
-  const percent = Math.max(0, Math.min(100, normalizePercentNumber(value) ?? 0))
-  const normalized = normalizeStatus(status || statusForPercent(percent, 70, 85))
+  const measured = normalizePercentNumber(value)
+  if (measured === null) return <p className="text-sm text-muted-foreground">Awaiting data</p>
+  const percent = Math.max(0, Math.min(100, measured))
+  const normalized = normalizeStatus(status || statusForPercent(value, 70, 85))
   return (
     <div className="space-y-2">
       <div className="h-2 overflow-hidden rounded-full bg-muted">
@@ -845,7 +838,7 @@ function PressureBar({ value, status }) {
       </div>
       <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
         <span>0%</span>
-        <span>{formatPercent(percent)}</span>
+        <span>{formatPercent(value)}</span>
         <span>100%</span>
       </div>
     </div>
@@ -856,7 +849,7 @@ function DatabasePanel({ database, cache }) {
   const pool = database.pool || {}
   const used = valueFrom(pool.used, pool.checked_out, pool.in_use)
   const max = valueFrom(pool.max, pool.size, pool.capacity)
-  const pressure = valueFrom(pool.pressure_percent, pool.pressure, max ? (Number(used || 0) / Number(max)) : null)
+  const pressure = valueFrom(pool.pressure_percent, pool.pressure, toNumber(max) > 0 && toNumber(used) !== null ? Number(used) / Number(max) : null)
   const waitP95 = valueFrom(pool.wait_p95_ms, pool.acquire_p95_ms, pool.checkout_p95_ms)
   const cacheHitRatio = valueFrom(cache.hit_ratio, cache.hit_percent, cache.ratio)
   const cachePercent = normalizePercentNumber(cacheHitRatio)
@@ -884,10 +877,10 @@ function DatabasePanel({ database, cache }) {
           status={cache.status || (cachePercent === null ? 'unknown' : cachePercent >= 95 ? 'pass' : cachePercent >= 85 ? 'warn' : 'fail')}
         />
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         <MetricBox icon={Database} label="In use" value={`${formatNumber(used)} / ${formatNumber(max)}`} status={pool.status} />
         <MetricBox icon={Timer} label="Acquire p95" value={formatMs(waitP95)} status={statusForThreshold(waitP95, 25, 75)} />
-        <MetricBox icon={Cpu} label="Waiters" value={formatNumber(valueFrom(pool.waiting, pool.waiters, 0))} status={statusForThreshold(valueFrom(pool.waiting, pool.waiters, 0), 0, 3)} />
+        <MetricBox icon={Cpu} label="Waiters" value={formatNumber(valueFrom(pool.waiting, pool.waiters))} status={statusForThreshold(valueFrom(pool.waiting, pool.waiters), 0, 3)} />
       </div>
       <SlowQueryTable rows={database.slow_query_fingerprints} />
     </div>
@@ -902,7 +895,7 @@ function SlowQueryTable({ rows }) {
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <Table>
+      <Table stickyColumn={1}>
         <TableHeader>
           <TableRow>
             <TableHead>Fingerprint</TableHead>
@@ -944,7 +937,7 @@ function RumPanel({ frontend }) {
   const apiP99 = valueFrom(rum.browser_api_p99_ms, rum.api_p99_ms)
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         <MetricBox icon={Monitor} label="App shell p95" value={formatMs(appShellP95)} detail="Static assets and app boot" status={(toNumber(rum.sample_count) || 0) < 5 ? 'unknown' : statusForThreshold(appShellP95, 1200, 1800)} />
         <MetricBox icon={Globe} label="Browser API p95" value={formatMs(apiP95)} detail="Client-observed API calls" status={(toNumber(rum.sample_count) || 0) < 5 ? 'unknown' : statusForThreshold(apiP95, 300, 500)} />
         <MetricBox icon={Timer} label="Browser API p99" value={formatMs(apiP99)} detail="Separate redirects before backend work" status={(toNumber(rum.sample_count) || 0) < 5 ? 'unknown' : statusForThreshold(apiP99, 600, 900)} />
@@ -959,14 +952,14 @@ function DeploymentPanel({ deployment }) {
   const services = asArray(valueFrom(deployment.services, deployment.health, []))
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         <MetricBox icon={Cloud} label="API readiness" value={normalizeStatus(deployment.status).toUpperCase()} status={deployment.status} />
         <MetricBox icon={GitBranch} label="Version" value={safeText(deployment.version, 'N/A', 32)} status={deployment.status} />
         <MetricBox icon={GitBranch} label="Commit" value={shortCommit(valueFrom(deployment.commit, deployment.git_sha))} status={deployment.status} />
         <MetricBox icon={Timer} label="Started" value={formatIso(valueFrom(deployment.started_at, deployment.deployed_at, deployment.updated_at))} status={deployment.status} />
       </div>
       <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <Table>
+        <Table stickyColumn={1}>
           <TableHeader>
             <TableRow>
               <TableHead>Service</TableHead>
@@ -1001,20 +994,22 @@ function DeploymentPanel({ deployment }) {
   )
 }
 
-function IncidentPanel({ incidents }) {
+function IncidentPanel({ incidents, diagnosis }) {
+  const awaitingSamples = diagnosis.status === 'unknown' && !incidents.length
+  const emptyStatus = awaitingSamples ? 'unknown' : 'pass'
   const failCount = incidents.filter((incident) => normalizeStatus(incident.severity) === 'fail').length
   const warnCount = incidents.filter((incident) => normalizeStatus(incident.severity) === 'warn').length
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
-        <MetricBox icon={TriangleAlert} label="Failed signals" value={formatNumber(failCount)} status={failCount > 0 ? 'fail' : 'pass'} />
-        <MetricBox icon={CircleAlert} label="Warning signals" value={formatNumber(warnCount)} status={warnCount > 0 ? 'warn' : 'pass'} />
-        <MetricBox icon={ShieldCheck} label="Aggregate" value={incidents.length ? 'Review' : 'Clear'} status={failCount ? 'fail' : warnCount ? 'warn' : 'pass'} />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+        <MetricBox icon={TriangleAlert} label="Failed signals" value={formatNumber(failCount)} status={failCount > 0 ? 'fail' : emptyStatus} />
+        <MetricBox icon={CircleAlert} label="Warning signals" value={formatNumber(warnCount)} status={warnCount > 0 ? 'warn' : emptyStatus} />
+        <MetricBox icon={ShieldCheck} label="Aggregate" value={incidents.length ? 'Review' : awaitingSamples ? 'Unknown' : 'Clear'} status={failCount ? 'fail' : warnCount ? 'warn' : emptyStatus} />
       </div>
       {incidents.length ? (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <Table>
+          <Table stickyColumn={2}>
             <TableHeader>
               <TableRow>
                 <TableHead>Area</TableHead>
@@ -1044,7 +1039,7 @@ function IncidentPanel({ incidents }) {
           </Table>
         </div>
       ) : (
-        <EmptyPanel>No failed or warning aggregate signals for this window.</EmptyPanel>
+        <EmptyPanel>{awaitingSamples ? diagnosis.title : 'No failed or warning aggregate signals for this window.'}</EmptyPanel>
       )}
     </div>
   )
@@ -1056,9 +1051,8 @@ function LoadingDashboard({ pageMeta }) {
       {pageMeta}
       <PageHeader
         title="Ops Dashboard"
-        description="Rust V2 engineer control plane"
+        description="Review request latency, database pressure and service health."
         titleClassName="tracking-normal"
-        className="rounded-lg border border-border bg-card"
       />
       <div className="p-4 sm:p-6">
         <PageState variant="loading" fullHeight={false} className="min-h-[420px] rounded-lg border border-border" />
@@ -1111,8 +1105,8 @@ export default function OpsDashboardPage() {
     [budgets, routeRows, database, frontend, deployment, serviceErrors],
   )
   const diagnosis = useMemo(
-    () => dashboardDiagnosis({ incidents, routes: routeRows, dashboard }),
-    [incidents, routeRows, dashboard],
+    () => dashboardDiagnosis({ incidents, budgets, routes: routeRows, dashboard }),
+    [incidents, budgets, routeRows, dashboard],
   )
   const updatedAt = valueFrom(
     dashboard.generated_at,
@@ -1169,9 +1163,8 @@ export default function OpsDashboardPage() {
       {pageMeta}
       <PageHeader
         title="Ops Dashboard"
-        description="Rust V2 engineer control plane"
+        description="Review request latency, database pressure and service health."
         titleClassName="tracking-normal"
-        className="rounded-lg border border-border bg-card"
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             {updatedAt ? (
@@ -1198,77 +1191,64 @@ export default function OpsDashboardPage() {
           </div>
         )}
       />
-      <TabNav activeTab={activeTab} onChange={setActiveTab} />
-
-      <div className="space-y-6 p-4 sm:p-6">
+      <Tabs value={activeTab} onValueChange={setActiveTab} activationMode="manual" className="min-w-0 gap-0">
+        <TabNav />
         {activeQuery.isError && activeQuery !== overviewQuery ? (
-          <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200">
-            The selected drilldown did not load; showing the last overview snapshot where available.
+          <div role="status" className="mx-4 mt-4 rounded-lg border border-amber-500/25 bg-amber-500/10 p-4 text-sm text-amber-800 sm:mx-6 dark:text-amber-200">
+            The selected view did not load. Data from the last overview is shown where available.
           </div>
         ) : null}
 
-        {activeTab === 'overview' ? (
-          <section className="space-y-4" role="tabpanel" aria-label="Overview">
-            <SectionHeading icon={Gauge} title="Overview">
-              {overviewQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
-            </SectionHeading>
-            <DiagnosisPanel diagnosis={diagnosis} />
-            <div className="grid gap-4 md:grid-cols-3">
-              {budgets.map((budget) => (
-                <BudgetCard key={budget.key} budget={budget} />
-              ))}
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <MetricBox icon={Timer} label="Payload p95" value={formatSizeKb(valueFrom(payloads.p95_kb, payloads.payload_p95_kb))} status={payloads.status || statusForThreshold(valueFrom(payloads.p95_kb, payloads.payload_p95_kb), 96, 160)} />
-              <MetricBox icon={HardDrive} label="Payload p99" value={formatSizeKb(valueFrom(payloads.p99_kb, payloads.payload_p99_kb))} status={payloads.status || statusForThreshold(valueFrom(payloads.p99_kb, payloads.payload_p99_kb), 128, 256)} />
-              <MetricBox icon={Server} label="Services" value={formatNumber(asArray(deployment.services).length)} status={deployment.status || 'unknown'} />
-              <MetricBox icon={TriangleAlert} label="Aggregate incidents" value={formatNumber(incidents.length)} status={incidents.some((incident) => normalizeStatus(incident.severity) === 'fail') ? 'fail' : incidents.length ? 'warn' : 'pass'} />
-            </div>
-            <SourceNotes source={dashboard.source} />
-          </section>
-        ) : null}
+        <TabsContent value="overview" className="min-w-0 space-y-4 p-4 sm:p-6">
+          <SectionHeading icon={Gauge} title="Overview">
+            {overviewQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
+          </SectionHeading>
+          <DiagnosisPanel diagnosis={diagnosis} />
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
+            {budgets.map((budget) => (
+              <BudgetCard key={budget.key} budget={budget} />
+            ))}
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+            <MetricBox icon={Timer} label="Payload p95" value={formatSizeKb(valueFrom(payloads.p95_kb, payloads.payload_p95_kb))} status={payloads.status || statusForThreshold(valueFrom(payloads.p95_kb, payloads.payload_p95_kb), 96, 160)} />
+            <MetricBox icon={HardDrive} label="Payload p99" value={formatSizeKb(valueFrom(payloads.p99_kb, payloads.payload_p99_kb))} status={payloads.status || statusForThreshold(valueFrom(payloads.p99_kb, payloads.payload_p99_kb), 128, 256)} />
+            <MetricBox icon={Server} label="Services" value={formatNumber(asArray(deployment.services).length)} status={deployment.status || 'unknown'} />
+            <MetricBox icon={TriangleAlert} label="Aggregate incidents" value={formatNumber(incidents.length)} status={incidents.some((incident) => normalizeStatus(incident.severity) === 'fail') ? 'fail' : incidents.length ? 'warn' : diagnosis.status} />
+          </div>
+          <SourceNotes source={dashboard.source} />
+        </TabsContent>
 
-        {activeTab === 'routes' ? (
-          <section className="space-y-4" role="tabpanel" aria-label="Routes">
-            <SectionHeading icon={RouteIcon} title="Route Latency">
-              {performanceQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
-            </SectionHeading>
-            <RouteLatencyTable rows={routeRows} />
-          </section>
-        ) : null}
+        <TabsContent value="routes" className="min-w-0 space-y-4 p-4 sm:p-6">
+          <SectionHeading icon={RouteIcon} title="Route Latency">
+            {performanceQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
+          </SectionHeading>
+          <RouteLatencyTable rows={routeRows} />
+        </TabsContent>
 
-        {activeTab === 'database' ? (
-          <section className="space-y-4" role="tabpanel" aria-label="Database">
-            <SectionHeading icon={Database} title="Database">
-              {databaseQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
-            </SectionHeading>
-            <DatabasePanel database={database} cache={cache} />
-          </section>
-        ) : null}
+        <TabsContent value="database" className="min-w-0 space-y-4 p-4 sm:p-6">
+          <SectionHeading icon={Database} title="Database">
+            {databaseQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
+          </SectionHeading>
+          <DatabasePanel database={database} cache={cache} />
+        </TabsContent>
 
-        {activeTab === 'frontend' ? (
-          <section className="space-y-4" role="tabpanel" aria-label="Frontend">
-            <SectionHeading icon={Monitor} title="Frontend/RUM">
-              {frontendQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
-            </SectionHeading>
-            <RumPanel frontend={frontend} />
-          </section>
-        ) : null}
+        <TabsContent value="frontend" className="min-w-0 space-y-4 p-4 sm:p-6">
+          <SectionHeading icon={Monitor} title="Frontend/RUM">
+            {frontendQuery.isFetching ? <span className="font-mono text-xs text-muted-foreground">Refreshing</span> : null}
+          </SectionHeading>
+          <RumPanel frontend={frontend} />
+        </TabsContent>
 
-        {activeTab === 'deploys' ? (
-          <section className="space-y-4" role="tabpanel" aria-label="Deploys">
-            <SectionHeading icon={Cloud} title="Deploys/status" />
-            <DeploymentPanel deployment={deployment} />
-          </section>
-        ) : null}
+        <TabsContent value="deploys" className="min-w-0 space-y-4 p-4 sm:p-6">
+          <SectionHeading icon={Cloud} title="Deploys/status" />
+          <DeploymentPanel deployment={deployment} />
+        </TabsContent>
 
-        {activeTab === 'incidents' ? (
-          <section className="space-y-4" role="tabpanel" aria-label="Incidents">
-            <SectionHeading icon={TriangleAlert} title="Service Errors / Incidents" />
-            <IncidentPanel incidents={incidents} />
-          </section>
-        ) : null}
-      </div>
+        <TabsContent value="incidents" className="min-w-0 space-y-4 p-4 sm:p-6">
+          <SectionHeading icon={TriangleAlert} title="Service Errors / Incidents" />
+          <IncidentPanel incidents={incidents} diagnosis={diagnosis} />
+        </TabsContent>
+      </Tabs>
     </PageShell>
   )
 }

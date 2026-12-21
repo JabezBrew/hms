@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
+import { getGRNStatusConfig } from '@/components/inventory/grn-card-utils';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
@@ -62,19 +63,6 @@ import AlertOctagon from 'lucide-react/dist/esm/icons/alert-octagon.js';
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js';
 
 const US_NUMBER_FORMATTER = new Intl.NumberFormat('en-US');
-
-const STATUS_CONFIG = {
-  draft: { label: 'Draft', color: 'text-slate-500', bgColor: 'bg-slate-500/10' },
-  pending_inspection: { label: 'Pending Inspection', color: 'text-amber-500', bgColor: 'bg-amber-500/10' },
-  inspecting: { label: 'Inspecting', color: 'text-sky-500', bgColor: 'bg-sky-500/10' },
-  accepted: { label: 'Accepted', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10' },
-  partially_accepted: { label: 'Partially Accepted', color: 'text-amber-500', bgColor: 'bg-amber-500/10' },
-  rejected: { label: 'Rejected', color: 'text-rose-500', bgColor: 'bg-rose-500/10' },
-};
-
-function getStatusConfig(status) {
-  return STATUS_CONFIG[status?.toLowerCase()] || { label: status || 'Unknown', color: 'text-muted-foreground', bgColor: 'bg-muted' };
-}
 
 function formatNumber(value) {
   return US_NUMBER_FORMATTER.format(value || 0);
@@ -377,9 +365,9 @@ function GRNDetailHeader({
   return (
     <PageHeader
       title={(
-        <span className="flex items-center gap-3">
-          <span className="break-all">{grn.grn_number || `GRN-${grnId}`}</span>
-          <Badge className={cn('text-xs', statusConfig.bgColor, statusConfig.color)}>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="[overflow-wrap:anywhere]">{isRustV2ApiMode() ? 'Goods received note' : grn.grn_number || `GRN-${grnId}`}</span>
+          <Badge className={cn('font-sans text-xs tracking-normal', statusConfig.bgColor, statusConfig.textColor)}>
             {statusConfig.label}
           </Badge>
           {hasQualityIssues && (
@@ -391,9 +379,12 @@ function GRNDetailHeader({
         </span>
       )}
       description={(
-        <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <Building2 className="size-4" />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+          {isRustV2ApiMode() && (
+            <span className="w-full break-all font-mono text-xs">{grn.grn_number || grnId}</span>
+          )}
+          <span className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+            <Building2 className="size-4 shrink-0" />
             <span className="text-sm">{grn.supplier_name || 'Unknown Supplier'}</span>
           </span>
           <span className="flex items-center gap-1.5">
@@ -407,7 +398,7 @@ function GRNDetailHeader({
         </div>
       )}
       actions={(
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {canInspect && (
             <Button onClick={onStartInspection} disabled={inspectPending}>
               {inspectPending ? (
@@ -464,7 +455,7 @@ function RustV2GRNItemNotice({ canEditItems, status, itemCount }) {
   }
 
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+    <div className="rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground">
       These items are read-only. You can inspect and accept the note here. Record the delivery in stock separately.
     </div>
   );
@@ -597,19 +588,19 @@ function GRNNotesCard({ notes }) {
 
 function GRNDetailsCard({ grn, onOpenPurchaseOrder }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardHeader className="pb-3">
+    <Card className="min-w-0 gap-3 py-4">
+      <CardHeader className="gap-0 px-4">
         <CardTitle className="text-base">Details</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-3 px-4">
         {grn.po_number && (
           <div className="flex items-start gap-3">
             <FileText className="size-4 mt-0.5 text-muted-foreground" />
-            <div>
+            <div className="min-w-0">
               <p className="text-xs text-muted-foreground">Purchase Order</p>
               <Button
                 variant="link"
-                className="p-0 h-auto text-sm whitespace-normal break-all"
+                className="h-auto max-w-full whitespace-normal break-all p-0 text-left font-mono text-xs"
                 onClick={() => onOpenPurchaseOrder(grn.purchase_order)}
               >
                 {grn.po_number}
@@ -711,11 +702,11 @@ function GRNSummaryCard({ status, totalOrdered, totalReceived, totalAccepted }) 
 
 function GRNActivityCard({ grn }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardHeader className="pb-3">
+    <Card className="min-w-0 gap-3 py-4">
+      <CardHeader className="gap-0 px-4">
         <CardTitle className="text-base">Activity</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-4">
         <div className="space-y-4">
           {grn.created_at && (
             <div className="flex items-start gap-3">
@@ -874,7 +865,7 @@ export default function GRNDetailPage() {
     return <GRNNotFoundState onBack={handleBack} />;
   }
 
-  const statusConfig = getStatusConfig(grn.status);
+  const statusConfig = getGRNStatusConfig(grn.status);
   const items = grn.items || grn.grn_items || [];
   const {
     totalOrdered,
@@ -908,7 +899,7 @@ export default function GRNDetailPage() {
         onOpenAcceptDialog={() => setAcceptDialogOpen(true)}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-4 p-3 sm:p-4">
         <RustV2GRNItemNotice
           canEditItems={grnItemEditingAvailable}
           status={grn.status}

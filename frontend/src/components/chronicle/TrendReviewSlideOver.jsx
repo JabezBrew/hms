@@ -14,7 +14,8 @@ function getPatientName(patient) {
   const firstName = patient?.local_data?.user_details?.first_name || patient?.user_details?.first_name || '';
   const lastName = patient?.local_data?.user_details?.last_name || patient?.user_details?.last_name || '';
   const fullName = `${firstName} ${lastName}`.trim();
-  return fullName || patient?.name || 'Patient';
+  const code = patient?.local_data?.medical_record_number || patient?.local_data?.patient_code || patient?.medical_record_number || patient?.patient_code;
+  return [fullName || patient?.name || patient?.display_name || 'Patient', code].filter(Boolean).join(' · ');
 }
 
 function formatScopeLabel({ allHistory, encounterId, admissionId }) {
@@ -39,6 +40,7 @@ function formatScopeLabel({ allHistory, encounterId, admissionId }) {
 export default function TrendReviewSlideOver({
   open,
   onClose,
+  renderMobileContextDock,
   patient,
   encounterId = null,
   admissionId = null,
@@ -71,6 +73,7 @@ export default function TrendReviewSlideOver({
       encounterId={encounterId}
       initialTab={resolvedInitialTab}
       onClose={onClose}
+      renderMobileContextDock={renderMobileContextDock}
       patient={patient}
       patientId={patientId}
       showFluidTab={showFluidTab}
@@ -84,12 +87,14 @@ function TrendReviewSlideOverContent({
   encounterId,
   initialTab,
   onClose,
+  renderMobileContextDock,
   patient,
   patientId,
   showFluidTab,
 }) {
   const patientName = getPatientName(patient);
   const [activeTab, setActiveTab] = useState(initialTab);
+  const visitUnavailable = isRustV2ApiMode() && !allHistory && !admissionId && Boolean(encounterId);
 
   const vitalsFilters = useMemo(() => {
     if (allHistory) {
@@ -117,14 +122,16 @@ function TrendReviewSlideOverContent({
   const {
     data: vitalsData = [],
     isLoading: vitalsLoading,
+    isPlaceholderData: vitalsPlaceholder,
     error: vitalsError,
   } = useVitalSignsTrends(patientId, vitalsFilters, {
-    enabled: !!patientId,
+    enabled: !!patientId && !visitUnavailable,
   });
 
   const {
     data: fluidTrendData = [],
     isLoading: fluidLoading,
+    isPlaceholderData: fluidPlaceholder,
     error: fluidError,
   } = useFluidBalanceTrends(patientId, fluidFilters, {
     enabled: showFluidTab && !!patientId && (allHistory || !!admissionId),
@@ -195,7 +202,7 @@ function TrendReviewSlideOverContent({
       admissionId={admissionId}
       allHistory={allHistory}
       encounterId={isRustV2ApiMode() ? null : encounterId}
-      fluidLoading={fluidLoading}
+      fluidLoading={fluidLoading || fluidPlaceholder}
       fluidError={fluidError}
       fluidSummary={fluidSummary}
       formattedFluidTrendData={formattedFluidTrendData}
@@ -203,11 +210,13 @@ function TrendReviewSlideOverContent({
       latestFluidPoint={latestFluidPoint}
       latestVitals={latestVitals}
       onClose={onClose}
+      renderMobileContextDock={renderMobileContextDock}
       onTabChange={setActiveTab}
       patientName={patientName}
       scopeLabel={scopeLabel}
       showFluidTab={showFluidTab}
-      vitalsLoading={vitalsLoading}
+      vitalsLoading={vitalsLoading || vitalsPlaceholder}
+      visitUnavailable={visitUnavailable}
       vitalsError={vitalsError}
     />
   );

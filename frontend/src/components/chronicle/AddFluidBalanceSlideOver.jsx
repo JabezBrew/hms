@@ -111,8 +111,9 @@ const AddFluidBalanceSlideOver = ({
   allowEntry = true,
   clinicalPermissions,
   patientHistory = false,
+  renderMobileContextDock,
 }) => {
-  if (isRustV2ApiMode()) return <FluidPanel open={open} onClose={onClose} patient={patient} admission={admission} onFluidRecorded={onFluidRecorded} allowEntry={allowEntry} clinicalPermissions={clinicalPermissions} patientHistory={patientHistory} />;
+  if (isRustV2ApiMode()) return <FluidPanel open={open} onClose={onClose} patient={patient} admission={admission} onFluidRecorded={onFluidRecorded} allowEntry={allowEntry} clinicalPermissions={clinicalPermissions} patientHistory={patientHistory} renderMobileContextDock={renderMobileContextDock} />;
   // Get patient ID
   const patientId = patient?.local_data?.id || patient?.id;
   const admissionId = admission?.id || 'no-admission';
@@ -342,8 +343,8 @@ function AddFluidBalanceSlideOverContent({
       className={cn(
         "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
         "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-[var(--shadow-card)]",
-        open ? "translate-x-0" : "translate-x-full"
+        "flex flex-col",
+        open ? "translate-x-0 shadow-[var(--shadow-card)]" : "translate-x-full"
       )}
     >
       <FluidBalanceHeader patientName={patientName} scopeLabel={rustV2Mode && admission?.id ? 'Current admission' : undefined} onClose={handleClose} />

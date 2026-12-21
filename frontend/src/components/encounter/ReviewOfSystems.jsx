@@ -40,39 +40,45 @@ export function ReviewOfSystems() {
 
     return (
         <div className="space-y-4">
-            <div className="flex items-center justify-between">
-                <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Review of Systems</h3>
-                <Button variant="ghost" size="sm" onClick={markAllNormal} className="text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-muted-foreground">Select normal or abnormal for each system reviewed.</p>
+                <Button variant="outline" size="sm" onClick={markAllNormal}>
                     Mark All Normal
                 </Button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-2">
                 {SYSTEMS.map(system => (
-                    <div key={system} className="flex items-center justify-between p-2 rounded-md border bg-card hover:bg-accent/50 transition-colors">
-                        <span className="text-sm font-medium">{system}</span>
+                    <div key={system} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-md border bg-card hover:bg-accent/50 transition-colors">
+                        <span className="text-sm font-medium [overflow-wrap:anywhere]">{system}</span>
                         <div className="flex items-center gap-1">
                             <Button
                                 variant="ghost"
                                 size="icon"
                                 className={cn(
-                                    "size-6 rounded-full",
-                                    status[system] === 'normal' && "bg-green-100 text-green-700 hover:bg-green-200 hover:text-green-800"
+                                    "size-8 rounded-full",
+                                    status[system] === 'normal' && "bg-emerald-600 text-white hover:bg-emerald-700 dark:hover:bg-emerald-700 hover:text-white"
                                 )}
+                                aria-pressed={status[system] === 'normal'}
+                                aria-label={`${system} normal`}
+                                title="Normal"
                                 onClick={() => toggleStatus(system, 'normal')}
                             >
-                                <Check className="size-3" />
+                                <Check className="size-4" />
                             </Button>
                             <Button
                                 variant="ghost"
                                 size="icon"
                                 className={cn(
-                                    "size-6 rounded-full",
-                                    status[system] === 'abnormal' && "bg-red-100 text-red-700 hover:bg-red-200 hover:text-red-800"
+                                    "size-8 rounded-full",
+                                    status[system] === 'abnormal' && "bg-destructive text-destructive-foreground hover:bg-destructive/90 dark:hover:bg-destructive/90 hover:text-destructive-foreground"
                                 )}
+                                aria-pressed={status[system] === 'abnormal'}
+                                aria-label={`${system} abnormal`}
+                                title="Abnormal"
                                 onClick={() => toggleStatus(system, 'abnormal')}
                             >
-                                <X className="size-3" />
+                                <X className="size-4" />
                             </Button>
                         </div>
                     </div>

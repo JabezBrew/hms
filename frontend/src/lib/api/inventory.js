@@ -237,6 +237,8 @@ function adaptV2Requisition(requisition) {
   return {
     ...requisition,
     status,
+    // Keep the server's display status distinct from the legacy approval state.
+    stock_status: requisition?.status,
     requested_by_name: requisition?.requested_by_name || requisition?.created_by_name || 'Not recorded',
     items_count: toNumber(requisition?.line_count ?? requisition?.items_count),
   };

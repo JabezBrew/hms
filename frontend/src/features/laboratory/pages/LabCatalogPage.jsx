@@ -86,7 +86,7 @@ const CATALOG_CATEGORY_OPTIONS = [
 ];
 
 const CATALOG_STATUS_OPTIONS = [
-  { value: "all", label: "All Status" },
+  { value: "all", label: "All statuses" },
   { value: "system", label: "System Default" },
   { value: "modified", label: "Facility Modified" },
   { value: "custom", label: "Custom" },
@@ -120,18 +120,18 @@ function getCatalogStatusBadge(item) {
   if (!item.is_system_default) {
     return {
       label: "Custom",
-      className: "border-sky-500/30 bg-sky-500/10 text-sky-600",
+      className: "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-300",
     };
   }
   if (item.is_facility_modified) {
     return {
       label: "Modified",
-      className: "border-amber-500/30 bg-amber-500/10 text-amber-600",
+      className: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
     };
   }
   return {
     label: "System",
-    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600",
+    className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
   };
 }
 
@@ -150,6 +150,7 @@ function createTestsColumns({
       render: (test) => (
         <div className="min-w-0">
           <p className="break-words font-medium text-foreground">{test.name}</p>
+          {test.is_active === false && <span className="text-xs font-medium text-muted-foreground">Inactive</span>}
           {!rustCatalog ? <p className="truncate text-xs text-muted-foreground">
             {test.description || "No description"}
           </p> : null}
@@ -178,7 +179,7 @@ function createTestsColumns({
     },
     {
       key: "status",
-      header: "Status",
+      header: "Source",
       width: "140px",
       render: (test) => {
         const badge = getCatalogStatusBadge(test);
@@ -278,7 +279,7 @@ function createPanelsColumns({
     },
     {
       key: "status",
-      header: "Status",
+      header: "Source",
       width: "140px",
       render: (panel) => {
         const badge = getCatalogStatusBadge(panel);
@@ -430,8 +431,7 @@ function LabCatalogView({
         onRefresh={handleRefresh}
       />
 
-      <Tabs value={activeTab} onValueChange={handleTabChange}>
-        <LabCatalogTabs />
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="gap-0">
         <LabCatalogFilters
           activeTab={activeTab}
           categoryFilter={categoryFilter}
@@ -444,7 +444,7 @@ function LabCatalogView({
           statusFilter={statusFilter}
         />
 
-        <div className="p-4 sm:p-6">
+        <div className="p-4 sm:px-6">
           {targetItemId ? (
             <TargetCatalogItemPanel
               rustCatalog={rustCatalog}
@@ -552,7 +552,7 @@ function LabCatalogHeader({
             size="sm"
             onClick={onRefresh}
             disabled={isActiveFetching}
-            className="font-mono text-xs"
+            className="text-sm"
           >
             {isActiveFetching ? (
               <LoadingSpinner className="mr-1.5 h-3.5 w-7" />
@@ -628,18 +628,16 @@ function TargetCatalogItemPanel({ isLoading, item, itemLabel, rustCatalog }) {
 
 function LabCatalogTabs() {
   return (
-    <LabToolbar className="py-3">
-      <TabsList className="h-auto bg-muted/50 p-1">
-        <TabsTrigger value="tests" className="font-mono text-xs">
+    <TabsList aria-label="Catalog type" className="h-10 shrink-0 p-1">
+        <TabsTrigger value="tests">
           <TestTube2 className="size-3.5 mr-1.5" />
           Tests
         </TabsTrigger>
-        <TabsTrigger value="panels" className="font-mono text-xs">
+        <TabsTrigger value="panels">
           <FlaskConical className="size-3.5 mr-1.5" />
           Panels
         </TabsTrigger>
-      </TabsList>
-    </LabToolbar>
+    </TabsList>
   );
 }
 
@@ -655,44 +653,47 @@ function LabCatalogFilters({
   statusFilter,
 }) {
   return (
-    <LabToolbar>
-      <div className="flex flex-wrap items-center gap-3">
+    <LabToolbar className="py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <LabCatalogTabs />
         <label htmlFor="lab-catalog-search" className="sr-only">Search by name or code</label>
         <LabSearchField
           id="lab-catalog-search"
-          className="basis-56"
+          className="basis-52 [&_input]:font-sans"
           placeholder="Search by name or code"
           value={searchQuery}
           onChange={handleSearchChange}
         />
 
-        {activeTab === "tests" ? (
-          <Select value={categoryFilter} onValueChange={handleCategoryFilterChange}>
-            <SelectTrigger aria-label="Category" className="min-w-0 flex-1 basis-40 text-sm">
-              <SelectValue placeholder="Category" />
+        <div className={cn("flex min-w-0 flex-1 flex-wrap gap-2", activeTab === "tests" ? "basis-80" : "basis-40")}>
+          {activeTab === "tests" ? (
+            <Select value={categoryFilter} onValueChange={handleCategoryFilterChange}>
+              <SelectTrigger aria-label="Category" className="h-10 min-w-0 flex-1 basis-36 text-sm">
+                <SelectValue placeholder="Category" />
+              </SelectTrigger>
+              <SelectContent>
+                {CATALOG_CATEGORY_OPTIONS.map((cat) => (
+                  <SelectItem key={cat.value} value={cat.value}>
+                    {cat.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+
+          <Select value={statusFilter} onValueChange={handleStatusFilterChange}>
+            <SelectTrigger aria-label="Status" className="h-10 min-w-0 flex-1 basis-32 text-sm">
+              <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
-              {CATALOG_CATEGORY_OPTIONS.map((cat) => (
-                <SelectItem key={cat.value} value={cat.value}>
-                  {cat.label}
+              {CATALOG_STATUS_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-        ) : null}
-
-        <Select value={statusFilter} onValueChange={handleStatusFilterChange}>
-          <SelectTrigger aria-label="Status" className="min-w-0 flex-1 basis-36 text-sm">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            {CATALOG_STATUS_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        </div>
 
         {hasActiveFilters ? (
           <Button

@@ -18,7 +18,7 @@ export function RosterReadState({ page, label, empty, children }) {
 }
 
 export function RosterTable({ rows, label, showStatus, renderAction }) {
-  return <Table aria-label={label} size="sm">
+  return <Table aria-label={label} size="sm" stickyColumn={1}>
     <TableHeader>
       <TableColumn isRowHeader>Practitioner</TableColumn>
       <TableColumn>Duty</TableColumn>
@@ -28,10 +28,10 @@ export function RosterTable({ rows, label, showStatus, renderAction }) {
       {renderAction && <TableColumn>Actions</TableColumn>}
     </TableHeader>
     <TableBody items={rows} dependencies={[showStatus, renderAction]}>{row => <TableRow id={row.id}>
-      <TableCell>{row.practitioner_name}{row.team_shift && <span className="block text-xs text-muted-foreground">{row.team_shift.team_name}</span>}</TableCell>
-      <TableCell>{row.duty_type_name}<span className="block text-xs text-muted-foreground">{dutyCategories[row.duty_type_category]}</span></TableCell>
-      <TableCell><time dateTime={row.starts_at}>{shiftTime(row.starts_at)}</time></TableCell>
-      <TableCell><time dateTime={row.ends_at}>{shiftTime(row.ends_at)}</time></TableCell>
+      <TableCell className="min-w-36 max-w-56 [overflow-wrap:anywhere]">{row.practitioner_name}{row.team_shift && <span className="block text-xs text-muted-foreground">{row.team_shift.team_name}</span>}</TableCell>
+      <TableCell className="min-w-32 max-w-56 [overflow-wrap:anywhere]">{row.duty_type_name}<span className="block text-xs text-muted-foreground">{dutyCategories[row.duty_type_category]}</span></TableCell>
+      <TableCell className="min-w-30 text-balance tabular-nums"><time dateTime={row.starts_at}>{shiftTime(row.starts_at)}</time></TableCell>
+      <TableCell className="min-w-30 text-balance tabular-nums"><time dateTime={row.ends_at}>{shiftTime(row.ends_at)}</time></TableCell>
       {showStatus && <TableCell>{row.status === 'published' ? 'Published' : 'Draft'}</TableCell>}
       {renderAction && <TableCell>{renderAction(row)}</TableCell>}
     </TableRow>}</TableBody>
@@ -39,15 +39,15 @@ export function RosterTable({ rows, label, showStatus, renderAction }) {
 }
 
 export function DutyTypeTable({ rows }) {
-  return <Table aria-label="Duty types" size="sm">
+  return <Table aria-label="Duty types" size="sm" stickyColumn={1} className="min-w-0!">
     <TableHeader>
       <TableColumn isRowHeader>Duty</TableColumn>
       <TableColumn>Code</TableColumn>
       <TableColumn>Category</TableColumn>
     </TableHeader>
     <TableBody items={rows}>{row => <TableRow id={row.id}>
-      <TableCell>{row.name}</TableCell>
-      <TableCell>{row.code}</TableCell>
+      <TableCell className="[overflow-wrap:anywhere]">{row.name}</TableCell>
+      <TableCell className="font-mono [overflow-wrap:anywhere]">{row.code}</TableCell>
       <TableCell>{dutyCategories[row.category]}</TableCell>
     </TableRow>}</TableBody>
   </Table>;

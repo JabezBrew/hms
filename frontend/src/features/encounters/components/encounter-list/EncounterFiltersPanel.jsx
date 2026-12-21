@@ -25,7 +25,7 @@ export function EncounterFiltersPanel({
       "bg-card border border-border rounded-xl p-3",
       "animate-chronicle-enter"
     )}>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-3">
         <h3 className="font-display text-lg text-foreground">Filter Encounters</h3>
         {hasActiveFilters && (
           <Button
@@ -39,7 +39,7 @@ export function EncounterFiltersPanel({
           </Button>
         )}
       </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.75rem),1fr))] gap-3">
         <div className="space-y-2">
           <Label htmlFor="encounter-filter-patient" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             Patient

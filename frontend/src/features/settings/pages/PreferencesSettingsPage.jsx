@@ -1,24 +1,18 @@
-import Palette from 'lucide-react/dist/esm/icons/palette.js';
-import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
 import Sun from 'lucide-react/dist/esm/icons/sun.js';
 import Moon from 'lucide-react/dist/esm/icons/moon.js';
 import Monitor from 'lucide-react/dist/esm/icons/monitor.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
-import { useNavigate } from 'react-router-dom';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/components/theme-provider';
-import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 
 /**
- * PreferencesSettingsPage - Theme, notifications, and display settings
- * Chronicle Design: Sky accent for preferences, editorial typography
+ * Device-specific appearance settings.
  */
 const PreferencesSettingsPage = () => {
-  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
 
   const themeOptions = [
@@ -34,14 +28,14 @@ const PreferencesSettingsPage = () => {
       label: 'Light',
       description: 'Bright and clear for daytime use',
       icon: Sun,
-      preview: 'bg-white border-slate-200',
+      preview: 'bg-white text-slate-800 border-slate-200',
     },
     {
       id: 'dark',
       label: 'Dark',
       description: 'Easy on the eyes in low light',
       icon: Moon,
-      preview: 'bg-slate-900 border-slate-700',
+      preview: 'bg-slate-900 text-white border-slate-700',
     },
   ];
 
@@ -56,123 +50,44 @@ const PreferencesSettingsPage = () => {
   return (
     <PageShell>
       {pageMeta}
-        <PageHeader
-          title={(
-            <span className="flex items-center gap-3 sm:gap-4">
-              <span className="p-2.5 sm:p-3 rounded-xl bg-primary/10 border border-primary/20">
-                <Palette className="size-6 sm:h-7 sm:w-7 text-primary" aria-hidden="true" />
-              </span>
-              Preferences
-            </span>
-          )}
-          description="Make your workspace comfortable for each shift"
-          contentClassName="max-w-2xl mx-auto w-full"
-          descriptionClassName="text-xs sm:text-sm text-muted-foreground font-mono"
-        >
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate('/settings')}
-            className="-ml-2 font-mono text-xs"
-          >
-            <ArrowLeft className="size-4 mr-2" />
-            Back to Settings
-          </Button>
-        </PageHeader>
-
-        {/* Main Content */}
-        <div className="p-4 sm:p-6 lg:p-8">
-          <div className="max-w-2xl mx-auto space-y-6">
-            {/* Theme Section */}
-            <section className="bg-card border border-border rounded-2xl p-5 sm:p-6 animate-chronicle-enter">
-              <div className="flex items-center gap-3 mb-2">
-                <div className="p-2 rounded-lg bg-primary/10 border border-primary/20">
-                  <Sun className="size-4 text-primary" aria-hidden="true" />
-                </div>
-                <h2 className="font-display text-lg text-foreground">
-                  Appearance
-                </h2>
-              </div>
-              <p className="text-sm text-muted-foreground mb-5 sm:ml-11">
-                Changes apply immediately and are saved on this device.
-              </p>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {themeOptions.map((option) => {
-                  const Icon = option.icon;
-                  const isSelected = theme === option.id;
-
-                  return (
-                    <button
-                      type="button"
-                      key={option.id}
-                      onClick={() => setTheme(option.id)}
-                      className={cn(
-                        'group relative flex flex-col items-start p-4 rounded-xl border-2 text-left transition-all duration-200',
-                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                        isSelected
-                          ? 'border-primary bg-primary/5'
-                          : 'border-border hover:border-primary/50 hover:bg-muted/50'
-                      )}
-                      aria-pressed={isSelected}
-                    >
-                      {/* Theme Preview */}
-                      <div className={cn(
-                        'w-full h-20 rounded-lg border mb-3 overflow-hidden',
-                        option.preview
-                      )}>
-                        <div className="p-2 space-y-1.5">
-                          <div className={cn(
-                            'h-2 w-12 rounded',
-                            option.id === 'dark' ? 'bg-slate-700' : 'bg-muted-foreground/20'
-                          )} />
-                          <div className={cn(
-                            'h-2 w-20 rounded',
-                            option.id === 'dark' ? 'bg-slate-700' : 'bg-muted-foreground/20'
-                          )} />
-                          <div className={cn(
-                            'h-2 w-16 rounded',
-                            option.id === 'dark' ? 'bg-slate-700' : 'bg-muted-foreground/20'
-                          )} />
-                        </div>
-                      </div>
-
-                      {/* Label and icon */}
-                      <div className="flex items-center justify-between w-full">
-                        <div className="flex items-center gap-2">
-                          <Icon
-                            className={cn(
-                              'size-4',
-                              isSelected ? 'text-primary' : 'text-muted-foreground'
-                            )}
-                            aria-hidden="true"
-                          />
-                          <span className={cn(
-                            'font-display text-base font-medium',
-                            isSelected ? 'text-primary' : 'text-foreground'
-                          )}>
-                            {option.label}
-                          </span>
-                        </div>
-                        {isSelected && (
-                          <div className="size-5 rounded-full bg-primary flex items-center justify-center">
-                            <Check className="size-3 text-primary-foreground" aria-hidden="true" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {option.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-
-          </div>
+      <PageHeader title="Preferences" />
+      <section className="max-w-3xl p-4 sm:p-6">
+        <h2 className="font-display text-xl">Appearance</h2>
+        <p className="mt-1 mb-4 text-sm text-muted-foreground">Changes apply immediately and are saved on this device.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {themeOptions.map(({ id, label, description, icon: Icon, preview }) => {
+            const selected = theme === id;
+            return (
+              <button
+                type="button"
+                key={id}
+                onClick={() => setTheme(id)}
+                className={cn(
+                  'relative flex min-w-0 flex-col items-start rounded-xl border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                  selected ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                )}
+                aria-pressed={selected}
+              >
+                <span className={cn('mb-3 hidden h-20 w-full gap-2 rounded-md border p-2 sm:flex', preview)} aria-hidden="true">
+                  <span className="w-1/4 rounded-sm bg-current opacity-15" />
+                  <span className="flex flex-1 flex-col gap-2 pt-1">
+                    <span className="h-2 w-1/2 rounded-sm bg-current opacity-60" />
+                    <span className="h-1.5 w-full rounded-sm bg-current opacity-25" />
+                    <span className="h-1.5 w-2/3 rounded-sm bg-current opacity-25" />
+                  </span>
+                </span>
+                <span className="flex w-full items-center gap-2 text-sm font-semibold">
+                  <Icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                  {label}
+                  {selected && <Check className="ml-auto size-4 shrink-0 text-primary" aria-hidden="true" />}
+                </span>
+                <span className="mt-1 text-sm text-muted-foreground">{description}</span>
+              </button>
+            );
+          })}
         </div>
-      </PageShell>
+      </section>
+    </PageShell>
   );
 };
 

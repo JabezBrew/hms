@@ -111,6 +111,10 @@ it('reviews a provider before recording an exact new catalog record', async () =
 it('identifies the chosen provider and code at plan review', async () => {
   const person = await mount();
   await person.click(await screen.findByRole('button', { name: 'Plans' }));
+  expect(screen.getByRole('button', { name: 'Plans', pressed: true })).toBeInTheDocument();
+  const plans = await screen.findByRole('grid', { name: 'Plans' });
+  expect(plans).toHaveTextContent(provider.name);
+  expect(plans).toHaveTextContent('75%');
   await person.click(screen.getByRole('button', { name: 'Add plan' }));
   const dialog = within(screen.getByRole('dialog'));
   await person.type(dialog.getByLabelText('Code'), 'NEW-CODE');

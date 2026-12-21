@@ -1,3 +1,4 @@
+import { getLabOrderPriorityConfig } from '@/features/laboratory/components/orderBadges';
 import { useObservationScope } from '@/features/laboratory/ordered-definition/readScope';
 import { OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
@@ -53,12 +54,6 @@ import SpecimenCollectionDialog from "./SpecimenCollectionDialog";
 
 const LAB_WORKLIST_PAGE_SIZE = 24;
 
-const PRIORITY_CONFIG = {
-  routine: { label: "Routine", color: "bg-stone-100 text-stone-700", icon: Clock },
-  urgent: { label: "Urgent", color: "bg-amber-100 text-amber-700", icon: AlertTriangle },
-  stat: { label: "STAT", color: "bg-rose-100 text-rose-700", icon: AlertTriangle },
-};
-
 const ACTION_CONFIG = {
   collect: {
     title: "Collect Specimen",
@@ -80,7 +75,7 @@ const LAB_TABS = [
   {
     id: "ordered",
     label: "Awaiting Collection",
-    activeColor: "text-[oklch(0.65_0.22_15)]",
+    activeColor: "text-rose-700 dark:text-rose-300",
     indicatorColor: "bg-[oklch(0.65_0.22_15)]",
     badgeClassName: "badge-chronicle-rose",
   },
@@ -94,14 +89,14 @@ const LAB_TABS = [
   {
     id: "processing",
     label: "Processing",
-    activeColor: "text-[oklch(0.70_0.15_230)]",
+    activeColor: "text-sky-700 dark:text-sky-300",
     indicatorColor: "bg-[oklch(0.70_0.15_230)]",
     badgeClassName: "badge-chronicle-sky",
   },
   {
     id: "verify",
     label: "Pending Verification",
-    activeColor: "text-[oklch(0.70_0.17_155)]",
+    activeColor: "text-emerald-700 dark:text-emerald-300",
     indicatorColor: "bg-[oklch(0.70_0.17_155)]",
     badgeClassName: "badge-chronicle-emerald",
   },
@@ -174,10 +169,10 @@ function LabWorklistSearch({ searchQuery, onSearchChange }) {
       <Label htmlFor="lab-search" className="sr-only">Search by patient name, MRN, or order number</Label>
       <Input
         id="lab-search"
-        placeholder="Search by patient name, MRN, or order number..."
+        placeholder="Patient, MRN or order number"
         value={searchQuery}
         onChange={onSearchChange}
-        className="pl-11 h-11 bg-card/50 border-border font-mono text-sm placeholder:text-muted-foreground"
+        className="pl-10 h-10 bg-card/50 border-border text-sm placeholder:text-muted-foreground"
       />
     </div>
   );
@@ -217,7 +212,7 @@ function LabWorklistTabs({ activeTab, orderCounts, onTabChange }) {
 
 function LabLoadingState() {
   return (
-    <div className="bg-card/50 backdrop-blur border border-border rounded-2xl p-12 animate-chronicle-enter">
+    <div className="rounded-xl border border-border bg-card/50 px-4 py-8">
       <div className="text-center">
         <p className="font-mono text-xs text-muted-foreground">Loading worklist…</p>
       </div>
@@ -227,13 +222,13 @@ function LabLoadingState() {
 
 function LabVerifyEmptyState() {
   return (
-    <div className="bg-card/50 backdrop-blur border border-border rounded-2xl p-12 animate-chronicle-enter">
+    <div className="rounded-xl border border-border bg-card/50 px-4 py-8">
       <div className="text-center">
-        <div className="mx-auto size-16 rounded-2xl bg-muted/50 flex items-center justify-center mb-4">
-          <ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />
+        <div className="mx-auto mb-2 flex size-10 items-center justify-center rounded-lg bg-muted/50">
+          <ShieldCheck className="size-6 text-muted-foreground" aria-hidden="true" />
         </div>
         <p className="font-display text-xl text-foreground mb-2">No results pending verification</p>
-        <p className="font-mono text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Entered results awaiting a second technician&apos;s review will appear here
         </p>
       </div>
@@ -243,13 +238,13 @@ function LabVerifyEmptyState() {
 
 function LabOrdersEmptyState() {
   return (
-    <div className="bg-card/50 backdrop-blur border border-border rounded-2xl p-12 animate-chronicle-enter">
+    <div className="rounded-xl border border-border bg-card/50 px-4 py-8">
       <div className="text-center">
-        <div className="mx-auto size-16 rounded-2xl bg-muted/50 flex items-center justify-center mb-4">
-          <TestTube2 className="size-8 text-muted-foreground" aria-hidden="true" />
+        <div className="mx-auto mb-2 flex size-10 items-center justify-center rounded-lg bg-muted/50">
+          <TestTube2 className="size-6 text-muted-foreground" aria-hidden="true" />
         </div>
         <p className="font-display text-xl text-foreground mb-2">No orders in this category</p>
-        <p className="font-mono text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Orders will appear here as they progress through the workflow
         </p>
       </div>
@@ -257,48 +252,53 @@ function LabOrdersEmptyState() {
   );
 }
 
-function VerificationGroupCard({ group, index, bulkVerify, verifyingOrderId, onVerifyOrder }) {
+function WorklistOrderHeader({ order, showPriority = false }) {
+  const priority = getLabOrderPriorityConfig(order.priority);
+  const PriorityIcon = ['urgent', 'stat'].includes(order.priority) ? AlertTriangle : Clock;
+  const showName = order.patient_name && order.patient_name !== order.patient_mrn;
+  return (
+    <header className="space-y-1 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 className="text-base font-semibold text-foreground">
+          {showName && <span>{order.patient_name} · </span>}
+          <span className="font-mono">MRN: {order.patient_mrn || 'Unavailable'}</span>
+        </h3>
+        {showPriority && (
+          <span className={cn(
+            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
+            priority.className
+          )}>
+            <PriorityIcon className="size-3" aria-hidden="true" />
+            {priority.label}
+          </span>
+        )}
+        {order.created_at && (
+          <span className="inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground @lg:ml-auto">
+            <Calendar className="size-3" aria-hidden="true" />
+            {format(new Date(order.created_at), "MMM dd, HH:mm")}
+          </span>
+        )}
+      </div>
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span className="min-w-0 font-mono">Order #{order.order_number}</span>
+        {order.ordering_provider_name && (
+          <span className="inline-flex items-center gap-1">
+            <User className="size-3" aria-hidden="true" />
+            {order.ordering_provider_name}
+          </span>
+        )}
+      </p>
+    </header>
+  );
+}
+
+function VerificationGroupCard({ group, bulkVerify, verifyingOrderId, onVerifyOrder }) {
   const isVerifying = bulkVerify.isPending && verifyingOrderId === group.id;
   return (
-    <article
-      className={cn(
-        "group relative bg-card/50 backdrop-blur border border-border",
-        "rounded-xl sm:rounded-2xl p-4 sm:p-6",
-        "hover:border-[oklch(0.70_0.17_155)]/40 transition-all duration-500",
-        "animate-chronicle-enter"
-      )}
-      style={{ animationDelay: `${index * 50}ms` }}
-    >
-      <header className="flex items-start justify-between gap-4 mb-4">
-        <div className="min-w-0 flex-1">
-          <h3 className="font-display text-lg sm:text-xl text-foreground tracking-tight mb-1">
-            {group.patient_name || "Unknown patient"}
-          </h3>
-          <p className="font-mono text-[10px] sm:text-xs text-muted-foreground flex flex-wrap items-center gap-2 sm:gap-4">
-            <span className="flex items-center gap-1">
-              <span className="text-foreground/70">MRN</span>
-              {group.patient_mrn || "—"}
-            </span>
-            <span className="hidden sm:inline text-border">·</span>
-            <span className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
-              <span className="text-foreground/70">Order</span>
-              #{group.order_number}
-            </span>
-            {group.ordering_provider_name && (
-              <>
-                <span className="hidden sm:inline text-border">·</span>
-                <span className="flex items-center gap-1">
-                  <User className="size-3" />
-                  {group.ordering_provider_name}
-                </span>
-              </>
-            )}
-          </p>
-        </div>
-      </header>
-
-      <div className="mb-4 space-y-1.5">
-        <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground mb-2">
+    <article className="space-y-3 rounded-xl border border-border bg-card/50 p-3 @lg:p-4">
+      <WorklistOrderHeader order={group} />
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-muted-foreground mb-1.5">
           Results awaiting review ({group.results.length})
         </p>
         {group.results.map((result) => (
@@ -306,7 +306,7 @@ function VerificationGroupCard({ group, index, bulkVerify, verifyingOrderId, onV
         ))}
       </div>
 
-      <footer className="flex items-center justify-between pt-4 border-t border-border">
+      <footer className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
         {isRustV2ApiMode() ? <OrderVerificationAction orderId={group.id} results={group.results} /> : group.canVerify ? (
           <>
             <span className="font-mono text-[10px] text-muted-foreground">
@@ -334,12 +334,12 @@ function VerificationGroupCard({ group, index, bulkVerify, verifyingOrderId, onV
 
 function VerificationResultRow({ result }) {
   return (
-    <div className="flex items-center justify-between gap-3 bg-background/50 border border-border rounded-lg px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-1.5 last:border-b-0">
       <div className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">
         {result.test_name === '' ? 'Blank text' : result.test_name || result.test_code || "Test"}
         <OrderedDefinitionStatus definition={result.ordered_definition} currentLabel={result.test_name} />
       </div>
-      <span className="flex items-center gap-2 shrink-0">
+      <span className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
         <span className="font-mono text-sm text-foreground">
           {result.value}{result.unit ? ` ${result.unit}` : ""}
         </span>
@@ -361,63 +361,14 @@ function VerificationResultFlag({ result }) {
   );
 }
 
-function LabOrderCard({ order, index, activeTab, onCollectClick, onActionClick, onEnterResults }) {
-  const priority = PRIORITY_CONFIG[order.priority];
-  const PriorityIcon = priority?.icon || Clock;
-
+function LabOrderCard({ order, activeTab, onCollectClick, onActionClick, onEnterResults }) {
   return (
-    <article
-      className={cn(
-        "group relative bg-card/50 backdrop-blur border border-border",
-        "rounded-xl sm:rounded-2xl p-4 sm:p-6",
-        "hover:border-primary/30 transition-all duration-500",
-        "hover:shadow-[0_0_40px_-12px_var(--chronicle-amber)]",
-        "animate-chronicle-enter"
-      )}
-      style={{ animationDelay: `${index * 50}ms` }}
-    >
-      <div className={cn(
-        "status-ribbon",
-        order.priority === 'stat' && "status-ribbon-critical",
-        order.priority === 'urgent' && "status-ribbon-warning",
-        order.priority === 'routine' && "status-ribbon-stable"
-      )} />
-
-      <header className="flex items-start justify-between gap-4 mb-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-3 mb-1">
-            <h3 className="font-display text-lg sm:text-xl text-foreground tracking-tight">
-              {order.patient_name}
-            </h3>
-            <span className={cn(
-              "shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono uppercase",
-              order.priority === 'stat' && "bg-[oklch(0.65_0.22_15)]/10 text-[oklch(0.65_0.22_15)]",
-              order.priority === 'urgent' && "bg-primary/10 text-primary",
-              order.priority === 'routine' && "bg-muted text-muted-foreground"
-            )}>
-              <PriorityIcon className="size-3" />
-              {priority?.label || 'Routine'}
-            </span>
-          </div>
-          <p className="font-mono text-[10px] sm:text-xs text-muted-foreground flex flex-wrap items-center gap-2 sm:gap-4">
-            <span className="flex items-center gap-1">
-              <span className="text-foreground/70">MRN</span>
-              {order.patient_mrn || '—'}
-            </span>
-            <span className="hidden sm:inline text-border">·</span>
-            <span className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
-              <span className="text-foreground/70">Order</span>
-              #{order.order_number}
-            </span>
-            <span className="hidden sm:inline text-border">·</span>
-            <span className="flex items-center gap-1">
-              <Calendar className="size-3" />
-              {format(new Date(order.created_at), "MMM dd, HH:mm")}
-            </span>
-          </p>
-        </div>
-      </header>
-
+    <article className={cn(
+      "space-y-3 rounded-xl border border-border bg-card/50 p-3 @lg:p-4",
+      order.priority === 'stat' && "border-l-4 border-l-rose-500",
+      order.priority === 'urgent' && "border-l-4 border-l-amber-500"
+    )}>
+      <WorklistOrderHeader order={order} showPriority />
       {order.indication && <LabOrderIndication indication={order.indication} />}
       <LabOrderTests orderTests={order.order_tests} />
       {order.specimens && order.specimens.length > 0 && <LabOrderSpecimens specimens={order.specimens} />}
@@ -434,8 +385,8 @@ function LabOrderCard({ order, index, activeTab, onCollectClick, onActionClick, 
 
 function LabOrderIndication({ indication }) {
   return (
-    <div className="bg-background/50 border border-border rounded-lg p-3 mb-4">
-      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground mb-1">
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <p className="text-xs font-medium text-muted-foreground mb-1">
         Clinical Indication
       </p>
       <p className="text-sm text-foreground">{indication}</p>
@@ -445,15 +396,15 @@ function LabOrderIndication({ indication }) {
 
 function LabOrderTests({ orderTests }) {
   return (
-    <div className="mb-4">
-      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground mb-2">
+    <div>
+      <p className="text-xs font-medium text-muted-foreground mb-1.5">
         Tests Ordered ({orderTests?.length || 0})
       </p>
       <div className="flex flex-wrap gap-2">
         {orderTests?.map((orderTest) => (
           <div
             key={orderTest.id}
-            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-background/50 border border-border text-xs text-foreground [overflow-wrap:anywhere]"
+            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 rounded-md bg-muted/40 px-2 py-1.5 text-sm text-foreground [overflow-wrap:anywhere]"
           >
             {orderTest.panel ? (
               <>
@@ -480,8 +431,8 @@ function LabOrderTests({ orderTests }) {
 function LabOrderSpecimens({ specimens }) {
   const rust = isRustV2ApiMode();
   return (
-    <div className="bg-background/50 border border-border rounded-lg p-3 mb-4">
-      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground mb-2">
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <p className="text-xs font-medium text-muted-foreground mb-1.5">
         Specimens
       </p>
       <div className="flex flex-wrap gap-2">
@@ -509,8 +460,8 @@ function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEn
     : !rust && (activeTab === 'collected' ? 'Ready for processing' : 'In progress');
 
   return (
-    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
-      {stageCopy && <span className="font-mono text-[10px] text-muted-foreground flex items-center gap-1">
+    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+      {stageCopy && <span className="text-xs text-muted-foreground flex items-center gap-1">
         <Clock className="size-3" />
         {stageCopy}
       </span>}
@@ -519,7 +470,7 @@ function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEn
           <Button
             onClick={() => onCollectClick(order)}
             size="sm"
-            className="font-mono text-xs bg-[oklch(0.65_0.22_15)] hover:bg-[oklch(0.60_0.22_15)]"
+            className="text-sm"
           >
             <Droplet className="size-3 mr-1.5" />
             Collect Specimen
@@ -609,18 +560,17 @@ function WorklistCards({ items, renderItem }) {
       items={items}
       getItemKey={item => item.id}
       estimateSize={230}
-      renderItem={item => renderItem(item, 0)}
+      renderItem={renderItem}
     />
   );
 }
 
 function VerificationGroupList({ groups, bulkVerify, verifyingOrderId, onVerifyOrder }) {
   if (groups.length === 0) return <LabVerifyEmptyState />;
-  const renderCard = (group, index) => (
+  const renderCard = (group) => (
     <VerificationGroupCard
       key={group.id}
       group={group}
-      index={index}
       bulkVerify={bulkVerify}
       verifyingOrderId={verifyingOrderId}
       onVerifyOrder={onVerifyOrder}
@@ -631,11 +581,10 @@ function VerificationGroupList({ groups, bulkVerify, verifyingOrderId, onVerifyO
 
 function LabOrderList({ orders, activeTab, onActionClick, onCollectClick, onEnterResults }) {
   if (orders.length === 0) return <LabOrdersEmptyState />;
-  const renderCard = (order, index) => (
+  const renderCard = (order) => (
     <LabOrderCard
       key={order.id}
       order={order}
-      index={index}
       activeTab={activeTab}
       onActionClick={onActionClick}
       onCollectClick={onCollectClick}
@@ -978,7 +927,7 @@ const LabTechnicianDashboardContent = () => {
   if (orderedError || collectedError || processingError || verifyError) return <ObservationUnavailable onRetry={() => Promise.all([orderedRefetch(), collectedRefetch(), processingRefetch(), verifyRefetch()])} />;
 
   return (
-    <div className="@container min-w-0 space-y-4">
+    <div className="@container min-w-0 space-y-3 p-4 sm:px-6">
       <PageHeader title="Laboratory Worklist" wrap={false} />
       <LabWorklistSearch searchQuery={searchQuery} onSearchChange={handleSearchChange} />
       <LabWorklistTabs activeTab={activeTab} orderCounts={orderCounts} onTabChange={setActiveTab} />

@@ -21,7 +21,7 @@ const recordedActions = {
 
 export function RosterReceipt({ receipt }) {
   const { result } = receipt;
-  return <div className="grid gap-2">
+  return <div className="grid min-w-0 grid-cols-1 gap-2">
     <p className="text-sm">{recordedActions[result.action]} · <time dateTime={receipt.recorded_at}>{shiftTime(receipt.recorded_at)} UTC</time></p>
     {result.duty_type && <DutyTypeTable rows={[result.duty_type]} />}
     {result.team && <p>{result.team.name} · {result.team.code}</p>}
@@ -61,7 +61,7 @@ export function RosterRecovery({ scope, departmentId, onDenied }) {
       if (active.current === operation) active.current = null;
     }
   };
-  return <div className="grid gap-3 rounded-xl border p-4">
+  return <div className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-4">
     <Button type="button" variant="outline" className="justify-self-start" disabled={state.busy} onClick={check}>Find original roster result</Button>
     {state.receipt && <><p role="status">Original roster result confirmed. Acknowledge it in the recovery notice.</p><RosterReceipt receipt={state.receipt} /></>}
     {state.error && <p role="status">{state.error}</p>}
@@ -74,6 +74,10 @@ export function RosterCommandDialog({ scope, command, canWrite, mayRetry, restor
   const active = useRef(null);
   const closing = useRef(false);
   const [state, setState] = useState({});
+  const feedback = useRef(null);
+  useLayoutEffect(() => {
+    if (state.error || state.receipt) feedback.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [state.error, state.receipt]);
   useLayoutEffect(() => () => active.current?.abort(), []);
   const refresh = () => {
     for (const purpose of ['duty-types', 'entries', 'on-duty', 'teams', 'memberships']) {
@@ -119,19 +123,19 @@ export function RosterCommandDialog({ scope, command, canWrite, mayRetry, restor
   };
 
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl"
+    <DialogContent className="flex max-h-[92dvh] w-[calc(100%-2rem)] min-w-0 flex-col overflow-hidden p-4 [overflow-wrap:anywhere] sm:max-w-3xl sm:p-6"
       onCloseAutoFocus={event => { if (closing.current) { event.preventDefault(); restoreFocus(); } }}
       onEscapeKeyDown={event => { if (state.busy) event.preventDefault(); }}
       onInteractOutside={event => { if (state.busy) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>{titles[command.action]}</DialogTitle><DialogDescription>{command.departmentName}</DialogDescription></DialogHeader>
-      <div className="grid gap-3 overflow-y-auto">
+      <div className="-m-1 grid min-h-0 grid-cols-1 gap-3 overflow-y-auto p-1">
         {state.receipt ? <>
-          <p role="status">{state.recovered ? 'Original roster result confirmed. Acknowledge it in the recovery notice.' : 'Roster change saved.'}</p>
+          <p ref={feedback} role="status">{state.recovered ? 'Original roster result confirmed. Acknowledge it in the recovery notice.' : 'Roster change saved.'}</p>
           <RosterReceipt receipt={state.receipt} />
         </> : command.evidence}
-        {state.error && <Alert variant="destructive"><AlertDescription>{state.error}</AlertDescription></Alert>}
+        {state.error && <div ref={feedback}><Alert variant="destructive"><AlertDescription>{state.error}</AlertDescription></Alert></div>}
       </div>
-      <DialogFooter>
+      <DialogFooter className="shrink-0 flex-wrap">
         <Button type="button" variant="outline" disabled={state.busy} onClick={close}>{state.receipt ? 'Done' : 'Back'}</Button>
         {state.unknown && <Button type="button" disabled={state.busy} onClick={() => run('recover')}>Check original result</Button>}
         {state.unknown && state.retryable && <Button type="button" disabled={state.busy || !mayRetry} onClick={() => run('retry')}>Retry unchanged roster change</Button>}

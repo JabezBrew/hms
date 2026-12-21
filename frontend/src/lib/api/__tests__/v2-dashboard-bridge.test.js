@@ -361,7 +361,7 @@ describe('Rust V2 dashboard bridge', () => {
         new Response(
           JSON.stringify({
             data: {
-              open_invoices: 4,
+              outstanding_invoices: 4,
             },
             meta: {},
           }),

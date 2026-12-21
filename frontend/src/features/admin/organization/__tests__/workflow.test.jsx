@@ -83,8 +83,16 @@ it('requires explicit create type and parent choice, supports no-parent creation
   expect(screen.queryByLabelText(/Description/)).not.toBeInTheDocument(); expect(screen.queryByLabelText(/Membership/)).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Unit name'), { target: { value: 'Synthetic new leaf' } }); fireEvent.change(screen.getByLabelText('Permanent code'), { target: { value: 'SYNTHETIC_NEW' } });
   await ev.click(screen.getByRole('button', { name: 'Refresh and review change' })); await screen.findByText('Choose an explicit unit type and parent choice.'); expect(writes).toHaveLength(0);
+  expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveFocus();
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'Permanent unit type' }), { key: 'ArrowDown' }); await ev.click(screen.getByRole('option', { name: 'Service' })); await ev.click(screen.getByRole('radio', { name: 'No parent unit' }));
-  await review(ev); await ev.click(screen.getByRole('button', { name: 'Confirm reviewed change' })); await screen.findByText('Original change confirmed');
+  await ev.click(screen.getByRole('button', { name: 'Refresh and review change' }));
+  const acknowledge = await screen.findByLabelText('I reviewed this exact organization change');
+  expect(document.activeElement).toContainElement(acknowledge);
+  await ev.tab();
+  expect(acknowledge).toHaveFocus();
+  await ev.keyboard(' ');
+  await ev.click(screen.getByRole('button', { name: 'Confirm reviewed change' }));
+  await screen.findByText('Original change confirmed');
   expect(writes[0].input).toEqual({ action: 'create', client_request_id: expect.any(String), code: 'SYNTHETIC_NEW', name: 'Synthetic new leaf', unit_type: 'service', parent_unit_id: null });
 });
 it('rejects a pending exact detail after authority A→B→A without reviving unsent consent', async () => {

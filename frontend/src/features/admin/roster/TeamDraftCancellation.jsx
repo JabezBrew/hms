@@ -35,7 +35,7 @@ export function TeamDraftCancellation({ departmentId, teamShiftId, scope, onDeni
         <p>{reason.trim()}</p></>,
     });
   };
-  return <form className="grid gap-3 rounded-xl border p-4" onSubmit={submit}>
+  return <form className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-4 [overflow-wrap:anywhere]" onSubmit={submit}>
     <h2 className="font-heading text-lg font-medium">Cancel team draft</h2>
     {query.isError && !denied && <PageState variant="error" title="Current team draft could not be loaded" action={query.refetch} fullHeight={false} />}
     {!query.isError && !entries && <PageState variant="loading" title="Loading current team draft" fullHeight={false} />}

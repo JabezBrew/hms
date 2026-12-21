@@ -622,6 +622,9 @@ const settingsSections = [
     item({ key: 'profile-settings', label: 'Profile', href: '/settings/profile', icon: UserRound, exact: true }),
     item({ key: 'security-settings', label: 'Security', href: '/settings/security', icon: Lock, exact: true }),
     item({ key: 'preferences-settings', label: 'Preferences', href: '/settings/preferences', icon: SlidersHorizontal, exact: true }),
+    item({ key: 'network-settings', label: 'Network access', href: () => isRustV2ApiMode() ? '/settings/network-access' : null, icon: Shield, roles: [], capabilities: ['admin.authority.manage'], exact: true }),
+    item({ key: 'scheduled-booking-settings', label: 'Scheduled booking', href: () => isRustV2ApiMode() ? '/settings/scheduled-booking' : null, icon: CalendarClock, roles: [], capabilities: ['admin.authority.manage'], exact: true }),
+    item({ key: 'fluid-settings', label: 'Fluid monitoring', href: () => isRustV2ApiMode() ? '/settings/fluid-monitoring' : null, icon: Activity, roles: [], capabilities: ['admin.authority.manage'], exact: true }),
     item({
       key: 'feature-entitlements',
       label: () => isRustV2ApiMode() ? 'Facility services' : 'Feature Entitlements',
@@ -679,6 +682,8 @@ function normalizePath(path) {
   return path.replace(/\/+$/, '')
 }
 
+const rosterPagePaths = new Set(Object.values(rosterPaths))
+
 function sidebarItemIsActive(entry, href, pathname) {
   const currentPath = normalizePath(pathname)
   const itemPath = normalizePath(href)
@@ -686,6 +691,9 @@ function sidebarItemIsActive(entry, href, pathname) {
   if (!itemPath) {
     return false
   }
+  // The roster workflow has its own link inside the organization URL space.
+  if (entry.key === 'duty-roster') return rosterPagePaths.has(currentPath)
+  if (entry.key === 'organization' && rosterPagePaths.has(currentPath)) return false
   if (entry.exact) {
     return currentPath === itemPath
   }
@@ -813,14 +821,14 @@ function SidebarLeafItem({ entry, badgeValue, nested = false }) {
     <>
       {Icon ? <Icon className={nested ? 'size-4' : undefined} /> : null}
       <span>{entry.label}</span>
-      {!nested && badgeValue ? <SidebarMenuBadge>{badgeValue}</SidebarMenuBadge> : null}
+      {!nested && badgeValue ? <SidebarMenuBadge className="text-inherit">{badgeValue}</SidebarMenuBadge> : null}
     </>
   )
 
   if (nested) {
     return (
       <SidebarMenuSubItem>
-        <SidebarMenuSubButton href={entry.href} isActive={entry.active} {...(entry.props || {})}>
+        <SidebarMenuSubButton className="h-auto min-h-8 py-1 [&>span:last-child]:whitespace-normal [&>span:last-child]:text-clip" href={entry.href} isActive={entry.active} {...(entry.props || {})}>
           {content}
         </SidebarMenuSubButton>
       </SidebarMenuSubItem>
@@ -831,6 +839,7 @@ function SidebarLeafItem({ entry, badgeValue, nested = false }) {
     <SidebarMenuItem>
       <SidebarMenuButton
         tooltip={entry.label}
+        className="h-auto min-h-10 [&>span:last-child]:whitespace-normal [&>span:last-child]:text-clip"
         href={entry.href}
         isActive={entry.active}
         {...(entry.props || {})}

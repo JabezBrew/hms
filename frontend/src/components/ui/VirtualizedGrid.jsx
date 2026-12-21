@@ -93,14 +93,16 @@ export function VirtualizedGrid({
   const scrollMargin = useWindow ? getScrollMargin(containerRef.current) : 0;
   const windowVirtualizer = useWindowVirtualizer({
     count: shouldVirtualize ? rowCount : 0,
-    estimateSize: () => rowHeight + gap,
+    estimateSize: () => rowHeight,
+    gap,
     overscan,
     scrollMargin,
   });
   const elementVirtualizer = useVirtualizer({
     count: shouldVirtualize ? rowCount : 0,
     getScrollElement: () => containerRef.current,
-    estimateSize: () => rowHeight + gap,
+    estimateSize: () => rowHeight,
+    gap,
     overscan,
     initialRect: useWindow ? undefined : { height, width: 0 },
     ...(useWindow ? {} : { observeElementRect }),

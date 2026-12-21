@@ -60,6 +60,17 @@ async function openContext() {
 }
 
 describe('mobile clinical context modal accessibility', () => {
+  it('returns focus to an inline panel action after reviewing context', async () => {
+    render(<MobileWorkspaceContextDock activeWorkspace="insurance" context={context} triggerPlacement="inline" />);
+    const events = userEvent.setup();
+    const trigger = screen.getByRole('button', { name: 'Context' });
+    expect(trigger.parentElement).not.toHaveClass('fixed');
+    await events.click(trigger);
+    const dialog = await screen.findByRole('dialog', { name: 'Insurance' });
+    await events.click(within(dialog).getByRole('button', { name: 'Close clinical context' }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
   it('focuses the sole close control and isolates the unchanged selected-visit content from the background', async () => {
     render(<View />);
     const background = screen.getByRole('button', { name: 'Background clinical action' });

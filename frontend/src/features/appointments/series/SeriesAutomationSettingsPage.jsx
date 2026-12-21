@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
@@ -93,16 +92,14 @@ function AutomationEditor({ user, authenticate, scope }) {
     }
   }
 
-  return <Card>
-    <CardHeader><CardTitle>Facility setting</CardTitle></CardHeader>
-    <CardContent className="grid gap-4">
-      {query.isError ? <Alert variant="destructive"><AlertDescription>The facility setting could not be loaded.</AlertDescription></Alert> : automation ? <p role="status">Scheduled booking is {automation.enabled ? 'enabled' : 'disabled'}.</p> : <p role="status">Checking the current facility setting…</p>}
+  return <section aria-label="Facility setting" className="grid min-w-0 gap-4">
+      {query.isError ? <Alert variant="destructive"><AlertDescription>The facility setting could not be loaded.</AlertDescription></Alert> : automation ? <p role="status" className="font-medium">Scheduled booking is {automation.enabled ? 'enabled' : 'disabled'}.</p> : <p role="status">Checking the current facility setting…</p>}
       {receipt && <p role="status">Saved · Scheduled booking {receipt.enabled ? 'enabled' : 'disabled'}.</p>}
       {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
       {automation && (!canVerify || !canChange) && <p className="text-sm text-muted-foreground">Confirm your password on the facility network to change this setting.</p>}
       {automation && !review && !unknown && canChange && <>
         <div className="grid gap-2"><Label htmlFor={`${id}-identity`}>Scheduler service identity UUID</Label><Input id={`${id}-identity`} value={currentIdentity} onChange={(event) => setDraftIdentity(event.target.value)} disabled={automation.enabled} autoComplete="off" />{!automation.service_identity_id && <p className="text-sm text-muted-foreground">Get the configured scheduler service identity from your deployment operator.</p>}</div>
-        <Button type="button" disabled={!validSchedulerIdentity(currentIdentity.trim()) || !canVerify} className="justify-self-start" onClick={() => { setReceipt(null); setMessage(null); setReview({ expected_version: automation.version, enabled: !automation.enabled, service_identity_id: currentIdentity.trim() }); }}>
+        <Button type="button" disabled={!validSchedulerIdentity(currentIdentity.trim()) || !canVerify} className="h-auto max-w-full justify-self-start whitespace-normal py-2" onClick={() => { setReceipt(null); setMessage(null); setReview({ expected_version: automation.version, enabled: !automation.enabled, service_identity_id: currentIdentity.trim() }); }}>
           Review {automation.enabled ? 'disabling' : 'enabling'} scheduled booking
         </Button>
       </>}
@@ -116,8 +113,7 @@ function AutomationEditor({ user, authenticate, scope }) {
         <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => { setReview(null); setPassword(''); }}>Back</Button><Button type="submit" disabled={busy || !password || !canVerify || review.expected_version !== automation?.version}>{busy ? 'Verifying and saving…' : review.enabled ? 'Confirm and enable' : 'Confirm and disable'}</Button></div>
       </form>}
       <Button type="button" variant="outline" className="justify-self-start" disabled={query.isFetching || busy} onClick={() => query.refetch()}>Refresh facility setting</Button>
-    </CardContent>
-  </Card>;
+  </section>;
 }
 
 export default function SeriesAutomationSettingsPage() {
@@ -126,8 +122,8 @@ export default function SeriesAutomationSettingsPage() {
   const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
   const allowed = isRustV2ApiMode() && user?.id && user.email && user.facilityCode
     && user.accessContext?.facility_id && user.accessContext?.active_profile && userHasCapability(user, capability);
-  return <PageShell>{meta}<PageHeader title="Scheduled appointment booking" description="Allow staff to schedule an attempt to book an exact, reviewed group of appointments." />
-    {allowed ? <div className="mx-auto w-full max-w-3xl p-4 sm:p-6"><AutomationEditor key={workflowAuthorizationIdentity(user, transport)} user={user} authenticate={reauthenticate} scope={requestAuthorizationScope(user, transport)} /></div>
+  return <PageShell>{meta}<PageHeader title="Scheduled appointment booking" description="Allow the scheduler to attempt booking a reviewed group of appointments at a chosen time." />
+    {allowed ? <div className="w-full max-w-2xl p-4 sm:p-6"><AutomationEditor key={workflowAuthorizationIdentity(user, transport)} user={user} authenticate={reauthenticate} scope={requestAuthorizationScope(user, transport)} /></div>
       : <PageState variant="denied" title="Facility administration access required" />}
   </PageShell>;
 }

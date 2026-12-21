@@ -63,7 +63,7 @@ function TrendReview({ chart, patientId, scope }) {
   const points = rows(query);
   return <section className="space-y-2">
     <label className="grid gap-1 text-sm">Trend for the last seven days
-      <select className="h-9 rounded-md border border-input bg-background px-2" value={choice} onChange={event => {
+      <select className="h-9 min-w-0 rounded-md border border-input bg-background px-2" value={choice} onChange={event => {
         setChoice(event.target.value);
         const before = new Date();
         setWindow({ before: before.toISOString(), start: new Date(before.getTime() - 7 * 86_400_000).toISOString() });
@@ -156,13 +156,13 @@ function ChartTemplatePicker({ scope, availableScope, onAssign, busy }) {
     setRequest(command);
     if (await onAssign(command) !== 'unconfirmed') setRequest(null);
   }}>
-    <label className="grid flex-1 gap-1 text-sm">Assign chart template<select className="h-9 min-w-0 rounded-md border border-input bg-background px-2" value={selected} disabled={busy || Boolean(request)} onChange={event => setSelected(event.target.value)}><option value="">Choose template</option>{choices.map(row => <option key={row.id} value={row.id}>{row.title} · Version {row.version}</option>)}</select></label>
+    <label className="grid min-w-0 flex-[1_1_14rem] gap-1 text-sm">Assign chart template<select className="h-10 min-w-0 rounded-md border border-input bg-background px-2" value={selected} disabled={busy || Boolean(request) || !choices.length} onChange={event => setSelected(event.target.value)}><option value="">{choices.length ? 'Choose template' : 'No matching templates on this page'}</option>{choices.map(row => <option key={row.id} value={row.id}>{row.title} · Version {row.version}</option>)}</select></label>
     <Button type="submit" disabled={busy || (!template && !request)}>{request ? 'Retry unchanged assignment' : 'Assign chart'}</Button>
     {pageButton(query)}
   </form>;
 }
 
-function ChartPanelBody({ scope, open, onClose, patientId, encounterId, admissionId, allHistory, canManage, workspaceReturnFocus, workspaceFocusCycle }) {
+function ChartPanelBody({ scope, open, onClose, patientId, patientName, patientCode, encounterId, admissionId, allHistory, canManage, workspaceReturnFocus, workspaceFocusCycle }) {
   const network = useReadOnlyMode({ optional: true });
   const focus = useWorkspaceDialogFocus(workspaceReturnFocus, open, workspaceFocusCycle);
   const canWrite = canManage && network?.canWrite() === true;
@@ -204,13 +204,21 @@ function ChartPanelBody({ scope, open, onClose, patientId, encounterId, admissio
   const busy = mutation.isPending;
   const chart = list.isSuccess && detail.isSuccess && rows(list).some(row => row.id === selected) ? detail.data : null;
   return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose?.(); }}>
-    <DialogContent ref={focus.ref} onCloseAutoFocus={focus.onCloseAutoFocus} className="max-h-[90dvh] max-w-3xl overflow-y-auto" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
-      <DialogHeader><DialogTitle>Monitoring charts</DialogTitle><DialogDescription>Review or record observations on an assigned chart.</DialogDescription></DialogHeader>
+    <DialogContent ref={focus.ref} onCloseAutoFocus={focus.onCloseAutoFocus} className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] min-w-0 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-3xl" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
+      <DialogHeader className="pr-6 text-left">
+        <DialogTitle>Monitoring charts</DialogTitle>
+        <DialogDescription>
+          {canRead && patientName ? <>
+            <span className="font-medium text-foreground">{patientName}</span>
+            {patientCode && <span className="ml-2 font-mono text-xs">MRN {patientCode}</span>}
+          </> : 'Review or record observations on an assigned chart.'}
+        </DialogDescription>
+      </DialogHeader>
       {canRead && canWrite && <ChartCommandRecovery patientId={patientId} scope={scope} />}
-      <label className="grid gap-1 text-sm">Chart scope<select className="h-9 rounded-md border border-input bg-background px-2" value={audience} disabled={busy} onChange={event => { setSelected(null); setError(''); setAudience(event.target.value); }}><option value="patient">Patient</option>{encounterId && <option value="encounter">Selected visit</option>}{admissionId && <option value="admission">Selected admission</option>}<option value="all">All chart history</option></select></label>
+      <label className="grid gap-1 text-sm">Chart scope<select className="h-9 min-w-0 rounded-md border border-input bg-background px-2" value={audience} disabled={busy} onChange={event => { setSelected(null); setError(''); setAudience(event.target.value); }}><option value="patient">Patient</option>{encounterId && <option value="encounter">Selected visit</option>}{admissionId && <option value="admission">Selected admission</option>}<option value="all">All chart history</option></select></label>
       <ErrorNotice message={error || (list.isError ? 'Patient chart assignments could not be loaded.' : detail.isError ? 'The selected chart could not be loaded.' : '')} />
       {list.isPending && !list.isError && <p role="status">Loading chart assignments…</p>}
-      {list.isSuccess && <><div className="flex flex-wrap gap-2">{rows(list).map(row => <Button key={row.id} type="button" aria-pressed={selected === row.id} variant={selected === row.id ? 'default' : 'outline'} disabled={busy} onClick={() => { setError(''); setSelected(row.id); }}>{row.title}</Button>)}{rows(list).length === 0 && <p className="text-sm text-muted-foreground">No charts assigned in this scope.</p>}</div>{pageButton(list)}</>}
+      {list.isSuccess && <><div className="flex flex-wrap gap-2">{rows(list).map(row => <Button key={row.id} type="button" className="h-auto max-w-full whitespace-normal py-2" aria-pressed={selected === row.id} variant={selected === row.id ? 'default' : 'outline'} disabled={busy} onClick={() => { setError(''); setSelected(row.id); }}>{row.title}</Button>)}{rows(list).length === 0 && <p className="text-sm text-muted-foreground">No charts assigned in this scope.</p>}</div>{pageButton(list)}</>}
       {canWrite && list.isSuccess && audience !== 'all' && <ChartTemplatePicker key={audience} scope={scope} availableScope={audience} busy={busy} onAssign={input => run('assign', { ...input, encounter_id: listParams.encounter_id, admission_id: listParams.admission_id })} />}
       {chart && <AssignmentReview key={chart.id} chart={chart} patientId={patientId} scope={scope} canRead={network?.canRead === true} canWrite={canWrite} busy={busy} run={run} />}
     </DialogContent>

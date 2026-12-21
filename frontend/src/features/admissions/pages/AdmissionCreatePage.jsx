@@ -1,6 +1,4 @@
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
-import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageHeader } from '@/shared/components/page/PageHeader';
@@ -54,50 +52,17 @@ export default function AdmissionCreatePage() {
   return (
     <PageShell>
       {pageMeta}
-      <div className="border-b border-border bg-card/50">
-        <div className="max-w-4xl mx-auto p-6">
-          {/* Back Navigation */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleBack}
-            className="mb-4 -ml-2 font-mono text-xs"
-          >
-            <ChevronLeft className="size-4 mr-1" />
+      <PageHeader
+        title="Start Admission"
+        description={ward ? `${ward.name} · ${ward.available_beds_count} beds available` : undefined}
+        actions={(
+          <Button variant="outline" size="sm" onClick={handleBack}>
+            <ChevronLeft className="size-4" />
             {wardId ? 'Back to Ward' : 'All Wards'}
           </Button>
-
-          {/* Title Section */}
-          <div className="flex items-start gap-4">
-            <div className="p-3 rounded-xl bg-primary/10">
-              <UserPlus className="size-6 text-primary" />
-            </div>
-            <PageHeader
-              title="Start Admission"
-              description={ward ? (
-                <span className="flex items-center gap-2">
-                  <Building2 className="size-4" />
-                  Admission request for <span className="text-foreground font-medium">{ward.name}</span>
-                  <span className="text-muted-foreground">
-                    ({ward.available_beds_count} beds available)
-                  </span>
-                </span>
-              ) : (
-                'Create the admission case, reserve a bed if available, and move the patient through clearance'
-              )}
-              size="md"
-              wrap={false}
-              className="border-none bg-transparent p-0"
-              contentClassName="items-start"
-              titleClassName="text-3xl md:text-4xl"
-              descriptionClassName="mt-1 font-mono text-sm"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="max-w-4xl mx-auto px-6 py-8">
+        )}
+      />
+      <div className="mx-auto max-w-4xl p-3 sm:p-5">
         <AdmissionForm wardId={wardId} wardData={ward} />
       </div>
     </PageShell>

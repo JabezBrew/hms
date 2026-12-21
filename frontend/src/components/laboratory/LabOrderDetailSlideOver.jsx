@@ -1,3 +1,4 @@
+import { getLabOrderPriorityConfig, getLabOrderStatusConfig } from '@/features/laboratory/components/orderBadges';
 import { resultEntrySpecimens } from '@/features/laboratory/specimens/resultEntrySpecimens';
 import { SpecimenRejectionControl } from '@/features/laboratory/specimens/SpecimenRejectionControl';
 import { specimenRejectionAvailable } from '@/features/laboratory/specimens/rejectionApi';
@@ -15,12 +16,8 @@ import { ObservationUnavailable } from '@/features/laboratory/ordered-definition
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
-import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
 import ClipboardEdit from 'lucide-react/dist/esm/icons/clipboard-pen.js';
 import { useState } from "react";
@@ -34,30 +31,6 @@ import { useLabOrder } from "@/features/laboratory/hooks";
 import { CancelOrderDialog } from "./CancelOrderDialog";
 import { SpecimenCollectionDialog } from "./SpecimenCollectionDialog";
 import { LabResultEntrySlideOver } from "./LabResultEntrySlideOver";
-
-const STATUS_CONFIG = {
-  draft: { label: "Draft", className: "bg-stone-100 text-stone-700 border-stone-300", icon: FileText },
-  ordered: { label: "Ordered", className: "bg-sky-100 text-sky-700 border-sky-300", icon: Clock },
-  collected: { label: "Collected", className: "bg-amber-100 text-amber-700 border-amber-300", icon: CheckCircle2 },
-  received: { label: "Received", className: "bg-violet-100 text-violet-700 border-violet-300", icon: CheckCircle2 },
-  processing: { label: "Processing", className: "bg-indigo-100 text-indigo-700 border-indigo-300", icon: LoadingSpinner },
-  completed: { label: "Completed", className: "bg-emerald-100 text-emerald-700 border-emerald-300", icon: CheckCircle2 },
-  cancelled: { label: "Cancelled", className: "bg-rose-100 text-rose-700 border-rose-300", icon: XCircle },
-};
-
-const PRIORITY_CONFIG = {
-  routine: { label: "Routine", className: "bg-stone-100 text-stone-600" },
-  urgent: { label: "Urgent", className: "bg-amber-100 text-amber-700" },
-  stat: { label: "STAT", className: "bg-rose-100 text-rose-700 font-semibold" },
-};
-
-function getStatusConfig(status) {
-  return STATUS_CONFIG[status] || STATUS_CONFIG.draft;
-}
-
-function getPriorityConfig(priority) {
-  return PRIORITY_CONFIG[priority] || PRIORITY_CONFIG.routine;
-}
 
 function formatDate(dateString) {
   if (!dateString) return "-";
@@ -81,7 +54,7 @@ function LabOrderSlideOverHeader({ order, onClose }) {
   return (
     <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 border-b border-border bg-card">
       <div className="flex min-w-0 items-center gap-3">
-        <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
+        <div className="hidden sm:block p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
           <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" />
         </div>
         <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -106,7 +79,7 @@ function LabOrderSlideOverHeader({ order, onClose }) {
         variant="outline"
         size="sm"
         onClick={onClose}
-        className="font-mono text-xs"
+        className="shrink-0 text-xs"
       >
         <X className="size-4 mr-1.5" />
         Close
@@ -141,11 +114,11 @@ function LabOrderNotFoundState() {
 }
 
 function OrderBadges({ order }) {
-  const statusConfig = getStatusConfig(order.status);
-  const priorityConfig = getPriorityConfig(order.priority);
+  const statusConfig = getLabOrderStatusConfig(order.status);
+  const priorityConfig = getLabOrderPriorityConfig(order.priority);
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-2">
       <Badge
         variant="outline"
         className={cn("px-3 py-1", statusConfig.className)}
@@ -161,7 +134,7 @@ function OrderBadges({ order }) {
       {order.has_critical_results && (
         <Badge
           variant="outline"
-          className="px-3 py-1 bg-rose-100 text-rose-700 border-rose-300"
+          className="badge-chronicle-rose"
         >
           <AlertTriangle className="size-3 mr-1" />
           Critical
@@ -174,8 +147,8 @@ function OrderBadges({ order }) {
 function PatientInformation({ order }) {
   if (order.v2_status && !order.patient_dob && !order.patient_gender && !order.patient_gender_display) return null;
   return (
-    <div className="bg-card/50 rounded-lg border border-border p-4">
-      <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
+    <div className="space-y-2 [overflow-wrap:anywhere]">
+      <h3 className="text-sm font-semibold text-foreground">
         Patient Information
       </h3>
       <div className="space-y-2">
@@ -205,8 +178,8 @@ function PatientInformation({ order }) {
 
 function OrderInformation({ order }) {
   return (
-    <div className="bg-card/50 rounded-lg border border-border p-4">
-      <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
+    <div className="space-y-2 [overflow-wrap:anywhere]">
+      <h3 className="text-sm font-semibold text-foreground">
         Order Information
       </h3>
       <div className="grid grid-cols-2 gap-4 text-sm">
@@ -220,7 +193,7 @@ function OrderInformation({ order }) {
         </div>
         {order.fasting_required && (
           <div className="col-span-2">
-            <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">
+            <Badge variant="outline" className="badge-chronicle-amber">
               Fasting Required
             </Badge>
           </div>
@@ -238,17 +211,17 @@ function OrderInformation({ order }) {
 
 function TestsOrdered({ tests }) {
   return (
-    <div className="bg-card/50 rounded-lg border border-border p-4">
-      <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
+    <div className="space-y-2 [overflow-wrap:anywhere]">
+      <h3 className="text-sm font-semibold text-foreground">
         Tests Ordered ({tests?.length || 0})
       </h3>
       <div className="space-y-2">
         {tests?.map((orderTest, index) => (
           <div
             key={orderTest.id || index}
-            className="flex items-center justify-between py-2 px-3 bg-background rounded-md"
+            className="flex flex-wrap items-center justify-between gap-2 py-1"
           >
-            <div className="min-w-0 flex-1 space-y-2">
+            <div className="min-w-0 flex-1 space-y-2 [&>details]:mt-1 [&>details]:py-2">
               <span className="break-words text-sm font-medium [overflow-wrap:anywhere]">
                 {orderTest.test?.ordered_definition?.state === 'captured' ? (orderTest.test.name === '' ? 'Blank text' : orderTest.test.name) : orderTest.test?.name || orderTest.test?.short_name || "Unknown Test"}
               </span>
@@ -301,8 +274,8 @@ function orderEvents(order) {
 function StatusTimeline({ order }) {
   const events = orderEvents(order);
   return (
-    <div className="bg-card/50 rounded-lg border border-border p-4">
-      <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
+    <div className="space-y-2 [overflow-wrap:anywhere]">
+      <h3 className="text-sm font-semibold text-foreground">
         Status Timeline
       </h3>
       <ol className="space-y-3">
@@ -315,7 +288,7 @@ function StatusTimeline({ order }) {
       </ol>
       {order.v2_status && (
         <p className="mt-3 text-sm font-medium">
-          Current status: {order.status_display || getStatusConfig(order.status).label}
+          Current status: {order.status_display || getLabOrderStatusConfig(order.status).label}
         </p>
       )}
     </div>
@@ -328,17 +301,17 @@ function SpecimensList({ order, canReject, onSpecimenResolved }) {
   if (!specimens || specimens.length === 0) return null;
 
   return (
-    <div className="bg-card/50 rounded-lg border border-border p-4">
-      <h3 className="font-heading text-sm font-medium text-muted-foreground mb-3">
+    <div className="space-y-2 [overflow-wrap:anywhere]">
+      <h3 className="text-sm font-semibold text-foreground">
         Specimens ({specimens.length})
       </h3>
       <div className="space-y-2">
         {specimens.map((specimen, index) => (
           <div
             key={specimen.id || index}
-            className="flex items-center justify-between py-2 px-3 bg-background rounded-md"
+            className="flex flex-wrap items-center justify-between gap-2 py-1"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-2">
               <Droplet className="size-4 text-amber-500" />
               <div>
                 <p className="text-sm font-medium capitalize">
@@ -349,7 +322,7 @@ function SpecimensList({ order, canReject, onSpecimenResolved }) {
                 </p>
               </div>
             </div>
-            <div className="text-right">
+            <div className="ml-auto min-w-0 text-right">
               <Badge
                 variant="outline"
                 className={cn(
@@ -402,7 +375,7 @@ function CancellationReason({ order }) {
 
 function LabOrderDetailContent({ order, canReject, onSpecimenResolved }) {
   return (
-    <div className="space-y-6">
+    <div className="divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0">
       <OrderBadges order={order} />
       <PatientInformation order={order} />
       <OrderInformation order={order} />
@@ -426,9 +399,9 @@ function LabOrderActionFooter({
   if (!canCancel && !canCollect && !canEnterResults) return null;
 
   return (
-    <footer className="px-6 py-4 border-t border-border bg-card">
-      <div className="flex justify-between items-center gap-3">
-        <div className="flex items-center gap-2">
+    <footer className="px-4 py-3 border-t border-border bg-card">
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canCollect && (
             <Button
               onClick={onCollect}
@@ -455,7 +428,6 @@ function LabOrderActionFooter({
             <Button
               variant="destructive"
               onClick={onCancelOrder}
-              className="bg-rose-600 hover:bg-rose-700"
             >
               <XCircle className="size-4 mr-2" />
               Cancel Order
@@ -538,13 +510,13 @@ const LabOrderDetailSlideOver = ({
         className={cn(
           "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
           "transform transition-transform duration-300 ease-in-out",
-          "flex flex-col shadow-2xl",
-          open ? "translate-x-0" : "translate-x-full"
+          "flex flex-col",
+          open ? "translate-x-0 shadow-2xl" : "translate-x-full"
         )}
       >
         <LabOrderSlideOverHeader order={order} onClose={onClose} />
 
-        <div className="flex-1 overflow-y-auto p-6 chronicle-scrollbar">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 chronicle-scrollbar">
           {error ? <ObservationUnavailable onRetry={refetch} /> : isLoading ? (
             <LabOrderLoadingState />
           ) : order ? (

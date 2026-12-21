@@ -19,7 +19,7 @@ export default function EncounterDetailPage() {
   return (
     <PageShell>
       {pageMeta}
-      <EncounterDetail encounter={encounter} loading={isLoading} isError={isError} />
+      <EncounterDetail key={id} encounter={encounter} loading={isLoading} isError={isError} />
     </PageShell>
   );
 }

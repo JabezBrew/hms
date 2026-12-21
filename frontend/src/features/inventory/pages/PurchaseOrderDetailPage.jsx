@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
+import { getPOStatusConfig } from '@/components/inventory/po-card-utils';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
@@ -56,23 +57,6 @@ const USD_CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
 });
 
 const US_NUMBER_FORMATTER = new Intl.NumberFormat('en-US');
-
-const STATUS_CONFIG = {
-  draft: { label: 'Draft', color: 'text-slate-500', bgColor: 'bg-slate-500/10' },
-  pending: { label: 'Pending Approval', color: 'text-amber-500', bgColor: 'bg-amber-500/10' },
-  approved: { label: 'Approved', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10' },
-  sent: { label: 'Sent to Supplier', color: 'text-sky-500', bgColor: 'bg-sky-500/10' },
-  acknowledged: { label: 'Acknowledged', color: 'text-violet-500', bgColor: 'bg-violet-500/10' },
-  receiving: { label: 'Receiving', color: 'text-amber-500', bgColor: 'bg-amber-500/10' },
-  partially_received: { label: 'Partially Received', color: 'text-amber-500', bgColor: 'bg-amber-500/10' },
-  received: { label: 'Received', color: 'text-emerald-500', bgColor: 'bg-emerald-500/10' },
-  closed: { label: 'Closed', color: 'text-muted-foreground', bgColor: 'bg-muted' },
-  cancelled: { label: 'Cancelled', color: 'text-rose-500', bgColor: 'bg-rose-500/10' },
-};
-
-function getStatusConfig(status) {
-  return STATUS_CONFIG[status?.toLowerCase()] || { label: status || 'Unknown', color: 'text-muted-foreground', bgColor: 'bg-muted' };
-}
 
 function formatCurrency(amount) {
   return USD_CURRENCY_FORMATTER.format(amount || 0);
@@ -180,17 +164,20 @@ function PurchaseOrderHeader({
   return (
     <PageHeader
       title={(
-        <span className="flex items-center gap-3">
-          <span className="break-all">{po.po_number || `PO-${id}`}</span>
-          <Badge className={cn('text-xs', statusConfig.bgColor, statusConfig.color)}>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="[overflow-wrap:anywhere]">{isRustV2ApiMode() ? 'Purchase order' : po.po_number || `PO-${id}`}</span>
+          <Badge className={cn('font-sans text-xs tracking-normal', statusConfig.bgColor, statusConfig.textColor)}>
             {statusConfig.label}
           </Badge>
         </span>
       )}
       description={(
-        <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <Building2 className="size-4" />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+          {isRustV2ApiMode() && (
+            <span className="w-full break-all font-mono text-xs">{po.po_number || id}</span>
+          )}
+          <span className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+            <Building2 className="size-4 shrink-0" />
             <span className="text-sm">{po.supplier_name || 'No Supplier'}</span>
           </span>
           <span className="flex items-center gap-1.5">
@@ -204,7 +191,7 @@ function PurchaseOrderHeader({
         </div>
       )}
       actions={(
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {canApprove && (
             <Button onClick={onApprove} disabled={approvePending}>
               {approvePending ? (
@@ -229,7 +216,7 @@ function PurchaseOrderHeader({
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon">
+              <Button variant="outline" size="icon" aria-label="Purchase order actions">
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -561,11 +548,11 @@ function ActivityEvent({ color, label, timestamp }) {
 
 function PurchaseOrderActivityCard({ po }) {
   return (
-    <Card className="bg-card/30 border-border/50">
-      <CardHeader className="pb-3">
+    <Card className="min-w-0 gap-3 py-4">
+      <CardHeader className="gap-0 px-4">
         <CardTitle className="text-base">Activity</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-4">
         <div className="space-y-4">
           {po.created_at && (
             <ActivityEvent color="bg-sky-500" label="Created" timestamp={po.created_at} />
@@ -714,7 +701,7 @@ export default function PurchaseOrderDetailPage() {
     return <PurchaseOrderEmptyState onBack={handleBack} />;
   }
 
-  const statusConfig = getStatusConfig(po.status);
+  const statusConfig = getPOStatusConfig(po.status);
 
   return (
     <PageShell>
@@ -733,7 +720,7 @@ export default function PurchaseOrderDetailPage() {
         onRefresh={refetch}
       />
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="min-w-0 space-y-4 p-3 sm:p-4">
         <ReceivingProgressCard
           canReceive={!isRustV2ApiMode() && summary.canReceive}
           totalReceived={summary.totalReceived}

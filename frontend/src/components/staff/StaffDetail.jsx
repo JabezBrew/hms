@@ -189,7 +189,7 @@ const StaffDetail = ({ staff, practitioner, onBack, onDeleted }) => {
         onReactivate={handleReactivate}
       />
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
+      <div className="mx-auto w-full min-w-0 max-w-4xl space-y-5 p-4 sm:p-6">
         <Form {...form}>
           <StaffEmploymentSection form={form} isEditing={isEditing} view={view} />
           <StaffContactSection form={form} isEditing={isEditing} view={view} />

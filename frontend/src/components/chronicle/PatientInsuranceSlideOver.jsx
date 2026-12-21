@@ -1,9 +1,9 @@
+import { ChroniclePanelHeader } from './ChroniclePanelHeader';
 import { useEffect, useRef, useState } from 'react';
 import {
   DeleteInsuranceDialog,
   PatientInsuranceContent,
   PatientInsuranceFooter,
-  PatientInsuranceHeader,
   PatientInsurancePanel,
 } from './PatientInsuranceSlideOverSections';
 
@@ -28,6 +28,7 @@ export default function PatientInsuranceSlideOver({
   open,
   onClose,
   patient,
+  renderMobileContextDock,
 }) {
   const { user } = useAuth();
   const patientId = patient?.id || patient?.local_data?.id;
@@ -99,7 +100,14 @@ export default function PatientInsuranceSlideOver({
   return (
     <>
       <PatientInsurancePanel open={open}>
-        <PatientInsuranceHeader patientName={patientName} onClose={onClose} />
+        <ChroniclePanelHeader
+          title="Insurance"
+          patient={patient}
+          patientName={patientName}
+          onClose={onClose}
+          closeLabel="Close insurance panel"
+          renderMobileContextDock={renderMobileContextDock}
+        />
         <PatientInsuranceContent
           isLoading={isLoading}
           error={error}

@@ -13,7 +13,7 @@ import { cashReviewApi } from '../api/cashReview';
 function CloseEvidence({ close }) {
   const money = useMemo(() => new Intl.NumberFormat('en-GH', { style: 'currency', currency: close.currency }), [close.currency]);
   return (
-    <dl className="grid grid-cols-3 gap-3 text-sm">
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-3 break-words text-sm">
       <div><dt>Expected</dt><dd className="font-mono">{money.format(close.expected_cash_minor / 100)}</dd></div>
       <div><dt>Counted</dt><dd className="font-mono">{money.format(close.counted_cash_minor / 100)}</dd></div>
       <div><dt>Variance</dt><dd className="font-mono">{money.format(close.variance_minor / 100)}</dd></div>
@@ -34,7 +34,7 @@ function isUnknownReview(error) {
   return error && (error.status === 0 || error.status >= 500 || error.data?.error?.code?.endsWith('_unconfirmed'));
 }
 
-export function CashSessionReviewDialog({ sessionId, scope, onClose }) {
+export function CashSessionReviewDialog({ sessionId, drawerCode, scope, onClose }) {
   const notesId = useId();
   const [notes, setNotes] = useState('');
   const [receiptRequest, setReceiptRequest] = useState(null);
@@ -101,7 +101,10 @@ export function CashSessionReviewDialog({ sessionId, scope, onClose }) {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Review cash session</DialogTitle>
-          <DialogDescription>Record a review of the closed cash balance.</DialogDescription>
+          <DialogDescription>
+            {drawerCode && <span className="block break-words font-mono text-foreground">{drawerCode}</span>}
+            {current ? `Closed ${new Date(current.close.closed_at).toLocaleString('en-GH')}` : 'Review the closed cash balance.'}
+          </DialogDescription>
         </DialogHeader>
         {detail.isPending ? <p role="status">Loading saved close balance…</p> : null}
         {detail.error ? <p role="alert">{detail.error.message}</p> : null}

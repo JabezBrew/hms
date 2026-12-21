@@ -142,7 +142,7 @@ it('requests the next active cursor and resets it when the acuity changes', asyn
 });
 
 it('uses the scoped, paged staff directory and assigns only the chosen user account', async () => {
-  v2.getTriageQueue.mockResolvedValue(page([row('waiting')]));
+  v2.getTriageQueue.mockResolvedValue(page([row('waiting', 'waiting', { patient_code: 'SYNTH-001' })]));
   v2.getStaffDirectory
     .mockResolvedValueOnce(page([assignee('first-account', 'First staff member')], 'staff-cursor'))
     .mockResolvedValueOnce(page([assignee('second-account', 'Second staff member')]));
@@ -152,6 +152,7 @@ it('uses the scoped, paged staff directory and assigns only the chosen user acco
   const waiting = await findRow('Synthetic waiting');
   await userEvent.click(waiting.getByRole('button', { name: 'Assign' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Assign Triage' }));
+  expect(dialog.getByText('SYNTH-001')).toBeVisible();
   expect(dialog.getByRole('button', { name: 'Assign', exact: true })).toBeDisabled();
   await userEvent.click(await dialog.findByRole('button', { name: 'Next staff' }));
   const select = dialog.getByRole('combobox', { name: 'Staff member' });
@@ -191,7 +192,7 @@ it('discards copied queue rows and an open assignment when the scope changes', a
 });
 
 async function openAssessment({ withVitalsPermission = true } = {}) {
-  const assigned = row('assigned', 'assigned', { visit_id: 'synthetic-visit-assigned' });
+  const assigned = row('assigned', 'assigned', { visit_id: 'synthetic-visit-assigned', patient_code: 'SYNTH-002' });
   if (withVitalsPermission) actor = {
     ...actor,
     adminAccess: { capabilities: ['clinical_documentation.manage'] },
@@ -208,6 +209,21 @@ async function openAssessment({ withVitalsPermission = true } = {}) {
 }
 
 const submitAssessment = () => userEvent.click(screen.getByRole('button', { name: 'Save Assessment' }));
+
+it('keeps the identifier in the assessment and supports keyboard acuity selection', async () => {
+  await openAssessment();
+  const dialog = within(screen.getByRole('dialog', { name: 'Triage Assessment' }));
+  expect(dialog.getByText('SYNTH-002')).toBeVisible();
+  const group = within(dialog.getByRole('radiogroup', { name: 'Acuity' }));
+  const routine = group.getByRole('radio', { name: 'Routine', checked: true });
+  act(() => routine.focus());
+  fireEvent.keyDown(routine, { key: 'ArrowLeft' });
+  const urgent = group.getByRole('radio', { name: 'Urgent' });
+  await waitFor(() => expect(urgent).toHaveFocus());
+  fireEvent.keyUp(urgent, { key: 'ArrowLeft' });
+  expect(urgent).toBeChecked();
+  expect(v2.postTriageAssessment).not.toHaveBeenCalled();
+});
 
 it('confirms vitals under the exact visit context before completing an assigned assessment', async () => {
   await openAssessment();

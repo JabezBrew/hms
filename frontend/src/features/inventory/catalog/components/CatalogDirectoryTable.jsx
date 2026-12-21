@@ -6,10 +6,10 @@ import { displayText, ordinaryItem } from '../model';
 import { categoryName, classification, itemCode, itemName } from '../presentation';
 
 export function CatalogDirectoryTable({ rows, canManage, busy, onView, onAction }) {
-  return <Table aria-label="Inventory catalog" selectionMode="none" stickyColumn={1}>
+  return <Table aria-label="Inventory catalog" selectionMode="none" size="sm" stickyColumn={1}>
     <TableHeader>
       <TableColumn id="item" isRowHeader>Item</TableColumn>
-      <TableColumn id="classification">Category and classification</TableColumn>
+      <TableColumn id="classification">Category<span className="sr-only"> and classification</span></TableColumn>
       <TableColumn id="unit">Unit</TableColumn>
       <TableColumn id="status">Status</TableColumn>
       <TableColumn id="actions"><span className="sr-only">Actions</span></TableColumn>
@@ -18,11 +18,11 @@ export function CatalogDirectoryTable({ rows, canManage, busy, onView, onAction 
       {rows.map(item => {
         const name = itemName(item);
         return <TableRow key={item.id} id={item.id} textValue={name}>
-          <TableCell className="min-w-[min(12rem,42cqi)] max-w-80 whitespace-normal [overflow-wrap:anywhere]">
+          <TableCell className="min-w-[min(10rem,42cqi)] max-w-80 whitespace-normal [overflow-wrap:anywhere]">
             <p className="font-medium">{name}</p>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{itemCode(item)} · Revision {item.version}</p>
           </TableCell>
-          <TableCell className="min-w-40 max-w-72 whitespace-normal [overflow-wrap:anywhere]">
+          <TableCell className="min-w-32 max-w-72 whitespace-normal [overflow-wrap:anywhere]">
             <p>{categoryName(item)}</p>
             <p className="mt-1 text-xs text-muted-foreground">{classification(item)}{item.effective_controlled ? ' · Controlled' : ''}</p>
             {!['medication', 'supply', 'controlled_substance'].includes(item.item_type) && <p className="mt-1 text-xs text-muted-foreground">Stored classification: {displayText(item.item_type)}</p>}

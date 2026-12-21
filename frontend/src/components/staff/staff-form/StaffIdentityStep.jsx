@@ -32,13 +32,13 @@ import { MIN_STAFF_DATE } from './staffFormDate';
 export function StaffIdentityStep({ form, currentDate, includePersonalDetails, onUserTypeChange }) {
   return (
     <TabsContent value="identity" className="space-y-4 mt-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg/staff-form:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="first_name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 First Name <span className="text-rose-500">*</span>
               </FormLabel>
               <FormControl>
@@ -54,7 +54,7 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
           name="last_name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Last Name <span className="text-rose-500">*</span>
               </FormLabel>
               <FormControl>
@@ -64,15 +64,13 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
             </FormItem>
           )}
         />
-      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <FormField
           control={form.control}
           name="email"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Email <span className="text-rose-500">*</span>
               </FormLabel>
               <FormControl>
@@ -88,7 +86,7 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
           name="phone_number"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Phone Number
               </FormLabel>
               <FormControl>
@@ -98,15 +96,13 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
             </FormItem>
           )}
         />}
-      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {includePersonalDetails && <FormField
           control={form.control}
           name="date_of_birth"
           render={({ field }) => (
             <FormItem className="flex flex-col">
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 Date of Birth <span className="text-rose-500">*</span>
               </FormLabel>
               <Popover>
@@ -144,7 +140,7 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
           name="user_type"
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <FormLabel className="text-sm font-medium text-foreground">
                 {includePersonalDetails ? 'User Type' : 'Staff Profile'} <span className="text-rose-500">*</span>
               </FormLabel>
               <Select
@@ -157,7 +153,7 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
                 value={field.value}
               >
                 <FormControl>
-                  <SelectTrigger>
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder={includePersonalDetails ? 'Select user type' : 'Select staff profile'} />
                   </SelectTrigger>
                 </FormControl>

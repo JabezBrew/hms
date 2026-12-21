@@ -89,13 +89,13 @@ export function DispensingConfirmationDialog({ medication, unresolvedReview, que
     };
     void sendReviewedIssue({ command, location });
   };
-  return <Dialog open onOpenChange={(next) => { if (!next) close(); }}><DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl">
-    <DialogHeader><DialogTitle>Confirm dispensing</DialogTitle><DialogDescription>{canReadQueue
+  return <Dialog open onOpenChange={(next) => { if (!next) close(); }}><DialogContent className="max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-4 [overflow-wrap:anywhere] sm:max-w-xl sm:p-5">
+    <DialogHeader className="pr-5 text-left"><DialogTitle>Confirm dispensing</DialogTitle><DialogDescription>{canReadQueue
       ? [medication.patient_name, medication.patient_mrn || medication.patient_code, medication.medication_name, medication.dosage || medication.dose, medication.route].filter(Boolean).join(' · ')
       : 'Refresh the dispensing queue to continue.'}</DialogDescription></DialogHeader>
-    <div className="min-h-0 space-y-4 overflow-y-auto pr-1">{!canReadQueue ? <Alert variant="destructive"><AlertDescription>The dispensing queue could not be refreshed. <Button type="button" variant="link" onClick={onRefreshQueue}>Refresh queue</Button></AlertDescription></Alert>
+    <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">{!canReadQueue ? <Alert variant="destructive"><AlertDescription>The dispensing queue could not be refreshed. <Button type="button" variant="link" onClick={onRefreshQueue}>Refresh queue</Button></AlertDescription></Alert>
       : saved ? <DispensingIssueReceipt saved={saved} location={location} /> : <>
-      <section className="grid gap-1 rounded-xl border bg-muted/30 p-4" aria-label="Linked stock item"><h3 className="text-sm font-medium">Linked stock item</h3>{linked ? <><p className="text-sm">{medication.inventory_item_name}</p><p className="text-xs text-muted-foreground">{medication.inventory_item_code} · {medication.inventory_item_unit}</p></> : <p role="alert" className="text-sm text-destructive">Linked stock details are unavailable. Refresh the queue before supplying this order.</p>}</section>
+      <section className="grid gap-1 rounded-xl border bg-muted/30 p-3" aria-label="Linked stock item"><h3 className="text-sm font-medium">Linked stock item</h3>{linked ? <><p className="text-sm">{medication.inventory_item_name}</p><p className="text-xs text-muted-foreground">{medication.inventory_item_code} · {medication.inventory_item_unit}</p></> : <p role="alert" className="text-sm text-destructive">Linked stock details are unavailable. Refresh the queue before supplying this order.</p>}</section>
       {stockPolicy ? <p className="text-sm">Each dose uses {stockPolicy.stock_units_per_dose} {stockPolicy.stock_unit} of linked stock.</p> : <p role="alert" className="text-sm text-destructive">The saved stock basis is unconfigured. Ask the prescriber to review a new linked course before supply.</p>}
       {unitsChanged && <p role="alert" className="text-sm text-destructive">The catalog unit changed after prescribing. Prescriber review is required before supply.</p>}
       {stockPolicy && validQuantity && !validStock && <p role="alert" className="text-sm text-destructive">This quantity exceeds the supported whole-stock range. Choose fewer doses and review the stock quantity.</p>}
@@ -104,7 +104,7 @@ export function DispensingConfirmationDialog({ medication, unresolvedReview, que
       {error && error.name !== 'PharmacyDispenseUnconfirmedError' && <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>}
       {unknown && <Alert variant="destructive"><AlertTitle>Supply status unknown</AlertTitle><AlertDescription>Supply may have been recorded. Retry this unchanged issue to check the original result.</AlertDescription></Alert>}
     </>}</div>
-    <DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={close}>{saved ? 'Done' : 'Cancel'}</Button>{!saved && <Button type="button" disabled={locked || !canDispense || !linked || Boolean(unitsChanged) || !location || !validQuantity || !validStock} onClick={submit}>{mutation.isPending && !unknown ? 'Dispensing…' : 'Confirm Dispense'}</Button>}
+    <DialogFooter className="flex-wrap border-t pt-3"><Button type="button" variant="outline" disabled={mutation.isPending} onClick={close}>{saved ? 'Done' : 'Cancel'}</Button>{!saved && <Button type="button" disabled={locked || !canDispense || !linked || Boolean(unitsChanged) || !location || !validQuantity || !validStock} onClick={submit}>{mutation.isPending && !unknown ? 'Dispensing…' : 'Confirm Dispense'}</Button>}
       {unknown && <Button type="button" disabled={!canDispense || mutation.isPending} onClick={() => sendReviewedIssue(unknown)}>{mutation.isPending ? 'Checking original issue…' : 'Retry unchanged issue'}</Button>}
     </DialogFooter>
   </DialogContent></Dialog>;
