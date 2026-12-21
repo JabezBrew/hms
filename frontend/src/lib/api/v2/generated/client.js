@@ -1430,48 +1430,6 @@ export const operations = {
     ],
     "hasBody": false
   },
-  "getConfiguredChartPublicationReceipt": {
-    "operationId": "getConfiguredChartPublicationReceipt",
-    "method": "GET",
-    "path": "/api/v2/clinical/configured-chart-templates/publication-requests/{request_id}",
-    "pathParamNames": [
-      "request_id"
-    ],
-    "queryParamNames": [],
-    "hasBody": false
-  },
-  "getConfiguredChartTemplate": {
-    "operationId": "getConfiguredChartTemplate",
-    "method": "GET",
-    "path": "/api/v2/clinical/configured-chart-templates/{id}",
-    "pathParamNames": [
-      "id"
-    ],
-    "queryParamNames": [],
-    "hasBody": false
-  },
-  "getConfiguredChartTemplates": {
-    "operationId": "getConfiguredChartTemplates",
-    "method": "GET",
-    "path": "/api/v2/clinical/configured-chart-templates",
-    "pathParamNames": [],
-    "queryParamNames": [
-      "cursor",
-      "limit"
-    ],
-    "hasBody": false
-  },
-  "getConfiguredChartTemplateVersion": {
-    "operationId": "getConfiguredChartTemplateVersion",
-    "method": "GET",
-    "path": "/api/v2/clinical/configured-chart-templates/{id}/versions/{version}",
-    "pathParamNames": [
-      "id",
-      "version"
-    ],
-    "queryParamNames": [],
-    "hasBody": false
-  },
   "getConfiguredChartTrend": {
     "operationId": "getConfiguredChartTrend",
     "method": "GET",
@@ -3524,7 +3482,9 @@ export const operations = {
     "pathParamNames": [
       "patient_id"
     ],
-    "queryParamNames": [],
+    "queryParamNames": [
+      "prescription_id"
+    ],
     "hasBody": false
   },
   "getPatientPrescriptions": {
@@ -4389,6 +4349,14 @@ export const operations = {
       "assigned_to_user_id",
       "view"
     ],
+    "hasBody": false
+  },
+  "getUpcomingAppointments": {
+    "operationId": "getUpcomingAppointments",
+    "method": "GET",
+    "path": "/api/v2/appointments/upcoming",
+    "pathParamNames": [],
+    "queryParamNames": [],
     "hasBody": false
   },
   "getVisitById": {
@@ -6622,6 +6590,16 @@ export const operations = {
     "queryParamNames": [],
     "hasBody": true
   },
+  "postPatientObservationRound": {
+    "operationId": "postPatientObservationRound",
+    "method": "POST",
+    "path": "/api/v2/patients/{patient_id}/clinical/observation-rounds",
+    "pathParamNames": [
+      "patient_id"
+    ],
+    "queryParamNames": [],
+    "hasBody": true
+  },
   "postPatientPrescriptions": {
     "operationId": "postPatientPrescriptions",
     "method": "POST",
@@ -7410,16 +7388,6 @@ export const operations = {
     "method": "PUT",
     "path": "/api/v2/scheduling/appointment-series/automation",
     "pathParamNames": [],
-    "queryParamNames": [],
-    "hasBody": true
-  },
-  "putConfiguredChartTemplate": {
-    "operationId": "putConfiguredChartTemplate",
-    "method": "PUT",
-    "path": "/api/v2/clinical/configured-chart-templates/{id}",
-    "pathParamNames": [
-      "id"
-    ],
     "queryParamNames": [],
     "hasBody": true
   },

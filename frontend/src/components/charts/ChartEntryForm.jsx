@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 /**
  * ChartEntryForm - Chronicle-styled slide-over for recording chart observations
  *
@@ -13,7 +14,6 @@ import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import { useMemo, useReducer, useState } from "react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -462,14 +462,9 @@ const ChartEntryFormContent = ({
   }, [template]);
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
-    >
+    <SlideOver widthKey="chartEntry" open={open} customLayout title="Record chart entry"
+      onClose={createMutation.isPending ? undefined : onClose}
+      size="wide">
       <ChartEntryHeader patientName={patientName} template={template} onClose={onClose} />
       <ChartEntryStatusBar criticalCount={criticalFields.length} observedAt={observedAt} />
 
@@ -494,7 +489,7 @@ const ChartEntryFormContent = ({
         onClose={onClose}
         onSubmit={handleSubmit}
       />
-    </div>
+    </SlideOver>
   );
 };
 

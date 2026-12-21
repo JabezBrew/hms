@@ -28,19 +28,19 @@ const getStatusBadge = (status) => {
   const statusConfig = {
     active: {
       label: 'Active',
-      className: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30',
+      className: 'badge-chronicle-emerald',
     },
     on_hold: {
       label: 'On Hold',
-      className: 'bg-amber-500/10 text-amber-600 border-amber-500/30',
+      className: 'badge-chronicle-amber',
     },
     discontinued: {
       label: 'Discontinued',
-      className: 'bg-rose-500/10 text-rose-600 border-rose-500/30',
+      className: 'badge-chronicle-rose',
     },
     stopped: {
       label: 'Stopped',
-      className: 'bg-rose-500/10 text-rose-600 border-rose-500/30',
+      className: 'badge-chronicle-rose',
     },
     completed: {
       label: 'Completed',
@@ -85,13 +85,13 @@ export const MedicationContent = ({ medication, entry }) => {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <h4 className="font-medium text-foreground/90">
           {medication.name || medication.medication_name}
         </h4>
         <div className="flex items-center gap-2 shrink-0">
           <span className={cn(
-            'text-[10px] px-2 py-0.5 rounded-full border font-medium',
+            'text-xs px-2 py-0.5 rounded-full border font-medium',
             statusBadge.className
           )}>
             {statusBadge.label}
@@ -103,7 +103,7 @@ export const MedicationContent = ({ medication, entry }) => {
                   variant="ghost"
                   size="sm"
                   aria-label="Prescription actions"
-                  className="size-7 p-0 hover:bg-accent"
+                  className="size-9 pointer-coarse:size-10 p-0 hover:bg-accent"
                 >
                   <MoreHorizontal className="size-4" />
                   <span className="sr-only">Prescription actions</span>
@@ -187,7 +187,7 @@ export const MedicationContent = ({ medication, entry }) => {
       )}
 
       {(!rustV2 || permissions.can_view_full_clinical) && status === 'discontinued' && medication.discontinue_reason && (
-        <p className="text-xs text-rose-600 mt-2">
+        <p className="text-xs text-destructive mt-2">
           Reason: {medication.discontinue_reason}
         </p>
       )}

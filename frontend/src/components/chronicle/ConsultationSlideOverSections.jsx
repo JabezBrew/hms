@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
@@ -6,7 +7,6 @@ import Check from 'lucide-react/dist/esm/icons/check.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -36,7 +36,7 @@ function ConsultationHeader({
       <div className="flex items-center gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400">
+            <span className="badge-chronicle-sky">
               Consultation
             </span>
             <h2 className="font-display text-xl text-foreground">
@@ -179,7 +179,7 @@ function ConsultationFooter({
     <footer className="px-6 py-3 border-t border-border bg-card">
       <WorkflowKeyboardHints totalSteps={totalSteps} className="mb-3" />
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button
           variant="outline"
           size="sm"
@@ -191,7 +191,7 @@ function ConsultationFooter({
           Save Draft
         </Button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {currentStep > 1 && (
             <Button
               variant="outline"
@@ -233,6 +233,7 @@ function ConsultationFooter({
 }
 
 export function ConsultationSlideOverPanel({
+  panelRef,
   contextData,
   currentStep,
   currentStepConfig,
@@ -258,14 +259,9 @@ export function ConsultationSlideOverPanel({
   const { isCompleting, isLastStep, isLoading, isSaving } = workflowStatus;
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
-    >
+    <SlideOver open={open} customLayout title="Consultation"
+      panelRef={panelRef} data-chronicle-split=""
+      size="wide">
       <ConsultationHeader
         currentStepConfig={currentStepConfig}
         contextData={contextData}
@@ -314,6 +310,6 @@ export function ConsultationSlideOverPanel({
         workflowStatus={{ isCompleting, isLastStep, isLoading, isSaving }}
         workflowId={workflowId}
       />
-    </div>
+    </SlideOver>
   );
 }

@@ -1,72 +1,42 @@
 import { lazy } from 'react'
-import { ROUTE_LAYOUTS, SIDEBARS } from '@/app/routes/routeTypes'
+import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes'
 import { ADMIN_CAPABILITIES, ROLE_GROUPS } from '@/shared/constants/roles'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import SettingsWorkspace from './pages/SettingsWorkspace'
 
-const SettingsHubPage = lazy(() => import('./pages/SettingsHubPage'))
-const ProfileSettingsPage = lazy(() => import('./pages/ProfileSettingsPage'))
-const SecuritySettingsPage = lazy(() => import('./pages/SecuritySettingsPage'))
-const PreferencesSettingsPage = lazy(() => import('./pages/PreferencesSettingsPage'))
-const facilityServices = isRustV2ApiMode()
-const servicesTitle = facilityServices ? 'Facility services' : 'Feature Entitlements'
-const FeatureEntitlementsPage = lazy(() => facilityServices
-  ? import('./pages/FacilityServicesPage')
-  : import('./pages/FeatureEntitlementsPage'))
-const NetworkPolicyPage = lazy(() => import('./network/NetworkPolicyPage'))
-const SeriesAutomationSettingsPage = lazy(() => import('@/features/appointments/series/SeriesAutomationSettingsPage'))
+const rust = isRustV2ApiMode()
+const root = { label: 'Settings', path: '/settings' }
+const profile = { label: 'Profile', href: '/settings/profile', page: lazy(() => import('./pages/ProfileSettingsPage')) }
+const facilityAdmin = { roles: [], capabilities: [ADMIN_CAPABILITIES.AUTHORITY_MANAGE], rustOnly: true }
 
-const FluidRulesPage = lazy(() => import('@/features/nursing/fluid/FluidRulesPage'))
-
-const SETTINGS_BREADCRUMB = { label: 'Settings', path: '/settings' }
-
-export const settingsRoutes = [
-  { path: '/settings/scheduled-booking', component: SeriesAutomationSettingsPage, roles: [], capabilities: ['admin.authority.manage'], layout: ROUTE_LAYOUTS.APP, sidebar: SIDEBARS.SETTINGS, title: 'Scheduled appointment booking | HMS', breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Scheduled appointment booking' }] },
-  { path: '/settings/network-access', component: NetworkPolicyPage, roles: ROLE_GROUPS.ADMIN_ONLY, capabilities: ['admin.authority.manage'], layout: ROUTE_LAYOUTS.APP, sidebar: SIDEBARS.SETTINGS, title: 'Network access | HMS', breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Network access' }] },
-  { path: '/settings/fluid-monitoring', component: FluidRulesPage, roles: ROLE_GROUPS.ADMIN_ONLY, capabilities: ['admin.authority.manage'], layout: ROUTE_LAYOUTS.APP, sidebar: SIDEBARS.SETTINGS, title: 'Fluid monitoring rules | HMS', breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Fluid monitoring' }] },
+const tabs = [
+  profile,
+  { label: 'Security', href: '/settings/security', page: lazy(() => import('./pages/SecuritySettingsPage')) },
+  { label: 'Preferences', href: '/settings/preferences', page: lazy(() => import('./pages/PreferencesSettingsPage')) },
   {
-    path: '/settings',
-    component: SettingsHubPage,
-    roles: null,
-    layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.SETTINGS,
-    title: 'Settings | Hospital Management System',
-    breadcrumbs: [SETTINGS_BREADCRUMB],
-  },
-  {
-    path: '/settings/profile',
-    component: ProfileSettingsPage,
-    roles: null,
-    layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.SETTINGS,
-    title: 'Profile Settings | Hospital Management System',
-    breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Profile', path: '/settings/profile' }],
-  },
-  {
-    path: '/settings/security',
-    component: SecuritySettingsPage,
-    roles: null,
-    layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.SETTINGS,
-    title: 'Security Settings | Hospital Management System',
-    breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Security', path: '/settings/security' }],
-  },
-  {
-    path: '/settings/preferences',
-    component: PreferencesSettingsPage,
-    roles: null,
-    layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.SETTINGS,
-    title: 'Preferences | Hospital Management System',
-    breadcrumbs: [SETTINGS_BREADCRUMB, { label: 'Preferences', path: '/settings/preferences' }],
-  },
-  {
-    path: '/settings/feature-entitlements',
-    component: FeatureEntitlementsPage,
-    roles: facilityServices ? [] : ROLE_GROUPS.ADMIN_ONLY,
+    label: rust ? 'Facility Services' : 'Feature Entitlements',
+    href: '/settings/feature-entitlements',
+    page: lazy(() => rust ? import('./pages/FacilityServicesPage') : import('./pages/FeatureEntitlementsPage')),
+    roles: rust ? [] : ROLE_GROUPS.ADMIN_ONLY,
     capabilities: [ADMIN_CAPABILITIES.FEATURE_ENTITLEMENTS_MANAGE],
-    layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.SETTINGS,
-    title: `${servicesTitle} | Hospital Management System`,
-    breadcrumbs: [SETTINGS_BREADCRUMB, { label: servicesTitle, path: '/settings/feature-entitlements' }],
   },
+  { ...facilityAdmin, label: 'Network Access', href: '/settings/network-access', page: lazy(() => import('./network/NetworkPolicyPage')) },
+  { ...facilityAdmin, label: 'Scheduled Booking', href: '/settings/scheduled-booking', page: lazy(() => import('@/features/appointments/series/SeriesAutomationSettingsPage')) },
+  { ...facilityAdmin, label: 'Fluid Monitoring', href: '/settings/fluid-monitoring', page: lazy(() => import('@/features/nursing/fluid/FluidRulesPage')) },
 ]
+
+function settingsRoute(tab, path = tab.href) {
+  return {
+    path,
+    component: SettingsWorkspace,
+    props: { tabs, selected: tab },
+    roles: tab.roles ?? null,
+    capabilities: tab.capabilities,
+    layout: ROUTE_LAYOUTS.APP,
+    title: `${path === root.path ? root.label : tab.label} | Hospital Management System`,
+    breadcrumbs: path === root.path ? [root] : [root, { label: tab.label, path }],
+  }
+}
+
+// Both the account menu and a bookmarked profile URL open the editor directly.
+export const settingsRoutes = [settingsRoute(profile, root.path), ...tabs.map(tab => settingsRoute(tab))]

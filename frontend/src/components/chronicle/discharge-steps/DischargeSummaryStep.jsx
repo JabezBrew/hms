@@ -83,7 +83,7 @@ const DischargeSummaryStep = ({ formData = DEFAULT_EMPTY_OBJECT, onChange, valid
           )}
 
           {prescriptionCount > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-sm text-amber-950">
+            <div className="rounded-lg border border-[var(--chronicle-amber-border)] bg-[var(--chronicle-amber-bg)] p-3 text-sm text-[var(--chronicle-amber-foreground)]">
               {prescriptionCount} discharge prescription{prescriptionCount === 1 ? '' : 's'} will create an advisory pharmacy follow-up task automatically.
             </div>
           )}

@@ -38,7 +38,7 @@ export function AppointmentDetailContent({ appointment, rustV2Mode }) {
   return (
     <>
       <BookingStages status={appointment.status} steps={rustV2Mode ? BOOKING_STEPS : LEGACY_STEPS} />
-      {(description || comments) && (
+      {!rustV2Mode && (description || comments) && (
         <dl className="space-y-3 rounded-lg border border-border bg-card p-4 text-sm">
           {description && (
             <div>

@@ -11,8 +11,16 @@ export const staffRoleOptions = [
   { value: 'billing', label: 'Billing Clerk' },
 ];
 
+export const workspaceOptions = [
+  { value: 'automatic', label: 'Automatic' },
+  ...staffRoleOptions,
+  { value: 'store_keeper', label: 'Storekeeper' },
+];
+
+export const workspaceSchema = z.enum(workspaceOptions.map(({ value }) => value));
+
 export const staffRoleLabels = Object.fromEntries(
-  staffRoleOptions.map((option) => [option.value, option.label])
+  workspaceOptions.map((option) => [option.value, option.label])
 );
 
 const staffRoleValues = staffRoleOptions.map((option) => option.value);
@@ -155,7 +163,9 @@ function validateStaffFields(data, ctx) {
 }
 
 export const staffFormSchema = staffFields.extend({ date_of_birth: dateOfBirth }).superRefine(validateStaffFields);
-export const rustStaffFormSchema = staffFields.superRefine(validateStaffFields);
+export const rustStaffFormSchema = staffFields.extend({
+  user_type: workspaceSchema.default('automatic'),
+}).superRefine(validateStaffFields);
 
 export const defaultValues = {
   email: "",
@@ -191,7 +201,6 @@ export const buildRegistrationPayload = (values, options = {}) => {
     email: normalizeText(values.email)?.toLowerCase(),
     first_name: normalizeText(values.first_name),
     last_name: normalizeText(values.last_name),
-    user_type: values.user_type,
     department: normalizeText(resolvedDepartment),
     position: normalizeText(values.position),
     hire_date: format(values.hire_date, 'yyyy-MM-dd'),
@@ -199,6 +208,7 @@ export const buildRegistrationPayload = (values, options = {}) => {
 
   if (options.includePersonalDetails !== false) {
     Object.assign(payload, {
+      user_type: values.user_type,
       phone_number: normalizeText(values.phone_number) || '',
       date_of_birth: format(values.date_of_birth, 'yyyy-MM-dd'),
       address_line1: normalizeText(values.address_line1) || '',
@@ -208,6 +218,8 @@ export const buildRegistrationPayload = (values, options = {}) => {
       postal_code: normalizeText(values.postal_code) || '',
       country: normalizeText(values.country) || '',
     });
+  } else if (values.user_type && values.user_type !== 'automatic') {
+    payload.workspace_role = values.user_type;
   }
 
   if (isUuid(selectedDepartmentValue)) {

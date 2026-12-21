@@ -1,3 +1,4 @@
+import { copySensitiveText } from '@/lib/sensitiveClipboard';
 import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -18,5 +19,5 @@ function KeyRow({ saved, locked, onRename, onDisable }) {
 }
 export function RecoveryCodes({ state }) {
   if (!state.codes.length) return null;
-  return <><p>Save these codes now. They are shown only once.</p><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(state.codes.join('\n')); state.set({ feedback: 'Recovery codes copied.' }); } catch { state.set({ feedback: 'Copy failed. Select and save the codes manually.' }); } }}>Copy codes</Button><Button type="button" variant="ghost" onClick={() => state.set({ showCodes: !state.showCodes })}>{state.showCodes ? 'Hide codes' : 'Show codes'}</Button><Button type="button" variant="ghost" onClick={() => state.set({ codes: [], showCodes: true })}>Done</Button></div>{state.showCodes && <ul aria-label="New recovery codes" className="grid gap-2 sm:grid-cols-2">{state.codes.map((code) => <li key={code} className="break-all rounded-md border p-2 font-mono text-sm">{code}</li>)}</ul>}</>;
+  return <><p>Save these codes now. They are shown only once.</p><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={async () => { try { if (!await copySensitiveText(state.codes.join('\n'))) return; state.set({ feedback: 'Recovery codes copied.' }); } catch { state.set({ feedback: 'Copy failed. Select and save the codes manually.' }); } }}>Copy codes</Button><Button type="button" variant="ghost" onClick={() => state.set({ showCodes: !state.showCodes })}>{state.showCodes ? 'Hide codes' : 'Show codes'}</Button><Button type="button" variant="ghost" onClick={() => state.set({ codes: [], showCodes: true })}>Done</Button></div>{state.showCodes && <ul aria-label="New recovery codes" className="grid gap-2 sm:grid-cols-2">{state.codes.map((code) => <li key={code} className="break-all rounded-md border p-2 font-mono text-sm">{code}</li>)}</ul>}</>;
 }

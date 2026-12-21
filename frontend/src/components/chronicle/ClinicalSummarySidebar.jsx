@@ -1,13 +1,8 @@
-import { ActiveRegimens, LatestInvestigations } from './ChartSummaryLists';
+import { ActiveRegimens, CompactProblemsList, LatestInvestigations, ObservationFlag, SummarySection } from './ChartSummaryLists';
 import { OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
-import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
-import FileWarning from 'lucide-react/dist/esm/icons/file-warning.js';
-import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
-import ArrowDownCircle from 'lucide-react/dist/esm/icons/circle-arrow-down.js';
-import ArrowUpCircle from 'lucide-react/dist/esm/icons/circle-arrow-up.js';
 import BarChart3 from 'lucide-react/dist/esm/icons/chart-column.js';
 import { cn } from "@/lib/utils";
 
@@ -33,8 +28,12 @@ const ClinicalSummarySidebar = ({
   allergies = EMPTY_ARRAY,
   problems = EMPTY_ARRAY,
   medications = EMPTY_ARRAY,
+  onProblemHistory,
   onMedicationHistory,
   onLabHistory,
+  onAddMedication,
+  onOrderLabs,
+  onRecordFluids,
   vitals = EMPTY_ARRAY,
   labResults = EMPTY_ARRAY,
   encounter,
@@ -61,16 +60,29 @@ const ClinicalSummarySidebar = ({
   const admissionId = patient?.local_data?.current_admission_id || patient?.current_admission_id;
 
   if (compact) {
+    const normalizedProblems = normalizeProblems(problems);
     return (
-      <aside aria-label="Clinical summary" style={style}
-        className="chronicle-summary chronicle-scrollbar min-h-0 flex-1 w-full divide-y overflow-y-auto overscroll-contain border-r bg-card px-4 pb-6 [overflow-wrap:anywhere]">
-        <ProblemsSection problems={problems} />
-        <ActiveRegimens medications={medications} onHistory={onMedicationHistory} />
-        <LatestInvestigations results={labResults} onHistory={onLabHistory} />
-        {clinicalPermissions.can_view_full_clinical && showFluidBalance && isAdmitted && patientId && (
-          <FluidBalanceSection patientId={patientId} admissionId={admissionId} onViewTrends={onViewFluidTrends} />
+      <aside
+        aria-label="Clinical summary"
+        style={style}
+        className={cn(
+          "chronicle-summary chronicle-scrollbar min-h-0 flex-1 w-full overflow-y-auto overscroll-contain px-3.5 pb-6 [overflow-wrap:anywhere]",
+          className,
         )}
-        {encounter && <PatientCareTeamCompact encounter={encounter} />}
+      >
+        <CompactProblemsList problems={normalizedProblems} onHistory={onProblemHistory} />
+        <ActiveRegimens medications={medications} onHistory={onMedicationHistory} onAdd={onAddMedication} />
+        <LatestInvestigations results={labResults} onHistory={onLabHistory} onAdd={onOrderLabs} />
+        {clinicalPermissions.can_view_full_clinical && showFluidBalance && isAdmitted && patientId && (
+          <FluidBalanceSection
+            compact
+            patientId={patientId}
+            admissionId={admissionId}
+            onViewTrends={onViewFluidTrends}
+            onRecordFluids={onRecordFluids}
+          />
+        )}
+        {encounter && <PatientCareTeamCompact compact encounter={encounter} />}
         {patientId && <InvoiceChronicleCard patientId={patientId} className="chart-billing" />}
       </aside>
     );
@@ -228,19 +240,6 @@ function getStableClinicalItemKey(prefix, item, index, fallbackParts = EMPTY_ARR
  */
 const ProblemsSection = ({ problems }) => {
   const normalizedProblems = normalizeProblems(problems);
-  const getSeverityColor = (severity) => {
-    switch (severity) {
-      case 'critical':
-      case 'high':
-        return 'bg-destructive';
-      case 'medium':
-      case 'moderate':
-        return 'bg-primary';
-      default:
-        return 'bg-muted-foreground';
-    }
-  };
-
   const describeProblem = (problem) => [
     problem.status && problem.status !== 'active' && problem.status,
     problem.is_primary && 'Primary',
@@ -253,7 +252,7 @@ const ProblemsSection = ({ problems }) => {
   return (
     <section>
       <header className="chart-summary-heading flex items-center justify-between mb-4">
-        <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+        <h3 className="font-heading text-sm font-semibold text-foreground">
           {normalizedProblems.some(problem => problem.status && problem.status !== 'active') ? 'Problems' : 'Active Problems'}
         </h3>
         <span className="font-mono text-xs text-primary">
@@ -271,12 +270,11 @@ const ProblemsSection = ({ problems }) => {
               key={problem.id || problem.name}
               className="flex items-start gap-2 py-1"
             >
-              <div className={cn(
-                "size-2 rounded-full mt-1.5 shrink-0",
-                getSeverityColor(problem.severity)
-              )} />
+              {['critical', 'high'].includes(problem.severity) && (
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+              )}
               <div className="min-w-0 flex-1">
-                <p className="text-foreground/90 text-sm font-medium [overflow-wrap:anywhere]">
+                <p className="text-foreground text-sm font-medium [overflow-wrap:anywhere]">
                   {problem.name}
                 </p>
                 {description && (
@@ -306,7 +304,7 @@ const MedicationsSection = ({ medications, maxVisible = 5 }) => {
   return (
     <section>
       <header className="flex items-center justify-between mb-4">
-        <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+        <h3 className="font-heading text-sm font-semibold text-foreground">
           Active Medications
         </h3>
         <span className="font-mono text-xs text-primary">
@@ -328,7 +326,7 @@ const MedicationsSection = ({ medications, maxVisible = 5 }) => {
                 key={med.id || medicationName}
                 className={cn(
                   "px-3 py-2 rounded-lg text-sm",
-                  "text-foreground/80",
+                  "text-foreground",
                   "transition-colors",
                   "flex items-center gap-2"
                 )}
@@ -343,13 +341,8 @@ const MedicationsSection = ({ medications, maxVisible = 5 }) => {
             );
           })}
           {remainingCount > 0 && (
-            <li className={cn(
-              "px-3 py-2 text-sm font-mono cursor-pointer",
-              "text-primary hover:text-primary/80 transition-colors",
-              "flex items-center gap-1"
-            )}>
+            <li className="px-3 py-2 text-sm text-muted-foreground">
               +{remainingCount} more
-              <ChevronRight className="size-3" />
             </li>
           )}
         </ul>
@@ -364,27 +357,18 @@ const MedicationsSection = ({ medications, maxVisible = 5 }) => {
 const AllergiesSection = ({ allergies }) => {
   if (!allergies || allergies.length === 0) {
     return (
-      <section className="p-4 rounded-xl bg-muted/30 border border-border">
-        <header className="flex items-center gap-2 mb-2">
-          <div className="size-5 rounded-full bg-muted flex items-center justify-center">
-            <FileWarning className="size-3 text-muted-foreground" />
-          </div>
-          <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-            Allergies
-          </h3>
-        </header>
-        <p className="text-sm text-muted-foreground">NKDA (No Known Drug Allergies)</p>
+      <section>
+        <h3 className="font-heading text-sm font-semibold text-foreground">Allergies</h3>
+        <p className="mt-1 text-sm text-muted-foreground">No allergies listed</p>
       </section>
     );
   }
 
   return (
-    <section className="p-4 rounded-xl bg-destructive/5 border border-destructive/20">
-      <header className="flex items-center gap-2 mb-3">
-        <div className="size-5 rounded-full bg-destructive/20 flex items-center justify-center">
-          <AlertTriangle className="size-3 text-destructive" />
-        </div>
-        <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-destructive">
+    <section>
+      <header className="flex items-center gap-2 mb-2">
+        <AlertTriangle className="size-4 text-destructive" aria-hidden="true" />
+        <h3 className="font-heading text-sm font-semibold text-destructive">
           Allergies
         </h3>
       </header>
@@ -397,15 +381,10 @@ const AllergiesSection = ({ allergies }) => {
           return (
             <span
               key={getStableClinicalItemKey('allergy', allergy, index, [allergyName, severity || 'allergy'])}
-              className={cn(
-                "px-2 py-1 rounded font-mono text-xs border",
-                severity === 'severe'
-                  ? "bg-destructive/20 text-destructive border-destructive/40"
-                  : "bg-destructive/10 text-destructive/90 border-destructive/30"
-              )}
+              className="badge-chronicle-rose [overflow-wrap:anywhere]"
             >
               {allergyName}
-              {severity === 'severe' && ' ⚠'}
+              {severity === 'severe' && ' · Severe'}
             </span>
           );
         })}
@@ -432,16 +411,6 @@ function formatSidebarTimestamp(timestamp, fallback = 'Recent') {
   });
 }
 
-function getAbnormalDirectionSymbol(direction) {
-  if (String(direction || '').includes('high')) {
-    return '↑';
-  }
-  if (String(direction || '').includes('low')) {
-    return '↓';
-  }
-  return '!';
-}
-
 /**
  * VitalsSection - Recent vital signs with abnormal highlighting
  */
@@ -452,7 +421,7 @@ const VitalsSection = ({ vitals = EMPTY_ARRAY, maxVisible = 6, onViewTrends }) =
     <section>
       <header className="mb-4 space-y-1">
         <div className="flex items-center justify-between">
-          <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+          <h3 className="font-heading text-sm font-semibold text-foreground">
             Recent Vitals
           </h3>
           {onViewTrends ? (
@@ -460,14 +429,14 @@ const VitalsSection = ({ vitals = EMPTY_ARRAY, maxVisible = 6, onViewTrends }) =
               variant="ghost"
               size="sm"
               onClick={onViewTrends}
-              className="h-6 px-2 font-mono text-[10px]"
+              className="px-2 text-xs pointer-coarse:h-10"
             >
               <BarChart3 className="mr-1 size-3" />
               Trends
             </Button>
           ) : null}
         </div>
-        <time className="block font-mono text-[10px] text-muted-foreground/70">
+        <time className="block font-mono text-xs text-muted-foreground">
           {visibleVitals.length ? formatSidebarTimestamp(visibleVitals[0]?.timestamp) : 'No vitals'}
         </time>
       </header>
@@ -477,27 +446,13 @@ const VitalsSection = ({ vitals = EMPTY_ARRAY, maxVisible = 6, onViewTrends }) =
           {visibleVitals.map((vital) => (
             <div
               key={vital.id || `${vital.name}-${vital.value}-${vital.timestamp || 'vital'}`}
-              className={cn(
-                "p-3 rounded-lg border",
-                vital.is_abnormal
-                  ? "bg-primary/5 border-primary/30"
-                  : "bg-card/50 border-border"
-              )}
+              className="min-w-0 py-1 [overflow-wrap:anywhere]"
             >
-              <div className={cn(
-                "font-mono text-lg",
-                vital.is_abnormal ? "text-primary" : "text-foreground"
-              )}>
-                {vital.value}
-                {vital.is_abnormal && (
-                  <span className="text-xs ml-1">
-                    {getAbnormalDirectionSymbol(vital.abnormal_direction)}
-                  </span>
-                )}
-              </div>
-              <div className="font-mono text-[10px] text-muted-foreground">
+              <div className="font-mono text-lg text-foreground">{vital.value}</div>
+              <div className="font-mono text-xs text-muted-foreground">
                 {vital.name} {vital.unit && `(${vital.unit})`}
               </div>
+              <ObservationFlag result={vital} />
             </div>
           ))}
         </div>
@@ -519,7 +474,7 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
     <section>
       <header className="mb-4 space-y-1">
         <div className="flex items-center justify-between">
-          <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+          <h3 className="font-heading text-sm font-semibold text-foreground">
             Recent Labs
           </h3>
           <span className="font-mono text-xs text-primary">
@@ -534,18 +489,13 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
       </header>
 
       {visibleResults.length > 0 ? (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border">
           {visibleResults.map((result) => (
             <li
               key={result.id || `${result.name}-${result.value}-${result.timestamp || 'lab'}`}
-              className={cn(
-                "flex items-center justify-between gap-3 rounded-lg border px-3 py-2",
-                result.is_abnormal
-                  ? "bg-amber-500/5 border-amber-500/30"
-                  : "bg-card/50 border-border"
-              )}
+              className="flex items-center justify-between gap-3 py-2"
             >
-              <div className="min-w-0 text-sm text-foreground/80">
+              <div className="min-w-0 text-sm text-foreground">
                 <p className="break-words [overflow-wrap:anywhere]">{result.name === '' ? 'Blank text' : result.name}</p>
                 {result.status && <p className="text-xs font-medium">
                   {result.verified_at && result.status === 'corrected' ? 'Corrected'
@@ -553,16 +503,13 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
                 </p>}
                 <OrderedDefinitionStatus definition={result.ordered_definition} currentLabel={result.name} />
               </div>
-              <span className={cn(
-                "min-w-0 max-w-[50%] text-right font-mono text-xs [overflow-wrap:anywhere]",
-                result.is_abnormal ? "text-amber-600" : "text-muted-foreground"
-              )}>
-                {result.value ?? 'Resulted'}
-                {result.unit ? ` ${result.unit}` : ''}
-                {result.is_abnormal && (
-                  <span className="ml-1">{getAbnormalDirectionSymbol(result.abnormal_direction)}</span>
-                )}
-              </span>
+              <div className="min-w-0 max-w-[50%] text-right [overflow-wrap:anywhere]">
+                <span className="block font-mono text-xs text-foreground">
+                  {result.value ?? 'Resulted'}
+                  {result.unit ? ` ${result.unit}` : ''}
+                </span>
+                <ObservationFlag result={result} />
+              </div>
             </li>
           ))}
         </ul>
@@ -576,18 +523,76 @@ const LabResultsSection = ({ results = EMPTY_ARRAY, maxVisible = 4 }) => {
 /**
  * FluidBalanceSection - Today's fluid balance for admitted patients
  */
-const FluidBalanceSection = ({ patientId, admissionId, onViewTrends }) => {
+const FluidBalanceSection = ({ patientId, admissionId, onViewTrends, onRecordFluids, compact = false }) => {
   const { data: fluidData, isLoading, error } = useTodayFluidBalance(patientId,
     isRustV2ApiMode() && admissionId ? { admission_case_id: admissionId } : {});
 
-  if (error) return <section role="alert"><p className="text-sm text-destructive">Today’s fluid balance is unavailable.</p></section>;
+  if (error) return <section role="alert" className={compact ? "chart-section" : undefined}><p className="text-sm text-destructive">Today’s fluid balance is unavailable.</p></section>;
+
+  const title = isRustV2ApiMode() ? 'Fluid Balance (Today, UTC)' : 'Fluid Balance (Today)';
+
+  if (compact) {
+    const trendsButton = onViewTrends ? (
+      <button type="button" className="chart-history" onClick={onViewTrends} aria-label="Fluid balance trends">
+        <BarChart3 size={13} aria-hidden="true" />
+        <span className="chart-history-label">Trends</span>
+      </button>
+    ) : null;
+
+    if (isLoading) {
+      return (
+        <SummarySection
+          title={title}
+          onAdd={onRecordFluids}
+          addLabel="Record fluid balance"
+          extraAction={trendsButton}
+        >
+          <div className="animate-pulse">
+            <div className="h-12 rounded-lg bg-muted" />
+          </div>
+        </SummarySection>
+      );
+    }
+
+    const intake = fluidData?.total_intake || 0;
+    const output = fluidData?.total_output || 0;
+    const balance = fluidData?.balance || (intake - output);
+    const hasEntries = intake !== 0 || output !== 0;
+
+    return (
+      <SummarySection
+        title={title}
+        onAdd={onRecordFluids}
+        addLabel="Record fluid balance"
+        extraAction={trendsButton}
+      >
+        <dl className="chart-fluid-strip">
+          <div className="chart-fluid-cell">
+            <dt>Intake</dt>
+            <dd>{intake}<small> ml</small></dd>
+          </div>
+          <div className="chart-fluid-cell">
+            <dt>Output</dt>
+            <dd>{output}<small> ml</small></dd>
+          </div>
+          <div className="chart-fluid-cell" data-balance={balance > 0 ? 'positive' : balance < 0 ? 'negative' : 'neutral'}>
+            <dt>Net</dt>
+            <dd>{balance > 0 ? '+' : ''}{balance}<small> ml</small></dd>
+          </div>
+        </dl>
+        {!hasEntries && (
+          <p className="chart-empty-text mt-1.5">No fluid entries recorded today</p>
+        )}
+      </SummarySection>
+    );
+  }
 
   if (isLoading) {
     return (
       <section>
         <header className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+            <h3 className="font-heading text-sm font-semibold text-foreground">
               Fluid Balance
             </h3>
             {onViewTrends ? (
@@ -595,7 +600,7 @@ const FluidBalanceSection = ({ patientId, admissionId, onViewTrends }) => {
                 variant="ghost"
                 size="sm"
                 onClick={onViewTrends}
-                className="h-6 px-2 font-mono text-[10px]"
+                className="px-2 text-xs pointer-coarse:h-10"
               >
                 <BarChart3 className="mr-1 size-3" />
                 Trends
@@ -618,7 +623,7 @@ const FluidBalanceSection = ({ patientId, admissionId, onViewTrends }) => {
     <section>
       <header className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+          <h3 className="font-heading text-sm font-semibold text-foreground">
             {isRustV2ApiMode() ? 'Fluid Balance (Today, UTC)' : 'Fluid Balance (Today)'}
           </h3>
           {onViewTrends ? (
@@ -626,73 +631,35 @@ const FluidBalanceSection = ({ patientId, admissionId, onViewTrends }) => {
               variant="ghost"
               size="sm"
               onClick={onViewTrends}
-              className="h-6 px-2 font-mono text-[10px]"
+              className="px-2 text-xs pointer-coarse:h-10"
             >
               <BarChart3 className="mr-1 size-3" />
               Trends
             </Button>
           ) : null}
         </div>
-        <Droplet className="size-3.5 text-sky-500" />
       </header>
 
-      <div className="grid grid-cols-3 gap-2 [&>div]:px-1.5">
-        {/* Intake */}
-        <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/20">
-          <div className="flex items-center gap-1 mb-1">
-            <ArrowDownCircle className="size-3 text-sky-500" />
-            <span className="font-mono text-[10px] text-sky-600">IN</span>
-          </div>
-          <div className="font-mono text-sm font-medium text-sky-600">
-            {intake}
-            <span className="text-[10px] ml-0.5">ml</span>
-          </div>
+      <dl className="grid grid-cols-3 divide-x divide-border text-sm [overflow-wrap:anywhere]">
+        <div className="px-1.5">
+          <dt className="text-muted-foreground">Intake</dt>
+          <dd className="font-mono">{intake} ml</dd>
         </div>
-
-        {/* Output */}
-        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-          <div className="flex items-center gap-1 mb-1">
-            <ArrowUpCircle className="size-3 text-amber-500" />
-            <span className="font-mono text-[10px] text-amber-600">OUT</span>
-          </div>
-          <div className="font-mono text-sm font-medium text-amber-600">
-            {output}
-            <span className="text-[10px] ml-0.5">ml</span>
-          </div>
+        <div className="px-1.5">
+          <dt className="text-muted-foreground">Output</dt>
+          <dd className="font-mono">{output} ml</dd>
         </div>
-
-        {/* Balance */}
-        <div className={cn(
-          "p-3 rounded-lg border",
-          balance > 0 && "bg-emerald-500/10 border-emerald-500/20",
-          balance < 0 && "bg-rose-500/10 border-rose-500/20",
-          balance === 0 && "bg-muted border-border"
-        )}>
-          <div className="flex items-center gap-1 mb-1">
-            <Droplet className={cn(
-              "size-3",
-              balance > 0 && "text-emerald-500",
-              balance < 0 && "text-rose-500",
-              balance === 0 && "text-muted-foreground"
-            )} />
-            <span className={cn(
-              "font-mono text-[10px]",
-              balance > 0 && "text-emerald-600",
-              balance < 0 && "text-rose-600",
-              balance === 0 && "text-muted-foreground"
-            )}>BAL</span>
-          </div>
-          <div className={cn(
-            "font-mono text-sm font-medium",
-            balance > 0 && "text-emerald-600",
-            balance < 0 && "text-rose-600",
-            balance === 0 && "text-muted-foreground"
+        <div className="px-1.5">
+          <dt className="text-muted-foreground">Net</dt>
+          <dd className={cn(
+            "font-mono",
+            balance > 0 && "text-[var(--chronicle-emerald-foreground)]",
+            balance < 0 && "text-destructive"
           )}>
-            {balance > 0 ? '+' : ''}{balance}
-            <span className="text-[10px] ml-0.5">ml</span>
-          </div>
+            {balance > 0 ? '+' : ''}{balance} ml
+          </dd>
         </div>
-      </div>
+      </dl>
 
       {/* No data message */}
       {intake === 0 && output === 0 && (
@@ -715,8 +682,9 @@ const MiniClinicalSummary = ({ allergies = EMPTY_ARRAY, problems = EMPTY_ARRAY }
       {/* Allergies - Always visible */}
       {allergies.length > 0 ? (
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-destructive">
-            Allergies:
+          <span className="inline-flex items-center gap-1 text-sm font-semibold text-destructive">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            Allergies
           </span>
           {allergies.map((allergy, index) => {
             const allergyName = getAllergyName(allergy);
@@ -724,7 +692,7 @@ const MiniClinicalSummary = ({ allergies = EMPTY_ARRAY, problems = EMPTY_ARRAY }
             return (
               <span
                 key={getStableClinicalItemKey('allergy-mini', allergy, index, [allergyName])}
-                className="badge-chronicle-rose text-[10px]"
+                className="badge-chronicle-rose [overflow-wrap:anywhere]"
               >
                 {allergyName}
               </span>
@@ -732,23 +700,19 @@ const MiniClinicalSummary = ({ allergies = EMPTY_ARRAY, problems = EMPTY_ARRAY }
           })}
         </div>
       ) : (
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-            NKDA
-          </span>
-        </div>
+        <p className="text-sm text-muted-foreground">No allergies listed</p>
       )}
 
       {/* Top Problems */}
       {topProblems.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Dx:
           </span>
           {topProblems.map((problem, index) => (
             <span
               key={typeof problem === 'string' ? problem : problem.id || problem.name}
-              className="text-xs text-foreground/80"
+              className="text-xs text-foreground"
             >
               {typeof problem === 'string' ? problem : problem.name}
               {index < topProblems.length - 1 && ','}

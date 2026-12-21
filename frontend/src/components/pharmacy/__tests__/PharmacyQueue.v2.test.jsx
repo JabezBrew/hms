@@ -11,7 +11,9 @@ const refetch = vi.fn();
 const bulkDispense = vi.fn();
 const dispenseMedication = vi.fn();
 let client;
-const actor = { id: 'actor-1', facilityCode: 'HMS', accessContext: { facility_id: 'facility-1', active_profile: 'pharmacy-1' }, adminAccess: { capabilities: ['pharmacy.dispense'] } };
+const actor = { id: 'actor-1', facilityCode: 'HMS',
+  accessContext: { facility_id: 'facility-1', active_profile: 'pharmacy-1', features: ['pharmacy', 'patients'], patient_visibility: ['demographics', 'prescription'] },
+  adminAccess: { capabilities: ['pharmacy.dispense', 'patient.demographics.view'] } };
 function renderQueue(user = actor) { return render(<AuthContext.Provider value={{ user }}><QueryClientProvider client={client}><PharmacyQueue /></QueryClientProvider></AuthContext.Provider>); }
 vi.mock('@/features/pharmacy/api/dispensingLocations', async (original) => ({ ...(await original()), getDispensingLocations: vi.fn() }));
 
@@ -49,16 +51,15 @@ vi.mock('@/features/nursing/hooks', () => ({
   }),
 }));
 
-vi.mock('@/components/patients/PatientContextPanel', () => ({
-  default: () => null,
-}));
-
 describe('PharmacyQueue Rust V2 dispensing controls', () => {
   beforeEach(() => { client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); getDispensingLocations.mockResolvedValue({ data: [{ id: 'location-one', name: 'Main pharmacy', code: 'PHARM' }], page: { limit: 25, has_next: false, next_cursor: null } }); });
   afterEach(() => {
     client.clear();
     delete window.__HMS_RUNTIME_CONFIG__;
     delete pendingMedication.inventory_item_id;
+    delete pendingMedication.patient_allergies;
+    delete pendingMedication.patient_problems;
+    delete pendingMedication.patient_medications;
     delete pendingMedication.prn_policy; pendingMedication.frequency = 'TDS';
     delete pendingMedication.inventory_item_name; delete pendingMedication.inventory_item_code; delete pendingMedication.inventory_item_unit;
     vi.clearAllMocks();
@@ -93,6 +94,23 @@ describe('PharmacyQueue Rust V2 dispensing controls', () => {
       screen.queryByText(/dispense one medication at a time/i),
     ).not.toBeInTheDocument();
   });
+
+  it('keeps supplied allergies and medications but hides problems on the selected row', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
+    pendingMedication.patient_allergies = ['Sample allergen'];
+    pendingMedication.patient_problems = ['Sample problem'];
+    pendingMedication.patient_medications = ['Sample treatment'];
+    const user = userEvent.setup();
+    renderQueue();
+    await user.click(screen.getByRole('button', { name: 'Patient' }));
+    const context = screen.getByRole('region', { name: 'Patient details' });
+    expect(context).toHaveTextContent('Sample allergen');
+    expect(screen.queryByText(/Sample problem/)).not.toBeInTheDocument();
+    expect(context).toHaveTextContent('Sample treatment');
+    await user.click(screen.getByRole('button', { name: 'All Medications' }));
+    expect(context).not.toBeInTheDocument();
+  });
+
   it('shows the explicit PRN stock basis and prevents another issue after an uncertain save', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     pendingMedication.inventory_item_id = 'stock-one';

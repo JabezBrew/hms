@@ -16,6 +16,7 @@ import {
   useInpatientIntake,
   useOutpatientIntake,
 } from '@/features/care-areas/hooks/useCareAreaQueries';
+import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess';
 import { patientsApi } from '@/features/patients/api';
 import {
   usePatientIdentityLookup,
@@ -24,6 +25,7 @@ import {
 } from '@/features/patients/hooks/usePatientQueries';
 import { useAuth } from '@/lib/auth';
 import { PageHeader } from '@/shared/components/page/PageHeader';
+import { PageState } from '@/shared/components/page/PageState';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { createReturnToLocation } from '@/shared/lib/returnTo';
@@ -43,16 +45,6 @@ const EMPTY_FORM = {
 };
 
 const LOOKUP_ID_PARAM = 'lookup_id';
-const CLINICAL_ROLES = new Set([
-  'admin',
-  'doctor',
-  'nurse',
-  'head_nurse',
-  'nurse_practitioner',
-  'inpatient_doctor',
-  'practitioner',
-  'physician',
-]);
 
 function formatStatus(candidate) {
   const record = String(candidate?.record_status || 'registered').replaceAll('_', ' ');
@@ -84,71 +76,69 @@ function PatientLookupForm({
   onSubmit,
 }) {
   return (
-    <section className="rounded-lg border border-border bg-card p-4">
-      <form className="space-y-3" onSubmit={onSubmit}>
+    <form className="min-w-0 space-y-3" onSubmit={onSubmit}>
+      <div className="space-y-2">
+        <Label htmlFor="patient-code">MRN / Hospital Number</Label>
+        <Input
+          id="patient-code"
+          value={form.patient_code}
+          onChange={(event) => onFieldChange('patient_code', event.target.value)}
+          autoComplete="off"
+        />
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
         <div className="space-y-2">
-          <Label htmlFor="patient-code">MRN / Hospital Number</Label>
+          <Label htmlFor="first-name">First name</Label>
           <Input
-            id="patient-code"
-            value={form.patient_code}
-            onChange={(event) => onFieldChange('patient_code', event.target.value)}
+            id="first-name"
+            value={form.first_name}
+            onChange={(event) => onFieldChange('first_name', event.target.value)}
             autoComplete="off"
           />
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
-          <div className="space-y-2">
-            <Label htmlFor="first-name">First name</Label>
-            <Input
-              id="first-name"
-              value={form.first_name}
-              onChange={(event) => onFieldChange('first_name', event.target.value)}
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="last-name">Last name</Label>
-            <Input
-              id="last-name"
-              value={form.last_name}
-              onChange={(event) => onFieldChange('last_name', event.target.value)}
-              autoComplete="off"
-            />
-          </div>
+        <div className="space-y-2">
+          <Label htmlFor="last-name">Last name</Label>
+          <Input
+            id="last-name"
+            value={form.last_name}
+            onChange={(event) => onFieldChange('last_name', event.target.value)}
+            autoComplete="off"
+          />
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
-          <div className="space-y-2">
-            <Label htmlFor="date-of-birth">Date of birth</Label>
-            <Input
-              id="date-of-birth"
-              type="date"
-              value={form.date_of_birth}
-              onChange={(event) => onFieldChange('date_of_birth', event.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="sex">Sex</Label>
-            <Select value={form.sex} onValueChange={(value) => onFieldChange('sex', value)}>
-              <SelectTrigger id="sex" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="female">Female</SelectItem>
-                <SelectItem value="male">Male</SelectItem>
-                <SelectItem value="other">Other</SelectItem>
-                <SelectItem value="unknown">Unknown</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
+        <div className="space-y-2">
+          <Label htmlFor="date-of-birth">Date of birth</Label>
+          <Input
+            id="date-of-birth"
+            type="date"
+            value={form.date_of_birth}
+            onChange={(event) => onFieldChange('date_of_birth', event.target.value)}
+          />
         </div>
-        <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          Use an MRN or a date of birth with either name.
+        <div className="space-y-2">
+          <Label htmlFor="sex">Sex</Label>
+          <Select value={form.sex} onValueChange={(value) => onFieldChange('sex', value)}>
+            <SelectTrigger id="sex" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="female">Female</SelectItem>
+              <SelectItem value="male">Male</SelectItem>
+              <SelectItem value="other">Other</SelectItem>
+              <SelectItem value="unknown">Unknown</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-        <Button type="submit" className="w-full" disabled={lookupDisabled || lookupPending}>
-          <Search className="size-4" />
-          Check for Existing Patient
-        </Button>
-      </form>
-    </section>
+      </div>
+      <p id="lookup-help" className="text-sm text-muted-foreground">
+        Use an MRN or a date of birth with either name.
+      </p>
+      <Button type="submit" aria-describedby="lookup-help" className="w-full" disabled={lookupDisabled || lookupPending}>
+        <Search aria-hidden="true" className="size-4" />
+        {lookupPending ? 'Checking records…' : 'Check for Existing Patient'}
+      </Button>
+    </form>
   );
 }
 
@@ -186,26 +176,26 @@ function MatchingRecordsPanel({
   const { status } = lookupState;
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="border-b border-border px-4 py-3">
+    <div className="min-w-0">
+      <div className="border-b border-border pb-2">
         <h2
           ref={status === 'ready' ? focusLookupResults : null}
           tabIndex={-1}
-          className="scroll-mt-4 scroll-mb-40 text-base font-semibold focus-visible:outline-ring"
+          className="scroll-mt-4 scroll-mb-40 font-heading text-base font-semibold focus-visible:outline-ring"
         >
           Matching Records{status === 'ready' && ` (${candidates.length})`}
         </h2>
       </div>
       {status === 'restoring' ? (
-        <p className="px-4 py-8 text-sm text-muted-foreground">Restoring lookup results...</p>
+        <PageState variant="loading" title="Restoring lookup results" fullHeight={false} className="px-0 py-3 sm:px-0 sm:py-3">
+          <p aria-hidden="true" className="text-sm text-muted-foreground">Restoring lookup results…</p>
+        </PageState>
       ) : status === 'expired' ? (
-        <p className="px-4 py-8 text-sm text-muted-foreground">
-          Lookup expired. Run the check again.
-        </p>
+        <PageState variant="error" title="Lookup expired" description="Run the check again." fullHeight={false} />
       ) : status === 'idle' ? (
-        <p className="px-4 py-8 text-sm text-muted-foreground">Check for an existing record before registering a patient.</p>
+        <p className="py-3 text-sm text-muted-foreground">Check for an existing record before registering a patient.</p>
       ) : candidates.length === 0 ? (
-        <p className="px-4 py-8 text-sm text-muted-foreground">
+        <p className="py-3 text-sm text-muted-foreground">
           {lookupState.registrationDetailsAvailable
             ? 'No matching records. Continue new registration with the details entered.'
             : 'No matching records. Provide both names and a date of birth to register.'}
@@ -215,7 +205,7 @@ function MatchingRecordsPanel({
           {candidates.map((candidate) => {
             const action = onUseCandidate.getActionState(candidate);
             return (
-              <li key={candidateId(candidate)} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+              <li key={candidateId(candidate)} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
                 <div className="min-w-0 flex-auto basis-56 space-y-1">
                   <div className="flex flex-wrap items-baseline gap-x-3">
                     <span className="font-medium [overflow-wrap:anywhere]">{candidate.display_name}</span>
@@ -232,21 +222,19 @@ function MatchingRecordsPanel({
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
                       disabled={isBusy}
                       onClick={() => onOpenChronicle(action.canonicalId || candidateId(candidate))}
                     >
-                      <FileText className="size-4" />
+                      <FileText aria-hidden="true" className="size-4" />
                       Open Chronicle
                     </Button>
                   ) : null}
                   <Button
                     type="button"
-                    size="sm"
                     disabled={isBusy || !canStartCareContext || action.disabled}
                     onClick={() => onUseCandidate.handle(candidate)}
                   >
-                    <ArrowRight className="size-4" />
+                    <ArrowRight aria-hidden="true" className="size-4" />
                     {action.label}
                   </Button>
                 </div>
@@ -280,9 +268,9 @@ function NewPatientRegistrationPanel({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-card p-4">
+    <div className="space-y-3 border-t border-border pt-4">
       <div>
-        <h2 className="text-base font-semibold">New Patient Registration</h2>
+        <h2 className="font-heading text-base font-semibold">New Patient Registration</h2>
         <p className="text-sm text-muted-foreground">
           {!hasRequiredDetails
             ? 'Re-enter identity details before registering a new record.'
@@ -320,9 +308,10 @@ function NewPatientRegistrationPanel({
       <Button
         type="button"
         disabled={isBusy || !hasRequiredDetails || !canStartCareContext}
+        className="h-auto min-h-10 max-w-full whitespace-normal"
         onClick={onRegister}
       >
-        <UserPlus className="size-4" />
+        <UserPlus aria-hidden="true" className="size-4" />
         {candidates.length > 0 ? 'Register New Distinct Patient' : 'Continue New Registration'}
       </Button>
     </div>
@@ -387,7 +376,7 @@ function useFindOrRegisterPatientWorkflow() {
     || outpatientIntake.isPending
     || inpatientIntake.isPending
     || emergencyIntake.isPending;
-  const canOpenChronicle = CLINICAL_ROLES.has(user?.role);
+  const canOpenChronicle = patientAliasOpensChronicle(user);
   const returnTo = createReturnToLocation({ pathname: location.pathname, search: location.search });
 
   const lookupDisabled = useMemo(() => {
@@ -585,7 +574,6 @@ function useFindOrRegisterPatientWorkflow() {
     },
     header: {
       title: intentLabel ? `${intentLabel} Patient Intake` : 'Find or Register Patient',
-      description: 'Search first to avoid duplicate records. New patients do not need an MRN.',
       onPatientDirectory: () => navigate('/patients'),
     },
     lookupForm: {
@@ -639,7 +627,6 @@ export default function FindOrRegisterPatientPage() {
       {workflow.pageMeta}
       <PageHeader
         title={workflow.header.title}
-        description={workflow.header.description}
         actions={(
           <Button
             type="button"
@@ -652,7 +639,7 @@ export default function FindOrRegisterPatientPage() {
         )}
       />
 
-      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-start gap-4 px-4 py-4 @min-[52rem]:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className="grid w-full grid-cols-1 items-start gap-5 px-4 py-4 sm:px-6 @min-[52rem]:grid-cols-[21rem_minmax(0,1fr)]">
         <PatientLookupForm
           form={workflow.lookupForm.form}
           lookupDisabled={workflow.lookupForm.lookupDisabled}
@@ -661,7 +648,7 @@ export default function FindOrRegisterPatientPage() {
           onSubmit={workflow.lookupForm.onSubmit}
         />
 
-        <section className="min-w-0 space-y-4">
+        <section className="min-w-0 space-y-4 @min-[52rem]:border-l @min-[52rem]:border-border @min-[52rem]:pl-5">
           <IntakeContextWarnings
             canStartInpatient={workflow.contextWarnings.canStartInpatient}
             canStartOutpatient={workflow.contextWarnings.canStartOutpatient}

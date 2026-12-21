@@ -570,23 +570,29 @@ pub async fn delete_problem_artifact_link(
     operation_id = "getPatientPharmacyClinicalContext",
     tag = "clinical",
     security(("bearerAuth" = [])),
-    params(("patient_id" = Uuid, Path, description = "Patient id")),
+    params(("patient_id" = Uuid, Path, description = "Patient id"), hms_domain::clinical::PharmacyContextQuery),
     responses(
         (status = 200, description = "Pharmacy clinical context", body = ObjectResponse<PharmacyClinicalContext>),
         (status = 401, description = "Authentication required", body = ApiErrorResponse),
         (status = 403, description = "Patient access denied", body = ApiErrorResponse),
-        (status = 404, description = "Patient not found", body = ApiErrorResponse)
+        (status = 404, description = "Patient or order not found", body = ApiErrorResponse)
     )
 )]
 pub async fn get_pharmacy_clinical_context(
     State(state): State<AppState>,
-    RequestContext(user): RequestContext,
+    network: crate::extractors::NetworkContext,
+    Query(query): Query<hms_domain::clinical::PharmacyContextQuery>,
     Path(patient_id): Path<Uuid>,
 ) -> Result<Json<ObjectResponse<PharmacyClinicalContext>>, ApiError> {
     Ok(Json(
         state
             .clinical_service()
-            .pharmacy_clinical_context(&user, patient_id)
+            .pharmacy_clinical_context(
+                &network.context,
+                patient_id,
+                query.prescription_id,
+                network.authorization_deadline,
+            )
             .await?,
     ))
 }
@@ -945,6 +951,37 @@ pub async fn list_chart_entries(
         state
             .clinical_service()
             .list_chart_entries(&user, patient_id, query)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v2/patients/{patient_id}/clinical/observation-rounds",
+    operation_id = "postPatientObservationRound",
+    tag = "clinical",
+    security(("bearerAuth" = [])),
+    params(("patient_id" = Uuid, Path, description = "Patient id")),
+    request_body = hms_domain::clinical::CreateObservationRoundRequest,
+    responses(
+        (status = 200, description = "All measurements recorded in one round", body = ObjectResponse<Vec<ChartEntryListItem>>),
+        (status = 400, description = "Invalid measurements or context", body = ApiErrorResponse),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Patient access denied", body = ApiErrorResponse),
+        (status = 404, description = "Patient or visit not found", body = ApiErrorResponse),
+        (status = 409, description = "Round could not be confirmed", body = ApiErrorResponse)
+    )
+)]
+pub async fn create_observation_round(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+    Path(patient_id): Path<Uuid>,
+    Json(payload): Json<hms_domain::clinical::CreateObservationRoundRequest>,
+) -> Result<Json<ObjectResponse<Vec<ChartEntryListItem>>>, ApiError> {
+    Ok(Json(
+        state
+            .clinical_service()
+            .create_observation_round(&user, patient_id, payload)
             .await?,
     ))
 }

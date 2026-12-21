@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { featureRoutes } from './featureRoutes'
-import { ROUTE_LAYOUTS, SIDEBARS, requiredFeaturesForRoute, validateRoutes } from './routeTypes'
+import { ROUTE_LAYOUTS, requiredFeaturesForRoute, validateRoutes } from './routeTypes'
 
 
 describe('featureRoutes', () => {
@@ -10,6 +10,7 @@ describe('featureRoutes', () => {
       expect(route.component).toBeTruthy()
       expect(route.layout).toBeTruthy()
       expect(route.roles).not.toBeUndefined()
+      expect(route).not.toHaveProperty('sidebar')
     })
   })
 
@@ -127,8 +128,9 @@ describe('featureRoutes', () => {
       expect.arrayContaining(['patient_registration'])
     )
     expect(routesByPath.get('/my-work')?.roles).toEqual(
-      expect.arrayContaining(['admin', 'doctor', 'nurse'])
+      expect.arrayContaining(['doctor', 'nurse'])
     )
+    expect(routesByPath.get('/my-work').roles).not.toContain('admin')
     expect(routesByPath.get('/care-areas/outpatient')?.features).toEqual(
       expect.arrayContaining(['outpatient_encounters'])
     )
@@ -187,9 +189,9 @@ describe('featureRoutes', () => {
     )
     expect(routesByPath.get('/system/ops')?.roles).toEqual([])
     expect(routesByPath.get('/system/ops')?.capabilities).toEqual(['system.ops.view'])
-    expect(routesByPath.get('/charts/templates')?.features).toEqual(
-      expect.arrayContaining(['clinical_notes'])
-    )
+    for (const path of ['/charts/templates', '/charts/builder', '/charts/builder/:id']) {
+      expect(routesByPath.has(path)).toBe(false)
+    }
     if (routesByPath.has('/ward-board')) {
       expect(routesByPath.get('/ward-board')?.features).toEqual(
         expect.arrayContaining([
@@ -214,7 +216,10 @@ describe('featureRoutes', () => {
       )
     }
     expect(routesByPath.has('/workflows/ward-round')).toBe(false)
-    expect(routesByPath.get('/workflows/discharge')?.rustV2Supported).toBe(false)
+    expect(routesByPath.has('/workflows/discharge')).toBe(false)
+    expect(routesByPath.has('/admin/organization/leadership-roles')).toBe(false)
+    expect(routesByPath.has('/dashboard/doctor')).toBe(false)
+    expect(routesByPath.has('/dashboard/provider')).toBe(false)
     expect(routesByPath.has('/patients/:id/ward-round')).toBe(false)
   })
 
@@ -230,40 +235,28 @@ describe('featureRoutes', () => {
     ])).toThrow(/capabilities must be an array/)
   })
 
-  it('accepts known sidebar metadata', () => {
-    expect(() => validateRoutes([
-      {
-        path: '/patients',
-        component: () => null,
-        roles: null,
-        features: ['patient_registration'],
-        layout: ROUTE_LAYOUTS.APP,
-        sidebar: SIDEBARS.PATIENTS,
-      },
-    ])).not.toThrow()
-  })
-
-  it('fails closed for unknown sidebar metadata', () => {
-    expect(() => validateRoutes([
-      {
-        path: '/patients',
-        component: () => null,
-        roles: null,
-        layout: ROUTE_LAYOUTS.APP,
-        sidebar: 'unknown-sidebar',
-      },
-    ])).toThrow(/invalid sidebar/)
-  })
-
-  it('allows app routes to omit sidebar metadata for global fallback', () => {
-    expect(() => validateRoutes([
-      {
-        path: '/dashboard/provider',
-        component: () => null,
-        roles: null,
-        layout: ROUTE_LAYOUTS.APP,
-      },
-    ])).not.toThrow()
+  it('uses the combined pharmacy or inventory permission gate only for the V2 transfer list', async () => {
+    const runtime = window.__HMS_RUNTIME_CONFIG__
+    try {
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+      vi.resetModules()
+      const { featureRoutes: rustRoutes } = await import('./featureRoutes')
+      const transfer = rustRoutes.find(route => route.path === '/inventory/transfers')
+      expect(transfer.roles).toEqual([])
+      expect(transfer.capabilities).toEqual([
+        'inventory.view', 'inventory.manage', 'pharmacy.dispense', 'controlled_substance.manage',
+      ])
+      expect(transfer.features).toEqual([])
+      expect(requiredFeaturesForRoute(transfer.path)).toEqual([])
+      expect(requiredFeaturesForRoute('/inventory/transfers/new')).toEqual(['inventory'])
+      expect(requiredFeaturesForRoute('/inventory/items')).toEqual(['inventory'])
+      expect(() => validateRoutes(rustRoutes)).not.toThrow()
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' }
+      expect(requiredFeaturesForRoute(transfer.path)).toEqual(['inventory'])
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = runtime
+      vi.resetModules()
+    }
   })
 
   it.each([

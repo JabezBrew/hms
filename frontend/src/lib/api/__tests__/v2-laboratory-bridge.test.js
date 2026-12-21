@@ -67,6 +67,55 @@ describe('Rust V2 laboratory bridge', () => {
     expect(list.results[0]).not.toHaveProperty('clinical_notes');
   });
 
+  it('keeps identity and verified same-test history on the exact order detail only', async () => {
+    const context = {
+      patient_name: 'Synthetic laboratory patient', date_of_birth: '1990-05-02', sex: 'female',
+      ward_name: 'Synthetic ward', bed_number: 'B1', clinic_name: null, ordering_clinician: 'Synthetic clinician',
+      prior_results: [{ test_id: 'test-1', value: '4.1', unit: 'mmol/L', verified_at: '2026-05-10T12:00:00Z' }],
+    };
+    const order = {
+      id: 'order-1', patient_id: 'patient-1', patient_code: 'SYN-MRN', status: 'ordered', priority: 'urgent',
+      ordered_at: '2026-05-12T08:00:00Z', order_tests: [orderedTestFixture('test-1')], patient_context: context,
+    };
+    globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: order }))
+      .mockResolvedValueOnce(jsonResponse({ data: [order], page: { limit: 25 } }))
+      .mockResolvedValueOnce(jsonResponse({ data: order }));
+
+    const signal = new AbortController().signal;
+    await expect(laboratoryApi.getLabOrder(order.id, { signal })).resolves.toMatchObject({
+      patient_name: context.patient_name, patient_mrn: order.patient_code, patient_context: context,
+    });
+    expect(globalThis.fetch.mock.calls[0][1].signal).toBe(signal);
+    const list = await laboratoryApi.getLabOrders();
+    expect(list.results[0]).not.toHaveProperty('patient_context');
+    expect(list.results[0].patient_name).toBe(order.patient_code);
+    const created = await laboratoryApi.createLabOrder({ patient: order.patient_id, tests: ['test-1'] });
+    expect(created).not.toHaveProperty('patient_context');
+    expect(globalThis.fetch.mock.calls.map(([url]) => new URL(url).pathname + new URL(url).search)).toEqual([
+      '/api/v2/laboratory/orders/order-1', '/api/v2/laboratory/orders?limit=25', '/api/v2/laboratory/orders',
+    ]);
+  });
+
+  it('rejects mixed, repeated, unverified, non-prior and unrelated history before admission', async () => {
+    const prior = { test_id: 'test-1', value: '4.1', unit: null, verified_at: '2026-05-10T12:00:00Z' };
+    const orderedAt = '2026-05-12T08:00:00Z';
+    for (const history of [[{ ...prior, test_id: 'test-2' }], [prior, prior], [{ ...prior, verified_at: null }],
+      [{ ...prior, verified_at: orderedAt }], [{ ...prior, chart_notes: 'private-marker' }]]) {
+      const order = {
+        id: 'order-1', patient_id: 'patient-1', ordered_at: orderedAt,
+        order_tests: [orderedTestFixture('test-1'), orderedTestFixture('test-3')],
+        patient_context: {
+          patient_name: 'private-marker', date_of_birth: '1990-05-02', sex: 'female', ward_name: null,
+          bed_number: null, clinic_name: null, ordering_clinician: null, prior_results: history,
+        },
+      };
+      globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: order }));
+      await expect(laboratoryApi.getLabOrder(order.id)).rejects.toMatchObject({
+        data: { error: { code: 'laboratory_observation_unavailable' } },
+      });
+    }
+  });
+
   it('admits panel provenance only on exact order detail and preserves explicit unknown', async () => {
     const testId = '00000000-0000-4000-a000-000000000001';
     const selection = {

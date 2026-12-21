@@ -1,10 +1,12 @@
 import './workspace.css'
+import { prepareHistory } from './app/privateHistory'
 import { startSessionBoot } from './app/sessionBoot.js'
 import { isOpsDashboardHost } from './features/ops/host.js'
 export { default } from './App.jsx'
 
 const RUM_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on'])
 
+prepareHistory()
 startSessionBoot(window.location.pathname)
 
 function runAfterStartup(callback, delay = 12000) {

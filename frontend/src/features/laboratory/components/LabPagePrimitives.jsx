@@ -97,7 +97,7 @@ export function LabSearchField({
         placeholder={placeholder}
         value={value}
         onChange={onChange}
-        className="h-10 pl-10 font-mono text-sm"
+        className="pl-10"
       />
     </div>
   );
@@ -118,21 +118,21 @@ export function LabEmptyState({
       description={description}
       action={action}
       fullHeight={false}
-      className={cn('min-h-[320px] bg-transparent px-4 py-16', className)}
+      className={cn('bg-transparent px-4 py-8', className)}
     />
   );
 }
 
 export function LabTableSkeleton({ rows = 6, className }) {
   return (
-    <div className={cn('space-y-3 rounded-lg border border-border bg-card/50 p-4', className)}>
+    <PageState variant="loading" fullHeight={false} className={cn('space-y-3 p-0 sm:p-0', className)}>
       <Skeleton className="h-10 w-full rounded-lg" />
       {Array.from({ length: rows }).map((_, index) => (
         <Skeleton key={index} className="h-14 w-full rounded-lg" />
       ))}
-    </div>
+    </PageState>
   );
 }
 
 export const labTableClassName = 'min-w-[1120px] rounded-lg bg-card/70';
-export const labTableHeaderClassName = 'border-b border-border bg-muted/50 font-mono uppercase tracking-widest';
+export const labTableHeaderClassName = 'border-b border-border bg-muted font-heading text-sm font-medium';

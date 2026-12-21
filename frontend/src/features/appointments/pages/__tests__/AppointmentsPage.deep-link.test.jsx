@@ -1,12 +1,20 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Link, MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { referralsApi } from '@/features/referrals/api';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import AppointmentsPage from '../AppointmentsPage';
+
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({
+  useReadOnlyMode: () => ({ isReadOnly: false }),
+}));
+
+vi.mock('@/hooks/useSystemQueries', () => ({
+  useSystemCapabilities: () => ({ data: { features: { appointments: true, referrals: true, department_rosters: true } } }),
+}));
 
 vi.mock('@/features/appointments/components/AppointmentList', () => ({
   default: () => <div>Appointment list</div>,
@@ -51,8 +59,9 @@ const useSchedulingSessionsMock = vi.fn((params = {}) => ({
   isLoading: false,
 }));
 
+const blockTime = vi.fn();
 vi.mock('@/features/appointments/hooks', () => ({
-  useCreateSchedulingException: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  useCreateSchedulingException: () => ({ isPending: false, mutateAsync: blockTime }),
   useCreateSchedulingSession: () => ({ isPending: false, mutateAsync: vi.fn() }),
   useSchedulingExceptions: () => ({ data: [], isLoading: false }),
   useSchedulingServices: () => ({ data: [], isLoading: false }),
@@ -92,6 +101,7 @@ const targetWaitlistEntry = {
 };
 
 beforeEach(() => {
+  blockTime.mockReset();
   referralsApi.getClinicWaitlistEntry.mockReset().mockResolvedValue(targetWaitlistEntry);
   referralsApi.getClinicWaitlistPage.mockReset().mockResolvedValue({
     data: [firstWaitlistEntry, targetWaitlistEntry],
@@ -103,7 +113,7 @@ vi.mock('@/shared/hooks/usePageMeta', () => ({
   usePageMeta: () => null,
 }));
 
-function renderAppointmentsPage(initialEntry) {
+function renderAppointmentsPage(initialEntry, actor = {}, controls = null) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -113,8 +123,9 @@ function renderAppointmentsPage(initialEntry) {
 
   const pageForActor = (id) => (
     <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={{ user: { id } }}>
+      <AuthContext.Provider value={{ user: { id, ...actor } }}>
         <MemoryRouter initialEntries={[initialEntry]}>
+          {controls}
           <AppointmentsPage />
         </MemoryRouter>
       </AuthContext.Provider>
@@ -249,6 +260,106 @@ describe('AppointmentsPage deep links', () => {
     expect(target).toBeInTheDocument();
     expect(target).toHaveTextContent('Target Clinic Morning');
     expect(screen.queryByText('Other Clinic Morning')).not.toBeInTheDocument();
+    expect(referralsApi.getClinicWaitlistPage).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('Rust scheduling workspace', () => {
+  const previous = window.__HMS_RUNTIME_CONFIG__;
+  const actor = {
+    role: 'doctor',
+    adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view', 'referral.manage', 'roster.view'] },
+    accessContext: { features: ['appointments', 'referrals', 'department_rosters'], patient_visibility: ['demographics'], active_profile: 'hospital', facility_id: 'facility' },
+  };
+  beforeEach(() => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+  });
+  afterEach(() => {
+    window.__HMS_RUNTIME_CONFIG__ = previous;
+  });
+
+  it('opens the appointment list and switches to the permitted waitlist without write controls', async () => {
+    const user = userEvent.setup();
+    renderAppointmentsPage('/appointments', actor);
+    expect(screen.getByText('Appointment list')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Book Patient' })).toBeNull();
+    const nav = within(screen.getByRole('navigation', { name: 'Appointments' }));
+    expect(nav.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('link', { name: 'Availability' })).toHaveAttribute('href', '/practitioner-availability');
+    expect(nav.queryByRole('link', { name: 'Services' })).toBeNull();
+    expect(nav.getByRole('link', { name: 'Duty Roster' })).toHaveAttribute('href', '/admin/organization/duty-roster');
+    await user.click(nav.getByRole('link', { name: 'Waitlist' }));
+    expect(await screen.findByText('First Patient')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Waitlist' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('button', { name: 'Promote' })).toBeNull();
+    expect(screen.queryByText('Appointment list')).toBeNull();
+  });
+
+  it('exposes booking and the Services view to reception without practitioner or roster tabs', async () => {
+    renderAppointmentsPage('/appointments?tab=waitlist&waitlist=wait-2', {
+      ...actor, role: 'receptionist',
+      adminAccess: { capabilities: ['appointment.view', 'appointment.manage', 'patient.demographics.view', 'referral.manage'] },
+    });
+    expect(await screen.findByText('Target Patient')).toBeVisible();
+    const nav = within(screen.getByRole('navigation', { name: 'Appointments' }));
+    expect(nav.getByRole('link', { name: 'Services' })).toHaveAttribute('href', '/appointments/services');
+    expect(nav.queryByRole('link', { name: 'Availability' })).toBeNull();
+    expect(nav.queryByRole('link', { name: 'Duty Roster' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Promote' })).toBeVisible();
+    expect(referralsApi.getClinicWaitlistPage).not.toHaveBeenCalled();
+  });
+
+  it('drops a blocked-time draft on clinic and authorization changes', async () => {
+    const user = userEvent.setup();
+    const { changeActor } = renderAppointmentsPage('/appointments?tab=exceptions&clinic=clinic-target', {
+      ...actor, adminAccess: { capabilities: [...actor.adminAccess.capabilities, 'appointment.manage'] },
+    }, <Link to="?tab=exceptions&clinic=clinic-other">Switch clinic</Link>);
+    screen.getByLabelText('Session').focus();
+    await user.keyboard('{Enter}');
+    await user.click(await screen.findByRole('option', { name: /Target Clinic Morning/ }));
+    await user.type(screen.getByLabelText('Reason'), 'Room closed');
+    await user.click(screen.getByRole('link', { name: 'Switch clinic' }));
+    expect(screen.getByLabelText('Reason')).toHaveValue('');
+    await user.type(screen.getByLabelText('Reason'), 'Training');
+    await user.click(screen.getByRole('button', { name: 'Block Time' }));
+    expect(blockTime).not.toHaveBeenCalled();
+    changeActor('another-scheduler');
+    expect(screen.getByLabelText('Reason')).toHaveValue('');
+  });
+
+  it('rejects a selected session removed by a refresh and allows a current session', async () => {
+    const user = userEvent.setup();
+    const { changeActor } = renderAppointmentsPage('/appointments?tab=exceptions&clinic=clinic-target', {
+      ...actor, adminAccess: { capabilities: [...actor.adminAccess.capabilities, 'appointment.manage'] },
+    });
+    screen.getByLabelText('Session').focus();
+    await user.keyboard('{Enter}');
+    await user.click(await screen.findByRole('option', { name: /Target Clinic Morning/ }));
+    await user.type(screen.getByLabelText('Reason'), 'Training');
+    const original = useSchedulingSessionsMock.getMockImplementation();
+    try {
+      useSchedulingSessionsMock.mockImplementation(() => ({ data: [], isLoading: false }));
+      changeActor('synthetic-scheduling-actor');
+      await user.click(screen.getByRole('button', { name: 'Block Time' }));
+      expect(blockTime).not.toHaveBeenCalled();
+    } finally {
+      useSchedulingSessionsMock.mockImplementation(original);
+    }
+    changeActor('synthetic-scheduling-actor');
+    await user.click(screen.getByRole('button', { name: 'Block Time' }));
+    expect(blockTime).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'session-target', reason: 'Training' }));
+  });
+
+  it('hides waitlist and roster when only scheduling is granted, and hides session writes for a viewer', () => {
+    renderAppointmentsPage('/appointments?tab=sessions&clinic=clinic-target', {
+      ...actor, adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view'] },
+    });
+    expect(screen.getByText('Target Clinic Morning')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Waitlist' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Duty Roster' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /create session/i })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Templates' })).toBeNull();
     expect(referralsApi.getClinicWaitlistPage).not.toHaveBeenCalled();
   });
 });

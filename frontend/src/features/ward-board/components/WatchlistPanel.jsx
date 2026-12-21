@@ -13,9 +13,9 @@ import {
 } from './wardBoardUtils';
 
 const SECTION_ACCENTS = {
-  rose: 'text-rose-700 dark:text-rose-300',
-  amber: 'text-amber-700 dark:text-amber-300',
-  sky: 'text-sky-700 dark:text-sky-300',
+  rose: 'text-[var(--chronicle-rose-foreground)]',
+  amber: 'text-[var(--chronicle-amber-foreground)]',
+  sky: 'text-[var(--chronicle-sky-foreground)]',
 };
 
 function SectionHeader({ icon: Icon, label, count, accent, onViewAll }) {
@@ -33,7 +33,7 @@ function SectionHeader({ icon: Icon, label, count, accent, onViewAll }) {
         type="button"
         disabled={!canView}
         onClick={onViewAll}
-        className="shrink-0 text-xs text-primary transition-colors enabled:hover:underline disabled:opacity-40"
+        className="min-h-8 shrink-0 pointer-coarse:min-h-10 text-xs text-primary transition-colors enabled:hover:underline disabled:opacity-40"
       >
         View all
       </button>
@@ -43,7 +43,7 @@ function SectionHeader({ icon: Icon, label, count, accent, onViewAll }) {
 
 function QuietEmpty({ children }) {
   return (
-    <p className="rounded-md border border-dashed border-border/70 px-3 py-2 font-mono text-[11px] text-muted-foreground">
+    <p className="text-sm text-muted-foreground">
       {children}
     </p>
   );
@@ -58,7 +58,7 @@ function WatchlistButton({ patientId, onOpenPatient, className, children }) {
       disabled={!interactive}
       onClick={() => onOpenPatient?.(patientId)}
       className={cn(
-        '[content-visibility:auto] [contain-intrinsic-size:auto_120px] group flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors',
+        '[content-visibility:auto] [contain-intrinsic-size:auto_120px] group flex min-h-10 w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors',
         interactive ? 'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : 'cursor-default',
         className
       )}
@@ -81,7 +81,7 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
   return (
     <aside
       className={cn(
-        'flex flex-col gap-0 border-t border-border bg-card/40 lg:border-l lg:border-t-0',
+        'flex flex-col border-l border-border',
         className
       )}
     >
@@ -90,7 +90,7 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
         <span className="text-xs text-muted-foreground">Patients on this page</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+      <div className="flex-1 space-y-3 overflow-y-auto p-4">
         <section>
           <SectionHeader
             icon={AlertTriangle}
@@ -193,7 +193,7 @@ export function WatchlistPanel({ patients, boardData, onOpenPatient, onViewChang
                       <span className="block truncate text-xs text-muted-foreground">{task.label}</span>
                     ) : null}
                   </span>
-                  <span className={cn('shrink-0 font-mono text-[11px]', task.critical ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
+                  <span className={cn('shrink-0 font-mono text-[11px]', task.critical ? 'text-[var(--chronicle-rose-foreground)]' : 'text-muted-foreground')}>
                     {formatTime(task.dueAt) ?? '—'}
                   </span>
                 </WatchlistButton>

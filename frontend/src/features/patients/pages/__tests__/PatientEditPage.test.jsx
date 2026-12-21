@@ -1,15 +1,21 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { PageMetaProvider } from '@/shared/hooks/usePageMeta';
+import { PageBreadcrumb } from '@/components/layout/PageBreadcrumb';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import PatientDemographicsPage from '../PatientDemographicsPage';
 import PatientEditPage from '../PatientEditPage';
 
-const patient = { id: '2ae66423-af86-467b-aab9-b0d6b9270973', first_name: 'Sample', last_name: 'Patient',
+const patient = { id: '2ae66423-af86-467b-aab9-b0d6b9270973', name: 'Sample Patient', first_name: 'Sample', last_name: 'Patient',
   date_of_birth: '2000-01-01', gender: 'male' };
 const mock = vi.hoisted(() => ({ rust: true, update: vi.fn(), getPatient: vi.fn() }));
 vi.mock('@/lib/api/v2/runtime', () => ({ isRustV2ApiMode: () => mock.rust }));
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { adminAccess: { capabilities: ['patient.update'] } } }) }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: {
+  id: 'editor', role: 'doctor',
+  adminAccess: { capabilities: ['patient.update', 'patient.demographics.view'] },
+  accessContext: { facility_id: 'site', features: ['patients'], patient_visibility: ['demographics'] },
+} }) }));
 vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ canWrite: () => true }) }));
 vi.mock('@/features/patients/hooks/usePatientQueries', () => ({
   usePatientDemographics: () => ({ data: patient }), useUpdatePatient: () => ({ mutateAsync: mock.update }),
@@ -19,13 +25,12 @@ vi.mock('@/features/billing/hooks', () => ({ usePatientInsurance: () => ({ data:
 vi.mock('@/components/patients/PatientForm', () => ({ default: () => <p>Legacy edit form</p> }));
 vi.mock('@/features/patients/components/PatientContactDetails', () => ({ default: () => <p>Rust contact editor</p> }));
 vi.mock('@/features/clinics/components/WalkInCheckInDialog', () => ({ default: () => null }));
-vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 
 function openEditRoute() {
-  return render(<MemoryRouter initialEntries={[`/patients/${patient.id}/edit`]}><Routes>
+  return render(<MemoryRouter initialEntries={[`/patients/${patient.id}/edit`]}><PageMetaProvider><Routes>
     <Route path="/patients/:id/edit" element={<PatientEditPage />} />
     <Route path="/patients/:id/profile" element={<PatientDemographicsPage />} />
-  </Routes></MemoryRouter>);
+  </Routes><PageBreadcrumb /></PageMetaProvider></MemoryRouter>);
 }
 
 beforeEach(() => {
@@ -38,6 +43,9 @@ it('opens the Rust profile from the alternate edit route and preserves the sex e
   const keyboard = userEvent.setup();
   openEditRoute();
   expect(await screen.findByText('Rust contact editor')).toBeVisible();
+  expect(screen.getByText(patient.name)).toBeVisible();
+  await waitFor(() => expect(document.title).toBe('Patient Profile | Ossal'));
+  expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('Patient Profile');
   expect(mock.getPatient).not.toHaveBeenCalled();
   await keyboard.click(screen.getByRole('button', { name: 'Edit personal information' }));
   await keyboard.click(screen.getByRole('button', { name: /Male Sex|Sex Male/ }));

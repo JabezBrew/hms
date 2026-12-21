@@ -40,13 +40,3 @@ pub(super) fn prescription_context(ctx: &RequestContext) -> Result<(), ApiError>
         ],
     )
 }
-
-pub(super) fn laboratory_context(ctx: &RequestContext) -> Result<(), ApiError> {
-    require_any(
-        ctx,
-        &[
-            PatientDataVisibility::Laboratory,
-            PatientDataVisibility::FullClinical,
-        ],
-    )
-}

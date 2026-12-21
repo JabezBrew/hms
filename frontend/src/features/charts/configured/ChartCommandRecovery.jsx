@@ -13,6 +13,7 @@ import {
 } from '@/lib/api/v2/writeUncertainty';
 import { chartApi, configuredChartKeys } from './api';
 import { DiscontinuationReason } from './DiscontinuationReason';
+import { frequency } from './monitoring';
 import { formatChartValue } from './model';
 
 function currentReceipt(review, entry) {
@@ -30,7 +31,7 @@ function ReceiptDetails({ receipt }) {
   const { result } = command;
   if (command.kind !== 'observation') {
     return <div className="space-y-1" role="status">
-      <p>{result.template.schema.title} · Version {result.template.version} · <span className="capitalize">{result.status}</span></p>
+      <p>{result.template.schema.title}{result.interval_minutes != null && ` · ${frequency(result.interval_minutes)}`} · <span className="capitalize">{result.status}</span></p>
       {command.kind === 'transition' && <DiscontinuationReason assignment={result} />}
     </div>;
   }

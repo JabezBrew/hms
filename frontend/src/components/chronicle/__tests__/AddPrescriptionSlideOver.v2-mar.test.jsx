@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 
 import AddPrescriptionSlideOver from '../AddPrescriptionSlideOver';
+import { PatientAllergyWarning } from '../AddPrescriptionSlideOverSections';
 
 const safetyMutate = vi.fn();
 const createPrescription = vi.fn();
@@ -55,7 +56,7 @@ vi.mock('@/features/pharmacy/api/medicationCatalog', () => ({
   medicationCatalogKeys: { search: (scope) => ['medication-catalog', scope] },
 }));
 
-function renderPanel({ selectedPatient = patient, onPrescriptionCreated } = {}) {
+function renderPanel({ selectedPatient = patient, onPrescriptionCreated, encounter } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -64,7 +65,7 @@ function renderPanel({ selectedPatient = patient, onPrescriptionCreated } = {}) 
   });
 
   const panel = (nextPatient) => <QueryClientProvider client={queryClient}>
-    <AddPrescriptionSlideOver open onClose={onClose} patient={nextPatient} onPrescriptionCreated={onPrescriptionCreated} />
+    <AddPrescriptionSlideOver open onClose={onClose} patient={nextPatient} encounter={encounter} onPrescriptionCreated={onPrescriptionCreated} />
   </QueryClientProvider>;
   const result = render(panel(selectedPatient));
   return { ...result, changePatient: (nextPatient) => result.rerender(panel(nextPatient)) };
@@ -84,6 +85,22 @@ describe('AddPrescriptionSlideOver Rust V2 MAR guard', () => {
     vi.clearAllMocks();
   });
 
+  it('visibly distinguishes active, partial and unavailable allergy records without an exact total', () => {
+    const allergies = [
+      { allergen_name: 'Synthetic active substance', is_active: true },
+      { allergen_name: 'Synthetic historical substance', is_active: false },
+    ];
+    const view = render(<PatientAllergyWarning allergiesData={{ allergies, count: 3 }} />);
+    const warning = screen.getByRole('alert');
+    expect(warning).toHaveTextContent('Patient allergies');
+    expect(warning).toHaveTextContent('Synthetic active substance');
+    expect(warning).not.toHaveTextContent('Synthetic historical substance');
+    expect(warning).toHaveTextContent('More allergy records');
+    expect(warning).not.toHaveTextContent('(3)');
+    view.rerender(<PatientAllergyWarning unavailable />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Allergies could not be confirmed');
+  });
+
   it('shows MAR generation controls in Rust V2 mode', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
 
@@ -97,6 +114,22 @@ describe('AddPrescriptionSlideOver Rust V2 MAR guard', () => {
     ).not.toBeInTheDocument();
     expect(screen.getByLabelText('Special Instructions')).toBeInTheDocument();
     expect(screen.getByLabelText('Reason for Prescription')).toBeInTheDocument();
+  });
+
+  it('never links an explicitly unlinked order to an admission from the patient summary', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    createPrescription.mockResolvedValueOnce({ id: 'synthetic-prescription', patient: patient.id });
+    renderPanel({ encounter: null });
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Medication'), { target: { value: 'Synthetic medication' } });
+    fireEvent.change(screen.getByLabelText('Dosage *'), { target: { value: '1 tablet' } });
+    fireEvent.click(screen.getByRole('button', { name: /create prescription/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(createPrescription).toHaveBeenCalledOnce();
+    const [request] = createPrescription.mock.calls[0];
+    expect(request).not.toHaveProperty('admission_case_id');
+    expect(request).not.toHaveProperty('encounter_id');
+    expect(request).not.toHaveProperty('generate_mar');
   });
 
   it('keeps MAR generation controls available outside Rust V2 mode', () => {
@@ -304,6 +337,10 @@ describe('AddPrescriptionSlideOver Rust V2 MAR guard', () => {
     fireEvent.change(screen.getByLabelText('Dosage *'), { target: { value: '1 tablet' } });
     fireEvent.click(screen.getByRole('button', { name: /create prescription/i }));
     await waitFor(() => expect(createPrescription).toHaveBeenCalledTimes(1));
+    const panelRoot = screen.getByRole('dialog', { name: 'Prescribe Medication' });
+    expect(panelRoot).toHaveAttribute('data-chronicle-split');
+    fireEvent.keyDown(panelRoot, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
     panel.changePatient({ ...patient, id: 'patient-2', current_admission_id: 'admission-2' });
     expect(screen.getByLabelText('Medication')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Medication'), { target: { value: 'Synthetic new draft' } });

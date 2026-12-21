@@ -1,9 +1,11 @@
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+
 export function userHasCapability(user, capability) {
   if (!user || !capability) {
     return false
   }
   const capabilities = user.adminAccess?.capabilities || user.admin_access?.capabilities || []
-  return capabilities.includes(capability)
+  return Array.isArray(capabilities) && capabilities.includes(capability)
 }
 
 export function userHasAnyCapability(user, capabilities) {
@@ -28,5 +30,6 @@ export function userCanAccess(user, { roles, capabilities } = {}) {
     return true
   }
 
+  if (hasCapabilityRestriction && isRustV2ApiMode()) return userHasAnyCapability(user, capabilities)
   return userHasAnyRole(user, roles) || userHasAnyCapability(user, capabilities)
 }

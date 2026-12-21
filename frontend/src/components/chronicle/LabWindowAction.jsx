@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { useRef } from 'react';
+import { TimelineWindow } from '@/components/ui/TimelineWindow';
+import { useTimelineWindow } from '@/components/ui/timeline-window/windowTrigger';
 
-export function LabWindowAction({ className, label, trigger, title, description, size, children }) {
-  const [open, setOpen] = useState(false);
+export function LabWindowAction({ className, label, trigger, children, ...windowProps }) {
+  const { open, setOpen, focusKey } = useTimelineWindow();
   const button = useRef(null);
   return (
     <>
@@ -11,17 +12,9 @@ export function LabWindowAction({ className, label, trigger, title, description,
         {trigger}
       </button>
       {open && (
-        <Dialog open onOpenChange={setOpen}>
-          <DialogContent className={size === 'table' ? 'lab-compare-dialog' : 'max-h-[85dvh] overflow-y-auto'}
-            onCloseAutoFocus={event => {
-              event.preventDefault();
-              button.current?.focus({ preventScroll: true });
-            }}>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{description || trigger}</DialogDescription>
-            {children}
-          </DialogContent>
-        </Dialog>
+        <TimelineWindow {...windowProps} triggerRef={button} focusKey={focusKey} onClose={() => setOpen(false)}>
+          {children}
+        </TimelineWindow>
       )}
     </>
   );

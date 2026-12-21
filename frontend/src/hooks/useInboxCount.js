@@ -4,7 +4,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
 
-/** Hook to get the total inbox count for the sidebar badge. */
+/** Count only notifications that need attention. */
 export function useInboxCount() {
   const { user } = useAuth();
   const rust = isRustV2ApiMode();
@@ -19,8 +19,11 @@ export function useInboxCount() {
 
   const unreadCount = countData?.unread ?? 0;
   const pendingCount = countData?.action_required ?? 0;
-  const totalCount = countData?.total ?? 0;
-  return { count: Math.max(totalCount, unreadCount + pendingCount), unreadCount, pendingCount, available };
+  // Rust currently returns zero action_required. For overlapping legacy
+  // counters, the total is only an upper bound on distinct notifications.
+  const outstanding = unreadCount + pendingCount;
+  const count = Math.min(outstanding, countData?.total ?? outstanding);
+  return { count, unreadCount, pendingCount, available };
 }
 
 export default useInboxCount;

@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetV2ApiClientForTests, configureV2ApiClient } from '@/lib/api/v2/client';
 import AdminDashboard from './AdminDashboard';
 import { dashboardKeys } from '@/hooks/useDashboardQueries';
 
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ facilityCode: 'HMS', user: { id: 'synthetic-admin' } }) }));
+const session = vi.hoisted(() => ({ user: null }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ facilityCode: 'HMS', user: session.user }) }));
 vi.mock('@/components/layout/layout', () => ({ Layout: ({ children }) => children }));
 vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 vi.mock('@/shared/hooks/useAfterInitialPaint', () => ({ useAfterInitialPaint: ({ enabled }) => enabled }));
@@ -39,14 +40,19 @@ function snapshot(metrics, meta = {}) {
   });
 }
 
+function Destination() {
+  return <output aria-label="Destination">{useLocation().pathname}</output>;
+}
+
 function openDashboard() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><AdminDashboard /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter><AdminDashboard /><Destination /></MemoryRouter></QueryClientProvider>);
   return client;
 }
 
 describe('Rust Admin dashboard evidence', () => {
   beforeEach(() => {
+    session.user = { id: 'synthetic-admin', role: 'admin', accessContext: { facility_id: 'facility-1', active_profile: 'hospital', features: ['admin'] } };
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' };
     vi.stubGlobal('fetch', vi.fn());
     __resetV2ApiClientForTests();
@@ -58,6 +64,17 @@ describe('Rust Admin dashboard evidence', () => {
     window.__HMS_RUNTIME_CONFIG__ = originalRuntime;
     delete navigator.connection;
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [[], '/settings'],
+    [['admin.feature_entitlements.manage'], '/settings/feature-entitlements'],
+  ])('opens a registered Settings destination with grants %j', async (capabilities, path) => {
+    session.user.adminAccess = { capabilities };
+    fetch.mockResolvedValueOnce(snapshot([waiting]));
+    openDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    expect(screen.getByLabelText('Destination').textContent).toBe(path);
   });
 
   it('shows an admitted zero and real ward capacity before decorative bars on a slow link', async () => {

@@ -1,9 +1,19 @@
-import { apiClient, handleApiError } from '../api-client';
 import { getClientDeviceLabel } from '../device-label';
 import { isRustV2ApiMode } from './v2/runtime';
 import { handleV2ApiError } from './v2/errors';
 import { performV2TokenRefresh, v2Request } from './v2/session';
 import { projectAuthSecurity, transferServerClock } from '@/shared/lib/serverClock';
+
+// Rust sessions do not need the legacy HTTP client on the initial load.
+async function legacyRequest(method, ...args) {
+  const { apiClient } = await import('../api-client');
+  return apiClient[method](...args);
+}
+
+async function legacyError(error, fallback) {
+  const { handleApiError } = await import('../api-client');
+  return new Error(handleApiError(error, fallback));
+}
 
 function splitDisplayName(displayName, email) {
   const parts = String(displayName || '').trim().split(/\s+/).filter(Boolean);
@@ -16,32 +26,31 @@ function splitDisplayName(displayName, email) {
   return [parts[0], parts.slice(1).join(' ')];
 }
 
-function inferUserTypeFromV2Permissions(permissions = []) {
-  if (permissions.some((permission) => permission.startsWith('admin.') || (permission.startsWith('system.') && permission !== 'system.deployment_capabilities.view'))) {
-    return 'admin';
+// This selects a workspace only. Forward the server's grants unchanged.
+function v2WorkspaceRole(user, permissions) {
+  // A staff member can hold grants for more than one department. Use the
+  // assigned workspace first. Administration still requires an admin grant.
+  if (['doctor', 'nurse', 'receptionist', 'lab_technician', 'pharmacist', 'store_keeper', 'billing'].includes(user.role)) {
+    return user.role;
   }
-  if (permissions.some((permission) => permission.startsWith('nursing.') || permission.includes('.nursing.'))) {
-    return 'nurse';
-  }
-  // Ordering tests is shared with clinicians. Demographics alone also occurs
-  // on lab accounts, so require a clinical workflow before ignoring this signal.
-  const clinicianOrderingLabs = permissions.includes('laboratory.order.manage')
-    && (permissions.includes('clinical_documentation.manage') || permissions.includes('encounter.manage'));
-  if (permissions.some((permission) =>
-    (permission.startsWith('laboratory.') || permission.startsWith('lab.'))
-    && !(clinicianOrderingLabs && permission === 'laboratory.order.manage')
-  )) {
-    return 'lab_technician';
-  }
-  if (permissions.some((permission) => permission.startsWith('pharmacy.'))) {
-    return 'pharmacist';
-  }
-  if (permissions.some((permission) => permission.startsWith('billing.'))) {
-    return 'billing_staff';
-  }
-  if (clinicianOrderingLabs || permissions.some((permission) => permission.startsWith('patient.') || permission.startsWith('encounter.'))) {
-    return 'doctor';
-  }
+  const grants = new Set(permissions);
+  if (grants.has('admin.authority.manage') || grants.has('admin.staff.manage')
+    || grants.has('admin.feature_entitlements.manage') || grants.has('system.ops.view')) return 'admin';
+
+  // Older sessions and staff with automatic selection still use inference.
+  const role = user.role ?? user.user_type;
+  if (['nurse', 'head_nurse', 'nurse_practitioner'].includes(role)) return 'nurse';
+  if (['doctor', 'inpatient_doctor', 'physician', 'practitioner'].includes(role)) return 'doctor';
+  if (grants.has('encounter.manage') || grants.has('clinical_documentation.manage')) return 'doctor';
+  if (grants.has('nursing.task.manage')) return 'nurse';
+  if (grants.has('laboratory.order.manage') || grants.has('laboratory.result.verify')
+    || grants.has('laboratory.catalog.manage')) return 'lab_technician';
+  if (grants.has('pharmacy.dispense')) return 'pharmacist';
+  if (grants.has('billing.view') || grants.has('billing.manage') || grants.has('nhis.claim.manage')) return 'billing';
+  if (grants.has('clinical_documentation.view')) return 'staff';
+  if (grants.has('inventory.view') || grants.has('inventory.manage')) return 'store_keeper';
+  if ((grants.has('patient.demographics.view') || grants.has('patient.create'))
+    && (grants.has('appointment.view') || grants.has('appointment.manage'))) return 'receptionist';
   return 'staff';
 }
 
@@ -76,7 +85,7 @@ export function adaptV2AuthTokenResponse(response) {
     user: {
       id: user.id,
       email: user.email,
-      user_type: inferUserTypeFromV2Permissions(permissions),
+      user_type: v2WorkspaceRole(user, permissions),
       first_name: firstName,
       last_name: lastName,
       staff_id: null,
@@ -102,7 +111,7 @@ function adaptV2AuthUser(user) {
     last_name: lastName,
     display_name: user.display_name,
     phone_number: '',
-    user_type: inferUserTypeFromV2Permissions(permissions),
+    user_type: v2WorkspaceRole(user, permissions),
     facility_id: user.facility_id,
     facility_code: user.facility_code,
     active_profile: user.active_profile,
@@ -175,13 +184,13 @@ export const authApi = {
       if (deviceLabel) {
         headers['X-Device-Label'] = deviceLabel;
       }
-      return await apiClient.post('/auth/login/', payload, { headers });
+      return await legacyRequest('post', '/auth/login/', payload, { headers });
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Login failed'));
+      throw await legacyError(error, 'Login failed');
     }
   },
 
@@ -199,13 +208,13 @@ export const authApi = {
           signal: options.signal,
         });
       }
-      return await apiClient.post('/auth/password-reset/', { email });
+      return await legacyRequest('post', '/auth/password-reset/', { email });
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Password reset request failed'));
       }
-      throw new Error(handleApiError(error, 'Password reset request failed'));
+      throw await legacyError(error, 'Password reset request failed');
     }
   },
 
@@ -222,12 +231,12 @@ export const authApi = {
         }
         return { valid: true, email: '', rust_v2_unverified: true };
       }
-      return await apiClient.post('/auth/password-reset/validate-token/', { token });
+      return await legacyRequest('post', '/auth/password-reset/validate-token/', { token });
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Token validation failed'));
       }
-      throw new Error(handleApiError(error, 'Token validation failed'));
+      throw await legacyError(error, 'Token validation failed');
     }
   },
 
@@ -253,7 +262,7 @@ export const authApi = {
           signal: options.signal,
         });
       }
-      return await apiClient.post('/auth/password-reset/confirm/', {
+      return await legacyRequest('post', '/auth/password-reset/confirm/', {
         token,
         password,
         password_confirm: passwordConfirm
@@ -263,7 +272,7 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Password reset failed'));
       }
-      throw new Error(handleApiError(error, 'Password reset failed'));
+      throw await legacyError(error, 'Password reset failed');
     }
   },
 
@@ -278,13 +287,13 @@ export const authApi = {
           await v2AuthRequest('/api/v2/auth/me', { signal: options.signal }),
         );
       }
-      return await apiClient.get('/auth/profile/');
+      return await legacyRequest('get', '/auth/profile/');
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to get user profile'));
       }
-      throw new Error(handleApiError(error, 'Failed to get user profile'));
+      throw await legacyError(error, 'Failed to get user profile');
     }
   },
 
@@ -304,13 +313,13 @@ export const authApi = {
           }),
         );
       }
-      return await apiClient.patch('/auth/profile/', data);
+      return await legacyRequest('patch', '/auth/profile/', data);
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to update profile'));
       }
-      throw new Error(handleApiError(error, 'Failed to update profile'));
+      throw await legacyError(error, 'Failed to update profile');
     }
   },
 
@@ -326,7 +335,7 @@ export const authApi = {
           signal: options.signal || signal,
         });
       }
-      return await apiClient.post('/users/users/change_password/', {
+      return await legacyRequest('post', '/users/users/change_password/', {
         old_password: oldPassword,
         new_password: newPassword,
       });
@@ -335,7 +344,7 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to change password'));
       }
-      throw new Error(handleApiError(error, 'Failed to change password'));
+      throw await legacyError(error, 'Failed to change password');
     }
   },
 
@@ -344,13 +353,13 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return await v2AuthRequest('/api/v2/auth/sessions', { signal: options.signal });
       }
-      return await apiClient.get('/users/sessions/');
+      return await legacyRequest('get', '/users/sessions/');
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to fetch sessions'));
       }
-      throw new Error(handleApiError(error, 'Failed to fetch sessions'));
+      throw await legacyError(error, 'Failed to fetch sessions');
     }
   },
 
@@ -362,13 +371,13 @@ export const authApi = {
           signal: options.signal,
         });
       }
-      return await apiClient.post(`/users/sessions/${sessionId}/revoke/`);
+      return await legacyRequest('post', `/users/sessions/${sessionId}/revoke/`);
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to revoke session'));
       }
-      throw new Error(handleApiError(error, 'Failed to revoke session'));
+      throw await legacyError(error, 'Failed to revoke session');
     }
   },
 
@@ -390,7 +399,7 @@ export const authApi = {
           signal: normalizedOptions.signal,
         });
       }
-      return await apiClient.post('/users/sessions/revoke_all/', {
+      return await legacyRequest('post', '/users/sessions/revoke_all/', {
         exclude_current: shouldExcludeCurrent,
       });
     } catch (error) {
@@ -398,7 +407,7 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Failed to revoke sessions'));
       }
-      throw new Error(handleApiError(error, 'Failed to revoke sessions'));
+      throw await legacyError(error, 'Failed to revoke sessions');
     }
   },
 
@@ -414,13 +423,13 @@ export const authApi = {
           signal: options.signal,
         });
       }
-      return await apiClient.post('/auth/logout/');
+      return await legacyRequest('post', '/auth/logout/');
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Logout failed'));
       }
-      throw new Error(handleApiError(error, 'Logout failed'));
+      throw await legacyError(error, 'Logout failed');
     }
   },
 
@@ -434,12 +443,12 @@ export const authApi = {
         const response = await performV2TokenRefresh();
         return adaptV2AuthTokenResponse({ data: response });
       }
-      return await apiClient.post('/auth/token/refresh/');
+      return await legacyRequest('post', '/auth/token/refresh/');
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Token refresh failed'));
       }
-      throw new Error(handleApiError(error, 'Token refresh failed'));
+      throw await legacyError(error, 'Token refresh failed');
     }
   },
 
@@ -453,12 +462,12 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return unsupportedInRustV2('Rust V2 does not expose user-id password reset administration yet');
       }
-      return await apiClient.post('/auth/admin/force-reset/', { user_id: userId });
+      return await legacyRequest('post', '/auth/admin/force-reset/', { user_id: userId });
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw new Error(handleV2ApiError(error, 'Password reset failed'));
       }
-      throw new Error(handleApiError(error, 'Password reset failed'));
+      throw await legacyError(error, 'Password reset failed');
     }
   },
 
@@ -469,13 +478,13 @@ export const authApi = {
         throw new Error('Multi-factor authentication is disabled.');
       }
       const headers = mfaSession ? { 'X-MFA-Session': mfaSession } : undefined;
-      return await apiClient.get('/auth/mfa/status/', { headers });
+      return await legacyRequest('get', '/auth/mfa/status/', { headers });
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to load MFA status'));
+      throw await legacyError(error, 'Failed to load MFA status');
     }
   },
 
@@ -484,12 +493,12 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return unsupportedInRustV2('Rust V2 does not expose MFA management yet');
       }
-      return await apiClient.post('/auth/mfa/totp/start/', { mfa_session: mfaSession });
+      return await legacyRequest('post', '/auth/mfa/totp/start/', { mfa_session: mfaSession });
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to start TOTP setup'));
+      throw await legacyError(error, 'Failed to start TOTP setup');
     }
   },
 
@@ -498,12 +507,12 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return unsupportedInRustV2('Rust V2 does not expose MFA management yet');
       }
-      return await apiClient.post('/auth/mfa/totp/confirm/', { code, mfa_session: mfaSession });
+      return await legacyRequest('post', '/auth/mfa/totp/confirm/', { code, mfa_session: mfaSession });
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to confirm TOTP'));
+      throw await legacyError(error, 'Failed to confirm TOTP');
     }
   },
 
@@ -512,12 +521,12 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return unsupportedInRustV2('Rust V2 does not expose MFA management yet');
       }
-      return await apiClient.post('/auth/mfa/totp/verify/', { code, mfa_session: mfaSession });
+      return await legacyRequest('post', '/auth/mfa/totp/verify/', { code, mfa_session: mfaSession });
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to verify TOTP'));
+      throw await legacyError(error, 'Failed to verify TOTP');
     }
   },
 
@@ -527,13 +536,13 @@ export const authApi = {
         options.signal?.throwIfAborted();
         throw new Error('Multi-factor authentication is disabled.');
       }
-      return await apiClient.post('/auth/mfa/recovery/', {});
+      return await legacyRequest('post', '/auth/mfa/recovery/', {});
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to generate recovery codes'));
+      throw await legacyError(error, 'Failed to generate recovery codes');
     }
   },
 
@@ -542,12 +551,12 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         return unsupportedInRustV2('Rust V2 does not expose MFA management yet');
       }
-      return await apiClient.post('/auth/mfa/recovery/verify/', { code, mfa_session: mfaSession });
+      return await legacyRequest('post', '/auth/mfa/recovery/verify/', { code, mfa_session: mfaSession });
     } catch (error) {
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to verify recovery code'));
+      throw await legacyError(error, 'Failed to verify recovery code');
     }
   },
 
@@ -557,13 +566,13 @@ export const authApi = {
         options.signal?.throwIfAborted();
         throw new Error('Multi-factor authentication is disabled.');
       }
-      return await apiClient.post('/auth/mfa/webauthn/registration/options/', { mfa_session: mfaSession });
+      return await legacyRequest('post', '/auth/mfa/webauthn/registration/options/', { mfa_session: mfaSession });
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to start WebAuthn registration'));
+      throw await legacyError(error, 'Failed to start WebAuthn registration');
     }
   },
 
@@ -573,7 +582,7 @@ export const authApi = {
         options.signal?.throwIfAborted();
         throw new Error('Multi-factor authentication is disabled.');
       }
-      return await apiClient.post('/auth/mfa/webauthn/registration/verify/', {
+      return await legacyRequest('post', '/auth/mfa/webauthn/registration/verify/', {
         credential,
         mfa_session: mfaSession,
       });
@@ -582,7 +591,7 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to verify WebAuthn registration'));
+      throw await legacyError(error, 'Failed to verify WebAuthn registration');
     }
   },
 
@@ -592,13 +601,13 @@ export const authApi = {
         options.signal?.throwIfAborted();
         throw new Error('Multi-factor authentication is disabled.');
       }
-      return await apiClient.post('/auth/mfa/webauthn/authentication/options/', { mfa_session: mfaSession });
+      return await legacyRequest('post', '/auth/mfa/webauthn/authentication/options/', { mfa_session: mfaSession });
     } catch (error) {
       rethrowAbortError(error);
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to start WebAuthn authentication'));
+      throw await legacyError(error, 'Failed to start WebAuthn authentication');
     }
   },
 
@@ -608,7 +617,7 @@ export const authApi = {
         options.signal?.throwIfAborted();
         throw new Error('Multi-factor authentication is disabled.');
       }
-      return await apiClient.post('/auth/mfa/webauthn/authentication/verify/', {
+      return await legacyRequest('post', '/auth/mfa/webauthn/authentication/verify/', {
         credential,
         mfa_session: mfaSession,
       });
@@ -617,7 +626,7 @@ export const authApi = {
       if (isRustV2ApiMode()) {
         throw error;
       }
-      throw new Error(handleApiError(error, 'Failed to verify WebAuthn authentication'));
+      throw await legacyError(error, 'Failed to verify WebAuthn authentication');
     }
   },
 };

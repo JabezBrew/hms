@@ -1,4 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContext } from 'react';
+import { useAuthScope } from '@/features/auth/useAuthScope';
+import { AuthContext } from '@/lib/auth/AuthContext';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { myPatientsApi } from '@/features/patients/api';
 import { toast } from 'sonner';
 import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
@@ -20,8 +24,11 @@ export const myPatientsKeys = {
  */
 export function useMyPatients(options = {}) {
   const { enabled = true } = options;
+  const scope = useAuthScope(useContext(AuthContext)?.user);
   return useQuery({
-    queryKey: myPatientsKeys.list(),
+    // Rust context lists are private to this authority. The legacy curated
+    // list retains its key for its pin/remove optimistic updates.
+    queryKey: isRustV2ApiMode() ? [...myPatientsKeys.list(), scope] : myPatientsKeys.list(),
     queryFn: ({ signal }) => myPatientsApi.getMyPatients({ signal }),
     staleTime: 2 * 60 * 1000, // 2 minutes
     enabled,

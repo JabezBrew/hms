@@ -5,6 +5,7 @@ Use the project browser guard. Build hms-api and hms-migrator in the same
 guarded Rust test pass first. No existing database or live URL is accepted.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import secrets
@@ -55,7 +56,7 @@ def wait_ready(api, api_port):
     raise RuntimeError("The isolated Rust API did not become ready")
 
 
-def journey(binaries, profile, mfa):
+def journey(binaries, profile, mfa, roles):
     base = {key: os.environ[key] for key in
             ("PATH", "HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH") if key in os.environ}
     password = os.environ.get("HMS_TEST_DATABASE_PASSWORD") or os.environ.get("PGPASSWORD") or "postgres"
@@ -83,11 +84,15 @@ def journey(binaries, profile, mfa):
                 "--onsite-cidr", "127.0.0.1/32", "--offsite-mode", "deny", "--expected-version", "0",
                 "--request-id", str(uuid.uuid4()), "--reason-stdin"], config,
                 stdin=b"Isolated loopback browser fixture")
-        # Explicit clinical visibility for the synthetic clinician. Existing
-        # patient context, service and request checks are still required.
-        checked("synthetic clinician fixture", ["psql", *PG, "-X", "-v", "ON_ERROR_STOP=1", "-d", db],
-                pg_env, stdin=("INSERT INTO user_patient_visibility(user_id, visibility) "
-                               f"VALUES ('{OWNER}', 'full_clinical') ON CONFLICT DO NOTHING;").encode())
+        if roles:
+            from facility_role_accounts import create_role_accounts
+            accounts = create_role_accounts(db, pg_env, profile)
+        else:
+            # Explicit clinical visibility for the synthetic clinician. Existing
+            # patient context, service and request checks are still required.
+            checked("synthetic clinician fixture", ["psql", *PG, "-X", "-v", "ON_ERROR_STOP=1", "-d", db],
+                    pg_env, stdin=("INSERT INTO user_patient_visibility(user_id, visibility) "
+                                   f"VALUES ('{OWNER}', 'full_clinical') ON CONFLICT DO NOTHING;").encode())
         with tempfile.TemporaryDirectory(prefix="hms-browser-") as directory:
             factor = Path(directory).resolve() / "factor"
             if mfa:
@@ -101,11 +106,15 @@ def journey(binaries, profile, mfa):
                 wait_ready(api, api_port)
                 print(f"{profile}: API ready, running browser workflow", flush=True)
                 browser = dict(base, HMS_E2E_ISOLATED="1", HMS_E2E_PROFILE=profile,
-                               HMS_E2E_API_PORT=str(api_port), HMS_E2E_WEB_PORT=str(web_port),
-                               E2E_ADMIN_EMAIL=email, E2E_ADMIN_PASSWORD=secret,
-                               HMS_E2E_FACTOR_FILE=str(factor) if mfa else "", HMS_E2E_FACILITY_CODE=facility)
-                result = subprocess.run(["node", "scripts/facility-journey.mjs"], cwd=FRONTEND,
-                                        env=browser, timeout=240)
+                               HMS_E2E_API_PORT=str(api_port), HMS_E2E_WEB_PORT=str(web_port))
+                if roles:
+                    result = subprocess.run(["node", "scripts/facility-role-journey.mjs"], cwd=FRONTEND,
+                                            env=browser, input=json.dumps(accounts).encode(), timeout=360)
+                else:
+                    browser.update(E2E_ADMIN_EMAIL=email, E2E_ADMIN_PASSWORD=secret,
+                                   HMS_E2E_FACTOR_FILE=str(factor) if mfa else "", HMS_E2E_FACILITY_CODE=facility)
+                    result = subprocess.run(["node", "scripts/facility-journey.mjs"], cwd=FRONTEND,
+                                            env=browser, timeout=240)
                 if result.returncode:
                     raise RuntimeError("browser workflow did not complete")
             finally:
@@ -126,10 +135,13 @@ def main():
     parser.add_argument("--target-dir", type=Path, required=True)
     parser.add_argument("--mfa", action="store_true", help="Require enrollment and assertion for an MFA-enabled API build")
     parser.add_argument("--profile", choices=("clinic", "hospital", "both"), default="both")
+    parser.add_argument("--roles", action="store_true", help="Verify eight independent password-only staff accounts")
     options = parser.parse_args()
+    if options.roles and options.mfa:
+        parser.error("The staff role journey requires the password-only test build")
     binaries = options.target_dir.resolve(strict=True) / "debug"
     for path in [binaries / "hms-api", binaries / "hms-migrator",
-                 FRONTEND / "dist/index.html", FRONTEND / "scripts/facility-journey.mjs"]:
+                 FRONTEND / "dist/index.html", FRONTEND / ("scripts/facility-role-journey.mjs" if options.roles else "scripts/facility-journey.mjs")]:
         if not path.is_file():
             parser.error(f"Missing {path.name}. Build the current frontend and guarded Rust binaries first.")
     if "HMS_TEST_DATABASE_URL" in os.environ:
@@ -138,7 +150,7 @@ def main():
     failures = 0
     for profile in (("clinic", "hospital") if options.profile == "both" else (options.profile,)):
         try:
-            journey(binaries, profile, options.mfa)
+            journey(binaries, profile, options.mfa, options.roles)
         except (OSError, subprocess.TimeoutExpired):
             print(f"{profile}: process unavailable or timed out", file=sys.stderr)
             failures += 1

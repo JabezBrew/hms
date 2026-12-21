@@ -688,6 +688,34 @@ describe('Rust V2 billing bridge', () => {
     });
   });
 
+  describe('invoice payment targets', () => {
+    const receipt = {
+      id: '00000000-0000-0000-0000-000000000001',
+      payment_id: '00000000-0000-0000-0000-000000000002',
+      invoice_id: '00000000-0000-0000-0000-000000000003',
+      currency: 'GHS', amount_minor: 4300, receipt_number: 'RCT-1', issued_at: '2026-05-12T08:00:00Z',
+    };
+
+    it('resolves the exact receipt by payment with one authorized read', async () => {
+      globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: receipt }));
+      const value = await billingApi.getInvoicePaymentReceipt(receipt.invoice_id, receipt.payment_id, 'GHS');
+      expect(value).toMatchObject({ ...receipt, amount: 43 });
+      expect(globalThis.fetch).toHaveBeenCalledExactlyOnceWith(
+        `http://localhost:8080/api/v2/billing/payments/${receipt.payment_id}/receipt`,
+        expect.objectContaining({ method: 'GET' }),
+      );
+    });
+
+    it.each([
+      { payment_id: receipt.id }, { invoice_id: receipt.id }, { currency: 'USD' },
+      { amount_minor: null }, { receipt_number: '' }, { issued_at: null },
+    ])('rejects mismatched or incomplete receipt data %#', async (override) => {
+      globalThis.fetch.mockResolvedValueOnce(jsonResponse({ data: { ...receipt, ...override } }));
+      await expect(billingApi.getInvoicePaymentReceipt(receipt.invoice_id, receipt.payment_id, 'GHS'))
+        .rejects.toThrow('could not be confirmed');
+    });
+  });
+
   it('loads receipt detail through Rust V2 receipt contracts without list-and-find fetching', async () => {
     const issuedAt = '2026-05-12T08:00:00Z';
     const expectedLine = { service_name: 'Service recorded at issuance', quantity: 2, unit_price: 50, total_price: 100, currency: 'GHS' };
@@ -1491,12 +1519,14 @@ describe('Rust V2 billing bridge', () => {
       }),
     );
 
-    await billingApi.getPatientInsurance('patient-1', { page_size: 20 });
+    const controller = new AbortController();
+    await billingApi.getPatientInsurance('patient-1', { page_size: 20, authorization_scope: 'opaque' }, { signal: controller.signal });
 
     expect(globalThis.fetch).toHaveBeenCalledWith(
       'http://localhost:8080/api/v2/billing/patient-insurances/search',
       expect.objectContaining({
         method: 'POST',
+        signal: expect.any(AbortSignal),
         credentials: 'include',
         body: JSON.stringify({ limit: 20, cursor: null, patient_id: 'patient-1' }),
       }),

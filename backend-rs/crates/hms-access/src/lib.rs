@@ -1161,6 +1161,7 @@ mod tests {
             PermissionCode::AdminAuthorityManage,
         ];
         let mut user = AuthUser {
+            role: None,
             id: Uuid::new_v4(),
             email: "doctor@hms.local".to_owned(),
             display_name: "Doctor".to_owned(),

@@ -7,7 +7,9 @@ import { getAuthValue } from './lib/auth-storage.js'
 import { isStandaloneOpsDashboardHost } from './features/ops/host.js'
 import LoginEntry from './app/LoginEntry.jsx'
 import UpdateNotice from './app/UpdateNotice.jsx'
+import { captureResetLink } from './lib/resetLink'
 
+captureResetLink()
 const build = publishBuildInfo()
 const standalone = isStandaloneOpsDashboardHost()
 const early = !standalone && window.location.pathname === '/login' && !getAuthValue('user')

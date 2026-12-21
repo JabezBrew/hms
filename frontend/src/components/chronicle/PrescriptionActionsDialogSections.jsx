@@ -88,7 +88,7 @@ function CurrentMedicationSummary({ prescription, compact = false }) {
   return (
     <div className="p-3 bg-muted/50 rounded-lg border border-border">
       <div className="flex items-center gap-2 mb-1">
-        <Pill className="size-4 text-sky-500" />
+        <Pill className="size-4 text-[var(--chronicle-sky-foreground)]" />
         <span className="font-medium">{prescription?.medication_name}</span>
       </div>
       {compact ? (
@@ -211,8 +211,8 @@ function DiscontinuePrescriptionFields({ prescription, formData, errors, onField
 function HoldPrescriptionFields({ formData, onFieldChange, clinicalTextFieldsAvailable }) {
   return (
     <div className="space-y-4">
-      <div className="p-3 bg-amber-500/10 rounded-lg border border-amber-500/30">
-        <p className="text-sm text-amber-700 dark:text-amber-400">
+      <div className="p-3 bg-[var(--chronicle-amber-bg)] rounded-lg border border-[var(--chronicle-amber-border)]">
+        <p className="text-sm text-[var(--chronicle-amber-foreground)]">
           Holding a prescription temporarily pauses it. You can resume it later.
         </p>
       </div>
@@ -233,8 +233,8 @@ function HoldPrescriptionFields({ formData, onFieldChange, clinicalTextFieldsAva
 
 function ResumePrescriptionFields({ prescription }) {
   return (
-    <div className="p-3 bg-emerald-500/10 rounded-lg border border-emerald-500/30">
-      <p className="text-sm text-emerald-700 dark:text-emerald-400">
+    <div className="p-3 bg-[var(--chronicle-emerald-bg)] rounded-lg border border-[var(--chronicle-emerald-border)]">
+      <p className="text-sm text-[var(--chronicle-emerald-foreground)]">
         This will resume <strong>{prescription?.medication_name}</strong> and mark it as active again.
       </p>
     </div>
@@ -341,9 +341,9 @@ export function PrescriptionActionDialogFrame({
             <ActionIcon className={cn(
               'size-5',
               action === 'discontinue' ? 'text-destructive' :
-                action === 'hold' ? 'text-amber-500' :
-                  action === 'resume' ? 'text-emerald-500' :
-                    'text-sky-500',
+                action === 'hold' ? 'text-[var(--chronicle-amber-foreground)]' :
+                  action === 'resume' ? 'text-[var(--chronicle-emerald-foreground)]' :
+                    'text-[var(--chronicle-sky-foreground)]',
             )} />
             {config.title}
           </DialogTitle>

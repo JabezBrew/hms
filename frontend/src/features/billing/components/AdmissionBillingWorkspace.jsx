@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Textarea } from '@/components/ui/textarea'
+import { canAccessPath } from '@/shared/lib/workspaceAccess'
 import { userHasCapability } from '@/shared/lib/access'
 import { scopedClient } from '../api/scopedClient'
 import { Button } from '@/components/ui/button'
@@ -136,7 +137,8 @@ export function AdmissionBillingWorkspace() {
   const { user, sessionReady } = useAuth()
   const scope = useAuthScope(user)
   const network = useReadOnlyMode({ optional: true })
-  const enabled = Boolean(user?.id && sessionReady && scope && network?.networkConfirmed && network?.canRead)
+  const enabled = Boolean(user?.id && sessionReady && scope && network?.networkConfirmed && network?.canRead
+    && canAccessPath(user, '/billing/discharges'))
   const [params] = useSearchParams()
   const requestedId = params.get('case')
   const selected = isId(requestedId) ? requestedId : null

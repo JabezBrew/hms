@@ -3,6 +3,7 @@ import { useMemo } from "react";
 
 import { getEncounterKind } from "@/features/patients/chronicle/chronicleEncounterUtils";
 import { flattenTimelinePages } from "@/hooks/useTimelineQueries";
+import { groupVitalRounds } from "./scalarVitals";
 
 function hasDisplayValue(value) {
   return value !== null && value !== undefined && String(value).trim() !== '';
@@ -205,7 +206,7 @@ export function timelineRows(data, visitLabels, earlierVisit = false) {
     }
     rows.push(row);
   }
-  return groupLabPanels(rows);
+  return groupLabPanels(groupVitalRounds(rows));
 }
 
 export function useChronicleTimelineViewModel({

@@ -1,0 +1,108 @@
+.chronicle-panel-switch { display: none; }
+
+@media screen {
+  body:has(.chronicle-panel-mode) [data-slide-over="panel"] {
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow: none;
+  }
+}
+
+@media screen and (min-width: 48rem) {
+  /* A real column beside the chart, using the draft's toolbar and ward offsets.
+     Keep enough width for multi-column order forms. */
+  body:has(.chronicle-panel-mode) {
+    --chronicle-panel-width: clamp(21rem, 42vw, 48rem);
+  }
+
+  .chronicle-panel-pane {
+    position: sticky;
+    flex: none;
+    width: var(--chronicle-panel-width);
+    anchor-name: --chronicle-pane;
+  }
+
+  .chronicle-panel-pane,
+  .chronicle-split [data-chronicle-note-order] {
+    height: calc(100dvh - var(--pane-top) - var(--sheet-inset));
+  }
+
+  .chronicle-panel-mode .chronicle-panel-pane [data-slide-over="panel"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Radix split dialogs mount outside the sheet. Align them with the same
+     column without changing the portal or the focus rules for confirmations. */
+  body:has(.chronicle-panel-mode) [data-slide-over="panel"]:not(.chronicle-panel-pane *) {
+    --sheet-inset: calc(.5rem + 1px);
+    --panel-top: calc(3.5rem + var(--sheet-inset) + var(--ward-offset, 0px));
+    inset: var(--panel-top) var(--sheet-inset) auto auto;
+    width: var(--chronicle-panel-width);
+    height: calc(100dvh - var(--panel-top) - var(--sheet-inset));
+    border-start-end-radius: calc(var(--radius-panel-token) - 1px);
+    border-end-end-radius: calc(var(--radius-panel-token) - 1px);
+  }
+
+  body:has(.chronicle-panel-mode .chronicle-ward-switch) [data-slide-over="panel"] {
+    --ward-offset: calc(2.5rem + 1px);
+  }
+
+  @supports (top: anchor(top)) {
+    body:has(.chronicle-panel-mode) [data-slide-over="panel"]:not(.chronicle-panel-pane *) {
+      position-anchor: --chronicle-pane;
+      top: anchor(top, var(--panel-top));
+      right: anchor(right, var(--sheet-inset));
+      height: anchor-size(height, calc(100dvh - var(--panel-top) - var(--sheet-inset)));
+    }
+  }
+}
+
+/* The chart keeps its document scroll position even when covered by the
+   form. Visibility hides the inactive pane from keyboard and screen readers. */
+@media screen and (width < 48rem) {
+  body:has(.chronicle-panel-mode) [data-slide-over="panel"] {
+    inset: 7rem 0 auto;
+    height: calc(100dvh - 7rem);
+    width: 100%;
+  }
+
+  .chronicle-panel-mode .chronicle-split {
+    padding-top: 3.5rem;
+  }
+
+  .chronicle-panel-mode .chronicle-record {
+    --pane-top: 7rem;
+  }
+
+  body:has([data-slide-over="panel"]) .chronicle-panel-switch {
+    position: fixed;
+    inset: 3.5rem 0 auto;
+    height: 3.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding-inline: .75rem;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+  }
+
+  body:has([data-slide-over="panel"]) .chronicle-panel-mode:has([data-reading-chart="false"]) :is(.chronicle-record, .chronicle-ward-switch) {
+    visibility: hidden;
+  }
+
+  body:has(.chronicle-panel-switch[data-reading-chart="true"]) [data-slide-over="panel"],
+  body:has(.chronicle-panel-switch[data-reading-chart="true"]) [data-floating-context] {
+    visibility: hidden;
+  }
+}
+
+@media print {
+  [data-slide-over="panel"] { display: none; }
+}

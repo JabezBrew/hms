@@ -631,83 +631,6 @@ function SidebarMenuSkeleton({
   );
 }
 
-function SidebarMenuSub({
-  className,
-  ...props
-}) {
-  return (
-    <ul
-      data-slot="sidebar-menu-sub"
-      data-sidebar="menu-sub"
-      className={cn(
-        "border-sidebar-border mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-l px-2.5 py-0.5",
-        "group-data-[collapsible=icon]:hidden",
-        className
-      )}
-      {...props} />
-  );
-}
-
-function SidebarMenuSubItem({
-  className,
-  ...props
-}) {
-  return (
-    <li
-      data-slot="sidebar-menu-sub-item"
-      data-sidebar="menu-sub-item"
-      className={cn("group/menu-sub-item relative", className)}
-      {...props} />
-  );
-}
-
-function SidebarMenuSubButton({
-  asChild = false,
-  size = "md",
-  isActive = false,
-  className,
-  href,
-  onClick,
-  ...props
-}) {
-  const Comp = asChild ? Slot : "button"
-  const { isMobile, setOpenMobile } = useSidebar()
-  const hasHref = Boolean(href)
-  const isLink = hasHref && !asChild
-  const Component = isLink ? Link : Comp
-  const componentProps = isLink ? { to: href } : {}
-  const childProps = asChild && hasHref ? { href } : {}
-  const buttonProps = !isLink && !asChild ? { type: "button" } : {}
-  const handleClick = (event) => {
-    onClick?.(event)
-    if (isMobile && hasHref && !event.defaultPrevented) {
-      setOpenMobile(false)
-    }
-  }
-
-  return (
-    <Component
-      data-slot="sidebar-menu-sub-button"
-      data-sidebar="menu-sub-button"
-      data-size={size}
-      data-active={isActive}
-      aria-current={isLink && isActive ? 'page' : undefined}
-      className={cn(
-        "text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground [&>svg]:text-sidebar-accent-foreground flex h-8 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 outline-hidden focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
-        "data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground",
-        size === "sm" && "text-xs",
-        size === "md" && "text-sm",
-        "group-data-[collapsible=icon]:hidden",
-        className
-      )}
-      {...buttonProps}
-      {...childProps}
-      {...props}
-      onClick={handleClick}
-      {...componentProps} />
-  );
-}
-
 export {
   Sidebar,
   SidebarContent,
@@ -725,9 +648,6 @@ export {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
   SidebarProvider,
   SidebarRail,
   SidebarSeparator,

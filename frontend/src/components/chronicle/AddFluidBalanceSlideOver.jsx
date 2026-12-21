@@ -1,6 +1,6 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import { useState, useMemo, useRef } from "react";
 import { FluidPanel } from "@/features/nursing/fluid/FluidPanel";
-import { cn } from "@/lib/utils";
 
 import format from "date-fns/format";
 import addDays from "date-fns/addDays";
@@ -280,6 +280,7 @@ function AddFluidBalanceSlideOverContent({
 
   // Handle close
   const handleClose = () => {
+    if (createMutation.isPending || deleteMutation.isPending) return;
     onClose();
   };
 
@@ -336,18 +337,16 @@ function AddFluidBalanceSlideOverContent({
   };
 
   return (
-    <div
-      role="region"
-      aria-label="Fluid balance"
-      data-chronicle-slideover={open ? 'open' : 'closed'}
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-[var(--shadow-card)]" : "translate-x-full"
-      )}
+    <SlideOver
+      open={open}
+      onClose={handleClose}
+      title="Fluid balance"
+      data-chronicle-split=""
+      data-chronicle-slideover="open"
+      className="lg:max-w-none"
+      bodyClassName="contents"
+      header={<FluidBalanceHeader patientName={patientName} scopeLabel={rustV2Mode && admission?.id ? 'Current admission' : undefined} onClose={handleClose} />}
     >
-      <FluidBalanceHeader patientName={patientName} scopeLabel={rustV2Mode && admission?.id ? 'Current admission' : undefined} onClose={handleClose} />
       <FluidBalanceTabs
         allowEntry={allowEntry}
         activeTab={activeTab}
@@ -399,7 +398,7 @@ function AddFluidBalanceSlideOverContent({
           onClose={handleClose}
         />
       )}
-    </div>
+    </SlideOver>
   );
 }
 

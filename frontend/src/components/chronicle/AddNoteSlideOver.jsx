@@ -1,4 +1,5 @@
-import { cn } from "@/lib/utils";
+import { SlideOver } from '@/components/ui/SlideOver';
+import { useRef } from "react";
 
 import { AddNoteWorkflowPanel } from "./AddNoteSlideOverSections";
 import { useAddNoteSlideOverController } from "./useAddNoteSlideOverController";
@@ -38,21 +39,18 @@ const AddNoteSlideOver = ({
   admissionId = null,
   wardId = null,
 }) => {
+  const panelRef = useRef(null);
   if (isRustV2ApiMode()) return <ClinicalNoteWorkspace {...{ open, onClose, patient, encounter, onNoteCreated, noteDraftOverrides, admissionId, wardId, noteChart, noteGuard, renderMobileContextDock }} />;
   const patientId = patient?.local_data?.id || patient?.id;
   const contentKey = buildContentKey({ open, patientId, editNoteId, initialTemplate });
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
-    >
+    <SlideOver open={open} customLayout title="Add note"
+      panelRef={panelRef} data-chronicle-split=""
+      size="wide">
       <AddNoteSlideOverContent
         key={contentKey}
+        panelRef={panelRef}
         open={open}
         onClose={onClose}
         patient={patient}
@@ -64,7 +62,7 @@ const AddNoteSlideOver = ({
         noteDraftOverrides={noteDraftOverrides}
         editNoteId={editNoteId}
       />
-    </div>
+    </SlideOver>
   );
 };
 

@@ -1,3 +1,4 @@
+import { copySensitiveText } from '@/lib/sensitiveClipboard';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js';
 import ShieldOff from 'lucide-react/dist/esm/icons/shield-off.js';
@@ -76,7 +77,7 @@ function LegacyMfaStatus() {
   const handleCopySecret = async () => {
     if (!totpSecret) return;
     try {
-      await navigator.clipboard.writeText(totpSecret);
+      if (!await copySensitiveText(totpSecret)) return;
       setCopiedSecret(true);
       setTimeout(() => setCopiedSecret(false), 2000);
       notifications.success('Secret copied');
@@ -186,7 +187,7 @@ function LegacyMfaStatus() {
     if (!recoveryCodes.length) return;
 
     try {
-      await navigator.clipboard.writeText(recoveryCodes.join('\n'));
+      if (!await copySensitiveText(recoveryCodes.join('\n'))) return;
       setCopiedRecoveryCodes(true);
       setTimeout(() => setCopiedRecoveryCodes(false), 2000);
       notifications.success('Recovery codes copied');

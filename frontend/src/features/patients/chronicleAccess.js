@@ -1,7 +1,11 @@
 import { ROLE_GROUPS, ROLES } from '@/shared/constants/roles';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 
-// The role-dependent /patients/:id redirect and directory are narrower
-// than the explicit /patients/:id/chronicle route for mixed-role users.
+// Use the same clinical proof for registry selection, identity matches and
+// direct aliases. A workspace preference alone cannot authorize a chart.
 export function patientAliasOpensChronicle(user) {
-  return user?.role === ROLES.ADMIN || ROLE_GROUPS.CLINICAL.includes(user?.role);
+  return isRustV2ApiMode()
+    ? canAccessPath(user, '/patients/:id/chronicle')
+    : user?.role === ROLES.ADMIN || ROLE_GROUPS.CLINICAL.includes(user?.role);
 }

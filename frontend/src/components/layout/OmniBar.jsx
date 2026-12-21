@@ -42,8 +42,10 @@ export function OmniBar({ clinical = false }) {
             {clinical ? <ChronicleNavigation /> : (
                 <OssalLogo className="mr-2 hidden h-8 w-auto shrink-0 sm:block" />
             )}
-            <img src="/favicon-ossal.svg" alt="Ossal" width="32" height="32"
-                className={cn("shrink-0 ossal-logo", clinical ? "ossal-reverse md:hidden" : "sm:hidden")} />
+            <svg role="img" aria-label="Ossal" width="32" height="32" viewBox="-102.4 0 1024 1024"
+                className={cn("shrink-0 ossal-logo", clinical ? "ossal-reverse md:hidden" : "sm:hidden")}>
+                <use href="#ossal-mark" />
+            </svg>
 
             <div className="@container flex min-w-16 max-w-xl flex-1 items-center justify-center gap-1 lg:gap-2">
                 <Button

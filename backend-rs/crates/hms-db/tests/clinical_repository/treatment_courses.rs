@@ -304,7 +304,7 @@ impl Fixture {
         .await
     }
 }
-async fn actor(db: &TestDb) -> MedicationActor {
+pub(super) async fn actor(db: &TestDb) -> MedicationActor {
     let (sv, pv): (i64, i64) =
         sqlx::query_as("SELECT session_version,permission_version FROM users WHERE id=$1")
             .bind(db.owner_user_id())

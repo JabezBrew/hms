@@ -14,7 +14,9 @@
 
 .dark .ossal-logo,
 .ossal-reverse {
-  filter: brightness(0) invert(1);
+  --ossal-joint: #44b59e;
+  --ossal-curve: #8de3ce;
+  --ossal-ink: #edf3f0;
 }
 
 :root {
@@ -23,7 +25,7 @@
   --radius-panel-token: 24px;
   --radius-card: 14px;
 
-  /* Riverstone Warm Stone & River Teal tokens */
+  /* OSSAL DESIGN SYSTEM · Warm Stone & River Teal */
   --surface-page: #f5f6f2;
   --surface-sidebar: #fafaf7;
   --surface-paper: #ffffff;
@@ -53,10 +55,10 @@
   --destructive: #9c315e;
   --destructive-foreground: #ffffff;
   --border: #dfe5df;
-  --input: #becac2;
+  --input: #75887f;
   --ring: #196b5b;
 
-  /* Clinical & Chronicle semantic accents (Riverstone soft-pill tones) */
+  /* Clinical & Chronicle semantic accents */
   --chronicle-amber: #c97f17;
   --chronicle-emerald: #226d4d;
   --chronicle-rose: #9c315e;
@@ -126,10 +128,10 @@
   --muted-foreground: #96aba1;
   --accent: #1e2f2b;
   --accent-foreground: #edf3f0;
-  --destructive: #e06b97;
+  --destructive: #ea81a6;
   --destructive-foreground: #0f1715;
   --border: #263833;
-  --input: #3a514a;
+  --input: #708980;
   --ring: #44b59e;
 
   /* Clinical & Chronicle accents - luminous for dark surfaces */
@@ -250,95 +252,6 @@
   }
 }
 
-/* ============================================
-   RIVERSTONE FLOATING WORKSPACE SHELL
-   ============================================ */
-
-.hms-workspace-shell {
-  background: var(--surface-page);
-}
-
-.hms-workspace-sheet {
-  background: var(--surface-paper);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel-token);
-  box-shadow: var(--shadow-card);
-  overflow: clip;
-}
-
-.hms-floating-sidebar-inner {
-  background: var(--sidebar);
-  border: 1px solid var(--surface-paper);
-  border-radius: var(--radius-panel-token);
-  box-shadow: var(--shadow-card);
-}
-
-.dark .hms-floating-sidebar-inner {
-  border-color: var(--sidebar-border);
-}
-
-@media (max-width: 767px) {
-  .hms-workspace-sheet {
-    border-radius: 0;
-    border-inline: 0;
-    border-bottom: 0;
-    box-shadow: none;
-  }
-}
-
-/* ============================================
-   CHRONICLE & MOTION ANIMATIONS
-   ============================================ */
-
-@keyframes chronicle-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes chronicle-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes chronicle-scale-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes node-pulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgb(25 107 91 / 0.32);
-  }
-  50% {
-    box-shadow: 0 0 0 8px rgb(25 107 91 / 0);
-  }
-}
-
-@keyframes vital-update {
-  0% {
-    background-color: var(--surface-selected);
-  }
-  100% {
-    background-color: transparent;
-  }
-}
-
 @keyframes loading-spinner-dash {
   0% {
     stroke-dashoffset: 260;
@@ -348,27 +261,6 @@
     stroke-dashoffset: 0;
     opacity: 0.5;
   }
-}
-
-/* Animation utility classes */
-.animate-chronicle-enter {
-  animation: chronicle-enter 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-.animate-chronicle-fade {
-  animation: chronicle-fade-in 0.24s ease-out both;
-}
-
-.animate-chronicle-scale {
-  animation: chronicle-scale-in 0.24s ease-out both;
-}
-
-.animate-node-pulse {
-  animation: node-pulse 2s ease-in-out 3;
-}
-
-.animate-vital-update {
-  animation: vital-update 1s ease-out;
 }
 
 .loading-spinner {
@@ -405,146 +297,8 @@
     scroll-behavior: auto !important;
   }
 
-  .animate-chronicle-enter,
-  .animate-chronicle-fade,
-  .animate-chronicle-scale,
-  .animate-node-pulse,
-  .animate-vital-update {
-    animation: none !important;
-  }
-
   .loading-spinner__front {
     animation: none !important;
     opacity: 0.65;
   }
-}
-
-/* Staggered animation delays */
-.stagger-1 { animation-delay: 0ms; }
-.stagger-2 { animation-delay: 40ms; }
-.stagger-3 { animation-delay: 80ms; }
-.stagger-4 { animation-delay: 120ms; }
-.stagger-5 { animation-delay: 160ms; }
-.stagger-6 { animation-delay: 200ms; }
-.stagger-7 { animation-delay: 240ms; }
-.stagger-8 { animation-delay: 280ms; }
-.stagger-9 { animation-delay: 320ms; }
-.stagger-10 { animation-delay: 360ms; }
-
-/* ============================================
-   CHRONICLE COMPONENT STYLES
-   ============================================ */
-
-/* Subtle hover tint matching Riverstone worklist cards */
-.chronicle-card-glow {
-  @apply relative transition-colors duration-150;
-}
-
-.chronicle-card-glow::before {
-  content: '';
-  @apply absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 pointer-events-none;
-  background: radial-gradient(
-    520px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    rgb(25 107 91 / 0.06),
-    transparent 45%
-  );
-}
-
-.chronicle-card-glow:hover::before {
-  @apply opacity-100;
-}
-
-/* Status ribbon for priority indication */
-.status-ribbon {
-  @apply absolute -left-px top-6 bottom-6 w-[3px] rounded-full;
-}
-
-.status-ribbon-critical {
-  background: linear-gradient(
-    to bottom,
-    var(--chronicle-rose),
-    rgb(156 49 94 / 0.45),
-    transparent
-  );
-}
-
-.status-ribbon-warning {
-  background: linear-gradient(
-    to bottom,
-    var(--chronicle-amber),
-    rgb(201 127 23 / 0.45),
-    transparent
-  );
-}
-
-.status-ribbon-stable {
-  background: linear-gradient(
-    to bottom,
-    var(--chronicle-emerald),
-    rgb(34 109 77 / 0.45),
-    transparent
-  );
-}
-
-/* Hairline dividers */
-.divider-gradient {
-  @apply h-px;
-  background: linear-gradient(
-    to right,
-    transparent,
-    var(--border),
-    transparent
-  );
-}
-
-/* Chronicle & Riverstone soft-pill badge variants */
-.badge-chronicle-amber {
-  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
-  background-color: var(--chronicle-amber-bg);
-  border-color: var(--chronicle-amber-border);
-  color: var(--chronicle-amber-foreground);
-}
-
-.badge-chronicle-emerald {
-  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
-  background-color: var(--chronicle-emerald-bg);
-  border-color: var(--chronicle-emerald-border);
-  color: var(--chronicle-emerald-foreground);
-}
-
-.badge-chronicle-rose {
-  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
-  background-color: var(--chronicle-rose-bg);
-  border-color: var(--chronicle-rose-border);
-  color: var(--chronicle-rose-foreground);
-}
-
-.badge-chronicle-sky {
-  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
-  background-color: var(--chronicle-sky-bg);
-  border-color: var(--chronicle-sky-border);
-  color: var(--chronicle-sky-foreground);
-}
-
-/* Scrollbar styling */
-.chronicle-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: var(--input) transparent;
-}
-
-.chronicle-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.chronicle-scrollbar::-webkit-scrollbar-track {
-  @apply bg-transparent;
-}
-
-.chronicle-scrollbar::-webkit-scrollbar-thumb {
-  @apply bg-border rounded-full;
-}
-
-.chronicle-scrollbar::-webkit-scrollbar-thumb:hover {
-  @apply bg-muted-foreground/40;
 }

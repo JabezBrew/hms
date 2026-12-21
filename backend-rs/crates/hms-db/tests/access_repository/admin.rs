@@ -2,6 +2,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use hms_db::admin::{NewAuditEvent, NewPractitionerProfile, NewStaffAccount};
 use hms_db::test_support::TestDatabase;
 use hms_domain::admin::OrgUnitType;
+use hms_domain::auth::WorkspaceRole;
 use hms_domain::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
 use serde_json::json;
 use uuid::Uuid;
@@ -379,6 +380,7 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
             setup_token_expires_at: Utc::now() + Duration::minutes(30),
             department: "Clinical".to_owned(),
             position: "Medical Officer".to_owned(),
+            workspace_role: Some(WorkspaceRole::Doctor),
             hire_date: NaiveDate::from_ymd_opt(2026, 5, 10).expect("valid hire date"),
             created_by_user_id: owner_id,
             practitioner_profile: Some(NewPractitionerProfile {
@@ -394,6 +396,7 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
     .expect("staff account is created");
 
     assert_eq!(staff.email, "akosua.clinician@hms.local");
+    assert_eq!(staff.workspace_role, Some(WorkspaceRole::Doctor));
     assert!(staff.employee_id.starts_with("EMP-HMS-"));
     assert_eq!(staff.employee_id.rsplit('-').next().unwrap_or("").len(), 7);
     assert!(staff.is_active);
@@ -431,6 +434,7 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
             display_name: Some("Akosua Updated".to_owned()),
             department: Some("Emergency".to_owned()),
             position: Some("Emergency Physician".to_owned()),
+            workspace_role: None,
         },
         owner_id,
         Some("staff-update-test".to_owned()),
@@ -441,6 +445,7 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
     assert_eq!(updated_staff.display_name, "Akosua Updated");
     assert_eq!(updated_staff.department, "Emergency");
     assert_eq!(updated_staff.position, "Emergency Physician");
+    assert_eq!(updated_staff.workspace_role, Some(WorkspaceRole::Doctor));
     assert!(hms_db::admin::update_staff_account(
         &pool,
         Uuid::new_v4(),
@@ -449,6 +454,7 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
             display_name: Some("Cross Facility".to_owned()),
             department: None,
             position: None,
+            workspace_role: Some(WorkspaceRole::Nurse),
         },
         owner_id,
         Some("staff-update-cross-facility-test".to_owned()),
@@ -470,9 +476,9 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
     )
     .await
     .expect("staff list succeeds");
-    assert!(listed
-        .iter()
-        .any(|item| item.id == staff.id && item.display_name == "Akosua Updated"));
+    assert!(listed.iter().any(|item| item.id == staff.id
+        && item.display_name == "Akosua Updated"
+        && item.workspace_role == Some(WorkspaceRole::Doctor)));
 
     let directory = hms_db::admin::list_staff_directory(&pool, facility_id, None, 10)
         .await
@@ -480,6 +486,33 @@ async fn staff_accounts_and_practitioner_profiles_are_facility_scoped() {
     assert!(directory
         .iter()
         .any(|item| item.user_id == staff.user_id && item.display_name == "Akosua Updated"));
+    assert!(directory
+        .iter()
+        .all(|item| json!(item).get("workspace_role").is_none()));
+    for (requested, expected) in [
+        (WorkspaceRole::Nurse, Some(WorkspaceRole::Nurse)),
+        (WorkspaceRole::Automatic, None),
+    ] {
+        let updated = hms_db::admin::update_staff_account(
+            &pool,
+            facility_id,
+            staff.id,
+            hms_domain::admin::UpdateStaffRequest {
+                display_name: None,
+                department: None,
+                position: None,
+                workspace_role: Some(requested),
+            },
+            owner_id,
+            None,
+        )
+        .await
+        .expect("workspace selection updates")
+        .expect("staff account exists");
+        assert_eq!(updated.workspace_role, expected);
+        assert_eq!(updated.permission_version, staff.permission_version);
+        assert_eq!(updated.session_version, staff.session_version);
+    }
     assert!(hms_db::admin::list_staff_accounts(
         &pool,
         Uuid::new_v4(),

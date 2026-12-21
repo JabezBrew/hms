@@ -39,22 +39,6 @@ function isInsuranceValid(insurance) {
   return new Date(insurance.valid_until) >= new Date();
 }
 
-export function PatientInsurancePanel({ open, children }) {
-  return (
-    <div
-      data-chronicle-slideover={open ? 'open' : 'closed'}
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-[480px] bg-card border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-[var(--shadow-card)]' : 'translate-x-full'
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
 export function PatientInsuranceContent({
   isLoading,
   error,
@@ -109,8 +93,8 @@ function PatientInsuranceError() {
 function PatientInsuranceEmpty({ canManageInsurance, onAddInsurance }) {
   return (
     <div className="text-center py-12">
-      <Shield className="size-12 text-muted-foreground/30 mx-auto mb-4" />
-      <h3 className="font-display text-lg text-foreground mb-2">No Insurance</h3>
+      <Shield className="size-12 text-muted-foreground mx-auto mb-4" />
+      <h3 className="font-heading text-base font-semibold text-foreground mb-2">No Insurance</h3>
       <p className="text-muted-foreground text-sm mb-6">
         This patient has no insurance on file
       </p>
@@ -135,7 +119,7 @@ function PatientInsuranceList({
   onDeleteInsurance,
 }) {
   return (
-    <div className="space-y-4">
+    <div className="divide-y divide-border">
       {insurances.map((insurance) => (
         <PatientInsuranceCard
           key={insurance.id}
@@ -158,16 +142,11 @@ function PatientInsuranceCard({
   const isValid = isInsuranceValid(insurance);
 
   return (
-    <div
-      className={cn(
-        'bg-card border rounded-xl p-4',
-        isValid ? 'border-border' : 'border-muted opacity-60'
-      )}
-    >
+    <div className="py-4 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between mb-3">
         <div className="flex items-center gap-2">
           {isValid ? (
-            <CheckCircle className="size-4 text-[oklch(0.70_0.17_155)]" />
+            <CheckCircle className="size-4 text-chronicle-emerald" />
           ) : (
             <XCircle className="size-4 text-muted-foreground" />
           )}
@@ -187,16 +166,18 @@ function PatientInsuranceCard({
             <Button
               variant="ghost"
               size="sm"
+              aria-label="Edit insurance"
               onClick={() => onEditInsurance(insurance)}
-              className="size-8 p-0"
+              className="size-9 p-0 pointer-coarse:size-10"
             >
               <Edit className="size-3.5" />
             </Button>
             <Button
               variant="ghost"
               size="sm"
+              aria-label="Delete insurance"
               onClick={() => onDeleteInsurance(insurance)}
-              className="size-8 p-0 text-destructive hover:text-destructive"
+              className="size-9 p-0 pointer-coarse:size-10 text-destructive hover:text-destructive"
             >
               <Trash2 className="size-3.5" />
             </Button>
@@ -204,7 +185,7 @@ function PatientInsuranceCard({
         )}
       </div>
 
-      <h3 className="font-display text-lg text-foreground mb-1">
+      <h3 className="font-heading text-base font-semibold text-foreground mb-1">
         {insurance.plan_name || 'Unknown Plan'}
       </h3>
 
@@ -215,16 +196,16 @@ function PatientInsuranceCard({
 
       <div className="grid grid-cols-2 gap-3 text-sm">
         <div>
-          <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
+          <p className="text-xs text-muted-foreground mb-1">
             Policy Number
           </p>
           <p className="font-mono text-foreground">{insurance.policy_number}</p>
         </div>
         {insurance.coverage_percentage != null && insurance.coverage_percentage !== '' && <div>
-          <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
+          <p className="text-xs text-muted-foreground mb-1">
             Plan coverage
           </p>
-          <p className="font-mono text-[oklch(0.70_0.15_230)]">
+          <p className="font-mono text-foreground">
             {insurance.coverage_percentage}%
           </p>
         </div>}

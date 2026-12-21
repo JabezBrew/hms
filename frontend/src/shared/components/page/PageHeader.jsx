@@ -39,7 +39,7 @@ export function PageHeader({
           <p className={cn(styles.meta, metaClassName)}>{meta}</p>
         ) : null}
         {title ? (
-          <h1 className={cn('font-display font-medium text-foreground tracking-tight leading-tight break-words', styles.title, titleClassName)}>
+          <h1 className={cn('font-display text-foreground tracking-tight leading-tight break-words', styles.title, titleClassName)}>
             {title}
           </h1>
         ) : null}

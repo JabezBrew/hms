@@ -1,6 +1,17 @@
 use crate::support::*;
 use hms_api::config::AccountSetupDeliveryMode;
 
+fn fragment_token(mut url: reqwest::Url) -> String {
+    assert!(url.query().is_none());
+    let fragment = url.fragment().unwrap().to_owned();
+    url.set_query(Some(&fragment));
+    url.query_pairs()
+        .find(|(key, _)| key == "token")
+        .unwrap()
+        .1
+        .into_owned()
+}
+
 async fn request_reset(app: &TestApp, email: &str) -> Value {
     let response = raw_reset_request(app, email).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -51,10 +62,7 @@ async fn reset_links_reach_the_trusted_sink_without_token_persistence_and_have_a
         assert_eq!(response["data"]["debug_token"], delivered.token);
         let url = reqwest::Url::parse(&delivered.setup_url).unwrap();
         assert_eq!(url.path(), "/reset-password/confirm");
-        assert_eq!(
-            url.query_pairs().find(|(key, _)| key == "token").unwrap().1,
-            delivered.token
-        );
+        assert_eq!(fragment_token(url), delivered.token);
         assert!(delivered.expires_at > Utc::now());
         let pool = app.db_pool().await;
         let persisted: i64 =
@@ -218,12 +226,7 @@ async fn reset_webhook_is_off_request_path_does_not_redirect_and_hides_the_token
     assert!(payload.get("token").is_none());
     let url = reqwest::Url::parse(payload["setup_url"].as_str().unwrap()).unwrap();
     assert_eq!(url.host_str(), Some("synthetic.hms.invalid"));
-    let token = url
-        .query_pairs()
-        .find(|(key, _)| key == "token")
-        .unwrap()
-        .1
-        .into_owned();
+    let token = fragment_token(url);
     assert!(!token.is_empty());
     // Four held deliveries occupy the dedicated network budget. Saturation
     // accepts generically without issuing another unreachable token or taking

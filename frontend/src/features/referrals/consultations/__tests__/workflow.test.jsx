@@ -59,6 +59,7 @@ async function choose(ev, visit = false) { await ev.click(await screen.findByLab
 async function review(ev) { await ev.click(screen.getByRole('button', { name: 'Review consultation start' })); await ev.click(await screen.findByLabelText('I reviewed this patient, referral and exact consultation source.')); }
 it('mounts without a source default or mutation, then requires explicit no-visit selection, fresh review and confirmation', async () => {
   mount(); const ev = userEvent.setup(); await screen.findByLabelText('Consultation source'); expect(screen.getAllByRole('radio').every(element => element.getAttribute('data-state') === 'unchecked')).toBe(true); expect(writes).toHaveLength(0);
+  expect(screen.getByRole('dialog', { name: 'Referral consultation' })).toHaveAttribute('data-chronicle-split');
   await choose(ev); expect(writes).toHaveLength(0); await review(ev); expect(writes).toHaveLength(0); await ev.click(screen.getByRole('button', { name: 'Confirm consultation start' })); await screen.findByRole('region', { name: 'Original consultation start result' }); expect(writes).toHaveLength(1); expect(writes[0].payload.source).toEqual(source); expect(current.referral.status).toBe('accepted'); expect(noteWrites).toHaveLength(0);
 });
 it('uses only the actual distinct visit scalar selected in Chronicle', async () => {
@@ -81,6 +82,7 @@ it('clears private override text after current403 and leaves no protected local 
 });
 it('opens the actual exact-link note child and retains its unsaved text on ordinary close', async () => {
   current = structuredClone(linked); const view = mount(); const ev = userEvent.setup(); await ev.click(await screen.findByRole('button', { name: 'Open clinical note for linked encounter' })); fireEvent.change(await screen.findByLabelText('Note title'), { target: { value: 'Synthetic retained consultation note' } });
+  expect(screen.getByRole('dialog', { name: 'New clinical note' })).toHaveAttribute('data-chronicle-split');
   view.close(); view.reopen(); expect(await screen.findByLabelText('Note title')).toHaveValue('Synthetic retained consultation note'); expect(writes).toHaveLength(0); expect(noteWrites).toHaveLength(0);
 });
 it('preserves actual note unknown intent and global barrier on close without a null or active encounter fallback', async () => {

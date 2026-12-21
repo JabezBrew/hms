@@ -1,3 +1,4 @@
+import { useTimelineWindow } from '@/components/ui/timeline-window/windowTrigger';
 import { LabComparisonButton } from './LabComparison';
 import "./TimelineEntryFrame.css";
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
@@ -5,9 +6,10 @@ import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js';
 import Copy from 'lucide-react/dist/esm/icons/copy.js';
 import Expand from 'lucide-react/dist/esm/icons/expand.js';
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js';
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useContext, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { NoteReaderContext } from "@/features/clinical-notes/NoteReaderContext";
 import { cn } from "@/lib/utils";
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import {
@@ -23,23 +25,23 @@ const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
   const Icon = config.icon;
 
   return (
-    <div className="mb-1.5 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
-        <time className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-primary">
+    <div className="mb-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <time className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-medium text-primary">
           {formatTimelineTime(entryTimestamp)}
         </time>
         <span className={getTimelineBadgeClass(config.color)}>
-          <Icon className="size-3 mr-1 inline" />
+          <Icon aria-hidden="true" className="size-3 mr-1 inline" />
           {config.label}
         </span>
         {entry.type === 'lab_result' && <LabComparisonButton entry={entry} />}
         {entry.visitLabel && <span className="text-xs text-muted-foreground">{entry.visitLabel}</span>}
         {entry.has_edits && (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400">
+          <span className="badge-chronicle-amber gap-1">
             <Pencil className="size-2.5" />
             Edited
             {entry.updated_at && (
-              <span className="text-amber-500/70 ml-1">
+              <span className="ml-1">
                 · {formatRelativeTimelineTime(entry.updated_at)}
               </span>
             )}
@@ -47,7 +49,7 @@ const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
         )}
       </div>
       {entry.author && (
-        <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground sm:text-right">
+        <span className="min-w-0 [overflow-wrap:anywhere] text-[13px] font-medium leading-5 text-muted-foreground">
           {entry.author}
         </span>
       )}
@@ -76,7 +78,7 @@ const TimelineEntryActions = ({
         <Button
           variant="ghost"
           size="sm"
-          className="font-mono text-xs text-primary p-0 h-auto hover:bg-transparent"
+          className="text-sm text-primary px-1 pointer-coarse:min-h-10 hover:bg-transparent"
           onClick={onToggleNoteExpanded}
           aria-controls={noteBodyId}
           aria-expanded={noteExpanded}
@@ -93,7 +95,7 @@ const TimelineEntryActions = ({
         <Button
           variant="ghost"
           size="sm"
-          className="font-mono text-xs text-primary p-0 h-auto hover:bg-transparent"
+          className="text-sm text-primary px-1 pointer-coarse:min-h-10 hover:bg-transparent"
           onClick={onOpenDetailModal}
         >
           <Expand className="size-3 mr-1" />
@@ -104,7 +106,7 @@ const TimelineEntryActions = ({
         <Button
           variant="ghost"
           size="sm"
-          className="font-mono text-xs text-muted-foreground p-0 h-auto hover:bg-transparent hover:text-primary"
+          className="text-sm text-muted-foreground px-1 pointer-coarse:min-h-10 hover:bg-transparent hover:text-primary"
           onClick={onEditClick}
         >
           <Pencil className="size-3 mr-1" />
@@ -115,7 +117,7 @@ const TimelineEntryActions = ({
         <Button
           variant="ghost"
           size="sm"
-          className="font-mono text-xs text-muted-foreground p-0 h-auto hover:bg-transparent hover:text-primary"
+          className="text-sm text-muted-foreground px-1 pointer-coarse:min-h-10 hover:bg-transparent hover:text-primary"
           onClick={onOpenCopyModal}
         >
           <Copy className="size-3 mr-1" />
@@ -133,6 +135,7 @@ const TimelineEntryModals = ({
   entry,
   isCopyModalOpen,
   isModalOpen,
+  focusKey,
   retainDetail,
   onCopyNote,
   onEditNote,
@@ -145,6 +148,7 @@ const TimelineEntryModals = ({
       <Suspense fallback={null}>
         <NoteDetailModal
           open={isModalOpen}
+          focusKey={focusKey}
           onOpenChange={setIsModalOpen}
           entry={entry}
           currentUserId={currentUserId}
@@ -188,10 +192,13 @@ const TimelineEntryFrame = ({
   onCopyNote,
   onToggleNoteExpanded,
 }) => {
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const { open: isModalOpen, setOpen: setIsModalOpen, focusKey } = useTimelineWindow();
   const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
   const [detailVisited, setDetailVisited] = useState(false);
   const rustNote = isRustV2ApiMode() && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note'].includes(entry.type));
+  const reader = useContext(NoteReaderContext);
+  const reading = rustNote && reader?.canRead && reader.patientId === entry.patient_id
+    && reader.focusedIds?.has(entry.id);
 
   return (
     <article
@@ -199,13 +206,14 @@ const TimelineEntryFrame = ({
       data-index={index}
       aria-posinset={virtualRow ? index + 1 : undefined}
       aria-setsize={virtualRow?.count}
+      aria-current={reading ? 'true' : undefined}
       className={cn(
-        "min-w-0 max-w-full pl-5 pb-3",
+        "min-w-0 max-w-full pl-5 pb-2",
         virtualRow ? "absolute inset-x-0 top-0" : "relative last:pb-0",
         !virtualRow && !hasAnimated && "animate-chronicle-enter",
         className
       )}
-      style={virtualRow ? { transform: `translateY(${virtualRow.offset}px)` } : !hasAnimated ? { animationDelay: `${Math.min(index, 4) * 50}ms` } : undefined}
+      style={virtualRow ? { transform: `translateY(${virtualRow.offset}px)` } : undefined}
     >
       <div className="timeline-spine" />
       <div className={cn(
@@ -215,8 +223,10 @@ const TimelineEntryFrame = ({
       )} />
 
       <div className={cn(
-        "chronicle-timeline-card min-w-0 max-w-full overflow-hidden border-b border-border/70 pb-3 [overflow-wrap:anywhere]",
-        "hover:border-border transition-colors group"
+        "chronicle-timeline-card group min-w-0 max-w-full overflow-hidden rounded-[var(--radius-card)] border px-3 py-2 text-card-foreground [overflow-wrap:anywhere] motion-safe:transition-colors",
+        noteExpanded || reading ? "bg-card shadow-[var(--shadow-card)]" : "bg-sidebar/60",
+        reading ? "border-primary ring-1 ring-primary" : "border-border hover:border-input focus-within:border-primary",
+        noteExpanded && !reading && "border-primary/40"
       )}>
         <TimelineEntryMeta
           config={config}
@@ -242,6 +252,7 @@ const TimelineEntryFrame = ({
         entry={entry}
         isCopyModalOpen={isCopyModalOpen}
         isModalOpen={isModalOpen}
+        focusKey={focusKey}
         retainDetail={rustNote && detailVisited && capabilities.hasDetailContent}
         onCopyNote={onCopyNote}
         onEditNote={onEditNote}

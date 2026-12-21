@@ -79,8 +79,9 @@ pub use observations_monitoring::{
     fluid_balance_trends, get_nursing_alert, list_fluid_balance_entries,
     list_fluid_balance_entries_scoped, list_monitoring_events, list_monitoring_events_for_actor,
     list_nursing_alerts, list_nursing_alerts_for_actor, list_nursing_alerts_scoped,
-    list_patient_vitals, list_patient_vitals_for_actor, FluidBalanceFilters, NewFluidBalanceEntry,
-    NewMonitoringEvent, NewNursingAlert, NewPatientVitals, NursingAlertFilters,
+    list_patient_vitals, list_patient_vitals_for_actor, record_vitals_round_for_actor,
+    FluidBalanceFilters, NewFluidBalanceEntry, NewMonitoringEvent, NewNursingAlert,
+    NewPatientVitals, NursingAlertFilters,
 };
 pub use prn::{
     list_prn_orders, list_prn_orders_authorized, request_prn_dose, request_prn_dose_authorized,

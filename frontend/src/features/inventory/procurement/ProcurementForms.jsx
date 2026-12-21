@@ -7,8 +7,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useDebounce } from '@/hooks/use-debounce'
 import { v2Api } from '@/lib/api/v2/client'
 import { validId } from '../catalog/model'
-import { MAX_LINES } from './useRequisitionSelection'
-import { actionLabels, eligibleItem, procurementKeys } from './model'
+import { actionLabels, eligibleItem, MAX_LINES, procurementKeys, validSelection } from './model'
 
 const lineFor = (item, quantity) => ({
   item_id: item.id, name: item.name, sku: item.sku, expected_unit: item.unit, quantity,
@@ -79,7 +78,7 @@ function LineList({ lines, onRemove, onQuantity }) {
 export function RequisitionForm({ selection, ...props }) {
   if (!selection) return <RequisitionEditor {...props} />
   const ids = selection.split(',')
-  if (ids.length > MAX_LINES || !ids.every(validId) || new Set(ids).size !== ids.length) {
+  if (!validSelection(ids)) {
     return <SelectionError onClose={props.onClose} />
   }
   return <SelectedRequisition ids={ids} {...props} />

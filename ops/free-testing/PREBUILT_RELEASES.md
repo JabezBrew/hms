@@ -126,7 +126,10 @@ Migration `202612210084` adds the facility's Chronicle access policy.
 The runtime defaults **Require care team** to off for facilities without
 a saved policy. Enable it in Facility services if a relationship is required.
 Keep a verified pre-upgrade backup and deploy the matching API, worker,
-migrator and web assets together. The runtime requires epoch `202612210084`.
+migrator and web assets together. Observation rounds (`202612210085`) precede
+monitoring plans (`202612210086`) and staff workspace roles (`202612210087`).
+The release manifest, Rust image labels, runtime declaration and post-migration
+database probe must all report `202612210087` before writers restart.
 An earlier runtime cannot run against the upgraded schema.
 
 The verified source must include the PgBouncer entrypoint and pool validator.

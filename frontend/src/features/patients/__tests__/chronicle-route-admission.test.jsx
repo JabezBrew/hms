@@ -10,7 +10,9 @@ import { providerUser } from '@/features/auth/providerUser';
 
 const previousRuntime = window.__HMS_RUNTIME_CONFIG__;
 const readPermissions = ['patient.demographics.view', 'clinical_documentation.view', 'clinical_documentation.manage'];
-const mixedPermissions = [...readPermissions, 'laboratory.order.manage', 'system.deployment_capabilities.view'];
+const orderingPermissions = [...readPermissions, 'laboratory.order.manage', 'system.deployment_capabilities.view'];
+// A clinician with result verification still needs the clinical-read grant.
+const mixedPermissions = [...orderingPermissions, 'laboratory.result.verify'];
 
 function actualAdapterUser(permissions) {
   const adapted = adaptV2AuthTokenResponse({ data: {
@@ -34,7 +36,7 @@ async function routeFor(mode, path = '/patients/:id/chronicle') {
 
 function gateTree(route, user, isAuthenticated = true) {
   return <AuthContext.Provider value={{ user, isAuthenticated }}><MemoryRouter initialEntries={['/gate']}><Routes>
-    <Route path="/gate" element={<RoleBasedRoute allowedRoles={route.roles} allowedCapabilities={route.capabilities}>
+    <Route path="/gate" element={<RoleBasedRoute routePath={route.path} allowedRoles={route.roles} allowedCapabilities={route.capabilities}>
       <p>Chronicle route admitted</p>
     </RoleBasedRoute>} />
     <Route path="/login" element={<p>Login required</p>} />
@@ -47,7 +49,7 @@ afterEach(() => { cleanup(); window.__HMS_RUNTIME_CONFIG__ = previousRuntime; vi
 
 it.each(['rust-v2', 'v2'])('admits the actual mixed clinical/laboratory adapter identity in %s through current read capability', async mode => {
   const route = await routeFor(mode), user = actualAdapterUser(mixedPermissions);
-  expect(user.role).toBe('lab_technician'); // Keep the actual lossy inference unchanged.
+  expect(user.role).toBe('doctor');
   expect(user.adminAccess.capabilities).toContain('clinical_documentation.view');
   expect(route.roles).not.toContain('lab_technician');
   expect(route.features).toEqual(['patient_chronicle']);
@@ -65,7 +67,9 @@ it('keeps a lab-only ordinary adapter identity denied', async () => {
 
 it('does not substitute clinical manage for the actual clinical-read capability', async () => {
   const route = await routeFor('rust-v2');
-  mountGate(route, actualAdapterUser(['patient.demographics.view', 'clinical_documentation.manage', 'laboratory.order.manage']));
+  const user = actualAdapterUser(['patient.demographics.view', 'clinical_documentation.manage', 'laboratory.order.manage', 'laboratory.result.verify']);
+  expect(user.role).toBe('doctor');
+  mountGate(route, user);
   expect(screen.getByText('Route denied')).toBeInTheDocument();
 });
 
@@ -95,7 +99,7 @@ it('removes the alternative when the authenticated actor loses its clinical-read
 
 it('preserves the legacy inferred-role gate for a mixed laboratory identity', async () => {
   const route = await routeFor('django'); expect(route.capabilities).toBeUndefined();
-  mountGate(route, actualAdapterUser(mixedPermissions)); expect(screen.getByText('Route denied')).toBeInTheDocument();
+  mountGate(route, { ...actualAdapterUser(mixedPermissions), role: 'lab_technician' }); expect(screen.getByText('Route denied')).toBeInTheDocument();
 });
 
 it.each(['django', 'rust-v2'])('preserves the existing doctor-role admission in %s', async mode => {
@@ -104,17 +108,31 @@ it.each(['django', 'rust-v2'])('preserves the existing doctor-role admission in 
   expect(screen.getByText('Chronicle route admitted')).toBeInTheDocument();
 });
 
+it('keeps a clinician ordering tests on the doctor route without granting laboratory verification', async () => {
+  const route = await routeFor('rust-v2');
+  const user = actualAdapterUser(orderingPermissions);
+  expect(user.role).toBe('doctor');
+  expect(user.adminAccess.capabilities).toEqual(orderingPermissions);
+  mountGate(route, user);
+  expect(screen.getByText('Chronicle route admitted')).toBeInTheDocument();
+});
+
 it.each(['/patients/:id/chronicle/print', '/patients', '/patients/:id/edit'])('preserves the separate role admission for %s', async path => {
   const route = await routeFor('rust-v2', path);
   expect(route.capabilities).toBeUndefined(); expect(route.roles).not.toContain('lab_technician');
-  mountGate(route, actualAdapterUser(mixedPermissions)); expect(screen.getByText('Route denied')).toBeInTheDocument();
+  mountGate(route, { ...actualAdapterUser(mixedPermissions), role: 'lab_technician' }); expect(screen.getByText('Route denied')).toBeInTheDocument();
 });
 
-// Exact least-privilege read admits only the shell; downstream access is separate.
-it('admits exact clinical read without manage, ordering or an inferred clinical role', async () => {
+it('requires demographics authority in addition to clinical read', async () => {
   const route = await routeFor('rust-v2'), user = actualAdapterUser(['clinical_documentation.view']);
   expect(user.role).toBe('staff'); expect(user.adminAccess.capabilities).toEqual(['clinical_documentation.view']);
-  mountGate(route, user); expect(screen.getByText('Chronicle route admitted')).toBeInTheDocument();
+  mountGate(route, user); expect(screen.getByText('Route denied')).toBeInTheDocument();
+});
+
+it('admits a read-only clinician with both read grants and full clinical visibility', async () => {
+  const route = await routeFor('rust-v2');
+  mountGate(route, actualAdapterUser(['patient.demographics.view', 'clinical_documentation.view']));
+  expect(screen.getByText('Chronicle route admitted')).toBeInTheDocument();
 });
 
 it('does not grant capabilities from non-array adapter permissions', async () => {

@@ -53,7 +53,6 @@ const STATUS_CONFIG = {
 
 const ChartAssignmentCard = ({
   assignment,
-  index = 0,
   onRecordEntry,
   onViewDetails,
   compact = false,
@@ -87,7 +86,6 @@ const ChartAssignmentCard = ({
           "hover:border-primary/30 transition-all",
           "animate-chronicle-enter",
           isOverdue && "border-rose-300 dark:border-rose-800",
-          `stagger-${Math.min(index + 1, 10)}`
         )}
       >
         <button
@@ -153,7 +151,6 @@ const ChartAssignmentCard = ({
         "hover:border-primary/30 hover:shadow-md transition-all",
         "animate-chronicle-enter",
         isOverdue && "border-rose-300 dark:border-rose-800",
-        `stagger-${Math.min(index + 1, 10)}`
       )}
     >
       <button

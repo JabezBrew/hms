@@ -34,7 +34,7 @@ for local development, staging, demo data, and performance data.
   migrations.
 - `hms-migrator schema-compatibility`: print only the committed, explicitly
   registered breaking-schema epoch (`0` or a registered epoch through
-  `202612210084`). The bounded read-only
+  `202612210087`). The bounded read-only
   probe takes SQLx's actual migration lock and fails closed on concurrent
   migration, incoherent metadata or timeout. It does not apply migrations,
   provision identities or declare a runtime compatible. Deployment compares this
@@ -88,9 +88,9 @@ cargo test -p hms-migrator --test provision_edge
 ### Current runtime and historical upgrades
 
 Use the [runtime schema declaration](../../../ops/compose-v2/runtime-schema-epoch)
-for the current release. The API and worker require the Chronicle access
-policy table in epoch 084, the service write guards and staff assignment
-projections in epochs 082 and 083, and their predecessors.
+for the current release. The API and worker require epoch 087 for staff
+workspace roles, including the monitoring plans from 086, observation rounds
+from 085, Chronicle access policy from 084 and their predecessors.
 The read-only probe can report a historical epoch during an upgrade. The
 deployment checks still decide whether a runtime can start.
 

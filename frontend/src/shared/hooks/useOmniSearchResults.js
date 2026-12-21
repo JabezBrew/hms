@@ -4,6 +4,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { omniSearchApi } from '@/shared/api/omniSearch'
 import { omniSearchKeys } from '@/shared/lib/omniSearchKeys'
 
+async function fetchSearchResults({ q, types, limit, signal }) {
+  const response = await omniSearchApi.search({ q, types, limit, signal })
+  if (!types?.length || !response?.groups) return response
+  // Strip unexpected groups before React Query retains the response.
+  const groups = {}
+  for (const type of types) {
+    const key = !q && type === 'patients' ? 'recent_patients' : type
+    groups[key] = response.groups[key]
+  }
+  return { ...response, groups }
+}
+
 export function useOmniSearchResults({ enabled, scope, q, types, limit, delay }) {
   // Detach the previous observer immediately. Debounce only the new dispatch,
   // so Enter can never act on a row from the previous input.
@@ -23,7 +35,7 @@ export function useOmniSearchResults({ enabled, scope, q, types, limit, delay })
 
   const query = useQuery({
     queryKey: omniSearchKeys.results({ scope, q, types, limit, enabled: ready }),
-    queryFn: ({ signal }) => omniSearchApi.search({ q, types, limit, signal }),
+    queryFn: ({ signal }) => fetchSearchResults({ q, types, limit, signal }),
     enabled: ready,
     retry: false,
     staleTime: 15_000,

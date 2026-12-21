@@ -1,11 +1,10 @@
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.js';
-import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
-import { useId } from 'react';
+import { lazy, Suspense, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layout } from '@/components/layout/layout';
-import { canManageAppointments } from '@/features/appointments/access';
+import { canManageAppointments, canReadAppointments } from '@/features/appointments/access';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import {
   useDashboardModuleGates,
@@ -14,234 +13,229 @@ import {
   useReceptionistDashboard,
 } from '@/features/dashboards/hooks';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { Skeleton } from '@/components/ui/skeleton';
+import { usePageMeta } from '@/shared/hooks/usePageMeta';
+import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
 
 import format from 'date-fns/format';
 import { useAuth } from '@/lib/auth';
-import { canOpenCareArea } from '@/shared/lib/features';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
+import { userHasCapability } from '@/shared/lib/access';
 import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import FacilityRequiredPanel from '@/components/facilities/FacilityRequiredPanel';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 
+const RECEPTION_META = {
+  title: 'Reception Dashboard',
+  breadcrumbs: [{ label: 'Reception', path: '/dashboards/reception' }],
+};
+const OutpatientQueue = lazy(() => import('@/features/care-areas/components/OutpatientQueue'));
+const RECEPTION_TABS = ['arrivals', 'waiting-room'];
+
+function receptionAccess(user, gates) {
+  if (!isRustV2ApiMode()) return gates;
+  const services = user?.accessContext?.features || [];
+  const demographics = userHasCapability(user, 'patient.demographics.view')
+    && user?.accessContext?.patient_visibility?.includes('demographics');
+  return {
+    ...gates,
+    patientRegistrationEnabled: Boolean(gates.patientRegistrationEnabled && services.includes('patients') && demographics),
+    appointmentsEnabled: Boolean(gates.appointmentsEnabled && canReadAppointments(user)),
+    billingEnabled: Boolean(gates.billingEnabled && canAccessPath(user, '/billing')),
+  };
+}
+
 export default function ReceptionistDashboard() {
+  const [clinicPage, setClinicPage] = useState(null);
+  const pageMeta = usePageMeta(RECEPTION_META);
   const navigate = useNavigate();
   const { facilityCode, user } = useAuth();
-  const moduleGate = useDashboardModuleGates({ enabled: Boolean(facilityCode) });
-  const canOpenTriage = moduleGate.emergencyEncountersEnabled && canOpenCareArea(user, 'emergency');
+  const gates = useDashboardModuleGates({ enabled: Boolean(facilityCode) });
+  const moduleGate = receptionAccess(user, gates);
+  const [tab, setTab] = useUrlEnumParam({ param: 'tab', values: RECEPTION_TABS, defaultValue: 'arrivals' });
+  const canRegister = moduleGate.patientRegistrationEnabled && (!isRustV2ApiMode() || userHasCapability(user, 'patient.create'));
+  const canOpenTriage = moduleGate.emergencyEncountersEnabled && canAccessPath(user, '/triage');
   const hasReceptionModules = moduleGate.appointmentsEnabled
     || moduleGate.billingEnabled
     || canOpenTriage
     || moduleGate.patientRegistrationEnabled;
   const dashboardEnabled = Boolean(facilityCode) && moduleGate.hasFeatureMap && hasReceptionModules;
+  const showTabs = isRustV2ApiMode() && dashboardEnabled && moduleGate.appointmentsEnabled && moduleGate.outpatientEncountersEnabled;
+  const waitingRoom = showTabs && tab === 'waiting-room';
+  const showArrivals = dashboardEnabled && !waitingRoom;
   const { isConnected: isLiveConnected } = useReceptionDashboardLiveUpdates({
-    enabled: dashboardEnabled,
+    enabled: showArrivals,
   });
   const refetchInterval = useFallbackPollInterval(isLiveConnected ? false : 30_000);
 
   // Fetch dashboard data with websocket-triggered refresh, polling fallback.
-  const {
-    data: dashboardData,
-    dataUpdatedAt,
-    isLoading,
-    error,
-    refetch,
-    isFetching,
-  } = useReceptionistDashboard({
+  const dashboard = useReceptionistDashboard({
     refetchInterval,
-    enabled: dashboardEnabled,
+    enabled: showArrivals,
+    reads: {
+      appointments: moduleGate.appointmentsEnabled,
+      patients: moduleGate.patientRegistrationEnabled,
+      billing: moduleGate.billingEnabled,
+    },
   });
 
-  // Action handlers
   const { checkInPatient } = useDashboardActions();
-  const nowMs = dataUpdatedAt || Date.parse(dashboardData?.meta?.generated_at);
+  const { isFetching, error, refetch } = dashboard;
 
-  if (!facilityCode) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Reception Dashboard"
-          />
-          <div className="p-4 sm:p-6">
-            <FacilityRequiredPanel />
-          </div>
-        </PageShell>
-      </Layout>
-    );
-  }
+  const actions = dashboardEnabled && (
+    <>
+      {canRegister && !waitingRoom && (
+        <Button onClick={() => navigate('/patients/find-or-register')}>
+          <UserPlus aria-hidden="true" />
+          Register Patient
+        </Button>
+      )}
+      {canOpenTriage && (
+        <Button variant="outline" onClick={() => navigate('/triage')}>
+          <ClipboardList aria-hidden="true" />
+          Triage Queue
+        </Button>
+      )}
+      {!waitingRoom && !error && (
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-10"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          aria-label="Refresh dashboard"
+        >
+          {isFetching ? <LoadingSpinner className="h-4 w-8" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+        </Button>
+      )}
+    </>
+  );
 
-  if (moduleGate.isResolving) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Reception Dashboard"
-          />
-          <PageState variant="loading" fullHeight={false} />
-        </PageShell>
-      </Layout>
-    );
-  }
-
-  if (!moduleGate.hasFeatureMap) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Reception Dashboard"
-          />
-          <PageState
-            variant="error"
-            title="Feature capabilities unavailable"
-            description={moduleGate.error?.message || 'Module entitlements could not be loaded.'}
-            action={() => moduleGate.refetch()}
-            fullHeight={false}
-            className="min-h-0"
-          />
-        </PageShell>
-      </Layout>
-    );
-  }
-
-  if (!hasReceptionModules) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Reception Dashboard"
-          />
-          <PageState
-            variant="empty"
-            title="Reception modules disabled"
-            description="Patient registration, appointments, triage, and billing are not enabled for this deployment."
-            fullHeight={false}
-            className="min-h-0"
-          />
-        </PageShell>
-      </Layout>
-    );
-  }
-
-  if (error) {
-    return (
-      <Layout>
-        <PageShell>
-          <PageHeader
-            title="Reception Dashboard"
-          />
-          <PageState
-            variant="error"
-            title="Failed to load dashboard"
-            description={error.message}
-            action={() => refetch()}
-            fullHeight={false}
-            className="min-h-0"
-          />
-        </PageShell>
-      </Layout>
-    );
-  }
-
-  const checkInQueue = dashboardData?.check_in_queue || [];
-  const recentRegistrations = dashboardData?.recent_registrations || [];
-  const todaysAppointments = dashboardData?.todays_appointments || [];
-  const stats = dashboardData?.stats || {};
-  const canManage = !isRustV2ApiMode() || canManageAppointments(user);
+  const arrivals = (
+    <ReceptionContent
+      facilityCode={facilityCode}
+      moduleGate={moduleGate}
+      hasReceptionModules={hasReceptionModules}
+      dashboard={dashboard}
+      checkInPatient={checkInPatient}
+      canManage={!isRustV2ApiMode() || canManageAppointments(user)}
+    />
+  );
 
   return (
     <Layout>
       <PageShell>
-        <PageHeader
-          title="Reception Dashboard"
-          actions={(
-            <div className="flex flex-wrap items-center gap-2">
-              {moduleGate.patientRegistrationEnabled ? (
-                <Button
-                  variant="default"
-                  size="sm"
-                  onClick={() => navigate('/patients/create')}
-                >
-                  <UserPlus className="size-4 mr-2" />
-                  Register Patient
-                </Button>
-              ) : null}
-              {canOpenTriage ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => navigate('/triage')}
-                >
-                  <ClipboardList className="size-4 mr-2" />
-                  Triage Queue
-                </Button>
-              ) : null}
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => refetch()}
-                disabled={isFetching}
-                aria-label="Refresh dashboard"
-              >
-                {isFetching ? (
-                  <LoadingSpinner className="h-4 w-8" aria-hidden="true" />
-                ) : (
-                  <RefreshCw className="size-4" aria-hidden="true" />
-                )}
-              </Button>
+        {pageMeta}
+        <PageHeader title={RECEPTION_META.title} actions={actions} />
+        {showTabs ? (
+          <Tabs value={tab} onValueChange={setTab} activationMode="manual">
+            <div className="px-4 pt-3 sm:px-6">
+              <TabsList aria-label="Reception">
+                <TabsTrigger value="arrivals">Today’s arrivals</TabsTrigger>
+                <TabsTrigger value="waiting-room">Waiting rooms</TabsTrigger>
+              </TabsList>
             </div>
-          )}
-        />
-
-        <div className="@container/reception space-y-5 p-4 sm:p-5">
-          <ReceptionStats
-            isLoading={isLoading}
-            moduleGate={moduleGate}
-            checkInCount={checkInQueue.length}
-            recentRegistrationCount={recentRegistrations.length}
-            stats={stats}
-          />
-
-          {/* Check-In Queue */}
-          {moduleGate.appointmentsEnabled ? (
-            <CheckInQueueSection
-              isLoading={isLoading}
-              appointments={checkInQueue}
-              nowMs={nowMs}
-              checkInPatient={canManage ? checkInPatient : null}
-              onViewAppointment={(appointmentId) => navigate(`/appointments/${appointmentId}`)}
-            />
-          ) : null}
-
-          {/* Today's Appointments */}
-          {moduleGate.appointmentsEnabled ? (
-            <TodaysAppointmentsSection
-              isLoading={isLoading}
-              appointments={todaysAppointments}
-              onViewAll={() => navigate('/appointments')}
-              onViewAppointment={(appointmentId) => navigate(`/appointments/${appointmentId}`)}
-            />
-          ) : null}
-
-          {/* Recent Registrations */}
-          {moduleGate.patientRegistrationEnabled ? (
-            <RecentRegistrationsSection
-              isLoading={isLoading}
-              patients={recentRegistrations}
-              moduleGate={moduleGate}
-              onScheduleAppointment={canManage ? (patientId) => navigate(`/appointments/create?patient=${patientId}`) : null}
-              onViewPatient={(patientId) => navigate(`/patients/${patientId}`)}
-            />
-          ) : null}
-        </div>
+            <TabsContent value="arrivals">{arrivals}</TabsContent>
+            <TabsContent value="waiting-room" className="min-w-0 px-4 py-2 sm:px-6">
+              <Suspense fallback={<PageState variant="loading" title="Loading waiting rooms" fullHeight={false} />}>
+                <OutpatientQueue page={clinicPage} onPageChange={setClinicPage} />
+              </Suspense>
+            </TabsContent>
+          </Tabs>
+        ) : arrivals}
       </PageShell>
     </Layout>
   );
 }
 
-function ReceptionStats({ isLoading, moduleGate, checkInCount, recentRegistrationCount, stats }) {
+function ReceptionContent({
+  facilityCode, moduleGate, hasReceptionModules, dashboard, checkInPatient, canManage,
+}) {
+  const navigate = useNavigate();
+  const { data: dashboardData, dataUpdatedAt, isLoading, isFetching, error, refetch } = dashboard;
+  if (!facilityCode) return <FacilityRequiredPanel className="p-4 sm:p-6" />;
+  if (moduleGate.isResolving || isLoading || dashboard.isPlaceholderData) {
+    return <PageState variant="loading" title="Loading reception dashboard" fullHeight={false} />;
+  }
+  if (!moduleGate.hasFeatureMap) {
+    return (
+      <PageState
+        variant="error"
+        title="Reception tools unavailable"
+        description="We couldn’t check which tools are available at your facility."
+        action={() => moduleGate.refetch()}
+        fullHeight={false}
+      />
+    );
+  }
+  if (!hasReceptionModules) {
+    return (
+      <PageState
+        variant="empty"
+        title="Reception tools disabled"
+        description="Registration, appointments, triage and billing are disabled at your facility."
+        fullHeight={false}
+      />
+    );
+  }
+  if (error) {
+    return (
+      <PageState
+        variant="error"
+        title="Reception dashboard unavailable"
+        description="We couldn’t load the latest records. Try again."
+        action={() => refetch()}
+        fullHeight={false}
+      />
+    );
+  }
+
+  const nowMs = dataUpdatedAt || Date.parse(dashboardData?.meta?.generated_at);
+  const viewAppointment = (id) => navigate(`/appointments/${id}`);
+  const checkInQueue = dashboardData?.check_in_queue || [];
+  const recentRegistrations = dashboardData?.recent_registrations || [];
+  const todaysAppointments = dashboardData?.todays_appointments || [];
+
+  return (
+    <div className="@container/reception space-y-5 px-4 py-4 sm:px-6">
+      {isFetching && <p role="status" className="sr-only">Updating reception dashboard…</p>}
+      <ReceptionStats
+        moduleGate={moduleGate}
+        checkInCount={checkInQueue.length}
+        recentRegistrationCount={recentRegistrations.length}
+        stats={dashboardData?.stats || {}}
+      />
+      {moduleGate.appointmentsEnabled && (
+        <>
+          <CheckInQueueSection
+            appointments={checkInQueue}
+            nowMs={nowMs}
+            checkInPatient={canManage ? checkInPatient : null}
+            onViewAppointment={viewAppointment}
+          />
+          <TodaysAppointmentsSection
+            appointments={todaysAppointments}
+            onViewAll={() => navigate('/appointments')}
+            onViewAppointment={viewAppointment}
+          />
+        </>
+      )}
+      {moduleGate.patientRegistrationEnabled && (
+        <RecentRegistrationsSection
+          patients={recentRegistrations}
+          moduleGate={moduleGate}
+          onScheduleAppointment={canManage ? patientId => navigate('/appointments/create', { state: { patientId } }) : null}
+          onViewPatient={id => navigate(`/patients/${encodeURIComponent(id)}/profile`)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ReceptionStats({ moduleGate, checkInCount, recentRegistrationCount, stats }) {
   const native = isRustV2ApiMode();
   const entries = [
     moduleGate.appointmentsEnabled && ['Awaiting check-in', checkInCount],
@@ -253,12 +247,12 @@ function ReceptionStats({ isLoading, moduleGate, checkInCount, recentRegistratio
   if (!entries.length) return null;
 
   return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border @min-[34rem]/reception:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+    <dl className="grid grid-cols-2 gap-3 border-b border-border pb-4 @min-[34rem]/reception:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
       {entries.map(([label, count]) => (
-        <div key={label} className="flex flex-col justify-between gap-1 bg-card px-3 py-2.5 only:col-span-full">
+        <div key={label} className="flex min-w-0 flex-col justify-between gap-1 only:col-span-full">
           <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
-          <dd className="font-display text-2xl tabular-nums">
-            {isLoading ? <Skeleton className="h-8 w-12" /> : count ?? '—'}
+          <dd className="text-xl font-semibold tabular-nums">
+            {count ?? '—'}
           </dd>
         </div>
       ))}
@@ -266,7 +260,7 @@ function ReceptionStats({ isLoading, moduleGate, checkInCount, recentRegistratio
   );
 }
 
-function ReceptionSection({ title, description, isLoading, empty, action, children }) {
+function ReceptionSection({ title, description, empty, action, children }) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -276,12 +270,10 @@ function ReceptionSection({ title, description, isLoading, empty, action, childr
         </div>
         {action}
       </div>
-      {isLoading ? (
-        <Skeleton className="h-20 rounded-xl" />
-      ) : children.length ? (
-        <ul className="divide-y rounded-xl border bg-card">{children}</ul>
+      {children.length ? (
+        <ul className="divide-y divide-border border-y border-border">{children}</ul>
       ) : (
-        <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">{empty}</p>
+        <p className="border-b border-border pb-3 text-sm text-muted-foreground">{empty}</p>
       )}
     </section>
   );
@@ -304,21 +296,20 @@ function PatientIdentity({ name, mrn, record, identityId }) {
   );
 }
 
-function CheckInQueueSection({ isLoading, appointments, nowMs, checkInPatient, onViewAppointment }) {
+function CheckInQueueSection({ appointments, nowMs, checkInPatient, onViewAppointment }) {
   const identity = useId();
   return (
     <ReceptionSection
       title="Check-In Queue"
       description={isRustV2ApiMode() ? "Counts and queue cover up to 50 appointments today." : null}
-      isLoading={isLoading}
       empty="No appointments awaiting check-in in this list."
     >
       {appointments.map((appointment, index) => (
-        <li key={appointment.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+        <li key={appointment.id} className="flex flex-wrap items-center gap-3 py-3">
           <div className="min-w-20">
             <p className="text-sm font-medium tabular-nums">{formatDate(appointment.start_time, 'h:mm a') || 'Time unavailable'}</p>
             {Date.parse(appointment.start_time) < nowMs && (
-              <span className="text-xs text-amber-800 dark:text-amber-300">Past start</span>
+              <span className="text-xs font-medium text-[color:var(--chronicle-amber-foreground)]">Past start</span>
             )}
           </div>
           <PatientIdentity identityId={`${identity}-${index}`} name={appointment.patient_name} mrn={appointment.patient_mrn} record={appointment} />
@@ -328,11 +319,10 @@ function CheckInQueueSection({ isLoading, appointments, nowMs, checkInPatient, o
               <p>{appointment.practitioner_name}</p>
             </div>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button aria-describedby={`${identity}-${index}`} size="sm" variant="outline" onClick={() => onViewAppointment(appointment.id)}>View Details</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button aria-describedby={`${identity}-${index}`} size="sm" variant="outline" className="pointer-coarse:h-10" onClick={() => onViewAppointment(appointment.id)}>View Details</Button>
             {checkInPatient && (
               <Button
-                size="sm"
                 aria-describedby={`${identity}-${index}`}
                 disabled={checkInPatient.isPending || (isRustV2ApiMode() && !appointment.patient_id)}
                 onClick={() => checkInPatient.mutate({
@@ -341,7 +331,9 @@ function CheckInQueueSection({ isLoading, appointments, nowMs, checkInPatient, o
                   clinicId: appointment.clinic_id,
                 })}
               >
-                Check In
+                {checkInPatient.isPending && checkInPatient.variables?.appointmentId === appointment.id
+                  ? 'Checking in…'
+                  : 'Check In'}
               </Button>
             )}
           </div>
@@ -351,19 +343,18 @@ function CheckInQueueSection({ isLoading, appointments, nowMs, checkInPatient, o
   );
 }
 
-function TodaysAppointmentsSection({ isLoading, appointments, onViewAll, onViewAppointment }) {
+function TodaysAppointmentsSection({ appointments, onViewAll, onViewAppointment }) {
   return (
     <ReceptionSection
       title="Today's Appointments"
-      isLoading={isLoading}
       empty="No appointments scheduled for today."
-      action={<Button variant="outline" size="sm" onClick={onViewAll}>View All</Button>}
+      action={<Button variant="outline" size="sm" className="pointer-coarse:h-10" onClick={onViewAll}>View All</Button>}
     >
       {appointments.map((appointment) => (
         <li key={appointment.id}>
           <button
             type="button"
-            className="flex w-full flex-wrap items-center gap-3 rounded-lg px-4 py-3 text-left text-sm hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full flex-wrap items-center gap-3 py-3 text-left text-sm hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => onViewAppointment(appointment.id)}
           >
             <span className="min-w-20 font-medium tabular-nums">{formatDate(appointment.start_time, 'h:mm a') || 'Time unavailable'}</span>
@@ -372,7 +363,7 @@ function TodaysAppointmentsSection({ isLoading, appointments, onViewAll, onViewA
               <span className="block font-mono text-xs text-muted-foreground">{appointment.patient_mrn || 'MRN unavailable'}</span>
             </span>
             <span className="text-muted-foreground [overflow-wrap:anywhere]">{appointment.practitioner_name}</span>
-            <span className="rounded-md bg-secondary px-2 py-1 text-xs capitalize text-secondary-foreground">
+            <span className="text-sm font-medium capitalize">
               {appointment.status?.replace(/[_-]/g, ' ') || 'Status unavailable'}
             </span>
           </button>
@@ -382,27 +373,24 @@ function TodaysAppointmentsSection({ isLoading, appointments, onViewAll, onViewA
   );
 }
 
-function RecentRegistrationsSection({ isLoading, patients, moduleGate, onScheduleAppointment, onViewPatient }) {
+function RecentRegistrationsSection({ patients, moduleGate, onScheduleAppointment, onViewPatient }) {
   const identity = useId();
   return (
     <ReceptionSection
       title={isRustV2ApiMode() ? 'Active Patients' : 'Recent Registrations'}
       description={isRustV2ApiMode() ? 'Up to 10 active patient records.' : 'New patients registered in the last 24 hours'}
-      isLoading={isLoading}
       empty="No patient records in this list."
     >
       {patients.map((patient, index) => (
-        <li key={patient.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+        <li key={patient.id} className="flex flex-wrap items-center gap-3 py-3">
           <PatientIdentity identityId={`${identity}-${index}`} name={patient.full_name} mrn={patient.mrn} record={patient} />
           {formatDate(patient.created_at, 'MMM d, yyyy h:mm a') && (
             <p className="text-sm text-muted-foreground">Registered {formatDate(patient.created_at, 'MMM d, yyyy h:mm a')}</p>
           )}
-          <div className="flex flex-wrap gap-2">
-            {moduleGate.patientChronicleEnabled && (
-              <Button aria-describedby={`${identity}-${index}`} variant="outline" size="sm" onClick={() => onViewPatient(patient.id)}>View Profile</Button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button aria-describedby={`${identity}-${index}`} variant="outline" size="sm" className="pointer-coarse:h-10" onClick={() => onViewPatient(patient.id)}>View Profile</Button>
             {moduleGate.appointmentsEnabled && onScheduleAppointment && (
-              <Button aria-describedby={`${identity}-${index}`} size="sm" onClick={() => onScheduleAppointment(patient.id)}>Schedule Appointment</Button>
+              <Button aria-describedby={`${identity}-${index}`} onClick={() => onScheduleAppointment(patient.id)}>Schedule Appointment</Button>
             )}
           </div>
         </li>

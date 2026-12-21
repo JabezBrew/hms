@@ -8,10 +8,10 @@ import { readObservation } from '../readScope';
 import { LabResultEntrySlideOver } from '@/components/laboratory/LabResultEntrySlideOver';
 import { captured, ids, unknown, order } from './fixtures';
 
-const doubles = vi.hoisted(() => ({ mutateAsync: vi.fn(), getLabOrder: vi.fn(), lease: { isCurrent: () => true } }));
-vi.mock('@/features/laboratory/hooks', () => ({ useBulkCreateLabResults: () => ({ mutateAsync: doubles.mutateAsync, isPending: false }) }));
+const doubles = vi.hoisted(() => ({ detail: null, mutateAsync: vi.fn(), getLabOrder: vi.fn(), lease: { isCurrent: () => true } }));
+vi.mock('@/features/laboratory/hooks', () => ({ useLabOrder: () => ({ data: doubles.detail }), useBulkCreateLabResults: () => ({ mutateAsync: doubles.mutateAsync, isPending: false }) }));
 vi.mock('@/lib/api/laboratory', () => ({ laboratoryApi: { getLabOrder: doubles.getLabOrder } }));
-vi.mock('../readScope', async importOriginal => ({ ...(await importOriginal()), useObservationScope: () => ({ rust: true, requestScope: 'synthetic-component-scope', lifetimeScope: 'synthetic-component-lifetime', capture: () => doubles.lease }) }));
+vi.mock('../readScope', async importOriginal => ({ ...(await importOriginal()), useObservationScope: () => ({ rust: true, readReady: true, requestScope: 'synthetic-component-scope', lifetimeScope: 'synthetic-component-lifetime', capture: () => doubles.lease }) }));
 vi.mock('@/shared/hooks/useScopedNotifications', async importOriginal => ({ ...(await importOriginal()), useScopedNotifications: () => () => doubles.lease }));
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 beforeEach(() => {
@@ -41,6 +41,8 @@ async function entry(definition = captured(), overrides = {}) {
 }
 it('requires deliberate unit review, accepts an edited actual unit, and never submits an inferred assessment', async () => {
   await entry();
+  expect(screen.getByRole('dialog', { name: 'Enter Lab Results' })).not.toHaveAttribute('aria-modal', 'true');
+  expect(screen.getByLabelText(/Result value for/)).toHaveFocus();
   fireEvent.change(screen.getByLabelText(/Result value for/), { target: { value: '12' } });
   const unit = screen.getByLabelText(/Entered unit for/); expect(unit).toHaveValue('recorded-unit');
   fireEvent.change(unit, { target: { value: 'actually-entered-unit' } });
@@ -53,6 +55,19 @@ it('requires deliberate unit review, accepts an edited actual unit, and never su
   expect(body.results[0]).not.toHaveProperty('flag'); expect(body.results[0]).not.toHaveProperty('reference_low');
   expect(screen.queryByText('Normal')).not.toBeInTheDocument();
 });
+it('returns from the queue to the same unsubmitted result with its unit review intact', async () => {
+  await entry();
+  const value = screen.getByLabelText(/Result value for/);
+  fireEvent.change(value, { target: { value: '12' } });
+  fireEvent.click(screen.getByLabelText('Entered unit reviewed'));
+  fireEvent.click(screen.getByRole('button', { name: 'View queue' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Return to results' }));
+  expect(screen.getByLabelText(/Result value for/)).toBe(value);
+  expect(value).toHaveValue('12');
+  expect(screen.getByLabelText('Entered unit reviewed')).toBeChecked();
+  expect(doubles.mutateAsync).not.toHaveBeenCalled();
+});
+
 it('does not prefill an unknown order from its current catalog alias and permits a reviewed nullable entered unit', async () => {
   await entry(unknown());
   expect(screen.queryByLabelText(/Entered unit for/)).not.toBeInTheDocument();
@@ -112,4 +127,39 @@ it.each(['rejected', 'foreign patient', 'new specimen'])('blocks a result when t
   fireEvent.click(screen.getByRole('button', { name: /Save 1 Result/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The order or its specimens changed');
   expect(doubles.mutateAsync).not.toHaveBeenCalled();
+});
+
+it('binds worklist delta checks to catalog test IDs, including when names match and the row IDs differ', async () => {
+  const first = order();
+  first.order_tests[0].id = ids[5];
+  first.order_tests.push({ ...first.order_tests[0], id: ids[6], test_id: ids[7], test: { ...first.order_tests[0].test, id: ids[7] } });
+  const scope = { rust: true, capture: () => doubles.lease };
+  const row = await readObservation(scope, async () => first);
+  const context = {
+    patient_name: 'Synthetic outpatient', date_of_birth: '2026-04-21', sex: 'male',
+    clinic_name: 'Synthetic clinic', ward_name: null, bed_number: null, ordering_clinician: 'Synthetic requester',
+    prior_results: [{ test_id: ids[7], value: '7.0', unit: 'mg/L', verified_at: '2026-04-28T07:00:00Z' }],
+  };
+  doubles.detail = await readObservation(scope, async () => ({
+    ...row, patient_name: context.patient_name, patient_mrn: row.patient_code, patient_context: context, clinical_notes: 'Synthetic order indication',
+  }));
+  const editor = () => <LabResultEntrySlideOver fromWorklist open order={row} onClose={vi.fn()} />;
+  const view = render(editor());
+  const dialog = screen.getByRole('dialog', { name: 'Enter Lab Results' });
+  expect(dialog).toHaveTextContent('Synthetic outpatient');
+  expect(dialog).toHaveTextContent('10 days at order');
+  expect(dialog).toHaveTextContent('Synthetic clinic');
+  expect(dialog).toHaveTextContent('Synthetic order indication');
+  expect(dialog).not.toHaveTextContent('Bed');
+  const fields = screen.getAllByLabelText(/Result value for/);
+  expect(fields[0].parentElement.parentElement).toHaveTextContent('No previous verified result available');
+  expect(fields[1].parentElement.parentElement).toHaveTextContent('Previous verified 7.0 mg/L');
+  expect(screen.queryByRole('link')).toBeNull();
+
+  fireEvent.change(fields[1], { target: { value: '8.0' } });
+  doubles.detail = await readObservation(scope, async () => ({ ...doubles.detail, patient_id: ids[6] }));
+  view.rerender(editor());
+  expect(dialog).not.toHaveTextContent('Synthetic outpatient');
+  expect(dialog).not.toHaveTextContent('7.0 mg/L');
+  expect(fields[1]).toHaveValue('8.0');
 });

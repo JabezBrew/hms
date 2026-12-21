@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::PatientDataVisibility;
+use crate::auth::{PatientDataVisibility, WorkspaceRole};
 use crate::deployment::{FeatureKey, PermissionCode};
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
@@ -324,6 +324,9 @@ pub struct StaffListItem {
     pub employee_id: String,
     pub department: String,
     pub position: String,
+    /// Preferred workspace only. Permissions are managed separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_role: Option<WorkspaceRole>,
     pub hire_date: NaiveDate,
     pub is_active: bool,
     pub password_change_required: bool,
@@ -386,6 +389,8 @@ pub struct CreateStaffRequest {
     pub display_name: String,
     pub department: String,
     pub position: String,
+    /// Omit or choose automatic to resolve the workspace from session grants.
+    pub workspace_role: Option<WorkspaceRole>,
     pub hire_date: NaiveDate,
     pub practitioner_profile: Option<UpsertPractitionerProfileRequest>,
     #[serde(default, skip_serializing)]
@@ -407,6 +412,8 @@ pub struct UpdateStaffRequest {
     pub display_name: Option<String>,
     pub department: Option<String>,
     pub position: Option<String>,
+    /// Omission or null preserves the current preference. Automatic clears it.
+    pub workspace_role: Option<WorkspaceRole>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

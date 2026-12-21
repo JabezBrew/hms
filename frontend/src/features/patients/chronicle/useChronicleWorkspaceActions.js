@@ -30,6 +30,7 @@ function useSourceDraft({ patientId, encounterId, admissionId, wardId, allowed, 
   }, [destination]);
   return useCallback((source, intent) => {
     if (!destination || destination !== current.current || source?.patient_id !== destination.patientId
+      || (intent === 'copy' && !destination.encounterId)
       || (intent === 'amend' && source.can_amend !== true)) return;
     const requestId = stage({ source, intent, ...destination });
     if (requestId) openChronicleWorkspace('note', { noteDraft: { requestId } });
@@ -37,8 +38,10 @@ function useSourceDraft({ patientId, encounterId, admissionId, wardId, allowed, 
 }
 
 export function useChronicleWorkspaceActions({
+  userType,
   activeEncounter,
   activeFilter,
+  blockedWorkspace,
   canUseAiAssistant,
   canUseStandaloneClinicalWorkflows,
   chartContextAdmissionId,
@@ -68,9 +71,10 @@ export function useChronicleWorkspaceActions({
   setRequestedDischargeAdmissionId,
   setRequestedTreatmentSheetAdmissionId,
   slideOvers,
+  startupEncounter,
   workspaceOptions,
-  writableEncounter = chartContextEncounter,
-  writableAdmissionId = chartContextAdmissionId,
+  writableEncounter = rustV2Mode ? null : chartContextEncounter,
+  writableAdmissionId = rustV2Mode ? null : chartContextAdmissionId,
 }) {
   const [copyForwardData, setCopyForwardData] = useState(null);
   const [editNoteData, setEditNoteData] = useState(null);
@@ -88,7 +92,7 @@ export function useChronicleWorkspaceActions({
   const handleViewSelectedAdmissionMar = useCallback(() => {
     if (isAllVisitsScope || !chartContextAdmissionId) return;
     setRequestedTreatmentSheetAdmissionId(String(chartContextAdmissionId));
-    openChronicleWorkspace('treatmentSheet');
+    openChronicleWorkspace('treatmentSheet', { courseAdmissionId: chartContextAdmissionId });
   }, [chartContextAdmissionId, isAllVisitsScope, openChronicleWorkspace, setRequestedTreatmentSheetAdmissionId]);
 
   const refreshData = useCallback(() => {
@@ -130,20 +134,28 @@ export function useChronicleWorkspaceActions({
     openChronicleWorkspace('vitals');
   }, [clinicalPermissions?.can_record_vitals, openChronicleWorkspace, rustV2Mode]);
 
+  // Unlinked orders are allowed only when no current visit was supplied.
+  // A rejected startup link cannot become an unlinked order beside a draft.
+  const invalidOrderTarget = rustV2Mode && !writableEncounter
+    && Boolean(activeEncounter || startupEncounter || rustV2ActiveAdmissionId);
   const handlePrescribe = useCallback(() => {
     if (rustV2Mode && clinicalPermissions?.can_prescribe !== true) return;
     openChronicleWorkspace('prescription');
   }, [clinicalPermissions?.can_prescribe, openChronicleWorkspace, rustV2Mode]);
 
   const { noteOrder, openNoteOrder } = useChronicleNoteOrder({
-    writing, patientId, encounterId: writableEncounter?.id, admissionId: writableAdmissionId,
+    writing: writing && !invalidOrderTarget, patientId, encounterId: writableEncounter?.id, admissionId: writableAdmissionId,
     wardId: writableWardId, clinicalPermissions, refreshData,
   });
   const handleOrderLabs = useCallback(() => {
     if (rustV2Mode && (clinicalPermissions?.can_view_full_clinical !== true || clinicalPermissions?.can_order_labs !== true)) return;
+    if (invalidOrderTarget) {
+      toast.error('The current visit could not be confirmed. Refresh the chart before ordering.');
+      return;
+    }
     if (writing) openNoteOrder();
     else openChronicleWorkspace('labs');
-  }, [clinicalPermissions, openChronicleWorkspace, openNoteOrder, rustV2Mode, writing]);
+  }, [clinicalPermissions, invalidOrderTarget, openChronicleWorkspace, openNoteOrder, rustV2Mode, writing]);
 
   const handleRequestConsult = useCallback(() => {
     openChronicleWorkspace('referral');
@@ -273,6 +285,12 @@ export function useChronicleWorkspaceActions({
     if (!id) {
       return;
     }
+    // A print tab cannot safely inherit free text via its URL. Never silently
+    // print a broader set of entries than the clinician selected.
+    if (searchInput?.trim()) {
+      toast.error('Clear the timeline search before printing the summary.');
+      return;
+    }
 
     const printParams = new URLSearchParams();
     const printVisitScope = selectedEncounterId || CHRONICLE_ALL_VISITS;
@@ -281,11 +299,6 @@ export function useChronicleWorkspaceActions({
     const printType = PRINT_TYPE_MAPPING[activeFilter] || 'all';
     if (printType !== 'all') {
       printParams.set('type', printType);
-    }
-
-    const trimmedSearch = searchInput.trim();
-    if (trimmedSearch) {
-      printParams.set('search', trimmedSearch);
     }
 
     window.open(
@@ -322,6 +335,8 @@ export function useChronicleWorkspaceActions({
 
   const workspaceContext = useMemo(() => ({
     patientId: id,
+    blockedWorkspace,
+    invalidOrderTarget,
     clinicalPermissions,
     patient: patientForChronicle,
     activeEncounter,
@@ -349,9 +364,16 @@ export function useChronicleWorkspaceActions({
     requestedAdvisoryId: workspaceOptions?.advisoryId || null,
     requestedDischargeAdmissionId,
     requestedTreatmentSheetAdmissionId,
+    courseAdmissionId: workspaceOptions?.courseAdmissionId,
     mobileContext: mobileWorkspaceContext,
     workspaceReturnFocus: workspaceOptions?.workspaceReturnFocus || null,
     workspaceFocusCycle: workspaceOptions?.workspaceFocusCycle || null,
+    userType,
+    chartAccess: workspaceOptions?.chartAccess,
+    onMonitorVitals: handleRecordVitals,
+    onMonitorFluids: handleRecordFluids,
+    onMonitorTrends: handleViewTrends,
+    onMonitorSaved: refreshData,
     onClose: handleSlideOverClose,
     onNoteCreated: handleNoteCreated,
     onVitalsRecorded: closeAfterRefresh,
@@ -365,6 +387,8 @@ export function useChronicleWorkspaceActions({
     onReviewSelectedAdmissionMar: handleViewSelectedAdmissionMar,
   }), [
     id,
+    blockedWorkspace,
+    invalidOrderTarget,
     clinicalPermissions,
     patientForChronicle,
     activeEncounter,
@@ -393,6 +417,7 @@ export function useChronicleWorkspaceActions({
     handleConsultationCompleted,
     handleDischargeCompleted,
     handleViewSelectedAdmissionMar,
+    handleRecordVitals, handleRecordFluids, handleViewTrends, userType,
   ]);
 
   return {

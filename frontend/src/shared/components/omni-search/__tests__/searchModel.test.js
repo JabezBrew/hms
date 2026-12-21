@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { workspaceLinks } from '@/shared/lib/workspaceNavigation'
 import { findPages, indexPages } from '../localSearch'
 import { availablePages } from '../pageIndex'
 import { recordResults } from '../recordResults'
@@ -29,12 +30,11 @@ describe('Omni navigation ranking', () => {
     ['po', '/inventory/purchase-orders'],
     ['invoices', '/billing/invoices'],
     ['beds', '/wards'],
-    ['register patient', '/patients/create'],
+    ['register patient', '/patients/find-or-register'],
     ['inventory suppliers', '/inventory/suppliers'],
     ['sÉttInGs', '/settings'],
     ['ward baord', '/ward-board'],
     ['lab res', '/laboratory/results'],
-    ['opd', '/care-areas/outpatient'],
     ['inbox', '/inbox'],
   ])('ranks %s first', (query, path) => {
     expect(paths(query)[0]).toBe(path)
@@ -50,6 +50,10 @@ describe('Omni navigation ranking', () => {
     expect(browse.length).toBeGreaterThan(8)
     expect(browse.some(path => /[:*?]/.test(path))).toBe(false)
     expect(new Set(browse).size).toBe(browse.length)
+    expect(browse).not.toContain('/patients/create')
+    expect(browse).not.toContain('/patients/my-patients')
+    expect(browse).not.toContain('/appointments/new')
+    expect(browse.some(path => path.startsWith('/care-areas/'))).toBe(false)
   })
 
   it('applies role, capability and feature restrictions before ranking', () => {
@@ -58,7 +62,6 @@ describe('Omni navigation ranking', () => {
     expect(allowed).not.toContain('/laboratory/results')
     expect(allowed).not.toContain('/inventory/suppliers')
     expect(allowed).not.toContain('/staff')
-    expect(allowed).not.toContain('/patients/create')
     const withGrant = { ...doctor, adminAccess: { capabilities: ['admin.staff.view'] } }
     expect(availablePages(withGrant, {}).some(page => page.path === '/staff')).toBe(true)
   })
@@ -66,37 +69,61 @@ describe('Omni navigation ranking', () => {
   const runtime = window.__HMS_RUNTIME_CONFIG__
   afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime })
 
-  it('admits only the clinician’s available queues, including for emergency shortcuts', () => {
+  it('admits only the clinician’s available emergency queue and resolves OPD to My Work', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     const user = {
-      role: 'nurse',
-      adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view'] },
-      accessContext: { features: ['appointments', 'nursing'], patient_visibility: ['demographics'] },
+      id: 'operator', role: 'nurse',
+      adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view', 'clinical_documentation.view'] },
+      accessContext: { facility_id: 'test', active_profile: 'hospital', features: ['patients', 'appointments', 'nursing', 'encounters'], patient_visibility: ['demographics', 'full_clinical'] },
     }
     const available = (emergency = true) => availablePages(user, { ...features, emergency_encounters: emergency })
       .map(page => page.path).filter(path => path.startsWith('/care-areas/') || path === '/triage')
-    expect(available()).toEqual(['/care-areas/outpatient'])
+    expect(findPages(indexPages(availablePages(user, features)), 'opd')[0]?.path).toBe('/my-work?tab=outpatient')
+    expect(available()).toEqual([])
     user.adminAccess.capabilities.push('nursing.task.manage')
-    expect(available()).toEqual(['/care-areas/outpatient'])
-    user.accessContext.features = ['appointments', 'emergency']
-    expect(available()).toEqual(expect.arrayContaining(['/care-areas/emergency', '/triage']))
-    expect(available(false)).toEqual(['/care-areas/outpatient'])
+    expect(available()).toEqual([])
+    user.accessContext.features.push('emergency')
+    expect(available()).toEqual(['/triage'])
+    expect(available(false)).toEqual([])
     user.accessContext.patient_visibility = []
     expect(available()).toEqual([])
+    expect(findPages(indexPages(availablePages(user, features)), 'opd')).toEqual([])
   })
 
   it('checks Rust appointment read and create access separately', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     const user = {
-      ...admin,
+      ...admin, role: 'receptionist',
       adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view'] },
-      accessContext: { features: ['appointments'], patient_visibility: ['demographics'] },
+      accessContext: { facility_id: 'test', active_profile: 'hospital', features: ['appointments', 'patients'], patient_visibility: ['demographics'] },
     }
     const available = () => availablePages(user, features).map(page => page.path)
     expect(available()).toContain('/appointments')
     expect(available()).not.toContain('/appointments/create')
+    expect(available()).not.toContain('/patients/find-or-register')
     user.adminAccess.capabilities.push('appointment.manage')
     expect(available()).toContain('/appointments/create')
+    user.adminAccess.capabilities.push('patient.create')
+    expect(available()).toContain('/patients/find-or-register')
+    expect(available()).not.toContain('/patients/create')
+  })
+
+  it('matches the cashier sidebar labels, home and service access without exposing clinical queues', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    const user = {
+      id: 'operator', role: 'billing',
+      adminAccess: { capabilities: ['billing.view', 'billing.manage', 'patient.demographics.view'] },
+      accessContext: { facility_id: 'test', active_profile: 'hospital', features: ['billing', 'patients'], patient_visibility: ['demographics', 'billing'] },
+    }
+    const pages = availablePages(user, features)
+    const links = workspaceLinks(user, features)
+    expect(links.some(link => link.href === '/billing')).toBe(true)
+    for (const { href, label } of links) {
+      expect(pages.find(page => page.path === href)).toMatchObject({ label, title: label })
+    }
+    expect(findPages(indexPages(pages), 'home')[0]?.path).toBe('/billing')
+    expect(pages.some(page => page.path === '/ward-board' || page.path === '/billing/claims')).toBe(false)
+    expect(availablePages(user, { ...features, billing: false }).some(page => page.path.startsWith('/billing'))).toBe(false)
   })
 })
 

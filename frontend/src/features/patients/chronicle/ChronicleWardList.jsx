@@ -9,7 +9,7 @@ import { useWardBoard, useWardBoardContext } from '@/features/ward-board/hooks';
 import { useWardDraftCounts } from '@/features/clinical-notes/noteDraftSession';
 import { cn } from '@/lib/utils';
 
-function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onOpenWardBoard, compact }) {
+function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onOpenWardBoard, compact, navigationPaused }) {
   const navigate = useNavigate();
   const draftCount = useWardDraftCounts(wardId);
   const { state } = useLocation();
@@ -32,7 +32,7 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
   const next = index >= 0 && !inconsistent ? rows[index + 1] : null;
 
   function select(row) {
-    if (row.patient_id === patientId || !onBeforeLeave()) return;
+    if (navigationPaused || row.patient_id === patientId || !onBeforeLeave()) return;
     setPopoverOpen(false);
     const search = new URLSearchParams({ wardAdmission: row.admission_id });
     if (draftCount(row)) search.set('action', 'note');
@@ -46,8 +46,9 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
     <nav aria-label="Ward patients" className="flex min-w-0 flex-col gap-1 p-2">
       <div className="flex items-center justify-between gap-2 px-2 py-1">
         <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">{wardName || 'Ward patients'}</h2>
-        <Button type="button" variant="ghost" size="sm" onClick={onOpenWardBoard} aria-label="Open Ward Board" className="px-1 text-xs text-primary">Board</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={navigationPaused} onClick={onOpenWardBoard} aria-label="Open Ward Board" className="pointer-coarse:min-h-10 px-1 text-xs text-primary">Board</Button>
       </div>
+      {navigationPaused && <p className="px-2 text-sm text-muted-foreground">Close the current panel to switch patients.</p>}
       {board.isError || inconsistent ? (
         <div className="p-2 text-sm" role="status">Ward list unavailable.
           <Button type="button" variant="link" onClick={() => board.refetch()}>Retry</Button>
@@ -59,7 +60,7 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
             const selected = row.patient_id === patientId && row.admission_id === admissionId;
             return (
               <button type="button" key={row.admission_id} aria-current={selected ? 'page' : undefined}
-                disabled={row.patient_id === patientId} onClick={() => select(row)}
+                disabled={navigationPaused || row.patient_id === patientId} onClick={() => select(row)}
                 className={cn('flex min-h-12 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
                   selected && 'bg-secondary text-primary')}>
                 <span className={cn('max-w-[38%] shrink-0 rounded-md px-1.5 py-1 font-mono text-xs [overflow-wrap:anywhere]',
@@ -76,15 +77,15 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
           })}
       {(data?.next || data?.previous) && (
         <div className="flex items-center justify-between gap-1 pt-2">
-          <Button type="button" variant="ghost" size="icon" aria-label="Previous ward page" disabled={!data.previous} onClick={() => setPage(current - 1)}><ChevronLeft /></Button>
+          <Button type="button" variant="ghost" size="icon" className="pointer-coarse:size-10" aria-label="Previous ward page" disabled={!data.previous} onClick={() => setPage(current - 1)}><ChevronLeft /></Button>
           <span className="text-xs">Page {current}</span>
-          <Button type="button" variant="ghost" size="icon" aria-label="Next ward page" disabled={!data.next} onClick={() => setPage(current + 1)}><ChevronRight /></Button>
+          <Button type="button" variant="ghost" size="icon" className="pointer-coarse:size-10" aria-label="Next ward page" disabled={!data.next} onClick={() => setPage(current + 1)}><ChevronRight /></Button>
         </div>
       )}
     </nav>
   );
-  const advance = next && (
-    <Button type="button" variant="outline" size="sm" onClick={() => select(next)}>Next patient <ChevronRight /></Button>
+  const advance = !navigationPaused && next && (
+    <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={() => select(next)}>Next patient <ChevronRight /></Button>
   );
   return (
     <>
@@ -94,12 +95,12 @@ function WardPage({ wardId, wardName, patientId, admissionId, onBeforeLeave, onO
           {advance && <div className="px-3">{advance}</div>}
         </div>
       </aside>}
-      <div className={cn('chronicle-ward-switch print:hidden flex items-center justify-between gap-2 border-b bg-sidebar px-3 py-1', compact ? 'md:sticky md:top-14 md:z-20' : 'lg:hidden')}>
+      <div className={cn('chronicle-ward-switch print:hidden flex items-center justify-between gap-2 border-b bg-sidebar px-3 py-1 pointer-coarse:py-0', compact ? 'md:sticky md:top-14 md:z-20' : 'lg:hidden')}>
         <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className="min-w-0"><Users /><span className="truncate">{wardName || 'Ward patients'}</span></Button>
+            <Button type="button" variant="ghost" size="sm" className="min-w-0 pointer-coarse:min-h-10"><Users /><span className="truncate">{wardName || 'Ward patients'}</span></Button>
           </PopoverTrigger>
-          <PopoverContent align="start" sideOffset={6} collisionPadding={12} className="print:hidden z-[200] max-h-[min(65dvh,calc(100dvh-8rem))] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain bg-card p-0 shadow-[var(--shadow-card)]">{list}</PopoverContent>
+          <PopoverContent align="start" sideOffset={6} collisionPadding={12} className="print:hidden max-h-[min(65dvh,calc(100dvh-8rem))] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain bg-card p-0 shadow-[var(--shadow-card)]">{list}</PopoverContent>
         </Popover>
         {advance}
       </div>

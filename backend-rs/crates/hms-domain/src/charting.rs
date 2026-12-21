@@ -1,5 +1,6 @@
-//! Published chart schemas pin the interpretation of their observations.
+//! Immutable monitoring definitions pin how existing observations are interpreted.
 
+pub mod monitoring;
 pub mod observation_wire;
 use std::collections::{BTreeMap, HashSet};
 
@@ -486,37 +487,11 @@ fn calculate(terms: &[ChartCalculationTerm], values: &BTreeMap<String, ChartValu
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PublishChartTemplate {
-    pub client_request_id: Uuid,
-    pub expected_version: i32,
-    pub active: bool,
-    pub schema: ChartSchema,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct PublishedChartTemplate {
     pub id: Uuid,
     pub version: i32,
     pub active: bool,
     pub schema: ChartSchema,
-    pub published_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
-pub struct ChartTemplatePublicationReceipt {
-    pub client_request_id: Uuid,
-    pub published_by_user_id: Uuid,
-    pub template: PublishedChartTemplate,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
-pub struct ChartTemplateChoice {
-    pub id: Uuid,
-    pub version: i32,
-    pub active: bool,
-    pub title: String,
-    pub scope: ChartScope,
     pub published_at: DateTime<Utc>,
 }
 
@@ -556,6 +531,9 @@ impl ChartAssignmentStatus {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssignChart {
+    /// Zero means as needed. Omitted on legacy commands and unchanged transitions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<i32>,
     #[serde(rename = "client_request_id")]
     pub id: Uuid,
     pub template_id: Uuid,
@@ -567,6 +545,9 @@ pub struct AssignChart {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangeChartAssignment {
+    /// Zero means as needed. Omitted on legacy commands and unchanged transitions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<i32>,
     pub client_request_id: Uuid,
     pub expected_version: i32,
     pub status: ChartAssignmentStatus,
@@ -587,6 +568,9 @@ pub struct ChartDiscontinuation {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct ChartAssignment {
+    /// Zero means as needed. Omitted on legacy commands and unchanged transitions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<i32>,
     pub id: Uuid,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
@@ -601,6 +585,10 @@ pub struct ChartAssignment {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct ChartAssignmentChoice {
+    pub last_measured_at: Option<DateTime<Utc>>,
+    /// Zero means as needed. Omitted on legacy commands and unchanged transitions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<i32>,
     pub id: Uuid,
     pub template_id: Uuid,
     pub template_version: i32,

@@ -1,21 +1,10 @@
-import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import Receipt from 'lucide-react/dist/esm/icons/receipt.js';
-import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
-import CreditCard from 'lucide-react/dist/esm/icons/credit-card.js';
-import TrendingUp from 'lucide-react/dist/esm/icons/trending-up.js';
-import Users from 'lucide-react/dist/esm/icons/users.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
-import FileSpreadsheet from 'lucide-react/dist/esm/icons/file-spreadsheet.js';
-import Shield from 'lucide-react/dist/esm/icons/shield.js';
-import Layers from 'lucide-react/dist/esm/icons/layers.js';
-import Link2 from 'lucide-react/dist/esm/icons/link-2.js';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
+import { userHasCapability } from '@/shared/lib/access';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { OpenCashDrawerForm } from '../components/OpenCashDrawerForm';
@@ -39,36 +28,18 @@ import {
   useOpenCashSession,
   useCloseCashSession,
 } from '@/features/billing/hooks';
-
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
+import { formatInvoiceAmount } from '../invoiceMoney';
 
 export default function BillingDashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const scope = useAuthScope(user);
   const rustV2 = isRustV2ApiMode();
+  const canManage = !rustV2 || userHasCapability(user, 'billing.manage');
 
-  // Fetch dashboard data
-  const {
-    data: metrics,
-    isLoading: metricsLoading,
-    error: metricsError,
-    refetch: refetchMetrics,
-  } = useBillingDashboardMetrics();
-
-  const {
-    data: recentInvoices,
-    isLoading: invoicesLoading,
-  } = useRecentInvoices({ limit: 5 });
-
-  const {
-    data: recentPayments,
-    isLoading: paymentsLoading,
-  } = useRecentPayments({ limit: 5 });
+  const metrics = useBillingDashboardMetrics();
+  const recentInvoices = useRecentInvoices({ limit: 5 });
+  const recentPayments = useRecentPayments({ limit: 5 });
 
   // Rust V2 gets the eligible drawers from the scoped opening form.
   const { data: settingsRows } = useActiveFacilityBillingSettings({ enabled: !rustV2 });
@@ -79,8 +50,6 @@ export default function BillingDashboardPage() {
   const { data: currentTotalsData } = useCashSessionTotals(currentSession?.id, { enabled: !!currentSession?.id });
   const closeCashSessionMutation = useCloseCashSession();
   const [closingSessionId, setClosingSessionId] = useState(null);
-
-  const isLoading = metricsLoading || invoicesLoading || paymentsLoading;
 
   const handlePrepareCloseSession = () => {
     setClosingSessionId(currentSession?.id ?? null);
@@ -100,21 +69,6 @@ export default function BillingDashboardPage() {
     }
   };
 
-  if (isLoading) {
-    return <BillingDashboardLoading />;
-  }
-
-  if (metricsError) {
-    return (
-      <PageState
-        variant="error"
-        title="Error Loading Dashboard"
-        description={metricsError.message}
-        action={() => refetchMetrics()}
-      />
-    );
-  }
-
   const todayDate = new Date().toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
@@ -125,13 +79,15 @@ export default function BillingDashboardPage() {
     <PageShell>
       <BillingDashboardHeader
         todayDate={todayDate}
-        onCreateInvoice={() => navigate('/billing/invoices/new')}
-        onRefresh={refetchMetrics}
+        onCreateInvoice={canManage ? () => navigate('/billing/invoices/new') : undefined}
+        onRefresh={() => metrics.refetch()}
+        refreshing={metrics.isFetching}
       />
 
-      <div className="@container p-3 sm:px-5 sm:py-4 space-y-4">
-        <MetricsSection metrics={metrics} />
-        <QuickStatsSection metrics={metrics} />
+      <div className="@container divide-y divide-border px-4 sm:px-6">
+        <DashboardSection query={metrics} label="Billing totals">
+          <MetricsSection metrics={metrics.data} />
+        </DashboardSection>
         <CashSessionSection
           cashControlEnabled={cashControlEnabled}
           currentSession={currentSession}
@@ -140,24 +96,27 @@ export default function BillingDashboardPage() {
           sessionQuery={sessionQuery}
           rustV2={rustV2}
           isClosing={closeCashSessionMutation.isPending}
-          onPrepareCloseSession={handlePrepareCloseSession}
+          onPrepareCloseSession={canManage ? handlePrepareCloseSession : undefined}
           onViewSessions={() => navigate('/billing/cash-sessions')}
         />
-        <RecentActivitySection
-          recentInvoices={recentInvoices}
-          recentPayments={recentPayments}
-          onViewInvoices={() => navigate('/billing/invoices')}
-          onViewPayments={() => navigate('/billing/payments')}
-          onOpenInvoice={(invoiceId) => navigate(`/billing/invoices/${invoiceId}`)}
-        />
-        <BillingQuickActions onNavigate={navigate} />
+        <div className="grid gap-x-6 divide-y divide-border @[45rem]:grid-cols-2 @[45rem]:divide-y-0">
+          <RecentActivity title="Recent invoices" action="All invoices" query={recentInvoices} onViewAll={() => navigate('/billing/invoices')}>
+            {recentInvoices.data?.map(invoice => (
+              <InvoiceRow key={invoice.id} invoice={invoice} onClick={() => navigate(`/billing/invoices/${invoice.id}`)} />
+            ))}
+          </RecentActivity>
+          <RecentActivity title="Recent payments" action="All payments" query={recentPayments} onViewAll={() => navigate('/billing/payments')}>
+            {recentPayments.data?.map(payment => <PaymentRow key={payment.id} payment={payment} />)}
+          </RecentActivity>
+        </div>
+        {!rustV2 && <BillingQuickActions onNavigate={navigate} />}
       </div>
 
-      {closingSessionId && currentSession?.id === closingSessionId && (
+      {canManage && closingSessionId && currentSession?.id === closingSessionId && (
         <CloseCashSessionDialog
           drawerCode={currentSession.drawer_code}
           expected={currentTotalsData?.expected_cash_amount == null
-            ? 'Unavailable' : formatCurrency(currentTotalsData.expected_cash_amount)}
+            ? 'Unavailable' : formatInvoiceAmount(currentTotalsData.expected_cash_amount)}
           isClosing={closeCashSessionMutation.isPending}
           onCloseSession={handleCloseCashSession}
           onCancel={() => setClosingSessionId(null)}
@@ -167,118 +126,72 @@ export default function BillingDashboardPage() {
   );
 }
 
-function BillingDashboardLoading() {
-  return (
-    <PageState variant="loading">
-      <div className="space-y-2">
-        <Skeleton className="h-12 w-64" />
-        <Skeleton className="h-4 w-48" />
-      </div>
-      <div className="grid grid-cols-2 @[45rem]:grid-cols-4 gap-2 @lg:gap-3">
-        {[...Array(4)].map((_, i) => (
-          <Skeleton key={i} className="h-32 rounded-2xl" />
-        ))}
-      </div>
-      <div className="grid grid-cols-1 @[45rem]:grid-cols-2 gap-4">
-        <Skeleton className="h-80 rounded-2xl" />
-        <Skeleton className="h-80 rounded-2xl" />
-      </div>
-    </PageState>
-  );
+function DashboardSection({ label, query, children }) {
+  if (query.isLoading) {
+    return (
+      <PageState variant="loading" title={`Loading ${label.toLowerCase()}`} fullHeight={false} className="px-0 sm:px-0">
+        <Skeleton className="h-24" />
+      </PageState>
+    );
+  }
+  if (query.error) {
+    return (
+      <PageState
+        variant="error"
+        fullHeight={false}
+        title={`${label} unavailable`}
+        action={() => query.refetch()}
+      />
+    );
+  }
+  return children;
 }
 
-function BillingDashboardHeader({ todayDate, onCreateInvoice, onRefresh }) {
+function BillingDashboardHeader({ todayDate, onCreateInvoice, onRefresh, refreshing }) {
   return (
     <PageHeader
       title="Billing Dashboard"
       meta={todayDate}
       actions={(
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onCreateInvoice}
-            className="font-mono text-xs"
-          >
-            <Plus className="size-4 mr-2" />
+        <>
+          {onCreateInvoice && <Button onClick={onCreateInvoice}>
+            <Plus aria-hidden="true" />
             New Invoice
+          </Button>}
+          <Button variant="outline" onClick={onRefresh} disabled={refreshing}>
+            <RefreshCw aria-hidden="true" />
+            {refreshing ? 'Updating totals…' : 'Refresh totals'}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onRefresh}
-            className="font-mono text-xs"
-          >
-            <RefreshCw className="size-4 mr-2" />
-            Refresh
-          </Button>
-        </div>
+        </>
       )}
     />
   );
 }
 
 function MetricsSection({ metrics }) {
-  return (
-    <section className="grid grid-cols-2 @[45rem]:grid-cols-4 gap-2 @lg:gap-3">
-      <MetricCard
-        title="Revenue Today"
-        value={formatCurrency(metrics?.revenue_today || 0)}
-        icon={DollarSign}
-        color="amber"
-        index={0}
-      />
-      <MetricCard
-        title="This Week"
-        value={formatCurrency(metrics?.revenue_this_week || 0)}
-        icon={TrendingUp}
-        color="emerald"
-        index={1}
-      />
-      <MetricCard
-        title="Outstanding"
-        value={formatCurrency(metrics?.outstanding_amount || 0)}
-        subtitle={`${metrics?.outstanding_invoices || 0} invoices`}
-        icon={FileText}
-        color="rose"
-        index={2}
-      />
-      <MetricCard
-        title="Pending Claims"
-        value={metrics?.pending_claims || 0}
-        subtitle={formatCurrency(metrics?.pending_claims_amount || 0)}
-        icon={FileSpreadsheet}
-        color="sky"
-        index={3}
-      />
-    </section>
-  );
-}
+  const totals = [
+    ['Revenue today', formatInvoiceAmount(metrics?.revenue_today)],
+    ['Revenue this week', formatInvoiceAmount(metrics?.revenue_this_week)],
+    ['Outstanding', formatInvoiceAmount(metrics?.outstanding_amount), `${metrics?.outstanding_invoices ?? 0} invoices`],
+    ['Pending claims', metrics?.pending_claims, formatInvoiceAmount(metrics?.pending_claims_amount)],
+    ['Invoices today', metrics?.invoices_created_today],
+    ['Payments today', metrics?.payments_received_today],
+    ['Patients billed', metrics?.unique_patients_billed],
+    ['Average invoice', formatInvoiceAmount(metrics?.average_invoice_amount)],
+  ];
 
-function QuickStatsSection({ metrics }) {
   return (
-    <section className="grid grid-cols-2 @[45rem]:grid-cols-4 gap-3 px-3 @lg:px-4">
-      <QuickStat
-        label="Invoices Today"
-        value={metrics?.invoices_created_today || 0}
-        icon={FileText}
-      />
-      <QuickStat
-        label="Payments Today"
-        value={metrics?.payments_received_today || 0}
-        icon={CreditCard}
-      />
-      <QuickStat
-        label="Patients Billed"
-        value={metrics?.unique_patients_billed || 0}
-        icon={Users}
-      />
-      <QuickStat
-        label="Avg Invoice"
-        value={formatCurrency(metrics?.average_invoice_amount || 0)}
-        icon={Receipt}
-      />
-    </section>
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 py-4 @[45rem]:grid-cols-4">
+      {totals.map(([label, value, detail]) => (
+        <div key={label} className="min-w-0 [overflow-wrap:anywhere]">
+          <dt className="text-sm text-muted-foreground">{label}</dt>
+          <dd className="text-lg font-semibold tabular-nums">
+            {value ?? 'Unavailable'}
+            {detail && <span className="block text-xs font-normal text-muted-foreground">{detail}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -293,34 +206,15 @@ function CashSessionSection({
   onPrepareCloseSession,
   onViewSessions,
 }) {
-  const CashIcon = cashControlEnabled ? Clock : AlertTriangle;
-
   return (
-    <section className="bg-card border border-border rounded-2xl p-3 @lg:p-4">
-      <header className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-muted">
-            <CashIcon className={cn("size-5", cashControlEnabled ? "text-muted-foreground" : "text-destructive")} />
-          </div>
-          <div>
-            <h2 className="font-display text-xl text-foreground [overflow-wrap:anywhere]">
-              Cash Session{currentSession?.drawer_code ? ` · ${currentSession.drawer_code}` : ''}
-            </h2>
-            {!rustV2 && (
-              <p className="text-sm text-muted-foreground">
-                {cashControlEnabled ? 'Cash controls are enabled for this facility.' : 'Cash controls are disabled for this facility.'}
-              </p>
-            )}
-          </div>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onViewSessions}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground"
-        >
-          View Sessions
-          <ChevronRight className="size-3 ml-1" />
+    <section className="py-4">
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="min-w-0 font-heading text-lg font-semibold [overflow-wrap:anywhere]">
+          Cash session{currentSession?.drawer_code ? ` · ${currentSession.drawer_code}` : ''}
+        </h2>
+        <Button variant="ghost" onClick={onViewSessions}>
+          View sessions
+          <ChevronRight aria-hidden="true" />
         </Button>
       </header>
 
@@ -340,6 +234,8 @@ function CashSessionSection({
           isClosing={isClosing}
           onPrepareCloseSession={onPrepareCloseSession}
         />
+      ) : !onPrepareCloseSession ? (
+        <p className="text-sm text-muted-foreground">No open cash session</p>
       ) : rustV2 ? (
         <OpenCashDrawerForm key={scope} />
       ) : (
@@ -352,7 +248,7 @@ function CashSessionSection({
 function CashSessionDisabledNotice() {
   return (
     <p className="text-sm text-muted-foreground">
-      Enable cash controls to require cashier sessions and compute close-of-day variance.
+      Cash controls are disabled for this facility. Enable them to require sessions and calculate variance.
     </p>
   );
 }
@@ -364,38 +260,20 @@ function ActiveCashSessionSummary({
   onPrepareCloseSession,
 }) {
   return (
-    <div className="grid grid-cols-1 @3xl:grid-cols-3 gap-4">
-      <div className="rounded-xl bg-muted/20 border border-border/50 p-4">
-        <p className="text-xs font-medium text-muted-foreground mb-1">Opened At</p>
-        <p className="font-mono text-sm text-foreground">{formatDate(currentSession.opened_at)}</p>
-        <p className="font-mono text-xs text-muted-foreground mt-2">
-          Float: {formatCurrency(currentSession.opening_float_amount)}
-        </p>
+    <div className="grid items-center gap-3 [overflow-wrap:anywhere] @2xl:grid-cols-[1fr_1fr_auto]">
+      <div>
+        <p className="text-sm text-muted-foreground">Opened at</p>
+        <p className="font-mono text-sm">{formatDate(currentSession.opened_at)}</p>
+        <p className="text-sm tabular-nums">Float: {formatInvoiceAmount(currentSession.opening_float_amount)}</p>
       </div>
-      <div className="rounded-xl bg-muted/20 border border-border/50 p-4">
-        <p className="text-xs font-medium text-muted-foreground mb-1">Expected Cash So Far</p>
-        <p className="font-display text-2xl text-foreground">
-          {expectedCashAmount == null ? 'Unavailable' : formatCurrency(expectedCashAmount)}
-        </p>
-        <p className="font-mono text-xs text-muted-foreground mt-1">
-          Includes float + movements + cash payments
-        </p>
+      <div>
+        <p className="text-sm text-muted-foreground">Expected cash</p>
+        <p className="text-lg font-semibold tabular-nums">{formatInvoiceAmount(expectedCashAmount)}</p>
+        <p className="text-xs text-muted-foreground">Includes float, movements and cash payments</p>
       </div>
-      <div className="rounded-xl bg-muted/20 border border-border/50 p-4 flex flex-col justify-between">
-        <div>
-          <p className="text-xs font-medium text-muted-foreground mb-1">Closeout</p>
-          <p className="text-sm text-foreground">
-            Enter counted cash to close and record variance.
-          </p>
-        </div>
-        <Button
-          className="mt-4 font-mono text-xs"
-          onClick={onPrepareCloseSession}
-          disabled={isClosing}
-        >
-          Close Session
-        </Button>
-      </div>
+      {onPrepareCloseSession && <Button variant="outline" onClick={onPrepareCloseSession} disabled={isClosing}>
+        Close Session
+      </Button>}
     </div>
   );
 }
@@ -430,7 +308,6 @@ function LegacyOpenCashSessionForm() {
         />
       </div>
       <Button
-        className="font-mono text-xs"
         disabled={isOpening}
         onClick={handleOpenCashSession}
       >
@@ -440,175 +317,47 @@ function LegacyOpenCashSessionForm() {
   );
 }
 
-function RecentActivitySection({
-  recentInvoices,
-  recentPayments,
-  onViewInvoices,
-  onViewPayments,
-  onOpenInvoice,
-}) {
+function RecentActivity({ title, action, query, onViewAll, children }) {
   return (
-    <div className="grid grid-cols-1 @[45rem]:grid-cols-2 gap-4">
-      <RecentInvoicesPanel
-        recentInvoices={recentInvoices}
-        onViewInvoices={onViewInvoices}
-        onOpenInvoice={onOpenInvoice}
-      />
-      <RecentPaymentsPanel
-        recentPayments={recentPayments}
-        onViewPayments={onViewPayments}
-      />
-    </div>
-  );
-}
-
-function RecentInvoicesPanel({ recentInvoices, onViewInvoices, onOpenInvoice }) {
-  return (
-    <section className="bg-card border border-border rounded-2xl overflow-hidden">
-      <header className="flex flex-wrap items-center justify-between px-4 py-3 border-b border-border">
-        <div className="flex items-center gap-3">
-          <FileText className="size-5 text-primary" />
-          <h2 className="font-display text-lg text-foreground">Recent Invoices</h2>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onViewInvoices}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground"
-        >
-          View All
-          <ChevronRight className="size-3 ml-1" />
+    <section className="min-w-0 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+        <h2 className="font-heading text-lg font-semibold">{title}</h2>
+        <Button variant="ghost" onClick={onViewAll}>
+          {action}
+          <ChevronRight aria-hidden="true" />
         </Button>
       </header>
-      <div className="divide-y divide-border">
-        {recentInvoices && recentInvoices.length > 0 ? (
-          recentInvoices.map((invoice, index) => (
-            <InvoiceRow
-              key={invoice.id}
-              invoice={invoice}
-              index={index}
-              onClick={() => onOpenInvoice(invoice.id)}
-            />
-          ))
+      <DashboardSection query={query} label={title}>
+        {query.data?.length ? (
+          <div className="divide-y divide-border">{children}</div>
         ) : (
-          <EmptyState icon={FileText} message="No recent invoices" />
+          <p className="py-4 text-sm text-muted-foreground">No {title.toLowerCase()}</p>
         )}
-      </div>
-    </section>
-  );
-}
-
-function RecentPaymentsPanel({ recentPayments, onViewPayments }) {
-  return (
-    <section className="bg-card border border-border rounded-2xl overflow-hidden">
-      <header className="flex flex-wrap items-center justify-between px-4 py-3 border-b border-border">
-        <div className="flex items-center gap-3">
-          <CreditCard className="size-5 text-emerald-700 dark:text-emerald-400" />
-          <h2 className="font-display text-lg text-foreground">Recent Payments</h2>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onViewPayments}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground"
-        >
-          View All
-          <ChevronRight className="size-3 ml-1" />
-        </Button>
-      </header>
-      <div className="divide-y divide-border">
-        {recentPayments && recentPayments.length > 0 ? (
-          recentPayments.map((payment, index) => (
-            <PaymentRow
-              key={payment.id}
-              payment={payment}
-              index={index}
-            />
-          ))
-        ) : (
-          <EmptyState icon={CreditCard} message="No recent payments" />
-        )}
-      </div>
+      </DashboardSection>
     </section>
   );
 }
 
 function BillingQuickActions({ onNavigate }) {
   const actions = [
-    { icon: Plus, label: 'Create Invoice', path: '/billing/invoices/new' },
-    { icon: FileSpreadsheet, label: 'View Claims', path: '/billing/claims' },
-    { icon: Receipt, label: 'Payment History', path: '/billing/payments' },
-    { icon: CreditCard, label: 'PSP', path: '/billing/psp' },
-    { icon: FileSpreadsheet, label: 'NHIS + AR', path: '/billing/nhis' },
-    { icon: Shield, label: 'Insurance', path: '/billing/insurance' },
-    { icon: Layers, label: 'Catalog', path: '/billing/catalog' },
-    { icon: Link2, label: 'NHIS Mappings', path: '/billing/nhis/mappings' },
+    ['Claims', '/billing/claims'],
+    ['PSP collections', '/billing/psp'],
+    ['NHIS + AR', '/billing/nhis'],
+    ['Insurance', '/billing/insurance'],
+    ['Catalog', '/billing/catalog'],
+    ['NHIS mappings', '/billing/nhis/mappings'],
   ];
 
   return (
-    <section className="bg-card border border-border rounded-2xl p-3 @lg:p-4">
-      <h2 className="font-display text-xl text-foreground mb-4">Quick Actions</h2>
-      <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-2">
-        {actions.map((action) => (
-          <QuickActionButton
-            key={action.path}
-            icon={action.icon}
-            label={action.label}
-            onClick={() => onNavigate(action.path)}
-          />
-        ))}
-      </div>
-    </section>
+    <nav aria-label="More billing tools" className="flex flex-wrap gap-2 py-3">
+      {actions.map(([label, path]) => (
+        <Button key={path} variant="outline" onClick={() => onNavigate(path)}>{label}</Button>
+      ))}
+    </nav>
   );
 }
 
-function MetricCard({ title, value, subtitle, icon: Icon, color, index }) {
-  const colorClasses = {
-    amber: 'bg-primary/10 text-primary',
-    emerald: 'bg-[oklch(0.70_0.17_155_/_0.1)] text-emerald-700 dark:text-emerald-400',
-    rose: 'bg-destructive/10 text-destructive',
-    sky: 'bg-[oklch(0.70_0.15_230_/_0.1)] text-sky-700 dark:text-sky-400',
-  };
-
-  return (
-    <div
-      className={cn(
-        "min-w-0 bg-card border border-border rounded-2xl p-3 @3xl:p-4",
-        "animate-chronicle-enter"
-      )}
-      style={{ animationDelay: `${index * 50}ms` }}
-    >
-      <div className="flex items-center gap-2 mb-1">
-        <span className={cn("hidden @md:block p-1.5 rounded-lg", colorClasses[color])}>
-          <Icon className="size-4" />
-        </span>
-        <p className="text-sm font-medium text-muted-foreground">{title}</p>
-      </div>
-      <p className="font-display text-xl @3xl:text-2xl text-foreground tracking-tight tabular-nums [overflow-wrap:anywhere]">
-        {value}
-      </p>
-      {subtitle && (
-        <p className="font-mono text-xs text-muted-foreground mt-1">{subtitle}</p>
-      )}
-    </div>
-  );
-}
-
-function QuickStat({ label, value, icon: Icon }) {
-  return (
-    <div className="flex items-center gap-2 min-w-0 [overflow-wrap:anywhere]">
-      <div className="hidden @lg:block">
-        <Icon className="size-4 text-muted-foreground" />
-      </div>
-      <div>
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className="font-display text-lg text-foreground">{value}</p>
-      </div>
-    </div>
-  );
-}
-
-function InvoiceRow({ invoice, index, onClick }) {
+function InvoiceRow({ invoice, onClick }) {
   const getStatusBadge = (status) => {
     const statusMap = {
       issued: { class: 'badge-chronicle-amber', label: 'Issued' },
@@ -628,11 +377,7 @@ function InvoiceRow({ invoice, index, onClick }) {
   return (
     <button
       type="button"
-      className={cn(
-        "w-full px-4 py-3 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring hover:bg-muted/30 cursor-pointer transition-colors",
-        "animate-chronicle-enter"
-      )}
-      style={{ animationDelay: `${(index + 4) * 50}ms` }}
+      className="w-full py-3 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring hover:bg-muted"
       onClick={onClick}
     >
       <div className="flex items-center justify-between">
@@ -641,7 +386,7 @@ function InvoiceRow({ invoice, index, onClick }) {
             <span className="font-mono text-xs text-primary [overflow-wrap:anywhere]">
               {invoice.invoice_number}
             </span>
-            <span className={cn("text-[10px] px-1.5 py-0.5 rounded", badge.class)}>
+            <span className={cn("text-xs px-1.5 py-0.5 rounded", badge.class)}>
               {badge.label}
             </span>
           </div>
@@ -654,13 +399,13 @@ function InvoiceRow({ invoice, index, onClick }) {
             {formatDate(invoice.created_at)}
           </p>
         </div>
-        <div className="text-right pl-4">
+        <div className="min-w-0 max-w-[50%] pl-3 text-right [overflow-wrap:anywhere]">
           <p className="font-mono text-sm text-foreground">
-            {formatCurrency(invoice.total_amount)}
+            {formatInvoiceAmount(invoice.total_amount, invoice.currency)}
           </p>
           {invoice.balance_due > 0 && invoice.balance_due !== invoice.total_amount && (
             <p className="font-mono text-xs text-muted-foreground">
-              Due: {formatCurrency(invoice.balance_due)}
+              Due: {formatInvoiceAmount(invoice.balance_due, invoice.currency)}
             </p>
           )}
         </div>
@@ -669,14 +414,9 @@ function InvoiceRow({ invoice, index, onClick }) {
   );
 }
 
-function PaymentRow({ payment, index }) {
+function PaymentRow({ payment }) {
   return (
-    <article
-      className={cn(
-        "px-4 py-3 animate-chronicle-enter"
-      )}
-      style={{ animationDelay: `${(index + 4) * 50}ms` }}
-    >
+    <article className="py-3">
       <div className="flex items-center justify-between">
         <div className="min-w-0 flex-1">
           <p className="text-sm text-foreground [overflow-wrap:anywhere]">
@@ -688,48 +428,19 @@ function PaymentRow({ payment, index }) {
             <span className="font-mono text-xs text-muted-foreground">
               {formatDate(payment.payment_date)}
             </span>
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+            <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
               {formatPaymentMethod(payment.payment_method)}
             </span>
           </div>
         </div>
-        <div className="text-right pl-4">
-          <p className="font-mono text-sm text-emerald-700 dark:text-emerald-400">
-            +{formatCurrency(payment.amount)}
+        <div className="min-w-0 max-w-[50%] pl-3 text-right [overflow-wrap:anywhere]">
+          <p className="font-mono text-sm text-foreground">
+            +{formatInvoiceAmount(payment.amount, payment.currency)}
           </p>
         </div>
       </div>
     </article>
   );
-}
-
-function EmptyState({ icon: Icon, message }) {
-  return (
-    <div className="px-6 py-12 text-center">
-      <div className="size-12 rounded-full bg-muted flex items-center justify-center mx-auto mb-3">
-        <Icon className="size-6 text-muted-foreground" />
-      </div>
-      <p className="text-sm text-muted-foreground">{message}</p>
-    </div>
-  );
-}
-
-function QuickActionButton({ icon: Icon, label, onClick }) {
-  return (
-    <Button
-      variant="outline"
-      className="h-auto py-3 whitespace-normal flex flex-col items-center gap-2 text-sm hover:border-primary/30"
-      onClick={onClick}
-    >
-      <Icon className="size-5" />
-      {label}
-    </Button>
-  );
-}
-
-// Utility functions
-function formatCurrency(amount) {
-  return GHS_CURRENCY_FORMATTER.format(amount || 0);
 }
 
 function formatDate(dateString) {

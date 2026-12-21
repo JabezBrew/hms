@@ -95,7 +95,6 @@ describe('Rust V2 dashboard bridge', () => {
         expect.objectContaining({ key: 'waiting_visits', label: 'Waiting Visits', value: 3 }),
         expect.objectContaining({ key: 'open_invoices', label: 'Open Invoices', value: 2 }),
       ],
-      navigation: { groups: [] },
       meta: {
         deployment_profile: 'hospital',
         generated_at: '2026-05-12T03:26:23Z',
@@ -105,27 +104,31 @@ describe('Rust V2 dashboard bridge', () => {
     });
   });
 
+  it('retains approved admin counts only, even if a response includes sensitive extra fields', async () => {
+    const privateValue = 'SYNTHETIC-PRIVATE';
+    const reply = data => new Response(JSON.stringify({ data }), { headers: { 'content-type': 'application/json' } });
+    globalThis.fetch.mockResolvedValueOnce(reply({
+      metrics: [
+        { key: 'waiting_visits', value: 4, label: privateValue, patient: privateValue },
+        { key: 'unrecognized', value: 1, label: privateValue },
+      ],
+      navigation: { href: privateValue }, alerts_top: [{ patient: privateValue }],
+    })).mockResolvedValueOnce(reply({
+      summary: { ward_count: 1, high_occupancy_wards: 0, patient: privateValue },
+      wards: [{ ward_id: 'ward-1', ward_name: 'Ward A', occupied_beds: 4, patients: [privateValue] }],
+    }));
+    const summary = await dashboardsApi.getAdminDashboardV2();
+    const capacity = await dashboardsApi.getAdminDashboardV2Capacity();
+    expect(summary.metrics).toEqual([{ key: 'waiting_visits', label: 'Waiting Visits', value: 4 }]);
+    expect(capacity.wards[0]).toMatchObject({ ward_name: 'Ward A', occupied_beds: 4 });
+    expect(JSON.stringify([summary, capacity])).not.toContain(privateValue);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps workforce and compliance details absent in Rust mode', async () => {
     await expect(dashboardsApi.getAdminDashboardV2Workforce()).resolves.toBeNull();
     await expect(dashboardsApi.getAdminDashboardV2Compliance()).resolves.toBeNull();
     expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
-
-  it('adapts the Rust dashboard snapshot for the background critical-alert monitor', async () => {
-    mockSnapshot();
-
-    const response = await dashboardsApi.getAdminDashboard();
-
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/dashboards/snapshot',
-      expect.objectContaining({ method: 'GET' }),
-    );
-    expect(response).toEqual({
-      urgent: {
-        critical_alerts: [],
-        overdue_medications: [],
-      },
-    });
   });
 
   it('keeps null projection freshness timestamps when the Rust snapshot is a queued miss', async () => {
@@ -369,7 +372,9 @@ describe('Rust V2 dashboard bridge', () => {
         ),
       );
 
-    const response = await dashboardsApi.getReceptionistDashboard({ date: '2026-05-12' });
+    const response = await dashboardsApi.getReceptionistDashboard({
+      date: '2026-05-12', reads: { appointments: true, patients: true, billing: true },
+    });
 
     expect(globalThis.fetch).toHaveBeenNthCalledWith(
       1,
@@ -401,12 +406,21 @@ describe('Rust V2 dashboard bridge', () => {
     }));
   });
 
+  it('skips unauthorized reception services even when the facility has all services', async () => {
+    await dashboardsApi.getReceptionistDashboard();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    globalThis.fetch.mockResolvedValueOnce(Response.json({ data: [], meta: {} }));
+    const response = await dashboardsApi.getReceptionistDashboard({ reads: { appointments: true } });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining('/appointments?'), expect.anything());
+    expect(response.stats.pending_payments_count).toBeNull();
+  });
+
   it('preserves AbortError from Rust V2 dashboard reads', async () => {
     const abortError = new DOMException('The operation was aborted.', 'AbortError');
     globalThis.fetch.mockRejectedValue(abortError);
 
-    await expect(dashboardsApi.getReceptionistDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);
-    await expect(dashboardsApi.getAdminDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);
+    await expect(dashboardsApi.getReceptionistDashboard({ reads: { appointments: true }, signal: new AbortController().signal })).rejects.toBe(abortError);
     await expect(dashboardsApi.getMyWorkDashboard({ signal: new AbortController().signal })).rejects.toBe(abortError);
     await expect(dashboardsApi.getClinicSchedule({ signal: new AbortController().signal })).rejects.toBe(abortError);
     await expect(

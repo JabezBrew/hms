@@ -113,7 +113,10 @@ pub const PASSWORD_WITNESS_BREAKING_EPOCH: i64 = 202612170081;
 pub const SERVICE_WRITE_GUARDS_BREAKING_EPOCH: i64 = 202612170082;
 pub const STAFF_SERVICE_ASSIGNMENTS_BREAKING_EPOCH: i64 = 202612170083;
 pub const CHRONICLE_ACCESS_POLICY_BREAKING_EPOCH: i64 = 202612210084;
-pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = CHRONICLE_ACCESS_POLICY_BREAKING_EPOCH;
+pub const OBSERVATION_ROUNDS_BREAKING_EPOCH: i64 = 202612210085;
+pub const MONITORING_BREAKING_EPOCH: i64 = 202612210086;
+pub const WORKSPACE_ROLE_BREAKING_EPOCH: i64 = 202612210087;
+pub const REQUIRED_RUNTIME_SCHEMA_EPOCH: i64 = WORKSPACE_ROLE_BREAKING_EPOCH;
 
 pub(crate) use realtime_notifications::require_realtime_layout;
 
@@ -430,6 +433,77 @@ async fn committed_extended_epochs(
         (
             CHRONICLE_ACCESS_POLICY_BREAKING_EPOCH,
             chronicle_access_policy::layout(tx).await?,
+        ),
+        (
+            OBSERVATION_ROUNDS_BREAKING_EPOCH,
+            sqlx::query_as::<_, (bool, bool)>(
+                "WITH col AS (
+                     SELECT a.atttypid = 'uuid'::regtype AND NOT a.attnotnull
+                         AND pg_get_expr(d.adbin,d.adrelid) = 'gen_random_uuid()' AS ready
+                     FROM pg_attribute a
+                     LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+                     WHERE a.attrelid=to_regclass('public.chart_entries')
+                         AND a.attname='observation_round_id' AND NOT a.attisdropped
+                 ), idx AS (
+                     SELECT i.indisvalid AND i.indisunique AND i.indnkeyatts=2
+                         AND pg_get_indexdef(i.indexrelid,1,true)='observation_round_id'
+                         AND pg_get_indexdef(i.indexrelid,2,true)='entry_type'
+                         AND pg_get_expr(i.indpred,i.indrelid)='(observation_round_id IS NOT NULL)' AS ready
+                     FROM pg_index i WHERE i.indrelid=to_regclass('public.chart_entries')
+                         AND i.indexrelid=to_regclass('public.chart_entries_round_type_unique')
+                 )
+                 SELECT EXISTS(SELECT FROM col) OR EXISTS(SELECT FROM idx),
+                        EXISTS(SELECT FROM col WHERE ready) AND EXISTS(SELECT FROM idx WHERE ready)",
+            ).fetch_one(&mut **tx).await?,
+        ),
+        (
+            MONITORING_BREAKING_EPOCH,
+            sqlx::query_as::<_, (bool, bool)>(
+                "WITH cols AS (
+                   SELECT attrelid, attname, atttypid FROM pg_attribute
+                   WHERE attrelid IN (to_regclass('public.configured_chart_assignments'),
+                                      to_regclass('public.configured_chart_assignment_changes'))
+                     AND attname IN ('interval_minutes','initial_interval_minutes','result_interval_minutes')
+                     AND NOT attisdropped
+                 ), idx AS (
+                   SELECT indisvalid AND indisunique AND indnkeyatts=5
+                       AND pg_get_indexdef(indexrelid,1,true)='facility_id'
+                       AND pg_get_indexdef(indexrelid,2,true)='patient_id'
+                       AND pg_get_indexdef(indexrelid,3,true)='template_id'
+                       AND pg_get_indexdef(indexrelid,4,true)='scope'
+                       AND pg_get_indexdef(indexrelid,5,true)='COALESCE(admission_id, encounter_id, patient_id)'
+                       AND pg_get_expr(indpred,indrelid) LIKE '%initial_interval_minutes IS NOT NULL%'
+                       AND pg_get_expr(indpred,indrelid) LIKE '%''active''%''paused''%' AS ready
+                   FROM pg_index WHERE indexrelid=to_regclass('public.monitoring_active_once')
+                       AND indrelid=to_regclass('public.configured_chart_assignments')
+                 ), provenance AS (
+                   SELECT count(*)=2 AS ready FROM pg_attribute
+                   WHERE attrelid=to_regclass('public.configured_chart_template_versions')
+                       AND attname IN ('published_by','client_request_id') AND NOT attnotnull AND NOT attisdropped
+                 )
+                 SELECT EXISTS(SELECT FROM cols) OR EXISTS(SELECT FROM idx) OR (SELECT ready FROM provenance),
+                        (SELECT count(*) FROM cols WHERE atttypid='int4'::regtype AND
+                            (attname='interval_minutes'
+                             OR (attname='initial_interval_minutes' AND attrelid=to_regclass('public.configured_chart_assignments'))
+                             OR (attname='result_interval_minutes' AND attrelid=to_regclass('public.configured_chart_assignment_changes'))))=4
+                        AND (SELECT ready FROM provenance) AND EXISTS(SELECT FROM idx WHERE ready)",
+            ).fetch_one(&mut **tx).await?,
+        ),
+        (
+            WORKSPACE_ROLE_BREAKING_EPOCH,
+            sqlx::query_as::<_, (bool, bool)>(
+                "WITH col AS (
+                     SELECT attnum, atttypid='text'::regtype AND NOT attnotnull AND NOT atthasdef AS ready
+                     FROM pg_attribute WHERE attrelid=to_regclass('public.staff_profiles')
+                       AND attname='workspace_role' AND NOT attisdropped
+                 ), rule AS (
+                     SELECT convalidated AND contype='c' AND conkey=ARRAY[(SELECT attnum FROM col)] AS ready
+                     FROM pg_constraint WHERE conrelid=to_regclass('public.staff_profiles')
+                       AND conname='staff_profiles_workspace_role_check'
+                 )
+                 SELECT EXISTS(SELECT FROM col) OR EXISTS(SELECT FROM rule),
+                        EXISTS(SELECT FROM col WHERE ready) AND EXISTS(SELECT FROM rule WHERE ready)",
+            ).fetch_one(&mut **tx).await?,
         ),
     ];
     let mut applied = applied.iter().peekable();

@@ -12,7 +12,8 @@
 }
 
 .timeline-node {
-  @apply absolute left-0 top-1 -translate-x-1/2 w-3 h-3 rounded-full;
+  /* Align the node with the first metadata row inside the padded card. */
+  @apply absolute left-0 top-3.5 -translate-x-1/2 w-3 h-3 rounded-full;
   @apply ring-4 ring-card;
 }
 

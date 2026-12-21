@@ -29,12 +29,55 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); client.clear(); success.mockRestore(); __resetV2ApiClientForTests(); vi.unstubAllGlobals(); window.__HMS_RUNTIME_CONFIG__ = originalRuntime; globalThis.fetch = originalFetch; });
 
+it('keeps the chart usable alongside vitals and scopes Escape to the open panel', async () => {
+  const readChart = vi.fn();
+  const chart = (open) => (
+    <>
+      <button type="button" onClick={readChart}>Read chart</button>
+      <Harness open={open} host />
+    </>
+  );
+  const view = render(chart(false));
+  const trigger = screen.getByRole('button', { name: 'Read chart' });
+  trigger.focus();
+  view.rerender(chart(true));
+  const panel = await screen.findByRole('dialog', { name: 'Record Vital Signs' });
+  expect(panel).toHaveAttribute('data-chronicle-split');
+  expect(panel).not.toHaveAttribute('aria-modal', 'true');
+  expect(document.body.style.overflow).not.toBe('hidden');
+  const field = screen.getByLabelText('Heart Rate');
+  fireEvent.change(field, { target: { value: '130' } });
+  expect(screen.getByRole('alert')).toHaveTextContent('Heart rate is HIGH');
+  trigger.focus();
+  fireEvent.click(trigger);
+  fireEvent.keyDown(trigger, { key: 'Escape' });
+  expect(readChart).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(field).toHaveValue(130);
+  field.focus();
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  view.rerender(chart(false));
+  expect(trigger).toHaveFocus();
+  expect(writes).toHaveLength(0);
+});
+
 it('records a supported observation to the explicitly selected admission with real identity labels and no pain-score no-op', async () => {
   render(<Harness />); expect(screen.getByText(/SYNTHETIC-SECOND-ID/)).toBeInTheDocument(); expect(screen.queryByText('Pain Level')).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Temperature'), { target: { value: '37.6' } }); fireEvent.click(screen.getByRole('button', { name: 'Record Vitals' }));
   await waitFor(() => expect(writes).toHaveLength(1)); expect(writes[0].admission_case_id).toBe(ids[3]); expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole('dialog', { name: 'Record Vital Signs' }), { key: 'Escape' });
+  expect(onClose).not.toHaveBeenCalled();
   await act(async () => finish()); await waitFor(() => expect(onRecorded).toHaveBeenCalledTimes(1)); expect(onClose).toHaveBeenCalledTimes(1); expect(success).toHaveBeenCalledWith('Vital signs recorded');
 });
+it('blocks vitals for an explicit outpatient target despite an admission on the patient summary', () => {
+  render(<Harness admission={null} currentPatient={{ ...patient, current_admission_id: ids[6] }} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('An active admission is required');
+  expect(screen.getByLabelText('Heart Rate')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Record Vitals' })).toBeDisabled();
+  expect(writes).toHaveLength(0);
+});
+
 it('removes copied observations on selected-admission changes and removes closed form DOM', () => {
   const view = render(<Harness />); fireEvent.change(screen.getByLabelText('Heart Rate'), { target: { value: '88' } });
   view.rerender(<Harness admission={ids[5]} />); expect(screen.getByLabelText('Heart Rate')).toHaveValue(null);
@@ -82,4 +125,24 @@ it('uses the actual Host selected admission before current-admission fallback an
   await waitFor(() => expect(writes).toHaveLength(1)); expect(writes[0].admission_case_id).toBe(ids[3]); expect(writes[0].patient_id).toBe(patient.id);
   const finishOld = finish; view.rerender(<Harness host admission={ids[5]} />);
   expect(await screen.findByLabelText('Heart Rate')).toHaveValue(null); await act(async () => finishOld()); expect(success).not.toHaveBeenCalled(); expect(onRecorded).not.toHaveBeenCalled();
+});
+
+it('submits optional observations with core readings in a single confirmed ward round', async () => {
+  render(<Harness />);
+  fireEvent.change(screen.getByLabelText('Heart Rate'), { target: { value: '88' } });
+  fireEvent.click(screen.getByText('Additional observations'));
+  fireEvent.change(screen.getByLabelText('Height'), { target: { value: '170' } });
+  fireEvent.change(screen.getByLabelText('Weight'), { target: { value: '65' } });
+  fireEvent.change(screen.getByLabelText('Recorded NEWS2'), { target: { value: '0' } });
+  fireEvent.click(screen.getByRole('button', { name: '0' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Record Vitals' }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].additional_observations).toEqual([
+    { entry_type: 'weight', value: '65', unit: 'kg' },
+    { entry_type: 'height', value: '170', unit: 'cm' },
+    { entry_type: 'pain_score', value: '0', unit: '/10' },
+    { entry_type: 'news2', value: '0', unit: null },
+  ]);
+  await act(async () => finish());
+  await waitFor(() => expect(onRecorded).toHaveBeenCalledOnce());
 });

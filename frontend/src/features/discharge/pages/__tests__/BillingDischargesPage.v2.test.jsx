@@ -10,7 +10,10 @@ const request = vi.hoisted(() => vi.fn());
 const caseId = '31b40000-0000-4000-8000-000000000001';
 const admissionId = '31b40000-0000-4000-8000-000000000002';
 
-const staff = vi.hoisted(() => ({ id: 'staff', adminAccess: { capabilities: [] } }));
+const staff = vi.hoisted(() => ({
+  id: 'staff', role: 'billing', adminAccess: { capabilities: [] },
+  accessContext: { facility_id: 'facility', active_profile: 'hospital', features: ['billing'] },
+}));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: staff, sessionReady: true }) }));
 vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ networkConfirmed: true, canRead: true, canWrite: () => true }) }));
 vi.mock('@/features/auth/useAuthScope', () => ({ useAuthScope: () => 'billing-scope' }));
@@ -84,7 +87,8 @@ function renderPage(id = 'discharge-1') {
 describe('BillingDischargesPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    staff.adminAccess.capabilities = [];
+    staff.accessContext.patient_visibility = ['demographics', 'billing'];
+    staff.adminAccess.capabilities = ['billing.view', 'patient.demographics.view'];
   });
 
   afterEach(() => {
@@ -110,7 +114,7 @@ describe('BillingDischargesPage Rust V2 guards', () => {
 
   it('limits an exception to the current reviewed balance and keeps the debt visible', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
-    staff.adminAccess.capabilities = ['billing.manage', 'admission.manage', 'patient.demographics.view'];
+    staff.adminAccess.capabilities = ['billing.view', 'billing.manage', 'admission.manage', 'patient.demographics.view'];
     const user = userEvent.setup();
     const revision = 'a'.repeat(64);
     const invoiceId = '31b40000-0000-4000-8000-000000000003';
@@ -144,17 +148,21 @@ describe('BillingDischargesPage Rust V2 guards', () => {
     }));
   });
 
-  it('keeps admissions-only accounts out of the finance approval workflow', async () => {
+  it('keeps admissions-only accounts out of the finance workspace', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     staff.adminAccess.capabilities = ['admission.manage', 'patient.demographics.view'];
-    request.mockImplementation(async ({ path }) => path.endsWith('/{id}') ? {
-      data: { discharge_case_id: caseId, admission_case_id: admissionId, exception_approved: false,
-        billing_revision: 'a'.repeat(64), currencies: [{ currency: 'GHS', patient_due_minor: '2500',
-          insurer_due_minor: '7500', draft_claim_minor: '0', review_required_count: 0 }] },
-    } : { data: [{ discharge_case_id: caseId, admission_case_id: admissionId, patient_display_name: 'Synthetic Patient' }] });
     renderPage(caseId);
-    expect(await screen.findByText('GHS 25.00')).toBeVisible();
+    expect(screen.getByText('Discharge billing access unavailable')).toBeVisible();
+    expect(request).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /exception/i })).not.toBeInTheDocument();
+  });
+
+  it('requires billing visibility before reading the queue or a deep-linked balance', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    staff.accessContext.patient_visibility = ['demographics'];
+    renderPage(caseId);
+    expect(screen.getByText('Discharge billing access unavailable')).toBeVisible();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('withholds a balance for the right discharge but the wrong admission', async () => {

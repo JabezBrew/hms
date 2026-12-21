@@ -1,8 +1,9 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { SlideOverSurface } from '@/components/ui/SlideOverSurface';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, SplitSurface } from '@/components/ui/dialog';
 import { useNoteAccess } from '../hooks/useNoteAccess';
 import { useNoteCommand } from '../hooks/useNoteCommand';
 import { patientContext } from '../model';
@@ -19,33 +20,39 @@ import { NoteEvidence } from './NoteEvidence';
 import { inferClinicalNoteTypeForRole } from '../noteTypes';
 
 function NoteFrame({ inline, ...props }) {
-  return inline ? <ChartComposer {...props} /> : <ModalFrame {...props} />;
+  return inline ? <ChartComposer {...props} /> : <WorkspaceFrame {...props} />;
 }
 
 function ChartComposer({ close, busy, children }) {
+  const panelRef = useRef(null);
   return (
     <Dialog open modal={false} onOpenChange={next => { if (!next) close(); }}>
       <DialogPrimitive.Content
+        asChild
+        ref={panelRef}
         data-chronicle-draft=""
-        onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
-        className="chronicle-sticky-pane print:hidden fixed inset-0 z-[100] flex h-dvh min-w-0 shrink-0 flex-col gap-2 self-stretch overflow-hidden border-l bg-card p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:sticky md:inset-auto md:z-auto md:h-auto md:w-[clamp(21rem,35vw,35rem)] md:gap-3 md:p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-36"
+        onEscapeKeyDown={event => {
+          if (busy || event.isComposing || event.repeat || !panelRef.current?.contains(event.target)) event.preventDefault();
+        }}
+        className="chronicle-sticky-pane print:hidden fixed inset-x-0 top-14 z-[100] flex h-[calc(100dvh-3.5rem)] min-w-0 shrink-0 flex-col gap-2 self-stretch overflow-hidden border-l bg-card p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:sticky md:inset-auto md:z-auto md:h-auto md:w-[clamp(21rem,35vw,35rem)] md:gap-3 md:p-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal [&_textarea]:min-h-36"
         onInteractOutside={event => event.preventDefault()}
         onOpenAutoFocus={event => {
           const title = event.currentTarget.querySelector('#clinical-note-title');
           if (title) { event.preventDefault(); title.focus({ preventScroll: true }); }
         }}
       >
-        {children}
+        <SlideOverSurface as={SplitSurface} placement="inline" widthKey="note">{children}</SlideOverSurface>
       </DialogPrimitive.Content>
     </Dialog>
   );
 }
 
-function ModalFrame({ close, busy, children }) {
+function WorkspaceFrame({ close, busy, children, split, widthKey }) {
   return (
-    <Dialog open onOpenChange={next => { if (!next) close(); }}>
+    <Dialog split={split} open onOpenChange={next => { if (!next) close(); }}>
       <DialogContent
-        className="flex max-h-[94dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:max-w-[min(48rem,calc(100%-2rem))] sm:p-6"
+        widthKey={widthKey}
+        className={split ? 'min-w-0 gap-3 overflow-hidden p-4' : 'flex max-h-[94dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:max-w-[min(48rem,calc(100%-2rem))] sm:p-6'}
         onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
         onInteractOutside={event => { if (busy) event.preventDefault(); }}
       >
@@ -100,11 +107,11 @@ function useDraftGuard(guard, busy, dirty) {
   }, [guard, busy, dirty]);
 }
 
-function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, onClose, patient, encounterId, scope, canWrite, onNoteCreated, noteDraftOverrides, user, canPreviewTemplates, onPreviewDenied, previewOnly = false }) {
+function Workspace({ slot, open, split = false, noteChart, noteGuard, renderMobileContextDock, onClose, patient, encounterId, scope, canWrite, onNoteCreated, noteDraftOverrides, user, canPreviewTemplates, onPreviewDenied, previewOnly = false }) {
   const headerRef = useRef(null);
   const draft = useNoteDraft({
     title: noteDraftOverrides?.title || '',
-    note_type: noteDraftOverrides?.noteType || inferClinicalNoteTypeForRole(user?.role || user?.user_type),
+    note_type: noteDraftOverrides?.noteType || noteChart?.defaultNoteType || inferClinicalNoteTypeForRole(user?.role || user?.user_type),
     body: '',
   }, slot?.retained);
   const controller = useNoteCommand(scope, patient.id, undefined, slot?.retained?.recovery);
@@ -128,8 +135,9 @@ function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, 
 
   // Only composition shares the screen. Review, dispatch and receipt recovery
   // keep their modal focus and interaction lock.
-  const inline = noteChart && !draft.review && !busy && !controller.unknown && !savedNote;
-  return <NoteFrame inline={inline} close={close} busy={locked}>
+  const composing = !draft.review && !busy && !controller.unknown && !savedNote;
+  const inline = noteChart && composing;
+  return <NoteFrame inline={inline} widthKey={previewOnly ? 'noteTemplatePreview' : medicalSummaryCase ? 'dischargeSummary' : 'note'} split={(previewOnly || split) && composing} close={close} busy={locked}>
       <DialogHeader ref={headerRef} tabIndex={-1} className={noteChart ? 'gap-1 text-left [overflow-wrap:anywhere]' : undefined}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1 space-y-1">
@@ -161,7 +169,7 @@ function Workspace({ slot, open, noteChart, noteGuard, renderMobileContextDock, 
         </div>
         {slot && <NoteDraftControls slot={slot} locked={locked} saved={Boolean(savedNote)} unknown={controller.unknown} canDiscard={dirty && !controller.unknown} />}
       </DialogHeader>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pr-1">
+      <div className="-m-1.5 flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1.5">
         {medicalSummaryCase && recording && !savedNote && !controller.unknown && <Button
           type="button"
           variant="outline"

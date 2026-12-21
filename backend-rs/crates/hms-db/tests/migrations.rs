@@ -378,3 +378,56 @@ async fn performance_seed_concurrent_same_config_has_one_receipt_and_bounded_loc
     let counts: (i64,i64) = sqlx::query_as("SELECT (SELECT count(*) FROM audit_events WHERE facility_id=$1 AND event_type='performance.seed.provisioned'),(SELECT count(*) FROM patients WHERE facility_id=$1 AND patient_code ~ '^PERF-[0-9]{6}$')").bind(baseline.facility_id).fetch_one(db.pool()).await.unwrap();
     assert_eq!(counts, (1, 2));
 }
+
+#[tokio::test]
+async fn workspace_role_upgrade_only_maps_known_clinical_profiles() {
+    use hms_db::schema_compatibility::{require_runtime_schema, WORKSPACE_ROLE_BREAKING_EPOCH};
+    let database = hms_db::test_support::TestDatabase::create().unwrap();
+    let pool = hms_db::connect(database.database_url()).await.unwrap();
+    let predecessor = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            hms_db::migrate::MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < WORKSPACE_ROLE_BREAKING_EPOCH)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    predecessor.run(&pool).await.unwrap();
+    assert!(require_runtime_schema(&pool).await.is_err());
+    sqlx::raw_sql(
+        "INSERT INTO deployment_profiles (code, label) VALUES ('clinic', 'Clinic') ON CONFLICT DO NOTHING;
+         INSERT INTO facilities (id, code, name, deployment_profile)
+            VALUES (gen_random_uuid(), 'TEST', 'Synthetic', 'clinic');
+         INSERT INTO users (id, facility_id, email, display_name, password_hash)
+            SELECT gen_random_uuid(), id, n || '@example.invalid', n::text, 'disabled'
+            FROM facilities CROSS JOIN generate_series(1,4) n WHERE code = 'TEST';
+         INSERT INTO staff_profiles (id, facility_id, user_id, employee_id, department, position, hire_date)
+            SELECT gen_random_uuid(), facility_id, id, display_name, 'Clinical',
+                   CASE display_name WHEN '1' THEN '  Registered Nurse ' WHEN '2' THEN 'Doctor'
+                   WHEN '3' THEN 'Nurse assistant' ELSE 'Nurse' END, current_date FROM users;
+         INSERT INTO practitioner_profiles (id, facility_id, staff_id, license_number, specialization, qualification)
+            SELECT gen_random_uuid(), facility_id, id, employee_id, 'Synthetic', 'Synthetic'
+            FROM staff_profiles WHERE employee_id <> '4';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    hms_db::migrate::run(&pool).await.unwrap();
+    require_runtime_schema(&pool).await.unwrap();
+    let roles: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT workspace_role FROM staff_profiles ORDER BY employee_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        roles,
+        [Some("nurse".into()), Some("doctor".into()), None, None]
+    );
+    sqlx::query("ALTER TABLE staff_profiles DROP CONSTRAINT staff_profiles_workspace_role_check")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(require_runtime_schema(&pool).await.is_err());
+}

@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { StaffProfileField } from '../StaffProfileField';
 import { InfoItem } from './InfoItem';
 
 export function StaffEmploymentSection({ form, isEditing, view }) {
@@ -39,6 +41,7 @@ export function StaffEmploymentSection({ form, isEditing, view }) {
                 <FormMessage />
               </FormItem>
             )} />
+            {isRustV2ApiMode() && <StaffProfileField control={form.control} name="workspace_role" />}
             <FormField control={form.control} name="hire_date" render={({ field }) => (
               <FormItem>
                 <FormLabel>Hire Date</FormLabel>
@@ -55,6 +58,7 @@ export function StaffEmploymentSection({ form, isEditing, view }) {
             <InfoItem label="Position" value={view.position} icon={Briefcase} />
             <InfoItem label="Hire Date" value={view.hireDate} icon={Calendar} />
             <InfoItem label="Tenure" value={view.tenure} icon={Clock} />
+            {isRustV2ApiMode() && <InfoItem label="Workspace" value={view.workspace} />}
           </div>
         )}
       </div>

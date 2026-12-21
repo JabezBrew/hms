@@ -8,69 +8,119 @@ const patientProfileRoutePattern = /\/patients\/[0-9a-f-]{36}\/profile$/;
 const appointmentDetailRoutePattern = /\/appointments\/[0-9a-f-]{36}$/;
 const encounterDetailRoutePattern = /\/encounters\/[0-9a-f-]{36}$/;
 
+// Hospital journey fixtures use an assigned synthetic operator with the
+// workflow grants exercised below, including prescription visibility for dispensing.
+// A production owner's title alone is insufficient.
 const rustV2Routes = [
-  '/',
-  '/patients',
-  '/appointments',
-  '/wards',
-  '/ward-board',
-  '/admissions/requests',
-  '/billing',
-  '/billing/invoices',
-  '/billing/payments',
-  '/billing/catalog',
-  '/clinical-notes/templates',
-  '/nursing/dashboard',
-  '/nursing/tasks',
-  '/nursing/shift-handoff',
-  '/nursing/ward-stock-requests',
-  '/laboratory/catalog',
-  '/laboratory/dashboard',
-  '/laboratory/orders',
-  '/laboratory/results',
-  '/inventory',
-  '/inventory/items',
-  '/inventory/locations',
-  '/inventory/requisitions',
-  '/inventory/purchase-orders',
-  '/inventory/grns',
-  '/inventory/internal-requisitions',
-  '/inventory/transfers',
-  '/inventory/controlled',
-  '/pharmacy/dispensing',
-  '/triage',
-  '/encounters',
-  '/staff',
-  '/staff/create',
-  '/admin/organization',
-  '/admin/audit-logs',
-  '/settings',
-  '/settings/profile',
-  '/settings/security',
-  '/settings/preferences',
-  '/inbox',
-  '/dashboards/admin',
-  '/dashboards/reception',
-  '/dashboards/nurse',
-  '/dashboards/inpatient',
-  '/referrals/inbox',
-  '/referrals/sent',
+  ['/patients', 'Patient Directory'],
+  ['/appointments', 'Schedule'],
+  ['/wards', 'Ward Management'],
+  ['/ward-board', 'Ward Board'],
+  ['/admissions/requests', 'Admission Requests'],
+  ['/billing', 'Billing Dashboard'],
+  ['/billing/invoices', 'Invoices'],
+  ['/billing/payments', 'Payment History'],
+  ['/billing/catalog', 'Service Catalog'],
+  ['/clinical-notes/templates', 'Clinical note templates'],
+  ['/laboratory/catalog', 'Lab Catalog'],
+  ['/laboratory/dashboard', 'Laboratory Worklist'],
+  ['/laboratory/orders', 'Lab Orders'],
+  ['/laboratory/results', 'Lab Results'],
+  ['/inventory', 'Inventory Dashboard'],
+  ['/inventory/items', 'Inventory Items'],
+  ['/inventory/locations', 'Storage locations'],
+  ['/inventory/requisitions', 'Stock requests'],
+  ['/inventory/purchase-orders', 'Purchase Orders'],
+  ['/inventory/grns', 'Goods Received Notes'],
+  ['/inventory/internal-requisitions', 'Internal Requisitions'],
+  ['/inventory/transfers', 'Transfer Requests'],
+  ['/inventory/controlled', 'Controlled Substances'],
+  ['/pharmacy/dispensing', 'Pharmacy Dispensing'],
+  ['/triage', 'Triage Queue'],
+  ['/encounters', 'Encounters'],
+  ['/staff', 'Staff Directory'],
+  ['/staff/create', 'Add Staff Member'],
+  ['/admin/organization', 'Organization'],
+  ['/admin/audit-logs', 'Audit Logs'],
+  ['/settings', 'Profile'],
+  ['/settings/profile', 'Profile'],
+  ['/settings/security', 'Security'],
+  ['/settings/preferences', 'Preferences'],
+  ['/inbox', 'Inbox'],
+  ['/my-work', 'My Work'],
+  ['/dashboards/admin', 'Admin Dashboard'],
+  ['/dashboards/reception', 'Reception Dashboard'],
+  ['/referrals/inbox', 'Referral Inbox'],
+  ['/referrals/sent', 'Sent Referrals'],
 ];
 
 if (!adminPassword) {
   throw new Error('E2E_ADMIN_PASSWORD is required; no default admin password is provided.');
 }
 
-async function signInAsAdmin(page) {
+async function expectWorkspace(page, path, heading) {
+  const main = page.getByRole('main');
+  if (path === '/ward-board') {
+    // A default assignment resolves to a specific ward. Wait past the
+    // loading header for either an assignment picker or the actual board.
+    const picker = main.getByRole('heading', { name: /^(Assigned inpatient wards|No assigned wards)$/ });
+    const board = main.getByRole('tablist', { name: 'Ward board views' });
+    await expect(picker.or(board)).toBeVisible();
+    if (await board.isVisible()) {
+      await expect(page).toHaveURL(url => /^\/wards\/[0-9a-f-]{36}\/board$/.test(url.pathname));
+      return;
+    }
+  }
+  await expect(main.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(url => url.pathname === path);
+}
+
+async function signIn(page, email, password) {
   await page.goto('/login');
-
   await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
-
-  await page.getByLabel('Email Address').fill(adminEmail);
-  await page.locator('#password').fill(adminPassword);
+  await page.getByLabel('Email Address').fill(email);
+  await page.locator('#password').fill(password);
   await page.getByRole('button', { name: 'Sign In' }).click();
+}
 
-  await page.waitForURL((url) => !url.pathname.endsWith('/login'));
+async function signInAsAdmin(page) {
+  await signIn(page, adminEmail, adminPassword);
+  await expectWorkspace(page, '/dashboards/admin', 'Admin Dashboard');
+}
+
+// These are real accounts. The isolated --roles journey also checks the
+// complete identity and menu matrix in both deployment profiles.
+const roleHomes = [
+  ['doctor', '/my-work', 'My Work'],
+  ['nurse', '/ward-board', 'Ward Board'],
+  ['receptionist', '/dashboards/reception', 'Reception Dashboard'],
+  ['lab_technician', '/laboratory/dashboard', 'Laboratory Worklist'],
+  ['pharmacist', '/pharmacy/dispensing', 'Pharmacy Dispensing'],
+  ['store_keeper', '/inventory', 'Inventory Dashboard'],
+  ['billing', '/billing', 'Billing Dashboard'],
+];
+
+for (const [role, path, heading] of roleHomes) {
+  test(`Rust V2 ${role} opens its workspace with an independent account`, async ({ page }) => {
+    const email = process.env[`E2E_${role.toUpperCase()}_EMAIL`];
+    const password = process.env[`E2E_${role.toUpperCase()}_PASSWORD`];
+    if (!email || !password || email.toLowerCase() === adminEmail.toLowerCase()) {
+      throw new Error(`A dedicated E2E account is required for ${role}`);
+    }
+    const [login] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/v2/auth/login'
+        && response.request().method() === 'POST'),
+      signIn(page, email, password),
+    ]);
+    expect((await login.json()).data?.user?.role).toBe(role);
+    await expectWorkspace(page, path, heading);
+    const sidebar = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(sidebar.locator(`a[href="${path}"]`)).toBeVisible();
+    await sidebar.getByRole('link', { name: 'Settings', exact: true }).click();
+    await expectWorkspace(page, '/settings', 'Profile');
+    await sidebar.locator(`a[href="${path}"]`).click();
+    await expectWorkspace(page, path, heading);
+  });
 }
 
 async function checkPatientIdentity(page, { firstName = 'Playwright', lastName = 'Smoke' } = {}) {
@@ -95,7 +145,7 @@ async function checkPatientIdentity(page, { firstName = 'Playwright', lastName =
 }
 
 async function submitMinimumPatientRegistration(page, identity = {}) {
-  await page.goto('/patients/create');
+  await page.goto('/patients/find-or-register');
   await expect(page.getByRole('heading', { name: 'Find or Register Patient' })).toBeVisible();
   await checkPatientIdentity(page, identity);
 
@@ -179,7 +229,7 @@ function uniquePatientName(label) {
 async function postV2FromBrowser(page, path, body) {
   const result = await postV2FromBrowserRaw(page, path, body);
   if (!result.ok) {
-    throw new Error(`POST ${path} failed with ${result.status}: ${JSON.stringify(result.payload)}`);
+    throw new Error(`Fixture POST failed with ${result.status}`);
   }
   return result.payload;
 }
@@ -271,7 +321,7 @@ async function getV2FromBrowser(page, path) {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new Error(`GET ${requestPath} failed with ${response.status}: ${JSON.stringify(payload)}`);
+      throw new Error(`Fixture GET failed with ${response.status}`);
     }
     return payload;
   }, { requestPath: path });
@@ -299,10 +349,11 @@ async function pickVisibleCalendarDay(page, fieldLabel, day) {
 }
 
 test('Rust V2 static work surfaces load without route crashes or server errors', async ({ page }) => {
+  test.setTimeout(120_000);
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
@@ -311,15 +362,15 @@ test('Rust V2 static work surfaces load without route crashes or server errors',
       return;
     }
     if (response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
   await signInAsAdmin(page);
 
-  for (const route of rustV2Routes) {
+  for (const [route, heading] of rustV2Routes) {
     await page.goto(route);
-    await expect(page.locator('body')).toBeVisible();
+    await expectWorkspace(page, route, heading);
     await expect(page.getByText(/Something went wrong/i)).toHaveCount(0);
   }
 
@@ -330,39 +381,26 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
   await signInAsAdmin(page);
 
-  await page.goto('/settings');
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  const profile = page.getByRole('button', {
-    name: 'Profile: Manage your personal information and contact details',
-    exact: true,
-  });
-  await expect(profile).toBeVisible();
-  await expect(page.getByRole('button', {
-    name: 'Security: Password and active sessions',
-    exact: true,
-  })).toBeVisible();
-  await expect(page.getByRole('button', {
-    name: 'Preferences: Light, dark, or device appearance for your workspace',
-    exact: true,
-  })).toBeVisible();
-
   const profileResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith('/api/v2/auth/me') &&
     response.request().method() === 'GET'
   ));
-  await profile.click();
+  await page.goto('/settings');
+  await expectWorkspace(page, '/settings', 'Profile');
+  const settingsNav = page.getByRole('navigation', { name: 'Settings' });
+  await expect(settingsNav.getByRole('link', { name: 'Profile', exact: true })).toHaveAttribute('aria-current', 'page');
   const profileResponse = await profileResponsePromise;
   expect(profileResponse.status()).toBeLessThan(300);
   await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
@@ -374,7 +412,8 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
     response.url().endsWith('/api/v2/auth/sessions') &&
     response.request().method() === 'GET'
   ));
-  await page.goto('/settings/security');
+  await settingsNav.getByRole('link', { name: 'Security', exact: true }).click();
+  await expectWorkspace(page, '/settings/security', 'Security');
   const sessionsResponse = await sessionsResponsePromise;
   expect(sessionsResponse.status()).toBeLessThan(300);
   await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible();
@@ -382,7 +421,8 @@ test('Rust V2 settings shell loads profile, security sessions, and preferences t
   await expect(page.getByRole('heading', { name: 'Active Sessions' })).toBeVisible();
   await expect(page.getByText(/passkey|recovery codes/i)).toHaveCount(0);
 
-  await page.goto('/settings/preferences');
+  await settingsNav.getByRole('link', { name: 'Preferences', exact: true }).click();
+  await expectWorkspace(page, '/settings/preferences', 'Preferences');
   await expect(page.getByRole('heading', { name: 'Preferences', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Use device theme/ })).toBeVisible();
@@ -397,13 +437,13 @@ test('Rust V2 inbox lists marks read and exposes PHI-safe realtime subscriptions
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -479,13 +519,13 @@ test('Rust V2 role dashboards render generated snapshot and operational lists', 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -622,64 +662,17 @@ test('Rust V2 role dashboards render generated snapshot and operational lists', 
   expect(receptionBillingResponse.status()).toBeLessThan(300);
   const receptionAppointmentsPayload = await receptionAppointmentsResponse.json();
   expect(v2DataList(receptionAppointmentsPayload).some((appointment) => appointment.id === appointmentId)).toBe(true);
-  await expect(page.getByRole('heading', { name: 'Reception Dashboard' })).toBeVisible();
+  await expectWorkspace(page, '/dashboards/reception', 'Reception Dashboard');
   await expect(page.getByText(patientName).first()).toBeVisible();
 
-  const nurseWardBoardResponsePromise = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/wards/board')
-      && url.searchParams.get('ward_id') === wardId
-      && url.searchParams.get('limit') === '20'
-      && response.request().method() === 'GET';
-  });
-  await page.goto('/dashboards/nurse');
-  await expect(page.getByRole('heading', { name: 'Nurse Dashboard' })).toBeVisible();
-  await selectByVisibleText(
-    page,
-    page.getByRole('combobox').filter({ hasText: /All Wards/i }).first(),
-    wardName,
-  );
-  const nurseWardBoardResponse = await nurseWardBoardResponsePromise;
-  expect(nurseWardBoardResponse.status()).toBeLessThan(300);
-  const nurseWardBoardPayload = await nurseWardBoardResponse.json();
-  expect(v2DataList(nurseWardBoardPayload).some((patient) => patient.patient_id === patientId)).toBe(true);
-  await expect(page.getByText(patientName).first()).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Pending Tasks' }).first()).toBeVisible();
+  await page.goto(`/wards/${wardId}/board`);
+  await expectWorkspace(page, `/wards/${wardId}/board`, wardName);
+  await expect(page.getByRole('row', { name: `Open ward-board details for ${patientName}`, exact: true })).toBeVisible();
 
-  const inpatientWardBoardResponsePromise = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/wards/board')
-      && url.searchParams.get('limit') === '20'
-      && response.request().method() === 'GET';
-  });
-  const inpatientDischargesResponsePromise = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/discharges')
-      && url.searchParams.get('limit') === '20'
-      && response.request().method() === 'GET';
-  });
-  const inpatientTasksResponsePromise = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname.endsWith('/api/v2/nursing/tasks')
-      && url.searchParams.get('limit') === '20'
-      && response.request().method() === 'GET';
-  });
   await page.goto('/dashboards/inpatient');
-  const [
-    inpatientWardBoardResponse,
-    inpatientDischargesResponse,
-    inpatientTasksResponse,
-  ] = await Promise.all([
-    inpatientWardBoardResponsePromise,
-    inpatientDischargesResponsePromise,
-    inpatientTasksResponsePromise,
-  ]);
-  expect(inpatientWardBoardResponse.status()).toBeLessThan(300);
-  expect(inpatientDischargesResponse.status()).toBeLessThan(300);
-  expect(inpatientTasksResponse.status()).toBeLessThan(300);
-  await expect(page.getByRole('heading', { name: 'Inpatient Dashboard' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'New Admissions' }).first()).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'My Patients' }).first()).toBeVisible();
+  await expectWorkspace(page, '/my-work', 'My Work');
+  await expect(page.getByRole('tab', { name: 'Inpatient', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(url => url.pathname === '/my-work' && url.searchParams.get('tab') === 'inpatient');
 
   expect(failures).toEqual([]);
 });
@@ -688,13 +681,13 @@ test('Rust V2 referrals create inbox sent SLA and waitlist workflows use generat
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -763,7 +756,7 @@ test('Rust V2 referrals create inbox sent SLA and waitlist workflows use generat
   expect(slaDashboardResponse.status()).toBeLessThan(300);
   expect(waitlistSummaryResponse.status()).toBeLessThan(300);
 
-  await expect(page.getByRole('heading', { name: 'Referral Inbox' })).toBeVisible();
+  await expectWorkspace(page, '/referrals/inbox', 'Referral Inbox');
   await page.getByPlaceholder('Search by patient name, MRN, referral number, or reason...').fill(patientName);
   const inboxReferralCard = page.locator('.animate-chronicle-enter').filter({ hasText: patientName }).first();
   await expect(inboxReferralCard).toBeVisible();
@@ -799,7 +792,7 @@ test('Rust V2 referrals create inbox sent SLA and waitlist workflows use generat
   const sentSlaDashboardResponse = await sentSlaDashboardResponsePromise;
   expect(sentResponse.status()).toBeLessThan(300);
   expect(sentSlaDashboardResponse.status()).toBeLessThan(300);
-  await expect(page.getByRole('heading', { name: 'Sent Referrals' })).toBeVisible();
+  await expectWorkspace(page, '/referrals/sent', 'Sent Referrals');
   await page.getByPlaceholder('Search by patient name, MRN, department, or reason...').fill(patientName);
   const sentReferralCard = page.locator('.animate-chronicle-enter').filter({ hasText: patientName }).first();
   await expect(sentReferralCard).toBeVisible();
@@ -826,13 +819,13 @@ test('Rust V2 consent grant stays inside patient context and uses generated cons
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -849,7 +842,7 @@ test('Rust V2 consent grant stays inside patient context and uses generated cons
   expect(patientId).toBeTruthy();
 
   await page.goto(`/patients/${patientId}`);
-  await expect(page.getByRole('heading', { name: patientName })).toBeVisible();
+  await expectWorkspace(page, `/patients/${patientId}/chronicle`, patientName);
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Share Record' }).click();
   await expect(page.getByRole('heading', { name: 'Cross-Facility Share' })).toBeVisible();
@@ -888,18 +881,19 @@ test('Rust V2 patient registration requires an identity check without requiring 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
   await signInAsAdmin(page);
   await page.goto('/patients/create');
+  await expectWorkspace(page, '/patients/find-or-register', 'Find or Register Patient');
 
   await expect(page.getByRole('heading', { name: 'Find or Register Patient' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check for Existing Patient' })).toBeDisabled();
@@ -914,13 +908,13 @@ test('Rust V2 patient registration creates the reviewed identity and opens its p
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -935,13 +929,13 @@ test('Rust V2 patient profile preloads and updates demographics', async ({ page 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -974,13 +968,13 @@ test('Rust V2 Patient Directory searches real patients and opens detail through 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1023,13 +1017,13 @@ test('Rust V2 my patients page renders context patients from the generated endpo
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1050,8 +1044,8 @@ test('Rust V2 my patients page renders context patients from the generated endpo
   expect(contextPatient?.id).toBeTruthy();
   expect(contextPatient?.display_name).toBeTruthy();
 
-  await expect(page.getByRole('heading', { name: 'My Patients' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open Registry' })).toBeVisible();
+  await expect(page).toHaveURL(url => url.pathname === '/patients' && url.searchParams.get('tab') === 'mine');
+  await expect(page.getByRole('tab', { name: 'My Patients', exact: true })).toHaveAttribute('aria-selected', 'true');
 
   const patientRow = page.getByRole('row').filter({ hasText: contextPatient.display_name }).first();
   await expect(patientRow).toBeVisible();
@@ -1078,13 +1072,13 @@ test('Rust V2 pharmacy pending queue omits a completed stock dispense', async ({
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1143,7 +1137,7 @@ test('Rust V2 pharmacy pending queue omits a completed stock dispense', async ({
   expect(v2DataList(queuePayload).some((row) => row.id === dispenseId || row.patient_id === patientId)).toBe(false);
 
   const pharmacyMain = page.locator('main');
-  await expect(page.getByRole('heading', { name: 'Pharmacy Dispensing' })).toBeVisible();
+  await expectWorkspace(page, '/pharmacy/dispensing', 'Pharmacy Dispensing');
   await expect(pharmacyMain.getByRole('heading', { name: 'Queue Empty' })).toBeVisible();
   await expect(pharmacyMain.getByText(stockItem.name, { exact: true })).toHaveCount(0);
   await expect(pharmacyMain.getByRole('button', { name: /^Dispense$/i })).toHaveCount(0);
@@ -1157,13 +1151,13 @@ test('Rust V2 billing invoice creation detail and manual payment use generated e
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1316,13 +1310,13 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1410,7 +1404,7 @@ test('Rust V2 admin organization staff and audit workflows use generated endpoin
   await page.getByPlaceholder('Email address').fill(staffEmail);
   await selectByVisibleText(
     page,
-    page.getByRole('combobox').filter({ hasText: /Select staff profile/i }).first(),
+    page.getByRole('combobox', { name: /Staff Profile/i }),
     'Receptionist',
   );
   await page.getByRole('button', { name: 'Next' }).click();
@@ -1514,13 +1508,13 @@ test('Rust V2 appointment create schedules through the existing appointment UI',
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1535,13 +1529,13 @@ test('Rust V2 appointment detail checks in through the existing appointment UI',
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1571,13 +1565,13 @@ test('Rust V2 appointment detail cancels scheduled appointments through the exis
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1613,13 +1607,13 @@ test('Rust V2 appointment edit reschedules through the existing appointment UI',
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1628,10 +1622,11 @@ test('Rust V2 appointment edit reschedules through the existing appointment UI',
   expect(appointmentId).toBeTruthy();
 
   await page.getByRole('button', { name: /^Edit$/ }).click();
-  await expect(page).toHaveURL(new RegExp(`/appointments/${appointmentId}/edit$`));
-  await expect(page.getByRole('heading', { name: 'Edit Appointment' })).toBeVisible();
+  const editor = page.getByRole('dialog', { name: 'Edit Appointment' });
+  await expect(editor).toBeVisible();
+  await expect(page).toHaveURL(url => url.pathname === `/appointments/${appointmentId}`);
 
-  const rescheduleSlot = page.getByRole('button', { name: /[A-Za-z]{3}, [A-Za-z]{3} \d+, \d{1,2}:\d{2} [AP]M - / }).last();
+  const rescheduleSlot = editor.getByRole('button', { name: /[A-Za-z]{3}, [A-Za-z]{3} \d+, \d{1,2}:\d{2} [AP]M - / }).last();
   await rescheduleSlot.click();
   await expect(rescheduleSlot).toHaveAttribute('aria-pressed', 'true');
 
@@ -1640,9 +1635,10 @@ test('Rust V2 appointment edit reschedules through the existing appointment UI',
     response.request().method() === 'PATCH'
   ));
 
-  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await editor.getByRole('button', { name: 'Save Changes' }).click();
 
   const response = await updateResponse;
+  await expect(editor).toBeHidden();
   expect(response.status()).toBeLessThan(300);
   await expect(page).toHaveURL(new RegExp(`/appointments/${appointmentId}$`));
   await expect(page.getByText(/^Booked$/i).first()).toBeVisible();
@@ -1654,21 +1650,21 @@ test('Rust V2 practitioner availability opens as a read-only scheduling surface'
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
   await signInAsAdmin(page);
   await page.goto('/practitioner-availability');
 
-  await expect(page.getByRole('heading', { name: 'Practitioner Availability' })).toBeVisible();
-  await expect(page.getByText(/calendar availability remains read-only/i)).toBeVisible();
+  await expectWorkspace(page, '/practitioner-availability', 'Practitioner Availability');
+  await expect(page.getByText(/This calendar is read-only/i)).toBeVisible();
   await expect(page.getByText(/Rust V2/i)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /new rule/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /block time/i })).toHaveCount(0);
@@ -1681,13 +1677,13 @@ test('Rust V2 clinic waiting room calls a checked-in visit through the existing 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1741,13 +1737,13 @@ test('Rust V2 triage assesses a checked-in visit through the existing triage UI'
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1811,13 +1807,13 @@ test('Rust V2 encounters create, detail, edit, workspace, and cancel through the
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1873,9 +1869,8 @@ test('Rust V2 encounters create, detail, edit, workspace, and cancel through the
   await expect(page.getByRole('heading', { name: 'Emergency Visit' })).toBeVisible();
 
   await page.goto(`/encounters/${encounterId}/workspace`);
-  await expect(page.getByRole('tab', { name: 'Clinical Note' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Review of Systems' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Orders & Plan' })).toBeVisible();
+  await expectWorkspace(page, `/patients/${patientId}/chronicle`, patientName);
+  await expect(page).toHaveURL(url => url.pathname === `/patients/${patientId}/chronicle` && url.searchParams.get('visit') === encounterId);
 
   await page.goto(`/encounters/${encounterId}`);
   await page.getByRole('button', { name: /^Cancel$/ }).click();
@@ -1899,13 +1894,13 @@ test('Rust V2 wards list, detail, section setup, and reports use the existing UI
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -1985,13 +1980,13 @@ test('Rust V2 Ward board patient scope loads through the existing UI', async ({ 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -2043,13 +2038,13 @@ test('Rust V2 admission and discharge queues complete the inpatient movement flo
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -2087,10 +2082,6 @@ test('Rust V2 admission and discharge queues complete the inpatient movement flo
   await expect(page.getByRole('heading', { name: 'Admission Requests' })).toBeVisible();
   await expect(page.getByText(patientName).first()).toBeVisible();
 
-  await page.goto('/nursing/admissions');
-  await expect(page.getByRole('heading', { name: 'Nursing Admission Queue' })).toBeVisible();
-  await expect(page.getByText(patientName).first()).toBeVisible();
-
   await page.goto(`/admissions/cases/${admissionCaseId}`);
   await expect(page.getByRole('heading', { name: patientName })).toBeVisible();
 
@@ -2122,8 +2113,9 @@ test('Rust V2 admission and discharge queues complete the inpatient movement flo
   const dischargeId = requestDischargePayload?.data?.id;
   expect(dischargeId).toBeTruthy();
 
-  await expect(page).toHaveURL(new RegExp(`/nursing/discharges\\?case=${dischargeId}$`));
-  await expect(page.getByRole('heading', { name: 'Nursing Discharges' })).toBeVisible();
+  await expectWorkspace(page, `/wards/${wardId}/board`, wardPayload.data.name);
+  await expect(page).toHaveURL(url => url.searchParams.get('view') === 'discharge'
+    && url.searchParams.get('case') === dischargeId && !url.searchParams.has('patient'));
   await expect(page.getByText(patientName).first()).toBeVisible();
 
   const dischargeSummaryPayload = await postV2FromBrowser(
@@ -2151,40 +2143,39 @@ test('Rust V2 admission and discharge queues complete the inpatient movement flo
     page,
     `/api/v2/discharges/${dischargeId}/nursing-release`,
     {
+      expected_ward_id: wardId,
       education: 'Medication, wound care, and red flags reviewed with patient.',
       instructions: 'Return immediately if symptoms worsen.',
     },
   );
   expect(nursingReleasePayload?.data?.id).toBe(dischargeId);
 
-  await page.goto(`/nursing/discharges?case=${dischargeId}`);
-  await expect(page.getByRole('heading', { name: 'Nursing Discharges' })).toBeVisible();
-
-  const completeDischargeResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith(`/api/v2/discharges/${dischargeId}/complete`) &&
-    response.request().method() === 'POST'
+  await page.goto(`/admissions/${admissionCaseId}`);
+  await expectWorkspace(page, `/admissions/${admissionCaseId}`, patientName);
+  await page.getByRole('button', { name: 'Review final discharge' }).click();
+  const review = page.getByRole('alertdialog', { name: 'Finalize this discharge' });
+  const completeDischargeResponsePromise = page.waitForResponse(response => (
+    new URL(response.url()).pathname === `/api/v2/discharges/${dischargeId}/complete`
+    && response.request().method() === 'POST'
   ));
-
-  await page.getByRole('button', { name: 'Finalize Discharge' }).click();
-
+  await review.getByRole('button', { name: 'Finalize discharge' }).click();
   const completeDischargeResponse = await completeDischargeResponsePromise;
-  const completeDischargePayload = await completeDischargeResponse.json().catch(() => null);
-  expect(completeDischargeResponse.status(), JSON.stringify(completeDischargePayload)).toBeLessThan(300);
+  expect(completeDischargeResponse.status()).toBeLessThan(300);
 
   expect(failures).toEqual([]);
 });
 
-test('Rust V2 nursing dashboard tasks and handoff use generated nursing contracts', async ({ page }) => {
+test('Rust V2 ward tasks and Chronicle handover use generated nursing contracts', async ({ page }) => {
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -2230,51 +2221,40 @@ test('Rust V2 nursing dashboard tasks and handoff use generated nursing contract
   const taskId = taskPayload?.data?.id;
   expect(taskId).toBeTruthy();
 
-  await page.goto('/nursing/dashboard');
-  await expect(page.getByRole('heading', { name: 'Patient Monitoring Dashboard' })).toBeVisible();
-  await expect(page.getByText(patientName).first()).toBeVisible();
-
-  await page.goto('/nursing/tasks');
-  await expect(page.getByRole('heading', { name: 'Nursing Tasks' })).toBeVisible();
-  await expect(page.getByText(patientName).first()).toBeVisible();
+  await page.goto(`/wards/${wardId}/board`);
+  await expectWorkspace(page, `/wards/${wardId}/board`, wardPayload.data.name);
+  const row = page.getByRole('row', { name: `Open ward-board details for ${patientName}`, exact: true });
+  await row.click();
+  const tasks = page.getByRole('table', { name: 'Nursing tasks' });
+  await expect(tasks).toBeVisible();
 
   const completeTaskResponsePromise = page.waitForResponse((response) => (
     response.url().endsWith(`/api/v2/nursing/tasks/${taskId}/complete`) &&
     response.request().method() === 'POST'
   ));
 
-  const taskRow = page.getByRole('row').filter({ hasText: patientName });
-  await expect(taskRow).toContainText('Pending');
-  await taskRow.locator('.lucide-ellipsis').locator('xpath=ancestor::button[1]').click();
-  await page.getByRole('menuitem', { name: 'Complete Task' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: /Complete Task/ }).click();
+  await tasks.getByRole('button', { name: 'Complete', exact: true }).click();
 
   const completeTaskResponse = await completeTaskResponsePromise;
   expect(completeTaskResponse.status()).toBeLessThan(300);
 
-  await page.goto('/nursing/shift-handoff');
-  await expect(page.getByRole('heading', { name: 'Shift Handoff' })).toBeVisible();
-  await expect(page.getByText(patientName).first()).toBeVisible();
-  await page.getByText(patientName).first().click();
-
-  await expect(page.getByText(/Ward-specific nurse assignments are not available for this deployment yet/i)).toBeVisible();
-  await page.getByPlaceholder("Describe the patient's current condition...").fill('Stable for nursing handoff.');
-
-  const nurseSelect = page.getByRole('combobox').filter({ hasText: /Select nurse/i });
-  await expect(nurseSelect).toBeEnabled();
-  await nurseSelect.click();
-  await page.getByRole('option').first().click();
-
-  await page.getByRole('button', { name: /Continue/ }).click();
-  await page.getByPlaceholder('List pending tasks...').fill('Routine observations next shift.');
-  await page.getByRole('button', { name: /Continue/ }).click();
+  await page.getByRole('dialog', { name: patientName }).getByRole('button', { name: 'Close', exact: true }).click();
+  await row.getByRole('link', { name: `Open Chronicle for ${patientName}` }).click();
+  await expectWorkspace(page, `/patients/${patientId}/chronicle`, patientName);
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Patient handover' }).click();
+  await page.getByRole('button', { name: 'Record handover' }).click();
+  await page.getByLabel('Shift', { exact: true }).selectOption('night');
+  await page.getByLabel('Current condition (required)').fill('Stable for nursing handover.');
+  await page.getByLabel('Pending tasks for the next shift (optional)').fill('Routine observations next shift.');
+  await page.getByRole('button', { name: 'Review handover change' }).click();
+  await page.getByLabel('I confirmed this patient and admission and reviewed every field.').check();
 
   const handoffResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith('/api/v2/nursing/handoffs') &&
+    response.url().endsWith('/api/v2/nursing/patient-handovers') &&
     response.request().method() === 'POST'
   ));
-
-  await page.getByRole('button', { name: /Complete Handoff/ }).click();
+  await page.getByRole('button', { name: 'Save reviewed handover' }).click();
 
   const handoffResponse = await handoffResponsePromise;
   expect(handoffResponse.status()).toBeLessThan(300);
@@ -2286,7 +2266,7 @@ test('Rust V2 reviewed note template and encounter note retain the selected revi
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
@@ -2426,13 +2406,13 @@ test('Rust V2 patient Chronicle fails closed without patient-specific access', a
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -2471,7 +2451,7 @@ test('Rust V2 patient Chronicle fails closed without patient-specific access', a
   const breakGlassAttempt = await postV2FromBrowserRaw(page, `/api/v2/patients/${patientId}/break-glass`, {
     category: 'urgent_clinical_continuity',
   });
-  expect(breakGlassAttempt.status, JSON.stringify(breakGlassAttempt.payload)).toBeLessThan(300);
+  expect(breakGlassAttempt.status).toBeLessThan(300);
   expect(breakGlassAttempt.payload?.data?.patient_id).toBe(patientId);
 
   expect((await openChronicle()).ok()).toBe(true);
@@ -2489,13 +2469,13 @@ test('Rust V2 laboratory catalog order result workflow uses real specimen ids', 
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 
@@ -2518,7 +2498,7 @@ test('Rust V2 laboratory catalog order result workflow uses real specimen ids', 
   expect(patientId).toBeTruthy();
 
   await page.goto(`/patients/${patientId}`);
-  await expect(page.getByRole('heading', { name: patientName })).toBeVisible();
+  await expectWorkspace(page, `/patients/${patientId}/chronicle`, patientName);
   await page.getByRole('button', { name: 'Order Labs' }).first().click();
   await expect(page.getByRole('heading', { name: 'Order Labs' })).toBeVisible();
   await page.getByLabel('Search tests and panels').fill(labTest.name);
@@ -2559,7 +2539,7 @@ test('Rust V2 laboratory catalog order result workflow uses real specimen ids', 
   await expect(page.getByText(orderNumber).first()).toBeVisible();
 
   await page.goto('/laboratory/dashboard');
-  await expect(page.getByRole('heading', { name: 'Laboratory Worklist' })).toBeVisible();
+  await expectWorkspace(page, '/laboratory/dashboard', 'Laboratory Worklist');
   const orderedArticle = page.locator('article').filter({ hasText: orderNumber }).first();
   await expect(orderedArticle).toBeVisible();
   await orderedArticle.getByRole('button', { name: 'Collect Specimen' }).click();
@@ -2599,24 +2579,23 @@ test('Rust V2 laboratory catalog order result workflow uses real specimen ids', 
   const collectedArticle = page.locator('article').filter({ hasText: orderNumber }).first();
   await expect(collectedArticle).toBeVisible();
 
-  const startProcessingResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith(`/api/v2/laboratory/orders/${orderId}/start-processing`) &&
-    response.request().method() === 'POST'
-  ));
+  await collectedArticle.getByRole('button', { name: 'Receive specimen' }).click();
+  const receipt = page.getByRole('dialog', { name: 'Receive specimen' });
+  const [received] = await Promise.all([
+    page.waitForResponse(response => (
+      new URL(response.url()).pathname === `/api/v2/laboratory/specimens/${specimenId}/receive` &&
+      response.request().method() === 'POST'
+    )),
+    receipt.getByRole('button', { name: 'Receive specimen' }).click(),
+  ]);
+  expect(received.ok()).toBe(true);
+  const { data: specimen } = await received.json();
+  expect(specimen.id).toBe(specimenId);
+  expect(specimen.status).toBe('received');
+  await expect(receipt).toBeHidden();
 
-  await collectedArticle.getByRole('button', { name: 'Start Processing' }).click();
-  await expect(page.getByRole('heading', { name: 'Start Processing' })).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'Start Processing' }).click();
-
-  const startProcessingResponse = await startProcessingResponsePromise;
-  expect(startProcessingResponse.status()).toBeLessThan(300);
-  const startProcessingPayload = await startProcessingResponse.json();
-  expect(startProcessingPayload?.data?.specimens?.[0]?.id).toBe(specimenId);
-
-  await page.getByRole('tab', { name: /^Processing/ }).click();
-  const processingArticle = page.locator('article').filter({ hasText: orderNumber }).first();
-  await expect(processingArticle).toBeVisible();
-  await processingArticle.getByRole('button', { name: 'Enter Results' }).click();
+  // Receipt leaves the order in Collected until results are entered.
+  await collectedArticle.getByRole('button', { name: 'Enter Results' }).click();
   await expect(page.getByRole('heading', { name: 'Enter Lab Results' })).toBeVisible();
   await page.getByLabel(new RegExp(`Result value for ${labTest.name}`, 'i')).fill('12.4');
 
@@ -2663,13 +2642,13 @@ test('Rust V2 inventory stock procurement and controlled workflows use generated
   const failures = [];
 
   page.on('pageerror', (error) => {
-    failures.push(`pageerror: ${error.message}`);
+    failures.push(`pageerror: ${error.name}`);
   });
 
   page.on('response', (response) => {
     const url = response.url();
     if (url.includes('/api/v2/') && response.status() >= 500) {
-      failures.push(`${response.status()} ${url}`);
+      failures.push(`V2 request failed with ${response.status()}`);
     }
   });
 

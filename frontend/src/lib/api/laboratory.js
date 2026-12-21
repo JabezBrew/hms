@@ -26,6 +26,19 @@ function rethrowV2Error(error, message) {
   throw new Error(handleV2ApiError(error, message));
 }
 
+// Only list reads expose a retryable transport classification. Preserve
+// denial and invalid-observation handling without retaining response bodies.
+function rethrowLabListError(error, message) {
+  if (isCurrentReadDenial(error) || observationErrorCode(error) === 'laboratory_observation_unavailable') throw error;
+  const transportFailure = error?.status == null && ['TypeError', 'TimeoutError'].includes(error?.name);
+  if (transportFailure || [408, 429, 500, 502, 503, 504].includes(error?.status)) {
+    const unavailable = new Error(message);
+    unavailable.code = 'laboratory_list_temporarily_unavailable';
+    throw unavailable;
+  }
+  rethrowV2Error(error, message);
+}
+
 const labCursorCache = new Map();
 
 function resolveCursorPage(scope, params = {}) {
@@ -91,7 +104,9 @@ function testPlaceholders(orderId, testCount) {
 }
 
 function adaptV2LabOrder(value = {}) {
-  const { clinical_notes: _clinicalNotes, selected_panels: _selectedPanels, ...item } = observedLabOrder(value);
+  const {
+    clinical_notes: _clinicalNotes, selected_panels: _selectedPanels, patient_context: _patientContext, ...item
+  } = observedLabOrder(value);
   const patientCode = item.patient_code || '';
   // V2 search accepts the exact order UUID. A prefix can identify several orders.
   const orderNumber = item.order_number || item.id;
@@ -134,10 +149,12 @@ function adaptV2LabOrderDetail(value, expectedOrderId) {
       || !value.patient_id || specimen.patient_id !== value.patient_id) throw observationUnavailable();
     seen.add(specimen.id);
   }
-  const order = adaptV2LabOrder(value);
+  const context = value.patient_context;
+  const order = adaptV2LabOrder(context ? { ...value, patient_display_name: context.patient_name } : value);
   const selectedPanels = decodeSelectedPanels(value.selected_panels, order.order_tests);
   return {
     ...order,
+    ...(context && { patient_context: context }),
     ...(typeof value.clinical_notes === 'string' && { clinical_notes: value.clinical_notes }),
     ...(selectedPanels && { selected_panels: selectedPanels }),
   };
@@ -652,7 +669,7 @@ export const laboratoryApi = {
       return await apiClient.getWithPagination(endpoint, options);
     } catch (error) {
       if (isRustV2ApiMode()) {
-        rethrowV2Error(error, 'Failed to fetch lab orders');
+        rethrowLabListError(error, 'Failed to fetch lab orders');
       }
       rethrowAbortError(error);
       throw new Error(handleApiError(error, 'Failed to fetch lab orders'));
@@ -671,7 +688,7 @@ export const laboratoryApi = {
       return await apiClient.getWithPagination(endpoint, options);
     } catch (error) {
       if (isRustV2ApiMode()) {
-        rethrowV2Error(error, 'Failed to fetch lab orders');
+        rethrowLabListError(error, 'Failed to fetch lab orders');
       }
       rethrowAbortError(error);
       throw new Error(handleApiError(error, 'Failed to fetch lab orders'));
@@ -929,7 +946,7 @@ export const laboratoryApi = {
       return await apiClient.getWithPagination(endpoint, options);
     } catch (error) {
       if (isRustV2ApiMode()) {
-        rethrowV2Error(error, 'Failed to fetch lab results');
+        rethrowLabListError(error, 'Failed to fetch lab results');
       }
       rethrowAbortError(error);
       throw new Error(handleApiError(error, 'Failed to fetch lab results'));
@@ -948,7 +965,7 @@ export const laboratoryApi = {
       return await apiClient.getWithPagination(endpoint, options);
     } catch (error) {
       if (isRustV2ApiMode()) {
-        rethrowV2Error(error, 'Failed to fetch lab results');
+        rethrowLabListError(error, 'Failed to fetch lab results');
       }
       rethrowAbortError(error);
       throw new Error(handleApiError(error, 'Failed to fetch lab results'));

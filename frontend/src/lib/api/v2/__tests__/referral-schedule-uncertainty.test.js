@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' };
   configureV2ApiClient({ getAccessToken: () => 'SYNTHETIC-REFERRAL-RECEIPT', getFacilityCode: () => 'QA', canRefreshSession: () => false });
-  bindModeledNetworkGuard({ transportScope: getV2ClientScopeKey(), authorityScope: 'synthetic-referral-schedule-authority', principal }).update({ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite' } });
+  bindModeledNetworkGuard({ transportScope: getV2ClientScopeKey(), authorityScope: 'synthetic-referral-schedule-authority', principal }).update({ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite', policy_version: 1 } });
   activate();
   vi.stubGlobal('fetch', vi.fn());
 });

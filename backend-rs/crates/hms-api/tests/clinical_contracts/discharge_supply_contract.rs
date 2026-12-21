@@ -44,7 +44,7 @@ async fn take_home_clearance_requires_every_exact_reviewed_and_issued_prescripti
     grant_test_permission(&app, other_actor, PermissionCode::PatientDemographicsView).await;
     grant_test_patient_visibility(&app, other_actor, PatientDataVisibility::Demographics).await;
     grant_test_patient_visibility(&app, other_actor, PatientDataVisibility::Prescription).await;
-    let (other_token, _, _) = login(app.clone(), "limited@hms.local").await;
+    let (mut other_token, _, _) = login(app.clone(), "limited@hms.local").await;
     let patient: Uuid =
         sqlx::query_scalar("SELECT id FROM patients WHERE facility_id = $1 LIMIT 1")
             .bind(facility)
@@ -166,6 +166,18 @@ async fn take_home_clearance_requires_every_exact_reviewed_and_issued_prescripti
     assert_eq!(empty_queue["data"], json!([]));
 
     for (position, prescription) in prescriptions.iter().enumerate() {
+        let safety = format!(
+            "/api/v2/patients/{patient}/clinical/pharmacy-context?prescription_id={prescription}"
+        );
+        command(
+            &app,
+            &other_token,
+            Method::GET,
+            safety.clone(),
+            None,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
         let detail = command(
             &app,
             &token,
@@ -181,6 +193,40 @@ async fn take_home_clearance_requires_every_exact_reviewed_and_issued_prescripti
                 "expected_stock_unit": "tablet", "expected_snapshot_token": detail["data"]["snapshot_token"]})),
             StatusCode::OK,
         ).await;
+        if position == 0 {
+            command(
+                &app,
+                &other_token,
+                Method::GET,
+                safety.clone(),
+                None,
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+            command(
+                &app,
+                &other_token,
+                Method::GET,
+                queue.clone(),
+                None,
+                StatusCode::FORBIDDEN,
+            )
+            .await;
+            grant_test_feature(&app, other_actor, FeatureKey::Admissions).await;
+            other_token = login(app.clone(), "limited@hms.local").await.0;
+        }
+        let context = command(
+            &app,
+            &other_token,
+            Method::GET,
+            safety,
+            None,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(context["data"]["prescription_id"], prescription.as_str());
+        assert!(context["data"]["ward_name"].is_string());
+        assert!(context["data"]["prescriber_name"].is_string());
         let order = &reviewed["data"]["id"];
         let queued = command(
             &app,

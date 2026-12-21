@@ -38,6 +38,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { cn } from '@/lib/utils'
 import { useSystemCapabilities } from '@/hooks/useSystemQueries'
 import { ROLE_GROUPS, ROLES } from '@/shared/constants/roles'
+import { canAccessPath } from '@/shared/lib/workspaceAccess'
 import {
   buildOmniTargetHref,
   formatIntentLabel,
@@ -50,7 +51,7 @@ import { toast } from 'sonner'
 import { useOmniSearch } from './OmniSearchContext'
 import { availablePages } from './pageIndex'
 import { indexPages, findPages } from './localSearch'
-import { parseQuery, searchScopes, suggestedScopes } from './searchScopes'
+import { allowedRecordTypes, parseQuery, searchScopes, suggestedScopes } from './searchScopes'
 import { recordResults } from './recordResults'
 import { PatientResults } from './PatientResults'
 
@@ -69,10 +70,10 @@ function LeadingIcon({ Icon }) {
 }
 
 const CONFIDENCE_STYLES = Object.freeze({
-  normal: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  advisory: "border-amber-200 bg-amber-50 text-amber-700",
-  needs_review: "border-rose-200 bg-rose-50 text-rose-700",
-  fallback: "border-rose-200 bg-rose-50 text-rose-700",
+  normal: "badge-chronicle-emerald",
+  advisory: "badge-chronicle-amber",
+  needs_review: "badge-chronicle-rose",
+  fallback: "badge-chronicle-rose",
 })
 
 function confidenceClass(band) {
@@ -110,7 +111,7 @@ function AiIntentPreviewGroup({ preview, onRunPreview }) {
           <CommandItem disabled value="AI intent loading" className={COMMAND_ITEM_CLASSNAME}>
             <div className="flex min-w-0 items-start gap-3">
               <LeadingIcon Icon={Sparkles} tone="amber" />
-              <span className="font-mono text-[10px] text-muted-foreground">
+              <span className="font-mono text-xs text-muted-foreground">
                 Parsing intent…
               </span>
             </div>
@@ -119,7 +120,7 @@ function AiIntentPreviewGroup({ preview, onRunPreview }) {
 
         {!isLoading && isError && (
           <CommandItem disabled value="AI intent error" className={COMMAND_ITEM_CLASSNAME}>
-            <span className="font-mono text-[10px] text-muted-foreground">
+            <span className="font-mono text-xs text-muted-foreground">
               AI intent unavailable. Use standard search results.
             </span>
           </CommandItem>
@@ -150,18 +151,18 @@ function AiIntentPreviewGroup({ preview, onRunPreview }) {
                   </span>
                   <span
                     className={cn(
-                      "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px]",
+                      "shrink-0 font-medium",
                       confidenceClass(confidenceBand)
                     )}
                   >
                     {confidenceLabel(confidenceBand)}
                   </span>
                 </div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
+                <div className="truncate font-mono text-xs text-muted-foreground">
                   {href}
                 </div>
                 {note && (
-                  <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                  <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
                     {note}
                   </div>
                 )}
@@ -203,7 +204,7 @@ function OmniSearchConfirmationDialog({
                 {pendingExecution?.patient?.name || 'Patient'}
               </span>
               {pendingExecution?.actionLabel && (
-                <span className="rounded-full border border-[oklch(0.75_0.18_55_/_0.25)] bg-[oklch(0.75_0.18_55_/_0.10)] px-2 py-0.5 font-mono text-[10px] text-[oklch(0.75_0.18_55)]">
+                <span className="badge-chronicle-amber">
                   {pendingExecution.actionLabel}
                 </span>
               )}
@@ -224,10 +225,10 @@ function OmniSearchConfirmationDialog({
                   <span
                     key={`confirm:${warning}`}
                     className={cn(
-                      "rounded-full border px-2 py-0.5 font-mono text-[10px]",
+                      "font-medium",
                       warning === 'Fuzzy match'
-                        ? "border-amber-200 bg-amber-50 text-amber-700"
-                        : "border-rose-200 bg-rose-50 text-rose-700"
+                        ? "badge-chronicle-amber"
+                        : "badge-chronicle-rose"
                     )}
                   >
                     {warning}
@@ -241,7 +242,7 @@ function OmniSearchConfirmationDialog({
             <div className="flex items-center gap-2 text-sm">
               <span
                 className={cn(
-                  "rounded-full border px-2 py-0.5 font-mono text-[10px]",
+                  "font-medium",
                   confidenceClass(pendingExecution?.confidenceBand)
                 )}
               >
@@ -255,7 +256,7 @@ function OmniSearchConfirmationDialog({
               {pendingExecution?.href}
             </div>
             {(pendingExecution?.preview?.denial_reasons || []).length > 0 && (
-              <div className="mt-2 rounded-md border border-rose-200 bg-rose-50 p-2 font-mono text-xs text-rose-700">
+              <div className="mt-2 rounded-md border border-[var(--chronicle-rose-border)] bg-[var(--chronicle-rose-bg)] p-2 text-sm text-[var(--chronicle-rose-foreground)]">
                 {(pendingExecution?.preview?.denial_reasons || [])[0]}
               </div>
             )}
@@ -485,7 +486,7 @@ function SearchFooter({ parsed, scopes, onChoose, onShortcuts }) {
 }
 
 function searchStatus({ parsed, search, hasResults, tooLong, facilityCode }) {
-  if (parsed.staffDisabled) return 'Staff search is admin-only.'
+  if (parsed.staffDisabled) return 'Staff search is unavailable for this account.'
   if (parsed.unavailable) return 'This search is unavailable. Choose a different category.'
   if (tooLong) return 'Use up to 120 characters.'
   if (parsed.mode === 'shortcuts') return hasResults ? null : 'No matching shortcuts'
@@ -527,19 +528,27 @@ function useSearchModel({ open, scope, recentPages, raw, delay }) {
   const pages = React.useMemo(() => {
     if (!open || tooLong || (mode !== 'all' && mode !== 'pages')) return []
     if (hasQuery) return findPages(index, q, mode === 'pages')
-    const allowed = new Set(index.map(entry => entry.page.path))
-    return recentPages.filter(page => allowed.has(page.path))
+    const allowed = new Map(index.map(({ page }) => [page.path, page]))
+    return recentPages.map(page => allowed.get(page.path)).filter(Boolean)
   }, [index, q, mode, recentPages, hasQuery, tooLong, open])
 
   const recents = !q && scopes.some(item => item.id === 'patients') && (mode === 'all' || mode === 'patients' || mode === 'patient_action')
+  // An empty type list means every group on the Rust API. Never dispatch
+  // that fallback for a pages-only account or a departmental workspace.
+  const requestedTypes = isRustV2ApiMode()
+    ? (recents ? ['patients'] : types || allowedRecordTypes(scopes))
+    : (recents ? null : types)
   const search = useOmniSearchResults({
-    enabled: open && Boolean(facilityCode) && mode !== 'pages' && mode !== 'shortcuts' && !parsed.unavailable && !tooLong && (recents || q.length >= 2),
+    enabled: open && Boolean(facilityCode) && requestedTypes?.length !== 0 && mode !== 'pages' && mode !== 'shortcuts' && !parsed.unavailable && !tooLong && (recents || q.length >= 2),
     scope, q, delay,
-    types: recents ? null : types,
+    types: requestedTypes,
     limit: !recents && types ? 25 : 8,
   })
   const groups = React.useMemo(() =>
-    recordResults(search.data?.groups, parsed, { role, isAdmin, scopes }), [search.data, parsed, role, isAdmin, scopes])
+    recordResults(search.data?.groups, parsed, {
+      role, scopes, canOpenEncounterWorkspace: canAccessPath(user, '/encounters/:id/workspace'),
+      patientSurface: isRustV2ApiMode() && (canAccessPath(user, '/patients/:id/chronicle') ? 'chronicle' : 'profile'),
+    }), [search.data, parsed, role, scopes, user])
   const suggestions = React.useMemo(() => suggestedScopes(scopes, parsed, isClinical), [scopes, parsed, isClinical])
   const status = searchStatus({
     parsed, search, tooLong, facilityCode,

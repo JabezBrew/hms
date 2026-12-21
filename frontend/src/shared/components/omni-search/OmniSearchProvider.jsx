@@ -2,22 +2,21 @@ import * as React from 'react'
 import { useLocation } from 'react-router-dom'
 
 import { useAuthScope } from '@/features/auth/useAuthScope'
+import { SlideOverWidthOwner } from '@/components/ui/slideOverWidth'
 import { safeStorage } from '@/lib/safe-storage'
 import { useAuth } from '@/lib/auth'
-import { userCanAccess } from '@/shared/lib/access'
 import { hashQueryValue } from '@/shared/lib/privateQueryKey'
 
 import { OmniSearchContext } from './OmniSearchContext'
-import { staticPages } from './pageIndex'
+import { canRememberPage, staticPages } from './pageIndex'
 
-const STORAGE_KEY = 'omni_recent_pages'
 const MAX_RECENT_PAGES = 8
 const OmniSearchDialog = React.lazy(() =>
   import('./OmniSearchDialog').then((module) => ({ default: module.OmniSearchDialog }))
 )
 
-function readRecentPages() {
-  const stored = safeStorage.getJSON(STORAGE_KEY, [])
+function readRecentPages(key) {
+  const stored = safeStorage.getJSON(key, [])
   if (!Array.isArray(stored)) return []
   const pages = new Map()
   for (const item of stored) {
@@ -36,11 +35,13 @@ export function OmniSearchProvider({ children }) {
   const scope = hashQueryValue(JSON.stringify([authScope, facilityCode, user?.role, admitted]))
   const { pathname } = useLocation()
   const page = staticPages.get(pathname)
-  const recentPage = page && userCanAccess(user, page) ? page : null
+  const recentPage = page && canRememberPage(user, page) ? page : null
   const [mounted, setMounted] = React.useState(false)
   const [open, setOpenState] = React.useState(false)
-  const [recentPages, setRecentPages] = React.useState(readRecentPages)
-  const history = React.useRef(recentPages)
+  const owner = React.useContext(SlideOverWidthOwner)
+  const key = owner && !owner.startsWith('tab:') ? 'omni_recent_pages_' + owner : null
+  const [history, setHistory] = React.useState(null)
+  const recentPages = React.useMemo(() => history?.scope === scope && history.key === key ? history.pages : [], [history, scope, key])
   const returnFocus = React.useRef(null)
 
   const setOpen = React.useCallback((nextOpen) => {
@@ -68,13 +69,15 @@ export function OmniSearchProvider({ children }) {
   }, [open, setOpen])
 
   React.useEffect(() => {
-    if (!recentPage) return
-    const entry = { path: recentPage.path, label: recentPage.label, ts: Date.now() }
-    const next = [entry, ...history.current.filter(p => p.path !== entry.path)].slice(0, MAX_RECENT_PAGES)
-    history.current = next
-    safeStorage.setJSON(STORAGE_KEY, next)
-    setRecentPages(next)
-  }, [recentPage])
+    if (!admitted) return
+    const saved = key ? readRecentPages(key) : []
+    const entry = recentPage && { path: recentPage.path, label: recentPage.label, ts: Date.now() }
+    const update = pages => entry ? [entry, ...pages.filter(p => p.path !== entry.path)].slice(0, MAX_RECENT_PAGES) : pages
+    if (key && entry) safeStorage.setJSON(key, update(saved))
+    setHistory(previous => ({
+      scope, key, pages: update(!key && previous?.scope === scope ? previous.pages : saved),
+    }))
+  }, [admitted, key, recentPage, scope])
 
   const value = React.useMemo(
     () => ({ open: open && admitted, setOpen, openDialog, closeDialog, recentPages, scope, returnFocus }),

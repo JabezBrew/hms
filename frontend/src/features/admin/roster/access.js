@@ -1,5 +1,5 @@
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { ADMIN_CAPABILITIES, ROLES } from '@/shared/constants/roles';
+import { LEGACY_ADMIN_CAPABILITIES, ROLES } from '@/shared/constants/roles';
 
 export const ROSTER_FEATURE = 'department_rosters';
 export const rosterPaths = {
@@ -14,7 +14,7 @@ export function rosterRouteAccess(mode) {
     ? { roles: [], features: [] }
     : {
       roles: [ROLES.ADMIN, ROLES.HEAD_NURSE],
-      capabilities: [manage ? ADMIN_CAPABILITIES.ROSTER_MANAGE : ADMIN_CAPABILITIES.ROSTER_VIEW],
+      capabilities: [manage ? LEGACY_ADMIN_CAPABILITIES.ROSTER_MANAGE : LEGACY_ADMIN_CAPABILITIES.ROSTER_VIEW],
       features: [ROSTER_FEATURE],
     };
 }

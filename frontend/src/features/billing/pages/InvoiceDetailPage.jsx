@@ -15,6 +15,10 @@ import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useState } from 'react';
+import { useAuth } from '@/lib/auth';
+import { userHasCapability } from '@/shared/lib/access';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
+import { InvoicePaymentReceipt } from '../components/InvoicePaymentReceipt';
 import { formatInvoiceAmount } from '../invoiceMoney';
 import { cn } from '@/lib/utils';
 import { Table } from '@/components/ui/table';
@@ -49,6 +53,7 @@ function getStatusBadge(status) {
 }
 
 function getPatientBillingDetails(invoice) {
+  if (isRustV2ApiMode()) return { name: invoice.patient_name || 'Unknown patient', mrn: invoice.patient_mrn };
   return {
     name: invoice.patient_name ||
       (invoice.patient_details?.user_details
@@ -80,12 +85,12 @@ function InvoiceLoadingState() {
   );
 }
 
-function InvoiceErrorState({ error, onBack, onRetry }) {
+function InvoiceErrorState({ onBack, onRetry }) {
   return (
     <PageState
       variant="error"
       title="Error Loading Invoice"
-      description={error.message}
+      description="Invoice details are unavailable."
       action={(
         <div className="flex gap-2 justify-center">
           <Button variant="outline" onClick={onBack} className="font-mono text-xs">
@@ -102,14 +107,30 @@ function InvoiceErrorState({ error, onBack, onRetry }) {
   );
 }
 
+function LegacyGenerateClaim({ invoiceId }) {
+  const mutation = useGenerateClaim();
+  async function generate() {
+    try {
+      await mutation.mutateAsync(invoiceId);
+      toast.success('Insurance claim generated successfully');
+    } catch (err) {
+      toast.error(err.message || 'Failed to generate claim');
+    }
+  }
+  return (
+    <Button variant="outline" onClick={generate} disabled={mutation.isPending}>
+      <FileSpreadsheet aria-hidden="true" />
+      Generate Claim
+    </Button>
+  );
+}
+
 function InvoiceHeader({
   invoice,
   badge,
-  isGeneratingClaim,
   isPrintingInvoice,
   onBack,
   onRecordPayment,
-  onGenerateClaim,
   onPrint,
 }) {
   const StatusIcon = badge.icon;
@@ -134,22 +155,14 @@ function InvoiceHeader({
       )}
       actions={(
         <div className="flex flex-wrap items-center gap-2">
-          {!['paid', 'cancelled', 'void'].includes(invoice.status) && (
+          {onRecordPayment && !['paid', 'cancelled', 'void'].includes(invoice.status) && (
             <Button onClick={onRecordPayment} className="font-mono text-xs">
               <CreditCard className="size-4 mr-2" />
               Record Payment
             </Button>
           )}
-          {!['cancelled', 'void'].includes(invoice.status) && !invoice.has_claim && invoice.insurance_amount > 0 && (
-            <Button
-              variant="outline"
-              onClick={onGenerateClaim}
-              disabled={isGeneratingClaim}
-              className="font-mono text-xs"
-            >
-              <FileSpreadsheet className="size-4 mr-2" />
-              Generate Claim
-            </Button>
+          {!isRustV2ApiMode() && !['cancelled', 'void'].includes(invoice.status) && !invoice.has_claim && invoice.insurance_amount > 0 && (
+            <LegacyGenerateClaim invoiceId={invoice.id} />
           )}
           <Button
             variant="outline"
@@ -197,13 +210,15 @@ function PatientBillingSection({ invoice, patient, onOpenPatient }) {
           <p className="font-mono text-xs text-muted-foreground uppercase tracking-wider mb-1">
             Patient Name
           </p>
-          <button
-            type="button"
-            className="text-left text-primary font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => onOpenPatient(invoice.patient)}
-          >
-            {patient.name}
-          </button>
+          {onOpenPatient ? (
+            <button
+              type="button"
+              className="text-left text-primary font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => onOpenPatient(invoice.patient)}
+            >
+              {patient.name}
+            </button>
+          ) : <p>{patient.name}</p>}
         </div>
         {patient.mrn && (
           <div>
@@ -289,36 +304,38 @@ function InvoiceTotals({ invoice }) {
   return (
     <div className="px-4 py-3 border-t border-border bg-muted/20">
       <div className="flex flex-col gap-2 max-w-xs ml-auto">
-        <div className="flex justify-between">
-          <span className="font-mono text-sm text-muted-foreground">Subtotal</span>
-          <span className="font-mono text-sm text-foreground">
-            {formatInvoiceAmount(invoice.subtotal ?? invoice.total_amount, invoice.currency)}
-          </span>
-        </div>
-        {invoice.tax_amount > 0 && (
+        {!isRustV2ApiMode() && (<>
           <div className="flex justify-between">
-            <span className="font-mono text-sm text-muted-foreground">Tax</span>
+            <span className="font-mono text-sm text-muted-foreground">Subtotal</span>
             <span className="font-mono text-sm text-foreground">
-              {formatInvoiceAmount(invoice.tax_amount, invoice.currency)}
+              {formatInvoiceAmount(invoice.subtotal ?? invoice.total_amount, invoice.currency)}
             </span>
           </div>
-        )}
-        {invoice.discount_amount > 0 && (
-          <div className="flex justify-between">
-            <span className="font-mono text-sm text-muted-foreground">Discount</span>
-            <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">
-              -{formatInvoiceAmount(invoice.discount_amount, invoice.currency)}
-            </span>
-          </div>
-        )}
-        {invoice.insurance_coverage > 0 && (
-          <div className="flex justify-between">
-            <span className="font-mono text-sm text-muted-foreground">Insurance</span>
-            <span className="font-mono text-sm text-sky-700 dark:text-sky-400">
-              -{formatInvoiceAmount(invoice.insurance_coverage, invoice.currency)}
-            </span>
-          </div>
-        )}
+          {invoice.tax_amount > 0 && (
+            <div className="flex justify-between">
+              <span className="font-mono text-sm text-muted-foreground">Tax</span>
+              <span className="font-mono text-sm text-foreground">
+                {formatInvoiceAmount(invoice.tax_amount, invoice.currency)}
+              </span>
+            </div>
+          )}
+          {invoice.discount_amount > 0 && (
+            <div className="flex justify-between">
+              <span className="font-mono text-sm text-muted-foreground">Discount</span>
+              <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">
+                -{formatInvoiceAmount(invoice.discount_amount, invoice.currency)}
+              </span>
+            </div>
+          )}
+          {invoice.insurance_coverage > 0 && (
+            <div className="flex justify-between">
+              <span className="font-mono text-sm text-muted-foreground">Insurance</span>
+              <span className="font-mono text-sm text-sky-700 dark:text-sky-400">
+                -{formatInvoiceAmount(invoice.insurance_coverage, invoice.currency)}
+              </span>
+            </div>
+          )}
+        </>)}
         <div className="flex justify-between pt-2 border-t border-border">
           <span className="font-mono text-sm font-medium text-foreground">Total</span>
           <span className="font-mono text-lg font-medium text-foreground">
@@ -471,7 +488,8 @@ function InvoiceDetailContent({
   onOpenEncounter,
   onPrintReceipt,
 }) {
-  const hasSidebar = Boolean(facility.name || invoice.encounter || invoice.notes);
+  const rust = isRustV2ApiMode();
+  const hasSidebar = !rust && Boolean(facility.name || invoice.encounter || invoice.notes);
   return (
     <div className="@container p-3 sm:p-5">
       <div className={cn("grid grid-cols-1 gap-4", hasSidebar && "@4xl:grid-cols-3")}>
@@ -482,12 +500,21 @@ function InvoiceDetailContent({
             onOpenPatient={onOpenPatient}
           />
           <InvoiceItemsSection invoice={invoice} />
-          <PaymentHistorySection
-            payments={invoice.payments}
-            printingId={printingId}
-            targetPaymentId={targetPaymentId}
-            onPrintReceipt={onPrintReceipt}
-          />
+          {rust ? (
+            targetPaymentId !== null && <InvoicePaymentReceipt
+              invoice={invoice}
+              paymentId={targetPaymentId}
+              printingId={printingId}
+              onPrintReceipt={onPrintReceipt}
+            />
+          ) : (
+            <PaymentHistorySection
+              payments={invoice.payments}
+              printingId={printingId}
+              targetPaymentId={targetPaymentId}
+              onPrintReceipt={onPrintReceipt}
+            />
+          )}
         </div>
 
         {hasSidebar && (
@@ -506,7 +533,11 @@ export default function InvoiceDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const targetPaymentId = new URLSearchParams(location.search).get('payment') || null;
+  const { user } = useAuth();
+  const rust = isRustV2ApiMode();
+  const canPay = !rust || userHasCapability(user, 'billing.manage');
+  const canOpenPatient = !rust || (canAccessPath(user, '/patients/:id/profile') && canAccessPath(user, '/billing'));
+  const targetPaymentId = new URLSearchParams(location.search).get('payment');
   const [showPaymentSlideOver, setShowPaymentSlideOver] = useState(false);
 
   const {
@@ -516,19 +547,7 @@ export default function InvoiceDetailPage() {
     refetch,
   } = useInvoice(id);
 
-  const generateClaimMutation = useGenerateClaim();
-
-  // Receipt and invoice printing hook
   const { printReceipt, printInvoice, printingId } = useReceiptPrint();
-
-  const handleGenerateClaim = async () => {
-    try {
-      await generateClaimMutation.mutateAsync(id);
-      toast.success('Insurance claim generated successfully');
-    } catch (err) {
-      toast.error(err.message || 'Failed to generate claim');
-    }
-  };
 
   const handlePrint = () => {
     printInvoice(id);
@@ -547,7 +566,6 @@ export default function InvoiceDetailPage() {
   if (error) {
     return (
       <InvoiceErrorState
-        error={error}
         onBack={handleBack}
         onRetry={refetch}
       />
@@ -563,15 +581,13 @@ export default function InvoiceDetailPage() {
       <InvoiceHeader
         invoice={invoice}
         badge={badge}
-        isGeneratingClaim={generateClaimMutation.isPending}
         isPrintingInvoice={printingId === id}
         onBack={handleBack}
-        onRecordPayment={() => setShowPaymentSlideOver(true)}
-        onGenerateClaim={handleGenerateClaim}
+        onRecordPayment={canPay ? () => setShowPaymentSlideOver(true) : undefined}
         onPrint={handlePrint}
       />
 
-      {isRustV2ApiMode() && !showPaymentSlideOver ? (
+      {rust && canPay && !showPaymentSlideOver ? (
         <InvoicePaymentRecovery invoiceId={invoice.id} onRecovered={refetch} />
       ) : null}
 
@@ -581,18 +597,18 @@ export default function InvoiceDetailPage() {
         facility={facility}
         printingId={printingId}
         targetPaymentId={targetPaymentId}
-        onOpenPatient={(patientId) => navigate(`/patients/${patientId}`)}
+        onOpenPatient={canOpenPatient ? patientId => navigate(`/patients/${patientId}${rust ? '/profile?tab=billing' : ''}`) : undefined}
         onOpenEncounter={(encounterId) => navigate(`/encounters/${encounterId}`)}
         onPrintReceipt={printReceipt}
       />
 
       {/* Record Payment Slide-Over */}
-      <RecordPaymentSlideOver
+      {canPay && <RecordPaymentSlideOver
         open={showPaymentSlideOver}
         onClose={() => setShowPaymentSlideOver(false)}
         invoice={invoice}
         onRefreshInvoice={refetch}
-      />
+      />}
     </PageShell>
   );
 }

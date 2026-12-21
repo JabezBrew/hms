@@ -28,6 +28,13 @@ current Oracle ARM64 staging/testing deployment behavior.
 - When implementing, choose the robust, secure, performant solution. Do not add
   speculative features.
 - Keep changes surgical. Do not refactor unrelated code.
+- Delete retired features and replaced designs completely. When removing or
+  replacing a feature, component, style, token, route, adapter, or workflow,
+  remove the obsolete code, CSS, exports, tests, and docs rather than leaving
+  dead code, commented-out blocks, or unused fallbacks behind "just in case."
+  Rely on Git history if anything needs to be recovered later. Only keep a
+  temporary compatibility shim when an active migration or external contract
+  explicitly requires it.
 - Do not revert user or unrelated work.
 - Do not commit unless the user explicitly asks for a commit.
 - After a feature or fix, run relevant tests. For high-risk changes, also run
@@ -78,6 +85,15 @@ Translate legacy concepts during active work:
   denied/unavailable pages. Do not put product workflow logic there.
 - Shared primitives belong in `frontend/src/shared/` or
   `frontend/src/components/ui/`.
+- Use `frontend/src/components/ui/SlideOver.jsx` for right-hand workflow
+  panels across HMS. Keep positioning, layering, and navigation clearance in
+  the shared surface. Do not build feature-local fixed slide-overs.
+- Use `frontend/src/components/ui/TimelineWindow.jsx` for every new Patient
+  Chronicle reference window, including notes, vitals and lab trends. Pass
+  a static `kind` and the source `entryId` so several references can stay
+  open independently. Follow `frontend/src/components/chronicle/README.md`.
+  Do not build feature-local dialogs, portals or positioning for these
+  references. Keep blocking safety confirmations in `AlertDialog`.
 - Routes live in `frontend/src/app/routes/*` and use `component`, `roles`,
   `layout`, `title`, `breadcrumbs`, and optional `sidebar`/`props`.
 - Use `PageShell`, `PageHeader`, `PageState`, and `usePageMeta` for ordinary

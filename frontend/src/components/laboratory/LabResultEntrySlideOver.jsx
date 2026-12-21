@@ -1,3 +1,4 @@
+import { DeltaChecks, LabPatientContext, PriorTestResult, SelectedOrderDetail } from '@/features/laboratory/components/LabPatientContext';
 import { useObservationScope, observationAdmitted, readObservation } from '@/features/laboratory/ordered-definition/readScope';
 import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
@@ -8,14 +9,14 @@ import { ResultEntrySpecimenSelect } from '@/features/laboratory/specimens/Resul
 import { resultEntrySpecimens, specimenSelectionCurrent } from '@/features/laboratory/specimens/resultEntrySpecimens';
 import { laboratoryApi } from '@/lib/api/laboratory';
 import X from 'lucide-react/dist/esm/icons/x.js';
-import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
+import { SlideOver } from '@/components/ui/SlideOver';
 import Save from 'lucide-react/dist/esm/icons/save.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js';
 import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js';
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,11 +27,11 @@ import { toast } from "sonner";
 import { useBulkCreateLabResults } from "@/features/laboratory/hooks";
 
 const FLAG_CONFIGS = {
-  normal: { label: "Normal", className: "bg-emerald-100 text-emerald-700 border-emerald-300" },
-  low: { label: "Low", className: "bg-amber-100 text-amber-700 border-amber-300", icon: ArrowDown },
-  high: { label: "High", className: "bg-amber-100 text-amber-700 border-amber-300", icon: ArrowUp },
-  critical_low: { label: "Critical Low", className: "bg-rose-100 text-rose-700 border-rose-300", icon: ArrowDown },
-  critical_high: { label: "Critical High", className: "bg-rose-100 text-rose-700 border-rose-300", icon: ArrowUp },
+  normal: { label: "Normal", className: "badge-chronicle-emerald" },
+  low: { label: "Low", className: "badge-chronicle-amber", icon: ArrowDown },
+  high: { label: "High", className: "badge-chronicle-amber", icon: ArrowUp },
+  critical_low: { label: "Critical Low", className: "badge-chronicle-rose", icon: AlertTriangle },
+  critical_high: { label: "Critical High", className: "badge-chronicle-rose", icon: AlertTriangle },
 };
 
 const calculateFlag = (value, refLow, refHigh) => {
@@ -60,6 +61,7 @@ const createInitialResults = (order, rust) => {
 
     const result = {
       order_test_id: orderTest.id,
+      test_id: orderTest.test_id,
       test_name: rust && definition.state === 'captured' ? definition.name : orderTest.test?.name || orderTest.test?.short_name || "Unknown",
       test_code: orderTest.test?.code || "",
       value: "",
@@ -87,6 +89,7 @@ const getResultEntryKey = (order) => {
   const testsKey = (order.order_tests || [])
     .map((orderTest) => [
       orderTest.id,
+      orderTest.test_id,
       orderTest.result != null,
       orderTest.test?.unit || "",
       JSON.stringify(orderTest.test?.reference_ranges || {}),
@@ -96,13 +99,13 @@ const getResultEntryKey = (order) => {
   return `${order.id}:${testsKey}`;
 };
 
-function ResultEntryHeader({ order, onClose }) {
+function ResultEntryHeader({ order, onClose, isSubmitting, viewingQueue, onToggleQueue }) {
   return (
-    <header className="flex shrink-0 items-center justify-between gap-2 px-4 py-3 border-b border-border bg-card">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="hidden sm:block p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
-          <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-        </div>
+    <header className={cn(
+      'flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-4 py-3',
+      viewingQueue && 'max-md:justify-end max-md:border-t max-md:py-2 max-md:pb-[max(.5rem,env(safe-area-inset-bottom))]'
+    )}>
+      <div className={cn('min-w-0', viewingQueue && 'max-md:hidden')}>
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <h2 id="result-entry-title" className="font-display text-xl text-foreground">
             Enter Lab Results
@@ -119,15 +122,15 @@ function ResultEntryHeader({ order, onClose }) {
         </div>
       </div>
 
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={onClose}
-        className="font-mono text-xs"
-      >
-        <X className="size-4 mr-1.5" aria-hidden="true" />
-        Close
-      </Button>
+      <div className="flex shrink-0 flex-col gap-1">
+        <Button type="button" className="md:hidden" variant="outline" onClick={onToggleQueue} disabled={isSubmitting}>
+          {viewingQueue ? 'Return to results' : 'View queue'}
+        </Button>
+        <Button type="button" variant="ghost" className={viewingQueue ? 'max-md:hidden' : undefined} disabled={isSubmitting} onClick={onClose}>
+          <X className="size-4" aria-hidden="true" />
+          Close
+        </Button>
+      </div>
     </header>
   );
 }
@@ -140,7 +143,7 @@ function ResultEntryProgress({ enteredCount, totalCount, criticalCount, progress
           Progress: {enteredCount} of {totalCount} entered
         </span>
         {criticalCount > 0 && (
-          <Badge variant="outline" className="bg-rose-100 text-rose-700 border-rose-300 text-xs">
+          <Badge variant="outline" className="badge-chronicle-rose text-xs">
             <AlertTriangle className="size-3 mr-1" />
             {criticalCount} critical
           </Badge>
@@ -184,7 +187,7 @@ function ResultEntryBody({
 function ResultEntryEmptyState() {
   return (
     <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-      <CheckCircle2 className="size-12 mb-4 text-emerald-500" aria-hidden="true" />
+      <CheckCircle2 className="size-12 mb-4 text-chronicle-emerald" aria-hidden="true" />
       <p className="font-medium">All results already entered</p>
       <p className="text-sm">No pending tests for this order</p>
     </div>
@@ -253,12 +256,13 @@ function ResultEntryRow({
     <div
       className={cn(
         "grid grid-cols-1 gap-3 px-4 py-3 transition-colors @xl:grid-cols-12 [overflow-wrap:anywhere]",
-        isActive && "bg-sky-50/50 dark:bg-sky-900/10",
-        result.flag?.includes("critical") && "bg-rose-50/50 dark:bg-rose-900/10"
+        isActive && "bg-muted",
+        result.flag?.includes("critical") && "bg-destructive/5"
       )}
     >
       <div className="min-w-0 space-y-1 @xl:col-span-4">
         <p className="font-medium text-sm break-words [overflow-wrap:anywhere]">{result.test_name === '' ? 'Blank text' : result.test_name}</p>
+        <PriorTestResult testId={result.test_id} />
         <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
         {result.test_code && (
           <p className="font-mono text-xs text-muted-foreground">
@@ -281,17 +285,16 @@ function ResultEntryRow({
           placeholder="--"
           className={cn(
             "font-mono text-sm h-9 text-center",
-            result.flag?.includes("critical") && "border-rose-300 focus:ring-rose-500"
+            result.flag?.includes("critical") && "border-destructive focus-visible:ring-destructive"
           )}
-          autoFocus={index === 0}
         />
       </div>
 
       {result.rust ? <div className="min-w-0 space-y-2 text-xs @xl:col-span-5">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={result.unit !== null} onChange={event => onUnitChange(index, event.target.checked ? '' : null)} />Record a unit</label>
+        <label className="flex min-h-8 items-center gap-2"><input className="size-6 accent-primary" type="checkbox" checked={result.unit !== null} onChange={event => onUnitChange(index, event.target.checked ? '' : null)} />Record a unit</label>
         {result.unit !== null && <Input aria-label={`Entered unit for ${result.test_name}`} value={result.unit} onChange={event => onUnitChange(index, event.target.value)} />}
         {result.ordered_definition.state === 'captured' && <p className="text-muted-foreground">Catalog suggestion is editable.</p>}
-        <label className="flex items-center gap-2"><input type="checkbox" checked={result.unitConfirmed} onChange={event => onUnitConfirmation(index, event.target.checked)} />Entered unit reviewed</label>
+        <label className="flex min-h-8 items-center gap-2"><input className="size-6 accent-primary" type="checkbox" checked={result.unitConfirmed} onChange={event => onUnitConfirmation(index, event.target.checked)} />Entered unit reviewed</label>
         <p className="text-muted-foreground">Assessment: Not assessed</p>
       </div> : <>
         <div className="@xl:col-span-2"><span className="text-xs @xl:hidden">Unit · </span><span className="font-mono text-xs text-muted-foreground">{result.unit || '-'}</span></div>
@@ -327,9 +330,9 @@ function ResultFlagBadge({ flagConfig }) {
 
 function ResultEntryFooter({ enteredCount, isSubmitting, canSave = true, onClose, onSave }) {
   return (
-    <footer className="px-4 py-3 border-t border-border bg-card">
+    <footer className="border-t border-border bg-card px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))]">
       <div className="flex items-center justify-between gap-3">
-        <div className="hidden text-xs text-muted-foreground sm:block">
+        <div className="hidden text-xs text-muted-foreground @xl:block">
           <span className="hidden sm:inline">Tab/Enter: next &middot; </span>
           <span className="hidden sm:inline">Arrows: navigate &middot; </span>
           <span className="hidden sm:inline">Esc: close</span>
@@ -378,39 +381,50 @@ function ResultEntryFooter({ enteredCount, isSubmitting, canSave = true, onClose
  * - Progress indicator showing completion status
  * - Keyboard shortcuts for efficient data entry
  */
-const LabResultEntrySlideOver = ({
-  open,
-  onClose,
-  order,
-  specimen,
-  onSuccess,
-  onReviewChanged,
-}) => {
+function LabResultEntrySlideOver(props) {
   const bulkCreateMutation = useBulkCreateLabResults();
-  const scope = useObservationScope(open);
-  if (!open && scope.rust) return null;
-  if (open && scope.rust && !observationAdmitted(order)) return <ObservationUnavailable />;
-
+  const scope = useObservationScope(props.open);
+  if (!props.open || (scope.rust && !scope.readReady)) return null;
   return (
-    <LabResultEntrySlideOverContent
-      key={`${scope.rust ? scope.lifetimeScope : 'legacy'}:${getResultEntryKey(order)}`}
-      open={open}
-      onClose={onClose}
-      order={order}
-      specimen={specimen}
-      onSuccess={onSuccess}
-      onReviewChanged={onReviewChanged}
+    <AdmittedResultEntry
+      key={scope.rust ? scope.lifetimeScope : 'legacy'}
+      {...props}
       bulkCreateMutation={bulkCreateMutation}
       scope={scope}
     />
   );
-};
+}
+
+function AdmittedResultEntry({ fromWorklist, ...props }) {
+  const { order, scope, onClose } = props;
+  // Searching revokes the old list query. Keep only the exact row admitted
+  // when this editor opened, within its own live authorization lifetime.
+  // The write still re-reads the order and specimen before submitting.
+  const [selection] = useState(() => fromWorklist && scope.rust && observationAdmitted(order) ? order : null);
+  if (scope.rust && !(selection && selection === order) && !observationAdmitted(order)) return (
+    <SlideOver widthKey="labResultEntry" open title="Enter Lab Results" onClose={onClose} className="lg:max-w-none">
+      <ObservationUnavailable />
+    </SlideOver>
+  );
+  if (fromWorklist && scope.rust) return (
+    <SelectedOrderDetail orderId={order.id} patientId={order.patient_id}>
+      {(detail, pending) => (
+        <LabResultEntrySlideOverContent key={getResultEntryKey(order)} {...props}
+          detail={detail && getResultEntryKey(detail) === getResultEntryKey(order) ? detail : null}
+          pending={pending} />
+      )}
+    </SelectedOrderDetail>
+  );
+  return <LabResultEntrySlideOverContent key={getResultEntryKey(order)} {...props} detail={order} />;
+}
 
 const LabResultEntrySlideOverContent = ({
   open,
   onClose,
   order,
   specimen: legacySpecimen,
+  detail,
+  pending,
   onSuccess,
   onReviewChanged,
   bulkCreateMutation,
@@ -420,6 +434,7 @@ const LabResultEntrySlideOverContent = ({
   const rust = isRustV2ApiMode();
   const capture = useScopedNotifications('laboratory-result-entry');
   const [unknown, setUnknown] = useState(false);
+  const [viewingQueue, setViewingQueue] = useState(false);
   const [results, setResults] = useState(() => createInitialResults(order, rust));
   const [focusedIndex, setFocusedIndex] = useState(0);
   const specimens = useMemo(() => rust ? resultEntrySpecimens(order) : [], [order, rust]);
@@ -434,6 +449,10 @@ const LabResultEntrySlideOverContent = ({
   const specimenCheck = useRef(null);
   const inputRefs = useRef([]);
   useEffect(() => () => specimenCheck.current?.abort(), []);
+  // Let the split panel capture its opener before moving to the first entry.
+  useLayoutEffect(() => {
+    if (open) inputRefs.current[0]?.focus({ preventScroll: true });
+  }, [open]);
 
   // Update a result value
   const handleValueChange = (index, value) => {
@@ -472,8 +491,6 @@ const LabResultEntrySlideOverContent = ({
       const prevIndex = Math.max(index - 1, 0);
       setFocusedIndex(prevIndex);
       inputRefs.current[prevIndex]?.focus();
-    } else if (e.key === "Escape") {
-      onClose();
     }
   };
 
@@ -567,20 +584,28 @@ const LabResultEntrySlideOverContent = ({
   const hasDraft = results.some(row => row.value !== '');
 
   return (
-    <dialog
-      open
-      aria-modal="true"
-      aria-hidden={!open}
-      aria-labelledby="result-entry-title"
-      className={cn(
-        "fixed inset-y-0 left-auto right-0 z-[100] w-full lg:w-2/3 xl:w-1/2 bg-background border-l border-border",
-        "m-0 h-dvh max-h-none max-w-none overflow-y-auto p-0 text-foreground",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
+    <SlideOver widthKey="labResultEntry"
+      open={open}
+      title="Enter Lab Results"
+      onClose={onClose}
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return;
+        if (isSubmitting) event.preventDefault();
+        if (viewingQueue && event.currentTarget.contains(event.target)) {
+          event.preventDefault();
+          setViewingQueue(false);
+        }
+      }}
+      header={<ResultEntryHeader
+        order={detail ?? order}
+        onClose={onClose}
+        isSubmitting={isSubmitting}
+        viewingQueue={viewingQueue}
+        onToggleQueue={() => setViewingQueue(previous => !previous)}
+      />}
+      className={cn('lg:max-w-none', viewingQueue && 'max-md:top-auto max-md:h-auto')}
+      bodyClassName={cn('@container flex flex-col p-0', viewingQueue && 'max-md:hidden')}
     >
-      <ResultEntryHeader order={order} onClose={onClose} />
       {rust && <div className="border-b border-border px-4 py-2">
         <ResultEntrySpecimenSelect
           specimens={specimens}
@@ -600,16 +625,25 @@ const LabResultEntrySlideOverContent = ({
       {unknown && <p role="alert" className="border-b border-border p-4 text-sm">Results may already be saved. Review the saved records before making another change.</p>}
       {specimenReviewChanged && <p role="alert" className="border-b border-border p-4 text-sm">The order or its specimens changed. Reopen result entry to review the current record.</p>}
       <fieldset disabled={unknown || specimenReviewChanged || isSubmitting} className="min-h-32 min-w-0 flex-1 overflow-y-auto chronicle-scrollbar">
-      {canEnterResults && <ResultEntryBody
-        focusedIndex={focusedIndex}
-        inputRefs={inputRefs}
-        results={results}
-        onFocusIndex={setFocusedIndex}
-        onKeyDown={handleKeyDown}
-        onValueChange={handleValueChange}
-        onUnitChange={handleUnitChange}
-        onUnitConfirmation={handleUnitConfirmation}
-      />}
+        {rust && <div className="border-b px-4 py-3">
+          {detail ? <LabPatientContext order={detail} /> : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {pending ? 'Loading order details…' : 'Patient context and previous results unavailable.'}
+            </p>
+          )}
+        </div>}
+        <DeltaChecks order={rust ? detail : null}>
+          {canEnterResults && <ResultEntryBody
+            focusedIndex={focusedIndex}
+            inputRefs={inputRefs}
+            results={results}
+            onFocusIndex={setFocusedIndex}
+            onKeyDown={handleKeyDown}
+            onValueChange={handleValueChange}
+            onUnitChange={handleUnitChange}
+            onUnitConfirmation={handleUnitConfirmation}
+          />}
+        </DeltaChecks>
       </fieldset>
       <ResultEntryFooter
         enteredCount={enteredCount}
@@ -618,7 +652,7 @@ const LabResultEntrySlideOverContent = ({
         onClose={onClose}
         onSave={handleSave}
       />
-    </dialog>
+    </SlideOver>
   );
 };
 

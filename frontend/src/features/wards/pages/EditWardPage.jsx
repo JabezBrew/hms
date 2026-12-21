@@ -3,7 +3,7 @@ import { useState, useEffect, useContext } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { canManageWardBeds, canViewWards } from '@/shared/lib/features';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { getAuthJSON } from '@/lib/auth-storage';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -30,9 +30,9 @@ export default function EditWardPage() {
   if (rust && auth?.sessionReady === false) return <PageState variant="loading" />;
   const user = rust ? auth?.user : getAuthJSON('user');
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role !== 'admin' || (rust && (!canViewWards(user) || !canManageWardBeds(user)))) {
+  if (rust ? !canAccessPath(user, '/wards/:wardId/edit') : user.role !== 'admin') {
     return <PageState variant="error" title="Ward editing unavailable"
-      description="You need ward viewing and bed management access at this facility." />;
+      description="You need administration, ward viewing and bed management access at this facility." />;
   }
   return <WardEditor key={scope + wardId} wardId={wardId} rust={rust} />;
 }

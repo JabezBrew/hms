@@ -17,7 +17,7 @@ import {
  * - Tooltips with step info and keyboard shortcuts
  * - Completed/current/pending states
  * - Accessible with ARIA labels
- * - Keyboard navigation support (⌘1-9 to jump to step)
+ * - Keyboard navigation with Page Up and Page Down
  *
  * Usage:
  * ```jsx
@@ -39,7 +39,7 @@ const WorkflowSteps = ({
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className={cn("flex items-center justify-between", className)}>
+      <div className={cn("@container flex min-w-0 items-center justify-between", className)}>
         {steps.map((step, index) => {
           const stepNumber = index + 1;
           const isCompleted = index < currentStep - 1;
@@ -50,7 +50,7 @@ const WorkflowSteps = ({
             <div
               key={step.id}
               className={cn(
-                "flex items-center",
+                "flex min-w-0 items-center",
                 index < steps.length - 1 && "flex-1"
               )}
             >
@@ -58,9 +58,10 @@ const WorkflowSteps = ({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
+                    disabled={!onStepClick}
                     onClick={() => onStepClick?.(stepNumber)}
                     className={cn(
-                      "flex items-center gap-2 group transition-all",
+                      "flex min-w-0 items-center gap-2 group transition-colors",
                       "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 rounded-lg p-1 -m-1"
                     )}
                     aria-label={`Go to step ${stepNumber}: ${step.title}`}
@@ -68,7 +69,7 @@ const WorkflowSteps = ({
                   >
                     <div
                       className={cn(
-                        "size-6 rounded-full flex items-center justify-center text-xs font-mono transition-all",
+                        "size-6 shrink-0 rounded-full flex items-center justify-center text-xs font-mono transition-all",
                         isCompleted &&
                           "bg-primary text-primary-foreground group-hover:ring-2 group-hover:ring-primary/50",
                         isCurrent &&
@@ -78,14 +79,14 @@ const WorkflowSteps = ({
                       )}
                     >
                       {isCompleted ? (
-                        <Check className="size-3" />
+                        <Check className="size-3" aria-hidden="true" />
                       ) : (
                         stepNumber
                       )}
                     </div>
                     <span
                       className={cn(
-                        "text-xs font-medium hidden sm:inline whitespace-nowrap transition-colors",
+                        "text-xs font-medium hidden @[28rem]:inline [overflow-wrap:anywhere] transition-colors",
                         isCurrent
                           ? "text-foreground"
                           : "text-muted-foreground group-hover:text-foreground"
@@ -95,24 +96,23 @@ const WorkflowSteps = ({
                     </span>
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" className="font-mono text-xs">
+                <TooltipContent side="bottom" className="text-xs">
                   <p>{step.title}</p>
-                  <p className="text-muted-foreground text-[10px] mt-0.5">
+                  <p className="mt-0.5">
                     {isCurrent
                       ? "Current step"
                       : isCompleted
                         ? "Completed"
                         : "Click to jump"}
-                    {showKeyboardHints && stepNumber <= 9 && (
-                      <>{" · "}⌘{stepNumber}</>
-                    )}
+                    {showKeyboardHints && stepNumber === currentStep - 1 && " · PgUp"}
+                    {showKeyboardHints && stepNumber === currentStep + 1 && " · PgDn"}
                   </p>
                 </TooltipContent>
               </Tooltip>
               {index < steps.length - 1 && (
                 <div
                   className={cn(
-                    "flex-1 h-px mx-3",
+                    "flex-1 h-px mx-1 @[28rem]:mx-3",
                     isCompleted ? "bg-primary" : "bg-border"
                   )}
                 />
@@ -125,67 +125,34 @@ const WorkflowSteps = ({
   );
 };
 
-/**
- * WorkflowKeyboardHints - Subtle keyboard shortcuts bar for workflow navigation
- *
- * Usage:
- * ```jsx
- * <WorkflowKeyboardHints totalSteps={4} />
- * ```
- */
-const WorkflowKeyboardHints = ({ totalSteps, className }) => {
+function WorkflowKeyboardHints({ totalSteps, className }) {
+  const platform = navigator.userAgentData?.platform || navigator.platform;
+  const modifier = /mac|iphone|ipad/i.test(platform) ? "⌘" : "Ctrl";
+
   return (
     <div
       className={cn(
-        "flex items-center justify-center gap-4 text-[10px] font-mono text-muted-foreground/60",
+        "flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground [&_kbd]:rounded [&_kbd]:bg-muted [&_kbd]:px-1 [&_kbd]:py-0.5 [&_kbd]:font-mono [&_kbd]:text-foreground",
         className
       )}
     >
-      <span>
-        <kbd className="px-1 py-0.5 bg-muted rounded text-[9px]">Tab</kbd> next
-        field
-      </span>
-      <span>
-        <kbd className="px-1 py-0.5 bg-muted rounded text-[9px]">PgDn</kbd> next
-        step
-      </span>
-      <span>
-        <kbd className="px-1 py-0.5 bg-muted rounded text-[9px]">
-          ⌘1-{totalSteps}
-        </kbd>{" "}
-        jump to step
-      </span>
-      <span>
-        <kbd className="px-1 py-0.5 bg-muted rounded text-[9px]">Esc</kbd> close
-      </span>
+      <span><kbd>Tab</kbd> next field</span>
+      {totalSteps > 1 && (
+        <span>
+          <kbd>PgUp / PgDn</kbd> or <kbd>{modifier} + ← / →</kbd> change step outside fields
+        </span>
+      )}
+      <span><kbd>Esc</kbd> close</span>
     </div>
   );
-};
+}
 
-/**
- * useWorkflowKeyboard - Hook for workflow keyboard navigation
- *
- * Handles:
- * - PageUp/PageDown for step navigation
- * - Ctrl/Cmd + Arrow keys for step navigation
- * - Ctrl/Cmd + 1-9 for direct step jump
- * - Ctrl + Enter to advance/complete
- * - Escape to close
- *
- * Usage:
- * ```jsx
- * useWorkflowKeyboard({
- *   enabled: open && !!template,
- *   currentStep,
- *   totalSteps,
- *   onNextStep: nextStep,
- *   onPrevStep: prevStep,
- *   onGoToStep: goToStep,
- *   onComplete: completeWorkflow,
- *   onClose: handleClose,
- * });
- * ```
- */
+function isEditing(target) {
+  return target.isContentEditable || target.closest?.(
+    'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"]'
+  );
+}
+
 const useWorkflowKeyboard = ({
   enabled = true,
   scopeRef,
@@ -193,66 +160,43 @@ const useWorkflowKeyboard = ({
   totalSteps,
   onNextStep,
   onPrevStep,
-  onGoToStep,
   onComplete,
   onClose,
 }) => {
   useEffect(() => {
     if (!enabled) return;
 
-    const handleKeyDown = (e) => {
-      // Don't intercept if user is typing in an input/textarea
-      const isTyping =
-        ["INPUT", "TEXTAREA"].includes(e.target.tagName) && !e.target.readOnly;
+    // Listen after the field and its React handlers. Portalled menus and the
+    // adjoining chart are outside the panel, even when rendered by its children.
+    const handleKeyDown = (event) => {
+      if (scopeRef && !scopeRef.current?.contains(event.target)) return;
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
+      if (event.target.closest?.('[aria-expanded="true"], [role="menu"], [role="listbox"], [role="alertdialog"]')) return;
 
-      // Step navigation: Ctrl/Cmd + Arrow keys or Page Up/Down
-      if (
-        e.key === "PageDown" ||
-        (e.ctrlKey && e.key === "ArrowRight") ||
-        (e.metaKey && e.key === "ArrowRight")
-      ) {
-        e.preventDefault();
-        if (currentStep < totalSteps) {
-          onNextStep?.();
-        }
-      } else if (
-        e.key === "PageUp" ||
-        (e.ctrlKey && e.key === "ArrowLeft") ||
-        (e.metaKey && e.key === "ArrowLeft")
-      ) {
-        e.preventDefault();
-        if (currentStep > 1) {
-          onPrevStep?.();
+      const { key, ctrlKey, metaKey } = event;
+      if (ctrlKey && metaKey) return;
+      const modified = ctrlKey || metaKey;
+      let action;
+      if (!modified && key === "Escape") {
+        action = onClose;
+      } else if (!isEditing(event.target)) {
+        if (key === "Enter" && ctrlKey) {
+          action = currentStep === totalSteps ? onComplete : onNextStep;
+        } else if (currentStep < totalSteps && key === (modified ? "ArrowRight" : "PageDown")) {
+          action = onNextStep;
+        } else if (currentStep > 1 && key === (modified ? "ArrowLeft" : "PageUp")) {
+          action = onPrevStep;
         }
       }
-      // Quick step jump: Ctrl/Cmd + number (1-9)
-      else if ((e.ctrlKey || e.metaKey) && e.key >= "1" && e.key <= "9") {
-        const stepNum = parseInt(e.key, 10);
-        if (stepNum <= totalSteps) {
-          e.preventDefault();
-          onGoToStep?.(stepNum);
-        }
-      }
-      // Enter to complete/advance (when not in textarea)
-      else if (e.key === "Enter" && e.ctrlKey && !isTyping) {
-        e.preventDefault();
-        if (currentStep === totalSteps) {
-          onComplete?.();
-        } else {
-          onNextStep?.();
-        }
-      }
-      // Escape to close
-      else if (e.key === "Escape" && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        onClose?.();
+
+      if (action) {
+        event.preventDefault();
+        action();
       }
     };
 
-    // A split workspace must never respond to keys in the adjoining editor.
-    const target = scopeRef ? scopeRef.current : document;
-    target?.addEventListener("keydown", handleKeyDown);
-    return () => target?.removeEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [
     enabled,
     scopeRef,
@@ -260,7 +204,6 @@ const useWorkflowKeyboard = ({
     totalSteps,
     onNextStep,
     onPrevStep,
-    onGoToStep,
     onComplete,
     onClose,
   ]);

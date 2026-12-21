@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { startPerfServer } from './perf-server.mjs'
-import { networkDecision, token } from '../src/features/auth/__tests__/fixtures.js'
+import { fixtureClock, networkDecision, token } from '../src/features/auth/__tests__/fixtures.js'
 
 const report = {
   stage: 'boot', refresh: 0, checks: 0, searches: 0, optionalReads: 0, blockedSockets: 0,
@@ -27,6 +27,7 @@ async function probe() {
   const html = await shell.text()
   const csp = shell.headers.get('content-security-policy')
   assert(csp)
+  let identity
   report.stage = 'browser'
   browser = await chromium.launch({ headless: true })
   context = await browser.newContext({
@@ -62,9 +63,14 @@ async function probe() {
     const reply = data => route.fulfill({ status: 200, headers, json: { data } })
     if (method === 'POST' && path === '/api/v2/auth/refresh') {
       report.refresh++
-      const identity = token(null, { permissions: [], features: [], patient_visibility: [] })
+      identity = token(null, { permissions: ['auth.me.view'], features: [], patient_visibility: [] })
       delete identity.status
       return reply(identity)
+    }
+    // /settings opens the profile editor directly after session restoration.
+    if (read && path === '/api/v2/auth/me' && identity) {
+      const auth_clock = fixtureClock(Date.now(), identity.access_token)
+      return reply({ ...identity.user, auth_security: { ...identity.user.auth_security, auth_clock } })
     }
     if (read && path === '/api/v2/auth/network-access') {
       const n = ++report.checks
@@ -104,6 +110,8 @@ async function probe() {
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true })
   const waitText = text => page.getByText(text, { exact: true }).waitFor({ state: 'visible' })
   await workspace.waitFor({ state: 'visible' })
+  await workspace.getByLabel('First name', { exact: true }).waitFor({ state: 'visible' })
+  assert.equal(new URL(page.url()).pathname, '/settings')
   assert.equal(report.checks, 1)
   assert.equal(report.refresh, 1)
   report.stage = 'open-dialog'

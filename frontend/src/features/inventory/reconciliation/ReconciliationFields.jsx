@@ -1,3 +1,4 @@
+import { copySensitiveText } from '@/lib/sensitiveClipboard';
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -80,7 +81,7 @@ export function SavedReconciliation({ review, actorId, count, onCountChange, onA
   const [copyStatus, setCopyStatus] = useState('');
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(new URL(path, window.location.origin).href);
+      if (!await copySensitiveText(new URL(path, window.location.origin).href)) return;
       setCopyStatus('Review link copied');
     } catch {
       setCopyStatus('Copy the link from Open exact review.');

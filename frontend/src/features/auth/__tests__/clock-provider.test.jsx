@@ -49,7 +49,7 @@ it.each([86400000, -86400000])('applies current ordinary proof with independent 
   let result; await act(async () => { result = await auth.reauthenticate(auth.user.email, 'Synthetic exact password', 'HMS').catch(e => e); });
   expect(result instanceof Error).toBe(false); expect(auth.getAccessToken()).toBe(fresh.access_token); expect(auth.user).not.toBeNull();
   expect(paths.filter(p => p.endsWith('/auth/reauthenticate'))).toHaveLength(1);
-  expect(JSON.parse(getAuthValue('user')).accessContext.auth_security).not.toHaveProperty('auth_clock');
+  expect(Object.keys(JSON.parse(getAuthValue('user')))).toEqual(['facilityCode']);
   expect(JSON.stringify(localStorage)).not.toContain('database_observed_at');
 });
 it('rejects stale own admission even with an advanced revision without reporting THIS confirmation', async () => {

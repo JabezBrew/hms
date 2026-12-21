@@ -152,6 +152,8 @@ function getPatientStatus(patient) {
 const PatientIdentityHero = ({
   patient,
   compact = false,
+  nursingFirst = false,
+  referenceOnly = false,
   accessControls,
   onOpenBoard,
   onOpenCharts,
@@ -198,6 +200,8 @@ const PatientIdentityHero = ({
   return (
     <PatientIdentityHeroLayout
       compact={compact}
+      nursingFirst={nursingFirst}
+      referenceOnly={referenceOnly}
       accessControls={accessControls}
       actions={{
         onOpenBoard,

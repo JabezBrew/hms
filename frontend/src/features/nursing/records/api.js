@@ -33,6 +33,10 @@ export function recordPatientVitals(payload, { patientId, signal } = {}) {
     && (!expectedPatient || row.patient_id === expectedPatient)
     && row.admission_case_id === payload.admission_case_id
     && sameTime(row.recorded_at, payload.recorded_at)
+    && (!payload.additional_observations?.length || (Array.isArray(row.additional_observations)
+      && row.additional_observations.length === payload.additional_observations.length
+      && payload.additional_observations.every(({ entry_type, value, unit }) =>
+        row.additional_observations.some(item => item.entry_type === entry_type && item.value === value && item.unit === unit))))
     // Rust stores temperature as f32. This tolerance covers its representation,
     // not a different observed value or an invented clinical conversion.
     && VITALS.every((field) => payload[field] == null ? row[field] == null

@@ -5,13 +5,14 @@ import Thermometer from 'lucide-react/dist/esm/icons/thermometer.js';
 import Heart from 'lucide-react/dist/esm/icons/heart.js';
 import Wind from 'lucide-react/dist/esm/icons/wind.js';
 import Droplets from 'lucide-react/dist/esm/icons/droplets.js';
-import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
 import { cn } from '@/lib/utils';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 const PAIN_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
@@ -38,7 +39,7 @@ function VitalNumberField({
   return (
     <div className="min-w-0 space-y-1.5">
       <Label htmlFor={inputId} className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-        <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        {Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
         {label}
       </Label>
       <div className="relative">
@@ -114,15 +115,15 @@ function PainScaleField({ value, error, onChange }) {
             key={level}
             aria-pressed={value === level.toString()}
             type="button"
-            onClick={() => onChange('pain_level', level.toString())}
+            onClick={() => onChange('pain_level', value === level.toString() ? '' : level.toString())}
             className={cn(
-              'size-9 rounded-lg font-mono text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'size-9 pointer-coarse:size-10 rounded-lg font-mono text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
               value === level.toString()
                 ? level <= 3
-                  ? 'bg-emerald-500 text-white'
+                  ? 'bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)] ring-2 ring-current'
                   : level <= 6
-                    ? 'bg-amber-500 text-white'
-                    : 'bg-red-500 text-white'
+                    ? 'bg-[var(--chronicle-amber-bg)] text-[var(--chronicle-amber-foreground)] ring-2 ring-current'
+                    : 'bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] ring-2 ring-current'
                 : 'bg-muted hover:bg-muted/80 text-muted-foreground',
             )}
           >
@@ -155,6 +156,7 @@ export function VitalsSlideOverHeader({ patientName, patientCode, onClose, isPen
       <Button
         variant="outline"
         size="sm"
+        className="pointer-coarse:min-h-10"
         onClick={onClose}
         disabled={isPending}
       >
@@ -167,11 +169,11 @@ export function VitalsSlideOverHeader({ patientName, patientCode, onClose, isPen
 
 export function VitalsAlerts({ criticalWarnings, generalError }) {
   return (
-    <>
+    <div className="max-h-[30dvh] shrink-0 overflow-y-auto">
       {criticalWarnings.length > 0 && (
-        <div className="px-6 pt-4">
+        <div className="px-4 pt-3">
           <Alert variant="destructive">
-            <AlertCircle className="size-4" />
+            <AlertTriangle aria-hidden="true" className="size-4" />
             <AlertDescription>
               <span className="font-semibold">Critical Values Detected:</span>
               <ul className="list-disc list-inside mt-1">
@@ -185,21 +187,57 @@ export function VitalsAlerts({ criticalWarnings, generalError }) {
       )}
 
       {generalError && (
-        <div className="px-6 pt-4">
+        <div className="px-4 pt-3">
           <Alert variant="destructive">
-            <AlertCircle className="size-4" />
+            <AlertTriangle aria-hidden="true" className="size-4" />
             <AlertDescription>{generalError}</AlertDescription>
           </Alert>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
-export function VitalsFormContent({ formData, errors, onChange, supportsPainLevel = true, disabled = false }) {
+const devices = ['Room air', 'Nasal cannula', 'Face mask', 'Non-rebreather mask', 'High-flow nasal cannula', 'Supplemental oxygen'];
+const measurements = [
+  ['oxygen_flow', 'Oxygen flow', 'L/min'],
+  ['blood_glucose', 'Blood glucose', 'mmol/L'],
+  ['weight', 'Weight', 'kg'],
+  ['height', 'Height', 'cm'],
+  ['news2', 'Recorded NEWS2', ''],
+];
+
+function ContextFields({ formData, errors, onChange, disabled }) {
+  const support = useId();
+  return (
+    <details className="col-span-full" open={measurements.some(([field]) => errors[field]) || undefined}>
+      <summary className="cursor-pointer text-sm font-medium text-primary">Additional observations</summary>
+      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+        <div className="space-y-1.5">
+          <Label htmlFor={support}>Oxygen support</Label>
+          <Select disabled={disabled} value={formData.oxygen_support || 'none'} onValueChange={value => onChange('oxygen_support', value === 'none' ? '' : value)}>
+            <SelectTrigger id={support} className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Not recorded</SelectItem>
+              {devices.map(device => <SelectItem key={device} value={device}>{device}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {measurements.map(([field, label, unit]) => {
+          if (field === 'oxygen_flow' && (!formData.oxygen_support || formData.oxygen_support === 'Room air')) return null;
+          return <VitalNumberField key={field} label={label} value={formData[field]} unit={unit}
+            error={errors[field]} step={field === 'news2' ? '1' : 'any'} onChange={value => onChange(field, value)} />;
+        })}
+        <PainScaleField value={formData.pain_level} error={errors.pain_level} onChange={onChange} />
+      </div>
+    </details>
+  );
+}
+
+export function VitalsFormContent({ formData, errors, onChange, supportsPainLevel = true, showContext = false, disabled = false }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 chronicle-scrollbar">
-      <fieldset disabled={disabled} className="grid min-w-0 grid-cols-1 gap-4 min-[480px]:grid-cols-2">
+      <fieldset disabled={disabled} className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-4">
         <VitalNumberField
           icon={Thermometer}
           label="Temperature"
@@ -238,7 +276,7 @@ export function VitalsFormContent({ formData, errors, onChange, supportsPainLeve
           placeholder="98"
           unit="%"
         />
-        {supportsPainLevel ? <PainScaleField value={formData.pain_level} error={errors.pain_level} onChange={onChange} /> : null}
+        {showContext ? <ContextFields {...{ formData, errors, onChange, disabled }} /> : supportsPainLevel ? <PainScaleField value={formData.pain_level} error={errors.pain_level} onChange={onChange} /> : null}
       </fieldset>
 
       <VitalsNormalRanges supportsPainLevel={supportsPainLevel} />
@@ -263,7 +301,7 @@ function VitalsNormalRanges({ supportsPainLevel }) {
   );
 }
 
-export function VitalsSlideOverFooter({ isPending, isUnconfirmed, onCancel, onSubmit, renderMobileContextDock }) {
+export function VitalsSlideOverFooter({ isPending, submitBlocked, onCancel, onSubmit, renderMobileContextDock }) {
   return (
     <footer className="px-4 py-3 sm:px-5 border-t border-border bg-card">
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -271,15 +309,15 @@ export function VitalsSlideOverFooter({ isPending, isUnconfirmed, onCancel, onSu
         <Button
           variant="outline"
           size="sm"
+          className="pointer-coarse:min-h-10"
           onClick={onCancel}
           disabled={isPending}
         >
           Cancel
         </Button>
         <Button
-          size="sm"
           onClick={onSubmit}
-          disabled={isPending || isUnconfirmed}
+          disabled={isPending || submitBlocked}
         >
           {isPending ? (
             'Recording...'

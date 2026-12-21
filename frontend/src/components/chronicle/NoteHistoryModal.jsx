@@ -84,10 +84,10 @@ const NoteHistoryModal = ({ open, onOpenChange, noteId, noteTitle }) => {
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-4xl max-h-[85vh] flex flex-col">
+      <DialogContent className="sm:max-w-4xl max-h-[85dvh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <History className="size-5 text-amber-600" />
+            <History className="size-5 text-[var(--chronicle-amber-foreground)]" />
             Version History
           </DialogTitle>
           <DialogDescription>
@@ -96,9 +96,9 @@ const NoteHistoryModal = ({ open, onOpenChange, noteId, noteTitle }) => {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 flex gap-4 min-h-0">
+        <div className="flex-1 flex flex-col gap-4 min-h-0 md:flex-row">
           {/* Version List */}
-          <div className="w-64 flex-shrink-0 border-r border-border pr-4">
+          <div className="min-h-0 shrink-0 border-b border-border pb-3 md:flex md:w-64 md:flex-col md:border-r md:border-b-0 md:pr-4">
             <div className="flex items-center justify-between mb-3">
               <h4 className="font-mono text-xs uppercase text-muted-foreground">
                 Versions
@@ -106,7 +106,7 @@ const NoteHistoryModal = ({ open, onOpenChange, noteId, noteTitle }) => {
               <Button
                 variant={compareMode ? "secondary" : "ghost"}
                 size="sm"
-                className="h-7 text-xs"
+                className="h-8 pointer-coarse:min-h-10 text-xs"
                 onClick={toggleCompareMode}
               >
                 <ArrowLeftRight className="size-3 mr-1" />
@@ -114,7 +114,7 @@ const NoteHistoryModal = ({ open, onOpenChange, noteId, noteTitle }) => {
               </Button>
             </div>
 
-            <ScrollArea className="h-[400px]">
+            <ScrollArea className="h-[min(20dvh,10rem)] md:h-[400px] md:min-h-0">
               {isLoading ? (
                 <div className="space-y-2">
                   {[1, 2, 3].map((i) => (
@@ -172,7 +172,7 @@ const NoteHistoryModal = ({ open, onOpenChange, noteId, noteTitle }) => {
           </div>
 
           {/* Content Area */}
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 min-h-0">
             {compareMode && compareVersions.a !== null && compareVersions.b !== null ? (
               <CompareView comparison={comparison} isLoading={isComparing} />
             ) : selectedVersion !== null ? (
@@ -247,7 +247,7 @@ const VersionItem = ({
       <div className="flex items-center justify-between mb-1">
         <div className="flex items-center gap-2">
           {isCurrent ? (
-            <Badge variant="outline" className="text-[10px] px-1.5">
+            <Badge variant="outline" className="text-xs px-1.5">
               Current
             </Badge>
           ) : (
@@ -256,7 +256,7 @@ const VersionItem = ({
             </span>
           )}
           {comparePosition && (
-            <Badge className="text-[10px] px-1.5 bg-primary">
+            <Badge className="text-xs px-1.5 bg-primary">
               {comparePosition}
             </Badge>
           )}
@@ -352,18 +352,18 @@ const CompareView = ({ comparison, isLoading }) => {
       {/* Header showing which versions are being compared */}
       <div className="mb-3 pb-2 border-b border-border">
         <div className="flex items-center gap-2 text-sm">
-          <Badge variant="outline" className="bg-rose-50 dark:bg-rose-900/20 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-800">
+          <Badge variant="outline" className="badge-chronicle-rose">
             {versionALabel}
           </Badge>
           <ArrowRight className="size-4 text-muted-foreground" />
-          <Badge variant="outline" className="bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">
+          <Badge variant="outline" className="badge-chronicle-emerald">
             {versionBLabel}
           </Badge>
         </div>
         <p className="text-xs text-muted-foreground mt-1">
-          <span className="inline-block size-3 bg-rose-100 dark:bg-rose-900/40 rounded mr-1 align-middle" /> Removed
+          <span className="inline-block size-3 bg-[var(--chronicle-rose-bg)] rounded mr-1 align-middle" /> Removed
           <span className="mx-2">·</span>
-          <span className="inline-block size-3 bg-emerald-100 dark:bg-emerald-900/40 rounded mr-1 align-middle" /> Added
+          <span className="inline-block size-3 bg-[var(--chronicle-emerald-bg)] rounded mr-1 align-middle" /> Added
         </p>
       </div>
 

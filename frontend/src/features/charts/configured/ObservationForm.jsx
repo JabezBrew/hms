@@ -19,7 +19,7 @@ function BodyMapInput({ id, value, onChange, required }) {
     ['side', 'Side', BODY_MAP_SIDES.map(value => ({ value, label: value }))],
     ['region', 'Region', BODY_MAP_REGIONS],
   ];
-  return <div className="grid gap-2 sm:grid-cols-2">
+  return <div className="grid gap-2 @lg:grid-cols-2">
     {selections.map(([key, label, options]) => <label key={key} className="grid gap-1 text-xs" htmlFor={`${id}-${key}`}>{label}<SelectInput id={`${id}-${key}`} required={required || Object.values(body).some(Boolean)} options={options} value={body[key]} onChange={next => onChange({ ...body, [key]: next })} /></label>)}
     <label className="grid gap-1 text-xs">Marker label<Input maxLength={100} value={body.marker_label || ''} onChange={event => onChange({ ...body, marker_label: event.target.value || null })} /></label>
   </div>;
@@ -44,7 +44,7 @@ function FieldControl({ field, value, onChange }) {
       </label>)}</fieldset>;
     }
     case 'paired':
-      return <fieldset className="space-y-1 text-sm"><legend>{label}</legend><div className="grid gap-2 sm:grid-cols-2">{rule.components.map(part => <label key={part.key} className="grid gap-1 text-xs">{part.label}{part.bounds.unit ? ` (${part.bounds.unit})` : ''}
+      return <fieldset className="space-y-1 text-sm"><legend>{label}</legend><div className="grid gap-2 @lg:grid-cols-2">{rule.components.map(part => <label key={part.key} className="grid gap-1 text-xs">{part.label}{part.bounds.unit ? ` (${part.bounds.unit})` : ''}
         <Input type="number" step="any" min={part.bounds.min ?? undefined} max={part.bounds.max ?? undefined} required={required || Object.values(value || {}).some(Boolean)} value={value?.[part.key] ?? ''} onChange={event => onChange({ ...value, [part.key]: event.target.value })} />
       </label>)}</div></fieldset>;
     case 'body_map':
@@ -71,7 +71,7 @@ export function ObservationForm({ assignment, busy, frozen, onSubmit, onRetry })
     <fieldset disabled={busy || frozen} className="space-y-3">
       <legend className="font-medium">Record observation</legend>
       <label className="grid gap-1 text-sm">Observed at (optional)<Input type="datetime-local" value={time} onChange={event => setTime(event.target.value)} /></label>
-      <div className="grid gap-3 sm:grid-cols-2">{draft.fields.map(field => <FieldControl key={field.key} field={field} value={raw[field.key]} onChange={value => setRaw(current => ({ ...current, [field.key]: value }))} />)}</div>
+      <div className="grid gap-3 @lg:grid-cols-2">{draft.fields.map(field => <FieldControl key={field.key} field={field} value={raw[field.key]} onChange={value => setRaw(current => ({ ...current, [field.key]: value }))} />)}</div>
       <Button type="submit" disabled={!Object.keys(draft.submitted).length}>Save observation</Button>
     </fieldset>
     {frozen && <Button type="button" variant="outline" disabled={busy} onClick={onRetry}>Retry unchanged observation</Button>}

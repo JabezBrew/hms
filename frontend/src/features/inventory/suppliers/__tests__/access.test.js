@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { SIDEBARS } from '@/app/routes/routeTypes';
 import { inventoryRoutes } from '../../routes';
 import { canManageSuppliers, canReadSuppliers } from '../access';
 import { supplierKeys } from '../keys';
@@ -14,21 +13,21 @@ it('requires every actual read fact and separate manage authority without derivi
   expect(canReadSuppliers({ ...reader, accessContext: { ...reader.accessContext, patient_visibility: [] } })).toBe(false);
   expect(canManageSuppliers({ ...reader, adminAccess: { capabilities: [...reader.adminAccess.capabilities, 'inventory.manage'] } })).toBe(true);
 });
-const leaves = sections => sections.flatMap(section => section.items.flatMap(item => [item, ...(item.children ?? [])]));
-it('exposes the lazy supplier route and both navigation leaves to an ordinary view-only inventory reader', async () => {
+it('exposes the supplier workspace to a view-only inventory reader with the service enabled', async () => {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
-  vi.resetModules(); const { resolveSidebarSections } = await import('@/components/layout/sidebar');
-  expect(inventoryRoutes.find(route => route.path === '/inventory/suppliers/*')).toMatchObject({ roles: [], capabilities: ['inventory.view'], features: ['inventory'], sidebar: SIDEBARS.INVENTORY });
-  for (const sidebar of [SIDEBARS.GLOBAL, SIDEBARS.INVENTORY]) {
-    const items = leaves(resolveSidebarSections({ sidebar, user: reader, enabledFeatures: { inventory: true }, location: { pathname: '/inventory/suppliers' }, params: {} }));
-    expect(items.some(item => item.href === '/inventory/suppliers')).toBe(true);
-    expect(items.some(item => item.href === '/inventory/transfers')).toBe(true);
-  }
+  vi.resetModules();
+  const { canOpenWorkspace } = await import('@/shared/lib/workspaceAccess');
+  const path = '/inventory/suppliers';
+  expect(inventoryRoutes.find(route => route.path === path + '/*')).toMatchObject({ roles: [], capabilities: ['inventory.view'], features: ['inventory'] });
+  expect(canOpenWorkspace(reader, path, { inventory: true })).toBe(true);
+  expect(canOpenWorkspace(reader, path, { inventory: false })).toBe(false);
+  expect(canOpenWorkspace(reader, '/inventory/transfers', { inventory: true })).toBe(true);
 });
 it('keeps supplier maintenance out of legacy navigation and private free text/cursors/IDs out of query keys', async () => {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
-  vi.resetModules(); const { resolveSidebarSections } = await import('@/components/layout/sidebar');
-  expect(leaves(resolveSidebarSections({ sidebar: SIDEBARS.INVENTORY, user: reader, enabledFeatures: { inventory: true }, params: {}, location: { pathname: '/' } })).some(item => item.href === '/inventory/suppliers')).toBe(false);
+  vi.resetModules();
+  const { workspaceLinks } = await import('@/shared/lib/workspaceNavigation');
+  expect(workspaceLinks(reader, { inventory: true }).some(item => item.href === '/inventory/suppliers')).toBe(false);
   const values = [supplierKeys.page('scope', { limit: 25, search: 'Private search sentinel', cursor: 'private-cursor-sentinel' }), supplierKeys.detail('scope', supplierId)];
   expect(JSON.stringify(values)).not.toContain('Private search sentinel'); expect(JSON.stringify(values)).not.toContain('private-cursor-sentinel'); expect(JSON.stringify(values)).not.toContain(supplierId);
   expect(supplierKeys.page('scope-B', { limit: 25 })).not.toEqual(supplierKeys.page('scope', { limit: 25 }));

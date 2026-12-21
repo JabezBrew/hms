@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProcurementPage from './ProcurementPage'
 import { useRequisitionSelection } from './useRequisitionSelection'
+import { purchaseRequestPath } from './purchaseRequestPath'
 import RequisitionsPage from '../pages/RequisitionsPage'
 
 vi.mock('@/components/inventory', () => ({ RequisitionForm: () => null }))
@@ -72,7 +73,7 @@ function Handoff({ rows }) {
   const navigate = useNavigate()
   return <button onClick={() => {
     remember(rows)
-    navigate(`/inventory/requisitions?action=create&items=${rows.map(row => row.id).join(',')}`)
+    navigate(purchaseRequestPath(rows.map(row => row.id)))
   }}>Request selected</button>
 }
 
@@ -148,9 +149,35 @@ describe('governed procurement workspace', () => {
     })
   })
 
+  it('requires an explicit choice on bookmarked stock-to-purchase links and carries only stock IDs', async () => {
+    const user = userEvent.setup()
+    mount(`/inventory/requisitions?action=create&items=${fixtures.item}&search=discard`)
+    const purchase = screen.getByRole('link', { name: 'Start purchase requisition' })
+    expect(purchase).toHaveAttribute('href', `/inventory/procurement?action=create&items=${fixtures.item}`)
+    expect(screen.getByRole('link', { name: 'Review stock requests' })).toHaveAttribute('href', '/inventory/requisitions')
+    expect(fixtures.request).not.toHaveBeenCalled()
+    await user.click(purchase)
+    expect(await screen.findByLabelText('Quantity for Sample stock')).toHaveValue(1)
+  })
+
+  it('never forwards invalid item selections from an old bookmark', () => {
+    mount(`/inventory/requisitions?action=create&items=${fixtures.item},invalid`)
+    expect(screen.getByRole('alert')).toHaveTextContent('Select the items again')
+    expect(screen.queryByRole('link', { name: 'Start purchase requisition' })).toBeNull()
+    expect(fixtures.request).not.toHaveBeenCalled()
+  })
+
+  it('keeps stock-to-purchase links read-only without management authority', () => {
+    fixtures.capabilities = ['inventory.view', 'patient.demographics.view']
+    mount('/inventory/requisitions?action=create')
+    expect(screen.getByRole('alert')).toHaveTextContent('inventory management permission')
+    expect(screen.queryByRole('link', { name: 'Start purchase requisition' })).toBeNull()
+    expect(fixtures.request).not.toHaveBeenCalled()
+  })
+
   it('routes purchase creation to the line-backed command and requires an explicit requesting location', async () => {
     const user = userEvent.setup()
-    mount('/inventory/requisitions?action=create')
+    mount('/inventory/procurement?action=create')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Item' }), fixtures.item)
     await user.type(screen.getByLabelText('Quantity (vial)'), '3')
     await user.click(screen.getByRole('button', { name: 'Add item' }))
@@ -193,7 +220,7 @@ describe('governed procurement workspace', () => {
   })
 
   it('resolves a single item shortcut using the current authorized catalog', async () => {
-    mount(`/inventory/requisitions?action=create&items=${fixtures.item}`)
+    mount(`/inventory/procurement?action=create&items=${fixtures.item}`)
     expect(await screen.findByLabelText('Quantity for Sample stock')).toHaveValue(1)
     expect(fixtures.mutate).not.toHaveBeenCalled()
   })
@@ -203,7 +230,7 @@ describe('governed procurement workspace', () => {
     fixtures.mutate.mockRejectedValueOnce({
       data: { error: { code: 'procurement_reference_unavailable', message: 'Internal detail' } },
     })
-    mount(`/inventory/requisitions?action=create&items=${fixtures.item}`)
+    mount(`/inventory/procurement?action=create&items=${fixtures.item}`)
     await user.selectOptions(await screen.findByLabelText('Requesting location'), fixtures.location)
     await user.click(screen.getByRole('button', { name: 'Submit requisition' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Reselect any item whose unit changed')
@@ -213,7 +240,7 @@ describe('governed procurement workspace', () => {
 
   it('blocks direct creation links without inventory management authority', async () => {
     fixtures.capabilities = ['inventory.view', 'patient.demographics.view']
-    mount(`/inventory/requisitions?action=create&items=${fixtures.item}`)
+    mount(`/inventory/procurement?action=create&items=${fixtures.item}`)
     expect(await screen.findByRole('alert')).toHaveTextContent('inventory management permission')
     expect(screen.queryByRole('button', { name: 'Submit requisition' })).toBeNull()
     expect(fixtures.mutate).not.toHaveBeenCalled()

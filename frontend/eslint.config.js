@@ -43,6 +43,35 @@ export default [
     },
   },
   {
+    // Timeline references must stay usable beside an editor. Existing blocking
+    // workflows and legacy dialogs stay separate until explicitly migrated.
+    files: [
+      'src/components/chronicle/**/*.{js,jsx}',
+      'src/features/patients/chronicle/**/*.{js,jsx}',
+      'src/features/clinical-notes/**/*.{js,jsx}',
+    ],
+    ignores: [
+      '**/__tests__/**', '**/*.{spec,test}.{js,jsx}',
+      'src/components/chronicle/{BreakGlassDialog,CopyNoteModal,NoteHistoryModal,PrescriptionActionsDialogSections}.jsx',
+      'src/features/clinical-notes/components/{ClinicalNoteDialog,ClinicalNoteWorkspace,NoteUnavailable,TemplateRevisionDialog}.jsx',
+      'src/features/patients/chronicle/ward-round/history/WardRoundHistoryDialog.jsx',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          'ImportDeclaration[source.value=/\\/ui\\/dialog(\\.jsx?)?$|^@radix-ui\\/react-dialog$/]',
+          'ImportDeclaration[source.value="react-dom"] ImportSpecifier[imported.name="createPortal"]',
+          'JSXOpeningElement[name.name=/^(dialog|Dialog|DialogContent)$/]',
+          'JSXAttribute[name.name="role"][value.value="dialog"]',
+        ].map(selector => ({
+          selector,
+          message: 'Use the shared TimelineWindow for Chronicle references. Reserve AlertDialog for blocking confirmations.',
+        })),
+      ],
+    },
+  },
+  {
     files: ['scripts/**/*.{js,mjs}', 'e2e/**/*.{js,mjs}', '*.config.{js,mjs}'],
     languageOptions: {
       globals: globals.node,

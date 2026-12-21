@@ -17,7 +17,7 @@ export function PlacementEvidence({ current }) {
 export function MoveEvidence({ movement, original = false }) {
   return <section className="space-y-4" aria-label={original ? 'Original saved move' : 'Recorded move'}>
     <h3 className="font-heading text-lg">{original ? 'Original saved move' : 'Recorded move'}</h3>
-    <dl className="grid min-w-0 gap-3 sm:grid-cols-2"><div><dt className="text-xs text-muted-foreground">From</dt><dd><PlacementLabels labels={movement.source} /></dd></div><div><dt className="text-xs text-muted-foreground">To</dt><dd><PlacementLabels labels={movement.destination} /></dd></div></dl>
+    <dl className="grid min-w-0 gap-3 @lg:grid-cols-2"><div><dt className="text-xs text-muted-foreground">From</dt><dd><PlacementLabels labels={movement.source} /></dd></div><div><dt className="text-xs text-muted-foreground">To</dt><dd><PlacementLabels labels={movement.destination} /></dd></div></dl>
     <p className="text-sm">Recorded by {movement.recorded_by_display_name} · {new Date(movement.moved_at).toLocaleString()}</p>
     {movement.primary_team_change && <p className="text-sm">Primary care team: {movement.primary_team_change.previous?.unit_name || 'Previously unrecorded'} → {movement.primary_team_change.assigned.unit_name}</p>}
     <div><p className="text-xs text-muted-foreground">Reason</p><p className="whitespace-pre-wrap break-words text-sm">{movement.reason}</p></div>

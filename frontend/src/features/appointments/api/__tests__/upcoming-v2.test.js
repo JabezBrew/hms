@@ -7,7 +7,7 @@ vi.mock('@/lib/auth-storage', () => ({
 }));
 
 const { getAuthJSON } = await import('@/lib/auth-storage');
-const { fetchUpcomingAppointments } = await import('../upcoming');
+const { fetchUpcomingAppointments, fetchAppointmentReminders } = await import('../upcoming');
 
 describe('Rust V2 upcoming appointments helper', () => {
   const originalFetch = globalThis.fetch;
@@ -34,23 +34,17 @@ describe('Rust V2 upcoming appointments helper', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('loads upcoming appointments from the bounded Rust V2 list endpoint', async () => {
+  it('loads upcoming appointments from the personal Rust V2 summary', async () => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          data: [
+          data: { as_of: '2026-05-12T08:30:00Z', total: 1, appointments: [
             {
               id: 'appointment-1',
-              patient_id: 'patient-1',
-              patient_code: 'MRN-MAIN-2026-000001',
-              patient_display_name: 'Ama Mensah',
+              patient_display_name: 'Synthetic Reminder',
               starts_at: '2026-05-12T09:00:00Z',
-              ends_at: '2026-05-12T09:30:00Z',
-              status: 'scheduled',
-              created_at: '2026-05-11T08:00:00Z',
             },
-          ],
-          page: { limit: 5, has_next: false, next_cursor: null },
+          ] },
           meta: {},
         }),
         {
@@ -63,7 +57,7 @@ describe('Rust V2 upcoming appointments helper', () => {
     const appointments = await fetchUpcomingAppointments();
 
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/appointments?limit=5',
+      'http://localhost:8080/api/v2/appointments/upcoming',
       expect.objectContaining({
         method: 'GET',
         headers: expect.objectContaining({
@@ -75,12 +69,26 @@ describe('Rust V2 upcoming appointments helper', () => {
     expect(appointments).toEqual([
       expect.objectContaining({
         id: 'appointment-1',
-        patientName: 'Ama Mensah',
+        patientName: 'Synthetic Reminder',
         startDateTime: '2026-05-12T09:00:00Z',
         status: 'booked',
         type: 'General',
       }),
     ]);
+  });
+
+  it('rejects an incomplete or stale response instead of manufacturing a zero badge', async () => {
+    globalThis.fetch.mockResolvedValueOnce(Response.json({ data: {
+      as_of: '2026-05-12T09:00:00Z', total: 1,
+      appointments: [{ id: 'old', starts_at: '2026-03-12T09:00:00Z' }],
+    }}));
+    await expect(fetchAppointmentReminders({ user: { role: 'doctor' } })).rejects.toThrow(/Invalid upcoming/);
+  });
+
+  it('preserves cancellation', async () => {
+    const controller = new AbortController();
+    globalThis.fetch.mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'));
+    await expect(fetchUpcomingAppointments({ signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('keeps admin users from fetching clinician appointment reminders', async () => {

@@ -1,169 +1,121 @@
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Suspense, useState } from 'react';
+import OutpatientQueue from '../components/OutpatientQueue';
+import { careAreaRoutes } from '../routes';
+import { dashboardRoutes } from '@/features/dashboards/routes';
 
-import EmergencyCareAreaPage from './EmergencyCareAreaPage';
-import InpatientCareAreaPage from './InpatientCareAreaPage';
-import OutpatientCareAreaPage from './OutpatientCareAreaPage';
-
-const runtime = window.__HMS_RUNTIME_CONFIG__;
 const actor = {
-  role: 'nurse',
-  accessContext: { patient_visibility: ['demographics'] },
+  role: 'doctor',
+  scope: 'scope',
+  adminAccess: { capabilities: [] },
+  accessContext: {
+    facility_id: 'facility', active_profile: 'hospital',
+    features: ['wards', 'patients', 'appointments', 'admissions', 'nursing', 'emergency'],
+    patient_visibility: ['demographics'],
+  },
 };
+const query = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor }) }));
-
-vi.mock('@/features/dashboards/hooks', () => ({
-  useDashboardModuleGates: () => ({
-    appointmentsEnabled: true,
-    patientChronicleEnabled: true,
-    patientRegistrationEnabled: true,
-    emergencyEncountersEnabled: true,
-    outpatientEncountersEnabled: true,
-  }),
+vi.mock('@/features/auth/useAuthScope', () => ({ useAuthScope: () => actor.scope }));
+vi.mock('../hooks/useCareAreaQueries', () => ({ useClinicOptions: query }));
+vi.mock('@/features/clinics/pages/ClinicWaitingRoomPage', () => ({
+  ClinicWaitingRoomPanel: ({ clinic, clinicId }) => <p>{clinic.name} room {clinicId}</p>,
 }));
 
-vi.mock('@/features/ward-board/hooks', () => ({
-  useWardBoardContext: () => ({
-    data: {
-      assigned_wards: [],
-      can_view_all_wards: false,
-    },
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-}));
-
-vi.mock('@/features/wards/hooks/useWardQueries', () => ({
-  useWards: () => ({
-    data: {
-      results: [
-        {
-          id: 'ward-1',
-          name: 'Medical Ward',
-          code: 'MW',
-        },
-      ],
-    },
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-}));
-
-vi.mock('@/hooks/useOrganization', () => ({
-  useClinics: () => ({
-    data: {
-      results: [
-        {
-          id: 'clinic-1',
-          name: 'General Clinic',
-          code: 'GEN',
-        },
-      ],
-    },
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-}));
-
-vi.mock('@/hooks/useVisitQueries', () => ({
-  useTriageQueue: () => ({
-    data: { results: [] },
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-  useWaitingRoom: () => ({
-    data: [],
-    isLoading: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-}));
-
-vi.mock('@/shared/hooks/usePageMeta', () => ({
-  usePageMeta: () => null,
-}));
-
-function renderCareArea(ui) {
-  return render(<MemoryRouter>{ui}</MemoryRouter>);
+function QueueHost() {
+  const [page, setPage] = useState(null);
+  const [visible, setVisible] = useState(true);
+  return (
+    <>
+      <button onClick={() => setVisible(!visible)}>Switch tab</button>
+      {visible && <OutpatientQueue page={page} onPageChange={setPage} />}
+      <Destination />
+    </>
+  );
 }
 
-describe('care-area identity entry points', () => {
+function Destination() {
+  const location = useLocation();
+  return <output>{location.pathname + location.search}</output>;
+}
+
+describe('direct care-area entry', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    actor.accessContext.features = ['appointments', 'wards', 'admissions'];
-    actor.adminAccess = { capabilities: ['patient.demographics.view', 'ward.view', 'appointment.view', 'appointment.manage', 'admission.manage'] };
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    vi.stubGlobal('__HMS_RUNTIME_CONFIG__', { apiMode: 'rust-v2' });
+    actor.role = 'doctor';
+    actor.scope = 'scope';
+    actor.adminAccess.capabilities = ['patient.demographics.view', 'appointment.view', 'ward.view', 'nursing.task.manage'];
+    query.mockReturnValue({ data: { options: [{ id: 'c1', name: 'Clinic' }] } });
   });
 
-  afterEach(() => {
-    window.__HMS_RUNTIME_CONFIG__ = runtime;
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['/care-areas/outpatient?clinic=c1&unsafe=discard', '/my-work?tab=outpatient&clinic=c1', 'doctor'],
+    ['/care-areas/outpatient?clinic=c1', '/dashboards/reception?tab=waiting-room&clinic=c1', 'receptionist'],
+    ['/care-areas/inpatient', '/my-work?tab=inpatient', 'doctor'],
+    ['/dashboards/inpatient', '/my-work?tab=inpatient', 'doctor'],
+    ['/care-areas/emergency', '/my-work?tab=emergency', 'nurse'],
+    ['/care-areas/outpatient?clinic=c2', '/dashboards/reception?tab=waiting-room&clinic=c2', 'doctor', 'appointment.view'],
+    ['/care-areas/inpatient', '/ward-board', 'doctor', 'ward.view'],
+    ['/dashboards/inpatient', '/ward-board', 'doctor', 'ward.view'],
+  ])('resolves %s directly to %s', async (path, target, role, permission) => {
+    if (permission) actor.adminAccess.capabilities = ['patient.demographics.view', permission];
+    actor.role = role;
+    const route = [...careAreaRoutes, ...dashboardRoutes].find(entry => entry.path === path.split('?')[0]);
+    const Alias = route.component;
+    render(<MemoryRouter initialEntries={[path]}><Suspense>
+      <Routes>
+        <Route path={route.path} element={<Alias {...route.props} />} />
+        <Route path="*" element={<Destination />} />
+      </Routes>
+    </Suspense></MemoryRouter>);
+    expect(await screen.findByText(target)).toBeVisible();
   });
 
-  it('keeps queues available to read-only staff without offering intake or admission work', () => {
-    actor.adminAccess = { capabilities: ['patient.demographics.view', 'ward.view', 'appointment.view'] };
-    renderCareArea(<><OutpatientCareAreaPage /><InpatientCareAreaPage /></>);
-    expect(screen.getByRole('link', { name: 'Waiting room' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Ward Board' })).toBeVisible();
-    expect(screen.queryByRole('link', { name: /Find or register/i })).toBeNull();
-    expect(screen.queryByText('Admission Requests')).toBeNull();
+  it('opens the live queue without a lobby and carries the selected clinic object', () => {
+    render(<MemoryRouter><QueueHost /></MemoryRouter>);
+    expect(screen.getByText('Clinic room c1')).toBeVisible();
   });
 
-  it('routes outpatient intake to Find or Register with clinic scope', () => {
-    renderCareArea(<OutpatientCareAreaPage />);
-
-    expect(screen.getByRole('link', { name: /Find or register/i })).toHaveAttribute(
-      'href',
-      '/patients/find-or-register?intent=outpatient&clinic_id=clinic-1',
-    );
-    expect(screen.queryByRole('combobox')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Waiting room' })).toHaveAttribute('href', '/clinics/clinic-1/waiting-room');
+  it('never silently substitutes another clinic for an unavailable selection', () => {
+    render(<MemoryRouter initialEntries={['/?clinic=missing']}><QueueHost /></MemoryRouter>);
+    expect(screen.getByText(/requested clinic is unavailable/)).toBeVisible();
+    expect(screen.queryByText('Clinic room c1')).toBeNull();
   });
 
-  it('does not silently substitute a different clinic for a stale selection', () => {
-    render(<MemoryRouter initialEntries={['/care-areas/outpatient?clinic=missing']}><OutpatientCareAreaPage /></MemoryRouter>);
-    expect(screen.getByRole('combobox', { name: 'Clinic' })).toBeVisible();
-    expect(screen.queryByRole('link', { name: /Find or register/i })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Waiting room' })).toBeNull();
+  it('restores a selected clinic with its authorized page and drops cursors on a scope change', () => {
+    query.mockImplementation(cursor => cursor ? { data: { options: [
+      { id: 'c2', name: 'Second' }, { id: 'c3', name: 'Third' },
+    ] } } : { data: { options: [{ id: 'c1', name: 'First' }], next: 'more' } });
+    render(<MemoryRouter><QueueHost /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'More clinics' }));
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Third' }));
+    expect(screen.getByText('Third room c3')).toBeVisible();
+    const toggle = screen.getByRole('button', { name: 'Switch tab' });
+    fireEvent.click(toggle);
+    expect(screen.queryByText('Third room c3')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText('Third room c3')).toBeVisible();
+    expect(screen.getByText('/?clinic=c3')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    actor.scope = 'another-facility';
+    fireEvent.click(toggle);
+    expect(query).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByText('Third room c3')).toBeNull();
+    expect(screen.getByText(/requested clinic is unavailable/)).toBeVisible();
   });
 
-  it('routes inpatient ward intake to Find or Register with ward scope', () => {
-    renderCareArea(<InpatientCareAreaPage />);
-
-    expect(screen.getByRole('link', { name: /Find or register/i })).toHaveAttribute(
-      'href',
-      '/patients/find-or-register?intent=inpatient&ward_id=ward-1',
-    );
-  });
-
-  it('routes emergency walk-in intake to Find or Register with emergency intent', () => {
-    actor.adminAccess.capabilities.push('nursing.task.manage');
-    actor.accessContext.features = ['appointments', 'wards', 'admissions', 'emergency'];
-    renderCareArea(<EmergencyCareAreaPage />);
-
-    expect(screen.getByText('Add Walk-In')).toBeInTheDocument();
-    expect(screen.queryByText('Emergency Encounters')).toBeNull();
-    expect(screen.getByRole('link', { name: /Start/i })).toHaveAttribute(
-      'href',
-      '/patients/find-or-register?intent=emergency',
-    );
-  });
-
-  it('offers the emergency list only with encounter read access', () => {
-    actor.adminAccess.capabilities.push('nursing.task.manage', 'encounter.view');
-    actor.accessContext.features.push('emergency', 'encounters');
-    renderCareArea(<EmergencyCareAreaPage />);
-    expect(screen.getByRole('link', { name: 'Open list Emergency Encounters' })).toHaveAttribute('href', '/encounters?tab=emergency');
-  });
-
-  it('does not offer emergency walk-in intake to staff with only inpatient nursing access', () => {
-    actor.adminAccess.capabilities.push('nursing.task.manage');
-    actor.accessContext.features = ['nursing'];
-    renderCareArea(<EmergencyCareAreaPage />);
-    expect(screen.queryByText('Add Walk-In')).toBeNull();
+  it('supports bounded navigation through clinic pages', () => {
+    query.mockImplementation(cursor => cursor ? { data: { options: [{ id: 'c2', name: 'Second' }] } } :
+      { data: { options: [], next: 'more' } });
+    render(<MemoryRouter><QueueHost /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'More clinics' }));
+    expect(screen.getByText('Second room c2')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous clinics' }));
+    expect(screen.queryByText('Second room c2')).toBeNull();
   });
 });

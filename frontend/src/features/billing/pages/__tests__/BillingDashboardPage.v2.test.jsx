@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BillingDashboardPage from '../BillingDashboardPage';
 
 const fixture = vi.hoisted(() => ({ open: vi.fn(), session: null }));
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'cashier' } }) }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'cashier', adminAccess: { capabilities: fixture.grants } } }) }));
 vi.mock('@/features/billing/hooks', () => ({
   useBillingDashboardMetrics: () => ({ data: {} }),
-  useRecentInvoices: () => ({ data: [] }),
+  useRecentInvoices: () => fixture.invoices,
   useRecentPayments: () => ({ data: [] }),
   useActiveFacilityBillingSettings: () => ({}),
   useCurrentCashSession: () => fixture.session,
@@ -33,11 +33,34 @@ describe('Billing dashboard cash session', () => {
   beforeEach(() => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     fixture.open.mockReset();
+    fixture.grants = ['billing.view', 'billing.manage'];
+    fixture.invoices = { data: [] };
     fixture.session = { data: { session: null } };
   });
 
   afterEach(() => {
     delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it('keeps a read-only overview free of drawer writes, invoice creation and duplicate workspace links', () => {
+    fixture.grants = ['billing.view'];
+    renderDashboard();
+    expect(screen.getByText('No open cash session')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'New Invoice' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Session' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'More billing tools' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the cash drawer and other work available if recent invoices fail', async () => {
+    fixture.invoices = { error: new Error('internal detail'), refetch: vi.fn() };
+    renderDashboard();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Recent invoices unavailable');
+    expect(screen.queryByText('No recent invoices')).not.toBeInTheDocument();
+    expect(screen.getByText('No recent payments')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open Session' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(fixture.invoices.refetch).toHaveBeenCalledOnce();
   });
 
   it('requires an explicit drawer and a valid float before opening a session', async () => {

@@ -121,9 +121,12 @@ Before stopping production writers, verify that the existing private
 configuration sets `HMS_ACCOUNT_SETUP_DELIVERY_WEBHOOK_URL` to an approved
 HTTPS endpoint. The API requires it at startup. Upgrade the committed
 reconciliation witness schema (`202612170081`) through service write guards
-(`202612170082`), staff service assignments (`202612170083`) and the Chronicle
-access policy (`202612210084`). Restart writers only after the migrator
-confirms the matching runtime epoch. Facilities without a saved policy start
+(`202612170082`), staff service assignments (`202612170083`), the Chronicle
+access policy (`202612210084`), observation rounds (`202612210085`),
+monitoring plans (`202612210086`) and staff workspace roles (`202612210087`).
+Restart writers only after the migrator confirms `202612210087`. If an
+upgrade from 085 stops at 086, keep both the old and new writers stopped
+until the schema matches the recovery release. Facilities without a saved policy start
 with **Require care team** off, including after an upgrade. Saved choices persist.
 If a development database already contains the unpublished 079 or 080
 migration, review its history separately. Do not edit its migration records

@@ -77,10 +77,13 @@ it('only warms the matching selection on drawer Chronicle shortcuts', () => {
   }
   expect(cancel).toHaveBeenCalledTimes(links.length);
   start.mockClear();
-  useWardBoardPatient.mockReturnValue({ data: { patient_id: 'another-patient', tasks: [] } });
+  useWardBoardPatient.mockReturnValue({ data: { patient_id: 'another-patient', tasks: [{ title: 'Previous row task' }] } });
   view.rerender(<MemoryRouter><ExpandedPatientDetailPanel patient={patient} /></MemoryRouter>);
   fireEvent.focus(screen.getByRole('link', { name: 'Patient Chronicle' }));
   expect(start).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Unable to confirm tasks');
+  expect(screen.queryByText('Previous row task')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Patient Chronicle' }).getAttribute('href')).not.toContain('another-patient');
   useWardBoardPatient.mockReturnValue({ isError: true });
   view.rerender(<MemoryRouter><ExpandedPatientDetailPanel patient={patient} /></MemoryRouter>);
   fireEvent.focus(screen.getByRole('link', { name: 'Patient Chronicle' }));

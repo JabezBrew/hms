@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { dashboardsApi } from '@/features/dashboards/api';
 import { useAuth } from '@/lib/auth';
+import { useAuthScope } from '@/features/auth/useAuthScope';
 import { dashboardSnapshotInterval } from '@/features/dashboards/hooks/realtimePatchesLiveUpdates';
 import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { useDoctorDashboardLiveUpdates } from '@/features/dashboards/hooks/useDoctorDashboardLiveUpdates';
@@ -13,8 +14,7 @@ const dashboardKeyFactory = createKeyFactory('dashboards');
 export const dashboardKeys = {
   all: dashboardKeyFactory.all,
   inpatient: () => keyWith('dashboards', 'inpatient'),
-  receptionist: () => keyWith('dashboards', 'receptionist'),
-  admin: () => keyWith('dashboards', 'admin'),
+  receptionist: (...scope) => keyWith('dashboards', 'receptionist', ...scope),
   adminV2Base: () => keyWith('dashboards', 'admin-v2'),
   adminV2Root: (filters) => keyWith('dashboards', 'admin-v2', 'root', { filters }),
   adminV2Capacity: (filters) => keyWith('dashboards', 'admin-v2', 'capacity', { filters }),
@@ -70,33 +70,17 @@ export function useInpatientDashboard(options = {}) {
  * @param {Object} options - Additional query options
  * @returns {Object} Query result
  */
-export function useReceptionistDashboard(options = {}) {
-  const { facilityCode } = useAuth();
+export function useReceptionistDashboard({ reads, ...options } = {}) {
+  const { facilityCode, user } = useAuth();
+  const scope = useAuthScope(user);
   return useQuery({
-    queryKey: dashboardKeys.receptionist(),
-    queryFn: ({ signal }) => dashboardsApi.getReceptionistDashboard({ signal }),
     refetchInterval: DEFAULT_REFETCH_INTERVAL,
     refetchIntervalInBackground: false,
     staleTime: 10000,
     ...options,
-    enabled: (options.enabled ?? true) && Boolean(facilityCode),
-  });
-}
-
-/**
- * Get admin dashboard data with real-time polling
- * @param {Object} options - Additional query options
- * @returns {Object} Query result
- */
-export function useAdminDashboard(options = {}) {
-  const { facilityCode } = useAuth();
-  return useQuery({
-    queryKey: dashboardKeys.admin(),
-    queryFn: ({ signal }) => dashboardsApi.getAdminDashboard({ signal }),
-    refetchInterval: DEFAULT_REFETCH_INTERVAL,
-    refetchIntervalInBackground: false,
-    staleTime: 10000,
-    ...options,
+    queryKey: dashboardKeys.receptionist(scope, reads),
+    queryFn: ({ signal }) => dashboardsApi.getReceptionistDashboard({ signal, reads }),
+    placeholderData: undefined,
     enabled: (options.enabled ?? true) && Boolean(facilityCode),
   });
 }

@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WalkInCheckInDialog } from '../components/WalkInCheckInDialog';
-import ClinicWaitingRoomPage from '../pages/ClinicWaitingRoomPage';
+import ClinicWaitingRoomPage, { ClinicWaitingRoomPanel } from '../pages/ClinicWaitingRoomPage';
 import { TriageAssignDialog } from '@/components/visits/TriageAssignDialog';
 import { appointmentsApi } from '@/features/appointments/api';
 import { clinicsApi } from '@/features/clinics/api';
@@ -14,6 +14,7 @@ const adminHookState = vi.hoisted(() => ({
   onDuty: { data: [], isLoading: false },
 }));
 const visitHookState = vi.hoisted(() => ({
+  user: { role: 'admin' },
   waitingRoom: [],
 }));
 
@@ -40,7 +41,7 @@ vi.mock('@/components/ui/select', () => ({
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
     facilityCode: 'HMS',
-    user: { role: 'admin' },
+    user: visitHookState.user,
   }),
 }));
 
@@ -96,6 +97,11 @@ vi.mock('@/lib/api/staff', () => ({
   },
 }));
 
+function VisitTarget() {
+  const { pathname, search } = useLocation();
+  return <output>{pathname}{search}</output>;
+}
+
 function renderWithQuery(ui, route = '/') {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -116,6 +122,7 @@ function renderWithQuery(ui, route = '/') {
 describe('clinic Rust V2 read callers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    visitHookState.user = { role: 'admin' };
     clinicsApi.get.mockResolvedValue({
       id: 'clinic-1',
       name: 'General Clinic',
@@ -126,6 +133,96 @@ describe('clinic Rust V2 read callers', () => {
     adminHookState.departments = { data: [], isLoading: false };
     adminHookState.onDuty = { data: [], isLoading: false };
     visitHookState.waitingRoom = [];
+  });
+
+  afterEach(() => {
+    delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it.each([true, false])('uses active clinic context for walk-in and queue actions when appointment management is %s', async (manage) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    visitHookState.user = {
+      role: 'receptionist',
+      accessContext: { features: ['patients', 'appointments', 'encounters'], patient_visibility: ['demographics'] },
+      adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view', ...(manage ? ['appointment.manage'] : [])] },
+    };
+    visitHookState.waitingRoom = [{
+      id: 'visit-a', visit_status: 'waiting', patient_id: 'patient-a', patient_name: 'Synthetic visit',
+    }, {
+      id: 'visit-b', visit_status: 'called', patient_id: 'patient-b', patient_name: 'Synthetic arrival',
+    }];
+    renderWithQuery(<ClinicWaitingRoomPanel clinicId="clinic-1" clinic={{ id: 'clinic-1', name: 'General Clinic' }} />);
+    expect(screen.getByRole('heading', { name: 'General Clinic Waiting Room', level: 2 })).toBeVisible();
+    expect(clinicsApi.get).not.toHaveBeenCalled();
+    const registration = screen.queryByRole('link', { name: 'Register / Walk-In' });
+    if (manage) {
+      expect(registration).toHaveAttribute('href', '/patients/find-or-register?intent=outpatient&clinic_id=clinic-1');
+      expect(screen.getByRole('button', { name: 'Room Patient' })).toBeEnabled();
+    } else {
+      expect(registration).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Room Patient' })).toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: /Start Consultation|Add Note|Record Vitals/ })).toBeNull();
+  });
+
+  it('takes reception directly to Profile without a clinical visit or clinical actions', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    visitHookState.user = {
+      role: 'receptionist',
+      accessContext: {
+        facility_id: 'facility', features: ['patients', 'appointments', 'encounters', 'nursing'],
+        patient_visibility: ['demographics', 'full_clinical'],
+      },
+      adminAccess: { capabilities: ['appointment.view', 'patient.demographics.view', 'encounter.manage',
+        'nursing.task.manage', 'clinical_documentation.view', 'clinical_documentation.manage'] },
+    };
+    visitHookState.waitingRoom = [{
+      id: 'visit', visit_status: 'called', patient_id: 'opaque', patient_name: 'Synthetic arrival',
+      encounter_id: 'private-encounter', notes: 'Private note', diagnosis: 'Private diagnosis',
+    }];
+    renderWithQuery(
+      <Routes>
+        <Route path="/" element={<ClinicWaitingRoomPanel clinicId="clinic-1" clinic={{ id: 'clinic-1', name: 'General Clinic' }} />} />
+        <Route path="/patients/:id/profile" element={<VisitTarget />} />
+      </Routes>,
+    );
+    expect(screen.queryByText(/Start Consultation|Private|Add Note|Record Vitals/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Synthetic arrival' }));
+    expect(screen.getByRole('status').textContent).toBe('/patients/opaque/profile');
+  });
+
+  it('preserves the selected clinic and visit on the standalone clinical queue', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    visitHookState.user = {
+      id: 'clinician',
+      role: 'doctor',
+      accessContext: {
+        facility_id: 'facility-a',
+        active_profile: 'hospital',
+        features: ['patients', 'appointments', 'encounters'],
+        patient_visibility: ['demographics', 'full_clinical'],
+      },
+      adminAccess: { capabilities: [
+        'appointment.view', 'appointment.manage', 'patient.demographics.view', 'encounter.manage',
+        'clinical_documentation.view', 'clinical_documentation.manage',
+      ] },
+    };
+    visitHookState.waitingRoom = [{
+      id: 'visit-a', visit_status: 'called', patient_id: 'patient-a', encounter_id: 'encounter-a', patient_name: 'Synthetic visit',
+    }];
+    renderWithQuery(
+      <Routes>
+        <Route path="/clinics/:clinicId/waiting-room" element={<ClinicWaitingRoomPage />} />
+        <Route path="/patients/:id" element={<VisitTarget />} />
+      </Routes>,
+      '/clinics/clinic-1/waiting-room?visit=visit-a',
+    );
+    expect(await screen.findByRole('link', { name: 'Register / Walk-In' })).toHaveAttribute('href', '/patients/find-or-register?intent=outpatient&clinic_id=clinic-1');
+    expect(screen.getByRole('heading', { level: 1, name: 'General Clinic Waiting Room' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Start Consultation' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Record Vitals' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Note' }));
+    expect(screen.getByRole('status')).toHaveTextContent('/patients/patient-a?action=add_note&visit=encounter-a');
   });
 
   it('threads React Query AbortSignal into clinic waiting room detail reads', async () => {

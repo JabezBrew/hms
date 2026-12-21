@@ -1,14 +1,24 @@
 "use client"
 
 import XIcon from 'lucide-react/dist/esm/icons/x.js';
-import { forwardRef } from "react"
+import { createContext, forwardRef, useContext, useId } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 
 import { usePortalVisible } from "@/contexts/PortalVisibility"
 import { cn } from "@/lib/utils"
 
-const Dialog = forwardRef((props, ref) => {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} ref={ref} />;
+import { ModalLayer, UI_Z_INDEX } from "./zIndex"
+import { SlideOverSurface } from "./SlideOverSurface"
+import { modalOverlay, modalSurface, modalTitle } from "./modal-styles"
+
+const SplitDialog = createContext(false)
+
+const Dialog = forwardRef(({ split = false, modal = true, ...props }, ref) => {
+  return (
+    <SplitDialog.Provider value={split}>
+      <DialogPrimitive.Root data-slot="dialog" {...props} modal={!split && modal} ref={ref} />
+    </SplitDialog.Provider>
+  );
 });
 Dialog.displayName = "Dialog";
 
@@ -32,36 +42,73 @@ const DialogOverlay = forwardRef(({ className, ...props }, ref) => {
   return (
       <DialogPrimitive.Overlay
           data-slot="dialog-overlay"
-          className={cn(
-              "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-foreground/30 backdrop-blur-[2px]",
-              className
-          )}
+          className={cn(modalOverlay, className, UI_Z_INDEX.MODAL)}
           {...props}
           ref={ref} />
   );
 });
 DialogOverlay.displayName = "DialogOverlay";
 
-const DialogContent = forwardRef(({ className, overlayClassName, children, ...props }, ref) => {
+// Radix cycles Tab even in non-modal dialogs. Use the same content element
+// but let native tab order cross the split, including Shift+Tab to the chart.
+const SplitSurface = forwardRef(function SplitSurface({ onPanelKeyDown, onKeyDown, ...props }, ref) {
   return (
-      <DialogPortal data-slot="dialog-portal">
-        <DialogOverlay className={overlayClassName} />
-        <DialogPrimitive.Content
-            data-slot="dialog-content"
-            className={cn(
-                "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[20px] border border-border p-6 shadow-[var(--shadow-card)] duration-200 sm:max-w-lg",
-                className
-            )}
-            {...props}
-            ref={ref}>
-          {children}
-          <DialogPrimitive.Close
-              className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
-        </DialogPrimitive.Content>
-      </DialogPortal>
+    <div {...props} ref={ref} onKeyDown={event => {
+      onPanelKeyDown?.(event)
+      if (event.key !== "Tab") onKeyDown?.(event)
+    }} />
+  )
+})
+
+const DialogContent = forwardRef(({
+  className, overlayClassName, children, widthKey, onInteractOutside, onEscapeKeyDown, onKeyDown, ...props
+}, ref) => {
+  const split = useContext(SplitDialog)
+  const splitId = useId()
+  const content = (
+    <ModalLayer.Provider value={!split}>
+      {children}
+      <DialogPrimitive.Close
+        data-slot="dialog-close"
+        className="absolute top-3 right-3 flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus:outline-hidden disabled:pointer-events-none">
+        <XIcon className="size-4" aria-hidden="true" />
+        <span className="sr-only">Close</span>
+      </DialogPrimitive.Close>
+    </ModalLayer.Provider>
+  )
+  return (
+    <DialogPortal>
+      {!split && <DialogOverlay className={overlayClassName} />}
+      <DialogPrimitive.Content
+        data-slot="dialog-content"
+        className={cn(
+          split ? "gap-4 p-6" : modalSurface,
+          className,
+          split ? UI_Z_INDEX.SLIDE_OVER : UI_Z_INDEX.MODAL
+        )}
+        {...props}
+        asChild={split}
+        onKeyDown={split ? undefined : onKeyDown}
+        data-chronicle-split={split ? splitId : undefined}
+        aria-modal={split ? undefined : props["aria-modal"]}
+        onEscapeKeyDown={event => {
+          // Radix listens on document. An Escape in the adjacent chart belongs to it.
+          if (split && (event.repeat || event.isComposing ||
+            event.target.closest?.('[data-chronicle-split]')?.dataset.chronicleSplit !== splitId)) {
+            event.preventDefault()
+            return
+          }
+          onEscapeKeyDown?.(event)
+        }}
+        onInteractOutside={event => {
+          onInteractOutside?.(event)
+          // Cancel Radix dismissal only. The adjacent chart still gets the interaction.
+          if (split) event.preventDefault()
+        }}
+        ref={ref}>
+        {split ? <SlideOverSurface as={SplitSurface} widthKey={widthKey} onPanelKeyDown={onKeyDown}>{content}</SlideOverSurface> : content}
+      </DialogPrimitive.Content>
+    </DialogPortal>
   );
 });
 DialogContent.displayName = "DialogContent";
@@ -70,7 +117,7 @@ const DialogHeader = forwardRef(({ className, ...props }, ref) => {
   return (
       <div
           data-slot="dialog-header"
-          className={cn("flex flex-col gap-2 text-center sm:text-left", className)}
+          className={cn("flex flex-col gap-2 pr-8 text-center sm:text-left", className)}
           {...props}
           ref={ref} />
   );
@@ -92,7 +139,7 @@ const DialogTitle = forwardRef(({ className, ...props }, ref) => {
   return (
       <DialogPrimitive.Title
           data-slot="dialog-title"
-          className={cn("font-display text-xl leading-snug text-foreground", className)}
+          className={cn(modalTitle, className)}
           {...props}
           ref={ref} />
   );
@@ -121,4 +168,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  SplitSurface,
 }

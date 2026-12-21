@@ -30,6 +30,8 @@ import {
   stepFieldsByKey,
 } from './staffForm.utils';
 
+const rustDefaults = { ...defaultValues, user_type: 'automatic' };
+
 const PRACTITIONER_FIELDS = ['license_number', 'specialization', 'qualification'];
 
 const getFieldsForStep = (stepKey) => stepFieldsByKey[stepKey] || [];
@@ -43,9 +45,10 @@ const StaffForm = ({ onSuccess }) => {
 
   const [activeStep, setActiveStep] = useState('identity');
 
+  const initialValues = includePersonalDetails ? defaultValues : rustDefaults;
   const form = useForm({
     resolver: zodResolver(includePersonalDetails ? staffFormSchema : rustStaffFormSchema),
-    defaultValues,
+    defaultValues: initialValues,
   });
 
   const { data: departmentUnits = [], isLoading: isDepartmentsLoading } = useClinicalUnits({
@@ -163,7 +166,7 @@ const StaffForm = ({ onSuccess }) => {
       const response = await registerStaffMutation.mutateAsync(payload);
       const responseData = response?.data !== undefined ? response.data : response;
 
-      form.reset(defaultValues);
+      form.reset(initialValues);
       setShowValidation(false);
       setActiveStep(stepKeys[0]);
 
@@ -175,7 +178,7 @@ const StaffForm = ({ onSuccess }) => {
     } finally {
       setIsLoading(false);
     }
-  }, [departmentNameById, form, includePersonalDetails, onSuccess, registerStaffMutation, stepKeys]);
+  }, [departmentNameById, form, includePersonalDetails, initialValues, onSuccess, registerStaffMutation, stepKeys]);
 
   const onFormSubmit = useCallback(async (values) => {
     if (activeStep !== 'review') {

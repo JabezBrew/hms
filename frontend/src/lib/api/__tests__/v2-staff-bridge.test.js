@@ -423,6 +423,22 @@ describe('Rust V2 staff bridge', () => {
     });
   });
 
+  it('keeps workspace selection separate from credentials and sends an explicit automatic reset', async () => {
+    const result = role => new Response(JSON.stringify({ data: {
+      id: 'staff-1', workspace_role: role, practitioner_profile: null,
+    } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    globalThis.fetch.mockResolvedValueOnce(result('store_keeper'))
+      .mockResolvedValueOnce(result(null)).mockResolvedValueOnce(result(null));
+    const member = await staffApi.createStaff({ email: 'test@example.test', workspace_role: 'store_keeper' });
+    expect(member.workspace_role).toBe('store_keeper');
+    expect(member.user_type).toBe('staff');
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ workspace_role: 'store_keeper' });
+    await staffApi.updateStaff('staff-1', { workspace_role: 'automatic' });
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ workspace_role: 'automatic' });
+    await staffApi.createStaff({ email: 'other@example.test', workspace_role: 'automatic' });
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).not.toHaveProperty('workspace_role');
+  });
+
   it('strips server-managed staff onboarding fields from the legacy fallback payload', async () => {
     globalThis.window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
     apiClient.post.mockResolvedValueOnce({ id: 'legacy-staff-1' });

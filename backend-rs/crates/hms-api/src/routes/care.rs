@@ -24,6 +24,10 @@ pub fn routes() -> Router<AppState> {
             get(care::list_appointments).post(care::create_appointment),
         )
         .route(
+            "/api/v2/appointments/upcoming",
+            get(care::upcoming_appointments),
+        )
+        .route(
             "/api/v2/appointments/search",
             post(care::search_appointments),
         )

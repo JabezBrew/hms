@@ -184,9 +184,9 @@ export function WaitlistRows({ entries, isLoading, onPromote, targetEntryId, emp
                 {entry.service || 'Service unspecified'}
               </p>
             </div>
-            <Button variant="outline" size="sm" onClick={() => onPromote(entry)}>
+            {onPromote && <Button variant="outline" size="sm" onClick={() => onPromote(entry)}>
               Promote
-            </Button>
+            </Button>}
           </div>
         );
       })}

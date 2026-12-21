@@ -1,4 +1,4 @@
-import { v2Api } from '@/lib/api/v2/client';
+import { v2Api, v2ApiWithReadDenial } from '@/lib/api/v2/client';
 import { acknowledgeWriteResponse, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
 const validId = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -66,8 +66,9 @@ export const fluidApi = {
   },
   async get(id, { signal, expected } = {}) { const row = observation((await v2Api.getFluidObservationById({ id }, { signal }))?.data); if (row.id !== id || (expected && ['patient_id', 'admission_case_id', 'root_entry_id'].some((key) => row[key] !== expected[key]))) throw new Error('The observation identity and selected clinical scope could not be confirmed.'); return row; },
   async history(id, cursor, { signal, expected } = {}) { return page(await v2Api.getFluidObservationHistory({ id }, { query: { limit: 25, ...(cursor ? { cursor } : {}) }, signal }), (value) => { const row = observation(value); if (expected && ['patient_id', 'admission_case_id', 'root_entry_id'].some((key) => row[key] !== expected[key])) throw new Error('The observation history scope could not be confirmed.'); return row; }); },
-  async summary(query, { signal } = {}) {
-    const value = (await v2Api.getFluidObservationSummary({ query, signal }))?.data;
+  async summary(query, { signal, onReadDenied } = {}) {
+    const client = onReadDenied ? v2ApiWithReadDenial(onReadDenied) : v2Api;
+    const value = (await client.getFluidObservationSummary({ query, signal }))?.data;
     if (!integer(value?.entry_count) || !integer(value.total_intake_ml) || !integer(value.total_output_ml) || value.net_ml !== value.total_intake_ml - value.total_output_ml || !Array.isArray(value.intake_breakdown) || !Array.isArray(value.output_breakdown)) throw new Error('Complete fluid totals could not be confirmed.'); return value;
   },
   create(payload, { signal } = {}) { return write(() => v2Api.postFluidObservation(payload, { signal }), (v) => receipt(v, payload.client_request_id, 'created')); },

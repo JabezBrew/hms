@@ -70,6 +70,20 @@ class CheckArchitectureTests(unittest.TestCase):
             self.assertIn("frontend-pages-thin", rules)
             self.assertIn("frontend-chronicle-placement", rules)
 
+    def test_rejects_local_slide_over_geometry_but_allows_shared_panels_and_floating_controls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            panel = repo / "frontend/src/features/example/Work.jsx"
+            panel.parent.mkdir(parents=True)
+            panel.write_text("""<div className="fixed inset-y-0 right-0 flex" />
+<aside className={cn('right-0 fixed top-0 bottom-0')} />
+<SlideOver title="Work" open />
+<button className="fixed bottom-0 right-0" />""", encoding="utf-8")
+            violations = arch.check_frontend_contracts(repo)
+            self.assertEqual([(v.rule, v.line) for v in violations], [
+                ("frontend-shared-slide-over", 1), ("frontend-shared-slide-over", 2),
+            ])
+
     def test_catches_broken_agents_md_reference(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

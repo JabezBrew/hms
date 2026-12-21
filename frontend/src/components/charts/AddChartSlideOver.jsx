@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 /**
  * AddChartSlideOver - Chronicle-styled slide-over for assigning charts to patients
@@ -51,27 +52,17 @@ const AddChartSlideOver = ({
   const admissionId = admission?.id || 'no-admission';
   const contentKey = `${patientId}:${encounterId}:${admissionId}:${allHistory ? 'all' : 'scoped'}`;
 
+  if (!open) return null;
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
-    >
-      {open ? (
-        <AddChartSlideOverContent
-          key={contentKey}
-          onClose={onClose}
-          patient={patient}
-          encounter={encounter}
-          admission={admission}
-          allHistory={allHistory}
-          onChartAssigned={onChartAssigned}
-        />
-      ) : null}
-    </div>
+    <AddChartSlideOverContent
+      key={contentKey}
+      onClose={onClose}
+      patient={patient}
+      encounter={encounter}
+      admission={admission}
+      allHistory={allHistory}
+      onChartAssigned={onChartAssigned}
+    />
   );
 };
 
@@ -209,11 +200,10 @@ function AddChartTemplateSelectionStep({
         </div>
       ) : (
         <div className="grid gap-3">
-          {filteredTemplates.map((template, index) => (
+          {filteredTemplates.map((template) => (
             <ChartTemplateCard
               key={template.id}
               template={template}
-              index={index}
               onSelect={onSelectTemplate}
               showActions={false}
               selected={selectedTemplate?.id === template.id}
@@ -456,7 +446,7 @@ function AddChartSlideOverContent({
   };
 
   return (
-    <>
+    <SlideOver widthKey="assignChart" open customLayout title="Assign chart" onClose={createMutation.isPending ? undefined : onClose} size="wide">
       <AddChartHeader
         patientName={patientName}
         scopeContextLabel={scopeContextLabel}
@@ -504,7 +494,7 @@ function AddChartSlideOverContent({
         onClose={onClose}
         onSubmit={handleSubmit}
       />
-    </>
+    </SlideOver>
   );
 }
 

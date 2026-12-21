@@ -24,7 +24,7 @@ import { subscribeServerClockDenials } from '@/shared/lib/serverClock';
 import { clockToken, clockNetwork, clockObservation, databaseNow } from '@/features/auth/__tests__/clock-fixtures';
 import { featureRoutes } from '@/app/routes/featureRoutes';
 import { renderRoutes } from '@/app/routes/renderRoutes';
-import { ROUTE_LAYOUTS, SIDEBARS } from '@/app/routes/routeTypes';
+import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { AppSidebar } from '@/components/layout/sidebar';
 import LabCatalogAdministrationPage from '../LabCatalogAdministrationPage';
@@ -130,7 +130,7 @@ function mount(path = '/laboratory/catalog-administration/tests', composite = fa
   const route = featureRoutes.find(row => row.path === '/laboratory/catalog-administration/*');
   const auth = () => ({ user, isAuthenticated: true, ...(definitionWorkflow ? { sessionReady: true, getSessionBudget: () => ({ remaining: 600_000, localRemaining: 600_000, checking: false }) } : {}) });
   const authoritativeTree = () => <AuthContext.Provider value={{ user, isAuthenticated: true, sessionReady: true }}><QueryClientProvider client={client}><HelmetProvider><MemoryRouter initialEntries={[path]}><NetworkAccessBoundary><BreadcrumbProvider>{probe && <CatalogReadinessProbe />}<Suspense fallback={<p>Loading lab workspace</p>}><Routes><Route path="/laboratory/catalog-administration/*" element={<LabCatalogAdministrationPage />} /></Routes></Suspense></BreadcrumbProvider></NetworkAccessBoundary></MemoryRouter></HelmetProvider></QueryClientProvider></AuthContext.Provider>;
-  const tree = () => <AuthContext.Provider value={auth()}><QueryClientProvider client={client}><ReadOnlyModeProvider network={{ confirmed: true, decision }}><HelmetProvider><MemoryRouter initialEntries={[path]}><BreadcrumbProvider>{probe && <CatalogReadinessProbe />}{composite && <SidebarProvider><AppSidebar sidebar={SIDEBARS.LABORATORY} /></SidebarProvider>}<Suspense fallback={<p>Loading lab workspace</p>}><Routes>{composite ? renderRoutes([{ ...route, layout: ROUTE_LAYOUTS.BARE }]) : <Route path="/laboratory/catalog-administration/*" element={<LabCatalogAdministrationPage />} />}<Route path="/feature-unavailable" element={<p>Unexpected global feature denial</p>} /><Route path="/unauthorized" element={<p>Current route authority unavailable</p>} /></Routes></Suspense></BreadcrumbProvider></MemoryRouter></HelmetProvider></ReadOnlyModeProvider></QueryClientProvider></AuthContext.Provider>;
+  const tree = () => <AuthContext.Provider value={auth()}><QueryClientProvider client={client}><ReadOnlyModeProvider network={{ confirmed: true, decision }}><HelmetProvider><MemoryRouter initialEntries={[path]}><BreadcrumbProvider>{probe && <CatalogReadinessProbe />}{composite && <SidebarProvider><AppSidebar /></SidebarProvider>}<Suspense fallback={<p>Loading lab workspace</p>}><Routes>{composite ? renderRoutes([{ ...route, layout: ROUTE_LAYOUTS.BARE }]) : <Route path="/laboratory/catalog-administration/*" element={<LabCatalogAdministrationPage />} />}<Route path="/feature-unavailable" element={<p>Unexpected global feature denial</p>} /><Route path="/unauthorized" element={<p>Current route authority unavailable</p>} /></Routes></Suspense></BreadcrumbProvider></MemoryRouter></HelmetProvider></ReadOnlyModeProvider></QueryClientProvider></AuthContext.Provider>;
   const content = () => authoritative ? authoritativeTree() : tree();
   const view = render(content()); return { ...view, update: () => view.rerender(content()) };
 }
@@ -282,7 +282,11 @@ it.each(['capability', 'feature'])('removes composite route/sidebar protected co
   const view = mount(`/laboratory/catalog-administration/tests/${testId}`, true); await screen.findByRole('button', { name: 'Review availability' });
   if (field === 'capability') user = { ...user, adminAccess: { capabilities: [] }, accessContext: { ...user.accessContext, permission_version: 2 } };
   else user = { ...user, accessContext: { ...user.accessContext, features: [] } };
-  view.update(); await screen.findByText(field === 'capability' ? 'Current route authority unavailable' : 'Catalog administration unavailable'); expect(screen.queryByRole('link', { name: 'Catalog administration' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Review availability' })).not.toBeInTheDocument(); expect(writes).toHaveLength(0);
+  view.update();
+  await screen.findByText('Current route authority unavailable');
+  expect(screen.queryByRole('link', { name: 'Catalog administration' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Review availability' })).not.toBeInTheDocument();
+  expect(writes).toHaveLength(0);
 });
 
 it('reactively masks retained catalog readiness and exact review after an unrelated real403 without changing provider input', async () => {

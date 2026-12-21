@@ -6,7 +6,7 @@
 }
 .lab-compare-trigger,
 .lab-compare-footer button,
-.lab-compare-dialog [role="alert"] button {
+.lab-comparison [role="alert"] button {
   display: inline-flex;
   align-items: center;
   gap: .25rem;
@@ -20,16 +20,14 @@
 .lab-compare-footer button:hover { text-decoration: underline; }
 @media (pointer: coarse) { .lab-compare-trigger { min-height: 2.5rem; } }
 
-.lab-compare-dialog[data-slot] {
-  grid-template-columns: minmax(0, 1fr);
+.lab-comparison {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   gap: .5rem;
-  width: min(94vw, 44rem);
-  max-width: 94vw;
-  max-height: 90dvh;
-  overflow: auto;
-  overflow-wrap: anywhere;
 }
-.lab-compare-dialog h2 { padding-right: 2rem; }
+.timeline-window[data-resized] .lab-comparison { height: 100%; }
+.timeline-window[data-resized] .lab-compare-scroll { max-height: none; min-height: 8rem; flex: 1; }
 .lab-compare-scroll {
   margin-top: .5rem;
   min-width: 0;
@@ -87,13 +85,10 @@
   font-size: .8125rem;
   color: var(--muted-foreground);
 }
-@media (max-width: 36rem) {
-  .lab-compare-dialog[data-slot] { padding: 1rem; }
+@container reader (max-width: 36rem) {
   .lab-compare-scroll :is(th, td) { padding: .5rem .3125rem; font-size: .8125rem; }
 }
 
 .lab-compare-footer button:disabled { color: var(--muted-foreground); cursor: default; }
 .lab-compare-paging { display: flex; gap: .625rem; }
 .lab-compare-paging button { min-height: 2rem; }
-.lab-compare-dialog:has(th:nth-child(3)):not(:has(th:nth-child(4))) { width: min(94vw, 35rem); }
-.lab-compare-dialog:has(th):not(:has(th:nth-child(3))) { width: min(94vw, 28rem); }

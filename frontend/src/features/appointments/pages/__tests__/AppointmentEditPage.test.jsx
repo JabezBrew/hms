@@ -7,11 +7,19 @@ import { toast } from 'sonner';
 import { appointmentsApi } from '../../api';
 import { seriesApi } from '../../series/api';
 import { appointmentKeys } from '../../hooks/useAppointmentQueries';
+import AppointmentList from '../../components/appointment-list/AppointmentList';
 import AppointmentEditPage from '../AppointmentEditPage';
 import AppointmentDetailPage from '../AppointmentDetailPage';
 
+const actor = vi.hoisted(() => ({
+  adminAccess: { capabilities: [] },
+  accessContext: { features: ['appointments'], patient_visibility: ['demographics'] },
+}));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor }) }));
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ isReadOnly: false }) }));
+vi.mock('@/components/patients/PatientContextPanel', () => ({ default: () => null }));
 vi.mock('../../api', () => ({
-  appointmentsApi: { getAppointment: vi.fn(), getAvailableSlots: vi.fn(), updateAppointment: vi.fn() },
+  appointmentsApi: { getAppointments: vi.fn(), getAppointment: vi.fn(), getAvailableSlots: vi.fn(), updateAppointment: vi.fn() },
 }));
 vi.mock('../../series/api', () => ({ seriesApi: { get: vi.fn() } }));
 vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
@@ -51,6 +59,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 300_000 } } });
+  actor.adminAccess.capabilities = ['patient.demographics.view', 'appointment.view', 'appointment.manage'];
+  appointmentsApi.getAppointments.mockResolvedValue([original]);
   appointmentsApi.getAppointment.mockResolvedValue(original);
   appointmentsApi.getAvailableSlots.mockResolvedValue([slot('08:30', '09:00'), slot('09:00', '09:30')]);
   appointmentsApi.updateAppointment.mockResolvedValue(updated);
@@ -62,6 +72,66 @@ afterEach(() => {
 });
 
 describe('appointment rescheduling', () => {
+  it('reschedules in a non-modal panel without leaving the filtered appointments list', async () => {
+    const router = createMemoryRouter([
+      { path: '/appointments', element: <AppointmentList /> },
+    ], { initialEntries: ['/appointments?tab=schedule'] });
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    const trigger = await screen.findByRole('button', { name: 'Reschedule' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const panel = await screen.findByRole('dialog', { name: 'Edit Appointment' });
+    expect(panel).not.toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByRole('textbox', { name: 'Search appointments' })).toBeEnabled();
+    fireEvent.click(await screen.findByRole('button', { name: /8:30 AM -/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(router.state.location).toMatchObject({ pathname: '/appointments', search: '?tab=schedule' });
+    expect(appointmentsApi.updateAppointment).toHaveBeenCalledTimes(1);
+    expect(appointmentsApi.getAppointments).toHaveBeenCalledTimes(2);
+  });
+
+  it('denies write controls on the list and detail for readers', async () => {
+    actor.adminAccess.capabilities = ['patient.demographics.view', 'appointment.view'];
+    const view = renderRoute();
+    await screen.findByText(/9:00 AM - 9:30 AM/);
+    expect(screen.queryByRole('button', { name: /^(Edit|Check In|Cancel Appointment)$/ })).toBeNull();
+    view.unmount();
+    render(<QueryClientProvider client={client}><MemoryRouter><AppointmentList /></MemoryRouter></QueryClientProvider>);
+    await screen.findByRole('button', { name: 'View' });
+    expect(screen.queryByRole('button', { name: 'Reschedule' })).toBeNull();
+    expect(appointmentsApi.getAvailableSlots).not.toHaveBeenCalled();
+  });
+
+  it('returns keyboard focus to Edit when Escape closes the panel', async () => {
+    renderRoute();
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    edit.focus();
+    fireEvent.click(edit);
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Appointment' });
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(edit).toHaveFocus();
+    expect(appointmentsApi.updateAppointment).not.toHaveBeenCalled();
+  });
+
+  it('retains the appointment details while editing and guards against accidental dismissal during save', async () => {
+    const pending = Promise.withResolvers();
+    appointmentsApi.updateAppointment.mockReturnValue(pending.promise);
+    renderRoute();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(screen.getByText(/9:00 AM - 9:30 AM/)).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: /8:30 AM -/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await screen.findByRole('button', { name: 'Saving...' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeVisible();
+    pending.resolve(updated);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('renders the confirmed time immediately and invalidates the session and list, without an extra detail read', async () => {
     const sessionKey = ['scheduling', 'sessions', { limit: 50 }];
     const listKey = appointmentKeys.list({ limit: 25 });
@@ -71,7 +141,8 @@ describe('appointment rescheduling', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: /8:30 AM -/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeVisible();
     expect(screen.getByText(/8:30 AM - 9:00 AM/)).toBeVisible();
     expect(appointmentsApi.getAppointment).toHaveBeenCalledTimes(1);
     expect(appointmentsApi.updateAppointment).toHaveBeenCalledWith('first', { start_time: updated.start, end_time: updated.end }, { expectedPatientId: original.patient_id });
@@ -95,7 +166,7 @@ describe('appointment rescheduling', () => {
     expect(router.state.navigation.state).toBe('loading');
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
     detail.resolve(null);
-    await screen.findByRole('button', { name: 'Edit' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(appointmentsApi.getAvailableSlots).toHaveBeenCalledTimes(1);
     expect(appointmentsApi.getAppointment).toHaveBeenCalledTimes(1);
   });

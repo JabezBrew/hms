@@ -10,7 +10,13 @@ vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/features/laboratory/ordered-definition/readScope', () => ({ useObservationScope: () => ({ rust: false }) }));
 vi.mock('@/features/laboratory/verification/VerificationFlow', () => ({ VerificationFlowProvider: ({ children }) => children, OrderVerificationAction: () => null }));
 vi.mock('@/features/laboratory/specimens/SpecimenReceiptAction', () => ({ SpecimenReceiptAction: () => null }));
-vi.mock('../LabResultEntrySlideOver', () => ({ LabResultEntrySlideOver: ({ open }) => open && <h2>Enter Lab Results</h2> }));
+vi.mock('../LabResultEntrySlideOver', () => ({ LabResultEntrySlideOver: ({ open, order, onClose }) => open && (
+  <section aria-label="Result entry">
+    <h2>Enter Lab Results</h2>
+    <p>Entering {order.order_number}</p>
+    <button type="button" onClick={onClose}>Close</button>
+  </section>
+) }));
 vi.mock('../SpecimenCollectionDialog', () => ({ default: () => null }));
 vi.mock('@/features/laboratory/hooks', () => ({
   useLabOrders: ({ status }) => {
@@ -31,7 +37,7 @@ afterEach(() => {
   doubles.start.mockReset();
 });
 
-function mount(apiMode, tab, size = 1) {
+function mount(apiMode, tab, size = 1, overrides = {}) {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode };
   const fixture = { ...order(), order_number: 'LAB-01', patient_name: 'Synthetic patient', created_at: '2026-05-01T08:00:00Z' };
   doubles.collected = Array.from({ length: size }, (_, index) => {
@@ -39,7 +45,7 @@ function mount(apiMode, tab, size = 1) {
     return { ...fixture, id, order_number: `LAB-${index + 1}`, status: 'collected', v2_status: 'specimen_collected',
       specimens: fixture.specimens.map(specimen => ({ ...specimen, order_id: id })) };
   });
-  doubles.verify = doubles.collected.map(row => ({ ...result(), order_id: row.id, order_number: row.order_number }));
+  doubles.verify = doubles.collected.map(row => ({ ...result(), ...overrides, order_id: row.id, order_number: row.order_number }));
   doubles.historical = { ...fixture, status: 'processing', v2_status: 'result_entered' };
   render(<MemoryRouter initialEntries={[`/laboratory/dashboard?tab=${tab}`]}><LabTechnicianDashboard /></MemoryRouter>);
 }
@@ -83,4 +89,28 @@ it('keeps all four worklist counts visible even when stages have no records', as
   await userEvent.click(pending);
   expect(pending).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByText('No results pending verification')).toBeVisible();
+});
+
+it('keeps the selected order stable while the worklist and keyboard tabs stay interactive', async () => {
+  const user = userEvent.setup();
+  mount('rust-v2', 'collected', 2);
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  const [first, second] = screen.getAllByRole('button', { name: 'Enter Results' });
+  await user.click(first);
+  expect(second).toHaveAttribute('aria-disabled', 'true');
+  await user.click(second);
+  expect(screen.getByText('Entering LAB-1')).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: /^Collected/ }));
+  await user.keyboard('{ArrowLeft}');
+  expect(screen.getByRole('tab', { name: /^Awaiting Collection/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('Entering LAB-1')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('region', { name: 'Result entry' })).toBeNull();
+});
+
+it('marks server-confirmed critical readings with text and an icon even without a legacy flag', () => {
+  mount('rust-v2', 'verify', 1, { is_critical: true });
+  const critical = screen.getByText('Critical');
+  expect(critical).toBeVisible();
+  expect(critical.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
 });

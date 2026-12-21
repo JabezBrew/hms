@@ -7,17 +7,28 @@ Scope: pharmacy dispensing and Chronicle prescribing UI.
 
 ## Routes
 
-- `/pharmacy/dispensing`
+- `/pharmacy/dispensing` opens the dispensing queue.
+- `/pharmacy/dispensing?tab=discharge` opens discharge supply when the
+  Patients and Admissions services are enabled. A discharge case link selects
+  that case directly. Malformed case links never open the general queue.
+  Switching tabs or selecting **Show all discharges** removes the case and
+  patient parameters.
 
 ## Backend Contracts
 
 - `/api/v2/pharmacy/dispenses`
+- `/api/v2/patients/{patient_id}/clinical/pharmacy-context` with the selected
+  `prescription_id` for dispensing and discharge supply.
 - inventory/pharmacy APIs under `/api/v2/inventory/*` and `/api/v2/pharmacy/*`
 
 ## Invariants
 
 - Dispense state and stock movement are backend-authoritative.
 - Pharmacy context should expose only order-relevant clinical data.
+- The safety strip reads the selected order only, checks both returned IDs
+  and retains only the pharmacy projection. Active and held medicines are
+  separated. Missing, truncated and empty allergy lists remain distinct.
+  Pharmacy never opens Chronicle or fetches chart notes for this review.
 - Controlled-substance workflows use inventory controlled-substance contracts.
 - Chronicle prescribing can explicitly link an active facility medication using
   `/api/v2/clinical/medication-catalog`. The bounded catalog exposes only identity,

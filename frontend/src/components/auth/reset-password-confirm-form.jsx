@@ -3,7 +3,8 @@ import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
 import Eye from 'lucide-react/dist/esm/icons/eye.js';
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js';
-import { useEffect, useReducer } from 'react'
+import { forgetResetLink, resetLinkToken } from '@/lib/resetLink'
+import { useEffect, useLayoutEffect, useReducer, useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { authApi } from '@/shared/api/auth'
 import { Button } from '../ui/button'
@@ -37,7 +38,11 @@ function resetConfirmReducer(state, action) {
 export function ResetPasswordConfirmForm() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const token = searchParams.get('token')
+  const [token] = useState(() => searchParams.get('token') || resetLinkToken())
+  useLayoutEffect(() => {
+    forgetResetLink()
+    if (searchParams.has('token')) navigate('/reset-password/confirm', { replace: true })
+  }, [navigate, searchParams])
 
   const [state, dispatch] = useReducer(resetConfirmReducer, initialResetConfirmState)
   const {
@@ -109,7 +114,7 @@ export function ResetPasswordConfirmForm() {
       dispatch({ type: 'patch', patch: { isSuccess: true } })
       notifications.success('Password reset successfully!')
 
-      setTimeout(() => navigate('/login'), 3000)
+      setTimeout(() => navigate('/login', { replace: true }), 3000)
     } catch (err) {
       dispatch({
         type: 'patch',

@@ -33,9 +33,6 @@ export async function classifyWriteScope(request) {
   if (/^\/api\/v2\/billing\/service-catalog\/[^/]+\/price-(?:baseline|versions(?:\/receipts\/[^/]+)?)$/.test(path)) {
     return (await import('./priceVersionWriteScope')).classifyPriceVersionScope(path, request);
   }
-  if (path === '/api/v2/clinical/configured-chart-templates' || path.startsWith('/api/v2/clinical/configured-chart-templates/')) {
-    return (await import('./configuredChartPublicationWriteScope')).classifyChartPublicationWriteScope(path, request);
-  }
   if (/^\/api\/v2\/discharges\/[^/]+\/medical-summary(?:\/|$)/.test(path)) {
     return (await import('./medicalDischargeSummaryWriteScope')).classifyMedicalSummaryScope(path, request.method ?? 'GET');
   }

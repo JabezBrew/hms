@@ -6,11 +6,13 @@ import { TakeHomeDischargeSupply } from './TakeHomeDischargeSupply'
 
 const controls = vi.hoisted(() => ({
   load: vi.fn(),
+  safety: vi.fn(),
   issue: vi.fn(),
   acknowledged: vi.fn(),
   scope: 'synthetic-transport',
   authority: 'synthetic-authority',
   canRead: true,
+  features: ['pharmacy', 'patients', 'admissions'],
 }))
 
 vi.mock('./TakeHomeIssueRecovery', () => ({ TakeHomeIssueRecovery: () => null }))
@@ -21,8 +23,8 @@ vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
     user: {
       id: '10000000-0000-4000-8000-000000000001',
-      adminAccess: { capabilities: ['pharmacy.dispense'] },
-      accessContext: { patient_visibility: ['prescription'] },
+      adminAccess: { capabilities: ['pharmacy.dispense', 'patient.demographics.view'] },
+      accessContext: { features: controls.features, patient_visibility: ['prescription', 'demographics'] },
     },
   }),
 }))
@@ -34,6 +36,7 @@ vi.mock('@/lib/api/v2/client', () => ({
   subscribeV2ClientScope: () => () => {},
   v2Api: {
     getPharmacyDischargeSupplyQueue: (...args) => controls.load(...args),
+    getPatientPharmacyClinicalContext: (...args) => controls.safety(...args),
     postIssuePharmacyDischargeSupply: (...args) => controls.issue(...args),
   },
 }))
@@ -73,8 +76,18 @@ const row = {
   prescription_status: 'active',
 }
 
+const context = {
+  patient_id: ids.patient, prescription_id: ids.prescription, patient_code: 'Demo chart',
+  date_of_birth: '2000-03-02', sex: 'male', ward_name: 'Supply ward', bed_label: 'B9',
+  weight_kg: 63, active_allergies: [{ id: 'allergen', substance: 'Sample allergen' }],
+  order_relevant_medications: [{ id: 'treatment', status: 'active', medication_name: 'Sample medication' }],
+  allergies_truncated: false, medications_truncated: false,
+  prescriber_name: 'Demo prescriber', instructions: 'Sample instructions', doctor_note: 'Excluded narrative',
+}
+
 it('only issues the current reviewed prescription at the selected location and retries the exact command', async () => {
   controls.canRead = true
+  controls.safety.mockResolvedValue({ data: context })
   controls.load.mockResolvedValue({ data: [row], page: { has_next: false } })
   controls.issue
     .mockRejectedValueOnce(Object.assign(new Error('Response lost'), { status: 503 }))
@@ -89,6 +102,16 @@ it('only issues the current reviewed prescription at the selected location and r
   expect(controls.load).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ discharge_case_id: ids.discharge }) }))
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Review stock issue' }))
+  await screen.findByText('Sample allergen')
+  expect(controls.safety).toHaveBeenCalledWith({ patient_id: ids.patient }, {
+    query: { prescription_id: ids.prescription }, signal: expect.any(AbortSignal),
+  })
+  const panel = screen.getByRole('dialog')
+  for (const value of ['Demo chart', row.patient_display_name, 'Sample medication', '2000-03-02', '63 kg', 'Demo prescriber', 'Sample instructions']) {
+    expect(panel).toHaveTextContent(value)
+  }
+  expect(panel).not.toHaveTextContent('Excluded narrative')
+  expect(panel.querySelector('a[href*="chronicle"]')).toBeNull()
   expect(screen.getByRole('button', { name: 'Confirm stock issue' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Choose Main dispensary' }))
   await user.click(screen.getByRole('button', { name: 'Confirm stock issue' }))
@@ -102,8 +125,30 @@ it('only issues the current reviewed prescription at the selected location and r
   expect(controls.acknowledged).toHaveBeenCalledOnce()
 })
 
+it('conceals discharge patient and order immediately if admissions access is removed', async () => {
+  controls.canRead = true
+  controls.safety.mockResolvedValue({ data: context })
+  controls.load.mockResolvedValue({ data: [row], page: { has_next: false } })
+  const client = new QueryClient()
+  const view = () => <QueryClientProvider client={client}><TakeHomeDischargeSupply pharmacy discharge={ids.discharge} /></QueryClientProvider>
+  const { rerender } = render(view())
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Review stock issue' }))
+  await screen.findByText('Sample allergen')
+  const features = controls.features
+  try {
+    controls.features = ['pharmacy', 'patients']
+    rerender(view())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('Sample allergen')
+    expect(document.body).not.toHaveTextContent(row.patient_display_name)
+  } finally {
+    controls.features = features
+  }
+})
+
 it('conceals the open issue form and retained prescription if a fresh queue check is denied', async () => {
   controls.canRead = true
+  controls.safety.mockResolvedValue({ data: context })
   controls.load.mockResolvedValueOnce({ data: [row], page: { has_next: false } })
   const client = new QueryClient()
   render(<QueryClientProvider client={client}>
@@ -112,10 +157,12 @@ it('conceals the open issue form and retained prescription if a fresh queue chec
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: 'Review stock issue' }))
   expect(screen.getByRole('dialog')).toBeInTheDocument()
+  await screen.findByText('Sample allergen')
 
   controls.load.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }))
   await act(async () => { await client.invalidateQueries({ queryKey: ['discharge-prescription-supply'] }) })
   expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.queryByText('Sample allergen')).not.toBeInTheDocument()
   expect(screen.queryByText(row.medication_name)).not.toBeInTheDocument()
 })

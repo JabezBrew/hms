@@ -1,5 +1,4 @@
 /* oxlint-disable react-doctor/no-render-in-render -- The render helper selects workflow body JSX only; it does not create stateful nested components. */
-/* oxlint-disable react-doctor/no-render-in-render -- The render helper selects workflow body JSX only; it does not create stateful nested components. */
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
@@ -9,8 +8,8 @@ import Thermometer from 'lucide-react/dist/esm/icons/thermometer.js';
 import Heart from 'lucide-react/dist/esm/icons/heart.js';
 import Wind from 'lucide-react/dist/esm/icons/wind.js';
 import Gauge from 'lucide-react/dist/esm/icons/gauge.js';
-import { useCallback } from "react";
-import { cn } from "@/lib/utils";
+import { useCallback, useId } from "react";
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -22,6 +21,7 @@ const DEFAULT_EMPTY_OBJECT = {};
  * VitalsInput - Grid of vital signs inputs
  */
 const VitalsInput = ({ value = DEFAULT_EMPTY_OBJECT, onChange }) => {
+  const id = useId();
   const updateVitalField = (field, val) => {
     onChange({ ...value, [field]: val });
   };
@@ -36,25 +36,27 @@ const VitalsInput = ({ value = DEFAULT_EMPTY_OBJECT, onChange }) => {
   ];
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-4">
       {vitals.map((vital) => {
         const Icon = vital.icon;
         return (
           <div key={vital.key} className="space-y-1.5">
-            <Label className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+            <Label htmlFor={id + vital.key} className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Icon className="size-3.5" />
               {vital.label}
             </Label>
             <div className="relative">
               <Input
+                id={id + vital.key}
+                aria-describedby={id + vital.key + "-unit"}
                 type="number"
                 step="0.1"
-                value={value[vital.key] || ''}
+                value={value[vital.key] ?? ''}
                 onChange={(e) => updateVitalField(vital.key, e.target.value)}
                 placeholder={vital.placeholder}
                 className="pr-12 font-mono text-sm"
               />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground font-mono">
+              <span id={id + vital.key + "-unit"} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground font-mono">
                 {vital.unit}
               </span>
             </div>
@@ -69,33 +71,38 @@ const VitalsInput = ({ value = DEFAULT_EMPTY_OBJECT, onChange }) => {
  * SubsectionInput - Renders subsections as individual text areas
  */
 const SubsectionInput = ({ subsections, value = DEFAULT_EMPTY_OBJECT, onChange }) => {
+  const id = useId();
   const updateSubsectionValue = (key, val) => {
     onChange({ ...value, [key]: val });
   };
 
   return (
     <div className="space-y-4">
-      {subsections.map((subsection) => {
+      {subsections.map((subsection, index) => {
         const key = subsection.name?.toLowerCase().replace(/\s+/g, '_') || subsection.name;
-        return (
-          <div key={key} className="space-y-1.5">
-            <Label className="font-mono text-xs">
-              {subsection.name}
-              {subsection.required && <span className="text-red-500 ml-1">*</span>}
-            </Label>
-            {subsection.type === 'observation' && subsection.observationType === 'vitals' ? (
+        const title = <>{subsection.name}{subsection.required && <span className="ml-1 text-destructive">*</span>}</>;
+        if (subsection.type === 'observation' && subsection.observationType === 'vitals') {
+          return (
+            <fieldset key={key} className="min-w-0">
+              <legend className="mb-2 text-xs font-medium">{title}</legend>
               <VitalsInput
                 value={value[key] || {}}
                 onChange={(val) => updateSubsectionValue(key, val)}
               />
-            ) : (
-              <Textarea
-                value={value[key] || ''}
-                onChange={(e) => updateSubsectionValue(key, e.target.value)}
-                placeholder={subsection.helpText || `Enter ${subsection.name.toLowerCase()}...`}
-                className="min-h-[80px] font-mono text-sm resize-none"
-              />
-            )}
+            </fieldset>
+          );
+        }
+        return (
+          <div key={key} className="space-y-1.5">
+            <Label htmlFor={id + index} className="text-xs font-medium">{title}</Label>
+            <Textarea
+              id={id + index}
+              aria-required={subsection.required || undefined}
+              value={value[key] || ''}
+              onChange={(e) => updateSubsectionValue(key, e.target.value)}
+              placeholder={subsection.helpText || `Enter ${subsection.name.toLowerCase()}...`}
+              className="min-h-[80px] font-sans text-sm resize-none"
+            />
           </div>
         );
       })}
@@ -119,8 +126,8 @@ const DynamicWorkflowStep = ({
   formData,
   onDataChange,
   patient,
-  template,
 }) => {
+  const id = useId();
   const applyStepDataChange = useCallback((value) => {
     onDataChange(value);
   }, [onDataChange]);
@@ -172,10 +179,11 @@ const DynamicWorkflowStep = ({
       // Other observation types (allergy, fluid_balance, etc.)
       return (
         <Textarea
+          aria-labelledby={id}
           value={formData.notes || ''}
           onChange={(e) => handleFieldChange('notes', e.target.value)}
           placeholder={helpText || `Enter ${observationType || 'observation'} details...`}
-          className="min-h-[150px] font-mono text-sm resize-none"
+          className="min-h-[150px] font-sans text-sm resize-none"
         />
       );
     }
@@ -185,24 +193,26 @@ const DynamicWorkflowStep = ({
       return (
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label className="font-mono text-xs">
+            <Label htmlFor={id + "-diagnosis"} className="text-xs font-medium">
               Diagnosis / Condition
-              {stepConfig.required && <span className="text-red-500 ml-1">*</span>}
+              {stepConfig.required && <span className="text-destructive ml-1">*</span>}
             </Label>
             <Textarea
+              id={id + "-diagnosis"}
               value={formData.diagnosis || ''}
               onChange={(e) => handleFieldChange('diagnosis', e.target.value)}
               placeholder="Enter primary diagnosis..."
-              className="min-h-[80px] font-mono text-sm resize-none"
+              className="min-h-[80px] font-sans text-sm resize-none"
             />
           </div>
           <div className="space-y-1.5">
-            <Label className="font-mono text-xs">Clinical Notes</Label>
+            <Label htmlFor={id + "-notes"} className="text-xs font-medium">Clinical Notes</Label>
             <Textarea
+              id={id + "-notes"}
               value={formData.notes || ''}
               onChange={(e) => handleFieldChange('notes', e.target.value)}
               placeholder="Additional clinical notes..."
-              className="min-h-[80px] font-mono text-sm resize-none"
+              className="min-h-[80px] font-sans text-sm resize-none"
             />
           </div>
         </div>
@@ -215,8 +225,9 @@ const DynamicWorkflowStep = ({
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="font-mono text-xs">Medication Name</Label>
+              <Label htmlFor={id + "-medication"} className="text-xs font-medium">Medication Name</Label>
               <Input
+                id={id + "-medication"}
                 value={formData.medication || ''}
                 onChange={(e) => handleFieldChange('medication', e.target.value)}
                 placeholder="Enter medication name"
@@ -224,8 +235,9 @@ const DynamicWorkflowStep = ({
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="font-mono text-xs">Dosage</Label>
+              <Label htmlFor={id + "-dosage"} className="text-xs font-medium">Dosage</Label>
               <Input
+                id={id + "-dosage"}
                 value={formData.dosage || ''}
                 onChange={(e) => handleFieldChange('dosage', e.target.value)}
                 placeholder="e.g., 500mg"
@@ -235,8 +247,9 @@ const DynamicWorkflowStep = ({
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="font-mono text-xs">Route</Label>
+              <Label htmlFor={id + "-route"} className="text-xs font-medium">Route</Label>
               <Input
+                id={id + "-route"}
                 value={formData.route || ''}
                 onChange={(e) => handleFieldChange('route', e.target.value)}
                 placeholder="e.g., Oral, IV"
@@ -244,8 +257,9 @@ const DynamicWorkflowStep = ({
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="font-mono text-xs">Frequency</Label>
+              <Label htmlFor={id + "-frequency"} className="text-xs font-medium">Frequency</Label>
               <Input
+                id={id + "-frequency"}
                 value={formData.frequency || ''}
                 onChange={(e) => handleFieldChange('frequency', e.target.value)}
                 placeholder="e.g., TID, QID"
@@ -254,12 +268,13 @@ const DynamicWorkflowStep = ({
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label className="font-mono text-xs">Notes</Label>
+            <Label htmlFor={id + "-notes"} className="text-xs font-medium">Notes</Label>
             <Textarea
+              id={id + "-notes"}
               value={formData.notes || ''}
               onChange={(e) => handleFieldChange('notes', e.target.value)}
               placeholder="Administration notes..."
-              className="min-h-[60px] font-mono text-sm resize-none"
+              className="min-h-[60px] font-sans text-sm resize-none"
             />
           </div>
         </div>
@@ -269,6 +284,7 @@ const DynamicWorkflowStep = ({
     // Default: text type (simple textarea)
     return (
       <Textarea
+        aria-labelledby={id}
         value={typeof formData === 'string' ? formData : (formData.content || '')}
         onChange={(e) => {
           // Handle both string and object form data
@@ -279,7 +295,7 @@ const DynamicWorkflowStep = ({
           }
         }}
         placeholder={placeholder || helpText || `Enter ${stepConfig.title.toLowerCase()}...`}
-        className="min-h-[200px] font-mono text-sm resize-none"
+        className="min-h-[200px] font-sans text-sm resize-none"
       />
     );
   };
@@ -292,16 +308,16 @@ const DynamicWorkflowStep = ({
           {getSectionIcon()}
         </div>
         <div className="flex-1">
-          <h3 className="font-display text-2xl text-foreground">
+          <h3 id={id} className="font-heading text-lg font-semibold text-foreground">
             {stepConfig.title}
           </h3>
           {stepConfig.helpText && (
-            <p className="font-mono text-sm text-muted-foreground mt-1">
+            <p className="text-sm text-muted-foreground mt-1">
               {stepConfig.helpText}
             </p>
           )}
           {stepConfig.required && (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-amber-600 dark:text-amber-400 mt-2">
+            <span className="inline-flex items-center gap-1 text-xs text-[var(--chronicle-amber-foreground)] mt-2">
               <AlertCircle className="size-3" />
               Required
             </span>
@@ -321,7 +337,7 @@ const DynamicWorkflowStep = ({
       {patient && stepConfig.showPatientContext && (
         <Card className="bg-muted/30">
           <CardHeader className="pb-2">
-            <CardTitle className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+            <CardTitle className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Patient Context
             </CardTitle>
           </CardHeader>
@@ -330,7 +346,8 @@ const DynamicWorkflowStep = ({
               {patient.name || 'Unknown Patient'}
             </p>
             {patient.local_data?.allergies && (
-              <p className="font-mono text-xs text-red-500 mt-1">
+              <p className="text-sm font-medium text-destructive mt-1">
+                <AlertTriangle aria-hidden="true" className="mr-1 inline size-4" />
                 Allergies: {patient.local_data.allergies}
               </p>
             )}

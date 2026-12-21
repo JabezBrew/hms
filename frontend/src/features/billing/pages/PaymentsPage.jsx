@@ -1,4 +1,3 @@
-import CreditCard from 'lucide-react/dist/esm/icons/credit-card.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Printer from 'lucide-react/dist/esm/icons/printer.js';
@@ -7,7 +6,11 @@ import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
 import { formatBillingListCount } from '../billingListCount';
 import { formatInvoiceAmount } from '../invoiceMoney';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { useEffect, useMemo, useCallback } from 'react';
+import { useEffect, useMemo, useCallback, useState } from 'react';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
+import { useAuth } from '@/lib/auth';
+import { SlideOver } from '@/components/ui/SlideOver';
+import { BillingPatientRecords } from '../components/InvoicePatientDetails';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -50,7 +53,7 @@ const RUST_V2_PAYMENT_METHODS = [
 
 const PAYMENTS_PAGE_SIZE = 20;
 
-function getPaymentColumns({ navigate, printReceipt, printingId }) {
+function getPaymentColumns({ navigate, printReceipt, printingId, onSelect }) {
   return [
     {
       key: 'patient',
@@ -60,8 +63,10 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
         <div className="grid gap-1 break-words">
           <button
             type="button"
-            onClick={() => navigate(`/patients/${payment.patient_id}`)}
-            className="text-left hover:text-primary transition-colors"
+            onClick={() => onSelect(payment.id)}
+            aria-haspopup="dialog"
+            disabled={!payment.patient_id}
+            className="min-h-6 text-left transition-colors enabled:hover:text-primary"
           >
             <span className="text-sm text-foreground">{payment.patient_name}</span>
             {payment.patient_mrn && payment.patient_mrn !== payment.patient_name && (
@@ -71,7 +76,8 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
           <button
             type="button"
             onClick={() => navigate(`/billing/invoices/${payment.invoice}`)}
-            className="text-left font-mono text-xs text-primary hover:underline"
+            disabled={!payment.invoice}
+            className="min-h-6 text-left font-mono text-xs text-primary enabled:hover:underline"
           >
             {payment.invoice_number}
           </button>
@@ -122,13 +128,13 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
       render: (payment) => (
         payment.receipt_number ? (
           <div className="flex items-center gap-1">
-            <FileText className="size-3 text-muted-foreground" />
+            <FileText aria-hidden="true" className="size-3 text-muted-foreground" />
             <span className="break-all font-mono text-xs text-muted-foreground">
               {payment.receipt_number}
             </span>
           </div>
         ) : (
-          <span className="font-mono text-xs text-muted-foreground/50">-</span>
+          <span className="font-mono text-xs text-muted-foreground">-</span>
         )
       ),
     },
@@ -145,7 +151,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
             size="sm"
             onClick={() => printReceipt(payment)}
             disabled={printingId === payment.id}
-            className="font-mono text-xs h-8 px-2"
+            className="h-10 px-2"
           >
             {printingId === payment.id ? (
               <>
@@ -154,7 +160,7 @@ function getPaymentColumns({ navigate, printReceipt, printingId }) {
               </>
             ) : (
               <>
-                <Printer className="size-3 mr-1" />
+                <Printer aria-hidden="true" />
                 Print
               </>
             )}
@@ -243,40 +249,33 @@ export default function PaymentsPage() {
   // Receipt printing hook
   const { printReceipt, printingId } = useReceiptPrint();
 
+  const [selectedId, setSelectedId] = useState(null);
   const columns = useMemo(
-    () => getPaymentColumns({ navigate, printReceipt, printingId }),
+    () => getPaymentColumns({ navigate, printReceipt, printingId, onSelect: setSelectedId }),
     [navigate, printReceipt, printingId]
   );
 
   // Pagination calculations
   const payments = paymentsData?.results || [];
-  const countLabel = isLoading ? 'Loading payments…' : formatBillingListCount(paymentsData, 'payment');
+  const { user } = useAuth();
+  const selected = selectedId && canAccessPath(user, '/billing') && !error && !isLoading && search === debouncedSearch
+    ? payments.find(row => row.id === selectedId) : null;
+  const countLabel = error ? null : isLoading ? 'Loading payments…' : formatBillingListCount(paymentsData, 'payment');
   const hasActiveFilters = Boolean(debouncedSearch || (paymentMethod && paymentMethod !== 'all') || dateFrom || dateTo);
 
   const handleClearFilters = () => {
     setSearchParams({}, { filters: { search: '' } });
   };
 
-  if (error) {
-    return (
-      <PageState
-        variant="error"
-        title="Error Loading Payments"
-        description={error.message}
-        action={() => refetch()}
-      />
-    );
-  }
-
   return (
     <PageShell>
       <PaymentsPageHeader
         countLabel={countLabel}
         onBack={() => navigate('/billing')}
-        onRefresh={refetch}
+        onRefresh={() => refetch()}
       />
 
-      <div className="space-y-3 p-3 lg:p-5">
+      <div className="min-w-0 space-y-3 px-4 py-3 sm:px-6">
         <PaymentsFilters
           search={search}
           paymentMethod={paymentMethod}
@@ -286,7 +285,9 @@ export default function PaymentsPage() {
           onSearchChange={handleSearchChange}
           onFilterChange={handleFilterChange}
         />
-        {isLoading ? <PaymentsLoadingState /> : (
+        {error ? (
+          <PageState variant="error" title="Payments unavailable" fullHeight={false} action={() => refetch()} />
+        ) : isLoading ? <PaymentsLoadingState /> : (
           <PaymentsTableSection
             payments={payments}
             paymentsData={paymentsData}
@@ -299,13 +300,25 @@ export default function PaymentsPage() {
           />
         )}
       </div>
+      {selected?.patient_id && (
+        <SlideOver open title="Payment details" onClose={() => setSelectedId(null)}>
+          <div className="space-y-4 text-sm [overflow-wrap:anywhere]">
+            <div>
+              <h3 className="font-heading font-semibold">{selected.patient_name}</h3>
+              {selected.patient_mrn && selected.patient_mrn !== selected.patient_name && <p className="font-mono">MRN {selected.patient_mrn}</p>}
+              <p className="mt-1">{selected.invoice_number} · {formatInvoiceAmount(selected.amount, selected.currency)} · {formatDate(selected.payment_date)}</p>
+            </div>
+            <BillingPatientRecords key={selected.patient_id} patientId={selected.patient_id} />
+          </div>
+        </SlideOver>
+      )}
     </PageShell>
   );
 }
 
 function PaymentsLoadingState() {
   return (
-    <PageState variant="loading">
+    <PageState variant="loading" title="Loading payments" fullHeight={false} className="px-0 sm:px-0">
       <div className="space-y-2">
         {[...Array(10)].map((_, i) => (
           <Skeleton key={i} className="h-16 rounded-lg" />
@@ -322,11 +335,11 @@ function PaymentsPageHeader({ countLabel, onBack, onRefresh }) {
       description={countLabel}
       actions={(
         <>
-          <Button variant="ghost" size="sm" onClick={onBack}>
+          <Button variant="ghost" onClick={onBack}>
             <ArrowLeft aria-hidden className="size-4" />
             Back to Billing
           </Button>
-          <Button variant="outline" size="sm" onClick={onRefresh}>
+          <Button variant="outline" onClick={onRefresh}>
             <RefreshCw aria-hidden className="size-4" />
             Refresh
           </Button>
@@ -346,7 +359,7 @@ function PaymentsFilters({
   onFilterChange,
 }) {
   return (
-    <section aria-label="Payment filters" className="@container rounded-2xl border border-border bg-card p-3">
+    <section aria-label="Payment filters" className="@container">
       <div className="grid grid-cols-2 items-end gap-3 @[32rem]:grid-cols-3 @[52rem]:grid-cols-[minmax(16rem,1fr)_10rem_10rem_10rem]">
         <div className="relative col-span-full @[52rem]:col-span-1">
           <Search aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -400,7 +413,7 @@ function PaymentsTableSection({
   onPageChange,
 }) {
   return (
-    <section className="bg-card border border-border rounded-2xl overflow-hidden">
+    <section className="min-w-0">
       {payments.length === 0 ? (
         <PaymentsEmptyState
           hasActiveFilters={hasActiveFilters}
@@ -408,49 +421,37 @@ function PaymentsTableSection({
         />
       ) : (
         <VirtualizedTable
+          aria-label="Payments"
           rows={payments}
           rowKey={(payment) => payment.id}
           rowHeight={72}
           columns={columns}
           stickyColumn={1}
-          headerClassName="font-mono text-xs uppercase tracking-wider text-muted-foreground"
+          headerClassName="font-sans text-sm font-medium text-muted-foreground"
           rowClassName="hover:bg-muted/20 transition-colors"
         />
       )}
 
-      <div className="px-4 sm:px-6">
-        <BillingPagination
-          canJumpToPage={canJumpToPage}
-          data={paymentsData}
-          itemLabel="payments"
-          page={currentPage}
-          pageSize={PAYMENTS_PAGE_SIZE}
-          onPageChange={onPageChange}
-        />
-      </div>
+      <BillingPagination
+        canJumpToPage={canJumpToPage}
+        data={paymentsData}
+        itemLabel="payments"
+        page={currentPage}
+        pageSize={PAYMENTS_PAGE_SIZE}
+        onPageChange={onPageChange}
+      />
     </section>
   );
 }
 
 function PaymentsEmptyState({ hasActiveFilters, onClearFilters }) {
   return (
-    <div className="px-6 py-12 text-center">
-      <div className="flex flex-col items-center">
-        <div className="size-12 rounded-full bg-muted flex items-center justify-center mb-3">
-          <CreditCard className="size-6 text-muted-foreground" />
-        </div>
-        <p className="text-muted-foreground">No payments found</p>
-        {hasActiveFilters && (
-          <Button
-            variant="link"
-            onClick={onClearFilters}
-            className="font-mono text-xs mt-2"
-          >
-            Clear filters
-          </Button>
-        )}
-      </div>
-    </div>
+    <PageState
+      variant="empty"
+      fullHeight={false}
+      title={hasActiveFilters ? 'No payments match these filters' : 'No payments found'}
+      action={hasActiveFilters && <Button variant="outline" onClick={onClearFilters}>Clear filters</Button>}
+    />
   );
 }
 

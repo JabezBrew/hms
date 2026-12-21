@@ -1,4 +1,6 @@
-import { areFeaturesEnabled, canOpenCareArea, CARE_AREA_FEATURES } from '@/shared/lib/features'
+import { areFeaturesEnabled, CARE_AREA_FEATURES } from '@/shared/lib/features'
+import { userHasCapability } from '@/shared/lib/access'
+import { canAccessPath } from '@/shared/lib/workspaceAccess'
 
 export const recordScopes = [
   { id: 'patients', label: 'Patients', prefix: '#', aliases: ['patient', 'mrn'] },
@@ -16,12 +18,12 @@ export const recordScopes = [
 ]
 
 export const patientCommands = [
-  { id: 'add_note', label: 'Note', prefix: 'note' },
-  { id: 'add_prescription', label: 'Rx', prefix: 'rx', aliases: ['prescribe'] },
-  { id: 'consultation', label: 'Consult', prefix: 'consult' },
-  { id: 'vitals', label: 'Vitals', prefix: 'vitals' },
-  { id: 'fluid_balance', label: 'Fluid balance', prefix: 'fluids' },
-  { id: 'mar', label: 'Medication history', prefix: 'mar' },
+  { id: 'add_note', label: 'Note', prefix: 'note', permission: 'clinical_documentation.manage' },
+  { id: 'add_prescription', label: 'Rx', prefix: 'rx', aliases: ['prescribe'], permission: 'clinical_documentation.manage' },
+  { id: 'consultation', label: 'Consult', prefix: 'consult', permission: 'referral.manage' },
+  { id: 'vitals', label: 'Vitals', prefix: 'vitals', permission: 'nursing.task.manage' },
+  { id: 'fluid_balance', label: 'Fluid balance', prefix: 'fluids', permission: 'nursing.task.manage' },
+  { id: 'mar', label: 'Medication history', prefix: 'mar', permission: 'nursing.task.manage' },
 ]
 
 const shortcuts = { id: 'shortcuts', label: 'Shortcuts', prefix: '?' }
@@ -51,7 +53,7 @@ export function parseQuery(raw, { isAdmin, isClinical, scopes }) {
     effectiveQuery: input.slice(length).trim(),
     types: scope === all || scope === pages || scope === shortcuts ? null : [command ? 'patients' : scope.id],
     patientAction: command?.id,
-    staffDisabled: mode === 'staff' && !isAdmin,
+    staffDisabled: mode === 'staff' && (scopes ? !scopes.includes(scope) : !isAdmin),
     unavailable: Boolean(scopes && scope !== shortcuts && !scopes.includes(scope)),
   }
 }
@@ -70,21 +72,48 @@ const scopeServices = {
   mar: 'nursing',
 }
 
+// Departmental users search the orders they can open. The Patients service
+// also supports narrow identity checks and does not prove directory access.
+const recordPaths = {
+  patients: '/patients/:id/profile',
+  wards: '/wards',
+  clinics: '/appointments',
+  inventory: '/inventory',
+  appointments: '/appointments',
+  admissions: '/admissions',
+  encounters: '/encounters/:id',
+  laboratory: '/laboratory/orders',
+  billing: '/billing',
+  referrals: '/referrals/inbox',
+}
+
+export function allowedRecordTypes(scopes) {
+  return recordScopes.filter(scope => scopes.includes(scope)).map(scope => scope.id)
+}
+
 export function searchScopes({ user, isAdmin, isClinical, sessionFeatures, deploymentFeatures }) {
   const enabled = key => sessionFeatures === undefined || (
     sessionFeatures.includes(key) && (!deploymentFeatures || deploymentFeatures[key] === true)
   )
   const available = scope => {
     if (!enabled(scopeServices[scope.id] || scope.id)) return false
+    if (scope.id === 'staff') return sessionFeatures === undefined ? isAdmin : canAccessPath(user, '/staff')
+    if (sessionFeatures === undefined) return true
+    if (scope.permission && !userHasCapability(user, scope.permission)) return false
+    if (recordPaths[scope.id]) return canAccessPath(user, recordPaths[scope.id])
     // Rust visit results open the clinic waiting room, which requires outpatient access.
-    if (scope.id !== 'visits' || sessionFeatures === undefined) return true
-    return canOpenCareArea(user, 'outpatient') &&
+    if (scope.id !== 'visits') return true
+    return canAccessPath(user, '/clinics/:clinicId/waiting-room') &&
       (!deploymentFeatures || areFeaturesEnabled(CARE_AREA_FEATURES.outpatient, deploymentFeatures))
   }
+  const clinicalCommands = isClinical && enabled('patients') && (sessionFeatures === undefined || (
+    user?.accessContext?.patient_visibility?.includes('full_clinical') &&
+    canAccessPath(user, '/patients/:id/chronicle')
+  ))
   return [
     all, pages,
-    ...recordScopes.filter(scope => (scope.id !== 'staff' || isAdmin) && available(scope)),
-    ...(isClinical && enabled('patients') ? patientCommands.filter(available) : []),
+    ...recordScopes.filter(available),
+    ...(clinicalCommands ? patientCommands.filter(available) : []),
   ]
 }
 

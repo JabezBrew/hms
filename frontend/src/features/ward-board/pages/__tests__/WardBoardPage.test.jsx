@@ -184,7 +184,9 @@ describe('WardBoardPage', () => {
   it('fills the space below the app header and keeps long lists scrollable', async () => {
     renderPage('/ward-board');
     const header = screen.getByText('Live updates').closest('header');
-    expect(header.parentElement).toHaveClass('h-0', 'flex-auto', 'overflow-y-auto');
+    expect(header.closest('[data-page-shell]')).toHaveClass('h-0', 'flex-auto');
+    expect(header.parentElement).toHaveClass('overflow-y-auto');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect((await screen.findByRole('table')).parentElement).toHaveClass('overflow-auto');
     const identity = screen.getByRole('rowheader');
     expect(identity).toHaveClass('sticky', 'left-0');
@@ -208,6 +210,20 @@ describe('WardBoardPage', () => {
     fireEvent.click(due);
     expect(due).toHaveAttribute('aria-selected', 'true');
     expect(mockUseWardBoard.mock.calls.at(-1)[0].view).toBe('my-work');
+  });
+
+  it('toggles the urgency view within the selected ward without starting patient handover', async () => {
+    mockIsRustV2ApiMode.mockReturnValue(true);
+    renderPage('/wards/ward-1/board?page=2', '/wards/:wardId/board');
+    const urgency = await screen.findByRole('button', { name: 'Urgency view' });
+    expect(screen.queryByRole('button', { name: /handover/i })).not.toBeInTheDocument();
+    expect(urgency).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(urgency);
+    expect(urgency).toHaveAttribute('aria-pressed', 'true');
+    expect(mockUseWardBoard.mock.calls.at(-1)[0]).toMatchObject({ ward: 'ward-1', view: 'by-urgency', page: 1 });
+    fireEvent.click(urgency);
+    expect(urgency).toHaveAttribute('aria-pressed', 'false');
+    expect(mockUseWardBoard.mock.calls.at(-1)[0]).toMatchObject({ ward: 'ward-1', view: 'by-patient', page: 1 });
   });
 
   it('keeps fluid safety signals distinct and counts the whole current page before preview limits', async () => {
@@ -536,6 +552,50 @@ describe('WardBoardPage', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('Patient Work')).toBeInTheDocument();
     expect(screen.getAllByText('Review medication chart')).not.toHaveLength(0);
+  });
+
+  it('keeps the list interactive and returns focus after switching patients in the split panel', async () => {
+    const data = boardResponse();
+    data.results.push({
+      patient_id: 'synthetic-second',
+      patient_name: 'Second row',
+      tasks: [{ id: 'task-2', title: 'Second task', status: 'pending' }],
+    });
+    mockUseWardBoard.mockReturnValue({ data });
+    renderPage('/ward-board');
+    const table = await screen.findByRole('table', { name: 'Ward patients' });
+    const [firstRow, secondRow] = within(table).getAllByRole('rowheader').map(cell => cell.closest('tr'));
+    firstRow.focus();
+    fireEvent.keyDown(firstRow, { key: 'Enter' });
+    const detail = screen.getByRole('dialog');
+    expect(detail).not.toHaveAttribute('aria-modal', 'true');
+    expect(detail).toHaveFocus();
+    expect(within(detail).getByText('Review medication chart')).toBeInTheDocument();
+    expect(table.closest('[inert], [aria-hidden="true"]')).toBeNull();
+    secondRow.focus();
+    fireEvent.keyDown(secondRow, { key: 'Escape' });
+    expect(detail).toBeInTheDocument();
+    fireEvent.keyDown(secondRow, { key: 'Enter' });
+    const nextDetail = screen.getByRole('dialog', { name: 'Second row' });
+    expect(within(nextDetail).getByText('Second task')).toBeInTheDocument();
+    expect(within(nextDetail).queryByText('Review medication chart')).toBeNull();
+    fireEvent.keyDown(nextDetail, { key: 'Escape' });
+    expect(secondRow).toHaveFocus();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('table', { name: 'Ward patients' })).toBe(table);
+  });
+
+  it('keeps critical results identifiable without color and the Chronicle action visible', async () => {
+    const data = boardResponse();
+    data.results[0].critical_unverified_result_count = 1;
+    data.results[0].unverified_result_count = 1;
+    mockUseWardBoard.mockReturnValue({ data });
+    renderPage('/ward-board');
+    const table = await screen.findByRole('table', { name: 'Ward patients' });
+    const labels = within(table).getAllByText('1 critical');
+    expect(labels).toHaveLength(2);
+    for (const label of labels) expect(label.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    expect(within(table).getByRole('link')).not.toHaveClass('opacity-0');
   });
 
   it('uses assigned-ward switching instead of an all-ward selector on ward boards', async () => {

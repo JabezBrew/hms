@@ -273,6 +273,32 @@ describe('Rust V2 inventory bridge', () => {
     ).rejects.toBe(abortError);
   });
 
+  it('keeps patient and prescription context out of inventory movement and controlled-register reads', async () => {
+    const privateValue = 'SYNTHETIC-PRIVATE';
+    const record = {
+      id: 'stock-1', item_name: 'Item', movement_type: 'dispense', quantity: -1, balance_after: 3,
+      patient_name: privateValue, patient_mrn: privateValue, prescription_number: privateValue,
+      patient: { name: privateValue }, notes: privateValue, reference_number: privateValue,
+    };
+    globalThis.fetch.mockImplementation(async () => jsonResponse({ data: [record] }));
+    const pages = await Promise.all([
+      inventoryApi.getStockMovements(),
+      inventoryApi.getItemMovements('item-1'),
+      inventoryApi.getControlledRegisters(),
+      inventoryApi.getControlledRegisterEntries('register-1'),
+      inventoryApi.getControlledDiscrepancies({ register_id: 'register-1' }),
+    ]);
+    for (const page of pages) {
+      expect(page.results[0].id).toBe('stock-1');
+      expect(JSON.stringify(page)).not.toContain(privateValue);
+    }
+    expect(pages[0].results[0]).toMatchObject({ movement_type: 'dispense', balance_after: 3 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(5);
+    for (const [url] of globalThis.fetch.mock.calls) {
+      expect(url).not.toMatch(/patients|chronicle|SYNTHETIC-PRIVATE/);
+    }
+  });
+
   it('threads AbortSignal into Rust V2 stock movement reads', async () => {
     const controller = new AbortController();
     globalThis.fetch.mockResolvedValueOnce(jsonResponse({

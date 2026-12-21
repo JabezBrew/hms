@@ -15,6 +15,8 @@ import { userHasCapability } from '@/shared/lib/access'
 import { requestAuthorizationScope } from '@/shared/lib/authorizationScope'
 import { createKeyFactory } from '@/shared/lib/queryKeys'
 import { DispensingLocationPicker } from '@/features/pharmacy/components/DispensingLocationPicker'
+import { DispensingPatientDetails } from '@/features/pharmacy/components/DispensingPatientDetails'
+import { canReadDispensing } from '@/features/pharmacy/api/dispensingSafety'
 import { courseApi } from '@/features/pharmacy/prescribing/courseApi'
 import { dischargeKeys } from '@/features/discharge/hooks/useDischargeCaseQueries'
 import { TakeHomeIssueRecovery } from './TakeHomeIssueRecovery'
@@ -132,7 +134,8 @@ function SupplyDialog({ item, pharmacy, scope, onClose, onSaved }) {
           </DialogHeader>
           {pharmacy ? (
             <>
-              <p className="text-sm">{item.patient_display_name} · {quantity} {unit}</p>
+              <DispensingPatientDetails medication={item} name={item.patient_display_name} />
+              <p className="text-sm">{quantity} {unit}</p>
               <DispensingLocationPicker value={location} onSelect={setLocation} disabled={lock} />
             </>
           ) : (
@@ -229,8 +232,9 @@ export function TakeHomeDischargeSupply({ pharmacy = false, discharge, patient, 
   const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey)
   const capability = pharmacy ? 'pharmacy.dispense' : 'clinical_documentation.view'
   const visibility = user?.accessContext?.patient_visibility || []
-  const canRead = network?.canRead === true && userHasCapability(user, capability)
-    && (visibility.includes('full_clinical') || (pharmacy && visibility.includes('prescription')))
+  const canRead = network?.canRead === true && (pharmacy
+    ? canReadDispensing(user, true)
+    : userHasCapability(user, capability) && visibility.includes('full_clinical'))
   if (!isRustV2ApiMode() || !canRead || (!pharmacy && !isId(discharge))) return null
   const scope = requestAuthorizationScope(user, JSON.stringify([transport, network.networkDecision?.policy_version]))
   const canWrite = network.canWrite() && userHasCapability(user, pharmacy ? capability : 'clinical_documentation.manage')

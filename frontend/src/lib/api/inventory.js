@@ -193,9 +193,18 @@ function adaptV2StorageLocationStock(row) {
   };
 }
 
+// Stock history can originate in a dispensing workflow. Keep clinical
+// references and free-text dispensing notes out of the inventory cache.
+function adaptV2StockMovement({ id, item_id, item_name, location_id, movement_type, quantity, balance_after, created_at }) {
+  return { id, item_id, item_name, location_id, movement_type, quantity, balance_after, created_at };
+}
+
 function adaptV2ControlledEntry(entry) {
   return {
-    ...entry,
+    id: entry.id,
+    entry_number: entry.entry_number,
+    created_at: entry.created_at,
+    witness_user_id: entry.witness_user_id,
     entry_type: entry?.entry_type || entry?.movement_type,
     type: entry?.entry_type || entry?.movement_type,
     quantity: toNumber(entry?.quantity ?? entry?.quantity_delta),
@@ -208,7 +217,15 @@ function adaptV2ControlledEntry(entry) {
 function adaptV2ControlledRegister(register) {
   const currentBalance = toNumber(register?.current_balance ?? register?.balance_after ?? register?.balance_on_hand);
   return {
-    ...register,
+    id: register.id,
+    item_id: register.item_id,
+    item_name: register.item_name,
+    location_id: register.location_id,
+    movement_type: register.movement_type,
+    quantity_delta: register.quantity_delta,
+    balance_after: register.balance_after,
+    witness_user_id: register.witness_user_id,
+    created_at: register.created_at,
     current_balance: currentBalance,
     balance_on_hand: currentBalance,
     location_name: register?.location_name || 'Storage location',
@@ -224,7 +241,16 @@ function adaptV2ControlledRegister(register) {
 
 function adaptV2ControlledDiscrepancy(entry, registerId) {
   return {
-    ...entry,
+    id: entry.id,
+    register_entry_id: entry.register_entry_id,
+    category: entry.category,
+    expected_balance: entry.expected_balance,
+    actual_count: entry.actual_count,
+    quantity_delta: entry.quantity_delta,
+    reason: entry.reason,
+    status: entry.status,
+    severity: entry.severity,
+    created_at: entry.created_at,
     controlled_register: registerId,
     register: registerId,
     discrepancy_amount: entry.quantity_delta,
@@ -1039,7 +1065,7 @@ export const inventoryApi = {
           query: buildV2CursorQuery(params, 50, `${INVENTORY_LIST_SCOPES.itemMovements}:${id}`),
           signal: params.signal,
         });
-        return adaptV2PaginatedList(response, params, (movement) => movement, `${INVENTORY_LIST_SCOPES.itemMovements}:${id}`);
+        return adaptV2PaginatedList(response, params, adaptV2StockMovement, `${INVENTORY_LIST_SCOPES.itemMovements}:${id}`);
       }
 
       const queryString = new URLSearchParams(params).toString();
@@ -1185,7 +1211,7 @@ export const inventoryApi = {
           query: buildV2CursorQuery(params, 20, INVENTORY_LIST_SCOPES.stockMovements),
           signal: params.signal,
         });
-        return adaptV2PaginatedList(response, params, (movement) => movement, INVENTORY_LIST_SCOPES.stockMovements);
+        return adaptV2PaginatedList(response, params, adaptV2StockMovement, INVENTORY_LIST_SCOPES.stockMovements);
       }
 
       const queryString = new URLSearchParams(params).toString();

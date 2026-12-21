@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import { ChroniclePanelHeader } from './ChroniclePanelHeader';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
@@ -21,12 +22,12 @@ import { useMedicationAdministrationHistory } from '@/features/nursing/hooks';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 
 const STATUS_BADGE_CLASS = {
-  administered: 'bg-emerald-600 text-white',
+  administered: 'badge-chronicle-emerald',
   scheduled: 'border-border text-foreground',
-  missed: 'bg-rose-600 text-white',
-  refused: 'bg-amber-600 text-white',
-  held: 'bg-slate-700 text-white',
-  cancelled: 'bg-slate-500 text-white',
+  missed: 'badge-chronicle-rose',
+  refused: 'badge-chronicle-amber',
+  held: 'badge-chronicle-amber',
+  cancelled: 'bg-muted text-muted-foreground',
 };
 
 function formatDateTime(value) {
@@ -101,23 +102,24 @@ const MedicationHistorySlideOver = ({
   };
 
   return (
-    <div
-      data-chronicle-slideover={open ? 'open' : 'closed'}
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-[var(--shadow-card)]' : 'translate-x-full',
+    <SlideOver
+      open={open}
+      onClose={onClose}
+      title="Medication History"
+      data-chronicle-split=""
+      data-chronicle-slideover="open"
+      className="lg:max-w-none"
+      bodyClassName="contents"
+      header={(
+        <ChroniclePanelHeader
+          title="Medication History"
+          patient={patient}
+          patientName={patientName}
+          onClose={onClose}
+          renderMobileContextDock={renderMobileContextDock}
+        />
       )}
     >
-      <ChroniclePanelHeader
-        title="Medication History"
-        patient={patient}
-        patientName={patientName}
-        onClose={onClose}
-        renderMobileContextDock={renderMobileContextDock}
-      />
-
       <div className="border-b border-border bg-muted/20 px-4 py-3 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-medium">Medication administration records</p>
@@ -125,7 +127,7 @@ const MedicationHistorySlideOver = ({
             <SelectTrigger aria-label="Medication status" className="w-full sm:w-[190px] font-mono">
               <SelectValue placeholder="All statuses" />
             </SelectTrigger>
-            <SelectContent className="z-[200]">
+            <SelectContent>
               <SelectItem value="all" className="font-mono">All statuses</SelectItem>
               <SelectItem value="administered" className="font-mono">Administered</SelectItem>
               <SelectItem value="scheduled" className="font-mono">Scheduled</SelectItem>
@@ -157,13 +159,13 @@ const MedicationHistorySlideOver = ({
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-border">
             {records.map((record) => (
               <article
                 key={record.id}
-                className="rounded-xl border border-border bg-card p-4"
+                className="@container py-3 first:pt-0 last:pb-0"
               >
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div className="flex flex-col gap-3 @xl:flex-row @xl:items-start @xl:justify-between">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-base font-semibold text-foreground">
@@ -171,7 +173,7 @@ const MedicationHistorySlideOver = ({
                       </h3>
                       <Badge
                         variant="outline"
-                        className={cn('font-mono text-xs', STATUS_BADGE_CLASS[record.status])}
+                        className={cn('font-mono text-xs', STATUS_BADGE_CLASS[record.prescription_held ? 'held' : record.status])}
                       >
                         {record.prescription_held ? 'Prescription on hold' : record.status_display}
                       </Badge>
@@ -191,8 +193,8 @@ const MedicationHistorySlideOver = ({
                     {record.outcome_recorded_at && <p className="text-xs text-muted-foreground mt-2">Recorded {formatDateTime(record.outcome_recorded_at)}{record.outcome_recorded_by_display_name ? ` by ${record.outcome_recorded_by_display_name}` : ''}</p>}
                   </div>
 
-                  <div className="grid gap-2 sm:grid-cols-2 lg:min-w-[280px]">
-                    <div className="rounded-lg border border-border bg-muted/20 px-3 py-2">
+                  <div className="grid min-w-0 grid-cols-2 gap-2 @xl:w-72 @xl:shrink-0">
+                    <div className="min-w-0">
                       <div className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
                         <Clock className="size-3" />
                         Scheduled
@@ -201,7 +203,7 @@ const MedicationHistorySlideOver = ({
                         {formatDateTime(record.scheduled_time)}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-border bg-muted/20 px-3 py-2">
+                    <div className="min-w-0">
                       <div className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
                         <Clock className="size-3" />
                         Administered
@@ -233,7 +235,7 @@ const MedicationHistorySlideOver = ({
           totalPages={data?.total_pages}
         />
       </footer>
-    </div>
+    </SlideOver>
   );
 };
 

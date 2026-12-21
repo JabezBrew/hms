@@ -1,8 +1,8 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import BarChart3 from 'lucide-react/dist/esm/icons/chart-column.js';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import Droplets from 'lucide-react/dist/esm/icons/droplets.js';
-import Clock3 from 'lucide-react/dist/esm/icons/clock-3.js';
 import CircleAlert from 'lucide-react/dist/esm/icons/circle-alert.js';
 
 import { cn } from '@/lib/utils';
@@ -16,21 +16,19 @@ import FluidBalanceTrendsChart from '@/components/nursing/FluidBalanceTrendsChar
 
 function TrendStatCard({ label, value, accent = 'text-foreground', meta = null }) {
   return (
-    <Card className="min-w-0 border-border/70 bg-card/80 py-0 [overflow-wrap:anywhere]">
-      <CardContent className="space-y-1 p-3">
-        <p className="text-xs font-medium text-muted-foreground">
-          {label}
+    <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+      <p className="text-xs font-medium text-muted-foreground">
+        {label}
+      </p>
+      <p className={cn('text-lg font-semibold leading-snug tabular-nums', accent)}>
+        {value}
+      </p>
+      {meta ? (
+        <p className="text-xs text-muted-foreground">
+          {meta}
         </p>
-        <p className={cn('text-lg font-semibold leading-snug tabular-nums', accent)}>
-          {value}
-        </p>
-        {meta ? (
-          <p className="text-xs text-muted-foreground">
-            {meta}
-          </p>
-        ) : null}
-      </CardContent>
-    </Card>
+      ) : null}
+    </div>
   );
 }
 
@@ -95,7 +93,7 @@ function TrendReviewHeader({
 
         <div className="flex shrink-0 flex-col-reverse items-end gap-2 sm:flex-row sm:items-center">
           {renderMobileContextDock?.()}
-          <Button variant="outline" size="sm" onClick={onClose}>
+          <Button variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={onClose}>
             <X className="mr-1.5 size-4" />
             Close
           </Button>
@@ -107,7 +105,7 @@ function TrendReviewHeader({
 
 function VitalsSummary({ latestVitals }) {
   return (
-    <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
       <TrendStatCard
         label="Latest Temperature"
         value={latestVitals?.temperature != null ? `${latestVitals.temperature.toFixed(1)} °C` : '—'}
@@ -149,7 +147,7 @@ function VitalsCharts({ formattedVitals }) {
       <VitalsChartCard title="Temperature" description="Normal range 36.1 – 38.0 °C">
         <ClinicalTrendLineChart
           data={formattedVitals}
-          series={[{ key: 'temperature', label: 'Temperature', color: '#dc2626' }]}
+          series={[{ key: 'temperature', label: 'Temperature' }]}
           unit="°C"
           yAxisLabel="°C"
           normalRange={{ low: 36.1, high: 38.0 }}
@@ -163,8 +161,8 @@ function VitalsCharts({ formattedVitals }) {
         <ClinicalTrendLineChart
           data={formattedVitals}
           series={[
-            { key: 'systolic', label: 'Systolic', color: '#1d4ed8' },
-            { key: 'diastolic', label: 'Diastolic', color: '#60a5fa' },
+            { key: 'systolic', label: 'Systolic' },
+            { key: 'diastolic', label: 'Diastolic' },
           ]}
           unit="mmHg"
           yAxisLabel="mmHg"
@@ -176,7 +174,7 @@ function VitalsCharts({ formattedVitals }) {
       <VitalsChartCard title="Heart Rate" description="Normal range 60 – 100 bpm">
         <ClinicalTrendLineChart
           data={formattedVitals}
-          series={[{ key: 'heartRate', label: 'Heart Rate', color: '#be123c' }]}
+          series={[{ key: 'heartRate', label: 'Heart Rate' }]}
           unit="bpm"
           yAxisLabel="bpm"
           normalRange={{ low: 60, high: 100 }}
@@ -186,7 +184,7 @@ function VitalsCharts({ formattedVitals }) {
       <VitalsChartCard title="Respiratory Rate" description="Normal range 12 – 20 /min">
         <ClinicalTrendLineChart
           data={formattedVitals}
-          series={[{ key: 'respiratoryRate', label: 'Respiratory Rate', color: '#9333ea' }]}
+          series={[{ key: 'respiratoryRate', label: 'Respiratory Rate' }]}
           unit="/min"
           yAxisLabel="/min"
           normalRange={{ low: 12, high: 20 }}
@@ -196,7 +194,7 @@ function VitalsCharts({ formattedVitals }) {
       <VitalsChartCard title="Oxygen Saturation" description="Normal range 94 – 100%">
         <ClinicalTrendLineChart
           data={formattedVitals}
-          series={[{ key: 'oxygenSaturation', label: 'SpO2', color: '#0f766e' }]}
+          series={[{ key: 'oxygenSaturation', label: 'SpO2' }]}
           unit="%"
           yAxisLabel="%"
           normalRange={{ low: 94, high: 100 }}
@@ -206,7 +204,7 @@ function VitalsCharts({ formattedVitals }) {
       <VitalsChartCard title="Pain Score" description="Subjective 0 – 10 scale">
         <ClinicalTrendLineChart
           data={formattedVitals}
-          series={[{ key: 'painLevel', label: 'Pain', color: '#ea580c' }]}
+          series={[{ key: 'painLevel', label: 'Pain' }]}
           unit="/10"
           yAxisLabel="/10"
         />
@@ -255,21 +253,21 @@ function VitalsTrendTab({
 
 function FluidSummary({ fluidSummary, latestFluidPoint }) {
   return (
-    <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
       <TrendStatCard
         label="Total Intake"
         value={`${fluidSummary.totalIntake} mL`}
-        accent="text-sky-700 dark:text-sky-300"
+        accent="text-[var(--chronicle-sky-foreground)]"
       />
       <TrendStatCard
         label="Total Output"
         value={`${fluidSummary.totalOutput} mL`}
-        accent="text-amber-700 dark:text-amber-300"
+        accent="text-[var(--chronicle-amber-foreground)]"
       />
       <TrendStatCard
         label="Net Balance"
         value={`${fluidSummary.totalBalance} mL`}
-        accent={fluidSummary.totalBalance < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}
+        accent={fluidSummary.totalBalance < 0 ? 'text-[var(--chronicle-rose-foreground)]' : 'text-[var(--chronicle-emerald-foreground)]'}
       />
       <TrendStatCard
         label="Latest Day"
@@ -286,14 +284,10 @@ function FluidTrendCard({ formattedFluidTrendData }) {
       <CardHeader className="px-4">
         <CardTitle className="font-heading text-base">Fluid Balance Trend</CardTitle>
         <CardDescription>
-          Review daily intake, output, and net balance without leaving the patient chronicle.
+          Daily totals from recorded intake and output entries.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 px-3">
-        <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-          <Clock3 className="size-4" />
-          Daily totals are aggregated from recorded intake and output entries.
-        </div>
         <FluidBalanceTrendsChart data={formattedFluidTrendData} />
       </CardContent>
     </Card>
@@ -353,24 +347,26 @@ export function TrendReviewSlideOverPanel({
   visitUnavailable,
 }) {
   return (
-    <div
+    <SlideOver
+      open
+      onClose={onClose}
+      title="Trend Review"
+      data-chronicle-split=""
       data-chronicle-slideover="open"
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full border-l border-border bg-card shadow-[var(--shadow-card)] transition-transform duration-300 ease-in-out lg:w-1/2',
-        'flex flex-col',
-        'translate-x-0',
+      className="lg:max-w-none"
+      bodyClassName="contents"
+      header={(
+        <TrendReviewHeader
+          admissionId={admissionId}
+          allHistory={allHistory}
+          encounterId={encounterId}
+          onClose={onClose}
+          renderMobileContextDock={renderMobileContextDock}
+          patientName={patientName}
+          scopeLabel={scopeLabel}
+        />
       )}
     >
-      <TrendReviewHeader
-        admissionId={admissionId}
-        allHistory={allHistory}
-        encounterId={encounterId}
-        onClose={onClose}
-        renderMobileContextDock={renderMobileContextDock}
-        patientName={patientName}
-        scopeLabel={scopeLabel}
-      />
-
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 chronicle-scrollbar">
         <div className="space-y-4 pb-8">
           <Tabs value={activeTab} onValueChange={onTabChange} className="space-y-4">
@@ -413,6 +409,6 @@ export function TrendReviewSlideOverPanel({
           </Tabs>
         </div>
       </div>
-    </div>
+    </SlideOver>
   );
 }

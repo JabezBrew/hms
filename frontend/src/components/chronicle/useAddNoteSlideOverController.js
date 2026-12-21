@@ -312,6 +312,7 @@ function useAiAssistantController({
 }
 
 export function useAddNoteSlideOverController({
+  panelRef,
   open,
   onClose,
   patient,
@@ -451,8 +452,8 @@ export function useAddNoteSlideOverController({
         onNoteCreated?.();
         onClose();
       }
-    } catch (err) {
-      console.error('Failed to complete note:', err);
+    } catch {
+      toast.error('Could not complete the note.');
     }
   };
 
@@ -469,13 +470,13 @@ export function useAddNoteSlideOverController({
   }, [open, initialTemplate, initialData, template, startWorkflow]);
 
   useWorkflowKeyboard({
-    enabled: open && !!template,
+    enabled: open && !!template && !isLoading && !isAiBusy,
+    scopeRef: panelRef,
     currentStep,
     totalSteps,
-    onNextStep: nextStep,
-    onPrevStep: prevStep,
-    onGoToStep: goToStep,
-    onComplete: completeWorkflow,
+    onNextStep: handleNext,
+    onPrevStep: handleBack,
+    onComplete: !isSaving && (lintGate.canComplete || lintGate.requiresLintRun) ? handleComplete : undefined,
     onClose: handleClose,
   });
 

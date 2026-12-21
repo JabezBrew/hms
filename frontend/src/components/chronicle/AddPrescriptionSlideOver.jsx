@@ -1,6 +1,6 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import { emptyScheduledStockForm, scheduledStockPolicyPayload, validateScheduledStockForm } from '@/features/pharmacy/prescribing/scheduledStockPolicy';
 import { useEffect, useReducer, useRef } from "react";
-import { cn } from "@/lib/utils";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -234,20 +234,28 @@ const buildPrescriptionPayload = ({
   return data;
 };
 
-const AddPrescriptionSlideOver = (props) => (
-  <AddPrescriptionSlideOverContent
-    key={JSON.stringify([props.open, props.patient?.local_data?.id || props.patient?.id,
-      props.encounter?.id || props.encounter?.encounter_id, props.dischargeCaseId,
-      props.encounter?.admission_id || props.encounter?.admission_case_id
-        || props.patient?.local_data?.current_admission_id || props.patient?.current_admission_id])}
-    {...props}
-  />
-);
+const AddPrescriptionSlideOver = (props) => {
+  // Only callers without a Chronicle target (e.g. discharge supply) use the
+  // patient fallback. An explicitly unlinked prescription stays unlinked.
+  const admissionCaseId = props.encounter?.admission_id || props.encounter?.admission_case_id
+    || (isRustV2ApiMode() && props.encounter !== undefined
+      ? null
+      : props.patient?.local_data?.current_admission_id || props.patient?.current_admission_id || null);
+  return (
+    <AddPrescriptionSlideOverContent
+      key={JSON.stringify([props.open, props.patient?.local_data?.id || props.patient?.id,
+        props.encounter?.id || props.encounter?.encounter_id, props.dischargeCaseId, admissionCaseId])}
+      {...props}
+      admissionCaseId={admissionCaseId}
+    />
+  );
+};
 
 const AddPrescriptionSlideOverContent = ({
   open,
   onClose,
   patient,
+  admissionCaseId,
   encounter = null,
   dischargeCaseId = null,
   onPrescriptionCreated
@@ -255,11 +263,6 @@ const AddPrescriptionSlideOverContent = ({
   // Get patient ID
   const patientId = patient?.local_data?.id || patient?.id;
   const rustV2Mode = isRustV2ApiMode();
-  const admissionCaseId = encounter?.admission_id
-    || encounter?.admission_case_id
-    || patient?.local_data?.current_admission_id
-    || patient?.current_admission_id
-    || null;
   const encounterId = encounter?.id || encounter?.encounter_id || null;
   const takeHome = rustV2Mode && Boolean(dischargeCaseId);
   const marGenerationAvailable = !rustV2Mode || (Boolean(admissionCaseId) && !takeHome);
@@ -297,7 +300,7 @@ const AddPrescriptionSlideOverContent = ({
 
   // Hooks for drug safety - only fetch when slide-over is open
   const safetyCheck = useSafetyCheck();
-  const { data: allergiesData } = usePatientAllergies(patientId, { enabled: open });
+  const { data: allergiesData, isError: allergiesUnavailable, isLoading: checkingAllergies } = usePatientAllergies(patientId, { enabled: open });
 
   // Fetch drug forms when medication is selected and slide-over is open
   const { data: drugFormsData, isLoading: isLoadingForms } = useDrugForms(selectedRxcui, {
@@ -527,6 +530,7 @@ const AddPrescriptionSlideOverContent = ({
 
   // Handle close
   const handleClose = () => {
+    if (creationInFlightRef.current || safetyCheckPending || safetyDialogOpen) return;
     dispatch({ type: 'reset', marGenerationAvailable });
     onClose();
   };
@@ -537,17 +541,17 @@ const AddPrescriptionSlideOverContent = ({
     : patient?.name || 'Patient';
 
   return (
-    <div
-      data-chronicle-slideover={open ? 'open' : 'closed'}
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-[var(--shadow-card)]" : "translate-x-full"
-      )}
+    <SlideOver widthKey="prescription"
+      open={open}
+      onClose={handleClose}
+      title="Prescribe Medication"
+      data-chronicle-split=""
+      data-chronicle-slideover="open"
+      className="lg:max-w-none"
+      bodyClassName="contents"
+      header={<PrescriptionSlideOverHeader busy={createPrescriptionMutation.isPending || safetyCheckPending} patientName={patientName} onClose={handleClose} />}
     >
-      <PrescriptionSlideOverHeader patientName={patientName} onClose={handleClose} />
-      <PatientAllergyWarning allergiesData={allergiesData} />
+      <PatientAllergyWarning allergiesData={allergiesData} unavailable={allergiesUnavailable} loading={checkingAllergies} />
       {writeUnconfirmed ? <Alert role="alert" variant="destructive" className="mx-6 mt-4 w-auto"><AlertDescription>The prescription may have been saved. Close this panel and review the medication list before prescribing it again.</AlertDescription></Alert> : null}
       <PrescriptionFormContent
         formData={formData}
@@ -599,7 +603,7 @@ const AddPrescriptionSlideOverContent = ({
         allowOverride={true}
         loading={createPrescriptionMutation.isPending}
       />
-    </div>
+    </SlideOver>
   );
 };
 

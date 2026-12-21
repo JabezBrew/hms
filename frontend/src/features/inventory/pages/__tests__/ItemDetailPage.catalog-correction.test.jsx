@@ -9,6 +9,7 @@ import { inventoryKeys } from '@/hooks/useInventoryQueries';
 import { configureV2ApiClient, __resetV2ApiClientForTests, getV2ClientScopeKey } from '@/lib/api/v2/session';
 import { bindNetworkAccessGuard } from '@/lib/api/v2/networkAccessGuard';
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
+vi.mock('../../procurement/usePurchaseRequestAccess', () => ({ usePurchaseRequestAccess: () => false }));
 const runtime = window.__HMS_RUNTIME_CONFIG__, itemId = '24242424-0000-4000-8000-000000000031';
 const item = { id: itemId, code: 'SYNTHETIC-CLOSED', sku: 'SYNTHETIC-CLOSED', name: 'Synthetic protected stock item', unit: 'pack', unit_of_measure: 'pack', category_name: 'Synthetic supplies', total_stock: 1, is_active: true };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });

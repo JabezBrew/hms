@@ -49,16 +49,16 @@ function Workspace({ open, onClose, patient, referralId, access, selectedEncount
   const reviewCurrent = async () => { const fresh = await query.refetch(); if (!fresh.error && fresh.data) { if (controller.saved) await onRecorded?.(); controller.reset(); } };
   if (denied) return <Unavailable {...{ open, onClose }} />;
   return <>
-    <Dialog open={open && !(note.open && note.linked)} onOpenChange={next => { if (!next) close(); }}><DialogContent className="flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl" onEscapeKeyDown={event => { if (controller.busy) event.preventDefault(); }} onInteractOutside={event => { if (controller.busy) event.preventDefault(); }}>
+    <Dialog split={!preparationOnly} open={open && !(note.open && note.linked)} onOpenChange={next => { if (!next) close(); }}><DialogContent widthKey="consultation" className={preparationOnly ? 'flex max-h-[92dvh] min-w-0 flex-col overflow-hidden sm:max-w-3xl' : 'min-w-0 overflow-hidden p-4 sm:p-5'} onEscapeKeyDown={event => { if (controller.busy) event.preventDefault(); }} onInteractOutside={event => { if (controller.busy) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>Referral consultation</DialogTitle><DialogDescription>{current ? <><span className="block break-words font-medium text-foreground">{current.patient.display_name}</span><span className="block break-words">Patient code {current.patient.patient_code} · {current.referral.to_service} · {current.referral.status}</span></> : 'Confirming the exact patient and selected referral'}</DialogDescription></DialogHeader>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto pr-1">
         <WorkspaceBody {...{ query, ready, current, scope, access, open, controller, onDenied, selectedEncounter, allHistory, refresh, reviewCurrent, preparationOnly }} onOpenNote={note.begin} onResponse={onResponse ? () => onResponse(referralId) : null} />
         {note.error && <p role="alert" className="text-sm text-destructive">{note.error}</p>}
         {note.opening && <p role="status">Confirming the exact linked encounter…</p>}
       </div>
-      <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-4"><p className="mr-auto text-xs text-muted-foreground">Starting, clinical documentation and referral response are separate actions.</p><Button type="button" variant="outline" disabled={controller.busy} onClick={refresh}>Refresh current consultation</Button><Button type="button" variant="outline" disabled={controller.busy} onClick={close}>Close consultation</Button></DialogFooter>
+      <DialogFooter className="shrink-0 flex-wrap gap-2 border-t pt-3 [&_button]:h-auto [&_button]:whitespace-normal"><p className="mr-auto text-xs text-muted-foreground">Starting, clinical documentation and referral response are separate actions.</p><Button type="button" variant="outline" disabled={controller.busy} onClick={refresh}>Refresh current consultation</Button><Button type="button" variant="outline" disabled={controller.busy} onClick={close}>Close consultation</Button></DialogFooter>
     </DialogContent></Dialog>
-    {!preparationOnly && note.linked && <Suspense fallback={null}><ClinicalNoteWorkspace patient={{ ...patient, name: current.patient.display_name }} encounter={current.current_linked_encounter} admissionId={current.link.admission_case_id} open={open && note.open} onClose={note.close} onNoteCreated={onNoteCreated} /></Suspense>}
+    {!preparationOnly && note.linked && <Suspense fallback={null}><ClinicalNoteWorkspace split patient={{ ...patient, name: current.patient.display_name }} encounter={current.current_linked_encounter} admissionId={current.link.admission_case_id} open={open && note.open} onClose={note.close} onNoteCreated={onNoteCreated} /></Suspense>}
   </>;
 }
 function WorkspaceBody(props) {

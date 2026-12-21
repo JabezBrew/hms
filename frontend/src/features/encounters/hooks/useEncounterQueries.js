@@ -14,6 +14,7 @@ export const encounterKeys = {
   ...baseKeys,
   forPatient: (patientId) => [...encounterKeys.all, 'forPatient', hashQueryValue(String(patientId || 'none'))],
   listFingerprint: (scope, fingerprint) => [...encounterKeys.lists(), scope, fingerprint],
+  handoff: (scope, id) => [...encounterKeys.all, 'handoff', scope, hashQueryValue(id || '')],
   patients: () => [...encounterKeys.all, 'patients'],
   practitioners: () => [...encounterKeys.all, 'practitioners'],
 };
@@ -125,6 +126,20 @@ export function useEncounter(id) {
     queryFn: ({ signal }) => encountersApi.getEncounter(id, { signal }),
     enabled: !!id, // Only run the query if we have an ID
     staleTime: 60 * 1000, // 60 seconds
+  });
+}
+
+// A cached or optimistically edited detail must never select a chart.
+export function useEncounterHandoff(id) {
+  const scope = useEncounterScope();
+  return useQuery({
+    queryKey: encounterKeys.handoff(scope, id),
+    queryFn: ({ signal }) => encountersApi.getEncounter(id, { signal }),
+    enabled: Boolean(id),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
   });
 }
 

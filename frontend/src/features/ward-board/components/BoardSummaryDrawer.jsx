@@ -15,9 +15,9 @@ const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, { hour: '2-digit', min
 
 const DEFAULT_EMPTY_ARRAY = [];
 const SUMMARY_TITLE_COLORS = {
-  rose: 'text-rose-700 dark:text-rose-300',
-  amber: 'text-amber-700 dark:text-amber-300',
-  emerald: 'text-emerald-600',
+  rose: 'text-[var(--chronicle-rose-foreground)]',
+  amber: 'text-[var(--chronicle-amber-foreground)]',
+  emerald: 'text-[var(--chronicle-emerald-foreground)]',
   neutral: 'text-foreground',
 };
 
@@ -36,7 +36,7 @@ function SummarySection({ title, items, accent, onViewAll }) {
               <span className="max-w-20 break-words font-mono text-[11px] font-medium text-muted-foreground">{item.bed ?? '—'}</span>
               <span className="min-w-0 flex-1 break-words text-xs text-foreground">{item.label}</span>
               {item.badge ? (
-                <span className={cn('max-w-24 text-right text-xs', item.critical ? 'text-rose-700 dark:text-rose-300' : item.badgeClass ?? 'text-amber-700 dark:text-amber-300')}>{item.badge}</span>
+                <span className={cn('max-w-24 text-right text-xs', item.critical ? 'text-[var(--chronicle-rose-foreground)]' : item.badgeClass ?? 'text-[var(--chronicle-amber-foreground)]')}>{item.badge}</span>
               ) : null}
             </div>
           ))}
@@ -44,7 +44,7 @@ function SummarySection({ title, items, accent, onViewAll }) {
             type="button"
             aria-label={`View all ${title}`}
             onClick={onViewAll}
-            className="py-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+            className="min-h-8 pointer-coarse:min-h-10 text-xs font-medium text-primary underline-offset-4 hover:underline"
           >
             View all
           </button>
@@ -84,7 +84,7 @@ export function BoardSummaryDrawer({ open, onOpenChange, onViewChange, summary, 
       badge: Number(p?.critical_unverified_result_count ?? 0) > 0
         ? `${p.critical_unverified_result_count} critical`
         : `${getPatientResultCount(p)} review`,
-      badgeClass: Number(p?.critical_unverified_result_count ?? 0) > 0 ? 'text-rose-700 dark:text-rose-300' : 'text-sky-700 dark:text-sky-300',
+      badgeClass: Number(p?.critical_unverified_result_count ?? 0) > 0 ? 'text-[var(--chronicle-rose-foreground)]' : 'text-[var(--chronicle-sky-foreground)]',
     }));
 
   const discharge = patients
@@ -93,12 +93,12 @@ export function BoardSummaryDrawer({ open, onOpenChange, onViewChange, summary, 
       bed: getPatientBed(p) ?? '—',
       label: getPatientName(p),
       badge: `${getPatientDischargeCount(p)} ${getPatientDischargeCount(p) === 1 ? 'blocker' : 'blockers'}`,
-      badgeClass: 'text-amber-700 dark:text-amber-300',
+      badgeClass: 'text-[var(--chronicle-amber-foreground)]',
     }));
 
   return (
     <aside
-      className="fixed inset-x-0 bottom-0 z-30 flex max-h-[43dvh] flex-col border-t border-border bg-card shadow-xl"
+      className="flex max-h-[43dvh] shrink-0 flex-col border-t border-border bg-card print:hidden"
       aria-label="Board summary"
       id="ward-board-summary"
       onKeyDown={(event) => {
@@ -109,7 +109,7 @@ export function BoardSummaryDrawer({ open, onOpenChange, onViewChange, summary, 
         <div className="flex flex-wrap items-center gap-x-2">
           <button
             type="button"
-            className="flex items-center gap-1.5"
+            className="flex min-h-10 items-center gap-1.5"
             onClick={closeSummary}
             ref={collapse}
             aria-label="Collapse board summary"
@@ -125,7 +125,7 @@ export function BoardSummaryDrawer({ open, onOpenChange, onViewChange, summary, 
           type="button"
           onClick={closeSummary}
           aria-label="Close board summary"
-          className="p-2 text-muted-foreground hover:text-foreground"
+          className="grid size-10 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
         >
           <X className="size-4" aria-hidden="true" />
         </button>

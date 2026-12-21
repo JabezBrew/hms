@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { BOARD_VIEWS, PAGE_SIZE_OPTIONS } from './wardBoardUtils';
+import { BOARD_VIEWS, DEFAULT_BOARD_VIEW, PAGE_SIZE_OPTIONS } from './wardBoardUtils';
 
 const EMPTY_ASSIGNED_WARDS = [];
 
@@ -39,7 +39,6 @@ export function BoardToolbar({
   isFetching,
   searchEnabled = true,
   lockWardSelector = false,
-  handoverActive = false,
   summaryOpen = false,
   summaryDisabled = false,
   summary,
@@ -51,7 +50,6 @@ export function BoardToolbar({
   onClearFilters,
   onRefresh,
   onOpenSummary,
-  onHandoverMode,
   className,
 }) {
   const assignedWardOptions = Array.isArray(assignedWards)
@@ -64,6 +62,7 @@ export function BoardToolbar({
     (searchEnabled && searchValue) || patientValue || (!fixedWard && !lockWardSelector && !hasAssignedWardSwitcher && wardValue)
   );
 
+  const urgencyActive = view === 'by-urgency';
   const viewCounts = {
     'by-urgency': summary?.attentionRows,
     'results': summary?.pendingResults,
@@ -73,7 +72,7 @@ export function BoardToolbar({
 
   return (
     <div className={cn('@container/toolbar relative z-20 border-b border-border bg-card', className)}>
-      <div className="flex min-h-12 flex-wrap items-center gap-2 px-3 py-1.5 sm:px-4">
+      <div className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-1.5 sm:px-6">
         {searchEnabled && (
           <div className="relative min-w-0 flex-1 basis-52 @[35rem]/toolbar:max-w-sm">
             <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -83,17 +82,17 @@ export function BoardToolbar({
               value={searchValue}
               onChange={(event) => onSearchChange(event.target.value)}
               placeholder="Patient, MRN, bed, ward"
-              className={cn('h-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden', searchValue && 'pr-7')}
+              className={cn('pl-8 text-sm [&::-webkit-search-cancel-button]:hidden', searchValue && 'pr-10')}
               aria-label="Search ward board"
             />
             {searchValue ? (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute inset-y-0 right-0 grid size-10 place-items-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 aria-label="Clear search"
               >
-                <X className="size-3" />
+                <X className="size-4" aria-hidden="true" />
               </button>
             ) : null}
           </div>
@@ -106,7 +105,7 @@ export function BoardToolbar({
               id="ward-board-assigned-ward"
               value={currentWardId || ''}
               onChange={(event) => onAssignedWardChange?.(event.target.value)}
-              className="h-8 max-w-full appearance-none rounded-md border border-input bg-background pl-3 pr-7 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              className="h-8 max-w-full pointer-coarse:h-10 appearance-none rounded-md border border-input bg-background pl-3 pr-7 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring focus-visible:ring-[3px]"
             >
               {!hasCurrentWardOption ? (
                 <option value={currentWardId}>{wardValue || 'Current ward'}</option>
@@ -128,7 +127,7 @@ export function BoardToolbar({
               id="ward-board-ward"
               value={wardValue}
               onChange={(event) => onWardChange(event.target.value)}
-              className="h-8 appearance-none rounded-md border border-input bg-background pl-3 pr-7 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              className="h-8 max-w-full pointer-coarse:h-10 appearance-none rounded-md border border-input bg-background pl-3 pr-7 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-ring focus-visible:ring-[3px]"
             >
               <option value="">Ward scope</option>
               <option value={wardValue || ''}>{wardValue || 'Select ward…'}</option>
@@ -140,17 +139,18 @@ export function BoardToolbar({
         <div className="ml-auto flex flex-wrap items-center gap-1">
           <Button
             type="button"
-            variant={handoverActive ? 'secondary' : 'outline'}
+            variant={urgencyActive ? 'secondary' : 'outline'}
             size="sm"
-            onClick={onHandoverMode}
-            className="h-8 gap-1.5 px-2 text-xs"
+            aria-pressed={urgencyActive}
+            onClick={() => onViewChange(urgencyActive ? DEFAULT_BOARD_VIEW : 'by-urgency')}
+            className="h-8 pointer-coarse:h-10 gap-1.5 px-2 text-xs"
           >
             <ClipboardList className="size-3.5" aria-hidden="true" />
-            Handover
+            Urgency view
           </Button>
 
           {hasFilters ? (
-            <Button variant="ghost" size="sm" onClick={onClearFilters} className="h-8 px-2 text-xs text-muted-foreground">
+            <Button variant="ghost" size="sm" onClick={onClearFilters} className="h-8 pointer-coarse:h-10 px-2 text-xs text-muted-foreground">
               <X className="size-3.5" aria-hidden="true" />
               Clear
             </Button>
@@ -161,7 +161,7 @@ export function BoardToolbar({
             id="ward-board-page-size"
             value={pageSize}
             onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none"
+            className="h-8 pointer-coarse:h-10 rounded-md border border-input bg-background px-2 text-xs text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-ring"
           >
             {PAGE_SIZE_OPTIONS.map((size) => (
               <option key={size} value={size}>{size} rows</option>
@@ -175,7 +175,7 @@ export function BoardToolbar({
             onClick={onRefresh}
             disabled={isFetching}
             aria-label="Refresh ward board"
-            className="size-8"
+            className="size-9 pointer-coarse:size-10"
           >
             {isFetching ? (
               <LoadingSpinner className="h-3.5 w-7" aria-hidden="true" />
@@ -194,7 +194,7 @@ export function BoardToolbar({
             aria-label="Board summary"
             aria-controls={summaryOpen ? 'ward-board-summary' : undefined}
             aria-expanded={summaryOpen}
-            className="h-8 gap-1.5 px-2 text-xs"
+            className="h-8 pointer-coarse:h-10 gap-1.5 px-2 text-xs"
           >
             <PanelsTopLeft className="size-3.5" aria-hidden="true" />
             Summary
@@ -202,7 +202,7 @@ export function BoardToolbar({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-0 border-t border-border/60" role="tablist" aria-label="Ward board views">
+      <div className="flex flex-wrap items-center gap-0 border-t border-border px-2 sm:px-4" role="tablist" aria-label="Ward board views">
         {BOARD_VIEWS.map((item) => {
           const count = viewCounts[item.value];
           const active = view === item.value;
@@ -215,7 +215,7 @@ export function BoardToolbar({
               tabIndex={active ? 0 : -1}
               onKeyDown={moveTabFocus}
               className={cn(
-                'relative flex h-8 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @[35rem]/toolbar:h-9 @[35rem]/toolbar:px-3 @[35rem]/toolbar:text-sm',
+                'relative flex min-h-8 pointer-coarse:min-h-10 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @[35rem]/toolbar:h-9 @[35rem]/toolbar:px-3 @[35rem]/toolbar:text-sm',
                 active
                   ? 'border-primary text-primary'
                   : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -226,7 +226,7 @@ export function BoardToolbar({
               {count != null && count > 0 ? (
                 <span
                   className={cn(
-                    'inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[10px] leading-none',
+                    'inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-xs leading-none',
                     active ? 'bg-secondary text-primary' : 'bg-muted text-muted-foreground'
                   )}
                 >

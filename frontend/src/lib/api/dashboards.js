@@ -36,21 +36,36 @@ function projectionMeta(response, snapshot = {}) {
   };
 }
 
+// Admin queries retain operational counts only. Do not forward patient-level
+// alerts, drill-down links or arbitrary labels from a shared dashboard snapshot.
+const adminMetrics = new Map([
+  ['active_patients', 'Active Patients'],
+  ['waiting_visits', 'Waiting Visits'],
+  ['open_invoices', 'Open Invoices'],
+]);
+
 function adaptV2SnapshotToAdminSummary(response) {
   const snapshot = extractV2Snapshot(response);
+  const rows = Array.isArray(snapshot.metrics) ? snapshot.metrics : [];
   return {
-    metrics: Array.isArray(snapshot.metrics) ? snapshot.metrics : [],
-    navigation: snapshot.navigation,
+    metrics: rows.flatMap((row) => {
+      const label = adminMetrics.get(row?.key);
+      return label && Number.isSafeInteger(row.value) && row.value >= 0
+        ? [{ key: row.key, label, value: row.value }]
+        : [];
+    }),
     meta: projectionMeta(response, snapshot),
   };
 }
 
-function adaptV2SnapshotToLegacyAdminMonitor() {
+function adaptAdminCapacity(data) {
+  if (!data) return null;
+  const { ward_count, high_occupancy_wards } = data.summary ?? {};
   return {
-    urgent: {
-      critical_alerts: [],
-      overdue_medications: [],
-    },
+    summary: { ward_count, high_occupancy_wards },
+    wards: (data.wards ?? []).map(({ ward_id, ward_name, total_beds, occupied_beds, available_beds, occupancy_pct }) => ({
+      ward_id, ward_name, total_beds, occupied_beds, available_beds, occupancy_pct,
+    })),
   };
 }
 
@@ -144,11 +159,12 @@ export const dashboardsApi = {
     try {
       if (isRustV2ApiMode()) {
         const date = params.date || new Date().toISOString().slice(0, 10);
-        const signal = params.signal;
+        const { signal, reads } = params;
+        // Each service has a separate grant. A check-in must not depend on billing access.
         const [appointmentsResponse, patientsResponse, billingResponse] = await Promise.all([
-          v2Api.getAppointments({ query: { date, limit: 50 }, signal }),
-          v2Api.getPatients({ query: { limit: 10, status: 'active' }, signal }),
-          v2Api.getBillingDashboardSummary({ signal }),
+          reads?.appointments ? v2Api.getAppointments({ query: { date, limit: 50 }, signal }) : null,
+          reads?.patients ? v2Api.getPatients({ query: { limit: 10, status: 'active' }, signal }) : null,
+          reads?.billing ? v2Api.getBillingDashboardSummary({ signal }) : null,
         ]);
         const appointments = unwrapV2List(appointmentsResponse).map(adaptV2AppointmentForDashboard);
         const outstanding = billingResponse?.data?.outstanding_invoices ?? billingResponse?.data?.open_invoices;
@@ -173,26 +189,6 @@ export const dashboardsApi = {
         throw new Error(handleV2ApiError(error, 'Failed to fetch receptionist dashboard'));
       }
       throw new Error(handleApiError(error, 'Failed to fetch receptionist dashboard'));
-    }
-  },
-
-  /**
-   * Get admin dashboard data
-   * @returns {Promise<Object>} Admin dashboard data
-   */
-  getAdminDashboard: async (options = {}) => {
-    try {
-      if (isRustV2ApiMode()) {
-        await v2Api.getDashboardSnapshot({ signal: options.signal });
-        return adaptV2SnapshotToLegacyAdminMonitor();
-      }
-      return await apiClient.get('/dashboards/admin/', options);
-    } catch (error) {
-      rethrowAbortError(error);
-      if (isRustV2ApiMode()) {
-        throw new Error(handleV2ApiError(error, 'Failed to fetch admin dashboard'));
-      }
-      throw new Error(handleApiError(error, 'Failed to fetch admin dashboard'));
     }
   },
 
@@ -283,7 +279,7 @@ export const dashboardsApi = {
           query: { limit: 8 },
           signal: options.signal,
         });
-        return response?.data ?? null;
+        return adaptAdminCapacity(response?.data);
       }
       const endpoint = `/dashboards/admin-v2/capacity/${buildQueryString(params)}`;
       return await apiClient.get(endpoint, options);

@@ -13,7 +13,7 @@ import CalendarPlus from 'lucide-react/dist/esm/icons/calendar-plus.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useLocation, useParams, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -23,6 +23,12 @@ import format from 'date-fns/format';
 import parseISO from 'date-fns/parseISO';
 import { cn } from '@/lib/utils';
 import { usePatientDemographics, useUpdatePatient } from '@/features/patients/hooks/usePatientQueries';
+import { canManageAppointments } from '@/features/appointments/access';
+import { BillingPatientRecords } from '@/features/billing/components/InvoicePatientDetails';
+import { PatientProfileContext } from '../components/PatientProfileContext';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { usePatientInsurance } from '@/features/billing/hooks';
 import { navigateToReturnTo } from '@/shared/lib/returnTo';
 import { userHasCapability } from '@/shared/lib/access';
@@ -153,15 +159,12 @@ function getDemographicsUpdatePayload(data, rustV2, sexChanged) {
   };
 }
 
-function useDemographicsPageMeta({ fullName, id }) {
-  const patientPath = id ? `/patients/${id}/profile` : '/patients';
+function useDemographicsPageMeta() {
   return usePageMeta({
-    title: fullName
-      ? `${fullName} Profile | Hospital Management System`
-      : 'Patient Profile | Hospital Management System',
+    title: 'Patient Profile',
     breadcrumbs: [
       { label: 'Patients', path: '/patients' },
-      { label: fullName || 'Patient Profile', path: patientPath },
+      { label: 'Patient Profile' },
     ],
   });
 }
@@ -513,7 +516,9 @@ function EmergencyContactFormFields({ form }) {
   );
 }
 
-function InsuranceSection({ insurance }) {
+function LegacyInsuranceSection({ id }) {
+  const { data } = usePatientInsurance(id);
+  const insurance = data?.results?.[0] || data?.[0];
   return (
     <section className="space-y-2 rounded-xl border border-border bg-card p-4">
       <h2 className="font-display text-lg text-foreground">Insurance</h2>
@@ -537,33 +542,56 @@ function InsuranceSection({ insurance }) {
   );
 }
 
-/**
- * PatientDemographicsPage - Administrative patient detail view
- *
- * A demographics-focused patient detail page for non-clinical staff
- * (receptionists, billing, admin) to view and edit patient information
- * without accessing clinical data.
- *
- * Features:
- * - View patient demographics
- * - Edit patient demographics inline
- * - View insurance information
- * - Quick actions (schedule appointment)
- */
-const PatientDemographicsPage = () => {
+function RegistrationInsurance({ id, scope }) {
+  const query = usePatientInsurance(id, { limit: 3, authorization_scope: scope });
+  if (query.isPending) return <p role="status">Loading insurance…</p>;
+  const rows = query.data?.results;
+  if (query.isError || !Array.isArray(rows) || rows.some(row => row?.patient_id !== id)) {
+    return <p role="alert">Insurance unavailable</p>;
+  }
+  return (
+    <section className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+      <h2 className="font-heading font-semibold">Insurance</h2>
+      {rows.length ? <ul className="divide-y divide-border">
+        {rows.map(row => (
+          <li key={row.id} className="flex flex-wrap gap-x-4 gap-y-1 py-1 wrap-anywhere">
+            <span>{row.provider_name} · {row.plan_name}</span>
+            <span className="font-mono">Policy {row.policy_number}</span>
+            {row.member_id && <span className="font-mono">Member {row.member_id}</span>}
+            {row.is_active === false && <span>Inactive</span>}
+          </li>
+        ))}
+      </ul> : <p>No insurance on file.</p>}
+    </section>
+  );
+}
+
+const PROFILE_TABS = ['profile', 'billing'];
+
+function PatientDemographicsPage() {
   const { id } = useParams();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [editingOwner, setEditingOwner] = useState(null);
-  const [walkInOwner, setWalkInOwner] = useState(null);
   const { user } = useAuth();
   const scope = useAuthScope(user);
-  const owner = `${scope}:${id}`;
-  const walkInOpen = walkInOwner === owner;
+  if (!canAccessPath(user, '/patients/:id/profile')) return <Navigate replace to="/unauthorized" />;
+  return <PatientProfile key={`${scope}:${user.role || user.user_type}:${id}`} id={id} user={user} scope={scope} />;
+}
+
+function PatientProfile({ id, user, scope }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [editingRequested, setEditingRequested] = useState(false);
+  const [walkInOpen, setWalkInOpen] = useState(false);
   const rustV2 = isRustV2ApiMode();
   const network = useReadOnlyMode({ optional: true });
-  const canEdit = !rustV2 || (userHasCapability(user, 'patient.update') && network?.canWrite() === true);
-  const editing = canEdit && editingOwner === owner;
+  const role = user.role || user.user_type;
+  const billing = rustV2 && role === 'billing';
+  const reception = rustV2 && ['receptionist', 'front_desk'].includes(role);
+  const showRegistrationInsurance = reception && userHasCapability(user, 'billing.view')
+    && user.accessContext.features.includes('billing') && user.accessContext.patient_visibility.includes('billing');
+  const [tab, setTab] = useUrlEnumParam({ param: 'tab', values: PROFILE_TABS, defaultValue: 'billing' });
+  const canEdit = !rustV2 || (!billing && userHasCapability(user, 'patient.update') && network?.canWrite() === true);
+  const canSchedule = !rustV2 || (!billing && canManageAppointments(user) && network?.canWrite() === true);
+  const editing = canEdit && editingRequested;
 
   // Fetch patient demographics
   const {
@@ -572,10 +600,6 @@ const PatientDemographicsPage = () => {
     isError,
     error,
   } = usePatientDemographics(id);
-
-  // Fetch patient insurance
-  const { data: insuranceData } = usePatientInsurance(id);
-  const insurance = insuranceData?.results?.[0] || insuranceData?.[0];
 
   // Update mutation
   const updateMutation = useUpdatePatient();
@@ -599,13 +623,13 @@ const PatientDemographicsPage = () => {
     last_name: patient?.user_details?.last_name || patient?.user?.last_name,
     date_of_birth: patient?.user_details?.date_of_birth || patient?.user?.date_of_birth,
   };
-  const canWalkInCheckIn = (user?.role === 'receptionist' || user?.role === 'admin')
+  const canWalkInCheckIn = (reception || (!rustV2 && ['receptionist', 'admin'].includes(user?.role)))
     && (!rustV2 || (canStartIntake(user, 'outpatient') && network?.canWrite() === true
       && patient?.id === id && patient.record_status === 'registered' && patient.vital_status !== 'deceased'));
 
   const handleEdit = () => {
     form.reset(getDemographicsFormValues(patient, identity));
-    setEditingOwner(owner);
+    setEditingRequested(true);
   };
 
   // Handle save
@@ -615,21 +639,21 @@ const PatientDemographicsPage = () => {
       const payload = getDemographicsUpdatePayload(data, rustV2, form.getFieldState('sex').isDirty);
       await updateMutation.mutateAsync({ id, data: payload });
       toast.success('Patient information updated');
-      setEditingOwner(null);
-    } catch (err) {
-      toast.error(err.message || 'Failed to update patient');
+      setEditingRequested(false);
+    } catch {
+      toast.error('Failed to update patient');
     }
   };
 
   // Cancel edit
   const handleCancelEdit = () => {
     form.reset();
-    setEditingOwner(null);
+    setEditingRequested(false);
   };
 
   // Extract display data
   const fullName = isError || isLoading ? null : resolvePatientDisplayName(patient);
-  const pageMeta = useDemographicsPageMeta({ fullName, id });
+  const pageMeta = useDemographicsPageMeta();
   const mrn = patient?.medical_record_number || 'N/A';
   const email = patient?.user_details?.email || patient?.user?.email;
   const phone = patient?.user_details?.phone_number || patient?.user?.phone_number;
@@ -641,15 +665,40 @@ const PatientDemographicsPage = () => {
   }
 
   // Error state
-  if (isError) {
+  if (isError || (rustV2 && patient?.id?.toLowerCase() !== id.toLowerCase())) {
     return (
       <PatientDemographicsErrorState
-        error={error}
+        error={rustV2 ? null : error}
         pageMeta={pageMeta}
         onBack={() => navigateToReturnTo(navigate, location, '/patients')}
       />
     );
   }
+
+  const personalDetails = (
+    <Form {...form}>
+      <PersonalInformationSection
+        canEdit={canEdit}
+        form={form}
+        identity={identity}
+        isEditing={editing}
+        isSaving={updateMutation.isPending}
+        nhisId={nhisId}
+        onCancelEdit={handleCancelEdit}
+        onEdit={handleEdit}
+        onSave={form.handleSubmit(onSubmit)}
+        rustV2={rustV2}
+      />
+
+      {!rustV2 && (
+        <>
+          <ContactInformationSection email={email} form={form} isEditing={editing} phone={phone} />
+          <AddressSection form={form} isEditing={editing} patient={patient} />
+          <EmergencyContactSection form={form} isEditing={editing} patient={patient} />
+        </>
+      )}
+    </Form>
+  );
 
   return (
     <>
@@ -662,16 +711,16 @@ const PatientDemographicsPage = () => {
           onBack={() => navigateToReturnTo(navigate, location, '/patients')}
         >
           <div className="flex shrink-0 flex-wrap gap-2">
-            <Button
+            {canSchedule && <Button
               variant="outline"
               size="sm"
               onClick={() => navigate('/appointments/create', { state: { patientId: id, fromPatientProfile: true } })}
             >
               <CalendarPlus className="size-4" />
               Schedule Appointment
-            </Button>
+            </Button>}
             {canWalkInCheckIn && (
-              <Button size="sm" onClick={() => setWalkInOwner(owner)}>
+              <Button size="sm" onClick={() => setWalkInOpen(true)}>
                 <Stethoscope className="size-4" />
                 Arrived Now
               </Button>
@@ -680,32 +729,28 @@ const PatientDemographicsPage = () => {
         </DemographicsHeader>
 
         <div className="mx-auto max-w-5xl space-y-4 p-4 @2xl:px-6">
-          <Form {...form}>
-            <PersonalInformationSection
-              canEdit={canEdit}
-              form={form}
-              identity={identity}
-              isEditing={editing}
-              isSaving={updateMutation.isPending}
-              nhisId={nhisId}
-              onCancelEdit={handleCancelEdit}
-              onEdit={handleEdit}
-              onSave={form.handleSubmit(onSubmit)}
-              rustV2={rustV2}
-            />
-
-            {!rustV2 && (
-              <>
-                <ContactInformationSection email={email} form={form} isEditing={editing} phone={phone} />
-                <AddressSection form={form} isEditing={editing} patient={patient} />
-                <EmergencyContactSection form={form} isEditing={editing} patient={patient} />
-              </>
-            )}
-          </Form>
-
-          {rustV2 && id && patient?.id?.toLowerCase() === id.toLowerCase() && <PatientContactDetails patientId={id} />}
-
-          <InsuranceSection insurance={insurance} />
+          {reception && <PatientProfileContext id={id} scope={scope} user={user} code={patient.medical_record_number} />}
+          {billing ? (
+            <Tabs value={tab} onValueChange={value => setTab(value, () => ({ state: location.state }))}>
+              <TabsList aria-label="Patient profile">
+                <TabsTrigger value="profile">Identity</TabsTrigger>
+                <TabsTrigger value="billing">Billing &amp; insurance</TabsTrigger>
+              </TabsList>
+              <TabsContent value="profile">{personalDetails}</TabsContent>
+              <TabsContent value="billing" className="space-y-4">
+                <PatientProfileContext id={id} scope={scope} user={user} billing />
+                <div className="grid gap-4 rounded-xl border border-border bg-card p-4 text-sm wrap-anywhere @xl:grid-cols-2">
+                  <BillingPatientRecords patientId={id} />
+                </div>
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <>
+              {personalDetails}
+              {showRegistrationInsurance && <RegistrationInsurance id={id} scope={scope} />}
+              {rustV2 ? <PatientContactDetails patientId={id} /> : <LegacyInsuranceSection id={id} />}
+            </>
+          )}
 
           {canEdit && !editing && (
             <Button variant="ghost" size="sm" onClick={handleEdit}>
@@ -721,13 +766,13 @@ const PatientDemographicsPage = () => {
             name={fullName}
             mrn={mrn}
             scope={scope}
-            onClose={() => setWalkInOwner(null)}
+            onClose={() => setWalkInOpen(false)}
             onArrival={clinicId => navigate(`/clinics/${clinicId}/waiting-room`)}
           />
         )}
         {!rustV2 && <WalkInCheckInDialog
           open={walkInOpen}
-          onOpenChange={open => setWalkInOwner(open ? owner : null)}
+          onOpenChange={setWalkInOpen}
           patientId={id}
           onSuccess={(_result, context) => {
             if (context?.clinicId) {

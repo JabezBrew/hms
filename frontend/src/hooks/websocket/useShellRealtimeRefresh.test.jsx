@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dashboardSnapshotInterval } from '@/features/dashboards/hooks/realtimePatchesLiveUpdates';
+import { buildMyWorkScope, careAreaKeys } from '@/features/care-areas/hooks/useCareAreaQueries';
 import { dashboardKeys } from '@/hooks/useDashboardQueries';
 import { doctorDashboardKeys } from '@/hooks/useDoctorDashboard';
 import { useRustRealtime } from './useRustRealtime';
@@ -73,7 +74,7 @@ describe('Rust dashboard snapshot events', () => {
   it.each([
     ['/', summaryKey],
     ['/dashboards/admin', summaryKey],
-    ['/dashboard/doctor', doctorDashboardKeys.dashboard(scope)],
+    ['/my-work', doctorDashboardKeys.dashboard(scope)],
   ])('patches just the active %s snapshot without refreshing totals or advancing their HTTP age', async (route, key) => {
     const other = [...key.slice(0, -1), 'other-session'];
     const read = observe(key);
@@ -204,7 +205,16 @@ describe('Rust dashboard snapshot events', () => {
     expect(otherWindow).not.toHaveBeenCalled();
   });
 
-  it('does not treat the care-area My Work query as a snapshot', () => {
-    expect(open('/my-work').patch).toBeUndefined();
+  it.each([true, false])('refreshes My Work separately when facility totals are mounted: %s', (expanded) => {
+    const rows = { emergency: { assigned_triage: [] } };
+    const key = careAreaKeys.myWork(buildMyWorkScope(user, 'QA'));
+    const read = observe(key, rows);
+    if (expanded) observe(doctorDashboardKeys.dashboard(scope));
+    const { patch, invalidate } = open('/my-work');
+    const handled = patch(update());
+    expect(handled).toBe(expanded);
+    if (!handled) act(invalidate);
+    expect(read).toHaveBeenCalledOnce();
+    expect(client.getQueryData(key)).toBe(rows);
   });
 });

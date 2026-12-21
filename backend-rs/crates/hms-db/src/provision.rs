@@ -1278,9 +1278,10 @@ async fn seed_demo_hospital_context(
                     position,
                     hire_date,
                     created_by_user_id,
-                    updated_by_user_id
+                    updated_by_user_id,
+                    workspace_role
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
                 ON CONFLICT (facility_id, employee_id) DO UPDATE
                 SET id = EXCLUDED.id,
                     user_id = EXCLUDED.user_id,
@@ -1302,6 +1303,7 @@ async fn seed_demo_hospital_context(
                     .expect("deterministic staff hire date is valid"),
             )
             .bind(owner_user_id)
+            .bind(spec.user_type)
             .execute(&mut **transaction)
             .await?;
 
@@ -2280,11 +2282,13 @@ async fn seed_demo_chronicle_entries(
                 value,
                 unit,
                 created_by_user_id,
-                created_at
+                created_at,
+                observation_round_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $5)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $5, $9)
             ON CONFLICT (id) DO UPDATE
-            SET entry_type = EXCLUDED.entry_type,
+            SET observation_round_id = EXCLUDED.observation_round_id,
+                entry_type = EXCLUDED.entry_type,
                 measured_at = EXCLUDED.measured_at,
                 value = EXCLUDED.value,
                 unit = EXCLUDED.unit,
@@ -2298,12 +2302,14 @@ async fn seed_demo_chronicle_entries(
         .bind(baseline.facility_id)
         .bind(patient_id)
         .bind(entry_type)
-        .bind(demo_time(
-            50 + i64::from(patient.ordinal * 10 + entry_index as u32),
-        ))
+        .bind(demo_time(50 + i64::from(patient.ordinal * 10)))
         .bind(value)
         .bind(unit)
         .bind(owner_user_id)
+        .bind(demo_uuid(
+            DEMO_CHART_ENTRY_BASE_ID,
+            patient.ordinal * 10 + 1,
+        ))
         .execute(&mut **transaction)
         .await?;
     }
@@ -4345,11 +4351,13 @@ async fn seed_chronicle_demo_chart_entries(
                 value,
                 unit,
                 created_by_user_id,
-                created_at
+                created_at,
+                observation_round_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $5)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $5, $9)
             ON CONFLICT (id) DO UPDATE
-            SET entry_type = EXCLUDED.entry_type,
+            SET observation_round_id = EXCLUDED.observation_round_id,
+                entry_type = EXCLUDED.entry_type,
                 measured_at = EXCLUDED.measured_at,
                 value = EXCLUDED.value,
                 unit = EXCLUDED.unit,
@@ -4365,10 +4373,16 @@ async fn seed_chronicle_demo_chart_entries(
         .bind(hospital.facility_id)
         .bind(journey.patient_id())
         .bind(entry_type)
-        .bind(measured_at + Duration::minutes(i64::try_from(entry_index).unwrap_or(0)))
+        .bind(measured_at)
         .bind(value)
         .bind(unit)
         .bind(nurse_user_id)
+        .bind(demo_compound_uuid(
+            DEMO_CHART_ENTRY_BASE_ID,
+            journey.ordinal,
+            sequence,
+            1,
+        ))
         .execute(&mut **transaction)
         .await?;
     }

@@ -19,7 +19,8 @@ import { useAuthScope } from '@/features/auth/useAuthScope';
 import { useTriageActions, useTriageQueue } from '@/hooks/useVisitQueries';
 import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { PageHeader } from '@/shared/components/page/PageHeader';
+import { VisitQueueHeader } from '@/components/visits/VisitQueueHeader';
+import { canStartIntake } from '@/shared/lib/features';
 import { PageShell } from '@/shared/components/page/PageShell';
 import { PageState } from '@/shared/components/page/PageState';
 import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
@@ -36,6 +37,16 @@ const EMPTY_ENTRIES = [];
 const FIRST_PAGE = [null];
 
 export default function TriagePage() {
+  return (
+    <Layout>
+      <PageShell>
+        <TriageQueuePanel standalone />
+      </PageShell>
+    </Layout>
+  );
+}
+
+export function TriageQueuePanel({ standalone = false }) {
   const { user, facilityCode } = useAuth();
   const scope = useAuthScope(user);
   const isRustV2 = isRustV2ApiMode();
@@ -50,32 +61,31 @@ export default function TriagePage() {
     defaultValue: 'active',
   });
 
+  if (!facilityCode) {
+    return (
+      <>
+        <VisitQueueHeader standalone={standalone} title="Triage Queue" />
+        <div className="p-4 sm:p-6"><FacilityRequiredPanel /></div>
+      </>
+    );
+  }
   return (
-    <Layout>
-      <PageShell>
-        {facilityCode ? (
-          <TriageQueuePanel
-            key={JSON.stringify([scope, facilityCode])}
-            isRustV2={isRustV2}
-            scope={scope}
-            canBookHandoff={isRustV2 && canHandOffTriageToClinic(user)}
-            priority={priority}
-            onPriorityChange={setPriority}
-            view={view}
-            onViewChange={setView}
-          />
-        ) : (
-          <>
-            <PageHeader title="Triage Queue" />
-            <div className="p-4 sm:p-6"><FacilityRequiredPanel /></div>
-          </>
-        )}
-      </PageShell>
-    </Layout>
+    <TriageQueue
+      key={JSON.stringify([scope, facilityCode])}
+      standalone={standalone}
+      isRustV2={isRustV2}
+      scope={scope}
+      canBookHandoff={isRustV2 && canHandOffTriageToClinic(user)}
+      canIntake={canStartIntake(user, 'emergency') && (!isRustV2 || user?.accessContext?.features?.includes('patients'))}
+      priority={priority}
+      onPriorityChange={setPriority}
+      view={view}
+      onViewChange={setView}
+    />
   );
 }
 
-function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorityChange, view, onViewChange }) {
+function TriageQueue({ standalone, isRustV2, scope, canBookHandoff, canIntake, priority, onPriorityChange, view, onViewChange }) {
   const filterKey = `${view}:${priority}`;
   const [appliedFilterKey, setAppliedFilterKey] = useState(filterKey);
   const [cursors, setCursors] = useState(FIRST_PAGE);
@@ -114,13 +124,16 @@ function TriageQueuePanel({ isRustV2, scope, canBookHandoff, priority, onPriorit
   };
   return (
     <>
-      <PageHeader
+      <VisitQueueHeader
+        standalone={standalone}
         title="Triage Queue"
         actions={(
           <div className="flex flex-wrap items-center gap-2">
-            <Button asChild size="sm">
-              <Link to="/patients/find-or-register?intent=emergency"><UserPlus className="size-4" aria-hidden="true" />Add Walk-In</Link>
-            </Button>
+            {canIntake && (
+              <Button asChild size="sm">
+                <Link to="/patients/find-or-register?intent=emergency"><UserPlus className="size-4" aria-hidden="true" />Add Walk-In</Link>
+              </Button>
+            )}
             <Button type="button" variant="outline" size="sm" onClick={() => queue.refetch()} disabled={queue.isFetching}>
               <RefreshCw className="size-4" aria-hidden="true" />Refresh
             </Button>

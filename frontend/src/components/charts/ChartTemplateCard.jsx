@@ -77,7 +77,6 @@ const VISIBILITY_ICONS = {
 
 const ChartTemplateCard = ({
   template,
-  index = 0,
   onSelect,
   onEdit,
   onClone,
@@ -129,7 +128,6 @@ const ChartTemplateCard = ({
         "transition-all duration-300 hover:border-primary/30 hover:shadow-lg",
         "animate-chronicle-enter",
         selected && `ring-2 ring-primary ${colors.border}`,
-        `stagger-${Math.min(index + 1, 10)}`
       )}
     >
       <button

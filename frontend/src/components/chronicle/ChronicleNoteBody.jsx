@@ -68,16 +68,16 @@ const getSectionColor = (label) => {
   const lowerLabel = label.toLowerCase();
 
   if (['subjective', 'chief_complaint', 'history', 'history_of_present_illness'].includes(lowerLabel)) {
-    return 'border-blue-500/50 dark:border-blue-400/50';
+    return 'border-chronicle-sky';
   }
   if (['objective', 'examination', 'physical_exam', 'vitals', 'findings'].includes(lowerLabel)) {
-    return 'border-green-500/50 dark:border-green-400/50';
+    return 'border-chronicle-emerald';
   }
   if (['assessment', 'diagnosis'].includes(lowerLabel)) {
-    return 'border-amber-500/50 dark:border-amber-400/50';
+    return 'border-chronicle-amber';
   }
   if (['plan', 'treatment', 'medications'].includes(lowerLabel)) {
-    return 'border-purple-500/50 dark:border-purple-400/50';
+    return 'border-primary';
   }
 
   return 'border-border';
@@ -197,7 +197,7 @@ const DataSection = ({ label, value, depth }) => {
       <h5
         className={cn(
           "[overflow-wrap:anywhere] font-mono text-xs uppercase tracking-wider mb-2",
-          isMajorSection ? "text-foreground/70 font-semibold" : "text-muted-foreground/70"
+          isMajorSection ? "text-foreground font-semibold" : "text-muted-foreground"
         )}
       >
         {formatLabel(label)}

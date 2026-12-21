@@ -13,9 +13,9 @@ import { configureV2ApiClient, __resetV2ApiClientForTests, getV2ClientScopeKey }
 import { bindModeledNetworkGuard as bindNetworkAccessGuard } from '@/tests/networkClockModel';
 import { activateWriteUncertainty, getWriteUncertaintySnapshot } from '@/lib/api/v2/writeUncertainty';
 import { authorizationIdentity } from '@/shared/lib/authorizationScope';
-import { ROUTE_LAYOUTS, SIDEBARS, validateRoutes } from '@/app/routes/routeTypes';
+import { ROUTE_LAYOUTS, validateRoutes } from '@/app/routes/routeTypes';
 import { renderRoutes } from '@/app/routes/renderRoutes';
-import { resolveSidebarSections } from '@/components/layout/sidebar';
+import { canReadNoteTemplateCatalog } from '../templateAccess';
 import RustTemplateCatalogPage from '../pages/RustTemplateCatalogPage';
 import { actorId, facilityId, ids, json, page, receipt, template, time } from './fixtures';
 
@@ -62,15 +62,13 @@ function mount({ path = '/', content = <RustTemplateCatalogPage /> } = {}) {
   const view = render(tree()); return { ...view, update: () => view.rerender(tree()) };
 }
 
-it('reaches the registered catalog and sidebar under documentation authority without deployment metadata', async () => {
+it('reaches the registered catalog under documentation authority without deployment metadata', async () => {
   const path = '/clinical-notes/templates';
   const { featureRoutes } = await import('@/app/routes/featureRoutes');
   const route = featureRoutes.find((entry) => entry.path === path);
   expect(() => validateRoutes([route])).not.toThrow();
 
-  const sidebar = () => resolveSidebarSections({ sidebar: SIDEBARS.GLOBAL, user, location: { pathname: path }, params: {} });
-  const links = () => sidebar().flatMap((section) => section.items.flatMap((item) => item.children ?? [item]));
-  expect(links()).toContainEqual(expect.objectContaining({ href: path, active: true }));
+  expect(canReadNoteTemplateCatalog(user)).toBe(true);
 
   mount({ path, content: <Suspense fallback={<p>Loading catalog</p>}><Routes>
     {renderRoutes([{ ...route, layout: ROUTE_LAYOUTS.BARE }])}
@@ -82,7 +80,7 @@ it('reaches the registered catalog and sidebar under documentation authority wit
   expect(new URL(fetch.mock.calls[0][0]).pathname).toBe('/api/v2/clinical/note-templates');
 
   user = { ...user, adminAccess: { capabilities: ['clinical_documentation.manage', 'patient.demographics.view'] } };
-  expect(links()).not.toContainEqual(expect.objectContaining({ href: path }));
+  expect(canReadNoteTemplateCatalog(user)).toBe(false);
 });
 async function openHistory() {
   const events = userEvent.setup(); fireEvent.keyDown(screen.getByRole('combobox', { name: 'Availability' }), { key: 'ArrowDown' }); fireEvent.click(await screen.findByRole('option', { name: 'All templates' })); await events.click(await screen.findByRole('button', { name: /Synthetic history template/ })); await screen.findByText('Current synthetic starter');

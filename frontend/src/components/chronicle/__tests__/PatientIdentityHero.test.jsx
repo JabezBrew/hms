@@ -75,3 +75,61 @@ describe('PatientIdentityHero', () => {
 it('keeps template preview reachable from the responsive overflow menu without Add Note authority', async () => {
   const events = userEvent.setup(); const onPreviewNoteTemplate = vi.fn(); renderHero({ onPreviewNoteTemplate, onAddNote: undefined }); expect(screen.queryByRole('button', { name: 'Add Note' })).not.toBeInTheDocument(); await events.click(screen.getByRole('button', { name: /more actions/i })); await events.click(await screen.findByRole('menuitem', { name: 'Preview note template' })); expect(onPreviewNoteTemplate).toHaveBeenCalledTimes(1);
 });
+
+it('pairs critical status and allergy details with visible warning icons at the patient heading', () => {
+  renderHero({
+    compact: true,
+    patient: { name: 'Synthetic patient', is_critical: true },
+    allergies: [{ id: 'example', substance: 'Synthetic allergen', severity: 'severe', reaction: 'Rash' }],
+  })
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  expect(screen.getByText('CRITICAL').querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+  expect(screen.getByText('Allergies:').parentElement.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+  expect(screen.getByRole('listitem')).toHaveTextContent('Synthetic allergen (severe) · Rash')
+})
+
+it('keeps the lab action directly accessible and omits print unless the compact chart grants it', async () => {
+  const user = userEvent.setup()
+  const onOrderLabs = vi.fn()
+  renderHero({ compact: true, onOrderLabs, onScheduleFollowUp: vi.fn() })
+
+  await user.click(screen.getByRole('button', { name: 'Order Labs' }))
+  expect(onOrderLabs).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  expect(await screen.findByRole('menuitem', { name: 'Schedule Follow-up' })).toBeVisible()
+  expect(screen.queryByRole('menuitem', { name: 'Order Labs' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Print Summary' })).not.toBeInTheDocument()
+})
+
+it('keeps discharge behind the admission and action callback', async () => {
+  const user = userEvent.setup()
+  const onStartDischarge = vi.fn()
+  const view = renderHero({ onStartDischarge })
+  expect(screen.queryByRole('button', { name: 'Discharge' })).not.toBeInTheDocument()
+  view.rerender(<PatientIdentityHero patient={basePatient} activeAdmission={{}} onStartDischarge={onStartDischarge} />)
+  await user.click(screen.getByRole('button', { name: 'Discharge' }))
+  expect(onStartDischarge).toHaveBeenCalledOnce()
+})
+
+it('keeps the nursing primary controls wired to their own workflows and hides MAR without an admission', async () => {
+  const events = userEvent.setup()
+  const controls = {
+    onRecordVitals: vi.fn(),
+    onViewTreatmentSheet: vi.fn(),
+    onAddNote: vi.fn(),
+    onRecordFluids: vi.fn(),
+  }
+  const hero = activeAdmission => (
+    <PatientIdentityHero compact nursingFirst activeAdmission={activeAdmission} patient={basePatient} {...controls} />
+  )
+  const view = render(hero({ id: 'synthetic-admission' }))
+  const buttons = screen.getAllByRole('button')
+  expect(buttons.map(button => button.textContent)).toEqual(['Record Vitals', 'MAR / Treatment Sheet', 'Add Note', 'Fluids'])
+  expect(buttons[0]).toHaveClass('bg-primary')
+  for (const [index, action] of Object.values(controls).entries()) {
+    await events.click(buttons[index])
+    expect(action).toHaveBeenCalledOnce()
+  }
+  view.rerender(hero(null))
+  expect(screen.queryByRole('button', { name: 'MAR / Treatment Sheet' })).not.toBeInTheDocument()
+})

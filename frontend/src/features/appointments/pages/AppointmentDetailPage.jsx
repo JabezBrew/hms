@@ -4,7 +4,7 @@ import { usePageMeta } from '@/shared/hooks/usePageMeta';
 import { navigateToReturnTo } from '@/shared/lib/returnTo';
 import AppointmentDetail from '@/features/appointments/components/AppointmentDetail';
 
-const AppointmentDetailPage = () => {
+const AppointmentDetailPage = ({ editOnOpen = false }) => {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -24,7 +24,7 @@ const AppointmentDetailPage = () => {
   return (
     <PageShell>
       {pageMeta}
-      <AppointmentDetail key={id} appointmentId={id} onBack={handleBack} />
+      <AppointmentDetail key={id} appointmentId={id} editOnOpen={editOnOpen} onBack={handleBack} />
     </PageShell>
   );
 };

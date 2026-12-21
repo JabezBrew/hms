@@ -7,15 +7,16 @@ import AnalyticsPage from '../pages/AnalyticsPage'
 import InventoryDashboardPage from '../pages/InventoryDashboardPage'
 
 const fixtures = vi.hoisted(() => ({
-  request: vi.fn(), rust: true, canRead: true, inventoryViewer: true,
+  role: 'store_keeper', controlled: false, request: vi.fn(), rust: true, canRead: true, inventoryViewer: true,
   legacyConsumption: vi.fn(), legacyValue: vi.fn(), legacyExpiry: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: {
     id: '73100000-0000-4000-8000-000000000001',
+    role: fixtures.role,
     adminAccess: { capabilities: fixtures.inventoryViewer
-      ? ['inventory.view', 'patient.demographics.view']
+      ? ['inventory.view', 'patient.demographics.view', ...(fixtures.controlled ? ['controlled_substance.manage'] : [])]
       : ['pharmacy.dispense', 'patient.demographics.view'] },
     accessContext: {
       facility_id: '73100000-0000-4000-8000-000000000002', active_profile: 'hospital',
@@ -64,6 +65,8 @@ function open(path, Page) {
 }
 
 beforeEach(() => {
+  fixtures.role = 'store_keeper'
+  fixtures.controlled = false
   fixtures.rust = true
   fixtures.canRead = true
   fixtures.inventoryViewer = true
@@ -72,7 +75,7 @@ beforeEach(() => {
   fixtures.legacyExpiry.mockReset().mockReturnValue({ data: [] })
   fixtures.request.mockReset().mockImplementation(async ({ method, path, query }) => {
     if (method === 'GET' && path === '/api/v2/inventory/dashboard-summary') {
-      return { data: { total_items: 9, low_stock_count: 2, expiring_soon_count: 3, total_stock_value_minor: 0, pending_requisitions: 4, pending_grns: 0, discrepancies: 0 } }
+      return { data: { total_items: 9, low_stock_count: 2, expiring_soon_count: 3, total_stock_value_minor: 0, pending_requisitions: 4, pending_grns: 0, discrepancies: 1 } }
     }
     if (method === 'GET' && path === '/api/v2/inventory/analytics/consumption') {
       const posting = {
@@ -114,12 +117,25 @@ it('uses a filtered dashboard preview and hides unsupported valuation and activi
   expect(await screen.findByText('Depleted stock batches')).toBeInTheDocument()
   expect(await screen.findByText(/FIRST-LOT/)).toHaveTextContent('Synthetic store')
   expect(screen.getByRole('link', { name: 'View items' })).toHaveAttribute('href', '/inventory/items')
+  expect(screen.queryByRole('link', { name: 'New purchase requisition' })).toBeNull()
   expect(screen.getByRole('link', { name: 'Item catalog' })).toHaveAttribute('href', '/inventory/catalog')
-  expect(screen.getByRole('link', { name: 'Controlled registers' })).toHaveAttribute('href', '/inventory/controlled')
+  expect(screen.queryByRole('link', { name: 'Controlled registers' })).toBeNull()
+  expect(screen.queryByText('Discrepancies to resolve')).toBeNull()
+  expect(fixtures.request.mock.calls.map(([request]) => request.path).sort()).toEqual([
+    '/api/v2/inventory/dashboard-summary', '/api/v2/inventory/stock-batches',
+  ])
   expect(fixtures.request).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/v2/inventory/stock-batches', query: { expiring_within_days: 30, limit: 5 } }))
   expect(screen.queryByText('Stock Value')).toBeNull()
   expect(screen.queryByText('No recent activity')).toBeNull()
   expect(fixtures.legacyExpiry).not.toHaveBeenCalled()
+})
+
+it('offers controlled register actions to authorized pharmacy staff', async () => {
+  fixtures.role = 'pharmacist'
+  fixtures.controlled = true
+  open('/inventory', InventoryDashboardPage)
+  expect(await screen.findByText('Discrepancies to resolve')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Controlled registers' })).toHaveAttribute('href', '/inventory/controlled')
 })
 
 it('gates unsupported native deep links without drawing a zero valuation', () => {

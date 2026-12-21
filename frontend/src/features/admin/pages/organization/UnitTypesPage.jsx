@@ -195,7 +195,7 @@ export default function UnitTypesPage() {
 
       {/* Detail Sheet */}
       <Sheet open={!!selectedType} onOpenChange={() => setSelectedType(null)}>
-        <SheetContent className="overflow-y-auto sm:max-w-lg" aria-describedby={undefined} onCloseAutoFocus={restoreDetailFocus}>
+        <SheetContent widthKey="unitType" className="overflow-y-auto sm:max-w-lg" aria-describedby={undefined} onCloseAutoFocus={restoreDetailFocus}>
           <SheetHeader>
             <SheetTitle className="flex items-center gap-2">
               <Building2 className="size-5" />

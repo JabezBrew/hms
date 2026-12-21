@@ -7,10 +7,10 @@ Scope: Patient Directory, patient forms, Patient Chronicle, print, historical ro
 
 ## Routes
 
-- `/patients`
+- `/patients` (All Patients) and `/patients?tab=mine` (My Patients for authorized clinicians)
 - `/patients/find-or-register`
-- `/patients/create`
-- `/patients/my-patients`
+- `/patients/create` redirects to `/patients/find-or-register`
+- `/patients/my-patients` redirects to `/patients?tab=mine`
 - `/patients/:id`
 - `/patients/:id/profile`
 - `/patients/:id/chronicle`
@@ -28,7 +28,7 @@ Scope: Patient Directory, patient forms, Patient Chronicle, print, historical ro
 | `pages/MyPatientsPage.jsx` | role-scoped patient list. |
 | `pages/PatientChroniclePage.jsx` | main Patient Chronicle route. |
 | `pages/PatientChroniclePrintPage.jsx` | print view for Chronicle. |
-| `pages/PatientCreatePage.jsx`, `pages/PatientEditPage.jsx`, `pages/PatientDemographicsPage.jsx`, `pages/PatientPage.jsx` | patient create/edit/demographic/detail shells. |
+| `pages/PatientEditPage.jsx`, `pages/PatientDemographicsPage.jsx`, `pages/PatientPage.jsx` | patient edit/demographic/detail shells. |
 | `chronicle/` | Patient Chronicle page internals, timeline data, workspace routing, break-glass, visit scope, read-only round history. |
 | `chronicle-list/` | directory header, search results, constants, and helper functions. |
 | `components/` | Chronicle workspace host, Copilot panel/slide-over, and mobile workspace context dock. |

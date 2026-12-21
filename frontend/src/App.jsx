@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect } from 'react'
+import { routerWindow } from './app/privateHistory'
+import { forgetResetLink } from './lib/resetLink'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './lib/auth.jsx'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -23,6 +25,9 @@ function AppContent({ connect }) {
   const { isAuthenticated, loading, passwordChangeRequired } = useAuth()
   const { pathname } = useLocation()
   const isOpsHost = isStandaloneOpsDashboardHost()
+  useEffect(() => {
+    if (isAuthenticated || !/^\/reset-password\/confirm\/?$/i.test(pathname)) forgetResetLink()
+  }, [isAuthenticated, pathname])
   const isPublicAuthRoute = isPublicAuthPath(pathname)
   const isProtectedDeepLink = !isPublicAuthRoute && pathname !== '/'
 
@@ -122,7 +127,7 @@ function App({ connect }) {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
+        <BrowserRouter window={routerWindow}>
           <AppContent connect={connect} />
         </BrowserRouter>
       </AuthProvider>

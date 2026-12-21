@@ -16,6 +16,7 @@ vi.mock('@/features/patients/hooks/usePatientQueries', () => ({
   usePatientDemographics: () => ({ data: patient }), useUpdatePatient: () => ({}),
 }));
 vi.mock('@/features/billing/hooks', () => ({ usePatientInsurance: () => ({ data: [] }) }));
+vi.mock('@/features/patients/components/PatientProfileContext', () => ({ PatientProfileContext: () => null }));
 vi.mock('@/features/patients/components/PatientContactDetails', () => ({ default: () => null }));
 vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 
@@ -26,7 +27,7 @@ const basePatient = {
 const user = {
   id: 'staff', role: 'receptionist',
   adminAccess: { capabilities: ['appointment.view', 'appointment.manage', 'patient.demographics.view'] },
-  accessContext: { facility_id: 'site', active_profile: 'clinic', patient_visibility: ['demographics'], features: ['appointments'] },
+  accessContext: { facility_id: 'site', active_profile: 'clinic', patient_visibility: ['demographics'], features: ['appointments', 'patients'] },
 };
 const clinic = { id: 'clinic', name: 'Example clinic', code: 'EX', is_active: true };
 let network;

@@ -13,7 +13,7 @@ import pytest
 ORACLE = Path(__file__).resolve().parents[1] / "oracle"
 CURRENT = "a" * 40
 PREVIOUS = "b" * 40
-EPOCH = "202612210084"
+EPOCH = "202612210087"
 BASE = "https://example.invalid"
 ACCESS = "test.cloudflareaccess.com"
 CANARY = "private-output-must-not-escape"

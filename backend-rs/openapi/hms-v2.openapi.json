@@ -3016,6 +3016,14 @@
               "null"
             ]
           },
+          "interval_minutes": {
+            "description": "Zero means as needed. Omitted on legacy commands and unchanged transitions.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "template_id": {
             "format": "uuid",
             "type": "string"
@@ -3545,6 +3553,16 @@
               "$ref": "#/components/schemas/PermissionCode"
             },
             "type": "array"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkspaceRole"
+              }
+            ]
           },
           "session_version": {
             "format": "int64",
@@ -5773,6 +5791,14 @@
             "format": "int32",
             "type": "integer"
           },
+          "interval_minutes": {
+            "description": "Zero means as needed. Omitted on legacy commands and unchanged transitions.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/ChartAssignmentStatus"
           }
@@ -5893,6 +5919,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "interval_minutes": {
+            "description": "Zero means as needed. Omitted on legacy commands and unchanged transitions.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "patient_id": {
             "format": "uuid",
             "type": "string"
@@ -5927,6 +5961,21 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "interval_minutes": {
+            "description": "Zero means as needed. Omitted on legacy commands and unchanged transitions.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_measured_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/ChartAssignmentStatus"
@@ -6376,6 +6425,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "observation_round_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "patient_id": {
             "format": "uuid",
             "type": "string"
@@ -6413,7 +6469,13 @@
           "respiratory_rate",
           "blood_pressure",
           "oxygen_saturation",
-          "weight"
+          "weight",
+          "height",
+          "oxygen_support",
+          "oxygen_flow",
+          "blood_glucose",
+          "pain_score",
+          "news2"
         ],
         "type": "string"
       },
@@ -6815,61 +6877,6 @@
           "admission"
         ],
         "type": "string"
-      },
-      "ChartTemplateChoice": {
-        "properties": {
-          "active": {
-            "type": "boolean"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "published_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/ChartScope"
-          },
-          "title": {
-            "type": "string"
-          },
-          "version": {
-            "format": "int32",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "version",
-          "active",
-          "title",
-          "scope",
-          "published_at"
-        ],
-        "type": "object"
-      },
-      "ChartTemplatePublicationReceipt": {
-        "properties": {
-          "client_request_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "published_by_user_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "template": {
-            "$ref": "#/components/schemas/PublishedChartTemplate"
-          }
-        },
-        "required": [
-          "client_request_id",
-          "published_by_user_id",
-          "template"
-        ],
-        "type": "object"
       },
       "ChartTrendPoint": {
         "properties": {
@@ -10451,6 +10458,42 @@
         ],
         "type": "object"
       },
+      "CreateObservationRoundRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "encounter_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "measured_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/ObservationReading"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "type": "array"
+          },
+          "visit_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "measured_at",
+          "readings"
+        ],
+        "type": "object"
+      },
       "CreateOrganizationUnitRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10593,6 +10636,14 @@
       "CreatePatientVitalsRequest": {
         "additionalProperties": false,
         "properties": {
+          "additional_observations": {
+            "description": "Optional contextual measurements. Included in the write receipt only.",
+            "items": {
+              "$ref": "#/components/schemas/ObservationReading"
+            },
+            "maxItems": 7,
+            "type": "array"
+          },
           "admission_case_id": {
             "format": "uuid",
             "type": "string"
@@ -11159,6 +11210,17 @@
               },
               {
                 "$ref": "#/components/schemas/UpsertPractitionerProfileRequest"
+              }
+            ]
+          },
+          "workspace_role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkspaceRole",
+                "description": "Omit or choose automatic to resolve the workspace from session grants."
               }
             ]
           }
@@ -17369,6 +17431,17 @@
                   "null"
                 ]
               },
+              "patient_context": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LabPatientContext",
+                    "description": "Available only with current laboratory or full clinical visibility and demographics."
+                  }
+                ]
+              },
               "selected_panels": {
                 "oneOf": [
                   {
@@ -17774,6 +17847,85 @@
           "is_facility_modified",
           "test_count",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "LabPatientContext": {
+        "properties": {
+          "bed_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clinic_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_of_birth": {
+            "format": "date",
+            "type": "string"
+          },
+          "ordering_clinician": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patient_name": {
+            "type": "string"
+          },
+          "prior_results": {
+            "description": "Latest observation verified before this order for each matching test.",
+            "items": {
+              "$ref": "#/components/schemas/LabPriorResult"
+            },
+            "type": "array"
+          },
+          "sex": {
+            "type": "string"
+          },
+          "ward_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "patient_name",
+          "date_of_birth",
+          "sex",
+          "prior_results"
+        ],
+        "type": "object"
+      },
+      "LabPriorResult": {
+        "properties": {
+          "test_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test_id",
+          "value",
+          "verified_at"
         ],
         "type": "object"
       },
@@ -21550,6 +21702,21 @@
                   "format": "uuid",
                   "type": "string"
                 },
+                "interval_minutes": {
+                  "description": "Zero means as needed. Omitted on legacy commands and unchanged transitions.",
+                  "format": "int32",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "last_measured_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "$ref": "#/components/schemas/ChartAssignmentStatus"
                 },
@@ -21616,6 +21783,13 @@
                 "measured_at": {
                   "format": "date-time",
                   "type": "string"
+                },
+                "observation_round_id": {
+                  "format": "uuid",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "patient_id": {
                   "format": "uuid",
@@ -21700,57 +21874,6 @@
                 "measured_at",
                 "values",
                 "critical_fields"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "meta": {},
-          "page": {
-            "$ref": "#/components/schemas/PageInfo"
-          }
-        },
-        "required": [
-          "data",
-          "page",
-          "meta"
-        ],
-        "type": "object"
-      },
-      "ListResponse_ChartTemplateChoice": {
-        "properties": {
-          "data": {
-            "items": {
-              "properties": {
-                "active": {
-                  "type": "boolean"
-                },
-                "id": {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                "published_at": {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                "scope": {
-                  "$ref": "#/components/schemas/ChartScope"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "version": {
-                  "format": "int32",
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "id",
-                "version",
-                "active",
-                "title",
-                "scope",
-                "published_at"
               ],
               "type": "object"
             },
@@ -26657,6 +26780,14 @@
           "data": {
             "items": {
               "properties": {
+                "additional_observations": {
+                  "description": "Optional contextual measurements. Included in the write receipt only.",
+                  "items": {
+                    "$ref": "#/components/schemas/ObservationReading"
+                  },
+                  "maxItems": 7,
+                  "type": "array"
+                },
                 "admission_case_id": {
                   "format": "uuid",
                   "type": "string"
@@ -29363,6 +29494,17 @@
                 "user_id": {
                   "format": "uuid",
                   "type": "string"
+                },
+                "workspace_role": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WorkspaceRole",
+                      "description": "Preferred workspace only. Permissions are managed separately."
+                    }
+                  ]
                 }
               },
               "required": [
@@ -35355,6 +35497,16 @@
                 },
                 "type": "array"
               },
+              "role": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WorkspaceRole"
+                  }
+                ]
+              },
               "session_version": {
                 "format": "int64",
                 "type": "integer"
@@ -36525,6 +36677,14 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "interval_minutes": {
+                "description": "Zero means as needed. Omitted on legacy commands and unchanged transitions.",
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "patient_id": {
                 "format": "uuid",
                 "type": "string"
@@ -36626,6 +36786,13 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "observation_round_id": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "patient_id": {
                 "format": "uuid",
                 "type": "string"
@@ -36702,37 +36869,6 @@
               "measured_at",
               "values",
               "critical_fields"
-            ],
-            "type": "object"
-          },
-          "meta": {}
-        },
-        "required": [
-          "data",
-          "meta"
-        ],
-        "type": "object"
-      },
-      "ObjectResponse_ChartTemplatePublicationReceipt": {
-        "properties": {
-          "data": {
-            "properties": {
-              "client_request_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "published_by_user_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "template": {
-                "$ref": "#/components/schemas/PublishedChartTemplate"
-              }
-            },
-            "required": [
-              "client_request_id",
-              "published_by_user_id",
-              "template"
             ],
             "type": "object"
           },
@@ -39942,6 +40078,17 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "patient_context": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "$ref": "#/components/schemas/LabPatientContext",
+                        "description": "Available only with current laboratory or full clinical visibility and demographics."
+                      }
                     ]
                   },
                   "selected_panels": {
@@ -43846,6 +43993,14 @@
         "properties": {
           "data": {
             "properties": {
+              "additional_observations": {
+                "description": "Optional contextual measurements. Included in the write receipt only.",
+                "items": {
+                  "$ref": "#/components/schemas/ObservationReading"
+                },
+                "maxItems": 7,
+                "type": "array"
+              },
               "admission_case_id": {
                 "format": "uuid",
                 "type": "string"
@@ -44150,32 +44305,101 @@
             "properties": {
               "active_allergies": {
                 "items": {
-                  "$ref": "#/components/schemas/AllergyListItem"
+                  "$ref": "#/components/schemas/PharmacyAllergy"
                 },
                 "type": "array"
               },
-              "active_problems": {
-                "items": {
-                  "$ref": "#/components/schemas/ProblemListItem"
-                },
-                "type": "array"
+              "allergies_truncated": {
+                "type": "boolean"
+              },
+              "bed_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "date_of_birth": {
+                "format": "date",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "instructions": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "medications_truncated": {
+                "type": "boolean"
               },
               "order_relevant_medications": {
                 "items": {
-                  "$ref": "#/components/schemas/PrescriptionListItem"
+                  "$ref": "#/components/schemas/PharmacyMedication"
                 },
                 "type": "array"
+              },
+              "patient_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "patient_id": {
                 "format": "uuid",
                 "type": "string"
+              },
+              "prescriber_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "prescription_id": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sex": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sex"
+                  }
+                ]
+              },
+              "ward_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "weight_kg": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "weight_recorded_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "patient_id",
-              "active_problems",
               "active_allergies",
-              "order_relevant_medications"
+              "allergies_truncated",
+              "order_relevant_medications",
+              "medications_truncated"
             ],
             "type": "object"
           },
@@ -45119,46 +45343,6 @@
               "reviewed_command",
               "result",
               "recorded_at"
-            ],
-            "type": "object"
-          },
-          "meta": {}
-        },
-        "required": [
-          "data",
-          "meta"
-        ],
-        "type": "object"
-      },
-      "ObjectResponse_PublishedChartTemplate": {
-        "properties": {
-          "data": {
-            "properties": {
-              "active": {
-                "type": "boolean"
-              },
-              "id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "published_at": {
-                "format": "date-time",
-                "type": "string"
-              },
-              "schema": {
-                "$ref": "#/components/schemas/ChartSchema"
-              },
-              "version": {
-                "format": "int32",
-                "type": "integer"
-              }
-            },
-            "required": [
-              "id",
-              "version",
-              "active",
-              "schema",
-              "published_at"
             ],
             "type": "object"
           },
@@ -46478,6 +46662,17 @@
               "user_id": {
                 "format": "uuid",
                 "type": "string"
+              },
+              "workspace_role": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WorkspaceRole",
+                    "description": "Preferred workspace only. Permissions are managed separately."
+                  }
+                ]
               }
             },
             "required": [
@@ -47657,9 +47852,113 @@
         ],
         "type": "object"
       },
+      "ObjectResponse_UpcomingAppointments": {
+        "properties": {
+          "data": {
+            "properties": {
+              "appointments": {
+                "items": {
+                  "$ref": "#/components/schemas/UpcomingAppointment"
+                },
+                "type": "array"
+              },
+              "as_of": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "total": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "as_of",
+              "total",
+              "appointments"
+            ],
+            "type": "object"
+          },
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
       "ObjectResponse_Value": {
         "properties": {
           "data": {},
+          "meta": {}
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "ObjectResponse_Vec_ChartEntryListItem": {
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "encounter_id": {
+                  "format": "uuid",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "entry_type": {
+                  "$ref": "#/components/schemas/ChartEntryType"
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "measured_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "observation_round_id": {
+                  "format": "uuid",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "patient_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "type": "string"
+                },
+                "visit_id": {
+                  "format": "uuid",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "patient_id",
+                "entry_type",
+                "measured_at",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "meta": {}
         },
         "required": [
@@ -48586,6 +48885,28 @@
         "required": [
           "data",
           "meta"
+        ],
+        "type": "object"
+      },
+      "ObservationReading": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_type": {
+            "$ref": "#/components/schemas/ChartEntryType"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_type",
+          "value"
         ],
         "type": "object"
       },
@@ -52623,6 +52944,14 @@
       },
       "PatientVitalsListItem": {
         "properties": {
+          "additional_observations": {
+            "description": "Optional contextual measurements. Included in the write receipt only.",
+            "items": {
+              "$ref": "#/components/schemas/ObservationReading"
+            },
+            "maxItems": 7,
+            "type": "array"
+          },
           "admission_case_id": {
             "format": "uuid",
             "type": "string"
@@ -53189,36 +53518,131 @@
         ],
         "type": "string"
       },
-      "PharmacyClinicalContext": {
+      "PharmacyAllergy": {
         "properties": {
-          "active_allergies": {
-            "items": {
-              "$ref": "#/components/schemas/AllergyListItem"
-            },
-            "type": "array"
-          },
-          "active_problems": {
-            "items": {
-              "$ref": "#/components/schemas/ProblemListItem"
-            },
-            "type": "array"
-          },
-          "order_relevant_medications": {
-            "items": {
-              "$ref": "#/components/schemas/PrescriptionListItem"
-            },
-            "type": "array"
-          },
-          "patient_id": {
+          "id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "reaction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AllergySeverity"
+          },
+          "substance": {
             "type": "string"
           }
         },
         "required": [
+          "id",
+          "substance",
+          "severity"
+        ],
+        "type": "object"
+      },
+      "PharmacyClinicalContext": {
+        "properties": {
+          "active_allergies": {
+            "items": {
+              "$ref": "#/components/schemas/PharmacyAllergy"
+            },
+            "type": "array"
+          },
+          "allergies_truncated": {
+            "type": "boolean"
+          },
+          "bed_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date_of_birth": {
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "medications_truncated": {
+            "type": "boolean"
+          },
+          "order_relevant_medications": {
+            "items": {
+              "$ref": "#/components/schemas/PharmacyMedication"
+            },
+            "type": "array"
+          },
+          "patient_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patient_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "prescriber_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prescription_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sex": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Sex"
+              }
+            ]
+          },
+          "ward_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weight_kg": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "weight_recorded_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
           "patient_id",
-          "active_problems",
           "active_allergies",
-          "order_relevant_medications"
+          "allergies_truncated",
+          "order_relevant_medications",
+          "medications_truncated"
         ],
         "type": "object"
       },
@@ -53514,6 +53938,38 @@
           "quantity",
           "balance_after",
           "stock_movement_id"
+        ],
+        "type": "object"
+      },
+      "PharmacyMedication": {
+        "properties": {
+          "dose": {
+            "type": "string"
+          },
+          "frequency": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "medication_name": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrescriptionStatus"
+          }
+        },
+        "required": [
+          "id",
+          "medication_name",
+          "dose",
+          "route",
+          "frequency",
+          "status"
         ],
         "type": "object"
       },
@@ -55600,32 +56056,6 @@
             ]
           }
         },
-        "type": "object"
-      },
-      "PublishChartTemplate": {
-        "additionalProperties": false,
-        "properties": {
-          "active": {
-            "type": "boolean"
-          },
-          "client_request_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "expected_version": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "schema": {
-            "$ref": "#/components/schemas/ChartSchema"
-          }
-        },
-        "required": [
-          "client_request_id",
-          "expected_version",
-          "active",
-          "schema"
-        ],
         "type": "object"
       },
       "PublishRoster": {
@@ -60246,6 +60676,17 @@
           "user_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "workspace_role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkspaceRole",
+                "description": "Preferred workspace only. Permissions are managed separately."
+              }
+            ]
           }
         },
         "required": [
@@ -63498,6 +63939,57 @@
         ],
         "type": "string"
       },
+      "UpcomingAppointment": {
+        "properties": {
+          "appointment_type_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "patient_display_name": {
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "patient_display_name",
+          "starts_at"
+        ],
+        "type": "object"
+      },
+      "UpcomingAppointments": {
+        "properties": {
+          "appointments": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingAppointment"
+            },
+            "type": "array"
+          },
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of",
+          "total",
+          "appointments"
+        ],
+        "type": "object"
+      },
       "UpdateAllergyRequest": {
         "properties": {
           "reaction": {
@@ -64126,6 +64618,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "workspace_role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkspaceRole",
+                "description": "Omission or null preserves the current preference. Automatic clears it."
+              }
             ]
           }
         },
@@ -66744,6 +67247,21 @@
           "verified"
         ],
         "type": "object"
+      },
+      "WorkspaceRole": {
+        "description": "Staff-selected navigation metadata. Never a permission or a clinical credential.\nAutomatic clears an assignment and is never persisted or emitted on a session.",
+        "enum": [
+          "automatic",
+          "doctor",
+          "nurse",
+          "receptionist",
+          "lab_technician",
+          "pharmacist",
+          "store_keeper",
+          "billing",
+          "admin"
+        ],
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -74101,6 +74619,51 @@
         ]
       }
     },
+    "/api/v2/appointments/upcoming": {
+      "get": {
+        "operationId": "getUpcomingAppointments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_UpcomingAppointments"
+                }
+              }
+            },
+            "description": "Next five scheduled appointments and total for the signed-in practitioner"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Permission denied"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "care"
+        ]
+      }
+    },
     "/api/v2/appointments/{id}": {
       "get": {
         "operationId": "getAppointmentById",
@@ -79668,457 +80231,6 @@
               }
             },
             "description": "Allergy not found"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "clinical"
-        ]
-      }
-    },
-    "/api/v2/clinical/configured-chart-templates": {
-      "get": {
-        "operationId": "getConfiguredChartTemplates",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "format": "int32",
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListResponse_ChartTemplateChoice"
-                }
-              }
-            },
-            "description": ""
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "clinical"
-        ]
-      }
-    },
-    "/api/v2/clinical/configured-chart-templates/publication-requests/{request_id}": {
-      "get": {
-        "operationId": "getConfiguredChartPublicationReceipt",
-        "parameters": [
-          {
-            "description": "Original publication request ID",
-            "in": "path",
-            "name": "request_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_ChartTemplatePublicationReceipt"
-                }
-              }
-            },
-            "description": ""
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "clinical"
-        ]
-      }
-    },
-    "/api/v2/clinical/configured-chart-templates/{id}": {
-      "get": {
-        "operationId": "getConfiguredChartTemplate",
-        "parameters": [
-          {
-            "description": "Chart resource ID",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_PublishedChartTemplate"
-                }
-              }
-            },
-            "description": ""
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "clinical"
-        ]
-      },
-      "put": {
-        "operationId": "putConfiguredChartTemplate",
-        "parameters": [
-          {
-            "description": "Chart resource ID",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublishChartTemplate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_PublishedChartTemplate"
-                }
-              }
-            },
-            "description": ""
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "clinical"
-        ]
-      }
-    },
-    "/api/v2/clinical/configured-chart-templates/{id}/versions/{version}": {
-      "get": {
-        "operationId": "getConfiguredChartTemplateVersion",
-        "parameters": [
-          {
-            "description": "Chart resource ID",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Published version",
-            "in": "path",
-            "name": "version",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ObjectResponse_PublishedChartTemplate"
-                }
-              }
-            },
-            "description": ""
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": ""
           }
         },
         "security": [
@@ -113965,6 +114077,103 @@
         ]
       }
     },
+    "/api/v2/patients/{patient_id}/clinical/observation-rounds": {
+      "post": {
+        "operationId": "postPatientObservationRound",
+        "parameters": [
+          {
+            "description": "Patient id",
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateObservationRoundRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectResponse_Vec_ChartEntryListItem"
+                }
+              }
+            },
+            "description": "All measurements recorded in one round"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid measurements or context"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient access denied"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Patient or visit not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Round could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "clinical"
+        ]
+      }
+    },
     "/api/v2/patients/{patient_id}/clinical/pharmacy-context": {
       "get": {
         "operationId": "getPatientPharmacyClinicalContext",
@@ -113974,6 +114183,16 @@
             "in": "path",
             "name": "patient_id",
             "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only scoped dispensing or reviewed take-home orders can supply instructions.",
+            "in": "query",
+            "name": "prescription_id",
+            "required": false,
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -114019,7 +114238,7 @@
                 }
               }
             },
-            "description": "Patient not found"
+            "description": "Patient or order not found"
           }
         },
         "security": [

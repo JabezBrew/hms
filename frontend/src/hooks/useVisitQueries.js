@@ -78,10 +78,11 @@ export function invalidateVisitMutationQueries(queryClient, encounterId) {
  * @param {Object} options - Query options
  */
 export function useWaitingRoom(clinicId, options = {}) {
-  const { facilityCode } = useAuth();
+  const { facilityCode, user } = useAuth();
+  const scope = useAuthScope(user);
 
   return useQuery({
-    queryKey: visitKeys.waitingRoom(clinicId),
+    queryKey: [...visitKeys.waitingRoom(clinicId), scope],
     queryFn: ({ signal }) => visitsApi.waitingRoom(clinicId, { signal }),
     refetchInterval: 10000, // Poll every 10 seconds
     refetchIntervalInBackground: false,

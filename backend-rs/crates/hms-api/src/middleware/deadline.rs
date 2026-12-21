@@ -51,6 +51,7 @@ pub(crate) fn background_read(method: &Method, path: &str) -> bool {
             ) | (
                 "GET" | "HEAD",
                 "/api/v2/dashboards/admin-v2/capacity"
+                    | "/api/v2/appointments/upcoming"
                     | "/api/v2/dashboards/snapshot"
                     | "/api/v2/wards/analytics"
                     | "/api/v2/referrals/sla-dashboard"
@@ -144,6 +145,10 @@ mod tests {
             (Method::PUT, "/api/v2/admin/chronicle-access"),
             (Method::GET, "/api/v2/health/ready"),
             (Method::HEAD, "/api/v2/health/alive"),
+            (
+                Method::POST,
+                "/api/v2/patients/:patient_id/clinical/observation-rounds",
+            ),
             (Method::POST, "/api/v2/patients/identity/lookup"),
             (Method::POST, "/api/v2/auth/login"),
             (Method::POST, "/api/v2/nhis/batches/:id/export"),

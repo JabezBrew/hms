@@ -502,7 +502,7 @@ function LocationsDisplay({
 function CreateLocationSheet({ isOpen, onClose, onCreateSuccess }) {
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="sm:max-w-xl overflow-y-auto">
+      <SheetContent widthKey="inventoryLocation" className="sm:max-w-xl overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-2xl">Add Storage Location</SheetTitle>
           <SheetDescription>

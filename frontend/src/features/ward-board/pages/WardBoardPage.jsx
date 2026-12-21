@@ -8,14 +8,10 @@ import ShieldAlert from 'lucide-react/dist/esm/icons/shield-alert.js';
 import Wifi from 'lucide-react/dist/esm/icons/wifi.js';
 import WifiOff from 'lucide-react/dist/esm/icons/wifi-off.js';
 import { Button } from '@/components/ui/button';
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
+import { SlideOver } from '@/components/ui/SlideOver';
+import { PageHeader } from '@/shared/components/page/PageHeader';
+import { PageShell } from '@/shared/components/page/PageShell';
+import { cn } from '@/lib/utils';
 import { TablePagination } from '@/components/ui/table-pagination';
 import { PageState } from '@/shared/components/page/PageState';
 import {
@@ -63,21 +59,17 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
   }
 
   return (
-    <div className="flex-1 bg-background px-4 py-5 text-foreground sm:px-6">
-      <div className="mx-auto flex max-w-5xl flex-col gap-5">
-        <header>
-          <h1 className="font-display text-3xl text-foreground">Ward Board</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{assignedWards.length ? 'Assigned inpatient wards' : 'No assigned wards'}</p>
-        </header>
-
+    <div className="px-4 py-4 sm:px-6">
+      <div className="flex max-w-3xl flex-col gap-4">
+        <h2 className="font-heading text-sm font-semibold">{assignedWards.length ? 'Assigned inpatient wards' : 'No assigned wards'}</h2>
         {assignedWards.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="divide-y divide-border">
             {assignedWards.map((assignment) => (
               <button
                 key={assignment.assignment_id || assignment.ward_id}
                 type="button"
                 onClick={() => onOpenWard(assignment.ward_id)}
-                className="[content-visibility:auto] [contain-intrinsic-size:auto_120px] flex min-h-20 items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-left shadow-xs transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="[content-visibility:auto] [contain-intrinsic-size:auto_64px] flex min-h-16 w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="min-w-0">
                   <span className="block break-words font-heading text-base font-semibold text-foreground">{assignment.ward_name || 'Ward'}</span>
@@ -106,17 +98,20 @@ function WardBoardResolver({ context, onOpenWard, onOpenAllWards }) {
 
 function WardBoardHeader({ title, isFetching, isPreviousPage, isLiveConnected, summary }) {
   return (
-    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="@container/board shrink-0 border-b border-border bg-card px-3 py-2 sm:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h1 className="min-w-0 break-words font-display text-2xl text-foreground @[38rem]/board:text-3xl">{title}</h1>
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          {isLiveConnected
-            ? <Wifi className="size-3.5 text-primary" aria-hidden="true" />
-            : <WifiOff className="size-3.5" aria-hidden="true" />}
-          <span role="status">{isPreviousPage ? 'Updating patient list…' : isFetching ? 'Refreshing…' : isLiveConnected ? 'Live updates' : 'Live updates unavailable'}</span>
-        </div>
-      </div>
-
+    <header data-perf-ready={isPreviousPage ? undefined : 'ward-board'} className="@container/board shrink-0 border-b border-border px-4 py-2 sm:px-6">
+      <PageHeader
+        wrap={false}
+        title={title}
+        contentClassName="items-center gap-y-1"
+        actions={(
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            {isLiveConnected
+              ? <Wifi className="size-3.5 text-primary" aria-hidden="true" />
+              : <WifiOff className="size-3.5" aria-hidden="true" />}
+            <span role="status">{isPreviousPage ? 'Updating patient list…' : isFetching ? 'Refreshing…' : isLiveConnected ? 'Live updates' : 'Live updates unavailable'}</span>
+          </div>
+        )}
+      />
       {summary && <MetricStrip summary={summary} className="mt-2" />}
     </header>
   );
@@ -157,7 +152,7 @@ function WardBoardPatientsMain({ board, actions }) {
   return (
     <div ref={scrollRef} className="@container/rows flex min-w-0 flex-1 flex-col overflow-auto">
       {isError ? (
-        <div className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200">
+        <div role="alert" className="border-b border-border px-4 py-3 text-sm text-destructive sm:px-6">
           {error?.message || 'Ward board refresh failed.'}
         </div>
       ) : null}
@@ -169,7 +164,7 @@ function WardBoardPatientsMain({ board, actions }) {
           description="No operational ward tasks match the current filters."
           icon={ClipboardList}
           fullHeight={false}
-          className="m-4 min-h-[360px] rounded-lg border border-dashed border-border bg-card/50"
+          className="flex-1"
         />
       ) : (
         <PatientTable
@@ -205,7 +200,7 @@ function WardBoardPatientsMain({ board, actions }) {
         hasNextPage={Boolean(board.boardData?.next)}
         hasPrevPage={Boolean(board.boardData?.previous) || resolvedPage > 1}
         itemLabel="patients"
-        className="sticky left-0 shrink-0 border-t border-border px-4 py-3"
+        className="sticky left-0 shrink-0 border-t border-border px-4 py-3 sm:px-6"
       />
     </div>
   );
@@ -227,7 +222,6 @@ function WardBoardReadyBody({ board, actions }) {
         isFetching={board.isFetching}
         searchEnabled
         lockWardSelector={board.allWardScope}
-        handoverActive={board.view === 'by-urgency'}
         summaryOpen={board.summaryOpen}
         summaryDisabled={!board.boardData || board.isPreviousPage}
         summary={board.boardData ? board.summary : undefined}
@@ -239,7 +233,6 @@ function WardBoardReadyBody({ board, actions }) {
         onClearFilters={actions.handleClearFilters}
         onRefresh={actions.handleRefresh}
         onOpenSummary={actions.handleOpenSummary}
-        onHandoverMode={actions.handleHandoverMode}
       />
       {board.isError && !board.boardData ? (
         <PageState
@@ -269,7 +262,7 @@ function WardBoardRows({ board, actions }) {
           boardData={board.boardData}
           onOpenPatient={actions.handleOpenPatientDetail}
           onViewChange={actions.handleViewChange}
-          className="hidden w-72 shrink-0 overflow-hidden xl:flex xl:flex-col"
+          className="hidden w-72 shrink-0 flex-col overflow-hidden @[64rem]/ward:flex"
         />
       </div>
 
@@ -280,82 +273,67 @@ function WardBoardRows({ board, actions }) {
         summary={board.summary}
         patients={board.orderedPatients}
       />
-
-      <WardBoardDetailSheet board={board} actions={actions} />
     </>
   );
 }
 
-function WardBoardDetailSheet({ board, actions }) {
+function WardBoardDetailPanel({ board, actions }) {
+  const name = getPatientName(board.selectedPatient);
+  const close = () => actions.handleDetailSheetOpenChange(false);
+
   return (
-    <Sheet
-      open={Boolean(board.selectedPatient)}
-      onOpenChange={actions.handleDetailSheetOpenChange}
+    <SlideOver widthKey="wardDetail"
+      open
+      title={name}
+      onClose={close}
+      placement="inline"
+      className="relative h-auto min-h-0 shrink-0 overflow-hidden shadow-none max-md:border-0 lg:max-w-3xl"
+      bodyClassName="p-0"
+      header={(
+        <div className="flex max-h-[35%] shrink-0 items-start justify-between gap-2 overflow-y-auto border-b border-border px-4 py-3">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <h2 className="font-display text-xl">{name}</h2>
+            <p className="font-mono text-xs text-muted-foreground">{board.selectedPatientContext}</p>
+          </div>
+          <Button variant="outline" onClick={close}>Close</Button>
+        </div>
+      )}
     >
-      <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl lg:max-w-4xl">
-        <SheetHeader className="border-b border-border px-4 py-4 pr-12 sm:px-5">
-          <SheetTitle className="font-display text-xl font-normal text-foreground">
-            {board.selectedPatient ? getPatientName(board.selectedPatient) : 'Patient details'}
-          </SheetTitle>
-          <SheetDescription className="font-mono text-[11px]">
-            {board.selectedPatientContext || 'Ward-board tasks and blockers'}
-          </SheetDescription>
-        </SheetHeader>
-        <SheetBody>
-          {board.selectedPatient ? (
-            <ExpandedPatientDetailPanel
-              patient={board.selectedPatient}
-              onTaskAction={actions.handleTaskAction}
-              pendingAction={board.pendingAction}
-            />
-          ) : null}
-        </SheetBody>
-      </SheetContent>
-    </Sheet>
+      <ExpandedPatientDetailPanel
+        patient={board.selectedPatient}
+        onTaskAction={actions.handleTaskAction}
+        pendingAction={board.pendingAction}
+      />
+    </SlideOver>
   );
 }
 
-function WardBoardReadyView({ pageMeta, board, actions }) {
-  // Grow from zero into the space below the app toolbar and breadcrumbs.
+function WardBoardReadyView({ board, actions }) {
+  // Keep the measured list mounted when the panel takes over a narrow screen.
   // On short screens the header can scroll away before the patient rows do.
+  const showDetail = board.showBoardBody && board.selectedPatient;
   return (
-    <div className="flex h-0 flex-auto flex-col overflow-y-auto bg-background text-foreground">
-      {pageMeta}
-
-      <WardBoardHeader
-        title={board.currentWardLabel}
-        isFetching={board.isFetching}
-        isPreviousPage={board.isPreviousPage}
-        isLiveConnected={board.isLiveConnected}
-        summary={board.boardData ? board.summary : undefined}
-      />
-
-      <WardBoardReadyBody board={board} actions={actions} />
-    </div>
+    <>
+      <div className={cn('@container/ward flex min-w-0 flex-1 flex-col overflow-y-auto', showDetail && 'max-md:invisible max-md:absolute max-md:inset-0')}>
+        <WardBoardHeader
+          title={board.currentWardLabel}
+          isFetching={board.isFetching}
+          isPreviousPage={board.isPreviousPage}
+          isLiveConnected={board.isLiveConnected}
+          summary={board.boardData ? board.summary : undefined}
+        />
+        <WardBoardReadyBody board={board} actions={actions} />
+      </div>
+      {showDetail && (
+        <WardBoardDetailPanel key={board.selectedPatientId} board={board} actions={actions} />
+      )}
+    </>
   );
 }
 
-export default function WardBoardPage() {
-  const controller = useWardBoardPageController();
-
+function WardBoardEntry({ controller }) {
   if (controller.status === 'context-loading') {
-    return (
-      <PageState variant="loading">
-        {controller.pageMeta}
-      </PageState>
-    );
-  }
-
-  if (controller.status === 'context-error') {
-    return (
-      <PageState
-        variant="error"
-        title="Unable to load ward board context"
-        description={controller.error?.message || 'Please try again.'}
-        action={controller.onRetry}
-        icon={AlertTriangle}
-      />
-    );
+    return <PageState variant="loading" title="Loading ward board" />;
   }
 
   if (controller.status === 'all-ward-denied') {
@@ -371,34 +349,39 @@ export default function WardBoardPage() {
 
   if (controller.status === 'resolver') {
     return (
-      <>
-        {controller.pageMeta}
-        <WardBoardResolver
-          context={controller.boardContext}
-          onOpenWard={controller.onOpenAssignedWard}
-          onOpenAllWards={controller.onOpenAllWards}
-        />
-      </>
-    );
-  }
-
-  if (controller.status === 'board-error') {
-    return (
-      <PageState
-        variant="error"
-        title="Unable to load ward board"
-        description={controller.error?.message || 'Please try again.'}
-        action={controller.onRetry}
-        icon={AlertTriangle}
+      <WardBoardResolver
+        context={controller.boardContext}
+        onOpenWard={controller.onOpenAssignedWard}
+        onOpenAllWards={controller.onOpenAllWards}
       />
     );
   }
 
   return (
-    <WardBoardReadyView
-      pageMeta={controller.pageMeta}
-      board={controller.board}
-      actions={controller.actions}
+    <PageState
+      variant="error"
+      title={controller.status === 'context-error' ? 'Unable to load ward board context' : 'Unable to load ward board'}
+      description={controller.error?.message || 'Please try again.'}
+      action={controller.onRetry}
+      icon={AlertTriangle}
     />
+  );
+}
+
+export default function WardBoardPage() {
+  const controller = useWardBoardPageController();
+  const ready = controller.status === 'ready';
+  return (
+    <PageShell className={cn('text-foreground', ready && 'relative flex h-0 flex-auto')}>
+      {controller.pageMeta}
+      {ready ? (
+        <WardBoardReadyView board={controller.board} actions={controller.actions} />
+      ) : (
+        <>
+          <PageHeader title="Ward Board" />
+          <WardBoardEntry controller={controller} />
+        </>
+      )}
+    </PageShell>
   );
 }

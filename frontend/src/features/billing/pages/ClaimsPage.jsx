@@ -4,6 +4,7 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import Filter from 'lucide-react/dist/esm/icons/funnel.js';
 import { useEffect } from 'react';
 import { cn } from '@/lib/utils';
+import { SlideOver } from '@/components/ui/SlideOver';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -220,7 +221,7 @@ export default function ClaimsPage() {
       <PageState
         variant="error"
         title="Error Loading Claims"
-        description={error.message}
+        description="Claims could not be loaded."
         action={() => refetch()}
       />
     );
@@ -327,15 +328,22 @@ function LegacySelectedClaim({ claimId, onClose }) {
 function NhisSelectedClaim({ claimId, onClose }) {
   const { claim, canRead, isLoading, refetch } = useNhisClaimReview(claimId);
   return (
-    <TargetClaimPanel onClose={onClose} claim={claim} isLoading={isLoading} targetClaimId={claimId} onRefresh={canRead ? () => refetch() : undefined}>
-      {claim && <NhisClaimReceivables claim={claim} />}
-    </TargetClaimPanel>
+    <SlideOver open title="Claim details" onClose={onClose} customLayout>
+      <TargetClaimPanel onClose={onClose} claim={claim} isLoading={isLoading} targetClaimId={claimId} onRefresh={canRead ? () => refetch() : undefined}>
+        {claim && (
+          <>
+            {claim.nhis_service_code && <p className="text-sm">NHIS service code <span className="font-mono">{claim.nhis_service_code}</span></p>}
+            <NhisClaimReceivables claim={claim} />
+          </>
+        )}
+      </TargetClaimPanel>
+    </SlideOver>
   );
 }
 
 function TargetClaimPanel({ claim, isLoading, targetClaimId, onRefresh, onClose, children }) {
   return (
-    <section className="mb-4 space-y-3 rounded-xl border bg-card px-4 py-3" data-omni-target="true" aria-label="Selected claim">
+    <section className="mb-4 space-y-3 overflow-y-auto px-4 py-3" data-omni-target="true" aria-label="Selected claim">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {claim ? (
           <div className="min-w-0">

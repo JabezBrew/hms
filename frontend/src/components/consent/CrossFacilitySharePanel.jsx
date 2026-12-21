@@ -1,3 +1,4 @@
+import { copySensitiveText } from '@/lib/sensitiveClipboard';
 import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Send from 'lucide-react/dist/esm/icons/send.js';
 import KeyRound from 'lucide-react/dist/esm/icons/key-round.js';
@@ -6,6 +7,7 @@ import ClipboardCopy from 'lucide-react/dist/esm/icons/clipboard-copy.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { useMemo, useReducer, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
+import { SlideOver } from '@/components/ui/SlideOver';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -228,7 +230,7 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
   const handleCopyExportId = async () => {
     if (!exportJob?.id) return;
     try {
-      await navigator.clipboard.writeText(exportJob.id);
+      if (!await copySensitiveText(exportJob.id)) return;
       toast.success("Export ID copied");
     } catch {
       toast.error("Copy failed", { description: "Please copy manually." });
@@ -238,7 +240,7 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
   const handleCopyToken = async () => {
     if (!issuedToken) return;
     try {
-      await navigator.clipboard.writeText(issuedToken);
+      if (!await copySensitiveText(issuedToken)) return;
       toast.success("Token copied to clipboard");
     } catch {
       toast.error("Copy failed", { description: "Please copy manually." });
@@ -246,17 +248,15 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
   };
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-2xl",
-        "translate-x-0"
-      )}
+    <SlideOver
+      data-chronicle-split=""
+      open
+      onClose={onClose}
+      title="Cross-Facility Share"
+      header={<SharePanelHeader patientName={patientName} onClose={onClose} />}
+      bodyClassName="contents"
     >
-      <SharePanelHeader patientName={patientName} onClose={onClose} />
-
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
         {identityMissing && <MissingIdentityNotice />}
         <WorkflowStepSummary
           currentStep={currentStep}
@@ -296,15 +296,15 @@ function CrossFacilitySharePanelContent({ onClose, patient, patientIdentityId })
         safeStepIndex={safeStepIndex}
         tokenPending={tokenMutation.isPending}
       />
-    </div>
+    </SlideOver>
   );
 }
 
 function SharePanelHeader({ patientName, onClose }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-amber-100 text-amber-700">
+    <header className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+        <div className="p-2 rounded-lg bg-secondary text-secondary-foreground">
           <Shield className="size-5" />
         </div>
         <div>
@@ -314,7 +314,7 @@ function SharePanelHeader({ patientName, onClose }) {
           </p>
         </div>
       </div>
-      <Button variant="ghost" size="icon" onClick={onClose}>
+      <Button variant="ghost" size="icon" aria-label="Close sharing panel" onClick={onClose}>
         <X className="size-4" />
       </Button>
     </header>
@@ -323,8 +323,8 @@ function SharePanelHeader({ patientName, onClose }) {
 
 function MissingIdentityNotice() {
   return (
-    <Card className="border border-rose-200 bg-rose-50">
-      <CardContent className="p-4 text-sm text-rose-700">
+    <Card className="border border-destructive/40 bg-destructive/5">
+      <CardContent className="p-4 text-sm text-destructive">
         MPI identity is missing for this patient. Create the patient identity before sharing records.
       </CardContent>
     </Card>
@@ -352,7 +352,7 @@ function WorkflowStepSummary({ currentStep, safeStepIndex, workflowSteps }) {
 
 function WorkflowStepPills({ safeStepIndex, workflowSteps }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
       {workflowSteps.map((step, index) => {
         const StepIcon = step.icon;
         const isActive = index === safeStepIndex;
@@ -362,8 +362,8 @@ function WorkflowStepPills({ safeStepIndex, workflowSteps }) {
             key={step.id}
             className={cn(
               "flex items-center gap-2 rounded-full px-3 py-1.5 border text-xs font-mono",
-              isActive && "border-amber-400 text-amber-700 bg-amber-50",
-              isDone && "border-emerald-400 text-emerald-700 bg-emerald-50",
+              isActive && "border-primary text-secondary-foreground bg-secondary",
+              isDone && "badge-chronicle-emerald",
               !isActive && !isDone && "border-border text-muted-foreground"
             )}
           >

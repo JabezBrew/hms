@@ -21,6 +21,7 @@ import { getStorageKey } from '../safe-storage'
 vi.mock('../api/auth', () => ({
   authApi: {
     login: vi.fn(),
+    getProfile: vi.fn(),
     logout: vi.fn(),
     refreshToken: vi.fn(),
     requestPasswordReset: vi.fn(),
@@ -108,6 +109,7 @@ describe('AuthProvider', () => {
     vi.clearAllMocks()
     localStorageMock.clear()
     mockPerformTokenRefresh.mockReset()
+    authApi.getProfile.mockResolvedValue({ id: 'user-123', email: 'verified@test.com', user_type: 'doctor', facility_code: 'HMS' })
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
 
@@ -135,7 +137,7 @@ describe('AuthProvider', () => {
       expect(screen.getByTestId('isAuthenticated').textContent).toBe('false')
     })
 
-    it('restores user from localStorage on mount', async () => {
+    it('restores the user from the server and minimizes a legacy profile on mount', async () => {
       const storedUser = {
         id: 'user-123',
         email: 'stored@test.com',
@@ -159,7 +161,8 @@ describe('AuthProvider', () => {
       })
 
       expect(screen.getByTestId('isAuthenticated').textContent).toBe('true')
-      expect(screen.getByTestId('user').textContent).toContain('stored@test.com')
+      expect(screen.getByTestId('user').textContent).toContain('verified@test.com')
+      expect(JSON.parse(localStorageMock.store[AUTH_STORAGE.user])).toEqual({ facilityCode: 'HMS' })
     })
 
     it('clears user if stored user data is invalid JSON', async () => {
@@ -273,7 +276,7 @@ describe('AuthProvider', () => {
       expect(localStorageMock.setItem).toHaveBeenCalledWith(AUTH_STORAGE.refreshTokenIssuedAt, expect.any(String))
     })
 
-    it('stores user data with role in localStorage', async () => {
+    it('keeps the authenticated role in memory only', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
       authApi.login.mockResolvedValue({
@@ -299,8 +302,8 @@ describe('AuthProvider', () => {
 
       await waitFor(() => {
         const storedUser = JSON.parse(localStorageMock.store[AUTH_STORAGE.user])
-        expect(storedUser.role).toBe('doctor')
-        expect(storedUser.email).toBe('doctor@test.com')
+        expect(Object.keys(storedUser)).toEqual(['facilityCode'])
+        expect(JSON.parse(screen.getByTestId('user').textContent).role).toBe('doctor')
       })
     })
 
@@ -366,7 +369,7 @@ describe('AuthProvider', () => {
       })
 
       const storedUser = JSON.parse(localStorageMock.store[AUTH_STORAGE.user])
-      expect(storedUser.passwordChangeRequired).toBe(true)
+      expect(Object.keys(storedUser)).toEqual(['facilityCode'])
     })
 
     it('handles login failure', async () => {
@@ -393,7 +396,7 @@ describe('AuthProvider', () => {
       expect(screen.getByTestId('isAuthenticated').textContent).toBe('false')
     })
 
-    it('stores access context for off-site access', async () => {
+    it('keeps the off-site access context in memory only', async () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
       authApi.login.mockResolvedValue({
@@ -423,7 +426,8 @@ describe('AuthProvider', () => {
 
       await waitFor(() => {
         const storedUser = JSON.parse(localStorageMock.store[AUTH_STORAGE.user])
-        expect(storedUser.accessContext).toEqual({
+        expect(Object.keys(storedUser)).toEqual(['facilityCode'])
+        expect(JSON.parse(screen.getByTestId('user').textContent).accessContext).toEqual({
           is_offsite: true,
           is_readonly: true,
         })
@@ -545,7 +549,8 @@ describe('AuthProvider', () => {
 
       await user.click(screen.getByText('Logout'))
 
-      // Should still logout locally even if API fails
+      await waitFor(() => expect(notifications.error).toHaveBeenCalledWith(expect.stringContaining('could not be confirmed'), expect.any(Object)))
+      expect(notifications.success).not.toHaveBeenCalledWith('Logged out successfully')
       await waitFor(() => {
         expect(screen.getByTestId('isAuthenticated').textContent).toBe('false')
       })

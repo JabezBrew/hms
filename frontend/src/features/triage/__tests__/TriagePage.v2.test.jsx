@@ -5,14 +5,14 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { configureV2ApiClient } from '@/lib/api/v2/client';
 import { classifyWriteScope } from '@/lib/api/v2/writeScopeRouter';
-import TriagePage from '../pages/TriagePage';
+import TriagePage, { TriageQueuePanel } from '../pages/TriagePage';
 
 const v2 = vi.hoisted(() => ({
   getTriageQueue: vi.fn(),
   getStaffDirectory: vi.fn(),
   postTriageAssign: vi.fn(),
   postTriageAssessment: vi.fn(),
-  postPatientChartEntries: vi.fn(),
+  postPatientObservationRound: vi.fn(),
   getTriageClinicHandoff: vi.fn(),
   getAppointmentById: vi.fn(),
   postTriageClinicHandoff: vi.fn(),
@@ -31,7 +31,7 @@ vi.mock('@/lib/api/v2/client', async (importOriginal) => ({
   v2Api: v2,
   v2ApiWithResponseValidation: (validate) => ({
     postTriageAssessment: (...args) => v2.postTriageAssessment(...args).then((response) => { validate(response); return response; }),
-    postPatientChartEntries: (...args) => v2.postPatientChartEntries(...args).then((response) => { validate(response); return response; }),
+    postPatientObservationRound: (...args) => v2.postPatientObservationRound(...args).then((response) => { validate(response); return response; }),
     postTriageClinicHandoff: (...args) => v2.postTriageClinicHandoff(...args).then((response) => { validate(response); return response; }),
   }),
 }));
@@ -53,12 +53,12 @@ function page(data, next_cursor = null) {
   return { data, page: { limit: 25, next_cursor, has_next: Boolean(next_cursor) } };
 }
 
-function mount(route = '/triage') {
+function mount(route = '/triage', Page = TriagePage) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const pageView = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[route]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <TriagePage />
+        <Page />
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -85,6 +85,22 @@ afterEach(() => {
   cleanup();
   delete window.__HMS_RUNTIME_CONFIG__;
   configureV2ApiClient({ getAccessToken: () => null });
+});
+
+it('keeps walk-in intake and the active queue available when embedded in My Work', async () => {
+  actor = {
+    ...actor,
+    accessContext: { features: ['patients', 'encounters', 'emergency'], patient_visibility: ['demographics'] },
+    adminAccess: { capabilities: ['patient.demographics.view', 'nursing.task.manage'] },
+  };
+  v2.getTriageQueue.mockResolvedValue(page([row('waiting')]));
+  const view = mount('/my-work?tab=emergency', TriageQueuePanel);
+  expect(screen.getByRole('heading', { level: 2, name: 'Triage Queue' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Add Walk-In' })).toHaveAttribute('href', '/patients/find-or-register?intent=emergency');
+  expect((await findRow('Synthetic waiting')).getByRole('button', { name: 'Assess' })).toBeEnabled();
+  actor = { ...actor, accessContext: { ...actor.accessContext, features: ['emergency', 'encounters'] } };
+  view.rerender();
+  expect(screen.queryByRole('link', { name: 'Add Walk-In' })).toBeNull();
 });
 
 it('gives waiting, assigned, and completed rows the appropriate actions', async () => {
@@ -191,6 +207,14 @@ it('discards copied queue rows and an open assignment when the scope changes', a
   expect(v2.postTriageAssign).not.toHaveBeenCalled();
 });
 
+function roundReceipt(params, { readings, ...context }) {
+  return { data: readings.map((reading, index) => ({
+    ...params, ...context, ...reading,
+    id: `c9f80000-0000-4000-8000-00000000000${index}`,
+    observation_round_id: 'ace34000-0000-4000-8000-000000000001',
+  })) };
+}
+
 async function openAssessment({ withVitalsPermission = true } = {}) {
   const assigned = row('assigned', 'assigned', { visit_id: 'synthetic-visit-assigned', patient_code: 'SYNTH-002' });
   if (withVitalsPermission) actor = {
@@ -200,9 +224,7 @@ async function openAssessment({ withVitalsPermission = true } = {}) {
   };
   v2.getTriageQueue.mockResolvedValue(page([assigned]));
   v2.postTriageAssessment.mockResolvedValue({ data: { ...assigned, status: 'completed' } });
-  v2.postPatientChartEntries.mockImplementation(async (params, body) => ({
-    data: { id: 'synthetic-vital', ...params, ...body },
-  }));
+  v2.postPatientObservationRound.mockImplementation(async (params, body) => roundReceipt(params, body));
   mount();
   await userEvent.click((await findRow('Synthetic assigned')).getByRole('button', { name: 'Assess' }));
   if (withVitalsPermission) fireEvent.change(screen.getByLabelText('Pulse (bpm)'), { target: { value: '80' } });
@@ -229,37 +251,55 @@ it('confirms vitals under the exact visit context before completing an assigned 
   await openAssessment();
   await submitAssessment();
 
-  expect(v2.postPatientChartEntries).toHaveBeenCalledExactlyOnceWith(
+  expect(v2.postPatientObservationRound).toHaveBeenCalledExactlyOnceWith(
     { patient_id: 'synthetic-patient-assigned' },
-    expect.objectContaining({ visit_id: 'synthetic-visit-assigned', encounter_id: 'synthetic-encounter-assigned', value: '80' }),
+    expect.objectContaining({ visit_id: 'synthetic-visit-assigned', encounter_id: 'synthetic-encounter-assigned', readings: [{ entry_type: 'pulse', value: '80', unit: 'bpm' }] }),
   );
   await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledExactlyOnceWith(
     { id: 'assigned' }, { acuity: 'routine', notes: null }, { signal: undefined },
   ));
-  expect(v2.postPatientChartEntries).toHaveBeenCalledBefore(v2.postTriageAssessment);
+  expect(v2.postPatientObservationRound).toHaveBeenCalledBefore(v2.postTriageAssessment);
 });
 
 it('keeps unconfirmed readings visible without completing triage or resubmitting any vitals', async () => {
   await openAssessment();
   fireEvent.change(screen.getByLabelText('Temperature (C)'), { target: { value: '37' } });
-  v2.postPatientChartEntries.mockRejectedValueOnce(new Error('Unavailable'));
+  v2.postPatientObservationRound.mockRejectedValueOnce(new Error('Unavailable'));
   await submitAssessment();
-  expect(await screen.findByRole('alert')).toHaveTextContent('Chronicle confirmed 1 of 2 readings');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chronicle could not confirm this observation round');
   expect(screen.getByRole('alert')).toHaveTextContent('temperature');
   expect(screen.getByRole('link', { name: 'Review Chronicle' })).toHaveAttribute('href', '/patients/synthetic-patient-assigned?visit=synthetic-encounter-assigned');
   expect(screen.getByLabelText('Pulse (bpm)')).toHaveValue(80);
   expect(screen.getByRole('button', { name: 'Save Assessment' })).toBeDisabled();
-  expect(v2.postPatientChartEntries).toHaveBeenCalledTimes(2);
+  expect(v2.postPatientObservationRound).toHaveBeenCalledOnce();
+  expect(v2.postTriageAssessment).not.toHaveBeenCalled();
+});
+
+it.each(['mixed rounds', 'missing measurement', 'duplicate kind', 'duplicate id', 'no identity'])('rejects a round receipt with %s', async fault => {
+  await openAssessment();
+  fireEvent.change(screen.getByLabelText('Temperature (C)'), { target: { value: '37' } });
+  v2.postPatientObservationRound.mockImplementationOnce(async (params, body) => {
+    const receipt = roundReceipt(params, body);
+    const [first, second] = receipt.data;
+    if (fault === 'mixed rounds') second.observation_round_id = 'ace34000-0000-4000-8000-000000000002';
+    if (fault === 'missing measurement') receipt.data.pop();
+    if (fault === 'duplicate kind') second.entry_type = first.entry_type;
+    if (fault === 'duplicate id') second.id = first.id;
+    if (fault === 'no identity') receipt.data.forEach(row => { delete row.observation_round_id; });
+    return receipt;
+  });
+  await submitAssessment();
+  expect(await screen.findByRole('alert')).toHaveTextContent('could not confirm this observation round');
+  expect(v2.postPatientObservationRound).toHaveBeenCalledOnce();
   expect(v2.postTriageAssessment).not.toHaveBeenCalled();
 });
 
 it('requires the vital receipt to match the selected visit', async () => {
   await openAssessment();
-  v2.postPatientChartEntries.mockImplementationOnce(async (params, body) => ({
-    data: { id: 'synthetic-vital', ...params, ...body, visit_id: 'other' },
-  }));
+  v2.postPatientObservationRound.mockImplementationOnce(async (params, body) =>
+    roundReceipt(params, { ...body, visit_id: 'other' }));
   await submitAssessment();
-  expect(await screen.findByRole('alert')).toHaveTextContent('Chronicle confirmed 0 of 1');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chronicle could not confirm this observation round');
   expect(v2.postTriageAssessment).not.toHaveBeenCalled();
 });
 
@@ -271,7 +311,7 @@ it('keeps a failed assessment open and never replays confirmed readings', async 
   expect(screen.getByLabelText('Pulse (bpm)')).toBeDisabled();
   await submitAssessment();
   await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledTimes(2));
-  expect(v2.postPatientChartEntries).toHaveBeenCalledOnce();
+  expect(v2.postPatientObservationRound).toHaveBeenCalledOnce();
 });
 
 it('leaves completion unconfirmed when the reply belongs to another patient', async () => {
@@ -290,7 +330,7 @@ it('rejects notes over the Rust byte limit before any independent vital is sent'
   fireEvent.change(screen.getByLabelText('Triage Notes'), { target: { value: 'é'.repeat(2001) } });
   await submitAssessment();
   expect(await screen.findByRole('alert')).toHaveTextContent('Shorten the notes');
-  expect(v2.postPatientChartEntries).not.toHaveBeenCalled();
+  expect(v2.postPatientObservationRound).not.toHaveBeenCalled();
   expect(v2.postTriageAssessment).not.toHaveBeenCalled();
 });
 
@@ -300,21 +340,21 @@ it('allows acuity and notes alone when chart access is unavailable', async () =>
   expect(screen.getByText(/Recording vitals requires/)).toBeVisible();
   await submitAssessment();
   await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledOnce());
-  expect(v2.postPatientChartEntries).not.toHaveBeenCalled();
+  expect(v2.postPatientObservationRound).not.toHaveBeenCalled();
 });
 
 it('does not follow a late vital response with an assessment under a different session', async () => {
   configureV2ApiClient({ getAccessToken: () => 'first-session' });
   await openAssessment();
   const reply = Promise.withResolvers();
-  v2.postPatientChartEntries.mockReturnValue(reply.promise);
+  v2.postPatientObservationRound.mockReturnValue(reply.promise);
   await submitAssessment();
-  await waitFor(() => expect(v2.postPatientChartEntries).toHaveBeenCalledOnce());
+  await waitFor(() => expect(v2.postPatientObservationRound).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
-  const [params, body] = v2.postPatientChartEntries.mock.calls[0];
+  const [params, body] = v2.postPatientObservationRound.mock.calls[0];
   await act(async () => {
     configureV2ApiClient({ getAccessToken: () => 'second-session' });
-    reply.resolve({ data: { ...params, ...body, id: 'synthetic-vital' } });
+    reply.resolve(roundReceipt(params, body));
     await reply.promise;
   });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -417,4 +457,21 @@ it('keeps the same original request when a booking response is lost', async () =
     family: 'api/v2/triage/clinic-handoffs', retryTemplate: 'POST /api/v2/triage/:id/clinic-handoff',
   });
   expect(await classifyWriteScope({ resolvedPath })).toEqual({ excludeRead: true });
+});
+
+it('saves weight, height, glucose and a zero pain score together with the visit readings', async () => {
+  await openAssessment();
+  for (const [label, value] of [['Weight (kg)', '68'], ['Height (cm)', '166'], ['Glucose (mmol/L)', '5.6'], ['Pain (0–10)', '0']]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  await submitAssessment();
+  await waitFor(() => expect(v2.postPatientObservationRound).toHaveBeenCalledOnce());
+  expect(v2.postPatientObservationRound.mock.calls[0][1].readings).toEqual([
+    { entry_type: 'pulse', value: '80', unit: 'bpm' },
+    { entry_type: 'weight', value: '68', unit: 'kg' },
+    { entry_type: 'height', value: '166', unit: 'cm' },
+    { entry_type: 'blood_glucose', value: '5.6', unit: 'mmol/L' },
+    { entry_type: 'pain_score', value: '0', unit: '/10' },
+  ]);
+  await waitFor(() => expect(v2.postTriageAssessment).toHaveBeenCalledOnce());
 });

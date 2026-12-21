@@ -1,3 +1,4 @@
+import { DeltaChecks, LabPatientContext, PriorTestResult } from '@/features/laboratory/components/LabPatientContext';
 import { getLabOrderPriorityConfig, getLabOrderStatusConfig } from '@/features/laboratory/components/orderBadges';
 import { resultEntrySpecimens } from '@/features/laboratory/specimens/resultEntrySpecimens';
 import { SpecimenRejectionControl } from '@/features/laboratory/specimens/SpecimenRejectionControl';
@@ -22,6 +23,7 @@ import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
 import ClipboardEdit from 'lucide-react/dist/esm/icons/clipboard-pen.js';
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { SlideOver } from '@/components/ui/SlideOver';
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -54,9 +56,6 @@ function LabOrderSlideOverHeader({ order, onClose }) {
   return (
     <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 border-b border-border bg-card">
       <div className="flex min-w-0 items-center gap-3">
-        <div className="hidden sm:block p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
-          <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" />
-        </div>
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <h2 className="font-display text-xl text-foreground">
             Lab Order Details
@@ -77,9 +76,7 @@ function LabOrderSlideOverHeader({ order, onClose }) {
 
       <Button
         variant="outline"
-        size="sm"
         onClick={onClose}
-        className="shrink-0 text-xs"
       >
         <X className="size-4 mr-1.5" />
         Close
@@ -230,6 +227,7 @@ function TestsOrdered({ tests }) {
                   ({orderTest.test.code})
                 </span>
               )}
+              <PriorTestResult testId={orderTest.test_id} />
               <OrderedDefinitionDetails definition={orderTest.test?.ordered_definition} currentLabel={orderTest.test?.name} />
             </div>
             {(orderTest.status_display || orderTest.status || orderTest.result?.status) && (
@@ -312,13 +310,13 @@ function SpecimensList({ order, canReject, onSpecimenResolved }) {
             className="flex flex-wrap items-center justify-between gap-2 py-1"
           >
             <div className="flex min-w-0 items-center gap-2">
-              <Droplet className="size-4 text-amber-500" />
+              <Droplet className="size-4 text-muted-foreground" />
               <div>
                 <p className="text-sm font-medium capitalize">
                   {specimen.specimen_type}
                 </p>
                 <p className="font-mono text-xs text-muted-foreground">
-                  {specimen.barcode}
+                  {specimen.barcode || (order.v2_status && `Specimen ID ${specimen.id}`)}
                 </p>
               </div>
             </div>
@@ -328,10 +326,10 @@ function SpecimensList({ order, canReject, onSpecimenResolved }) {
                 className={cn(
                   "text-xs capitalize",
                   specimen.status === "rejected"
-                    ? "bg-rose-100 text-rose-700"
+                    ? "badge-chronicle-rose"
                     : specimen.status === "received"
-                    ? "bg-violet-100 text-violet-700"
-                    : "bg-amber-100 text-amber-700"
+                    ? "badge-chronicle-sky"
+                    : "badge-chronicle-amber"
                 )}
               >
                 {specimen.status}
@@ -362,11 +360,11 @@ function CancellationReason({ order }) {
   if (order.status !== "cancelled" || !order.cancellation_reason) return null;
 
   return (
-    <div className="bg-rose-50 dark:bg-rose-900/20 rounded-lg border border-rose-200 dark:border-rose-800 p-4">
-      <h3 className="font-heading text-sm font-medium text-rose-700 dark:text-rose-400 mb-2">
+    <div className="bg-destructive/5 px-2 [overflow-wrap:anywhere]">
+      <h3 className="font-heading text-sm font-medium text-destructive mb-2">
         Cancellation Reason
       </h3>
-      <p className="text-sm text-rose-600 dark:text-rose-300">
+      <p className="text-sm text-destructive">
         {order.cancellation_reason}
       </p>
     </div>
@@ -377,10 +375,14 @@ function LabOrderDetailContent({ order, canReject, onSpecimenResolved }) {
   return (
     <div className="divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0">
       <OrderBadges order={order} />
-      <PatientInformation order={order} />
-      <OrderInformation order={order} />
+      {isRustV2ApiMode() ? <LabPatientContext order={order} showPriority={false} /> : <>
+        <PatientInformation order={order} />
+        <OrderInformation order={order} />
+      </>}
       {isRustV2ApiMode() && <OrderedPanelsDetails selection={order.selected_panels} />}
-      <TestsOrdered tests={order.order_tests} />
+      <DeltaChecks order={isRustV2ApiMode() ? order : null}>
+        <TestsOrdered tests={order.order_tests} />
+      </DeltaChecks>
       <StatusTimeline order={order} />
       <SpecimensList order={order} canReject={canReject} onSpecimenResolved={onSpecimenResolved} />
       <CancellationReason order={order} />
@@ -415,7 +417,6 @@ function LabOrderActionFooter({
           {canEnterResults && (
             <Button
               onClick={onEnterResults}
-              className="bg-sky-600 hover:bg-sky-700 text-white"
             >
               <ClipboardEdit className="size-4 mr-2" />
               Enter Results
@@ -457,10 +458,11 @@ const LabOrderDetailSlideOver = ({
   onResultsEntered,
   onWorklistRefresh,
   worklistKey,
+  resultEntryOpen = false,
+  onResultEntryChange,
 }) => {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [collectDialogOpen, setCollectDialogOpen] = useState(false);
-  const [resultEntryOpen, setResultEntryOpen] = useState(false);
 
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -505,17 +507,14 @@ const LabOrderDetailSlideOver = ({
 
   return (
     <>
-      <div
-        inert={!open ? "" : undefined}
-        className={cn(
-          "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-          "transform transition-transform duration-300 ease-in-out",
-          "flex flex-col",
-          open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-        )}
+      <SlideOver widthKey="labOrderDetail"
+        open={open && !(resultEntryOpen && specimenForResults)}
+        title="Lab Order Details"
+        header={<LabOrderSlideOverHeader order={order} onClose={onClose} />}
+        onClose={onClose}
+        className="lg:max-w-none"
+        bodyClassName="flex flex-col p-0"
       >
-        <LabOrderSlideOverHeader order={order} onClose={onClose} />
-
         <div className="min-h-0 flex-1 overflow-y-auto p-4 chronicle-scrollbar">
           {error ? <ObservationUnavailable onRetry={refetch} /> : isLoading ? (
             <LabOrderLoadingState />
@@ -532,11 +531,11 @@ const LabOrderDetailSlideOver = ({
             canCollect={canCollect}
             canEnterResults={canEnterResults}
             onCollect={() => setCollectDialogOpen(true)}
-            onEnterResults={() => setResultEntryOpen(true)}
+            onEnterResults={() => onResultEntryChange(true)}
             onCancelOrder={() => setCancelDialogOpen(true)}
           />
         )}
-      </div>
+      </SlideOver>
 
       <CancelOrderDialog
         open={cancelDialogOpen}
@@ -555,7 +554,7 @@ const LabOrderDetailSlideOver = ({
 
       <LabResultEntrySlideOver
         open={resultEntryOpen && Boolean(specimenForResults)}
-        onClose={() => setResultEntryOpen(false)}
+        onClose={() => onResultEntryChange(false)}
         order={order}
         specimen={specimenForResults}
         onSuccess={handleResultsSuccess}

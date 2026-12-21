@@ -81,6 +81,7 @@ impl ObservationsMonitoringService {
     ) -> Result<ObjectResponse<PatientVitalsListItem>, ApiError> {
         access::require(ctx, self.state.facility_id(), true)?;
         validate_vitals_payload(&payload)?;
+        crate::services::clinical::observations::validate(&payload.additional_observations, true)?;
         let admission =
             common::load_admission_for_access(&self.state, ctx, payload.admission_case_id).await?;
         if payload
@@ -92,7 +93,7 @@ impl ObservationsMonitoringService {
                 "The selected admission does not belong to the reviewed patient.",
             ));
         }
-        let vitals = hms_db::ward::create_patient_vitals_for_actor(
+        let vitals = hms_db::ward::record_vitals_round_for_actor(
             self.state.db_pool(),
             access::actor(ctx, deadline),
             NewPatientVitals {
@@ -109,10 +110,12 @@ impl ObservationsMonitoringService {
                 oxygen_saturation: payload.oxygen_saturation,
                 recorded_by_user_id: ctx.user_id,
             },
+            payload.additional_observations,
         )
         .await
         .map_err(|e| access::error(e, true))?;
 
+        self.state.invalidate_patient_chronicle_cache();
         self.state.invalidate_ward_board_cache();
         Ok(object(vitals))
     }

@@ -1,10 +1,4 @@
-/**
- * Chart Builder React Query Hooks
- *
- * Provides data fetching and mutation hooks for chart templates,
- * assignments, and entries.
- */
-
+/** Legacy assignment reads and scalar chart entries. */
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
@@ -67,15 +61,15 @@ function normalizeIdentifier(value) {
   return null;
 }
 
-function createRustV2ChartBuilderUnsupportedError(surface = 'Chart builder') {
+function legacyChartError(surface = 'Legacy chart') {
   return new Error(
-    `${surface} is unavailable in Rust V2 mode: no generated /api/v2 chart builder contract exists.`,
+    `${surface} is unavailable here. Open Monitoring charts in Patient Chronicle.`,
   );
 }
 
-function ensureRustV2ChartBuilderSupported(surface) {
+function requireLegacyCharts(surface) {
   if (isRustV2ApiMode()) {
-    throw createRustV2ChartBuilderUnsupportedError(surface);
+    throw legacyChartError(surface);
   }
 }
 
@@ -133,7 +127,7 @@ function normalizeV2ChartEntryPayload(entryData = {}) {
     entryData.patient_id || entryData.patientId || entryData.patient,
   );
   if (!patientId) {
-    throw createRustV2ChartBuilderUnsupportedError('Chart entry assignment recording');
+    throw legacyChartError('Chart entry assignment recording');
   }
 
   const entryType = entryData.entry_type || entryData.type || entryData.field_key;
@@ -359,7 +353,7 @@ export function useChartTemplates(filters = {}) {
     // Use primitive values in query key to prevent duplicate calls from object reference changes
     queryKey: keyWith('charts', 'templates', 'list', category, visibility, search, is_active),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart templates');
+      requireLegacyCharts('Chart templates');
       return await apiClient.get(`/charts/templates/?${params.toString()}`, { signal });
     },
     enabled,
@@ -375,7 +369,7 @@ export function useChartTemplate(templateId) {
   return useQuery({
     queryKey: chartKeys.templateDetail(templateId),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart template detail');
+      requireLegacyCharts('Chart template detail');
       return await apiClient.get(`/charts/templates/${templateId}/`, { signal });
     },
     enabled: !!templateId,
@@ -392,7 +386,7 @@ export function useChartCategories(options = {}) {
   return useQuery({
     queryKey: chartKeys.categories(),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart template categories');
+      requireLegacyCharts('Chart template categories');
       const response = await apiClient.get('/charts/templates/categories/', { signal });
       return response.categories;
     },
@@ -411,207 +405,12 @@ export function useChartIntervals(options = {}) {
   return useQuery({
     queryKey: chartKeys.intervals(),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart monitoring intervals');
+      requireLegacyCharts('Chart monitoring intervals');
       const response = await apiClient.get('/charts/templates/intervals/', { signal });
       return response.intervals;
     },
     enabled,
     ...immutableMetadataQueryOptions(),
-  });
-}
-
-// =============================================================================
-// Template Mutations
-// =============================================================================
-
-/**
- * Create a new chart template
- */
-export function useCreateChartTemplate() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (templateData) => {
-      ensureRustV2ChartBuilderSupported('Chart template creation');
-      return await apiClient.post('/charts/templates/', templateData);
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templates() });
-      toast.success('Chart template created');
-      emitOnboardingEvent('templates.chart.created', {
-        success: true,
-        template_id: data?.id || null,
-      });
-    },
-    onError: (error) => {
-      const message = error.response?.data?.detail || 'Failed to create template';
-      toast.error(message);
-    },
-  });
-}
-
-/**
- * Update an existing chart template
- */
-export function useUpdateChartTemplate() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ templateId, data }) => {
-      ensureRustV2ChartBuilderSupported('Chart template update');
-      return await apiClient.patch(`/charts/templates/${templateId}/`, data);
-    },
-    onSuccess: (data, { templateId }) => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templates() });
-      queryClient.setQueryData(chartKeys.templateDetail(templateId), data);
-      toast.success('Template updated');
-    },
-    onError: (error) => {
-      const message = error.response?.data?.detail || 'Failed to update template';
-      toast.error(message);
-    },
-  });
-}
-
-/**
- * Delete (deactivate) a chart template
- */
-export function useDeleteChartTemplate() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (templateId) => {
-      ensureRustV2ChartBuilderSupported('Chart template deletion');
-      await apiClient.delete(`/charts/templates/${templateId}/`);
-      return templateId;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templates() });
-      toast.success('Template deleted');
-    },
-    onError: (error) => {
-      const message = error.response?.data?.error || 'Failed to delete template';
-      toast.error(message);
-    },
-  });
-}
-
-/**
- * Clone a chart template
- */
-export function useCloneChartTemplate() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (templateId) => {
-      ensureRustV2ChartBuilderSupported('Chart template cloning');
-      return await apiClient.post(`/charts/templates/${templateId}/clone/`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templates() });
-      toast.success('Template cloned');
-    },
-    onError: (error) => {
-      const message = error.response?.data?.detail || 'Failed to clone template';
-      toast.error(message);
-    },
-  });
-}
-
-// =============================================================================
-// Field Mutations
-// =============================================================================
-
-/**
- * Add a field to a template
- */
-export function useAddChartField() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ templateId, fieldData }) => {
-      ensureRustV2ChartBuilderSupported('Chart template field creation');
-      return await apiClient.post(`/charts/templates/${templateId}/fields/`, fieldData);
-    },
-    onSuccess: (data, { templateId }) => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templateDetail(templateId) });
-      toast.success('Field added');
-    },
-    onError: (error) => {
-      const message = error.response?.data?.error || error.response?.data?.detail || 'Failed to add field';
-      toast.error(message);
-    },
-  });
-}
-
-/**
- * Update a field in a template
- */
-export function useUpdateChartField() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ templateId, fieldId, fieldData }) => {
-      ensureRustV2ChartBuilderSupported('Chart template field update');
-      return await apiClient.patch(
-        `/charts/templates/${templateId}/fields/${fieldId}/`,
-        fieldData
-      );
-    },
-    onSuccess: (data, { templateId }) => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templateDetail(templateId) });
-      toast.success('Field updated');
-    },
-    onError: (error) => {
-      const message = error.response?.data?.error || 'Failed to update field';
-      toast.error(message);
-    },
-  });
-}
-
-/**
- * Delete a field from a template
- */
-export function useDeleteChartField() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ templateId, fieldId }) => {
-      ensureRustV2ChartBuilderSupported('Chart template field deletion');
-      await apiClient.delete(`/charts/templates/${templateId}/fields/${fieldId}/delete/`);
-      return { templateId, fieldId };
-    },
-    onSuccess: (data, { templateId }) => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templateDetail(templateId) });
-      toast.success('Field removed');
-    },
-    onError: (error) => {
-      const message = error.response?.data?.error || 'Failed to remove field';
-      toast.error(message);
-    },
-  });
-}
-
-/**
- * Reorder fields in a template
- */
-export function useReorderChartFields() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ templateId, fields }) => {
-      ensureRustV2ChartBuilderSupported('Chart template field reorder');
-      return await apiClient.patch(
-        `/charts/templates/${templateId}/fields/reorder/`,
-        { fields }
-      );
-    },
-    onSuccess: (data, { templateId }) => {
-      queryClient.invalidateQueries({ queryKey: chartKeys.templateDetail(templateId) });
-    },
-    onError: () => {
-      toast.error('Failed to reorder fields');
-    },
   });
 }
 
@@ -642,7 +441,7 @@ export function useChartAssignments(filters = {}, options = {}) {
     // Use primitive values in query key to prevent duplicate calls from object reference changes
     queryKey: keyWith('charts', 'assignments', 'list', patient, admission, encounter_id, template, status, scope_type, all_history, page_size, ordering),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart assignments');
+      requireLegacyCharts('Chart assignments');
       return await apiClient.get(`/charts/assignments/?${params.toString()}`, { signal });
     },
     enabled,
@@ -692,7 +491,7 @@ export function usePaginatedChartAssignments(filters = {}, options = {}) {
       page_size,
     ),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Paginated chart assignments');
+      requireLegacyCharts('Paginated chart assignments');
       const response = await apiClient.getWithPagination(`/charts/assignments/?${params.toString()}`, { signal });
 
       if (Array.isArray(response)) {
@@ -736,7 +535,7 @@ export function useChartAssignment(assignmentId) {
   return useQuery({
     queryKey: chartKeys.assignmentDetail(assignmentId),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment detail');
+      requireLegacyCharts('Chart assignment detail');
       return await apiClient.get(`/charts/assignments/${assignmentId}/`, { signal });
     },
     enabled: !!assignmentId,
@@ -757,7 +556,7 @@ export function usePatientChartAssignments(patientId, status = 'active', filters
       filters.all_history,
     ),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Patient chart assignments');
+      requireLegacyCharts('Patient chart assignments');
       const params = new URLSearchParams({ patient_id: patientId });
       if (status) params.append('status', status);
       if (filters.admission_id) params.append('admission_id', filters.admission_id);
@@ -783,7 +582,7 @@ export function useCreateChartAssignment() {
 
   return useMutation({
     mutationFn: async (assignmentData) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment creation');
+      requireLegacyCharts('Chart assignment creation');
       return await apiClient.post('/charts/assignments/', assignmentData);
     },
     onSuccess: (data, variables) => {
@@ -821,7 +620,7 @@ export function useUpdateChartAssignment() {
 
   return useMutation({
     mutationFn: async ({ assignmentId, data }) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment update');
+      requireLegacyCharts('Chart assignment update');
       return await apiClient.patch(`/charts/assignments/${assignmentId}/`, data);
     },
     onSuccess: (data, { assignmentId }) => {
@@ -850,7 +649,7 @@ export function useCompleteChartAssignment() {
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation
   return useMutation({
     mutationFn: async (assignmentId) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment completion');
+      requireLegacyCharts('Chart assignment completion');
       return await apiClient.post(`/charts/assignments/${assignmentId}/complete/`);
     },
     onSuccess: (data, assignmentId) => {
@@ -879,7 +678,7 @@ export function usePauseChartAssignment() {
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation
   return useMutation({
     mutationFn: async (assignmentId) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment pause');
+      requireLegacyCharts('Chart assignment pause');
       return await apiClient.post(`/charts/assignments/${assignmentId}/pause/`);
     },
     onSuccess: (data, assignmentId) => {
@@ -908,7 +707,7 @@ export function useResumeChartAssignment() {
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation
   return useMutation({
     mutationFn: async (assignmentId) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment resume');
+      requireLegacyCharts('Chart assignment resume');
       return await apiClient.post(`/charts/assignments/${assignmentId}/resume/`);
     },
     onSuccess: (data, assignmentId) => {
@@ -937,7 +736,7 @@ export function useDiscontinueChartAssignment() {
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation
   return useMutation({
     mutationFn: async ({ assignmentId, reason }) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment discontinuation');
+      requireLegacyCharts('Chart assignment discontinuation');
       return await apiClient.post(
         `/charts/assignments/${assignmentId}/discontinue/`,
         { reason }
@@ -987,7 +786,7 @@ export function useChartEntries(filters = {}, options = {}) {
   return useQuery({
     queryKey: chartKeys.entryList(filters),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart assignment entries');
+      requireLegacyCharts('Chart assignment entries');
       return await apiClient.get(`/charts/entries/?${params.toString()}`, { signal });
     },
     enabled: !!filters.assignment && enabled,
@@ -1001,7 +800,7 @@ export function useChartEntry(entryId) {
   return useQuery({
     queryKey: chartKeys.entryDetail(entryId),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart entry detail');
+      requireLegacyCharts('Chart entry detail');
       return await apiClient.get(`/charts/entries/${entryId}/`, { signal });
     },
     enabled: !!entryId,
@@ -1015,7 +814,7 @@ export function useChartEntrySummary(assignmentId, dateRange = {}) {
   return useQuery({
     queryKey: chartKeys.entrySummary(assignmentId, dateRange.start_date, dateRange.end_date),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart entry summary');
+      requireLegacyCharts('Chart entry summary');
       const params = new URLSearchParams({ assignment_id: assignmentId });
       if (dateRange.start_date) params.append('start_date', dateRange.start_date);
       if (dateRange.end_date) params.append('end_date', dateRange.end_date);
@@ -1039,7 +838,7 @@ export function useChartEntryTrends(assignmentId, fieldKey, options = {}) {
   return useQuery({
     queryKey: chartKeys.entryTrends(assignmentId, fieldKey, component, start_date, end_date, limit),
     queryFn: async ({ signal }) => {
-      ensureRustV2ChartBuilderSupported('Chart entry trends');
+      requireLegacyCharts('Chart entry trends');
       const params = new URLSearchParams({
         assignment_id: assignmentId,
         field_key: fieldKey,
@@ -1222,7 +1021,7 @@ export function useUpdateChartEntry() {
 
   return useMutation({
     mutationFn: async ({ entryId, data }) => {
-      ensureRustV2ChartBuilderSupported('Chart entry update');
+      requireLegacyCharts('Chart entry update');
       return await apiClient.patch(`/charts/entries/${entryId}/`, data);
     },
     onSuccess: (data, { entryId }) => {
@@ -1260,7 +1059,7 @@ export function useDeleteChartEntry() {
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation
   return useMutation({
     mutationFn: async ({ entryId, reason }) => {
-      ensureRustV2ChartBuilderSupported('Chart entry deletion');
+      requireLegacyCharts('Chart entry deletion');
       await apiClient.delete(`/charts/entries/${entryId}/`, { data: { reason } });
       return entryId;
     },

@@ -1,5 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { userCanAccess } from '@/shared/lib/access';
 
 /**
@@ -12,7 +14,7 @@ import { userCanAccess } from '@/shared/lib/access';
  * @param {string} [props.redirectTo='/unauthorized'] - Where to redirect if not authorized
  * @returns {React.ReactNode} The route content or a redirect
  */
-export function RoleBasedRoute({ children, allowedRoles, allowedCapabilities, redirectTo = '/unauthorized' }) {
+export function RoleBasedRoute({ children, routePath, allowedRoles, allowedCapabilities, redirectTo = '/unauthorized' }) {
   const { user, isAuthenticated } = useAuth();
   
   // If not authenticated, redirect to login
@@ -20,8 +22,10 @@ export function RoleBasedRoute({ children, allowedRoles, allowedCapabilities, re
     return <Navigate to="/login" />;
   }
   
-  // If no access restrictions are specified, or the user has an allowed role/capability, render children.
-  if (userCanAccess(user, { roles: allowedRoles, capabilities: allowedCapabilities })) {
+  const admitted = routePath && isRustV2ApiMode()
+    ? canAccessPath(user, routePath)
+    : userCanAccess(user, { roles: allowedRoles, capabilities: allowedCapabilities });
+  if (admitted) {
     return children;
   }
   

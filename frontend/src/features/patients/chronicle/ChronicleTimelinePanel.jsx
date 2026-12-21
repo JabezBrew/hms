@@ -4,6 +4,7 @@ import Search from 'lucide-react/dist/esm/icons/search.js';
 
 import { NotePatientContext } from '@/features/clinical-notes/NotePatientContext';
 import TimelineNoteReader from '@/components/chronicle/TimelineNoteReader';
+import { getTimelineEntryConfig } from '@/components/chronicle/timelineEntryFrameUtils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -44,7 +45,7 @@ function VisitScopeSelector({
         <SelectTrigger aria-label="Visit focus" size="sm" className="max-w-full px-2 text-sm">
           <SelectValue>{label}</SelectValue>
         </SelectTrigger>
-        <SelectContent className="z-[200] max-w-[calc(100vw-2rem)]">
+        <SelectContent className="max-w-[calc(100vw-2rem)]">
           {visitScopeOptions.map(option => (
             <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
           ))}
@@ -76,23 +77,27 @@ function ChronicleFilterTabs({ activeFilter, onFilterChange, rustV2Mode }) {
       data-onboarding="chronicle-filter-group"
       className="flex min-w-0 max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-1"
     >
-      {FILTERS.map(filter => (
-        <button
-          type="button"
-          key={filter.key}
-          aria-pressed={activeFilter === filter.key}
-          onClick={() => onFilterChange(filter.key)}
-          data-onboarding={filter.onboardingId}
-          className={cn(
-            'min-h-8 rounded-[8px] px-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
-            activeFilter === filter.key
-              ? 'bg-card text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {filter.label}
-        </button>
-      ))}
+      {FILTERS.map(filter => {
+        const Icon = filter.key === 'all' ? null : getTimelineEntryConfig(filter.key).icon;
+        return (
+          <button
+            type="button"
+            key={filter.key}
+            aria-pressed={activeFilter === filter.key}
+            onClick={() => onFilterChange(filter.key)}
+            data-onboarding={filter.onboardingId}
+            className={cn(
+              'inline-flex min-h-8 items-center gap-1 rounded-[8px] px-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10',
+              activeFilter === filter.key
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {Icon && <Icon aria-hidden="true" className="hidden size-3.5 @min-[25rem]/timeline:block" />}
+            {filter.label}
+          </button>
+        );
+      })}
       {rustV2Mode && (
         <Select value={other?.key || ''} onValueChange={onFilterChange}>
           <SelectTrigger
@@ -103,7 +108,7 @@ function ChronicleFilterTabs({ activeFilter, onFilterChange, rustV2Mode }) {
           >
             <SelectValue placeholder="More" />
           </SelectTrigger>
-          <SelectContent className="z-[200]">
+          <SelectContent>
             {OTHER_FILTERS.map(option => (
               <SelectItem key={option.key} value={option.key}>{option.label}</SelectItem>
             ))}
@@ -165,19 +170,19 @@ export default function ChronicleTimelinePanel({
     <TimelineNoteReader onCopyNote={onCopyNote} onEditNote={onEditNote} onAccessDenied={onVisitDenied}>
       <div className="mx-auto w-full min-w-0 max-w-5xl">
         <h2 className="sr-only">Clinical Chronicle</h2>
-        <div className="mb-3 space-y-2">
+        <div className="@container/timeline mb-3 space-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <VisitScopeSelector {...{ activeEncounter, selectedEncounter, visitState, visitScopeOptions,
               onViewAllHistory, onViewCurrentVisit, onVisitScopeChange }} />
             <div className="relative min-w-0 flex-[1_1_10rem]">
-              <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="search"
                 aria-label="Search timeline"
                 placeholder="Search record"
                 value={searchInput}
                 onChange={event => onSearchInputChange(event.target.value)}
-                className="h-8 pl-8 text-sm"
+                className="h-8 pl-8 text-sm pointer-coarse:h-10"
               />
             </div>
             <Button variant="ghost" size="sm" onClick={onRefresh} aria-label="Refresh timeline" className="size-8 p-0">

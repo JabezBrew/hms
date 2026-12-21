@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ItemsPage from '../ItemsPage';
@@ -13,12 +13,14 @@ const fixture = vi.hoisted(() => ({
   partial: false,
 }));
 
+vi.mock('../../procurement/usePurchaseRequestAccess', () => ({
+  usePurchaseRequestAccess: () => fixture.purchase,
+}));
 vi.mock('../../locations/useStorageLocationAccess', () => ({
   useStorageLocationAccess: () => ({ scope: fixture.scope, canRead: true }),
 }));
 vi.mock('../../procurement/useRequisitionSelection', () => ({
   useRequisitionSelection: () => fixture.remember,
-  MAX_LINES: 100,
 }));
 
 vi.mock('@/features/inventory/hooks', () => ({
@@ -91,10 +93,16 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenuSeparator: () => <hr />,
 }));
 
+function CurrentDestination() {
+  const location = useLocation();
+  return <output aria-label="Destination">{location.pathname}{location.search}</output>;
+}
+
 function renderPage(route = '/inventory/items') {
   return render(
     <MemoryRouter initialEntries={[route]}>
       <ItemsPage />
+      <CurrentDestination />
     </MemoryRouter>,
   );
 }
@@ -103,6 +111,7 @@ describe('ItemsPage Rust V2 guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fixture.unitPrice = 2.5;
+    fixture.purchase = true;
     fixture.filteredItems = false;
     fixture.controlled = false;
     fixture.partial = false;
@@ -112,6 +121,21 @@ describe('ItemsPage Rust V2 guards', () => {
 
   afterEach(() => {
     delete window.__HMS_RUNTIME_CONFIG__;
+  });
+
+  it('sends a row purchase request directly to procurement', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'New purchase requisition' }));
+    expect(screen.getByLabelText('Destination')).toHaveTextContent('/inventory/procurement?action=create&items=77777777-0000-4000-8000-000000000001');
+  });
+
+  it('hides purchase actions and selection for readers', async () => {
+    fixture.purchase = false;
+    renderPage();
+    await screen.findByRole('button', { name: 'View Details' });
+    expect(screen.queryByRole('button', { name: 'New purchase requisition' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Select page' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Select Paracetamol/ })).toBeNull();
   });
 
   it('identifies selected rows outside a filtered page and allows removing just those rows', async () => {
@@ -131,7 +155,7 @@ describe('ItemsPage Rust V2 guards', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove hidden items' }));
     expect(screen.queryByText('Other supply (SUP-002)')).toBeNull();
     expect(selectPage).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Create Requisition' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create purchase requisition' }));
     expect(fixture.remember).toHaveBeenCalledWith([expect.objectContaining({ id: '77777777-0000-4000-8000-000000000001' })]);
   });
 

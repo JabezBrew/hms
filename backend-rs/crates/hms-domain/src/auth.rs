@@ -9,8 +9,42 @@ use crate::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
 /// cannot enable a second factor in a password-only build.
 pub const MFA_ENABLED: bool = cfg!(feature = "mfa");
 
+/// Staff-selected navigation metadata. Never a permission or a clinical credential.
+/// Automatic clears an assignment and is never persisted or emitted on a session.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceRole {
+    Automatic,
+    Doctor,
+    Nurse,
+    Receptionist,
+    LabTechnician,
+    Pharmacist,
+    StoreKeeper,
+    Billing,
+    Admin,
+}
+
+impl WorkspaceRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Doctor => "doctor",
+            Self::Nurse => "nurse",
+            Self::Receptionist => "receptionist",
+            Self::LabTechnician => "lab_technician",
+            Self::Pharmacist => "pharmacist",
+            Self::StoreKeeper => "store_keeper",
+            Self::Billing => "billing",
+            Self::Admin => "admin",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AuthUser {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<WorkspaceRole>,
     pub id: Uuid,
     pub email: String,
     pub display_name: String,

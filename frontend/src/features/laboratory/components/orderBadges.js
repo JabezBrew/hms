@@ -4,8 +4,8 @@ const STATUS = {
   draft: { label: 'Draft', className: NEUTRAL },
   ordered: { label: 'Ordered', className: 'badge-chronicle-sky' },
   collected: { label: 'Collected', className: 'badge-chronicle-amber' },
-  received: { label: 'Received', className: 'border-violet-300 bg-violet-100 text-violet-700 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-300' },
-  processing: { label: 'Processing', className: 'border-indigo-300 bg-indigo-100 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300' },
+  received: { label: 'Received', className: 'badge-chronicle-sky' },
+  processing: { label: 'Processing', className: 'badge-chronicle-sky' },
   completed: { label: 'Completed', className: 'badge-chronicle-emerald' },
   cancelled: { label: 'Cancelled', className: 'badge-chronicle-rose' },
 };

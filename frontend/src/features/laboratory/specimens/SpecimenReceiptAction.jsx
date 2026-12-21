@@ -1,3 +1,4 @@
+import { LabPatientContext } from '@/features/laboratory/components/LabPatientContext';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -86,6 +87,10 @@ function SpecimenReceiptDialog({ order, onClose, locked }) {
         <DialogTitle>Receive specimen</DialogTitle>
         <DialogDescription>Confirm the specimen received in the laboratory.</DialogDescription>
       </DialogHeader>
+      {candidates.length > 0 && <>
+        <p className="font-mono text-sm">MRN {currentOrder.patient_code || 'Unavailable'}</p>
+        <LabPatientContext order={currentOrder} showName />
+      </>}
       {candidates.length > 0 && <ResultEntrySpecimenSelect specimens={candidates} specimen={candidate}
         showSelect={candidates.length > 1 || !candidate} onSelect={setSelectedId} disabled={phase !== 'review'} />}
       {phase === 'review' && !candidates.length && <p role="status" className="text-sm text-muted-foreground">

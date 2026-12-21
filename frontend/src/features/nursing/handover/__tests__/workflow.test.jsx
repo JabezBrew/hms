@@ -47,8 +47,8 @@ afterEach(() => { client.clear(); vi.unstubAllGlobals(); globalThis.fetch = orig
 const patient = { id: patientId, name: 'Synthetic Patient', code: 'SYNTHETIC-IDENTIFIER', current_admission_id: admissionId };
 const proof = { can_view_full_clinical: true, can_add_note: true, can_record_vitals: true, can_prescribe: true };
 function mount({ host = false, open = true, clinicalPermissions = proof } = {}) {
-  let props = { open, onClose: vi.fn(), patient, admission: { id: admissionId }, clinicalPermissions };
-  const wrap = () => <QueryClientProvider client={client}><MemoryRouter>{host ? <ChronicleWorkspaceHost activeWorkspace={props.open ? 'handover' : null} workspaceContext={{ patient: props.patient, selectedAdmissionId: props.selectedAdmissionId, selectedEncounter: props.selectedEncounter, selectedEncounterId: props.selectedEncounter?.id, onClose: props.onClose, clinicalPermissions: props.clinicalPermissions }} /> : <PatientHandoverPanel {...props} />}</MemoryRouter></QueryClientProvider>;
+  let props = { open, canViewNursingClinical: true, onClose: vi.fn(), patient, admission: { id: admissionId }, clinicalPermissions };
+  const wrap = () => <QueryClientProvider client={client}><MemoryRouter>{host ? <ChronicleWorkspaceHost activeWorkspace={props.open ? 'handover' : null} workspaceContext={{ canViewNursingClinical: props.canViewNursingClinical, patient: props.patient, selectedAdmissionId: props.selectedAdmissionId, selectedEncounter: props.selectedEncounter, selectedEncounterId: props.selectedEncounter?.id, onClose: props.onClose, clinicalPermissions: props.clinicalPermissions }} /> : <PatientHandoverPanel {...props} />}</MemoryRouter></QueryClientProvider>;
   const result = render(wrap());
   return { ...result, close: props.onClose, update(next) { props = { ...props, ...next }; result.rerender(wrap()); } };
 }
@@ -63,6 +63,20 @@ async function reviewNew(confirmation = 'I confirmed this patient and admission 
   return events;
 }
 async function save(events) { await events.click(screen.getByRole('button', { name: 'Save reviewed handover' })); }
+it('keeps the live chart usable beside a handover draft without dismissing or saving it', async () => {
+  const events = userEvent.setup();
+  const panel = mount();
+  render(<button type="button">Expand encounter</button>);
+  await events.click(await screen.findByRole('button', { name: 'Record handover' }));
+  const field = screen.getByLabelText('Current condition (required)');
+  await events.type(field, 'Draft');
+  const chart = screen.getByRole('button', { name: 'Expand encounter' });
+  await events.click(chart);
+  expect(chart).toHaveFocus();
+  expect(panel.close).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Current condition (required)')).toHaveValue('Draft');
+  expect(writes).toHaveLength(0);
+});
 it('records all seven explicit fields only after patient review and shows immutable saved evidence', async () => {
   mount(); const events = await reviewNew(); expect(writes).toHaveLength(0); await save(events);
   await screen.findByText(/Handover change saved/); expect(writes).toHaveLength(1); expect(writes[0]).toMatchObject({ patient_id: patientId, admission_case_id: admissionId, narrative });
@@ -165,4 +179,15 @@ it('binds retained Host command state to the selected Chronicle admission, not o
   server={...server,admission_case_id:ids[9]};panel.update({selectedAdmissionId:ids[9]});expect(screen.queryByText(narrative.patient_condition)).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'Save reviewed handover'})).not.toBeInTheDocument();
   await screen.findByRole('button',{name:'Record handover'});
   const reads=globalThis.fetch.mock.calls.map(([url])=>new URL(url)).filter((url)=>url.pathname.endsWith('/patient-handovers'));expect(reads.at(-1).searchParams.get('admission_case_id')).toBe(ids[9]);expect(writes).toHaveLength(0);
+});
+
+it('unmounts retained handover when nursing access is revoked even with full chart proof', async () => {
+  const panel = mount({ host: true });
+  await reviewNew();
+  expect(screen.getByText(narrative.patient_condition)).toBeVisible();
+  panel.update({ canViewNursingClinical: false });
+  expect(await screen.findByText('Clinical workspace unavailable')).toBeVisible();
+  expect(screen.queryByText(narrative.patient_condition)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save reviewed handover' })).not.toBeInTheDocument();
+  expect(writes).toHaveLength(0);
 });

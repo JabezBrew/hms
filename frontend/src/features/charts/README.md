@@ -1,26 +1,29 @@
-# charts feature
+# Monitoring in Patient Chronicle
 
-Status: active
-Owner: Frontend/Clinical Documentation
-Last reviewed: 2026-06-01
-Scope: chart templates, chart builder, and chart-entry UI support.
+The Monitoring charts action opens the selected visit or admission. Staff can
+review Chronicle readings without starting a plan. Nurses see due plans first.
+An authorised clinician can choose a built-in chart and an interval, including
+as needed, and later change the interval, pause, resume or close the plan.
+Ward suggestions only affect ordering. They never grant clinical access.
 
-## Routes
+## Recording once
 
-- `/charts/templates`
-- `/charts/builder`
-- `/charts/builder/:id`
+- Vital signs, pain, blood glucose, oxygen therapy and weight use existing
+  chart entries. New readings use the same observation rounds as Record vitals.
+  The current patient and selected encounter must match. A partial page of
+  readings cannot establish that a measurement has never been made.
+- Fluid balance uses the admission fluid ledger. Enter intake, feed volumes
+  and drain output there. Drain and feeding reviews capture separate findings.
+- Wound care, neurological observations, drain review, bowel chart, feeding,
+  seizure record, pressure area care and postoperative checks use the
+  assignment observation history.
+- Displayed intervals describe the selected plan. Due times are review aids
+  based on available observations. They do not dispatch clinical alerts.
 
-## Rust V2 contracts
+## Maintenance
 
-- `/api/v2/clinical/configured-chart-templates` serves the facility directory and publishes versions against the reviewed current version. Six legacy starter definitions are available for explicit facility publication.
-- `/api/v2/patients/:patient_id/clinical/configured-charts` serves patient assignments, observations, and bounded numeric trends. The Monitoring charts workspace opens from Patient Chronicle and uses the selected patient, visit, admission, or explicit all-history scope.
-- Each assignment pins a published schema. The server verifies observation types, evaluates bounded sums and differences, and retains critical field keys. A critical observation on an admission-assigned chart opens the corresponding inpatient nursing alert in the same transaction.
-- `/api/v2/patients/:patient_id/clinical/chart-entries` continues to serve scalar vital-sign entries. Legacy chart records require an explicit import path.
-
-## Invariants
-
-- Chart data attached to a patient belongs inside Patient Chronicle workflows.
-- Template management can be standalone, but patient chart entries must preserve
-  patient-access enforcement.
-- Heavy chart rendering should be lazy/deferred.
+Use the stable codes in `backend-rs/crates/hms-domain/src/charting/monitoring.rs`
+and the matching catalogue in `configured/monitoring.js`. Never reuse a code
+for a different definition. Existing assignments retain their original schema,
+observations and command receipts. See `docs/contracts/README.md` for access,
+conflict and recovery behaviour.

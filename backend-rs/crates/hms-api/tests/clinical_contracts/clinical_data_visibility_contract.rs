@@ -331,6 +331,20 @@ async fn purpose_specific_context_requires_its_data_class_and_feature_without_gr
     let laboratory_order = order["id"].as_str().unwrap();
     let pharmacy = format!("/api/v2/patients/{}/clinical/pharmacy-context", f.patient);
     let laboratory = format!("/api/v2/laboratory/orders/{laboratory_order}/clinical-context");
+    let order_detail = format!("/api/v2/laboratory/orders/{laboratory_order}");
+    saved(
+        &f.app,
+        &full_token,
+        "/api/v2/clinical/problem-links".into(),
+        json!({"problem_id":f.problem,"lab_order_id":laboratory_order}),
+    )
+    .await;
+    let linked = call(&f.app, &full_token, Method::GET, &laboratory, Value::Null).await;
+    assert_eq!(linked.status(), StatusCode::OK);
+    assert!(
+        json_body(linked).await["data"]["linked_problems"][0]["label"]
+            == "SYNTHETIC-PROTECTED-PROBLEM"
+    );
     let token = set_visibility(&f.app, None).await;
     denied(&f.app, &token, Method::GET, pharmacy.clone(), Value::Null).await;
     denied(&f.app, &token, Method::GET, laboratory.clone(), Value::Null).await;
@@ -342,17 +356,19 @@ async fn purpose_specific_context_requires_its_data_class_and_feature_without_gr
         ),
         (
             PatientDataVisibility::Laboratory,
-            laboratory,
+            order_detail,
             pharmacy.clone(),
         ),
     ] {
         let token = set_visibility(&f.app, Some(visibility)).await;
-        assert_eq!(
-            call(&f.app, &token, Method::GET, allowed, Value::Null)
-                .await
-                .status(),
-            StatusCode::OK
-        );
+        let response = call(&f.app, &token, Method::GET, allowed, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        if visibility == PatientDataVisibility::Laboratory {
+            let detail = json_body(response).await;
+            assert!(detail["data"]["patient_context"].is_object());
+            assert!(!detail.to_string().contains("SYNTHETIC-PROTECTED-PROBLEM"));
+            denied(&f.app, &token, Method::GET, laboratory.clone(), Value::Null).await;
+        }
         denied(&f.app, &token, Method::GET, other, Value::Null).await;
         denied(
             &f.app,
@@ -379,6 +395,13 @@ async fn purpose_specific_context_requires_its_data_class_and_feature_without_gr
         .unwrap();
     let token = set_visibility(&f.app, Some(PatientDataVisibility::FullClinical)).await;
     denied(&f.app, &token, Method::GET, pharmacy, Value::Null).await;
+    sqlx::query("DELETE FROM user_permissions WHERE user_id=$1 AND permission_code='clinical_documentation.view'")
+        .bind(owner)
+        .execute(&f.app.db_pool().await)
+        .await
+        .unwrap();
+    let token = set_visibility(&f.app, Some(PatientDataVisibility::FullClinical)).await;
+    denied(&f.app, &token, Method::GET, laboratory, Value::Null).await;
 }
 
 #[tokio::test]
@@ -522,4 +545,119 @@ async fn chronicle_amendment_links_cross_pages_and_withhold_text_after_scope_los
         Value::Null,
     )
     .await;
+}
+
+#[tokio::test]
+async fn observation_rounds_are_atomic_server_owned_and_visible_in_chronicle() {
+    let app = app().await;
+    let token = set_visibility(&app, Some(PatientDataVisibility::FullClinical)).await;
+    let pool = app.db_pool().await;
+    let patient: Uuid = sqlx::query_scalar("SELECT id FROM patients WHERE facility_id=$1 LIMIT 1")
+        .bind(app.state().facility_id())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let prefix = format!("/api/v2/patients/{patient}");
+    let path = format!("{prefix}/clinical/observation-rounds");
+    let when = Utc::now() + chrono::Duration::days(1);
+    let pulse = json!({"entry_type":"pulse","value":"78","unit":"bpm"});
+    let temp = json!({"entry_type":"temperature","value":"37","unit":"C"});
+    let payload = json!({"measured_at":when,"readings":[pulse,temp]});
+    let count = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM chart_entries WHERE patient_id=$1 AND measured_at=$2",
+        )
+        .bind(patient)
+        .bind(when)
+        .fetch_one(&pool)
+    };
+    let before = count().await.unwrap();
+    for readings in [
+        json!([]),
+        json!([pulse, pulse]),
+        json!([pulse,{"entry_type":"weight","value":" "}]),
+    ] {
+        let bad = call(
+            &app,
+            &token,
+            Method::POST,
+            &path,
+            json!({"measured_at":when,"readings":readings}),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    }
+    let mut injected = payload.clone();
+    injected["observation_round_id"] = json!(Uuid::new_v4());
+    assert!(call(&app, &token, Method::POST, &path, injected)
+        .await
+        .status()
+        .is_client_error());
+    assert_eq!(count().await.unwrap(), before);
+
+    let first = saved(&app, &token, path.clone(), payload.clone()).await;
+    let second = saved(&app, &token, path.clone(), payload.clone()).await;
+    for receipt in [&first, &second] {
+        let rows = receipt.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0]["id"] != rows[1]["id"]);
+        assert!(rows[0]["observation_round_id"]
+            .as_str()
+            .is_some_and(|id| Uuid::parse_str(id).is_ok()));
+        assert!(rows[0]["observation_round_id"] == rows[1]["observation_round_id"]);
+    }
+    assert!(first[0]["observation_round_id"] != second[0]["observation_round_id"]);
+    assert_eq!(count().await.unwrap(), before + 4);
+    let scalar = saved(
+        &app,
+        &token,
+        format!("{prefix}/clinical/chart-entries"),
+        json!({"measured_at":when,"entry_type":"weight","value":"70","unit":"kg"}),
+    )
+    .await;
+    assert!(scalar["observation_round_id"].is_string());
+    let expected: Vec<_> = first
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second.as_array().unwrap())
+        .chain([&scalar])
+        .collect();
+    for suffix in [
+        "/clinical/chart-entries?limit=20",
+        "/chronicle?limit=20",
+        "/chronicle/timeline?type=vitals&limit=20",
+    ] {
+        let response = call(
+            &app,
+            &token,
+            Method::GET,
+            format!("{prefix}{suffix}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let data = &body["data"];
+        let rows = if data.is_array() {
+            data
+        } else {
+            &data["summaries"]["vitals"]
+        };
+        for written in &expected {
+            let found = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == written["id"])
+                .expect("reading retained");
+            assert!(
+                found.get("data").unwrap_or(found)["observation_round_id"]
+                    == written["observation_round_id"]
+            );
+        }
+    }
+    let restricted = set_visibility(&app, Some(PatientDataVisibility::ClinicalSummary)).await;
+    denied(&app, &restricted, Method::POST, path, payload).await;
+    assert_eq!(count().await.unwrap(), before + 5);
 }

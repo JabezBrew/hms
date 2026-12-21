@@ -90,6 +90,12 @@ function mount(kind = 'new', initial = {}) {
   const view = render(tree()); return { close, unmount: view.unmount, update(next) { props = { ...props, ...next }; view.rerender(tree()); } };
 }
 async function reviewNew() { const events = userEvent.setup(); fireEvent.change(await screen.findByLabelText('Note title'), { target: { value: 'Synthetic reviewed note' } }); fireEvent.change(screen.getByLabelText('Note', { exact: true }), { target: { value: 'SYNTHETIC-PRIVATE-LOCAL-DRAFT' } }); await events.click(screen.getByRole('button', { name: 'Review note before saving' })); await events.click(screen.getByLabelText('I confirmed this patient and reviewed the complete note.')); return events; }
+it.each([['doctor_note', 'Doctor note'], ['nursing_note', 'Nursing note']])('uses the Chronicle %s default for a new draft', async (defaultNoteType, label) => {
+  mount('session', { noteChart: { defaultNoteType } });
+  expect(await screen.findByLabelText('Note type')).toHaveTextContent(label);
+  expect(writes).toHaveLength(0);
+});
+
 it('opens real protected content from a lean startup entry and loads historical bodies only on selection', async () => {
   mount('detail'); await screen.findByText(body); expect(screen.queryByText('Synthetic lean startup title')).not.toBeInTheDocument(); expect(globalThis.fetch.mock.calls.some(([url]) => url.includes('/versions/'))).toBe(false);
   const events = userEvent.setup(); await events.click(await screen.findByRole('button', { name: /Version 1 ·/ })); await screen.findByText('Synthetic immutable historical narrative'); expect(globalThis.fetch.mock.calls.filter(([url]) => url.includes(`/versions/${versionId}`))).toHaveLength(1);
@@ -479,4 +485,30 @@ it('removes locally held copies when the server denies a note write', async () =
   await waitFor(() => expect(draftCount()).toHaveTextContent('0'));
   expect(screen.queryByText('SYNTHETIC-PRIVATE-LOCAL-DRAFT')).not.toBeInTheDocument();
   expect(writes).toHaveLength(1);
+});
+
+it('inserts only reviewed systems and freeform headings into the existing Chronicle draft', async () => {
+  vi.stubGlobal('matchMedia', () => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  mount('session');
+  const note = await screen.findByLabelText('Note', { exact: true });
+  expect(screen.getByRole('link', { name: 'Note Templates' })).toHaveAttribute('href', '/clinical-notes/templates');
+  fireEvent.change(note, { target: { value: 'Existing text' } });
+  fireEvent.click(screen.getByText('Add section'));
+  fireEvent.click(screen.getByRole('button', { name: 'History of present illness' }));
+  fireEvent.click(screen.getByText('Review of systems'));
+  expect(screen.getByRole('button', { name: 'Insert findings' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Eyes normal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Eyes abnormal' }));
+  expect(note.value).not.toContain('Eyes');
+  fireEvent.click(screen.getByRole('button', { name: 'Insert findings' }));
+  expect(note.value.trim()).toBe('Existing text\n\nHistory of present illness\n\nReview of systems\nEyes: Abnormal');
+  expect(screen.getByRole('button', { name: 'Insert findings' })).toBeDisabled();
+  expect(writes).toHaveLength(0);
+});
+
+it('hides the catalog link when a writer lacks catalog read access', async () => {
+  user.adminAccess.capabilities = ['clinical_documentation.manage', 'patient.demographics.view'];
+  mount();
+  await screen.findByLabelText('Note title');
+  expect(screen.queryByRole('link', { name: 'Note Templates' })).not.toBeInTheDocument();
 });

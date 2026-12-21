@@ -17,15 +17,21 @@ export const ROLES = Object.freeze({
 })
 
 export const ADMIN_CAPABILITIES = Object.freeze({
-  ORGANIZATION_VIEW: 'admin.organization.view',
+  AUTHORITY_MANAGE: 'admin.authority.manage',
+  STAFF_MANAGE: 'admin.staff.manage',
+  FEATURE_ENTITLEMENTS_MANAGE: 'admin.feature_entitlements.manage',
+  ROSTER_VIEW: 'roster.view',
+  ROSTER_MANAGE: 'roster.manage',
+  SYSTEM_OPS_VIEW: 'system.ops.view',
+})
+
+// Only Django's admin_access response contains these permission codes.
+export const LEGACY_ADMIN_CAPABILITIES = Object.freeze({
   ORGANIZATION_MANAGE: 'admin.organization.manage',
   STAFF_VIEW: 'admin.staff.view',
-  STAFF_MANAGE: 'admin.staff.manage',
   ROSTER_VIEW: 'admin.roster.view',
   ROSTER_MANAGE: 'admin.roster.manage',
   AUDIT_VIEW: 'admin.audit.view',
-  SYSTEM_OPS_VIEW: 'system.ops.view',
-  FEATURE_ENTITLEMENTS_MANAGE: 'admin.feature_entitlements.manage',
 })
 
 export const combineRoles = (...groups) =>

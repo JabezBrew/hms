@@ -1,28 +1,12 @@
 import { Button } from '@/components/ui/button'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
-import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
-
-const getRoleHomePage = (role) => {
-  if (['nurse', 'head_nurse', 'nurse_practitioner'].includes(role)) {
-    return '/patients'
-  }
-  if (['doctor', 'inpatient_doctor', 'practitioner', 'physician'].includes(role)) {
-    return isRustV2ApiMode() ? '/my-work' : '/dashboards/inpatient'
-  }
-  if (['receptionist', 'front_desk'].includes(role)) {
-    return '/dashboards/reception'
-  }
-  if (role === 'admin') {
-    return '/dashboards/admin'
-  }
-  return '/'
-}
+import { useWorkspaceHome } from '@/shared/hooks/useWorkspaceHome'
 
 export default function FeatureUnavailablePage() {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const homePage = getRoleHomePage(user?.role)
+  const { home, pending } = useWorkspaceHome(user)
 
   return (
     <div className="hms-workspace-shell flex min-h-svh flex-col items-center justify-center p-4 text-center">
@@ -37,7 +21,9 @@ export default function FeatureUnavailablePage() {
         </div>
         <div className="flex flex-col justify-center gap-2 min-[400px]:flex-row">
           <Button onClick={() => navigate(-1)}>Go Back</Button>
-          <Button variant="outline" onClick={() => navigate(homePage)}>Go to Dashboard</Button>
+          <Button variant="outline" disabled={pending} onClick={() => navigate(home || '/settings', { replace: true })}>
+            {pending || home ? 'Go to Dashboard' : 'Go to Settings'}
+          </Button>
         </div>
       </div>
     </div>

@@ -48,7 +48,7 @@ beforeEach(() => {
   configureV2ApiClient({ getAccessToken: () => 'SYNTHETIC-PRIMARY-TEAM-ALLOCATION', getFacilityCode: () => 'QA', canRefreshSession: () => false });
   bindModeledNetworkGuard({
     transportScope: getV2ClientScopeKey(), authorityScope: authority, principal,
-  }).update({ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite' } });
+  }).update({ confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite', policy_version: 1 } });
   activate();
 });
 

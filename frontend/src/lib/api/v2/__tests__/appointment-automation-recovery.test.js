@@ -47,7 +47,7 @@ beforeEach(() => {
   configureV2ApiClient({ getAccessToken: () => 'SYNTHETIC-APPOINTMENT-AUTOMATION', getFacilityCode: () => 'QA', canRefreshSession: () => false });
   const transport = getV2ClientScopeKey();
   bindModeledNetworkGuard({ transportScope: transport, authorityScope: authority, principal }).update({
-    confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite' },
+    confirmed: true, decision: { access_allowed: true, read_only: false, classification: 'onsite', policy_version: 1 },
   });
   activateWriteUncertainty(principal, { authority, transport });
 });

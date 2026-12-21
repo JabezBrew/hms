@@ -4,6 +4,8 @@ pub mod medication_access;
 pub mod note_previews;
 pub mod note_records;
 pub mod note_templates;
+mod pharmacy_context;
+pub use pharmacy_context::pharmacy_clinical_context;
 pub mod prescription_courses;
 pub mod stock_basis;
 pub mod template_render;
@@ -14,9 +16,9 @@ use hms_domain::clinical::{
     AllergyListItem, AllergySeverity, AllergyStatus, ChartEntryListItem, ChartEntryType,
     ClinicalNoteDetail, ClinicalNoteListItem, ClinicalNoteStatus, ClinicalNoteTemplate,
     ClinicalNoteType, ClinicalNoteVersion, LaboratoryClinicalContext, PatientChronicleSummary,
-    PharmacyClinicalContext, PrescriptionListItem, PrescriptionStatus, PrnPolicy, PrnPolicyRequest,
-    ProblemArtifactKind, ProblemArtifactLinkItem, ProblemListItem, ProblemStatus,
-    UpdateAllergyRequest, UpdatePrescriptionRequest, UpdateProblemRequest,
+    PrescriptionListItem, PrescriptionStatus, PrnPolicy, PrnPolicyRequest, ProblemArtifactKind,
+    ProblemArtifactLinkItem, ProblemListItem, ProblemStatus, UpdateAllergyRequest,
+    UpdatePrescriptionRequest, UpdateProblemRequest,
 };
 use hms_domain::patients::{PatientDetail, PatientRecord};
 use hms_observability::observe_db_query;
@@ -292,6 +294,7 @@ struct PrescriptionRow {
 #[derive(Clone, Debug, FromRow)]
 struct ChartEntryRow {
     id: Uuid,
+    observation_round_id: Option<Uuid>,
     patient_id: Uuid,
     encounter_id: Option<Uuid>,
     visit_id: Option<Uuid>,
@@ -969,20 +972,6 @@ pub async fn delete_problem_artifact_link(
     Ok(None)
 }
 
-pub async fn pharmacy_clinical_context(
-    pool: &PgPool,
-    facility_id: Uuid,
-    patient_id: Uuid,
-) -> anyhow::Result<PharmacyClinicalContext> {
-    Ok(PharmacyClinicalContext {
-        patient_id,
-        active_problems: list_active_problems(pool, facility_id, patient_id).await?,
-        active_allergies: list_active_allergies(pool, facility_id, patient_id).await?,
-        order_relevant_medications: list_active_prescriptions(pool, facility_id, patient_id)
-            .await?,
-    })
-}
-
 pub async fn laboratory_clinical_context(
     pool: &PgPool,
     facility_id: Uuid,
@@ -1551,7 +1540,7 @@ pub async fn list_chart_entries(
 ) -> anyhow::Result<Vec<ChartEntryListItem>> {
     let mut query = QueryBuilder::<Postgres>::new(
         r#"
-        SELECT id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
+        SELECT id, observation_round_id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
         FROM chart_entries
         WHERE facility_id =
         "#,
@@ -1575,6 +1564,63 @@ pub async fn list_chart_entries(
     rows.into_iter().map(chart_entry_from_row).collect()
 }
 
+pub struct NewObservationRound {
+    pub facility_id: Uuid,
+    pub patient_id: Uuid,
+    pub encounter_id: Option<Uuid>,
+    pub visit_id: Option<Uuid>,
+    pub measured_at: DateTime<Utc>,
+    pub actor_user_id: Uuid,
+    pub readings: Vec<hms_domain::clinical::ObservationReading>,
+}
+
+/// One server identity and one atomic statement for the entire submission.
+/// No client can append a reading to an existing round.
+pub async fn create_observation_round(
+    pool: &PgPool,
+    round: NewObservationRound,
+) -> anyhow::Result<Vec<ChartEntryListItem>> {
+    anyhow::ensure!(
+        (1..=12).contains(&round.readings.len()),
+        "Invalid round size"
+    );
+    let round_id = Uuid::new_v4();
+    let mut query = QueryBuilder::<Postgres>::new(
+        "INSERT INTO chart_entries
+         (id, observation_round_id, facility_id, patient_id, encounter_id, visit_id,
+          measured_at, created_by_user_id, entry_type, value, unit) ",
+    );
+    let readings = round
+        .readings
+        .into_iter()
+        .map(|r| Ok((codec::encode(r.entry_type)?, r.value, r.unit)))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    query.push_values(readings, |mut row, (kind, value, unit)| {
+        row.push_bind(Uuid::new_v4())
+            .push_bind(round_id)
+            .push_bind(round.facility_id)
+            .push_bind(round.patient_id)
+            .push_bind(round.encounter_id)
+            .push_bind(round.visit_id)
+            .push_bind(round.measured_at)
+            .push_bind(round.actor_user_id)
+            .push_bind(kind)
+            .push_bind(value)
+            .push_bind(unit);
+    });
+    query.push(
+        " RETURNING id, observation_round_id, patient_id, encounter_id, visit_id,
+                entry_type, measured_at, value, unit",
+    );
+    query
+        .build_query_as::<ChartEntryRow>()
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(chart_entry_from_row)
+        .collect()
+}
+
 pub async fn create_chart_entry(
     pool: &PgPool,
     entry: NewChartEntry,
@@ -1585,7 +1631,7 @@ pub async fn create_chart_entry(
             id, facility_id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit, created_by_user_id
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        RETURNING id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
+        RETURNING id, observation_round_id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
         "#,
     )
     .bind(entry.id)
@@ -1788,7 +1834,7 @@ async fn patient_chronicle_sections(
               COALESCE((
                 SELECT jsonb_agg(to_jsonb(chart_entries) ORDER BY chart_entries.measured_at DESC, chart_entries.id DESC)
                 FROM (
-                  SELECT id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
+                  SELECT id, observation_round_id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
                   FROM chart_entries
                   WHERE facility_id = $1 AND patient_id = $2
                   ORDER BY measured_at DESC, id DESC
@@ -2040,11 +2086,20 @@ SELECT
   COALESCE((
     SELECT jsonb_agg(to_jsonb(chart_entries) ORDER BY chart_entries.measured_at DESC, chart_entries.id DESC)
     FROM (
-      SELECT id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
-      FROM chart_entries
-      WHERE facility_id = $1 AND patient_id = $2
-      ORDER BY measured_at DESC, id DESC
-      LIMIT $11
+      -- One bounded index seek per supported type in the same startup query.
+      -- A frequent measurement must not displace another observation.
+      SELECT reading.*
+      FROM (VALUES ('pulse', true), ('oxygen_saturation', true), ('blood_pressure', true),
+                   ('temperature', true), ('respiratory_rate', true), ('weight', false),
+                   ('height', false), ('pain_score', false), ('blood_glucose', false),
+                   ('oxygen_support', false), ('oxygen_flow', false), ('news2', false)) kinds(kind, trend)
+      CROSS JOIN LATERAL (
+        SELECT id, observation_round_id, patient_id, encounter_id, visit_id, entry_type, measured_at, value, unit
+        FROM chart_entries
+        WHERE facility_id = $1 AND patient_id = $2 AND entry_type = kinds.kind
+        ORDER BY measured_at DESC, id DESC
+        LIMIT CASE WHEN kinds.trend THEN LEAST($11, 5) ELSE 1 END
+      ) reading
     ) chart_entries
   ), '[]'::jsonb) AS chart_entries,
   COALESCE((
@@ -2224,6 +2279,7 @@ FROM (
          concat_ws(' ', chart_entries.value, chart_entries.unit) AS summary,
          jsonb_build_object(
            'entry_type', chart_entries.entry_type,
+           'observation_round_id', chart_entries.observation_round_id,
            'value', chart_entries.value,
            'unit', chart_entries.unit
          ) || CASE chart_entries.entry_type
@@ -2513,79 +2569,6 @@ async fn artifact_patient_id(
         .await?)
 }
 
-async fn list_active_problems(
-    pool: &PgPool,
-    facility_id: Uuid,
-    patient_id: Uuid,
-) -> anyhow::Result<Vec<ProblemListItem>> {
-    let rows = sqlx::query_as::<_, ProblemRow>(
-        r#"
-        SELECT id, patient_id, label, status, onset_date, created_at
-        FROM patient_problems
-        WHERE facility_id = $1
-          AND patient_id = $2
-          AND status = $3
-        ORDER BY created_at DESC, id DESC
-        LIMIT 100
-        "#,
-    )
-    .bind(facility_id)
-    .bind(patient_id)
-    .bind(codec::encode(ProblemStatus::Active)?)
-    .fetch_all(pool)
-    .await?;
-    rows.into_iter().map(problem_from_row).collect()
-}
-
-async fn list_active_allergies(
-    pool: &PgPool,
-    facility_id: Uuid,
-    patient_id: Uuid,
-) -> anyhow::Result<Vec<AllergyListItem>> {
-    let rows = sqlx::query_as::<_, AllergyRow>(
-        r#"
-        SELECT id, patient_id, substance, reaction, severity, status, created_at
-        FROM patient_allergies
-        WHERE facility_id = $1
-          AND patient_id = $2
-          AND status = $3
-        ORDER BY created_at DESC, id DESC
-        LIMIT 100
-        "#,
-    )
-    .bind(facility_id)
-    .bind(patient_id)
-    .bind(codec::encode(AllergyStatus::Active)?)
-    .fetch_all(pool)
-    .await?;
-    rows.into_iter().map(allergy_from_row).collect()
-}
-
-async fn list_active_prescriptions(
-    pool: &PgPool,
-    facility_id: Uuid,
-    patient_id: Uuid,
-) -> anyhow::Result<Vec<PrescriptionListItem>> {
-    let rows = sqlx::query_as::<_, PrescriptionRow>(
-        r#"
-        SELECT id, patient_id, encounter_id, visit_id, discharge_case_id, medication_name, dose, route, frequency, inventory_item_id, start_date, duration_days, first_dose_at, prn_policy, status, prescribed_at
-        FROM prescriptions
-        WHERE facility_id = $1
-          AND patient_id = $2
-          AND status IN ($3, $4)
-        ORDER BY prescribed_at DESC, id DESC
-        LIMIT 100
-        "#,
-    )
-    .bind(facility_id)
-    .bind(patient_id)
-    .bind(codec::encode(PrescriptionStatus::Active)?)
-    .bind(codec::encode(PrescriptionStatus::OnHold)?)
-    .fetch_all(pool)
-    .await?;
-    rows.into_iter().map(prescription_from_row).collect()
-}
-
 async fn linked_problems_for_artifact(
     pool: &PgPool,
     facility_id: Uuid,
@@ -2727,6 +2710,7 @@ fn prescription_from_row(row: PrescriptionRow) -> anyhow::Result<PrescriptionLis
 fn chart_entry_from_row(row: ChartEntryRow) -> anyhow::Result<ChartEntryListItem> {
     Ok(ChartEntryListItem {
         id: row.id,
+        observation_round_id: row.observation_round_id,
         patient_id: row.patient_id,
         encounter_id: row.encounter_id,
         visit_id: row.visit_id,

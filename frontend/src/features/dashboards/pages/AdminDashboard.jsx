@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { useFallbackPollInterval } from '@/shared/hooks/useNetworkProfile';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -460,7 +461,9 @@ export default function AdminDashboard() {
                 window={window}
                 onWindowChange={setWindow}
                 showWindow={!rustV2Mode}
-                onOpenSettings={() => navigate('/admin/settings')}
+                onOpenSettings={() => navigate(rustV2Mode && canAccessPath(user, '/settings/feature-entitlements')
+                  ? '/settings/feature-entitlements'
+                  : '/settings')}
                 onRefresh={onRefresh}
                 anyFetching={anyFetching}
               />

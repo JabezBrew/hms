@@ -72,6 +72,26 @@ describe('useLabQueries Rust V2 behavior', () => {
     });
   });
 
+  it('keeps detail context out of query keys and conceals it immediately when changing orders', async () => {
+    const order = {
+      id: 'order-1', patient_code: 'private-marker-mrn', clinical_notes: 'private-marker-indication',
+      patient_context: { patient_name: 'private-marker-name', prior_results: [{ value: 'private-marker-value' }] },
+    };
+    laboratoryApi.getLabOrder.mockResolvedValueOnce(order).mockResolvedValueOnce({ id: 'order-2' });
+    const { result, rerender } = renderHook(id => useLabOrder(id), {
+      initialProps: order.id, wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.data).toEqual(order));
+    expect(result.current.observationQueryKey.at(-1)).toMatchObject({
+      request_scope: expect.any(String), admission_scope: expect.any(String),
+    });
+    rerender('order-2');
+    expect(result.current.data).toBeUndefined();
+    await waitFor(() => expect(result.current.data?.id).toBe('order-2'));
+    const keys = harness.model.client.getQueryCache().getAll().map(query => query.queryKey);
+    expect(JSON.stringify(keys)).not.toContain('private-marker');
+  });
+
   it.each([
     ['collection', useCreateLabSpecimen, { order: 'order-1', specimen_type: 'blood' }, 'ordered', 'collected'],
     ['start processing', useStartProcessingLabOrder, 'order-1', 'collected', 'processing'],

@@ -6,6 +6,8 @@ import { createKeyFactory, keyWith } from '@/shared/lib/queryKeys';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { clinicalResumeOptions, retryPreviewRead } from '@/shared/hooks/useClinicalPollInterval';
 import { useAuthScope } from '@/features/auth/useAuthScope';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { inboxKeys } from './useInboxQueries';
 
 // Query keys
 const referralKeyFactory = createKeyFactory('referrals');
@@ -269,6 +271,10 @@ export function useMarkNotificationRead() {
 
   return useMutation({
     mutationFn: (id) => referralsApi.markNotificationRead(id),
+    onSuccess: () => {
+      // The V2 bell and Inbox share the same notification read state.
+      if (isRustV2ApiMode()) queryClient.invalidateQueries({ queryKey: inboxKeys.all });
+    },
     onMutate: async (id) => {
       // Cancel any outgoing refetches to avoid overwriting optimistic update
       await queryClient.cancelQueries({ queryKey: referralKeys.notifications() });

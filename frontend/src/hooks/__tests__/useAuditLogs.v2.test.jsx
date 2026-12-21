@@ -159,6 +159,27 @@ describe('Rust V2 audit log bridge', () => {
     });
   });
 
+  it('keeps opaque resource references while omitting clinical details and private search terms from URLs', async () => {
+    const secret = 'SYNTHETIC-PRIVATE';
+    const event = v2AuditEvent({
+      resource_type: 'patient', resource_id: '00000000-0000-4000-8000-000000000001',
+      event_type: 'patient.read', patient_name: secret, mrn: secret, description: secret,
+      changes: { clinical_notes: secret }, resource_name: secret,
+    });
+    globalThis.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ data: [event] }), {
+      headers: { 'content-type': 'application/json' },
+    }));
+    const { result } = renderHook(() => useAuditLogs({ search: secret }), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.results[0].resource_name).toBe('patient ' + event.resource_id);
+    expect(JSON.stringify(result.current.data)).not.toContain(secret);
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+    const [url, request] = globalThis.fetch.mock.calls[0];
+    expect(url).not.toContain(secret);
+    expect(request.method).toBe('POST');
+    expect(JSON.parse(request.body).search).toBe(secret);
+  });
+
   it('loads facility counts from the dedicated Rust statistics operation', async () => {
     globalThis.fetch.mockResolvedValueOnce(new Response(
       JSON.stringify({ data: v2Statistics }),

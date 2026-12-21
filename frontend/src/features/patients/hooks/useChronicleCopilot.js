@@ -11,19 +11,19 @@ export const COPILOT_TIME_WINDOWS = Object.freeze([
 const BAND_META = Object.freeze({
   normal: {
     label: 'Normal',
-    className: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+    className: 'badge-chronicle-emerald',
   },
   advisory: {
     label: 'Advisory',
-    className: 'bg-amber-50 border-amber-200 text-amber-700',
+    className: 'badge-chronicle-amber',
   },
   needs_review: {
     label: 'Needs Review',
-    className: 'bg-rose-50 border-rose-200 text-rose-700',
+    className: 'badge-chronicle-rose',
   },
   fallback: {
     label: 'Fallback',
-    className: 'bg-rose-50 border-rose-200 text-rose-700',
+    className: 'badge-chronicle-rose',
   },
 })
 

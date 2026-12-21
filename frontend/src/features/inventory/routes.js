@@ -1,5 +1,6 @@
 import { lazy } from 'react'
-import { ROUTE_LAYOUTS, SIDEBARS } from '@/app/routes/routeTypes'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes'
 import { ROLE_GROUPS } from '@/shared/constants/roles'
 import { transferRouteAccess } from './transfers/access'
 import { categoryRouteAccess } from './categories/access'
@@ -29,6 +30,7 @@ const ControlledSubstancesPage = lazy(() => import('./pages/ControlledSubstances
 const ControlledRegisterDetailPage = lazy(() => import('./pages/ControlledRegisterDetailPage'))
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
 
+const requisitionsLabel = isRustV2ApiMode() ? 'Stock Requests' : 'Requisitions'
 const INVENTORY_BREADCRUMB = { label: 'Inventory', path: '/inventory' }
 
 export const inventoryRoutes = [
@@ -37,7 +39,6 @@ export const inventoryRoutes = [
     component: InventorySupplierPage,
     ...supplierRouteAccess(),
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Suppliers | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Suppliers', path: '/inventory/suppliers' }],
   },
@@ -46,7 +47,6 @@ export const inventoryRoutes = [
     component: InventoryCategoryPage,
     ...categoryRouteAccess(),
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Categories | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Categories', path: '/inventory/categories' }],
   },
@@ -55,7 +55,6 @@ export const inventoryRoutes = [
     component: InventoryCatalogPage,
     ...catalogRouteAccess(),
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Catalog | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Catalog', path: '/inventory/catalog' }],
   },
@@ -64,7 +63,6 @@ export const inventoryRoutes = [
     component: InventoryDashboardPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Dashboard | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB],
   },
@@ -73,7 +71,6 @@ export const inventoryRoutes = [
     component: ItemsPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Items | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Items', path: '/inventory/items' }],
   },
@@ -82,7 +79,6 @@ export const inventoryRoutes = [
     component: ItemDetailPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Item | Hospital Management System',
     breadcrumbs: [
       INVENTORY_BREADCRUMB,
@@ -95,7 +91,6 @@ export const inventoryRoutes = [
     component: LocationsPage,
     ...storageLocationRouteAccess(),
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Locations | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Locations', path: '/inventory/locations' }],
   },
@@ -104,20 +99,18 @@ export const inventoryRoutes = [
     component: RequisitionsPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
-    title: 'Inventory Requisitions | Hospital Management System',
-    breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Requisitions', path: '/inventory/requisitions' }],
+    title: `${requisitionsLabel} | Hospital Management System`,
+    breadcrumbs: [INVENTORY_BREADCRUMB, { label: requisitionsLabel, path: '/inventory/requisitions' }],
   },
   {
     path: '/inventory/requisitions/:id',
     component: RequisitionDetailPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Requisition Details | Hospital Management System',
     breadcrumbs: [
       INVENTORY_BREADCRUMB,
-      { label: 'Requisitions', path: '/inventory/requisitions' },
+      { label: requisitionsLabel, path: '/inventory/requisitions' },
       { label: 'Requisition', path: '/inventory/requisitions/:id' },
     ],
   },
@@ -126,16 +119,14 @@ export const inventoryRoutes = [
     component: ProcurementPage,
     ...procurementRouteAccess(),
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
-    title: 'Inventory Procurement | Hospital Management System',
-    breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Procurement', path: '/inventory/procurement' }],
+    title: 'Purchase Requisitions | Hospital Management System',
+    breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Purchase Requisitions', path: '/inventory/procurement' }],
   },
   {
     path: '/inventory/purchase-orders',
     component: PurchaseOrdersPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Purchase Orders | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Purchase Orders', path: '/inventory/purchase-orders' }],
   },
@@ -144,7 +135,6 @@ export const inventoryRoutes = [
     component: PurchaseOrderDetailPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Purchase Order Details | Hospital Management System',
     breadcrumbs: [
       INVENTORY_BREADCRUMB,
@@ -157,7 +147,6 @@ export const inventoryRoutes = [
     component: GRNsPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Goods Received Notes | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'GRNs', path: '/inventory/grns' }],
   },
@@ -166,7 +155,6 @@ export const inventoryRoutes = [
     component: GRNDetailPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'GRN Details | Hospital Management System',
     breadcrumbs: [
       INVENTORY_BREADCRUMB,
@@ -179,7 +167,6 @@ export const inventoryRoutes = [
     component: InternalRequisitionsPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Internal Requisitions | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Internal Requisitions', path: '/inventory/internal-requisitions' }],
   },
@@ -188,7 +175,6 @@ export const inventoryRoutes = [
     component: StandingOrdersPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Standing Orders | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Standing Orders', path: '/inventory/standing-orders' }],
   },
@@ -197,7 +183,6 @@ export const inventoryRoutes = [
     component: TransferRequestsPage,
     ...transferRouteAccess(),
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Transfer Requests | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Transfers', path: '/inventory/transfers' }],
   },
@@ -206,7 +191,6 @@ export const inventoryRoutes = [
     component: ControlledSubstancesPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Controlled Substances | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Controlled Substances', path: '/inventory/controlled' }],
   },
@@ -215,7 +199,6 @@ export const inventoryRoutes = [
     component: ControlledRegisterDetailPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Controlled Register | Hospital Management System',
     breadcrumbs: [
       INVENTORY_BREADCRUMB,
@@ -228,7 +211,6 @@ export const inventoryRoutes = [
     component: AnalyticsPage,
     roles: ROLE_GROUPS.INVENTORY,
     layout: ROUTE_LAYOUTS.APP,
-    sidebar: SIDEBARS.INVENTORY,
     title: 'Inventory Analytics | Hospital Management System',
     breadcrumbs: [INVENTORY_BREADCRUMB, { label: 'Analytics', path: '/inventory/analytics' }],
   },

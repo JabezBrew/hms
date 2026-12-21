@@ -1,6 +1,7 @@
 import { getLabOrderPriorityConfig, getLabOrderStatusConfig } from '@/features/laboratory/components/orderBadges';
 import { ObservationUnavailable } from '@/features/laboratory/ordered-definition/components/ObservationUnavailable';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
@@ -131,7 +132,7 @@ const LAB_ORDER_COLUMNS = [
           </Badge>
           {order.has_critical_results ? (
             <Badge variant="outline" className="badge-chronicle-rose">
-              Critical
+              <AlertTriangle className="size-4" aria-hidden="true" /> Critical
             </Badge>
           ) : null}
         </div>
@@ -196,7 +197,7 @@ function LabOrdersHeader({ isDoctor, isFetching, onRefresh, stats }) {
           <span>{stats.processing} processing</span>
           <span>{stats.completed} completed</span>
           {stats.critical > 0 && (
-            <span className="font-medium text-rose-700 dark:text-rose-300">{stats.critical} critical on this page</span>
+            <span className="font-medium text-destructive">{stats.critical} critical on this page</span>
           )}
         </span>
       )}
@@ -235,7 +236,7 @@ function LabOrdersFilters({
   statusFilter,
 }) {
   return (
-    <LabToolbar className="@container p-3 sm:px-4">
+    <LabToolbar className="@container py-3">
       <div className="flex flex-wrap items-center gap-2">
         <label className="sr-only" htmlFor="lab-orders-search">Search by order number, patient name or MRN</label>
         <LabSearchField
@@ -318,7 +319,7 @@ function LabOrdersContent({
   orders,
 }) {
   return (
-    <div className="p-3 sm:p-4">
+    <div className="px-4 py-3 sm:px-6">
       {isLoading ? (
         <LabTableSkeleton rows={6} />
       ) : orders.length === 0 ? (
@@ -345,6 +346,7 @@ function LabOrdersContent({
         />
       ) : (
         <VirtualizedTable
+          aria-label="Lab orders"
           stickyColumn={1}
           rows={orders}
           rowKey={(order) => order.id}
@@ -364,7 +366,7 @@ function LabOrdersPagination({ countExact, hasNextPage, onPageChange, page, tota
   if (totalCount <= ORDERS_PAGE_SIZE && !hasNextPage) return null;
 
   return (
-    <div className="px-3 pb-3 sm:px-4">
+    <div className="px-4 pb-3 sm:px-6">
       <TablePagination
         currentPage={page}
         totalCount={totalCount}
@@ -423,11 +425,14 @@ export default function LabOrdersPage() {
   // Slide-over state
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [slideOverOpen, setSlideOverOpen] = useState(false);
+  const [entryOrderId, setEntryOrderId] = useState(null);
+  const resultEntryOpen = Boolean(entryOrderId && entryOrderId === selectedOrderId);
 
   useEffect(() => {
     if (!targetOrderId) {
       return;
     }
+    setEntryOrderId(null);
     setSelectedOrderId(targetOrderId);
     setSlideOverOpen(true);
   }, [targetOrderId]);
@@ -565,6 +570,7 @@ export default function LabOrdersPage() {
 
   const handleSlideOverClose = () => {
     setSlideOverOpen(false);
+    setEntryOrderId(null);
     setSelectedOrderId(null);
   };
 
@@ -578,10 +584,22 @@ export default function LabOrdersPage() {
     priorityFilter !== "all" ||
     selectedDoctorFilter !== "all";
 
-  if (ordersError) return <ObservationUnavailable onRetry={refetch} />;
+  const accessUnconfirmed = Boolean(ordersError && ordersError.code !== 'laboratory_list_temporarily_unavailable');
+  useEffect(() => {
+    if (!accessUnconfirmed) return;
+    setEntryOrderId(null);
+    setSlideOverOpen(false);
+    setSelectedOrderId(null);
+  }, [accessUnconfirmed]);
+  if (accessUnconfirmed) return (
+    <PageShell>
+      <PageHeader title="Lab Orders" />
+      <ObservationUnavailable onRetry={refetch} />
+    </PageShell>
+  );
 
   return (
-    <PageShell>
+    <PageShell className={cn(slideOverOpen && 'md:pr-[50vw]', resultEntryOpen && 'max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]')}>
       <div data-perf-ready="lab-orders">
         <LabOrdersHeader
           isDoctor={isDoctor}
@@ -608,25 +626,31 @@ export default function LabOrdersPage() {
             statusFilter={statusFilter}
           />
 
-          <LabOrdersContent
-            hasActiveFilters={hasActiveFilters}
-            isDoctor={isDoctor}
-            isLoading={isLoading}
-            onClearFilters={handleClearFilters}
-            onOrderClick={handleOrderClick}
-            orders={orders}
-          />
+          {ordersError ? <ObservationUnavailable onRetry={refetch} /> : (
+            <>
+              <LabOrdersContent
+                hasActiveFilters={hasActiveFilters}
+                isDoctor={isDoctor}
+                isLoading={isLoading}
+                onClearFilters={handleClearFilters}
+                onOrderClick={resultEntryOpen ? undefined : handleOrderClick}
+                orders={orders}
+              />
 
-          <LabOrdersPagination
-            countExact={countExact}
-            hasNextPage={Boolean(ordersData?.next)}
-            onPageChange={handlePageChange}
-            page={resolvedPage}
-            totalCount={totalCount}
-          />
+              <LabOrdersPagination
+                countExact={countExact}
+                hasNextPage={Boolean(ordersData?.next)}
+                onPageChange={handlePageChange}
+                page={resolvedPage}
+                totalCount={totalCount}
+              />
+            </>
+          )}
 
           <LabOrderDetailSlideOver
             open={slideOverOpen}
+            resultEntryOpen={resultEntryOpen}
+            onResultEntryChange={next => setEntryOrderId(next ? selectedOrderId : null)}
             onClose={handleSlideOverClose}
             orderId={selectedOrderId}
             onOrderCancelled={handleOrderCancelled}
@@ -635,7 +659,7 @@ export default function LabOrdersPage() {
           />
         </>
       ) : (
-        <div className="p-3 sm:p-4">
+        <div className="px-4 py-3 sm:px-6">
           <LabTableSkeleton rows={4} />
         </div>
       )}

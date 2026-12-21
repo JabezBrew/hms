@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ossal — Hospital Management System</title>
     <meta name="description" content="Ossal HMS helps hospital teams manage patient care and daily operations." />
@@ -30,7 +31,7 @@
     <div id="root">
       <div class="hms-boot" role="status" aria-live="polite" aria-label="Loading Ossal">
         <div class="hms-boot__inner">
-          <svg width="164" height="48" viewBox="0 0 2048 601.02" aria-hidden="true">
+          <svg class="ossal-logo" width="164" height="48" viewBox="0 0 2048 601.02" aria-hidden="true">
             <use href="#ossal-logo"></use>
           </svg>
           <svg class="hms-boot__pulse" viewBox="0 0 128 64" aria-hidden="true" focusable="false">
@@ -52,9 +53,19 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #f5f6f2;
-        color: #196b5b;
+        background: var(--background, #f5f6f2);
+        color: var(--primary, #196b5b);
         font: 500 14px/1.4 system-ui, sans-serif;
+      }
+      /* Before the theme provider mounts, honor the device preference. */
+      @media (prefers-color-scheme: dark) {
+        html:not(.light) .hms-boot {
+          background: #0f1715;
+          color: #44b59e;
+          --ossal-joint: #44b59e;
+          --ossal-curve: #8de3ce;
+          --ossal-ink: #edf3f0;
+        }
       }
       .hms-boot__inner {
         display: flex;

@@ -6,7 +6,7 @@ const EncountersPage = lazy(() => import('./pages/EncountersPage'))
 const EncounterCreatePage = lazy(() => import('./pages/EncounterCreatePage'))
 const EncounterDetailPage = lazy(() => import('./pages/EncounterDetailPage'))
 const EncounterEditPage = lazy(() => import('./pages/EncounterEditPage'))
-const EncounterWorkspace = lazy(() => import('./pages/EncounterWorkspace'))
+const ClinicalNoteHandoff = lazy(() => import('@/features/clinical-notes/pages/ClinicalNoteHandoff'))
 
 export const encounterRoutes = [
   {
@@ -52,13 +52,10 @@ export const encounterRoutes = [
   },
   {
     path: '/encounters/:id/workspace',
-    component: EncounterWorkspace,
+    component: ClinicalNoteHandoff,
+    props: { openNote: false },
     roles: ROLE_GROUPS.ENCOUNTER_WORKSPACE,
     layout: ROUTE_LAYOUTS.APP,
-    title: 'Encounter Workspace | Hospital Management System',
-    breadcrumbs: [
-      { label: 'Encounters', path: '/encounters' },
-      { label: 'Workspace', path: '/encounters/:id/workspace' },
-    ],
+    title: 'Opening Patient Chronicle | Hospital Management System',
   },
 ]

@@ -35,7 +35,7 @@ function mount(){const tree=()=> <QueryClientProvider client={client}><AuthConte
 it('the ordinary actual adapted manager mounts the real list and narrower form with no role inflation or POST', async () => {
   mount();
   await screen.findByRole('heading', { name: 'Transfer Requests' }, { timeout: 4000 });
-  expect(user.role).toBe('doctor');
+  expect(user.role).toBe('store_keeper');
   expect(listCalls).toBe(1);
   fireEvent.click(screen.getByRole('button', { name: 'New Transfer' }));
   await screen.findByText('Request one item in its current recorded unit. This creates a request; it does not move stock.');

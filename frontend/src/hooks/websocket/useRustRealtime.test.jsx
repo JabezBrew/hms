@@ -206,12 +206,13 @@ it('closes an idle socket when its monotonic local session budget expires', () =
 it('connects both active shell channels and invalidates only their current query families', () => {
   const client = new QueryClient();
   const refresh = vi.spyOn(client, 'invalidateQueries');
+  client.setQueryData(['inbox', 'counts', 'opaque-scope'], { unread: 0 });
   function DashboardWrapper({ children }) {
-    return <Wrapper><MemoryRouter initialEntries={['/dashboard/doctor']}><QueryClientProvider client={client}>
+    return <Wrapper><MemoryRouter initialEntries={['/dashboards/reception']}><QueryClientProvider client={client}>
       {children}
     </QueryClientProvider></MemoryRouter></Wrapper>;
   }
-  renderHook(() => useShellRealtimeRefresh({ user, facilityCode: 'QA', scope: 'opaque-scope', visible: true, referralPreview: true }), { wrapper: DashboardWrapper });
+  renderHook(() => useShellRealtimeRefresh({ user, facilityCode: 'QA', scope: 'opaque-scope', visible: true }), { wrapper: DashboardWrapper });
   expect(Socket.connections).toHaveLength(2);
   const [dashboard, notifications] = Socket.connections;
   act(() => {
@@ -219,10 +220,9 @@ it('connects both active shell channels and invalidates only their current query
     notifications.onmessage(hint({ event_type: 'notifications.summary_updated' }, { channel_name: 'facility:0123456789ab:notifications' }));
   });
   expect(refresh.mock.calls).toEqual([
-    [{ queryKey: ['doctor-dashboard', 'opaque-scope'], type: 'active', exact: true }, { cancelRefetch: true }],
-    [{ queryKey: ['inbox'], type: 'active' }, { cancelRefetch: false }],
-    // No mounted preview queries to invalidate.
+    [{ queryKey: ['dashboards'], type: 'active' }, { cancelRefetch: false }],
   ]);
+  expect(client.getQueryState(['inbox', 'counts', 'opaque-scope']).isInvalidated).toBe(true);
 });
 
 const at = '2026-12-16T11:00:00.123456Z';

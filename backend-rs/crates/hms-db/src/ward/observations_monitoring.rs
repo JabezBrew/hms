@@ -910,8 +910,17 @@ pub async fn list_nursing_alerts_for_actor(
 }
 pub async fn create_patient_vitals_for_actor(
     pool: &PgPool,
+    actor: super::nursing_access::NursingActor,
+    v: NewPatientVitals,
+) -> anyhow::Result<PatientVitalsListItem> {
+    record_vitals_round_for_actor(pool, actor, v, vec![]).await
+}
+
+pub async fn record_vitals_round_for_actor(
+    pool: &PgPool,
     mut actor: super::nursing_access::NursingActor,
     v: NewPatientVitals,
+    additional: Vec<hms_domain::clinical::ObservationReading>,
 ) -> anyhow::Result<PatientVitalsListItem> {
     use super::nursing_access as access;
     let mut tx = pool.begin().await?;
@@ -926,8 +935,38 @@ pub async fn create_patient_vitals_for_actor(
         true,
     )
     .await?;
-    sqlx::query("INSERT INTO patient_vitals(id,facility_id,admission_case_id,patient_id,recorded_at,temperature_c,systolic_bp,diastolic_bp,pulse,respiratory_rate,oxygen_saturation,recorded_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
-        .bind(v.id).bind(actor.facility_id).bind(v.admission_case_id).bind(v.patient_id).bind(v.recorded_at).bind(v.temperature_c).bind(v.systolic_bp).bind(v.diastolic_bp).bind(v.pulse).bind(v.respiratory_rate).bind(v.oxygen_saturation).bind(actor.user_id).execute(&mut *tx).await?;
+    // Persist the admission record and Chronicle readings together. The
+    // validated admission supplies the encounter, never the request body.
+    let inserted = sqlx::query(r#"
+        WITH recorded AS (
+            INSERT INTO patient_vitals(id,facility_id,admission_case_id,patient_id,recorded_at,
+                temperature_c,systolic_bp,diastolic_bp,pulse,respiratory_rate,oxygen_saturation,recorded_by_user_id)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *
+        )
+        INSERT INTO chart_entries(id, observation_round_id, facility_id, patient_id,
+            encounter_id, visit_id, measured_at, created_by_user_id, entry_type, value, unit)
+        SELECT gen_random_uuid(), v.id, v.facility_id, v.patient_id, a.encounter_id, a.visit_id,
+               v.recorded_at, v.recorded_by_user_id, r.entry_type, r.value, r.unit
+        FROM recorded v JOIN admission_cases a ON a.id=v.admission_case_id
+            AND a.facility_id=v.facility_id AND a.patient_id=v.patient_id
+        CROSS JOIN LATERAL (
+            VALUES ('temperature',v.temperature_c::text,'C'), ('pulse',v.pulse::text,'bpm'),
+                   ('respiratory_rate',v.respiratory_rate::text,'/min'),
+                   ('oxygen_saturation',v.oxygen_saturation::text,'%'),
+                   ('blood_pressure',CASE WHEN v.systolic_bp IS NOT NULL OR v.diastolic_bp IS NOT NULL
+                       THEN coalesce(v.systolic_bp::text,'—')||'/'||coalesce(v.diastolic_bp::text,'—') END,'mmHg')
+            UNION ALL SELECT * FROM jsonb_to_recordset($13::jsonb) AS extra(entry_type text,value text,unit text)
+        ) r(entry_type,value,unit)
+        WHERE r.value IS NOT NULL
+    "#)
+        .bind(v.id).bind(actor.facility_id).bind(v.admission_case_id).bind(v.patient_id)
+        .bind(v.recorded_at).bind(v.temperature_c).bind(v.systolic_bp).bind(v.diastolic_bp)
+        .bind(v.pulse).bind(v.respiratory_rate).bind(v.oxygen_saturation).bind(actor.user_id)
+        .bind(sqlx::types::Json(&additional)).execute(&mut *tx).await?;
+    anyhow::ensure!(
+        inserted.rows_affected() > additional.len() as u64,
+        "incomplete ward observations"
+    );
     access::audit(
         &mut tx,
         &actor,
@@ -941,11 +980,12 @@ pub async fn create_patient_vitals_for_actor(
         .push_bind(actor.facility_id)
         .push(" AND patient_vitals.id=")
         .push_bind(v.id);
-    let result = patient_vitals_from_row(
+    let mut result = patient_vitals_from_row(
         q.build_query_as::<PatientVitalsRow>()
             .fetch_one(&mut *tx)
             .await?,
     );
+    result.additional_observations = additional;
     access::deadline(&mut tx, &actor).await?;
     tx.commit().await?;
     Ok(result)
@@ -1244,6 +1284,7 @@ fn patient_vitals_from_row(row: PatientVitalsRow) -> PatientVitalsListItem {
         pulse: row.pulse,
         respiratory_rate: row.respiratory_rate,
         oxygen_saturation: row.oxygen_saturation,
+        additional_observations: vec![],
     }
 }
 

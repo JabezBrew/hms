@@ -471,7 +471,7 @@ function CreateGRNSheet({ isOpen, initialPOId, onClose, onCreateSuccess }) {
   const ReceiptForm = standalone ? StandaloneReceiptForm : GRNForm;
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="sm:max-w-2xl overflow-y-auto">
+      <SheetContent widthKey="goodsReceipt" className="sm:max-w-2xl overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-2xl">New Goods Received Note</SheetTitle>
           <SheetDescription>

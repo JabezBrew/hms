@@ -1,10 +1,11 @@
+import { hashQueryValue } from '@/shared/lib/privateQueryKey';
 import { apiClient, handleApiError } from '../api-client';
 import { handleV2ApiError } from './v2/errors';
 import { isRustV2ApiMode } from './v2/runtime';
 import { getV2ClientScopeKey, v2Api, v2ApiWithResponseValidation, v2Request } from './v2/client';
 import { currentNetworkAuthorityScope, currentNetworkReadOwnerValue } from './v2/networkAccessGuard';
 import { acknowledgeWriteResponse, assertExactWriteRecoveryReviewCurrent, markWriteResponseUncertain } from './v2/writeUncertainty';
-import { validatePaymentCommandReceipt } from '@/features/billing/paymentCommand';
+import { paymentCommandId, validatePaymentCommandReceipt } from '@/features/billing/paymentCommand';
 import {
   cacheCursorForNextPage as cacheScopedCursorForNextPage,
   resolveCursorPage as resolveScopedCursorPage,
@@ -1710,6 +1711,25 @@ export const billingApi = {
     }
   },
 
+  // OmniSearch targets an exact payment. Rust invoice headers never embed
+  // payment history. Verify the receipt's owner before caching or displaying it.
+  getInvoicePaymentReceipt: async (invoiceId, paymentId, currency, options = {}) => {
+    const unavailable = 'The selected payment could not be confirmed for this invoice.';
+    if (!isRustV2ApiMode() || !paymentCommandId(paymentId) || !paymentCommandId(invoiceId)) {
+      throw new Error(unavailable);
+    }
+    const isCurrent = captureBillingPrintRead();
+    const receipt = await getV2ReceiptByPayment(paymentId, options);
+    if (!isCurrent() || !paymentCommandId(receipt?.id) || receipt.payment_id !== paymentId
+      || receipt.invoice_id !== invoiceId || receipt.currency !== currency || !/^[A-Z]{3}$/.test(currency)
+      || !Number.isSafeInteger(receipt.amount_minor) || receipt.amount_minor <= 0
+      || typeof receipt.receipt_number !== 'string' || !receipt.receipt_number.trim()
+      || !Number.isFinite(Date.parse(receipt.issued_at))) {
+      throw new Error(unavailable);
+    }
+    return receipt;
+  },
+
   /**
    * Generate receipt for a payment
    * @param {string} paymentId - Payment ID
@@ -2357,10 +2377,10 @@ export const billingApi = {
    * @param {Object} params - Additional query parameters
    * @returns {Promise<Array>} Patient insurance records
    */
-  getPatientInsurance: async (patientId, params = {}) => {
+  getPatientInsurance: async (patientId, params = {}, options = {}) => {
     try {
       if (isRustV2ApiMode()) {
-        const scope = `${BILLING_LIST_SCOPES.patientInsurances}:${patientId}`;
+        const scope = `${BILLING_LIST_SCOPES.patientInsurances}:${hashQueryValue(patientId)}`;
         const response = await v2Request({
           method: 'POST',
           path: '/api/v2/billing/patient-insurances/search',
@@ -2369,7 +2389,7 @@ export const billingApi = {
             cursor: normalizeCursor(params, scope),
             patient_id: patientId,
           },
-          signal: params.signal,
+          signal: options.signal || params.signal,
         });
         return v2Page(response, params, (insurance) => insurance, scope);
       }
@@ -2378,6 +2398,7 @@ export const billingApi = {
       const queryString = new URLSearchParams(queryParams).toString();
       return await apiClient.get(`/billing/patient-insurances/for_patient/?${queryString}`);
     } catch (error) {
+      rethrowAbortError(error);
       throw new Error(handleApiError(error, 'Failed to fetch patient insurance'));
     }
   },

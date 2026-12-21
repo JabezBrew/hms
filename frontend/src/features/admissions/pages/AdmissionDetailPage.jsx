@@ -15,6 +15,7 @@ import { dischargeApi } from '@/features/discharge/api';
 import { DischargeCasePanel } from '@/features/discharge/components/DischargeCasePanel';
 import { canReviewDischargeCancellation } from '@/features/discharge/cancellationAccess';
 import { userHasCapability, userHasAnyRole } from '@/shared/lib/access';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { ROLE_GROUPS } from '@/shared/constants/roles';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { useAuth } from '@/lib/auth';
@@ -74,6 +75,8 @@ function AdmissionStatusBadge({ status }) {
 function AdmissionHeaderActions({
   admission,
   canRequestDischarge,
+  canReviewDischarge,
+  canOpenProfile,
   backLabel,
   backToWardPath,
   medicalDischargeAvailable,
@@ -96,6 +99,11 @@ function AdmissionHeaderActions({
         <ChevronLeft className="size-4 mr-2" />
         {backLabel}
       </Button>
+      {canOpenProfile && patientId && (
+        <Button variant="outline" size="sm" onClick={() => onNavigate(`/patients/${encodeURIComponent(patientId)}/profile`)}>
+          View Profile
+        </Button>
+      )}
       {admission.admission_case_id && (
         <Button
           variant="outline"
@@ -116,7 +124,7 @@ function AdmissionHeaderActions({
           {admission.status === 'pending_discharge' ? 'Review Medical Discharge' : 'Medical Discharge'}
         </Button>
       )}
-      {rustV2Mode && pending && (
+      {rustV2Mode && canReviewDischarge && pending && (
         <Button size="sm" onClick={() => onNavigate(buildDischargeWorkflowPath({
           dischargeCase: { id: admission.discharge_case_id }, patientId, wardId: admission.ward_id,
         }))}>
@@ -231,7 +239,7 @@ function AdmissionClinicalTabs({
   const canRecordVitals = !rustV2Mode || (access?.patient_visibility?.includes('full_clinical')
     && access.features?.includes('nursing') && userHasCapability(user, 'nursing.task.manage'));
   const canViewInvoices = rustV2Mode
-    ? access?.features?.includes('billing') && userHasCapability(user, 'billing.view') && userHasCapability(user, 'patient.demographics.view')
+    ? canAccessPath(user, '/billing/invoices')
     : userHasAnyRole(user, ROLE_GROUPS.BILLING);
   const canCreateInvoice = canViewInvoices && (!rustV2Mode || userHasCapability(user, 'billing.manage'));
   const openBilling = (path) => navigate(path, {
@@ -242,6 +250,50 @@ function AdmissionClinicalTabs({
     values: ADMISSION_DETAIL_TABS,
     defaultValue: 'notes',
   });
+
+  const billing = (
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle>Billing Information</CardTitle>
+      </CardHeader>
+      <CardContent className="px-4">
+        <div className="space-y-4">
+          {!rustV2Mode && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <AdmissionSummaryField label="Daily Rate" value={dailyRateLabel} className="text-lg font-medium" />
+              <AdmissionSummaryField label="Length of Stay" value={lengthOfStayLabel} className="text-lg font-medium" />
+              <AdmissionSummaryField label="Total Room Cost" value={totalCostLabel} className="text-lg font-medium" />
+              <AdmissionSummaryField
+                label="Billing Status"
+                value={admission.is_billed ? 'Billed' : 'Not Billed'}
+                className="text-lg font-medium"
+              />
+            </div>
+          )}
+          {canViewInvoices && patientId ? (
+            <>
+              <p className="text-sm text-muted-foreground">Invoices cover all care for this patient. Check the services and dates before creating a new invoice.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => openBilling('/billing/invoices')}>
+                  View Invoices
+                </Button>
+                {canCreateInvoice && (
+                  <Button variant="outline" onClick={() => openBilling('/billing/invoices/new')}>
+                    Create Invoice
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="text-muted-foreground">Contact billing staff to review this patient’s invoices.</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+  if (rustV2Mode && !canAccessPath(user, '/patients/:id/chronicle')) {
+    return canViewInvoices || activeTab === 'billing' ? billing : null;
+  }
 
   return (
     <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -266,7 +318,7 @@ function AdmissionClinicalTabs({
             <CardTitle>Admission Notes</CardTitle>
           </CardHeader>
           <CardContent className="px-4">
-            {admission.admission_notes ? (
+            {!rustV2Mode && admission.admission_notes ? (
               <div className="whitespace-pre-wrap">{admission.admission_notes}</div>
             ) : (
               rustV2Mode ? (
@@ -278,7 +330,7 @@ function AdmissionClinicalTabs({
           </CardContent>
         </Card>
 
-        {admission.discharge_notes && (
+        {!rustV2Mode && admission.discharge_notes && (
           <Card className="mt-2">
             <CardHeader className="px-4">
               <CardTitle>Discharge Notes</CardTitle>
@@ -313,44 +365,7 @@ function AdmissionClinicalTabs({
       </TabsContent>
 
       <TabsContent value="billing" className="mt-2">
-        <Card className="gap-3 py-4">
-          <CardHeader className="px-4">
-            <CardTitle>Billing Information</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4">
-            <div className="space-y-4">
-              {!rustV2Mode && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <AdmissionSummaryField label="Daily Rate" value={dailyRateLabel} className="text-lg font-medium" />
-                  <AdmissionSummaryField label="Length of Stay" value={lengthOfStayLabel} className="text-lg font-medium" />
-                  <AdmissionSummaryField label="Total Room Cost" value={totalCostLabel} className="text-lg font-medium" />
-                  <AdmissionSummaryField
-                    label="Billing Status"
-                    value={admission.is_billed ? 'Billed' : 'Not Billed'}
-                    className="text-lg font-medium"
-                  />
-                </div>
-              )}
-              {canViewInvoices && patientId ? (
-                <>
-                  <p className="text-sm text-muted-foreground">Invoices cover all care for this patient. Check the services and dates before creating a new invoice.</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" onClick={() => openBilling('/billing/invoices')}>
-                      View Invoices
-                    </Button>
-                    {canCreateInvoice && (
-                      <Button variant="outline" onClick={() => openBilling('/billing/invoices/new')}>
-                        Create Invoice
-                      </Button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <p className="text-muted-foreground">Contact billing staff to review this patient’s invoices.</p>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        {billing}
       </TabsContent>
     </Tabs>
   );
@@ -439,7 +454,8 @@ function AdmissionDetail({ admissionId, navigate, user }) {
 
   const userRole = user?.user_type || user?.role;
   const rustV2Mode = isRustV2ApiMode();
-  const canManageDischarge = rustV2Mode && canReviewDischargeCancellation(user);
+  const canChart = rustV2Mode && canAccessPath(user, '/patients/:id/chronicle');
+  const canManageDischarge = canChart && canReviewDischargeCancellation(user);
   const canRequestDischarge = canManageDischarge && admission?.status === 'admitted' && !admission.discharge_case_id;
   const canViewDischargeCase = rustV2Mode
     ? canManageDischarge && Boolean(admission?.discharge_case_id)
@@ -521,6 +537,8 @@ function AdmissionDetail({ admissionId, navigate, user }) {
           <AdmissionHeaderActions
             admission={admission}
             canRequestDischarge={canRequestDischarge}
+            canReviewDischarge={canManageDischarge && canAccessPath(user, '/ward-board')}
+            canOpenProfile={rustV2Mode && !canChart && canAccessPath(user, '/patients/:id/profile')}
             backLabel={backLabel}
             backToWardPath={backToWardPath}
             medicalDischargeAvailable={medicalDischargeAvailable}

@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
@@ -5,8 +6,7 @@ import Save from 'lucide-react/dist/esm/icons/save.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js';
-import { useCallback, useEffect } from 'react';
-import { cn } from '@/lib/utils';
+import { useCallback, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -115,14 +115,15 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
     onClose();
   };
 
+  const panelRef = useRef(null);
   useWorkflowKeyboard({
-    enabled: open && !!workflowId,
+    enabled: open && !!workflowId && !isLoading && !isCompleting,
+    scopeRef: panelRef,
     currentStep,
     totalSteps,
-    onNextStep: nextStep,
+    onNextStep: handleNext,
     onPrevStep: prevStep,
-    onGoToStep: goToStep,
-    onComplete: completeWorkflow,
+    onComplete: isSaving ? undefined : handleComplete,
     onClose: handleClose,
   });
 
@@ -136,18 +137,13 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
 
   if (open && !admissionId) {
     return (
-      <div
-        className={cn(
-          'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
-          'transform transition-transform duration-300 ease-in-out',
-          'flex flex-col',
-          open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
-        )}
-      >
+      <SlideOver open={open} customLayout title="Medical discharge"
+        panelRef={panelRef} data-chronicle-split=""
+        size="wide">
         <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
           <h2 className="font-display text-xl text-foreground">Medical Discharge</h2>
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
             onClick={onClose}
             className="font-mono text-xs"
@@ -167,23 +163,18 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
             </AlertDescription>
           </Alert>
         </div>
-      </div>
+      </SlideOver>
     );
   }
 
   return (
-    <div
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
-      )}
-    >
+    <SlideOver open={open} customLayout title="Medical discharge"
+      panelRef={panelRef} data-chronicle-split=""
+      size="wide">
       <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
         <div>
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
+            <span className="badge-chronicle-amber">
               Medical Discharge
             </span>
             <h2 className="font-display text-xl text-foreground">
@@ -272,7 +263,7 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
       {workflowId && (
         <footer className="px-6 py-3 border-t border-border bg-card">
           <WorkflowKeyboardHints totalSteps={totalSteps} className="mb-3" />
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -284,7 +275,7 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
               Save Draft
             </Button>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {currentStep > 1 && (
                 <Button
                   variant="outline"
@@ -323,7 +314,7 @@ const DischargeSlideOver = ({ open, onClose, patient, admission, onComplete }) =
           </div>
         </footer>
       )}
-    </div>
+    </SlideOver>
   );
 };
 

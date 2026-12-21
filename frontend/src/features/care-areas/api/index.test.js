@@ -22,22 +22,15 @@ describe('careAreasApi', () => {
     vi.clearAllMocks();
   });
 
-  it('requires complete clinic results and exactly one active option before bypassing the chooser', async () => {
+  it('pages the active clinic selector and rejects unsafe or inactive targets', async () => {
     const signal = new AbortController().signal;
     const row = { id: 'c1', is_active: true };
-    const page = { has_next: false, next_cursor: null, limit: 2 };
-    v2Api.getClinics.mockResolvedValueOnce({ data: [row, { is_active: false }], page });
-    await expect(careAreasApi.singleActiveClinic({ signal })).resolves.toBe('c1');
-    expect(v2Api.getClinics).toHaveBeenCalledWith({ query: { limit: 2 }, signal });
-    for (const result of [
-      { data: [row] }, { data: [row], page: { has_next: true } },
-      { data: [row], page: { ...page, next_cursor: 'more' } },
-      { data: [row, { ...row, id: 'c2' }], page }, { data: [row, {}], page },
-      { data: [{ ...row, id: '../unsafe' }], page }, { data: [], page },
-    ]) {
-      v2Api.getClinics.mockResolvedValueOnce(result);
-      await expect(careAreasApi.singleActiveClinic({ signal })).resolves.toBeNull();
-    }
+    v2Api.getClinics.mockResolvedValueOnce({
+      data: [row, { id: 'c2', is_active: false }, { ...row, id: '../unsafe' }, { id: 'c3' }],
+      page: { has_next: true, next_cursor: 'next' },
+    });
+    await expect(careAreasApi.clinicOptions({ cursor: 'current', signal })).resolves.toEqual({ options: [row], next: 'next' });
+    expect(v2Api.getClinics).toHaveBeenCalledWith({ query: { limit: 50, cursor: 'current' }, signal });
   });
 
   it('loads and normalizes scoped My Work from Rust V2', async () => {

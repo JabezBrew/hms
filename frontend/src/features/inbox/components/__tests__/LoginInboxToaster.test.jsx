@@ -14,13 +14,19 @@ vi.mock('@/lib/auth', () => ({
   useAuth: vi.fn(),
 }));
 
+vi.mock('@/shared/lib/workspaceAccess', () => ({ canAccessPath: vi.fn() }));
+
 vi.mock('@/features/inbox/hooks', () => ({
   useInboxItems: vi.fn(),
+  useInboxCounts: vi.fn(() => ({})),
+  unreadPreviewParams: { status: 'unread', page_size: 20 },
   useMarkInboxRead: vi.fn(),
+  inboxKeys: { counts: () => ['inbox', 'counts'], list: params => ['inbox', 'list', params] },
 }));
 
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/auth';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { useInboxItems, useMarkInboxRead } from '@/features/inbox/hooks';
 import LoginInboxToaster from '../LoginInboxToaster';
 
@@ -65,6 +71,30 @@ describe('LoginInboxToaster', () => {
     expect(toast).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
     expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('requires inbox access before reading alerts and protects notification titles (admitted %s)', admitted => {
+    const runtime = window.__HMS_RUNTIME_CONFIG__;
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    try {
+      sessionStorage.setItem('hms.pendingLoginToast', '1');
+      const user = { adminAccess: { capabilities: ['notification.view'] }, accessContext: { features: ['dashboards'] } };
+      useAuth.mockReturnValue({ isAuthenticated: true, user });
+      canAccessPath.mockReturnValue(admitted);
+      useInboxItems.mockReturnValue({ data: { results: [item({ title: 'Private notification', priority: 'urgent' })], count: 1 } });
+      renderToaster();
+      expect(canAccessPath).toHaveBeenCalledWith(user, '/inbox');
+      expect(useInboxItems.mock.lastCall[1].enabled).toBe(admitted);
+      expect(toast.warning).toHaveBeenCalledTimes(admitted ? 1 : 0);
+      expect(toast).toHaveBeenCalledTimes(admitted ? 1 : 0);
+      if (admitted) {
+        expect(toast.warning.mock.calls[0][0]).toBe('Urgent inbox item');
+        expect(toast.warning.mock.calls[0][1].description).toBeUndefined();
+        expect(toast.mock.calls[0][1].action.label).toBe('Open Inbox');
+      }
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = runtime;
+    }
   });
 
   it('does nothing when there are no unread items', () => {

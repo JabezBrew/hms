@@ -66,16 +66,13 @@ function normalizeMyWork(response) {
 }
 
 export const careAreasApi = {
-  async singleActiveClinic({ signal } = {}) {
-    if (!isRustV2ApiMode()) return null;
-    // The clinic directory includes inactive rows. Never infer a sole clinic
-    // from a partial page, a malformed response or today's appointments.
-    const { data, page } = await v2Api.getClinics({ query: { limit: 2 }, signal });
-    if (!Array.isArray(data) || data.length > 2 || page?.has_next !== false
-      || page.next_cursor != null || data.some((row) => typeof row?.is_active !== 'boolean')) return null;
-    const active = data.filter((row) => row.is_active);
-    const id = active[0]?.id;
-    return active.length === 1 && typeof id === 'string' && /^[\w-]+$/.test(id) ? id : null;
+  async clinicOptions({ cursor, signal }) {
+    const { data, page } = await v2Api.getClinics({ query: { limit: 50, cursor: cursor || undefined }, signal });
+    if (!Array.isArray(data)) throw new Error('Clinic directory unavailable');
+    return {
+      options: data.filter(row => row?.is_active === true && typeof row.id === 'string' && /^[\w-]+$/.test(row.id)),
+      next: page?.has_next === true && page.next_cursor ? page.next_cursor : null,
+    };
   },
 
   getMyWork: async (options = {}) => {

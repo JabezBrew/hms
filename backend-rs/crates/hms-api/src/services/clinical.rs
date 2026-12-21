@@ -2,6 +2,7 @@ mod charting;
 pub(crate) mod medication_access;
 mod note_previews;
 pub mod note_records;
+pub(crate) mod observations;
 pub mod prescription_courses;
 mod visibility;
 
@@ -23,7 +24,7 @@ use hms_domain::clinical::{
     UpdateAllergyRequest, UpdateClinicalNoteTemplateRequest, UpdatePrescriptionRequest,
     UpdateProblemRequest,
 };
-use hms_domain::deployment::PermissionCode;
+use hms_domain::deployment::{FeatureKey, PermissionCode};
 use hms_domain::patients::PatientRecord;
 use serde_json::json;
 use uuid::Uuid;
@@ -428,6 +429,8 @@ impl ClinicalService {
         &self,
         ctx: &hms_access::RequestContext,
         patient_id: Uuid,
+        prescription_id: Option<Uuid>,
+        deadline: DateTime<Utc>,
     ) -> Result<ObjectResponse<PharmacyClinicalContext>, ApiError> {
         hms_access::require_inventory_access(
             ctx,
@@ -435,18 +438,26 @@ impl ClinicalService {
             PermissionCode::PharmacyDispense,
         )
         .map_err(ApiError::from)?;
+        // A dispensing order supplies its own patient binding. A registry
+        // lookup without that binding still requires the Patients service.
+        if prescription_id.is_none() {
+            hms_access::require_feature(ctx, FeatureKey::Patients)?;
+        }
         visibility::prescription_context(ctx)?;
         let _patient = load_patient_demographics_for_access(&self.state, ctx, patient_id).await?;
         let context = hms_db::clinical::pharmacy_clinical_context(
             self.pool(),
-            self.facility_id(),
+            medication_access::actor(ctx, deadline),
             patient_id,
+            prescription_id,
+            ctx.has_feature(FeatureKey::Admissions) && ctx.has_feature(FeatureKey::Patients),
         )
         .await
-        .map_err(|_| {
-            ApiError::conflict(
-                "pharmacy_context_failed",
-                "Pharmacy clinical context could not be loaded.",
+        .map_err(|error| medication_access::error(error, false))?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "pharmacy_context_not_found",
+                "The dispensing context was not found.",
             )
         })?;
 
@@ -464,7 +475,11 @@ impl ClinicalService {
                 "You do not have permission to view laboratory clinical context.",
             )
         })?;
-        visibility::laboratory_context(ctx)?;
+        // This legacy endpoint returns linked problems, unlike order detail's
+        // scoped specimen context. Lab visibility alone never grants chart access.
+        visibility::full(ctx)?;
+        hms_access::require_chronicle_read_access(ctx, self.facility_id())
+            .map_err(ApiError::from)?;
         let context = hms_db::clinical::laboratory_clinical_context(
             self.pool(),
             self.facility_id(),
@@ -478,8 +493,41 @@ impl ClinicalService {
             )
         })?
         .ok_or_else(|| ApiError::not_found("lab_order_not_found", "Lab order was not found."))?;
-        let _patient =
-            load_patient_demographics_for_access(&self.state, ctx, context.patient_id).await?;
+        if context
+            .linked_problems
+            .iter()
+            .any(|problem| problem.patient_id != context.patient_id)
+        {
+            return Err(ApiError::forbidden(
+                "patient_access_denied",
+                "Clinical context could not be confirmed for this patient.",
+            ));
+        }
+        let (patient, evidence) = hms_db::patients::get_patient_for_chronicle_access(
+            self.pool(),
+            self.facility_id(),
+            ctx.user_id,
+            context.patient_id,
+            Utc::now(),
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "patient_access_check_failed",
+                "Patient access could not be checked.",
+            )
+        })?
+        .ok_or_else(|| ApiError::not_found("patient_not_found", "Patient was not found."))?;
+        // Facility-wide and emergency exceptions belong to Chronicle reads only.
+        if evidence.workflow_reason
+            != Some(hms_domain::auth::ClinicalPatientAccessReason::ActiveClinicalRelationship)
+            || require_patient_demographics_access(ctx, &patient).is_err()
+        {
+            return Err(ApiError::forbidden(
+                "patient_access_denied",
+                "A current clinical relationship is required to view linked problems.",
+            ));
+        }
 
         Ok(object(context))
     }
@@ -958,6 +1006,61 @@ impl ClinicalService {
         }))
     }
 
+    pub async fn create_observation_round(
+        &self,
+        ctx: &hms_access::RequestContext,
+        patient_id: Uuid,
+        mut payload: hms_domain::clinical::CreateObservationRoundRequest,
+    ) -> Result<ObjectResponse<Vec<ChartEntryListItem>>, ApiError> {
+        require_clinical_write_access(ctx, self.facility_id())?;
+        load_patient_for_access(&self.state, ctx, patient_id).await?;
+        if !(1..=12).contains(&payload.readings.len()) {
+            return Err(validation_error(
+                "readings",
+                "Record one to twelve measurements.",
+            ));
+        }
+        for reading in &mut payload.readings {
+            reading.value = normalize_text(
+                std::mem::take(&mut reading.value),
+                "value",
+                MAX_SHORT_TEXT_LEN,
+            )?;
+            reading.unit =
+                normalize_optional_text(reading.unit.take(), "unit", MAX_SHORT_TEXT_LEN)?;
+        }
+        observations::validate(&payload.readings, false)?;
+        let care = validate_care_context(
+            self.pool(),
+            self.facility_id(),
+            patient_id,
+            payload.encounter_id,
+            payload.visit_id,
+        )
+        .await?;
+        let entries = hms_db::clinical::create_observation_round(
+            self.pool(),
+            hms_db::clinical::NewObservationRound {
+                facility_id: self.facility_id(),
+                patient_id,
+                encounter_id: care.encounter_id,
+                visit_id: care.visit_id,
+                measured_at: payload.measured_at,
+                actor_user_id: ctx.user_id,
+                readings: payload.readings,
+            },
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "observation_round_unconfirmed",
+                "The observation round could not be confirmed.",
+            )
+        })?;
+        self.state.invalidate_patient_chronicle_cache();
+        Ok(object(entries))
+    }
+
     pub async fn create_chart_entry(
         &self,
         ctx: &hms_access::RequestContext,
@@ -976,6 +1079,14 @@ impl ClinicalService {
         .await?;
         let value = normalize_text(payload.value, "value", MAX_SHORT_TEXT_LEN)?;
         let unit = normalize_optional_text(payload.unit, "unit", MAX_SHORT_TEXT_LEN)?;
+        observations::validate(
+            &[hms_domain::clinical::ObservationReading {
+                entry_type: payload.entry_type,
+                value: value.clone(),
+                unit: unit.clone(),
+            }],
+            false,
+        )?;
         let entry = hms_db::clinical::create_chart_entry(
             self.pool(),
             NewChartEntry {

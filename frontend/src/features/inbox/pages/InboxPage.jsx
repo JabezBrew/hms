@@ -295,7 +295,7 @@ function InboxMainContent({
   );
 }
 
-const InboxPage = () => {
+function NotificationList() {
   const { user } = useAuth();
   const scope = useAuthScope(user);
   const [activeFilter, setActiveFilter] = useState('all');
@@ -369,8 +369,7 @@ const InboxPage = () => {
   ];
 
   return (
-    <PageShell>
-      <AdmissionAdvisoryInbox />
+    <>
       <InboxFilterHeader
         activeFilter={activeFilter}
         filters={filters}
@@ -387,8 +386,16 @@ const InboxPage = () => {
         isMarkingRead={markInboxRead.isPending}
         onMarkRead={handleMarkRead}
       />
+    </>
+  );
+}
+
+export default function InboxPage({ notifications = true }) {
+  return (
+    <PageShell>
+      {!notifications && <PageHeader title="Inbox" />}
+      <AdmissionAdvisoryInbox />
+      {notifications && <NotificationList />}
     </PageShell>
   );
-};
-
-export default InboxPage;
+}

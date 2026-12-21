@@ -109,9 +109,10 @@ pub(super) async fn record(
     }
     for &Observation(minute, sbp, dbp, pulse, rr, spo2, temp) in &e.observations {
         let t = c.time(minute)?;
+        let round_id = Uuid::new_v4();
         if let Some(admission) = c.admission {
             sqlx::query("INSERT INTO patient_vitals(id,facility_id,admission_case_id,patient_id,recorded_at,temperature_c,systolic_bp,diastolic_bp,pulse,respiratory_rate,oxygen_saturation,recorded_by_user_id,created_at)
-                VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$4)")
+                VALUES($12,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$4)")
             .bind(c.facility)
             .bind(admission)
             .bind(c.patient)
@@ -123,6 +124,7 @@ pub(super) async fn record(
             .bind(rr)
             .bind(spo2)
             .bind(c.nurse)
+            .bind(round_id)
             .execute(&mut **tx).await?;
         }
         for (kind, value, unit) in [
@@ -132,8 +134,8 @@ pub(super) async fn record(
             ("oxygen_saturation", spo2.to_string(), "%"),
             ("temperature", format!("{temp:.1}"), "C"),
         ] {
-            sqlx::query("INSERT INTO chart_entries(id,facility_id,patient_id,entry_type,measured_at,value,unit,created_by_user_id,created_at,encounter_id,visit_id)
-                VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$4,$8,$9)")
+            sqlx::query("INSERT INTO chart_entries(id,facility_id,patient_id,entry_type,measured_at,value,unit,created_by_user_id,created_at,encounter_id,visit_id,observation_round_id)
+                VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$4,$8,$9,$10)")
             .bind(c.facility)
             .bind(c.patient)
             .bind(kind)
@@ -143,6 +145,7 @@ pub(super) async fn record(
             .bind(c.nurse)
             .bind(c.encounter)
             .bind(c.visit)
+            .bind(round_id)
             .execute(&mut **tx).await?;
         }
     }

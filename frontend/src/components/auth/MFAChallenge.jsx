@@ -1,3 +1,4 @@
+import { copySensitiveText } from '@/lib/sensitiveClipboard';
 import { useCallback, useEffect, useMemo, useReducer } from 'react'
 import { authApi } from '@/shared/api/auth'
 import { notifications } from '@/lib/notifications'
@@ -101,7 +102,7 @@ export function MFAChallenge() {
 
   const handleCopySecret = async () => {
     if (totpSecret) {
-      await navigator.clipboard.writeText(totpSecret)
+      if (!await copySensitiveText(totpSecret)) return
       updateState({ copiedSecret: true })
       setTimeout(() => updateState({ copiedSecret: false }), 2000)
     }

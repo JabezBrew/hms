@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
@@ -754,14 +755,9 @@ const LabTestCustomizeSlideOverContent = ({
   const systemDefaults = item?.system_defaults || {};
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
-    >
+    <SlideOver widthKey="customizeLabTest" open={open} customLayout title={isPanel ? 'Customize lab panel' : 'Customize lab test'}
+      onClose={customizeMutation.isPending || resetMutation.isPending ? undefined : onClose}
+      size="wide">
       <CustomizeSlideOverHeader isPanel={isPanel} item={item} onClose={onClose} />
 
       {/* Content */}
@@ -807,7 +803,7 @@ const LabTestCustomizeSlideOverContent = ({
         onSubmit={handleSubmit}
         resetMutation={resetMutation}
       />
-    </div>
+    </SlideOver>
   );
 };
 

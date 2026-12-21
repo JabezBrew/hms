@@ -64,12 +64,12 @@ export function HandoverWorkspace({ open, onClose, patientId, admissionId, patie
     } catch (error) { setValidation(error.message); }
   };
   if (!open) return null;
-  return <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-    <DialogContent className="flex max-h-[92dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:max-w-5xl sm:p-5" onEscapeKeyDown={(event) => { if (command.busy) event.preventDefault(); }} onInteractOutside={(event) => { if (command.busy) event.preventDefault(); }}>
-      <DialogHeader className="shrink-0 gap-1 pr-6 text-left [overflow-wrap:anywhere]"><DialogTitle>Patient handover</DialogTitle><DialogDescription>{patientLabel} · {outpatient ? outpatientLabel : admissionId ? 'Selected admission' : 'Patient history'}. Revisions are retained. Recipient receipt is not tracked.</DialogDescription></DialogHeader>
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain p-1 [overflow-wrap:anywhere] lg:grid-cols-[16rem_minmax(0,1fr)]">
+  return <Dialog split open onOpenChange={(next) => { if (!next) close(); }}>
+    <DialogContent className="@container min-w-0 gap-3 overflow-hidden p-4 sm:p-5" onEscapeKeyDown={(event) => { if (command.busy) event.preventDefault(); }}>
+      <DialogHeader className="shrink-0 gap-1 pr-9 text-left [overflow-wrap:anywhere]"><DialogTitle>Patient handover</DialogTitle><DialogDescription>{patientLabel} · {outpatient ? outpatientLabel : admissionId ? 'Selected admission' : 'Patient history'}. Revisions are retained. Recipient receipt is not tracked.</DialogDescription></DialogHeader>
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain p-1 [overflow-wrap:anywhere] @2xl:grid-cols-[16rem_minmax(0,1fr)]">
         <HandoverList {...{ admissionId, canWrite, locked, onListFilter, onHistoryScope, includeVoided, allHistory, list, outpatient, canRecord }} onStart={start} onSelect={(id) => { setSelected(id); setKind(null); }} />
-        <div className="grid min-w-0 content-start gap-3">
+        <div className="@container grid min-w-0 content-start gap-3">
           {command.saved || command.unknown ? <CommandResult {...{ command, patientLabel, canWrite }} onCurrent={() => { const id = command.saved.handover.id; command.reset(); setKind(null); setSelected(id); }} /> : kind ? <>
             {review ? <HandoverReview command={review} patientLabel={patientLabel} /> : <>
               <HandoverFields {...{ form, kind, scope, patientId, open, onDenied, api, outpatient }} admissionId={source?.admission_case_id || admissionId} sourceId={source?.id} disabled={command.busy || !canWrite} onChange={(value) => { setForm(value); setConfirmed(false); }} />

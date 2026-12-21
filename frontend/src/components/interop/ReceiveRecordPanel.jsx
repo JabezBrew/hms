@@ -5,12 +5,12 @@ import KeyRound from 'lucide-react/dist/esm/icons/key-round.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { useMemo, useReducer } from "react";
 import { Badge } from "@/components/ui/badge";
+import { SlideOver } from '@/components/ui/SlideOver';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 import { useAuth } from "@/lib/auth";
@@ -158,35 +158,36 @@ const ReceiveRecordPanelContent = ({ open, onClose, patient }) => {
   };
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
+    <SlideOver
+      data-chronicle-split=""
+      open={open}
+      onClose={onClose}
+      title="Receive Shared Record"
+      header={(
+        <header className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 border-b border-border bg-card">
+          <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+            <div className="p-2 rounded-lg bg-secondary text-secondary-foreground">
+              <Download className="size-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-xl text-foreground">Receive Shared Record</h2>
+              <p className="font-mono text-xs text-muted-foreground mt-0.5">
+                {patientName}
+              </p>
+            </div>
+          </div>
+          <Button variant="ghost" size="icon" aria-label="Close receiving panel" onClick={onClose}>
+            <X className="size-4" />
+          </Button>
+        </header>
       )}
+      bodyClassName="contents"
     >
-      <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-sky-100 text-sky-700">
-            <Download className="size-5" />
-          </div>
-          <div>
-            <h2 className="font-display text-xl text-foreground">Receive Shared Record</h2>
-            <p className="font-mono text-xs text-muted-foreground mt-0.5">
-              {patientName}
-            </p>
-          </div>
-        </div>
-        <Button variant="ghost" size="icon" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
-      </header>
 
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
         {!facilityCode && (
-          <Card className="border border-rose-200 bg-rose-50">
-            <CardContent className="p-4 text-sm text-rose-700">
+          <Card className="border border-destructive/40 bg-destructive/5">
+            <CardContent className="p-4 text-sm text-destructive">
               Facility context is required before retrieving a shared record.
             </CardContent>
           </Card>
@@ -336,7 +337,7 @@ const ReceiveRecordPanelContent = ({ open, onClose, patient }) => {
           {retrieveMutation.isPending ? "Retrieving..." : "Retrieve Record"}
         </Button>
       </footer>
-    </div>
+    </SlideOver>
   );
 };
 

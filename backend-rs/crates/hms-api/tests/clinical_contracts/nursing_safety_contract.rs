@@ -923,3 +923,83 @@ async fn discharge_nursing_release_source_wait_rechecks_network_publication() {
     .unwrap();
     assert!(untouched);
 }
+
+#[tokio::test]
+async fn observation_rounds_include_ward_context_and_bounded_history() {
+    let app = app().await;
+    let (patient, admission, _) = fixture(&app).await;
+    let (owner, _, _) = login(app.clone(), "owner@hms.local").await;
+    let path = format!("/api/v2/patients/{patient}/chronicle");
+    let get = || send(app.clone(), &owner, Method::GET, path.clone(), None);
+    let post = |body| {
+        send(
+            app.clone(),
+            &owner,
+            Method::POST,
+            "/api/v2/nursing/vitals".into(),
+            Some(body),
+        )
+    };
+    assert_eq!(get().await.status(), StatusCode::OK);
+    let mut body = vital(admission);
+    body["patient_id"] = json!(patient);
+    let extra = json!([
+        {"entry_type":"oxygen_support","value":"Nasal cannula","unit":null},
+        {"entry_type":"oxygen_flow","value":"2","unit":"L/min"},
+        {"entry_type":"pain_score","value":"0","unit":"/10"},
+        {"entry_type":"blood_glucose","value":"5.5","unit":"mmol/L"},
+        {"entry_type":"height","value":"170","unit":"cm"},
+        {"entry_type":"weight","value":"65","unit":"kg"},
+        {"entry_type":"news2","value":"2","unit":null}
+    ]);
+    for invalid in [
+        json!([extra[1]]),
+        json!([extra[2], extra[2]]),
+        json!([{"entry_type":"oxygen_support","value":"Room air"},extra[1]]),
+        json!([{"entry_type":"pain_score","value":"11","unit":"/10"}]),
+        json!([{"entry_type":"blood_glucose","value":"5","unit":"g"}]),
+        json!([{"entry_type":"pulse","value":"80","unit":"bpm"}]),
+    ] {
+        body["additional_observations"] = invalid;
+        assert_eq!(post(body.clone()).await.status(), StatusCode::BAD_REQUEST);
+    }
+    let pool = app.db_pool().await;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM patient_vitals WHERE admission_case_id=$1"
+        )
+        .bind(admission)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+    body["additional_observations"] = extra.clone();
+    body["temperature_c"] = json!(37.2);
+    body["systolic_bp"] = json!(120);
+    body["diastolic_bp"] = json!(80);
+    let receipt = post(body).await;
+    assert_eq!(receipt.status(), StatusCode::OK);
+    let saved = json_body(receipt).await;
+    assert!(saved["data"]["additional_observations"] == extra);
+    let snapshot = json_body(get().await).await;
+    let rows = snapshot["data"]["summaries"]["vitals"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["observation_round_id"] == saved["data"]["id"])
+            .count(),
+        10
+    );
+    for _ in 0..6 {
+        assert_eq!(post(vital(admission)).await.status(), StatusCode::OK);
+    }
+    let snapshot = json_body(get().await).await;
+    let rows = snapshot["data"]["summaries"]["vitals"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().filter(|r| r["entry_type"] == "pulse").count(),
+        5
+    );
+    assert!(rows
+        .iter()
+        .any(|r| r["entry_type"] == "pain_score" && r["value"] == "0"));
+}

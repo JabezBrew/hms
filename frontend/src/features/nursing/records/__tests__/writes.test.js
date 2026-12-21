@@ -58,3 +58,11 @@ it.each(['completed', 'cancelled'].flatMap((status) => ['patient_id', 'admission
   fetch.mockResolvedValueOnce(json({ data: { ...decision(status), [field]: ids[7] } }));
   await expect(decideNursingTask(ids[4], status, { patientId: ids[3], admissionId: ids[2] })).rejects.toMatchObject({ name: 'NursingRecordUnconfirmedError' }); expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
 });
+
+it('does not confirm a ward save when its contextual observations are missing from the receipt', async () => {
+  const additional_observations = [{ entry_type: 'pain_score', value: '0', unit: '/10' }];
+  fetch.mockResolvedValueOnce(json({ data: { ...common, ...observed } }));
+  await expect(recordPatientVitals({ ...observed, additional_observations }, { patientId: ids[3] }))
+    .rejects.toMatchObject({ name: 'NursingRecordUnconfirmedError' });
+  expect(getWriteUncertaintySnapshot().entries).toHaveLength(1);
+});

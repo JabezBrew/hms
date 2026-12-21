@@ -153,11 +153,11 @@ export default function ChronicleCopilotPanel({
     <>
       <div className="flex items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2 font-display text-lg">
-          <Sparkles className="size-4 text-amber-600" />
+          <Sparkles className="size-4 text-primary" />
           Ask Chronicle
         </CardTitle>
         {response && (
-          <Badge variant="outline" className={cn('text-[10px] font-mono', confidenceMeta.className)}>
+          <Badge variant="outline" className={cn('text-xs font-mono', confidenceMeta.className)}>
             {confidenceMeta.label}
           </Badge>
         )}
@@ -175,9 +175,10 @@ export default function ChronicleCopilotPanel({
         <button
           key={window.value}
           type="button"
+          aria-pressed={timeWindow === window.value}
           onClick={() => setTimeWindow(window.value)}
           className={cn(
-            'rounded-md px-2 py-1 font-mono text-[10px] transition-colors',
+            'min-h-8 min-w-10 rounded-md px-2 py-1 font-mono text-xs transition-colors pointer-coarse:min-h-10',
             timeWindow === window.value
               ? 'bg-background text-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground'
@@ -197,7 +198,7 @@ export default function ChronicleCopilotPanel({
             key={prompt.id}
             type="button"
             variant="outline"
-            className="h-8 w-full justify-start px-2 font-heading text-xs"
+            className="h-auto min-h-8 w-full justify-start whitespace-normal px-2 text-left text-sm pointer-coarse:min-h-10"
             onClick={() => handleQuickPrompt(prompt)}
             disabled={isBusy}
           >
@@ -218,13 +219,14 @@ export default function ChronicleCopilotPanel({
             }
           }}
           placeholder="Ask a patient-specific question..."
-          className="h-8 font-mono text-xs"
+          aria-label="Question about this patient"
           disabled={isBusy}
         />
         <Button
           type="button"
           size="icon"
-          className="size-8 shrink-0"
+          aria-label="Send question"
+          className="size-10 shrink-0"
           disabled={isBusy || !String(question || '').trim()}
           onClick={handleAskSubmit}
         >
@@ -235,15 +237,15 @@ export default function ChronicleCopilotPanel({
       {isBusy && <ResponseSkeleton />}
 
       {!isBusy && response && (
-        <div className="space-y-3 rounded-lg border bg-background p-3">
+        <div className="space-y-3 border-t border-border pt-3 [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-2">
             {confidencePct !== null && (
-              <Badge variant="outline" className="font-mono text-[10px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 Confidence {confidencePct}%
               </Badge>
             )}
             {response?.result?.review_label && (
-              <Badge variant="outline" className="font-mono text-[10px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 {String(response.result.review_label).replace('_', ' ')}
               </Badge>
             )}
@@ -256,21 +258,21 @@ export default function ChronicleCopilotPanel({
           {response?.result?.mode === 'summary' && (
             <div className="space-y-2">
               {summaryBlocks.map((block) => (
-                <div key={block.key || block.title} className="rounded-md border border-border/70 p-2">
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                <div key={block.key || block.title} className="border-t border-border pt-2 first:border-0 first:pt-0">
+                  <p className="font-heading text-sm font-medium">
                     {block.title}
                   </p>
-                  <p className="mt-1 text-xs text-foreground">{block.content}</p>
+                  <p className="mt-1 text-sm text-foreground">{block.content}</p>
                 </div>
               ))}
               {(response?.result?.suggested_next_steps || []).length > 0 && (
-                <div className="rounded-md border border-border/70 p-2">
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                <div className="border-t border-border pt-2 first:border-0 first:pt-0">
+                  <p className="font-heading text-sm font-medium">
                     Suggested Next Steps
                   </p>
                   <ul className="mt-1 space-y-1">
                     {(response.result.suggested_next_steps || []).slice(0, 3).map((item) => (
-                      <li key={item} className="text-xs text-foreground">
+                      <li key={item} className="text-sm text-foreground">
                         {item}
                       </li>
                     ))}
@@ -282,15 +284,15 @@ export default function ChronicleCopilotPanel({
 
           {response?.result?.mode === 'qa' && (
             <div className="space-y-2">
-              <p className="text-xs leading-relaxed text-foreground">{response?.result?.answer}</p>
+              <p className="text-sm leading-relaxed text-foreground">{response?.result?.answer}</p>
               {supportingPoints.length > 0 && (
-                <div className="rounded-md border border-border/70 p-2">
-                  <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                <div className="border-t border-border pt-2 first:border-0 first:pt-0">
+                  <p className="font-heading text-sm font-medium">
                     Supporting Points
                   </p>
                   <ul className="mt-1 space-y-1">
                     {supportingPoints.slice(0, 4).map((item) => (
-                      <li key={item} className="text-xs text-foreground">
+                      <li key={item} className="text-sm text-foreground">
                         {item}
                       </li>
                     ))}
@@ -302,7 +304,7 @@ export default function ChronicleCopilotPanel({
 
           {citationItems.length > 0 && (
             <div className="space-y-1">
-              <p className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+              <p className="font-heading text-sm font-medium">
                 Citations
               </p>
               <div className="flex flex-wrap gap-1">
@@ -310,7 +312,7 @@ export default function ChronicleCopilotPanel({
                   <Badge
                     key={`${citation.type || citation.source}:${citation.id || citation.source_id}`}
                     variant="outline"
-                    className="font-mono text-[10px]"
+                    className="font-mono text-xs"
                   >
                     {formatCopilotCitation(citation)}
                   </Badge>

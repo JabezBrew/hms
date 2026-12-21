@@ -191,8 +191,6 @@ export function buildSearchResultMeta({
   searchResults,
   searchPage,
   searchPatients,
-  hasSearchSignal,
-  effectiveSearchQuery,
 }) {
   const currentPage = searchResults?.page ?? searchPage;
   const pageSize = searchResults?.page_size ?? SEARCH_TABLE_PAGE_SIZE;
@@ -228,34 +226,7 @@ export function buildSearchResultMeta({
       hasNextPage: hasNext,
       hasPreviousPage: hasPrevious,
     },
-    summary: formatSearchSummary({
-      hasSearchSignal,
-      effectiveSearchQuery,
-      countExact,
-      total,
-      visibleCount: searchPatients.length,
-    }),
   };
-}
-
-function formatSearchSummary({
-  hasSearchSignal,
-  effectiveSearchQuery,
-  countExact,
-  total,
-  visibleCount,
-}) {
-  if (!hasSearchSignal) {
-    return '';
-  }
-  if (effectiveSearchQuery) {
-    return countExact
-      ? `${total} result${total === 1 ? '' : 's'} for "${effectiveSearchQuery}"`
-      : `Showing ${visibleCount} result${visibleCount === 1 ? '' : 's'} for "${effectiveSearchQuery}"`;
-  }
-  return countExact
-    ? `${total} filtered result${total === 1 ? '' : 's'}`
-    : `Showing ${visibleCount} filtered result${visibleCount === 1 ? '' : 's'}`;
 }
 
 export const deduplicatePatients = (patients) => {
@@ -270,21 +241,4 @@ export const deduplicatePatients = (patients) => {
     }
     return acc;
   }, { seen: new Set(), list: [] }).list;
-};
-
-export const getPatientRowKey = (patient) => {
-  const patientId = getPatientId(patient);
-  if (patientId) {
-    return `table-${patientId}`;
-  }
-
-  const fallbackKey = [
-    patient?.medical_record_number,
-    patient?.nhis_number,
-    patient?.name,
-    patient?.date_of_birth,
-    patient?.created_at,
-  ].filter(Boolean).join('-');
-
-  return fallbackKey ? `table-${fallbackKey}` : 'table-unidentified-patient';
 };

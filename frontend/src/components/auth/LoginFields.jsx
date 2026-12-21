@@ -1,5 +1,6 @@
 import Eye from 'lucide-react/dist/esm/icons/eye.js';
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js';
+import { signOutWarning } from '@/lib/sessionPrivacy'
 import { isRustV2ApiMode } from "../../lib/api/v2/runtime"
 import { Root as Label } from "@radix-ui/react-label"
 import styles from "../ui/public-control-styles.js"
@@ -27,7 +28,10 @@ function loginFormReducer(state, action) {
 export function LoginFields(props) {
   // Unmount the fields on link loss so credentials cannot survive reconnect.
   const offline = useSyncExternalStore(subscribeLoginConnection, isLoginOffline)
-  if (offline) return <p role="status" className="text-center">You’re offline. Reconnect to sign in.</p>
+  if (offline) return <>
+    {props.authError === signOutWarning && <p role="alert">{signOutWarning}</p>}
+    <p role="status" className="text-center">You’re offline. Reconnect to sign in.</p>
+  </>
   return <Credentials {...props} />
 }
 

@@ -2,7 +2,6 @@
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Package from 'lucide-react/dist/esm/icons/package.js';
 import CheckCircle from 'lucide-react/dist/esm/icons/circle-check-big.js';
-import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
@@ -17,19 +16,21 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
 import { getWriteUncertaintySnapshot, subscribeWriteUncertainty } from '@/lib/api/v2/writeUncertainty';
 import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { canReadDispensing } from '@/features/pharmacy/api/dispensingSafety';
 import { dispensingScope } from '@/features/pharmacy/api/dispensingLocations';
 import { DispensingConfirmationDialog } from '@/features/pharmacy/components/DispensingConfirmationDialog';
 import { DispensingIssueRecovery } from '@/features/pharmacy/components/DispensingIssueRecovery';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
+import { PageState } from '@/shared/components/page/PageState';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import format from 'date-fns/format';
 
 import { toast } from 'sonner';
-import PatientContextPanel from '@/components/patients/PatientContextPanel';
+import { DispensingPatientDetails } from '@/features/pharmacy/components/DispensingPatientDetails';
 import {
   usePendingDispensingGrouped,
   useBulkDispense
@@ -37,13 +38,6 @@ import {
 
 const MAX_UNVIRTUALIZED_MEDICATIONS = 40;
 const MEDICATIONS_PER_SECTION = 6;
-
-const STAT_CARD_COLOR_STYLES = {
-  amber: 'bg-primary/10 text-primary',
-  sky: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-  emerald: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-  rose: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
-};
 
 function formatQueueTime(timestamp) {
   if (!timestamp) return '-';
@@ -180,36 +174,6 @@ function expandSelectedDispenseIds(pendingMeds, selectedMeds) {
   });
 }
 
-function PharmacyQueueLoadingState({ bulkActionsAvailable }) {
-  return (
-    <div className="space-y-4">
-      <div className={cn("grid grid-cols-2 gap-2", bulkActionsAvailable && "sm:grid-cols-3")}>
-        {(bulkActionsAvailable ? [1, 2, 3] : [1, 2]).map((i) => (
-          <Skeleton key={i} className="h-16 rounded-xl" />
-        ))}
-      </div>
-      <Skeleton className="h-12 rounded-xl" />
-      <Skeleton className="h-96 rounded-xl" />
-    </div>
-  );
-}
-
-function PharmacyQueueErrorState({ error, onRetry }) {
-  return (
-    <div className="bg-card/50 backdrop-blur border border-destructive/30 rounded-xl p-8 text-center">
-      <AlertCircle className="size-12 text-destructive mx-auto mb-4" />
-      <h3 className="font-display text-xl text-foreground mb-2">Error Loading Queue</h3>
-      <p className="text-muted-foreground mb-4">
-        {error.message || 'Failed to load dispensing queue'}
-      </p>
-      <Button variant="outline" onClick={onRetry}>
-        <RefreshCw className="size-4 mr-2" />
-        Try Again
-      </Button>
-    </div>
-  );
-}
-
 function PharmacyQueueControls({
   bulkActionsAvailable,
   bulkDispensePending,
@@ -221,41 +185,36 @@ function PharmacyQueueControls({
   selectedCount,
   totalPatients,
   totalPending,
+  updating,
   viewMode,
 }) {
   return (
     <>
-      <div className={cn("grid grid-cols-2 gap-2", bulkActionsAvailable && "sm:grid-cols-3")}>
-        <StatCard icon={Package} value={totalPending} label="Pending Dispensing" color="amber" />
-        <StatCard icon={User} value={totalPatients} label="Patients Waiting" color="sky" />
-        {bulkActionsAvailable && <StatCard icon={CheckCircle} value={selectedCount} label="Selected" color="emerald" />}
-      </div>
-
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-[1_1_18rem]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+          <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
             aria-label="Search by patient name or medication"
             placeholder="Search patient or medication"
             value={searchTerm}
             onChange={(event) => onSearchChange(event.target.value)}
-            className="pl-10 text-sm bg-background"
+            className="pl-10"
           />
         </div>
-        <div className="flex max-w-full items-center gap-1">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
           <div className="flex min-w-0 rounded-lg bg-muted p-0.5">
             <button
               type="button"
               aria-pressed={viewMode === 'by-patient'}
               onClick={() => onViewModeChange('by-patient')}
               className={cn(
-                "px-2 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring",
+                "min-h-10 px-2 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring",
                 viewMode === 'by-patient'
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <User className="size-3.5" />
+              <User aria-hidden="true" className="size-3.5" />
               By Patient
             </button>
             <button
@@ -263,35 +222,38 @@ function PharmacyQueueControls({
               aria-pressed={viewMode === 'all'}
               onClick={() => onViewModeChange('all')}
               className={cn(
-                "px-2 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring",
+                "min-h-10 px-2 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring",
                 viewMode === 'all'
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <Pill className="size-3.5" />
+              <Pill aria-hidden="true" className="size-3.5" />
               All Medications
             </button>
           </div>
-          <Button variant="ghost" size="icon" aria-label="Refresh dispensing queue" onClick={onRefresh} className="shrink-0">
-            <RefreshCw className="size-4" />
+          <Button variant="ghost" size="icon" aria-label="Refresh dispensing queue" onClick={onRefresh} className="size-10 shrink-0">
+            <RefreshCw aria-hidden="true" className="size-4" />
           </Button>
         </div>
       </div>
 
-      {!bulkActionsAvailable && (
-        <p className="text-sm text-muted-foreground">
-          Dispense one medication at a time. Check the linked stock item and select a dispensing location before issuing supply.
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <p className="font-medium tabular-nums text-foreground" aria-live="polite">
+          {updating ? 'Updating queue…' : (
+            <>{totalPending} pending medication{totalPending === 1 ? '' : 's'} · {totalPatients} patient{totalPatients === 1 ? '' : 's'}</>
+          )}
         </p>
-      )}
+        {!bulkActionsAvailable && <p>Dispense one medication at a time. Verify stock and location before issuing supply.</p>}
+      </div>
 
       {bulkActionsAvailable && selectedCount > 0 && (
-        <div className="flex items-center justify-between bg-primary/10 border border-primary/20 rounded-xl px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
           <span className="font-mono text-sm text-primary">
             {selectedCount} medication{selectedCount !== 1 ? 's' : ''} selected
           </span>
-          <Button onClick={onBulkDispense} disabled={bulkDispensePending} size="sm">
-            <Package className="size-4 mr-2" />
+          <Button onClick={onBulkDispense} disabled={bulkDispensePending}>
+            <Package className="size-4 mr-2" aria-hidden="true" />
             Dispense Selected
           </Button>
         </div>
@@ -302,7 +264,9 @@ function PharmacyQueueControls({
 
 export function PharmacyQueue() {
   const { user } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
   const transport = useSyncExternalStore(subscribeV2ClientScope, getV2ClientScopeKey, getV2ClientScopeKey);
+  if (isRustV2ApiMode() && (network?.canRead === false || !canReadDispensing(user))) return null;
   const scope = dispensingScope(user, transport);
   return <PharmacyQueueWorkspace key={scope} scope={scope} />;
 }
@@ -315,8 +279,6 @@ function PharmacyQueueWorkspace({ scope }) {
   const [unconfirmedIssues, setUnconfirmedIssues] = useState(() => new Set());
   const [unresolvedIssue, setUnresolvedIssue] = useState(null);
   const [viewMode, setViewMode] = useState('by-patient');
-  const [contextOpen, setContextOpen] = useState(false);
-  const [contextPatient, setContextPatient] = useState(null);
   const rustV2Mode = isRustV2ApiMode();
   const uncertainty = useSyncExternalStore(subscribeWriteUncertainty, getWriteUncertaintySnapshot, getWriteUncertaintySnapshot);
   const dispensingActionsAvailable = !rustV2Mode || Boolean(unresolvedIssue) || (!uncertainty.unavailable && !uncertainty.entries.length);
@@ -327,9 +289,10 @@ function PharmacyQueueWorkspace({ scope }) {
   const {
     data: pendingMeds,
     isLoading,
+    isFetching,
     error,
     refetch
-  } = usePendingDispensingGrouped();
+  } = usePendingDispensingGrouped(null, scope);
 
   // All dispenses (single or bulk) flow through bulk-dispense, since dispensing a
   // group means flipping every MAR entry it contains.
@@ -339,7 +302,7 @@ function PharmacyQueueWorkspace({ scope }) {
   // Queue searches are local. Never send patient names or medication text
   // to the queue endpoint or store them in a query key.
   const debouncedSearch = useDebounce(searchTerm, 250);
-  const searchPending = searchTerm !== debouncedSearch;
+  const updating = Boolean(isFetching) || searchTerm !== debouncedSearch;
   const filteredMeds = useMemo(
     () => filterPendingMedications(pendingMeds, debouncedSearch),
     [pendingMeds, debouncedSearch],
@@ -376,7 +339,7 @@ function PharmacyQueueWorkspace({ scope }) {
   const handleDispense = async (medication) => {
     if (issueInFlight.current || bulkDispenseMutation.isPending || unconfirmedIssues.has(medication?.id)) return;
     if (!dispensingActionsAvailable) {
-      toast.error('Pharmacy dispensing actions from the nursing queue are not available in Rust V2 mode yet.');
+      toast.error('Review the previous supply before dispensing again.');
       return;
     }
     issueInFlight.current = true;
@@ -396,7 +359,7 @@ function PharmacyQueueWorkspace({ scope }) {
   // child MAR entry ids before posting.
   const handleBulkDispense = async () => {
     if (!bulkActionsAvailable) {
-      toast.error('Use individual dispense in Rust V2 so stock item, location, and quantity are captured.');
+      toast.error('Dispense one medication at a time and verify the stock item, location and quantity.');
       return;
     }
     if (selectedMeds.length === 0) {
@@ -423,22 +386,14 @@ function PharmacyQueueWorkspace({ scope }) {
     setShowConfirmDialog(true);
   };
 
-  const openPatientContext = (medication) => {
-    setContextPatient({
-      name: getQueuePatientName(medication),
-      mrn: getQueuePatientMRN(medication),
-      ward: getQueuePatientWard(medication),
-      allergies: medication.patient_allergies || [],
-      problems: medication.patient_problems || [],
-      medications: medication.patient_medications || [],
-    });
-    setContextOpen(true);
-  };
-
   const recovery = rustV2Mode && !unresolvedIssue && <DispensingIssueRecovery scope={scope} onAcknowledged={() => refetch()} />;
   if (!confirmMedication && (isLoading || error)) return <div className="space-y-4">
     {recovery}
-    {error ? <PharmacyQueueErrorState error={error} onRetry={() => refetch()} /> : <PharmacyQueueLoadingState bulkActionsAvailable={bulkActionsAvailable} />}
+    {error ? (
+      <PageState variant="error" fullHeight={false} title="Dispensing queue unavailable" action={() => refetch()} />
+    ) : (
+      <PageState variant="loading" fullHeight={false} title="Loading dispensing queue" />
+    )}
   </div>;
 
   const totalPending = filteredMeds.length;
@@ -454,7 +409,7 @@ function PharmacyQueueWorkspace({ scope }) {
       {!error && <>
       <PharmacyQueueControls
         bulkActionsAvailable={bulkActionsAvailable}
-        bulkDispensePending={bulkDispenseMutation.isPending || searchPending}
+        bulkDispensePending={bulkDispenseMutation.isPending || updating}
         onBulkDispense={handleBulkDispense}
         onRefresh={() => refetch()}
         onSearchChange={setSearchTerm}
@@ -463,6 +418,7 @@ function PharmacyQueueWorkspace({ scope }) {
         selectedCount={totalSelected}
         totalPatients={totalPatients}
         totalPending={totalPending}
+        updating={updating}
         viewMode={viewMode}
       />
 
@@ -471,10 +427,19 @@ function PharmacyQueueWorkspace({ scope }) {
         className="min-w-0"
         key={searchKey}
         aria-label="Pending medications"
-        aria-busy={searchPending}
-        disabled={searchPending}
+        aria-busy={updating}
+        disabled={updating}
       >
-        {viewMode === 'by-patient' ? (
+        {!totalPending ? (
+          <PageState
+            variant="empty"
+            fullHeight={false}
+            title={debouncedSearch ? 'No matching medications' : 'Queue Empty'}
+            description={debouncedSearch ? undefined : 'No medications pending dispensing at this time.'}
+            icon={debouncedSearch ? Search : CheckCircle}
+            action={debouncedSearch && <Button type="button" variant="outline" onClick={() => setSearchTerm('')}>Clear search</Button>}
+          />
+        ) : viewMode === 'by-patient' ? (
           <ByPatientView
             groupedByPatient={groupedByPatient}
             virtualize={totalPending > MAX_UNVIRTUALIZED_MEDICATIONS}
@@ -482,7 +447,6 @@ function PharmacyQueueWorkspace({ scope }) {
             toggleMedSelection={toggleMedSelection}
             selectAllForPatient={selectAllForPatient}
             openConfirmDialog={openConfirmDialog}
-            openPatientContext={openPatientContext}
             dispenseMutation={dispenseMutation}
             getPatientName={getQueuePatientName}
             getPatientMRN={getQueuePatientMRN}
@@ -498,7 +462,6 @@ function PharmacyQueueWorkspace({ scope }) {
             setSelectedMeds={setSelectedMeds}
             toggleMedSelection={toggleMedSelection}
             openConfirmDialog={openConfirmDialog}
-            openPatientContext={openPatientContext}
             dispenseMutation={dispenseMutation}
             getPatientName={getQueuePatientName}
             getPatientMRN={getQueuePatientMRN}
@@ -536,7 +499,7 @@ function PharmacyQueueWorkspace({ scope }) {
             <div className="space-y-4 py-4">
               {confirmMedication.is_overdue && (
                 <div className="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/20 rounded-lg text-destructive">
-                  <AlertTriangle className="size-5 shrink-0" />
+                  <AlertTriangle aria-hidden="true" className="size-5 shrink-0" />
                   <span className="font-medium text-sm">This medication is overdue</span>
                 </div>
               )}
@@ -584,37 +547,9 @@ function PharmacyQueueWorkspace({ scope }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>}
-
-      <PatientContextPanel
-        open={contextOpen && !error}
-        onClose={() => setContextOpen(false)}
-        mode="pharmacy"
-        patientContext={contextPatient}
-        patientName={contextPatient?.name}
-        patientMrn={contextPatient?.mrn}
-      />
     </div>
   );
 }
-
-/**
- * StatCard - Chronicle-styled stat card
- */
-const StatCard = ({ icon: Icon, value, label, color = 'amber' }) => {
-  return (
-    <div className="border border-border rounded-lg bg-card/50 px-3 py-2">
-      <div className="flex items-center gap-2">
-        <div className={cn("p-1.5 rounded-md", STAT_CARD_COLOR_STYLES[color])}>
-          <Icon className="size-5" />
-        </div>
-        <div>
-          <p className="font-display text-2xl text-foreground">{value}</p>
-          <p className="text-xs text-muted-foreground">{label}</p>
-        </div>
-      </div>
-    </div>
-  );
-};
 
 /**
  * DetailRow - Row for confirm dialog details
@@ -642,7 +577,6 @@ const ByPatientView = ({
   toggleMedSelection,
   selectAllForPatient,
   openConfirmDialog,
-  openPatientContext,
   dispenseMutation,
   getPatientName,
   getPatientMRN,
@@ -653,10 +587,7 @@ const ByPatientView = ({
 }) => {
   const sections = useMemo(() => patientSections(groupedByPatient, virtualize), [groupedByPatient, virtualize]);
   const selected = useMemo(() => new Set(selectedMeds), [selectedMeds]);
-
-  if (!sections.length) {
-    return <EmptyState />;
-  }
+  const [expanded, setExpanded] = useState(null);
 
   return (
     <QueueWindow
@@ -671,25 +602,23 @@ const ByPatientView = ({
           return (
             <article
               key={id}
-              className={cn(
-                "bg-card/50 backdrop-blur border rounded-xl overflow-hidden",
-                hasOverdue ? "border-destructive/30" : "border-border"
-              )}
+              className={cn("border-y border-border", hasOverdue && "border-s-2 border-s-destructive")}
             >
               {/* Patient Header */}
               <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border bg-muted/30 [overflow-wrap:anywhere]">
                 <div className="flex min-w-0 items-center gap-3">
                   {selectionAvailable ? (
                     <Checkbox
+                      aria-label="Select all medications for this patient"
                       checked={allSelected}
                       onCheckedChange={() => selectAllForPatient(patientId)}
                       className={someSelected && !allSelected ? 'opacity-50' : ''}
                     />
                   ) : null}
-                  <div>
-                    <h3 className="font-display text-base text-foreground">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-lg text-foreground">
                       {getPatientName(data.firstMed)}
-                    </h3>
+                    </h2>
                     <p className="font-mono text-xs text-muted-foreground">
                       {getPatientMRN(data.firstMed)} · {medications.length < data.medications.length && (
                         <>{start + 1}–{start + medications.length} of </>
@@ -698,19 +627,32 @@ const ByPatientView = ({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="whitespace-normal font-mono text-xs">
-                    {getPatientWard(data.firstMed)}
-                  </Badge>
+                  {hasOverdue && data.medications.length > medications.length && (
+                    <span className="inline-flex items-center gap-1 text-sm font-medium text-destructive">
+                      <AlertTriangle aria-hidden="true" className="size-4" />Overdue medication
+                    </span>
+                  )}
+                  <span className="text-sm text-muted-foreground">{getPatientWard(data.firstMed)}</span>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    onClick={() => openPatientContext(data.firstMed)}
-                    className="font-mono text-xs"
+                    aria-expanded={expanded === id}
+                    onClick={() => setExpanded(expanded === id ? null : id)}
                   >
                     Patient
                   </Button>
                 </div>
               </header>
+
+              {expanded === id && (
+                <div className="px-3">
+                  <DispensingPatientDetails
+                    medication={data.firstMed}
+                    name={getPatientName(data.firstMed)}
+                    mrn={getPatientMRN(data.firstMed)}
+                    showOrder={false}
+                  />
+                </div>
+              )}
 
               {/* Medications List */}
               <div className="divide-y divide-border">
@@ -724,7 +666,8 @@ const ByPatientView = ({
                   >
                     {selectionAvailable ? (
                       <Checkbox
-                        checked={selectedMeds.includes(med.id)}
+                        aria-label="Select medication"
+                        checked={selected.has(med.id)}
                         onCheckedChange={() => toggleMedSelection(med.id)}
                       />
                     ) : null}
@@ -734,8 +677,8 @@ const ByPatientView = ({
                           {med.medication_name}
                         </span>
                         {med.is_overdue && (
-                          <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
-                            <AlertTriangle className="size-2.5 mr-0.5" />
+                          <Badge variant="destructive" className="text-xs">
+                            <AlertTriangle aria-hidden="true" className="size-3.5" />
                             Overdue
                           </Badge>
                         )}
@@ -745,7 +688,7 @@ const ByPatientView = ({
                           {med.dosage} · {med.route} · {med.frequency}
                         </span>
                         {med.dose_count > 1 && (
-                          <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">
+                          <Badge variant="outline" className="font-mono text-xs">
                             {med.dose_count} doses
                           </Badge>
                         )}
@@ -753,20 +696,16 @@ const ByPatientView = ({
                           "font-mono text-xs flex items-center gap-1",
                           med.is_overdue ? "text-destructive" : "text-muted-foreground"
                         )}>
-                          <Clock className="size-3" />
+                          <Clock aria-hidden="true" className="size-3" />
                           {med.dose_count > 1 ? 'Next due ' : ''}{formatTime(med.scheduled_time)}
                         </span>
                       </div>
                     </div>
                     {dispensingActionsAvailable ? (
                       <Button
-                        size="sm"
-                        variant={med.is_overdue ? 'destructive' : 'outline'}
                         onClick={() => openConfirmDialog(med)}
                         disabled={dispenseMutation.isPending}
-                        className="font-mono text-xs shrink-0"
                       >
-                        <Package className="size-3.5 mr-1.5" />
                         Dispense
                       </Button>
                     ) : null}
@@ -790,7 +729,6 @@ const AllMedicationsView = ({
   setSelectedMeds,
   toggleMedSelection,
   openConfirmDialog,
-  openPatientContext,
   dispenseMutation,
   getPatientName,
   getPatientMRN,
@@ -799,18 +737,16 @@ const AllMedicationsView = ({
   dispensingActionsAvailable,
   selectionAvailable,
 }) => {
-  if (filteredMeds.length === 0) {
-    return <EmptyState />;
-  }
-
+  const [expanded, setExpanded] = useState(null);
   const allSelected = selectedMeds.length === filteredMeds.length && filteredMeds.length > 0;
 
   return (
-    <div className="bg-card/50 backdrop-blur border border-border rounded-xl overflow-hidden">
+    <div className="border-y border-border">
       {/* Header */}
       <header className="flex items-center gap-3 px-4 py-3 border-b border-border bg-muted/30">
         {selectionAvailable ? (
           <Checkbox
+            aria-label="Select all medications"
             checked={allSelected}
             onCheckedChange={(checked) => {
               if (checked) {
@@ -821,9 +757,9 @@ const AllMedicationsView = ({
             }}
           />
         ) : null}
-        <h3 className="font-heading text-sm font-medium text-foreground">
+        <h2 className="font-heading text-sm font-medium text-foreground">
           All Pending Medications ({filteredMeds.length})
-        </h3>
+        </h2>
       </header>
 
       {/* Medications List */}
@@ -841,13 +777,14 @@ const AllMedicationsView = ({
             >
               {selectionAvailable ? (
                 <Checkbox
+                  aria-label="Select medication"
                   checked={selectedMeds.includes(med.id)}
                   onCheckedChange={() => toggleMedSelection(med.id)}
                 />
               ) : null}
               <div className="grid min-w-0 flex-[1_1_30rem] gap-x-4 gap-y-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
                 <div>
-                  <p className="font-display text-sm text-foreground">
+                  <p className="font-display text-base text-foreground">
                     {getPatientName(med)}
                   </p>
                   <p className="font-mono text-xs text-muted-foreground">
@@ -860,12 +797,13 @@ const AllMedicationsView = ({
                       {med.medication_name}
                     </span>
                     {med.is_overdue && (
-                      <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                      <Badge variant="destructive" className="text-xs">
+                        <AlertTriangle aria-hidden="true" className="size-3.5" />
                         Overdue
                       </Badge>
                     )}
                     {med.dose_count > 1 && (
-                      <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">
+                      <Badge variant="outline" className="font-mono text-xs">
                         {med.dose_count} doses
                       </Badge>
                     )}
@@ -889,24 +827,28 @@ const AllMedicationsView = ({
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 {dispensingActionsAvailable ? (
                   <Button
-                    size="sm"
-                    variant={med.is_overdue ? 'destructive' : 'outline'}
                     onClick={() => openConfirmDialog(med)}
                     disabled={dispenseMutation.isPending}
-                    className="font-mono text-xs shrink-0"
                   >
                     Dispense
                   </Button>
                 ) : null}
                 <Button
                   variant="ghost"
-                  size="sm"
-                  onClick={() => openPatientContext(med)}
-                  className="font-mono text-xs"
+                  aria-expanded={expanded === med.id}
+                  onClick={() => setExpanded(expanded === med.id ? null : med.id)}
                 >
                   Patient
                 </Button>
               </div>
+              {expanded === med.id && (
+                <DispensingPatientDetails
+                  medication={med}
+                  name={getPatientName(med)}
+                  mrn={getPatientMRN(med)}
+                  ward={getQueuePatientWard(med)}
+                />
+              )}
             </div>
           )
         }
@@ -914,22 +856,3 @@ const AllMedicationsView = ({
     </div>
   );
 };
-
-/**
- * EmptyState - Chronicle-styled empty state
- */
-const EmptyState = () => (
-  <div className="bg-card/50 backdrop-blur border border-border rounded-xl p-12">
-    <div className="flex flex-col items-center justify-center text-center">
-      <div className="size-16 rounded-full bg-emerald-500/10 flex items-center justify-center mb-4">
-        <CheckCircle className="size-8 text-emerald-500" />
-      </div>
-      <h3 className="font-display text-xl text-foreground mb-2">
-        Queue Empty
-      </h3>
-      <p className="text-muted-foreground text-sm max-w-md">
-        No medications pending dispensing at this time.
-      </p>
-    </div>
-  </div>
-);

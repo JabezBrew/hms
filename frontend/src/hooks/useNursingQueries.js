@@ -831,9 +831,10 @@ export const usePendingDispensing = (patientId = null) => {
   });
 };
 
-export const usePendingDispensingGrouped = (patientId = null) => {
+export const usePendingDispensingGrouped = (patientId = null, authorizationScope) => {
   return useQuery({
-    queryKey: nursingKeys.pendingDispensingGrouped(patientId, isRustV2ApiMode() ? getV2ClientScopeKey() : undefined),
+    queryKey: nursingKeys.pendingDispensingGrouped(patientId, isRustV2ApiMode() ? authorizationScope ?? getV2ClientScopeKey() : undefined),
+    gcTime: 0,
     queryFn: async ({ signal }) => {
       if (isRustV2ApiMode()) {
         return getV2PendingPharmacyQueue({ patientId, signal });

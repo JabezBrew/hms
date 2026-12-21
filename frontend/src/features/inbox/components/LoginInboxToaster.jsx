@@ -4,12 +4,13 @@ import { toast } from 'sonner';
 
 import { internalPath } from '@/shared/lib/internalPath';
 import { useAuth } from '@/lib/auth';
-import { useInboxItems, useMarkInboxRead, inboxKeys } from '@/features/inbox/hooks';
+import { useInboxItems, useMarkInboxRead, inboxKeys, useInboxCounts, unreadPreviewParams } from '@/features/inbox/hooks';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAuthScope } from '@/features/auth/useAuthScope';
 import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 
-const URGENT_PRIORITIES = new Set(['emergency', 'urgent']);
+const URGENT_PRIORITIES = new Set(['emergency', 'urgent', 'high']);
 const MAX_URGENT_TOASTS = 3;
 const PENDING_FLAG = 'hms.pendingLoginToast';
 
@@ -34,7 +35,9 @@ export default function LoginInboxToaster() {
   const { user, isAuthenticated } = useAuth();
   const rust = isRustV2ApiMode();
   const scope = useAuthScope(user);
-  const canRead = isAuthenticated && (!rust || optionalReadAccess(user).notifications);
+  const canRead = isAuthenticated && (!rust || (
+    optionalReadAccess(user).notifications && canAccessPath(user, '/inbox')
+  ));
   const navigate = useNavigate();
   const markRead = useMarkInboxRead();
 
@@ -47,7 +50,11 @@ export default function LoginInboxToaster() {
     if (isAuthenticated && consumePendingFlag()) setArmed(true);
   }, [isAuthenticated]);
 
-  const params = { status: 'unread', page_size: 20 };
+  const params = unreadPreviewParams;
+  const counts = useInboxCounts({
+    queryKey: [...inboxKeys.counts(), scope],
+    enabled: rust && canRead && armed,
+  });
   const { data: queryData, isError } = useInboxItems(
     params,
     { ...(rust ? { queryKey: [...inboxKeys.list(params), scope] } : {}), enabled: canRead && armed },
@@ -57,7 +64,10 @@ export default function LoginInboxToaster() {
   const firedRef = useRef(false);
 
   const items = useMemo(() => (Array.isArray(data?.results) ? data.results : []), [data]);
-  const totalUnread = typeof data?.count === 'number' ? data.count : items.length;
+  const pageCount = data?.count ?? items.length;
+  const totalUnread = rust && !counts.isError && counts.data
+    ? counts.data.unread
+    : data?.page?.has_next ? pageCount + '+' : pageCount;
 
   useEffect(() => {
     if (!armed || !data || firedRef.current) return;
@@ -72,12 +82,12 @@ export default function LoginInboxToaster() {
 
     const handleView = (item) => () => {
       if (item.id) markRead.mutate(item.id);
-      navigate(internalPath(item.action_url) || '/inbox');
+      navigate(rust ? '/inbox' : internalPath(item.action_url) || '/inbox');
     };
 
     urgent.forEach((item) => {
       const fn = pickToastFn(item.priority);
-      fn(item.title, {
+      fn(rust ? 'Urgent inbox item' : item.title, {
         duration: 10000,
         action: {
           label: 'View',
@@ -98,7 +108,7 @@ export default function LoginInboxToaster() {
         onClick: () => navigate('/inbox'),
       },
     });
-  }, [armed, data, items, totalUnread, markRead, navigate]);
+  }, [armed, data, items, totalUnread, markRead, navigate, rust]);
 
   return null;
 }

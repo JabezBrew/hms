@@ -52,11 +52,9 @@ export function TaskActionControls({
             disabled={disabled}
             onClick={() => onAction({ taskId, action: item.action, patientId, admissionId: task.admission_case_id || task.admission_id })}
             className={cn(
-              'min-h-11 px-3 text-xs sm:min-h-8',
-              item.action === 'escalate' && 'border-rose-200 text-rose-700 hover:bg-rose-50',
-              item.action === 'cancel' && 'border-rose-200 text-rose-700 hover:bg-rose-50',
-              item.action === 'complete' && 'border-emerald-200 text-emerald-700 hover:bg-emerald-50',
-              item.action === 'acknowledge' && 'border-sky-200 text-sky-700 hover:bg-sky-50',
+              'min-h-8 px-3 text-xs pointer-coarse:min-h-11',
+              (item.action === 'escalate' || item.action === 'cancel') && 'text-destructive hover:bg-destructive/10 hover:text-destructive',
+              item.action === 'complete' && 'text-primary hover:text-primary',
             )}
             title={`${item.label} task (${status})`}
           >

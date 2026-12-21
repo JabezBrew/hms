@@ -48,19 +48,28 @@ async fn order_notes_are_saved_but_exposed_only_by_authorized_exact_detail() {
     assert_eq!(response.status(), StatusCode::OK);
     let created = json_body(response).await;
     assert!(created["data"].get("clinical_notes").is_none());
+    assert!(created["data"].get("patient_context").is_none());
     let id = Uuid::parse_str(created["data"]["id"].as_str().unwrap()).unwrap();
     let detail = format!("{ORDERS}/{id}");
 
     let summary = api_get(app.clone(), &operator, &detail).await;
     assert_eq!(summary.status(), StatusCode::OK);
-    assert!(json_body(summary).await["data"]
-        .get("clinical_notes")
-        .is_none());
+    let summary = json_body(summary).await;
+    assert!(summary["data"].get("clinical_notes").is_none());
+    assert!(summary["data"].get("patient_context").is_none());
     let authorized_detail = api_get(app.clone(), &reviewer, &detail).await;
     assert_eq!(authorized_detail.status(), StatusCode::OK);
     let value = json_body(authorized_detail).await;
     assert!(value["data"]["clinical_notes"].as_str() == Some(notes.as_str()));
     assert_eq!(value["data"]["id"], created["data"]["id"]);
+    let context = &value["data"]["patient_context"];
+    assert_eq!(context.as_object().unwrap().len(), 8);
+    for key in ["patient_name", "date_of_birth", "sex", "ordering_clinician"] {
+        assert!(context[key].as_str().is_some_and(|s| !s.is_empty()));
+    }
+    for key in ["ward_name", "bed_number", "clinic_name", "prior_results"] {
+        assert!(context.get(key).is_some());
+    }
 
     let list = api_get(app.clone(), &reviewer, format!("{ORDERS}?limit=25")).await;
     assert_eq!(list.status(), StatusCode::OK);
@@ -75,7 +84,7 @@ async fn order_notes_are_saved_but_exposed_only_by_authorized_exact_detail() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|row| row.get("clinical_notes").is_none()));
+        .all(|row| row.get("clinical_notes").is_none() && row.get("patient_context").is_none()));
     let search = api_post_json(
         app.clone(),
         &reviewer,
@@ -117,7 +126,9 @@ async fn order_notes_are_saved_but_exposed_only_by_authorized_exact_detail() {
         revoked.status(),
         StatusCode::OK | StatusCode::FORBIDDEN
     ));
-    assert!(!json_body(revoked).await.to_string().contains(SENTINEL));
+    let revoked = json_body(revoked).await;
+    assert!(!revoked.to_string().contains(SENTINEL));
+    assert!(revoked["data"].get("patient_context").is_none());
 
     let without_notes = api_post_json(app.clone(), &operator, ORDERS, create_order(None)).await;
     assert_eq!(without_notes.status(), StatusCode::OK);

@@ -11,7 +11,6 @@ Scope: admin organization, staff, permission, feature, authority, and audit UI.
 - `/admin/access-grants` (Rust V2 managed-grant review and revocation)
 - `/admin/organization`
 - `/admin/organization/unit-types`
-- `/admin/organization/leadership-roles`
 - `/admin/organization/duty-roster`
 - `/admin/organization/roster-setup`
 - `/admin/organization/roster-builder`
@@ -38,8 +37,8 @@ earlier write. The Django screens retain legacy rotation, import, and generation
 
 ## Invariants
 
-- Admin routes are admin-only unless the route explicitly allows nursing roster
-  roles.
+- Check the current administration feature and each operation's grant. Unit
+  roster permissions can also authorize staff outside administration.
 - Permission/authority UI must not invent frontend-only access rules.
 - Audit log views must avoid PHI leakage in filters, URLs, and logs.
 

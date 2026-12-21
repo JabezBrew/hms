@@ -46,7 +46,7 @@ function WaitlistPage({ scope, onPromote }) {
 
   return (
     <div className="space-y-4">
-      {query.isSuccess && (
+      {query.isSuccess && (onPromote || !entries.length) && (
         <p className="text-sm text-muted-foreground">
           {entries.length
             ? 'Choose Promote to book an appointment for a waiting patient.'

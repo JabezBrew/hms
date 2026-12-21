@@ -1,3 +1,5 @@
+import { purchaseRequestPath } from '../procurement/purchaseRequestPath';
+import { usePurchaseRequestAccess } from '../procurement/usePurchaseRequestAccess';
 import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLayoutEffect, useState } from 'react';
 import { isCurrentReadDenial } from '@/lib/api/v2/readDenials';
@@ -367,20 +369,20 @@ function MovementsTab({ itemId }) {
 /**
  * OrdersTab - Related purchase orders and requisitions
  */
-function OrdersTab({ itemId, navigate }) {
+function OrdersTab({ onCreate, navigate, createLabel }) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
       <p className="min-w-0 flex-[1_1_16rem] text-sm text-muted-foreground">
-        Item-specific order history is unavailable here. Browse all purchase orders or request this item.
+        Browse purchase orders for all items.
       </p>
       <Button variant="outline" size="sm" onClick={() => navigate('/inventory/purchase-orders')}>
         <FileText data-icon="inline-start" />
         Purchase Orders
       </Button>
-      <Button size="sm" onClick={() => navigate(`/inventory/requisitions?action=create&items=${itemId}`)}>
+      {onCreate && <Button size="sm" onClick={onCreate}>
         <ShoppingCart data-icon="inline-start" />
-        Create Requisition
-      </Button>
+        {createLabel}
+      </Button>}
     </div>
   );
 }
@@ -395,6 +397,7 @@ export default function ItemDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [catalogDenied, setCatalogDenied] = useState(false);
   const itemMutationAvailable = !isRustV2ApiMode();
+  const canPurchase = usePurchaseRequestAccess();
 
   const activeTab = searchParams.get('tab') || 'overview';
 
@@ -420,9 +423,11 @@ export default function ItemDetailPage() {
     navigate(`/inventory/items/${id}?action=edit`);
   };
 
-  const handleCreateRequisition = () => {
-    navigate(`/inventory/requisitions?action=create&items=${id}`);
-  };
+  const purchasePath = itemMutationAvailable
+    ? `/inventory/requisitions?action=create&items=${id}`
+    : canPurchase && !error && item?.is_active !== false && !item?.controlled && !item?.is_controlled && purchaseRequestPath([id]);
+  const handleCreateRequisition = purchasePath ? () => navigate(purchasePath) : null;
+  const createLabel = itemMutationAvailable ? 'Create Requisition' : 'New purchase requisition';
 
   // Loading state
   if (itemConcealed) return <PageShell><PageState variant="error" title="Inventory item unavailable" description="A current protected request was denied. Previous item details are hidden. Open catalog administration to refresh current authority." action={<Button type="button" variant="outline" onClick={() => navigate(`/inventory/catalog/${id}`)}>Open catalog administration</Button>} /></PageShell>;
@@ -537,11 +542,13 @@ export default function ItemDetailPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={handleCreateRequisition}>
-                  <ShoppingCart className="size-4 mr-2" />
-                  Create Requisition
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                {handleCreateRequisition && <>
+                  <DropdownMenuItem onClick={handleCreateRequisition}>
+                    <ShoppingCart className="size-4 mr-2" />
+                    {createLabel}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>}
                 <DropdownMenuItem onClick={() => refetch()}>
                   <RefreshCw className="size-4 mr-2" />
                   Refresh
@@ -620,7 +627,7 @@ export default function ItemDetailPage() {
           </TabsContent>
 
           <TabsContent value="orders" className="mt-2 min-w-0">
-            <OrdersTab itemId={id} navigate={navigate} />
+            <OrdersTab onCreate={handleCreateRequisition} navigate={navigate} createLabel={createLabel} />
           </TabsContent>
         </Tabs>
       </div>

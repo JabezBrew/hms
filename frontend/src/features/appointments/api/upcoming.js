@@ -1,90 +1,64 @@
-import { getAuthJSON } from '@/lib/auth-storage'
-import { apiClient, handleApiError } from '@/lib/api-client'
-import { appointmentsApi } from '@/lib/api/appointments'
-import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import { getAuthJSON } from '@/lib/auth-storage';
+import { apiClient } from '@/lib/api-client';
+import { v2Api } from '@/lib/api/v2/client';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { ROLE_GROUPS } from '@/shared/constants/roles';
 
-function mapUpcomingAppointment(appointment) {
-  let startTime = 'Unknown time'
-  const startDateTime = appointment.start || appointment.start_time || appointment.startDateTime || null
-  if (startDateTime) {
-    const parsedDate = new Date(startDateTime)
-    if (!Number.isNaN(parsedDate.getTime())) {
-      startTime = parsedDate.toLocaleString()
-    }
+async function legacyReminders(user, signal) {
+  const asOf = new Date().toISOString();
+  const practitioner = user.practitioner_id || user.practitioner?.id;
+  // The legacy API only enforces personal scheduling for these two roles.
+  if (!practitioner && !['doctor', 'nurse'].includes(user.role)) {
+    return { asOf, total: 0, appointments: [] };
   }
-
-  return {
-    id: appointment.id,
-    patientName: appointment.patient_name || appointment.patientName || 'Unknown Patient',
-    startTime,
-    startDateTime,
-    status: appointment.status,
-    type: appointment.appointment_type_name || appointment.type || 'General',
-  }
+  const params = new URLSearchParams({
+    date: 'gt ' + asOf, status: 'booked', _sort: 'start', _limit: '5',
+    ...(practitioner && { practitioner }),
+  });
+  const bundle = await apiClient.get('/appointments/appointments/?' + params, { signal });
+  const appointments = (bundle?.entry || []).map(entry => entry.resource)
+    .filter(item => item?.resourceType === 'Appointment' && item.status === 'booked'
+      && Date.parse(item.start) > Date.parse(asOf))
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+    .map(item => ({
+      id: item.id,
+      patientName: item.participant?.find(p => p.actor?.reference?.startsWith('Patient/'))?.actor?.display || 'Unknown patient',
+      startDateTime: item.start,
+      type: item.appointmentType?.coding?.[0]?.display || 'General',
+    }));
+  return { asOf, total: bundle?.total ?? appointments.length, appointments: appointments.slice(0, 5) };
 }
 
-export const fetchUpcomingAppointments = async (options = {}) => {
-  const user = getAuthJSON('user')
-  if (!user || user.role === 'admin') {
-    return []
+export async function fetchAppointmentReminders({ user, signal }) {
+  if (!ROLE_GROUPS.CLINICAL.includes(user?.role)) {
+    return { asOf: new Date().toISOString(), total: 0, appointments: [] };
   }
+  if (!isRustV2ApiMode()) return legacyReminders(user, signal);
 
-  const formattedDate = new Date().toISOString().split('T')[0]
-  const queryString = new URLSearchParams({
-    date: `ge ${formattedDate}`,
-    status: 'booked',
-    _sort: 'start',
-    _limit: '5',
-  }).toString()
-
-  try {
-    if (isRustV2ApiMode()) {
-      const response = await appointmentsApi.getAppointments({
-        limit: 5,
-        signal: options.signal,
-      })
-      const appointments = Array.isArray(response?.results) ? response.results : []
-      return appointments.map(mapUpcomingAppointment)
-    }
-
-    const response = await apiClient.get(`/appointments/appointments/?${queryString}`)
-    if (!response?.entry) {
-      return []
-    }
-
-    return response.entry.reduce((acc, entry) => {
-      if (!entry.resource || entry.resource.resourceType !== 'Appointment') {
-        return acc
-      }
-
-      const appointment = entry.resource
-      const patientParticipant = appointment.participant?.find((participant) =>
-        participant.actor?.reference?.startsWith('Patient/')
-      )
-      const patientName = patientParticipant?.actor?.display || 'Unknown Patient'
-
-      let startTime = 'Unknown time'
-      if (appointment.start) {
-        const parsedDate = new Date(appointment.start)
-        if (!Number.isNaN(parsedDate.getTime())) {
-          startTime = parsedDate.toLocaleString()
-        }
-      }
-
-      acc.push({
-        id: appointment.id,
-        patientName,
-        startTime,
-        startDateTime: appointment.start || null,
-        status: appointment.status,
-        type: appointment.appointmentType?.coding?.[0]?.display || 'General',
-      })
-
-      return acc
-    }, [])
-  } catch (error) {
-    // Keep notifications resilient and silent in degraded network states.
-    handleApiError(error, 'Failed to fetch upcoming appointments')
-    return []
+  // The server owns the practitioner, facility, status and time boundary.
+  const { data } = await v2Api.getUpcomingAppointments({ signal });
+  const asOf = Date.parse(data?.as_of);
+  if (!Number.isFinite(asOf) || !Number.isSafeInteger(data.total) || data.total < 0
+      || !Array.isArray(data.appointments) || data.appointments.length !== Math.min(5, data.total)
+      || data.appointments.some(row => !row?.id || !(Date.parse(row.starts_at) >= asOf))) {
+    throw new Error('Invalid upcoming appointment summary');
   }
+  return {
+    asOf: data.as_of,
+    total: data.total,
+    appointments: data.appointments.map(row => ({
+      id: row.id,
+      patientName: row.patient_display_name,
+      startDateTime: row.starts_at,
+      type: row.appointment_type_name || 'General',
+    })),
+  };
+}
+
+// Preserve the list shape for older callers of lib/api.
+export async function fetchUpcomingAppointments(options = {}) {
+  const { appointments } = await fetchAppointmentReminders({ user: getAuthJSON('user'), ...options });
+  return appointments.map(row => ({
+    ...row, status: 'booked', startTime: new Date(row.startDateTime).toLocaleString(),
+  }));
 }

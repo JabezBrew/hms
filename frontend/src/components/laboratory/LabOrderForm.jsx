@@ -1,3 +1,5 @@
+import { SlideOver } from '@/components/ui/SlideOver';
+import { SlideOverSurface } from '@/components/ui/SlideOverSurface';
 import { useObservationScope } from '@/features/laboratory/ordered-definition/readScope';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
 import { observationErrorCode } from '@/features/laboratory/ordered-definition/model';
@@ -11,6 +13,8 @@ import Search from 'lucide-react/dist/esm/icons/search.js';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import { useCallback, useMemo, useReducer, useRef, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Dialog, DialogTitle, SplitSurface } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,12 +67,12 @@ const PRIORITY_CONFIG = {
   },
   urgent: {
     label: "Urgent",
-    color: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400",
+    color: "badge-chronicle-amber",
     description: "Expedited processing",
   },
   stat: {
     label: "STAT",
-    color: "bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400",
+    color: "badge-chronicle-rose",
     description: "Immediate processing required",
   },
 };
@@ -184,16 +188,17 @@ const getPatientDisplayName = (patient) => {
 };
 
 function LabOrderHeader({ patientName, onClose, isSubmitting, besideDraft, encounterId }) {
+  const Heading = besideDraft ? DialogTitle : 'h2';
   return (
     <header className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border bg-card">
       <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
-        <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
-          <TestTube2 className="size-5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+        <div className="p-2 rounded-lg bg-[var(--chronicle-sky-bg)]">
+          <TestTube2 className="size-5 text-[var(--chronicle-sky-foreground)]" aria-hidden="true" />
         </div>
         <div>
-          <h2 id="lab-order-title" className="font-display text-xl text-foreground">
+          <Heading {...(!besideDraft && { id: 'lab-order-title' })} className="font-display text-xl text-foreground">
             Order Labs
-          </h2>
+          </Heading>
           <p className="font-mono text-xs text-muted-foreground mt-0.5">
             {patientName}{besideDraft && (encounterId ? ' · Current encounter' : ' · No linked encounter')}
           </p>
@@ -365,7 +370,7 @@ function LabOrderSelectionSummary({ formData }) {
 
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted/50 rounded-lg px-3 py-2">
-      <Check className="size-4 text-emerald-600" />
+      <Check className="size-4 text-[var(--chronicle-emerald-foreground)]" />
       <span>
         {formData.selected_panels.length > 0 && (
           <span className="font-medium">{formData.selected_panels.length} panel{formData.selected_panels.length !== 1 ? 's' : ''}</span>
@@ -588,7 +593,7 @@ function LabOrderCatalogCard({
       className={cn(
         "bg-card text-card-foreground flex flex-col gap-1 rounded-lg border py-3 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-ring",
         selected
-          ? "border-amber-500 bg-amber-50 dark:bg-amber-900/20"
+          ? "border-primary bg-secondary text-secondary-foreground"
           : "hover:border-muted-foreground/50"
       )}
     >
@@ -615,7 +620,7 @@ function LabOrderCatalogCard({
               <div className="flex flex-wrap items-center gap-2">
                 <CardTitle className="text-base">{item.name}</CardTitle>
                 {isPanel && showPanelBadge && (
-                  <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 border-amber-200">
+                  <Badge variant="outline" className="badge-chronicle-sky">
                     Panel
                   </Badge>
                 )}
@@ -677,10 +682,10 @@ function LabOrderDetailsStep({
           value={formData.priority}
           onValueChange={(value) => onFieldChange("priority", value)}
         >
-          <SelectTrigger>
+          <SelectTrigger id="priority">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="z-[200]">
+          <SelectContent>
             {Object.entries(PRIORITY_CONFIG).map(([key, config]) => (
               <SelectItem key={key} value={key}>
                 <div className="flex items-center gap-2">
@@ -702,13 +707,12 @@ function LabOrderDetailsStep({
           placeholder="Why is this test being ordered? (e.g., 'Rule out anemia', 'Monitor diabetes', 'Chest pain workup')"
           value={formData.indication}
           onChange={(event) => onFieldChange("indication", event.target.value)}
-          className={cn(
-            "min-h-[80px]",
-            errors.indication && "border-rose-500"
-          )}
+          aria-invalid={Boolean(errors.indication)}
+          aria-describedby={errors.indication ? "indication-error" : undefined}
+          className="min-h-[80px]"
         />
         {errors.indication && (
-          <p className="text-sm text-rose-600">{errors.indication}</p>
+          <p id="indication-error" className="text-sm text-destructive">{errors.indication}</p>
         )}
       </div>
 
@@ -1165,14 +1169,13 @@ const LabOrderFormContent = ({
   // Keyboard navigation for workflow
   useWorkflowKeyboard({
     enabled: open && !isSubmitting,
-    scopeRef: besideDraft ? panelRef : undefined,
+    scopeRef: panelRef,
     currentStep,
     totalSteps: TOTAL_STEPS,
     onNextStep: canEdit ? handleNext : undefined,
     onPrevStep: canEdit ? handleBack : undefined,
-    onGoToStep: canEdit ? goToStep : undefined,
-    onComplete: currentStep === TOTAL_STEPS ? handleSubmit : undefined,
-    onClose: closeIfIdle,
+    onComplete: currentStep === TOTAL_STEPS && patientId && !placementIssue ? handleSubmit : undefined,
+    onClose: besideDraft ? undefined : closeIfIdle,
   });
 
   // Get selected items summary
@@ -1189,20 +1192,16 @@ const LabOrderFormContent = ({
 
   const patientName = getPatientDisplayName(patient);
 
-  return (
-    <dialog
-      ref={panelRef}
-      open={open}
-      data-chronicle-note-order={besideDraft || undefined}
-      aria-labelledby="lab-order-title"
-      className={besideDraft
-        ? 'chronicle-sticky-pane sticky inset-auto m-0 flex h-[calc(100dvh-7rem)] min-w-0 w-full max-w-none flex-1 flex-col overflow-hidden border-0 bg-background p-0 text-foreground [overflow-wrap:anywhere] print:hidden'
-        : cn(
-        "fixed inset-y-0 left-auto right-0 z-[100] m-0 h-auto max-h-none w-full max-w-none p-0 lg:w-1/2 bg-background border-0 border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
+  const Surface = besideDraft ? SlideOverSurface : SlideOver;
+  const panel = (
+    <Surface
+      {...(besideDraft ? {
+        ref: panelRef, as: SplitSurface, placement: 'inline', resizable: false, 'data-chronicle-note-order': true,
+        className: 'chronicle-sticky-pane sticky inset-auto m-0 h-[calc(100dvh-7rem)] w-full flex-1 overflow-hidden border-0 p-0 [overflow-wrap:anywhere]',
+      } : {
+        open, customLayout: true, panelRef, title: 'Order labs', 'data-chronicle-split': '',
+        'aria-labelledby': 'lab-order-title', size: 'wide',
+      })}
     >
       <LabOrderHeader patientName={patientName} onClose={closeIfIdle} isSubmitting={isSubmitting} besideDraft={besideDraft} encounterId={encounterId} />
       {placementIssue && <Alert variant="destructive"><AlertDescription>
@@ -1264,7 +1263,27 @@ const LabOrderFormContent = ({
           onNext={handleNext}
           onSubmit={handleSubmit}
         />
-    </dialog>
+    </Surface>
+  );
+  if (!besideDraft) return panel;
+
+  // The sibling composer also listens for Escape via Radix. Give this panel
+  // its own layer while leaving focus restoration to the draft controller.
+  return (
+    <Dialog open={open} modal={false} onOpenChange={next => { if (!next) closeIfIdle(); }}>
+      <DialogPrimitive.Content
+        asChild
+        aria-describedby={undefined}
+        onInteractOutside={event => event.preventDefault()}
+        onOpenAutoFocus={event => event.preventDefault()}
+        onCloseAutoFocus={event => event.preventDefault()}
+        onEscapeKeyDown={event => {
+          if (event.isComposing || event.repeat || !panelRef.current?.contains(event.target)) event.preventDefault();
+        }}
+      >
+        {panel}
+      </DialogPrimitive.Content>
+    </Dialog>
   );
 };
 

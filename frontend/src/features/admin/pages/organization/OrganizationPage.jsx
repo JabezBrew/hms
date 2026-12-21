@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
@@ -695,71 +696,55 @@ function UnitFormSlideOver({
   isSaving,
 }) {
   return (
-    <>
-      <div
-        className={cn(
-          "fixed inset-y-0 right-0 z-[100] w-full sm:w-[500px] bg-background border-l border-border",
-          "transform transition-transform duration-300 ease-in-out",
-          "flex flex-col shadow-2xl",
-          open ? "translate-x-0" : "translate-x-full"
-        )}
-      >
-        <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-          <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-900/30">
-              <Building2 className="size-5 text-amber-600 dark:text-amber-400" />
-            </div>
-            <div>
-              <h2 className="font-display text-xl font-semibold">
-                {editingUnitId ? 'Edit Unit' : 'Create Unit'}
-              </h2>
-              {parentForNewUnit && (
-                <p className="font-mono text-xs text-muted-foreground">
-                  Adding to {parentForNewUnit.name}
-                </p>
-              )}
-            </div>
+    <SlideOver widthKey="organizationUnit" open={open} modal customLayout title={editingUnitId ? 'Edit Unit' : 'Create Unit'}
+      onClose={() => { if (!isSaving) onClose(); }}>
+      <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
+        <div className="flex items-center gap-3">
+          <div className="flex size-10 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-900/30">
+            <Building2 className="size-5 text-amber-600 dark:text-amber-400" />
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onClose}
-            className="size-8 text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-5" />
-          </Button>
-        </header>
-
-        <div className="flex-1 overflow-y-auto p-6">
-          {editingUnitId && isLoadingEditUnit ? (
-            <div className="space-y-4">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-2/3" />
-              <Skeleton className="h-20 w-full" />
-            </div>
-          ) : (
-            <UnitForm
-              key={editingUnitId || 'new'}
-              unit={editingUnit}
-              parentUnit={parentForNewUnit}
-              onSubmit={onSubmit}
-              onCancel={onClose}
-              isLoading={isSaving}
-            />
-          )}
+          <div>
+            <h2 className="font-display text-xl font-semibold">
+              {editingUnitId ? 'Edit Unit' : 'Create Unit'}
+            </h2>
+            {parentForNewUnit && (
+              <p className="font-mono text-xs text-muted-foreground">
+                Adding to {parentForNewUnit.name}
+              </p>
+            )}
+          </div>
         </div>
-      </div>
-
-      {open && (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon"
           aria-label="Close unit form"
-          className="fixed inset-0 z-[99] border-0 bg-black/10 p-0"
           onClick={onClose}
-        />
-      )}
-    </>
+          className="size-8 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-5" />
+        </Button>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-6">
+        {editingUnitId && isLoadingEditUnit ? (
+          <div className="space-y-4">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-2/3" />
+            <Skeleton className="h-20 w-full" />
+          </div>
+        ) : (
+          <UnitForm
+            key={editingUnitId || 'new'}
+            unit={editingUnit}
+            parentUnit={parentForNewUnit}
+            onSubmit={onSubmit}
+            onCancel={onClose}
+            isLoading={isSaving}
+          />
+        )}
+      </div>
+    </SlideOver>
   );
 }
 

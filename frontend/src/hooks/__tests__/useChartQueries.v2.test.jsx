@@ -185,18 +185,18 @@ describe('Rust V2 chart query bridge', () => {
     }));
   });
 
-  it('fails closed for chart templates because Rust V2 has no chart builder contract', async () => {
+  it('blocks legacy template requests in Rust V2', async () => {
     const { result } = renderHook(() => useChartTemplates({ enabled: true }), {
       wrapper: createWrapper(),
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    expect(result.current.error.message).toContain('no generated /api/v2 chart builder contract');
+    expect(result.current.error.message).toContain('Open Monitoring charts in Patient Chronicle');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('fails closed for chart assignments because Rust V2 has no assignment contract', async () => {
+  it('routes legacy assignment callers to Chronicle in Rust V2', async () => {
     const { result } = renderHook(() => useCreateChartAssignment(), {
       wrapper: createWrapper(),
     });
@@ -206,7 +206,7 @@ describe('Rust V2 chart query bridge', () => {
       template: 'template-1',
     }));
 
-    expect(error.message).toContain('no generated /api/v2 chart builder contract');
+    expect(error.message).toContain('Open Monitoring charts in Patient Chronicle');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });

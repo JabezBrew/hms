@@ -3,7 +3,6 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  useAdminDashboard,
   useAdminDashboardV2Capacity,
   useAdminDashboardV2Compliance,
   useAdminDashboardV2Summary,
@@ -19,7 +18,6 @@ vi.mock('@/features/dashboards/api', () => ({
   dashboardsApi: {
     getInpatientDashboard: vi.fn(),
     getReceptionistDashboard: vi.fn(),
-    getAdminDashboard: vi.fn(),
     getAdminDashboardV2: vi.fn(),
     getAdminDashboardV2Capacity: vi.fn(),
     getAdminDashboardV2Workforce: vi.fn(),
@@ -70,15 +68,11 @@ describe('useDashboardQueries Rust V2 behavior', () => {
   it('threads React Query AbortSignal into role dashboard reads', async () => {
     await expectSuccessfulHook(() => useInpatientDashboard());
     await expectSuccessfulHook(() => useReceptionistDashboard());
-    await expectSuccessfulHook(() => useAdminDashboard());
 
     expect(dashboardsApi.getInpatientDashboard).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
     });
     expect(dashboardsApi.getReceptionistDashboard).toHaveBeenCalledWith({
-      signal: expect.any(AbortSignal),
-    });
-    expect(dashboardsApi.getAdminDashboard).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
     });
   });

@@ -1,7 +1,7 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- The page owns independent search, pagination, and filter panel state; a reducer would not encode a shared transition invariant. */
-import Search from 'lucide-react/dist/esm/icons/search.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import Plus from 'lucide-react/dist/esm/icons/plus.js';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { PatientRegistryHeader } from '@/features/patients/chronicle-list/PatientRegistryHeader';
@@ -26,42 +26,42 @@ import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess'
 import { prefetchPatientChronicleData } from '@/features/patients/prefetch';
 import { usePatientSearch } from '@/features/patients/hooks/usePatientQueries';
 import { useDebounce } from '@/hooks/use-debounce';
+import { useSystemCapabilities } from '@/hooks/useSystemQueries';
 import { useAuth } from '@/lib/auth';
 import { createReturnToLocation } from '@/shared/lib/returnTo';
 import { normalizeApiResults } from '@/lib/utils';
+import { getV2ReadOwnerEpoch, subscribeV2ClientScope } from '@/lib/api/v2/session';
+import { subscribeNetworkOwner } from '@/lib/api/v2/networkAccessGuard';
+import { PageState } from '@/shared/components/page/PageState';
 import { PageShell } from '@/shared/components/page/PageShell';
+import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { PageHeader } from '@/shared/components/page/PageHeader';
+import { ROLE_GROUPS, ROLES } from '@/shared/constants/roles';
+import { useUrlEnumParam } from '@/shared/hooks/useUrlEnumParam';
+import { userHasCapability } from '@/shared/lib/access';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
 
-const REGISTRY_HISTORY_STATE_KEY = 'patientRegistryState';
-
-function serializeFilterDate(value) {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toISOString().slice(0, 10);
+// Browser history may survive a restart. Keep only an opaque return handle
+// there and discard in-memory searches on transport or authority changes.
+const directoryVisits = new Map();
+let visitOwner = getV2ReadOwnerEpoch();
+function clearChangedOwner() {
+  const owner = getV2ReadOwnerEpoch();
+  if (owner !== visitOwner) {
+    directoryVisits.clear();
+    visitOwner = owner;
+  }
 }
+subscribeV2ClientScope(clearChangedOwner);
+subscribeNetworkOwner(clearChangedOwner);
 
 function parseFilterDate(value) {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function serializeFilters(filters) {
-  return {
-    recordStatus: filters.recordStatus || 'all',
-    vitalStatus: filters.vitalStatus || 'all',
-    admissionStart: serializeFilterDate(filters.admissionStart),
-    admissionEnd: serializeFilterDate(filters.admissionEnd),
-    wardId: filters.wardId || '',
-    wardName: filters.wardName || '',
-    admissionStatus: filters.admissionStatus || 'all',
-    attending: filters.attending?.id
-      ? { id: filters.attending.id, name: filters.attending.name || '' }
-      : null,
-    ageMin: /^\d+$/.test(filters.ageMin) ? filters.ageMin : '',
-    ageMax: /^\d+$/.test(filters.ageMax) ? filters.ageMax : '',
-  };
 }
 
 function hydrateFilters(value) {
@@ -87,7 +87,13 @@ function hydrateFilters(value) {
 }
 
 function hydrateRegistryState(locationState) {
-  const persisted = locationState?.[REGISTRY_HISTORY_STATE_KEY];
+  const saved = locationState?.patientRegistryState;
+  // Older history entries carried literal search terms without an owner.
+  // Only a live visit can restore a search, including its pagination.
+  const fromMemory = typeof saved === 'string';
+  const persisted = fromMemory
+    ? (getV2ReadOwnerEpoch() === visitOwner && directoryVisits.get(saved))
+    : saved;
   if (!persisted || typeof persisted !== 'object') {
     return {
       searchQuery: '',
@@ -97,11 +103,13 @@ function hydrateRegistryState(locationState) {
       appliedFilters: createEmptyFilters(),
     };
   }
-  const searchPage = Number.parseInt(String(persisted.searchPage || 1), 10);
+  const searchPage = !fromMemory && persisted.searchQuery
+    ? 1
+    : Number.parseInt(String(persisted.searchPage || 1), 10);
   const appliedFilters = hydrateFilters(persisted.appliedFilters);
   const invalidRange = Boolean(getAgeRangeError(appliedFilters));
   return {
-    searchQuery: typeof persisted.searchQuery === 'string' ? persisted.searchQuery : '',
+    searchQuery: fromMemory && typeof persisted.searchQuery === 'string' ? persisted.searchQuery : '',
     searchOrdering: typeof persisted.searchOrdering === 'string'
       ? persisted.searchOrdering
       : DEFAULT_SEARCH_ORDERING,
@@ -113,14 +121,69 @@ function hydrateRegistryState(locationState) {
   };
 }
 
-/**
- * PatientChronicleListPage - table-first patient directory.
- *
- * The route owns directory search/filter state, bounded list queries, and explicit
- * navigation prefetching. Presentation lives in chronicle-list modules so the
- * clinical Chronicle page remains the only surface for detailed patient data.
- */
-const PatientChronicleListPage = () => {
+const MyPatientsPage = lazy(() => import('./MyPatientsPage'));
+const DIRECTORY_TABS = ['all', 'mine'];
+
+export default function PatientChronicleListPage() {
+  const { user } = useAuth();
+  const { state } = useLocation();
+  const [tab, setTab] = useUrlEnumParam({ param: 'tab', values: DIRECTORY_TABS, defaultValue: 'all' });
+  function selectList(next) {
+    const handle = state?.patientRegistryState;
+    setTab(next, () => ({
+      state: directoryVisits.has(handle) ? { patientRegistryState: handle } : null,
+      preventScrollReset: true,
+    }));
+  }
+  const rust = isRustV2ApiMode();
+  // The directory route already fetched deployment features. A direct tab
+  // link must respect the same Chronicle entitlement as the old URL.
+  const { data } = useSystemCapabilities({ enabled: false });
+  const chronicleEnabled = data?.features?.patient_chronicle === true;
+  const canViewMine = chronicleEnabled && (rust
+    ? canAccessPath(user, '/patients/my-patients')
+    : ROLE_GROUPS.MY_PATIENTS.includes(user?.role) || user?.role === ROLES.ADMIN);
+  const canRegister = rust
+    ? userHasCapability(user, 'patient.create') && canAccessPath(user, '/patients/find-or-register')
+    : [ROLES.ADMIN, ROLES.RECEPTIONIST].includes(user?.role);
+  const pageMeta = usePageMeta({
+    title: 'Patient Directory | Hospital Management System',
+    breadcrumbs: [{ label: 'Patient Directory', path: '/patients' }],
+  });
+  const registration = canRegister && (
+    <Button asChild>
+      <Link to="/patients/find-or-register">
+        <Plus aria-hidden="true" className="size-4" />
+        Register patient
+      </Link>
+    </Button>
+  );
+
+  return (
+    <PageShell>
+      {pageMeta}
+      <PageHeader title="Patient Directory" actions={registration} />
+      {canViewMine ? (
+        <Tabs value={tab} onValueChange={selectList} className="gap-0">
+          <TabsList aria-label="Patient lists" className="mx-4 mt-3 sm:mx-6">
+            <TabsTrigger value="all">All Patients</TabsTrigger>
+            <TabsTrigger value="mine">My Patients</TabsTrigger>
+          </TabsList>
+          <TabsContent value="all"><PatientDirectory chronicleEnabled /></TabsContent>
+          <TabsContent value="mine">
+            <Suspense fallback={<PageState variant="loading" title="Loading patients" fullHeight={false} />}>
+              <MyPatientsPage onBrowseDirectory={() => selectList('all')} />
+            </Suspense>
+          </TabsContent>
+        </Tabs>
+      ) : <PatientDirectory chronicleEnabled={chronicleEnabled} />}
+    </PageShell>
+  );
+}
+
+// Only the selected list mounts its query. Directory search state stays in
+// memory when switching tabs, with just the opaque visit handle in history.
+function PatientDirectory({ chronicleEnabled }) {
   const navigate = useNavigate();
   const location = useLocation();
   const {
@@ -130,7 +193,7 @@ const PatientChronicleListPage = () => {
   } = location;
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canOpenChronicle = patientAliasOpensChronicle(user);
+  const canOpenChronicle = chronicleEnabled && patientAliasOpensChronicle(user);
   const [initialRegistryState] = useState(() => hydrateRegistryState(routeState));
   const [searchQuery, setSearchQuery] = useState(initialRegistryState.searchQuery);
   const [searchOrdering, setSearchOrdering] = useState(initialRegistryState.searchOrdering);
@@ -138,46 +201,37 @@ const PatientChronicleListPage = () => {
   const [filtersOpen, setFiltersOpen] = useState(initialRegistryState.filtersOpen ?? false);
   const [draftFilters, setDraftFilters] = useState(initialRegistryState.draftFilters);
   const [appliedFilters, setAppliedFilters] = useState(initialRegistryState.appliedFilters);
-  const locationStateRef = useRef(routeState || {});
-  const lastPersistedRegistryStateRef = useRef('');
-  const pageMeta = usePageMeta({
-    title: 'Patient Directory | Hospital Management System',
-    breadcrumbs: [{ label: 'Patient Directory', path: '/patients' }],
-  });
-
+  const [visit] = useState(() => ({
+    handle: typeof routeState?.patientRegistryState === 'string' && directoryVisits.has(routeState.patientRegistryState)
+      ? routeState.patientRegistryState
+      : crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    owner: getV2ReadOwnerEpoch(),
+  }));
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
   const searchPending = searchQuery !== debouncedSearchQuery;
   const effectiveSearchQuery = debouncedSearchQuery.length >= 2 ? debouncedSearchQuery : '';
   const activeFilterCount = useMemo(() => countActiveFilters(appliedFilters), [appliedFilters]);
   const hasActiveFilters = activeFilterCount > 0;
-  const hasSearchSignal = debouncedSearchQuery.length >= 2 || hasActiveFilters;
-  const registryHistoryState = useMemo(() => ({
-    searchQuery,
-    searchOrdering,
-    searchPage,
-    draftFilters: serializeFilters(draftFilters),
-    appliedFilters: serializeFilters(appliedFilters),
-  }), [appliedFilters, draftFilters, searchOrdering, searchPage, searchQuery]);
+  useEffect(() => {
+    if (visit.owner !== getV2ReadOwnerEpoch()) return;
+    directoryVisits.set(visit.handle, {
+      searchQuery,
+      searchOrdering,
+      searchPage,
+      draftFilters,
+      appliedFilters,
+    });
+    if (directoryVisits.size > 8) directoryVisits.delete(directoryVisits.keys().next().value);
+  }, [appliedFilters, draftFilters, searchOrdering, searchPage, searchQuery, visit]);
 
   useEffect(() => {
-    locationStateRef.current = routeState || {};
-  });
-
-  useEffect(() => {
-    const serialized = JSON.stringify(registryHistoryState);
-    if (lastPersistedRegistryStateRef.current === serialized) {
-      return;
-    }
-    lastPersistedRegistryStateRef.current = serialized;
+    if (routeState?.patientRegistryState === visit.handle) return;
     navigate(`${pathname}${routeSearch}`, {
       replace: true,
-      state: {
-        ...locationStateRef.current,
-        [REGISTRY_HISTORY_STATE_KEY]: registryHistoryState,
-      },
+      state: { ...routeState, patientRegistryState: visit.handle },
       preventScrollReset: true,
     });
-  }, [navigate, pathname, registryHistoryState, routeSearch]);
+  }, [navigate, pathname, routeState, routeSearch, visit]);
 
   const baseSearchParams = useMemo(
     () => buildSearchParams(debouncedSearchQuery, appliedFilters),
@@ -209,9 +263,7 @@ const PatientChronicleListPage = () => {
     searchResults,
     searchPage,
     searchPatients,
-    hasSearchSignal,
-    effectiveSearchQuery,
-  }), [effectiveSearchQuery, hasSearchSignal, searchPage, searchPatients, searchResults]);
+  }), [searchPage, searchPatients, searchResults]);
 
   const handleSearchChange = (event) => {
     setSearchQuery(event.target.value);
@@ -272,7 +324,7 @@ const PatientChronicleListPage = () => {
         state: {
           returnTo: createReturnToLocation({
             ...location,
-            state: locationStateRef.current,
+            state: { ...routeState, patientRegistryState: visit.handle },
           }),
         },
       });
@@ -320,11 +372,9 @@ const PatientChronicleListPage = () => {
     : (hasActiveFilters ? DIRECTORY_SECTION_LABELS.filtered : DIRECTORY_SECTION_LABELS.recent);
 
   return (
-    <PageShell>
-      {pageMeta}
+    <>
       <PatientRegistryHeader
         state={{
-          userRole: user?.role,
           searchQuery,
           hasSearchQuery,
           filtersOpen,
@@ -332,11 +382,8 @@ const PatientChronicleListPage = () => {
           draftFilters,
           appliedFilters,
           hasActiveFilters,
-          hasSearchSignal,
-          searchSummary: isPreviousPage || searchError ? '' : searchMeta.summary,
         }}
         handlers={{
-          onAddPatient: () => navigate('/patients/create'),
           onSearchChange: handleSearchChange,
           onClearSearch: handleClearSearch,
           onToggleFilters: handleToggleFilters,
@@ -350,28 +397,29 @@ const PatientChronicleListPage = () => {
 
       <div
         data-perf-ready={isSearchLoading || isPreviousPage || searchError ? undefined : 'patient-registry'}
-        className="space-y-2 p-4 sm:px-6"
+        className="space-y-2 px-4 py-2 sm:px-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Search className="size-4" aria-hidden="true" />
+          <div aria-live="polite" className="flex items-center gap-2 text-muted-foreground">
             <h2 className="font-heading text-sm font-medium text-foreground">
               {isPreviousPage ? 'Updating patient list…' : listHeaderLabel}
             </h2>
-            {!isPreviousPage && !searchError && searchMeta.totalLabel ? (
+            {!isSearchLoading && !isPreviousPage && !searchError && searchMeta.totalLabel ? (
               <span className="text-xs">({searchMeta.totalLabel})</span>
             ) : null}
           </div>
-          <PatientListRefreshButton onRefresh={searchPending ? undefined : refetchSearch} />
+          {!searchError && <PatientListRefreshButton onRefresh={searchPending ? undefined : refetchSearch} />}
         </div>
-        {searchError ? <p role="alert">Patient list unavailable. Refresh to try again.</p> : (
+        {searchError ? (
+          <PageState variant="error" title="Patient list unavailable" fullHeight={false} action={() => refetchSearch()} />
+        ) : (
           <div aria-busy={isPreviousPage} inert={isPreviousPage ? '' : undefined} className={isPreviousPage ? 'opacity-60' : undefined}>
             <SearchResultsSection
               patients={searchPatients}
               canOpenChronicle={canOpenChronicle}
               isPreviousPage={isPreviousPage}
               isLoading={isSearchLoading || (searchPending && !searchResults)}
-              searchQuery={effectiveSearchQuery}
+              hasSearchQuery={Boolean(effectiveSearchQuery)}
               hasActiveFilters={hasActiveFilters}
               ordering={searchOrdering}
               onOrderingChange={handleSearchOrderingChange}
@@ -383,8 +431,6 @@ const PatientChronicleListPage = () => {
           </div>
         )}
       </div>
-    </PageShell>
+    </>
   );
-};
-
-export default PatientChronicleListPage;
+}

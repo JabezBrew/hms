@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 /* oxlint-disable react-doctor/prefer-useReducer -- These components keep independent UI states; a reducer would add dispatch indirection without a shared transition invariant. */
 import X from 'lucide-react/dist/esm/icons/x.js';
 import CreditCard from 'lucide-react/dist/esm/icons/credit-card.js';
@@ -88,24 +89,14 @@ export default function RecordPaymentSlideOver({
   invoice,
   onRefreshInvoice,
 }) {
+  if (!open || !invoice) return null;
   return (
-    <div
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full max-w-[480px] bg-background border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
-      )}
-    >
-      {open && invoice ? (
-        <RecordPaymentSlideOverContent
-          key={getPaymentFormKey(invoice)}
-          invoice={invoice}
-          onClose={onClose}
-          onRefreshInvoice={onRefreshInvoice}
-        />
-      ) : null}
-    </div>
+    <RecordPaymentSlideOverContent
+      key={getPaymentFormKey(invoice)}
+      invoice={invoice}
+      onClose={onClose}
+      onRefreshInvoice={onRefreshInvoice}
+    />
   );
 }
 
@@ -760,7 +751,7 @@ function RecordPaymentSlideOverContent({
   };
 
   return (
-    <>
+    <SlideOver widthKey="payment" open customLayout title="Record payment" onClose={closePayment} className="max-w-[480px] md:w-full lg:max-w-[480px]">
       <RecordPaymentHeader invoice={invoice} isRecording={recordPaymentMutation.isPending} onClose={closePayment} />
 
       {/* Content */}
@@ -835,6 +826,6 @@ function RecordPaymentSlideOverContent({
         onClose={closePayment}
         onSubmit={handleSubmit}
       />
-    </>
+    </SlideOver>
   );
 }

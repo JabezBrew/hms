@@ -1,4 +1,4 @@
-// UNRUN host integration contracts. Actual routing/actions/Host, both real parent
+// Host integration contracts. Actual routing/actions/Host, both real parent
 // panels and the real Radix portal/focus/layer/hideOthers stack are retained.
 // Only domain authority/data/controllers/panes and sidebar chrome are modeled;
 // these cases establish no live permission, clock, API or clinical evidence.
@@ -70,20 +70,28 @@ async function openNested(item, value) {
   expect(screen.getByRole('dialog', { name: item.contextTitle || item.title })).toBe(child);
   await waitFor(() => expect(close).toHaveFocus());
   expect(value.parent.closest('[aria-hidden="true"]')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Unrelated background action' })).not.toBeInTheDocument();
+  expect(document.body.style.pointerEvents).toBe('none');
   return { trigger, close, child };
 }
 
-describe.each(cases)('$workspace mobile parent/child modal ownership', item => {
+describe.each(cases)('$workspace split workspace with a modal context dock', item => {
   it('keeps the sole Context trigger inside the real parent and reachable by normal Tab', async () => {
     const value = await openParent(item), trigger = within(value.parent).getByRole('button', { name: 'Context' });
     expect(within(value.parent).getByRole('button', { name: item.field })).toHaveFocus();
     const count = within(value.parent).getAllByRole('button').length + 2; let reached = document.activeElement === trigger;
     for (let index = 0; index < count && !reached; index++) { await value.events.tab(); reached = document.activeElement === trigger; }
     expect(reached).toBe(true); expect(screen.getAllByRole('button', { name: 'Context' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Unrelated background action' })).not.toBeInTheDocument();
+    const reference = screen.getByRole('button', { name: 'Unrelated background action' });
+    await value.events.click(reference);
+    expect(reference).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: item.title })).toBe(value.parent);
+    expect(value.parent).toHaveAttribute('data-chronicle-split');
+    expect(value.parent).not.toHaveAttribute('aria-modal');
+    expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull();
     expect(getComputedStyle(trigger).pointerEvents).not.toBe('none');
   });
-  it.each(['Escape', 'close control', 'backdrop'])('closes the child by %s and resumes only the parent before returning to the true page opener', async method => {
+  it.each(['Escape', 'close control', 'backdrop'])('closes the child by %s and restores access to the workspace and chart before returning to the opener', async method => {
     const value = await openParent(item), nested = await openNested(item, value);
     await value.events.tab(); expect(nested.close).toHaveFocus(); await value.events.tab({ shift: true }); expect(nested.close).toHaveFocus();
     if (method === 'Escape') await value.events.keyboard('{Escape}');
@@ -91,8 +99,11 @@ describe.each(cases)('$workspace mobile parent/child modal ownership', item => {
     else await value.events.click(nested.child.parentElement.querySelector('[data-slot="mobile-context-overlay"]'));
     await waitFor(() => expect(nested.child).not.toBeInTheDocument()); await waitFor(() => expect(nested.trigger).toHaveFocus());
     expect(screen.getByRole('dialog', { name: item.title })).toBe(value.parent);
-    expect(value.parent.closest('[aria-hidden="true"]')).toBeNull(); expect(document.body.style.pointerEvents).toBe('none');
-    expect(screen.queryByRole('button', { name: 'Unrelated background action' })).not.toBeInTheDocument();
+    expect(value.parent.closest('[aria-hidden="true"]')).toBeNull(); expect(document.body.style.pointerEvents).not.toBe('none');
+    const reference = screen.getByRole('button', { name: 'Unrelated background action' });
+    await value.events.click(reference);
+    expect(reference).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: item.title })).toBe(value.parent);
     await value.events.click(within(value.parent).getByRole('button', { name: item.close }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument()); await waitFor(() => expect(value.opener).toHaveFocus());
     expect(document.body.style.pointerEvents).not.toBe('none'); expect(f.mutate).not.toHaveBeenCalled();

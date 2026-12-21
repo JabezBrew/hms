@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw'
 
 import { server } from '../../../../../tests/mocks/server'
 import { safeStorage } from '@/lib/safe-storage'
+import { SlideOverWidthOwner } from '@/components/ui/slideOverWidth'
 import { useOmniSearch } from '../OmniSearchContext'
 import { OmniSearchProvider } from '../OmniSearchProvider'
 
@@ -120,6 +121,8 @@ describe('Omni Search', () => {
     )
 
     await user.click(screen.getByRole('button', { name: /Open search/i }))
+    // Let the real lazy dialog finish importing before checking its initial state.
+    await act(async () => { await vi.dynamicImportSettled() })
     const input = await screen.findByPlaceholderText('Type a command or search...')
     expect(input).toBeInTheDocument()
 
@@ -313,6 +316,34 @@ describe('Omni Search', () => {
     await waitFor(() => {
       expect(screen.queryByText('/staff')).not.toBeInTheDocument()
     })
+  })
+
+  it('shows the canonical V2 home and excludes unavailable appointments even for an admin', async () => {
+    const runtime = window.__HMS_RUNTIME_CONFIG__
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    try {
+      useAuth.mockReturnValue({
+        user: {
+          id: 'operator', role: 'admin',
+          adminAccess: { capabilities: ['dashboard.view', 'admin.authority.manage'] },
+          accessContext: { active_profile: 'hospital', facility_id: 'test', features: ['admin', 'dashboards', 'appointments'] },
+        },
+        facilityCode: 'TEST',
+      })
+      renderWithProviders(<OmniSearchProvider><LocationDisplay /></OmniSearchProvider>)
+      fireEvent.keyDown(document, { key: 'k', ctrlKey: true })
+      const input = await screen.findByPlaceholderText('Type a command or search...')
+      fireEvent.change(input, { target: { value: '>' } })
+      expect(await screen.findByText('/dashboards/admin')).toBeInTheDocument()
+      expect(screen.queryByText('/appointments')).not.toBeInTheDocument()
+      expect(screen.queryByText('/appointments/create')).not.toBeInTheDocument()
+      expect(screen.queryByText('/my-work')).not.toBeInTheDocument()
+      fireEvent.change(input, { target: { value: '> home' } })
+      fireEvent.click(screen.getByText('Overview'))
+      expect(screen.getByTestId('location')).toHaveTextContent('/dashboards/admin')
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = runtime
+    }
   })
 
   it('does not issue a second server request in pages-only mode', async () => {
@@ -699,20 +730,21 @@ describe('Omni Search', () => {
     )
 
     renderWithProviders(
-      <OmniSearchProvider>
+      <SlideOverWidthOwner.Provider value="synthetic-owner"><OmniSearchProvider>
         <NavButtons />
-      </OmniSearchProvider>
+      </OmniSearchProvider></SlideOverWidthOwner.Provider>
     )
 
     await user.click(screen.getByText('Go Settings'))
     await waitFor(() => {
-      const recents = safeStorage.getJSON('omni_recent_pages', [])
+      const recents = safeStorage.getJSON('omni_recent_pages_synthetic-owner', [])
+      expect(safeStorage.getJSON('omni_recent_pages')).toBeNull()
       expect(recents.some((p) => p.path === '/settings')).toBe(true)
     })
 
     await user.click(screen.getByText('Go Patient'))
     await waitFor(() => {
-      const recents = safeStorage.getJSON('omni_recent_pages', [])
+      const recents = safeStorage.getJSON('omni_recent_pages_synthetic-owner', [])
       expect(recents.some((p) => p.path === '/patients/123')).toBe(false)
     })
   })

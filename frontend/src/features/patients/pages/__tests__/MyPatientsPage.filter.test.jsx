@@ -26,9 +26,9 @@ function Selected() {
 function mount() {
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/patients/my-patients']}>
+      <MemoryRouter initialEntries={['/patients?tab=mine']}>
         <Routes>
-          <Route path="/patients/my-patients" element={<MyPatientsPage />} />
+          <Route path="/patients" element={<MyPatientsPage />} />
           <Route path="/patients/:id/*" element={<Selected />} />
         </Routes>
       </MemoryRouter>

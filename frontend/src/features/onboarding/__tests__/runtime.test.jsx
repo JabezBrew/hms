@@ -17,9 +17,10 @@ const flow = {
     { id: 'synthetic_second', title: 'Synthetic second step' },
   ] },
 };
-let user, client, requests, progress, flowsEmpty, deferFlows, deferProgress, pending;
+let user, client, requests, progress, activeFlow, flowsEmpty, deferFlows, deferProgress, pending;
 
 beforeEach(() => {
+  activeFlow = flow;
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django', apiBaseUrl: '/api' };
   user = { id: 'synthetic-actor-a', role: 'doctor', accessContext: { facility_id: 'synthetic-facility-a' } };
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
@@ -31,10 +32,10 @@ beforeEach(() => {
     requests.push({ url, method: options.method, signal: options.signal });
     if (url.endsWith('/flows/active/')) {
       if (deferFlows) return new Promise((resolve, reject) => {
-        const release = () => resolve(response({ flows: [flow] })); pending.push({ release, signal: options.signal });
+        const release = () => resolve(response({ flows: [activeFlow] })); pending.push({ release, signal: options.signal });
         options.signal?.addEventListener('abort', () => reject(new DOMException('Synthetic cancellation', 'AbortError')), { once: true });
       });
-      return response({ flows: flowsEmpty ? [] : [flow] });
+      return response({ flows: flowsEmpty ? [] : [activeFlow] });
     }
     if (url.includes('/progress/?')) {
       if (deferProgress) return new Promise((resolve, reject) => {
@@ -63,6 +64,19 @@ function Wrapper({ children }) {
 }
 function rust() { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', apiBaseUrl: '/api', v2ApiBaseUrl: '/api/v2' }; }
 const posts = () => requests.filter(request => request.method === 'POST');
+
+it.each([
+  ['core_01_start', '/my-work', '[data-onboarding="nav-my-work"]'],
+  ['core_02_open_registry', '/patients', '[data-onboarding="nav-patients"]'],
+  ['tpl_01_open_note_templates', '/clinical-notes/templates', undefined],
+])('uses current navigation for the legacy %s step', async (id, path, target) => {
+  activeFlow = { ...flow, definition: { steps: [{ id, action: { route: '/retired' }, ui: { target: '#retired' } }] } };
+  const { result } = renderHook(() => ({ ...useOnboardingRuntime(), pathname: useLocation().pathname }), { wrapper: Wrapper });
+  await waitFor(() => expect(result.current.currentStep?.id).toBe(id));
+  expect(result.current.currentStep.ui?.target).toBe(target);
+  act(() => result.current.openCurrentStep());
+  expect(result.current.pathname).toBe(path);
+});
 
 it('keeps the actual unsupported Rust startup component quiet without a legacy read', async () => {
   rust(); flowsEmpty = true;

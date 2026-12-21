@@ -36,6 +36,28 @@ describe('staffFormSchema', () => {
     expect(payload).toMatchObject({ email: baseFormValues.email, hire_date: '2020-06-15' });
   });
 
+  it.each(['doctor', 'nurse', 'receptionist', 'lab_technician', 'pharmacist', 'store_keeper', 'billing', 'admin'])(
+    'preserves the %s workspace without sending a legacy role',
+    (role) => {
+      const form = { ...baseFormValues, user_type: role };
+      if (role === 'doctor' || role === 'nurse') {
+        expect(rustStaffFormSchema.safeParse(form).success).toBe(false);
+        Object.assign(form, { license_number: 'LIC-001', specialization: 'General', qualification: 'Clinical' });
+      }
+      const payload = buildRegistrationPayload(rustStaffFormSchema.parse(form), { includePersonalDetails: false });
+      expect(payload.workspace_role).toBe(role);
+      expect(payload).not.toHaveProperty('user_type');
+    },
+  );
+
+  it('leaves automatic workspace assignment to the server and keeps Django choices separate', () => {
+    const values = rustStaffFormSchema.parse({ ...baseFormValues, user_type: undefined });
+    expect(values.user_type).toBe('automatic');
+    expect(buildRegistrationPayload(values, { includePersonalDetails: false })).not.toHaveProperty('workspace_role');
+    expect(staffFormSchema.safeParse(values).success).toBe(false);
+    expect(buildRegistrationPayload(baseFormValues)).not.toHaveProperty('workspace_role');
+  });
+
   it('requires practitioner credentials for doctor role', () => {
     const result = staffFormSchema.safeParse({
       ...baseFormValues,

@@ -1,3 +1,4 @@
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
@@ -22,7 +23,7 @@ const ENTRY_CONFIG = {
     nodeClass: 'timeline-node-sky',
   },
   allergy: {
-    icon: Activity,
+    icon: AlertTriangle,
     label: 'Allergy',
     color: 'rose',
     nodeClass: 'timeline-node-rose',

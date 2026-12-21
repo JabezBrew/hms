@@ -1,8 +1,16 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { isRustV2ApiMode } from "@/lib/api/v2/runtime";
+
+const nursingCommands = new Set([
+  'fluids', 'fluid_balance', 'record_fluids', 'medication_history', 'mar', 'treatment_sheet',
+]);
 
 function handleChronicleRouteAction({
   actionParam,
+  awaitingStartup,
+  canViewNursingClinical,
+  currentTreatmentAdmissionId,
   admissionParam,
   advisoryParam,
   canUseStandaloneClinicalWorkflows,
@@ -26,6 +34,15 @@ function handleChronicleRouteAction({
     return;
   }
   const action = actionParam || defaultAction;
+  if (nursingCommands.has(action) && isRustV2ApiMode()) {
+    if (awaitingStartup) return;
+    // A URL can select the current admission, never grant access to a different one.
+    if (canViewNursingClinical !== true || (action === 'treatment_sheet'
+      && (!currentTreatmentAdmissionId || (admissionParam && admissionParam !== currentTreatmentAdmissionId)))) {
+      if (actionParam || admissionParam) clearQueryParams();
+      return;
+    }
+  }
   if (action === 'medical_discharge_summary') {
     if (medicalSummaryCase && visitParam) {
       openChronicleWorkspace('note', { noteDraft: {
@@ -91,7 +108,7 @@ function handleChronicleRouteAction({
     openChronicleWorkspace('prescription');
     if (actionParam) clearQueryParams();
   } else if (action === 'treatment_sheet') {
-    const admissionId = admissionParam
+    const admissionId = isRustV2ApiMode() ? currentTreatmentAdmissionId : admissionParam
       || patient?.local_data?.current_admission_id
       || patient?.current_admission_id;
 

@@ -8,10 +8,10 @@ import { cn } from '@/lib/utils';
 
 const METRIC_ACCENTS = {
   neutral: 'text-foreground',
-  rose: 'text-rose-700 dark:text-rose-300',
-  amber: 'text-amber-700 dark:text-amber-300',
-  emerald: 'text-emerald-600',
-  sky: 'text-sky-700 dark:text-sky-300',
+  rose: 'text-[var(--chronicle-rose-foreground)]',
+  amber: 'text-[var(--chronicle-amber-foreground)]',
+  emerald: 'text-[var(--chronicle-emerald-foreground)]',
+  sky: 'text-[var(--chronicle-sky-foreground)]',
 };
 
 function Metric({ icon: Icon, label, value, accent }) {

@@ -706,6 +706,26 @@ impl CareService {
         }))
     }
 
+    pub async fn upcoming_appointments(
+        &self,
+        ctx: &hms_access::RequestContext,
+    ) -> Result<ObjectResponse<hms_domain::care::UpcomingAppointments>, ApiError> {
+        require_workflow_list_access(ctx, self.facility_id(), PermissionCode::AppointmentView)?;
+        let upcoming = hms_db::care::upcoming_appointments(
+            self.state.background_pool(),
+            self.facility_id(),
+            ctx.user_id,
+        )
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "upcoming_appointments_failed",
+                "Upcoming appointments could not be loaded.",
+            )
+        })?;
+        Ok(object(upcoming))
+    }
+
     pub async fn list_appointments(
         &self,
         ctx: &hms_access::RequestContext,

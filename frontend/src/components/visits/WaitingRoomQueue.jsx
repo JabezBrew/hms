@@ -5,6 +5,12 @@ import { useNavigate } from 'react-router-dom';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/lib/auth';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canManageAppointments } from '@/features/appointments/access';
+import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess';
+import { userHasCapability } from '@/shared/lib/access';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { useWaitingRoom, useVisitActions } from '@/hooks/useVisitQueries';
 import { waitingRoomGroups } from '@/features/clinics/waitingRoomGroups';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -15,14 +21,18 @@ function getVisitPatientId(visit) {
   return visit?.patient_id || visit?.patientId || null;
 }
 
-function VisitPatientButton({ visit, onPatientClick }) {
+function VisitPatientButton({ visit, onPatientClick, canOpenChart, canOpenProfile }) {
   const navigate = useNavigate();
   const target = getVisitPatientId(visit) || visit.patient;
   const patientId = typeof target === 'string' && target ? target : null;
-  const intent = useChronicleIntent(patientId, Boolean(patientId && !onPatientClick), { patientAlias: true });
+  const intent = useChronicleIntent(patientId, Boolean(patientId && canOpenChart && !onPatientClick), { patientAlias: true });
+  const label = <>{visit.queue_number != null ? `#${visit.queue_number} ` : ''}{visit.patient_name}</>;
+  if (!onPatientClick && (!patientId || (!canOpenChart && !canOpenProfile))) {
+    return <span className="font-medium [overflow-wrap:anywhere]">{label}</span>;
+  }
   const open = () => {
     if (onPatientClick) return onPatientClick(visit);
-    if (!patientId) return;
+    if (!canOpenChart) return navigate(`/patients/${encodeURIComponent(patientId)}/profile`);
     const query = visit.encounter_id ? `?${new URLSearchParams({ visit: visit.encounter_id })}` : '';
     navigate(`/patients/${encodeURIComponent(patientId)}${query}`);
   };
@@ -34,7 +44,7 @@ function VisitPatientButton({ visit, onPatientClick }) {
       onClick={open}
       {...intent}
     >
-      {visit.queue_number != null ? `#${visit.queue_number} ` : ''}{visit.patient_name}
+      {label}
     </button>
   );
 }
@@ -83,6 +93,14 @@ export function WaitingRoomQueueContent({
   const { callPatient, startConsultation, markNoShow } = useVisitActions();
   const [checkoutEncounterId, setCheckoutEncounterId] = useState(null);
 
+  const { user } = useAuth();
+  const rust = isRustV2ApiMode();
+  const canManageQueue = !rust || canManageAppointments(user);
+  const canChart = !rust || patientAliasOpensChronicle(user);
+  const canOpenProfile = rust && canAccessPath(user, '/patients/:id/profile');
+  const canStartConsultation = !rust || (canChart && userHasCapability(user, 'encounter.manage'));
+  const canRecordVitals = !rust || (canChart && user?.accessContext?.features?.includes('nursing') && userHasCapability(user, 'nursing.task.manage'));
+  const canAddNote = !rust || (canChart && user?.accessContext?.features?.includes('encounters') && userHasCapability(user, 'clinical_documentation.manage'));
   const { waiting, called, readyCheckout } = groups;
 
   const getClinicalActions = (visit) => {
@@ -90,13 +108,13 @@ export function WaitingRoomQueueContent({
     const notePath = patientChronicleActionPath(visit, 'add_note');
 
     return [
-      {
+      canRecordVitals && {
         label: 'Record Vitals',
         variant: 'outline',
         onClick: () => vitalsPath && navigate(vitalsPath),
         disabled: !vitalsPath,
       },
-      {
+      canAddNote && {
         label: 'Add Note',
         variant: 'outline',
         onClick: () => notePath && navigate(notePath),
@@ -111,13 +129,13 @@ export function WaitingRoomQueueContent({
     if (visit.visit_status === 'waiting') {
       return [
         ...getClinicalActions(visit),
-        {
+        canManageQueue && {
           label: 'Room Patient',
           variant: 'default',
           onClick: () => callPatient.mutate(getVisitActionId(visit)),
           disabled: callPatient.isPending || !getVisitActionId(visit),
         },
-        {
+        canManageQueue && {
           label: 'No Show',
           variant: 'outline',
           onClick: () => markNoShow.mutate(getVisitActionId(visit)),
@@ -129,13 +147,13 @@ export function WaitingRoomQueueContent({
     if (visit.visit_status === 'called') {
       return [
         ...getClinicalActions(visit),
-        {
+        canStartConsultation && {
           label: 'Start Consultation',
           variant: 'default',
           onClick: () => startConsultation.mutate(getVisitActionId(visit)),
           disabled: startConsultation.isPending || !getVisitActionId(visit),
         },
-        {
+        canManageQueue && {
           label: 'No Show',
           variant: 'outline',
           onClick: () => markNoShow.mutate(getVisitActionId(visit)),
@@ -147,7 +165,7 @@ export function WaitingRoomQueueContent({
     if (visit.visit_status === 'ready_checkout') {
       return [
         ...getClinicalActions(visit),
-        {
+        canManageQueue && {
           label: 'Checkout',
           variant: 'default',
           onClick: () => setCheckoutEncounterId(getVisitActionId(visit)),
@@ -212,7 +230,7 @@ export function WaitingRoomQueueContent({
             <div className="divide-y">
               {visits.map((visit) => {
                 const code = visit.patient_mrn || visit.patient_code || visit.patient_identifier;
-                const actions = getActions(visit);
+                const actions = getActions(visit).filter(Boolean);
                 return (
                   <article
                     key={getVisitActionId(visit)}
@@ -222,7 +240,7 @@ export function WaitingRoomQueueContent({
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-baseline gap-x-2">
-                        <VisitPatientButton visit={visit} onPatientClick={onPatientClick} />
+                        <VisitPatientButton visit={visit} onPatientClick={onPatientClick} canOpenChart={canChart} canOpenProfile={canOpenProfile} />
                         {code && <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{code}</span>}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

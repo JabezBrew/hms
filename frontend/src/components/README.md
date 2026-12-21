@@ -21,18 +21,16 @@ Scope: shared components, legacy product components, Chronicle components, and U
 | `laboratory/` | lab order, specimen, result entry/viewer, catalog UI. |
 | `nursing/` | vitals, treatment sheet, MAR, alerts, monitoring UI. |
 | `wards/` | ward/bed/section/admission UI. |
-| `encounters/` | encounter detail/form/workspace UI. |
-| `encounter/` | encounter editor primitives such as smart notes and review of systems. |
-| `patients/`, `patient/` | patient registry/detail/context/header components outside the Chronicle workspace. |
+| `encounters/` | encounter details, forms and Chronicle links. |
+| `patients/` | patient registry and demographic components. |
 | `pharmacy/` | pharmacy queue and dispensing workflow UI. |
 | `physician/` | physician-facing reusable workflow UI. |
 | `visits/` | visit status, waiting room, triage assignment, and checkout UI. |
 | `facilities/`, `organization/`, `staff/` | facility required panels, org/unit badges, staff forms, assignments, and activity views. |
 | `reports/` | ward occupancy chart/report components. |
-| `ordering/` | sentence-builder/order authoring primitives. |
 | `settings/`, `session-timeout`, `readonly/` | account settings, timeout warning behavior, and read-only banners. |
 | `interop/`, `consent/`, `referrals/` | record receipt, consent sharing, and referral UI. |
-| `clinical-notes/`, `charts/`, `drug-safety/`, `registration/`, `workflow/` | domain-specific reusable UI. |
+| `clinical-notes/`, `charts/`, `drug-safety/`, `registration/` | domain-specific reusable UI. |
 | `tests/`, `__tests__/` | component-level test support and specs. |
 
 ## Invariants

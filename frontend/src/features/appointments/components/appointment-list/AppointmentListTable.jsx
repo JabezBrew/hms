@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { isScheduled } from '../appointmentStatus';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,10 +14,13 @@ import {
 } from './appointmentListUtils';
 
 export function AppointmentListTable({
+  rustV2Mode,
   appointments,
   canOpenContext,
   onOpenPatientContext,
   onViewAppointment,
+  onReschedule,
+  editorOpen,
 }) {
   const appointmentColumns = useMemo(() => ([
     {
@@ -80,19 +84,35 @@ export function AppointmentListTable({
               appointment.appointmentType?.coding?.[0]?.display ||
               'General'}
           </p>
-          <p className="truncate text-xs text-muted-foreground">
-            {appointment.comment || appointment.reason_code?.[0]?.text}
-          </p>
+          {!rustV2Mode && (
+            <p className="truncate text-xs text-muted-foreground">
+              {appointment.comment || appointment.reason_code?.[0]?.text}
+            </p>
+          )}
         </div>
       ),
     },
     {
       key: 'actions',
       header: '',
-      width: canOpenContext ? '152px' : '80px',
+      width: (canOpenContext ? 152 : 80) + (onReschedule ? 102 : 0) + 'px',
       render: (appointment) => (
         <div className="flex items-center justify-end gap-2">
-          {canOpenContext && (
+          {onReschedule && isScheduled(appointment) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 px-2 text-xs"
+              disabled={editorOpen}
+              onClick={event => {
+                event.stopPropagation();
+                onReschedule(appointment.id);
+              }}
+            >
+              Reschedule
+            </Button>
+          )}
+          {canOpenContext && (!rustV2Mode || appointment.patient_id) && (
             <Button
               variant="ghost"
               size="sm"
@@ -102,7 +122,7 @@ export function AppointmentListTable({
                 onOpenPatientContext(appointment);
               }}
             >
-              Patient
+              {rustV2Mode ? 'Profile' : 'Patient'}
             </Button>
           )}
           <Button
@@ -119,7 +139,7 @@ export function AppointmentListTable({
         </div>
       ),
     },
-  ]), [canOpenContext, onOpenPatientContext, onViewAppointment]);
+  ]), [canOpenContext, onOpenPatientContext, onViewAppointment, onReschedule, editorOpen, rustV2Mode]);
 
   return (
     <VirtualizedTable

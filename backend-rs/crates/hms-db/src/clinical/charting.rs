@@ -1,4 +1,4 @@
-//! Facility-scoped configurable chart workflow. Scalar chart entries keep their own store.
+//! Patient monitoring. Native measurements remain in their original stores.
 use chrono::{DateTime, Utc};
 use hms_domain::charting::*;
 use hms_domain::deployment::FeatureKey;
@@ -218,153 +218,12 @@ fn template((id, version, active, schema, published_at): TemplateRow) -> Publish
     }
 }
 
-pub async fn list_templates(
-    pool: &PgPool,
-    mut actor: ChartActor,
-    cursor: Option<ClinicalCursor>,
-    limit: i64,
-    active_only: bool,
-) -> anyhow::Result<Vec<ChartTemplateChoice>> {
-    let mut tx = begin(pool, &mut actor, None).await?;
-    let mut q = QueryBuilder::new("SELECT t.id,v.version,v.active,v.schema->>'title',v.scope,v.published_at FROM configured_chart_templates t JOIN configured_chart_template_versions v ON (v.facility_id,v.template_id,v.version)=(t.facility_id,t.id,t.current_version) WHERE t.facility_id=");
-    q.push_bind(actor.identity.facility_id);
-    if active_only {
-        q.push(" AND v.active");
-    }
-    page(&mut q, "t.published_at", "t.id", cursor, limit);
-    let rows: Vec<(Uuid, i32, bool, String, String, DateTime<Utc>)> =
-        q.build_query_as().fetch_all(&mut *tx).await?;
-    let rows = rows
-        .into_iter()
-        .map(|(id, version, active, title, scope, published_at)| {
-            Ok(ChartTemplateChoice {
-                id,
-                version,
-                active,
-                title,
-                scope: codec::decode(&scope)?,
-                published_at,
-            })
-        })
-        .collect::<anyhow::Result<_>>()?;
-    finish(tx, &actor).await?;
-    Ok(rows)
-}
-
-pub async fn get_template(
-    pool: &PgPool,
-    mut actor: ChartActor,
-    id: Uuid,
-    version: Option<i32>,
-) -> anyhow::Result<PublishedChartTemplate> {
-    let mut tx = begin(pool, &mut actor, None).await?;
-    let row: TemplateRow = sqlx::query_as("SELECT t.id,v.version,v.active,v.schema,v.published_at FROM configured_chart_templates t JOIN configured_chart_template_versions v ON (v.facility_id,v.template_id,v.version)=(t.facility_id,t.id,COALESCE($3,t.current_version)) WHERE t.facility_id=$1 AND t.id=$2")
-        .bind(actor.identity.facility_id).bind(id).bind(version).fetch_optional(&mut *tx).await?
-        .ok_or(ChartError::Missing)?;
-    finish(tx, &actor).await?;
-    Ok(template(row))
-}
-
-pub async fn publication_receipt(
-    pool: &PgPool,
-    mut actor: ChartActor,
-    request: Uuid,
-) -> anyhow::Result<ChartTemplatePublicationReceipt> {
-    let mut tx = begin(pool, &mut actor, None).await?;
-    let row: TemplateRow = sqlx::query_as(
-        "SELECT template_id,version,active,schema,published_at
-         FROM configured_chart_template_versions
-         WHERE facility_id=$1 AND published_by=$2 AND client_request_id=$3",
-    )
-    .bind(actor.identity.facility_id)
-    .bind(actor.identity.user_id)
-    .bind(request)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ChartError::Missing)?;
-    let receipt = ChartTemplatePublicationReceipt {
-        client_request_id: request,
-        published_by_user_id: actor.identity.user_id,
-        template: template(row),
-    };
-    finish(tx, &actor).await?;
-    Ok(receipt)
-}
-
-pub async fn publish(
-    pool: &PgPool,
-    mut actor: ChartActor,
-    id: Uuid,
-    input: PublishChartTemplate,
-) -> anyhow::Result<PublishedChartTemplate> {
-    validate_chart_schema(&input.schema).map_err(ChartError::Invalid)?;
-    if id.is_nil()
-        || input.client_request_id.is_nil()
-        || input.expected_version < 0
-        || serde_json::to_vec(&input.schema)?.len() > 48_000
-    {
-        return Err(
-            ChartError::Invalid("The chart definition or request reference is invalid.").into(),
-        );
-    }
-    let next = input
-        .expected_version
-        .checked_add(1)
-        .ok_or(ChartError::Conflict)?;
-    let mut tx = begin(pool, &mut actor, None).await?;
-    let facility = actor.identity.facility_id;
-    let user = actor.identity.user_id;
-    let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-        .fetch_one(&mut *tx)
-        .await?;
-    let saved: Option<TemplateRow> = sqlx::query_as("SELECT template_id,version,active,schema,published_at FROM configured_chart_template_versions WHERE facility_id=$1 AND published_by=$2 AND client_request_id=$3")
-        .bind(facility).bind(user).bind(input.client_request_id).fetch_optional(&mut *tx).await?;
-    if let Some(saved) = saved {
-        if saved.0 != id
-            || saved.1 != next
-            || saved.2 != input.active
-            || serde_json::to_value(&saved.3 .0)? != serde_json::to_value(&input.schema)?
-        {
-            return Err(ChartError::Conflict.into());
-        }
-        finish(tx, &actor).await?;
-        return Ok(template(saved));
-    }
-    let changed = if input.expected_version == 0 {
-        sqlx::query("INSERT INTO configured_chart_templates(facility_id,id,current_version,published_at) VALUES($1,$2,1,$3) ON CONFLICT DO NOTHING")
-            .bind(facility).bind(id).bind(now).execute(&mut *tx).await?
-    } else {
-        sqlx::query("UPDATE configured_chart_templates SET current_version=$3,published_at=$4 WHERE facility_id=$1 AND id=$2 AND current_version=$5")
-            .bind(facility).bind(id).bind(next).bind(now).bind(input.expected_version).execute(&mut *tx).await?
-    };
-    if changed.rows_affected() != 1 {
-        return Err(ChartError::Conflict.into());
-    }
-    sqlx::query("INSERT INTO configured_chart_template_versions(facility_id,template_id,version,scope,active,schema,published_at,published_by,client_request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-        .bind(facility).bind(id).bind(next).bind(codec::encode(input.schema.scope)?).bind(input.active)
-        .bind(Json(&input.schema)).bind(now).bind(user).bind(input.client_request_id).execute(&mut *tx).await?;
-    audit(
-        &mut tx,
-        &actor,
-        id,
-        "configured_chart_template",
-        "configured_chart.template.published",
-    )
-    .await?;
-    finish(tx, &actor).await?;
-    Ok(PublishedChartTemplate {
-        id,
-        version: next,
-        active: input.active,
-        schema: input.schema,
-        published_at: now,
-    })
-}
-
 const ASSIGNMENT_JOIN: &str = " FROM configured_chart_assignments a JOIN configured_chart_template_versions v ON (v.facility_id,v.template_id,v.version)=(a.facility_id,a.template_id,a.template_version) WHERE a.facility_id=";
 
 #[derive(FromRow)]
 struct AssignmentRow {
+    initial_interval_minutes: Option<i32>,
+    interval_minutes: Option<i32>,
     id: Uuid,
     patient_id: Uuid,
     encounter_id: Option<Uuid>,
@@ -386,6 +245,9 @@ impl AssignmentRow {
         version: i32,
         status: ChartAssignmentStatus,
     ) -> anyhow::Result<ChartAssignment> {
+        if version == 1 {
+            self.interval_minutes = self.initial_interval_minutes;
+        }
         self.version = version;
         self.status = status.as_str().into();
         self.dto()
@@ -393,6 +255,7 @@ impl AssignmentRow {
 
     fn original_assignment_input(&self) -> AssignChart {
         AssignChart {
+            interval_minutes: self.initial_interval_minutes,
             id: self.id,
             template_id: self.template_id,
             template_version: self.template_version,
@@ -403,6 +266,7 @@ impl AssignmentRow {
 
     fn dto(self) -> anyhow::Result<ChartAssignment> {
         Ok(ChartAssignment {
+            interval_minutes: self.interval_minutes,
             id: self.id,
             patient_id: self.patient_id,
             encounter_id: self.encounter_id,
@@ -429,7 +293,7 @@ async fn find_assignment(
     id: Uuid,
     for_update: bool,
 ) -> anyhow::Result<Option<AssignmentRow>> {
-    let mut q = QueryBuilder::new("SELECT a.id,a.patient_id,a.encounter_id,a.admission_id,a.template_id,a.template_version,v.schema,v.active,v.published_at,a.status,a.version,a.created_at,a.created_by");
+    let mut q = QueryBuilder::new("SELECT a.initial_interval_minutes,a.interval_minutes,a.id,a.patient_id,a.encounter_id,a.admission_id,a.template_id,a.template_version,v.schema,v.active,v.published_at,a.status,a.version,a.created_at,a.created_by");
     q.push(ASSIGNMENT_JOIN)
         .push_bind(facility)
         .push(" AND a.patient_id=")
@@ -451,7 +315,10 @@ pub async fn list_assignments(
     limit: i64,
 ) -> anyhow::Result<Vec<ChartAssignmentChoice>> {
     let mut tx = begin(pool, &mut actor, Some(patient)).await?;
-    let mut q = QueryBuilder::new("SELECT a.id,a.template_id,a.template_version,v.schema->>'title',a.status,a.version,a.created_at");
+    let mut q = QueryBuilder::new("SELECT a.id,a.template_id,a.template_version,v.schema->>'title',a.status,a.version,a.created_at,a.interval_minutes,
+        (SELECT o.measured_at FROM configured_chart_observations o
+         WHERE o.facility_id=a.facility_id AND o.patient_id=a.patient_id AND o.assignment_id=a.id
+         ORDER BY o.measured_at DESC,o.id DESC LIMIT 1)");
     q.push(ASSIGNMENT_JOIN)
         .push_bind(actor.identity.facility_id)
         .push(" AND a.patient_id=")
@@ -469,13 +336,34 @@ pub async fn list_assignments(
         AssignmentScope::All => {}
     }
     page(&mut q, "a.created_at", "a.id", cursor, limit);
-    let rows: Vec<(Uuid, Uuid, i32, String, String, i32, DateTime<Utc>)> =
-        q.build_query_as().fetch_all(&mut *tx).await?;
+    let rows: Vec<(
+        Uuid,
+        Uuid,
+        i32,
+        String,
+        String,
+        i32,
+        DateTime<Utc>,
+        Option<i32>,
+        Option<DateTime<Utc>>,
+    )> = q.build_query_as().fetch_all(&mut *tx).await?;
     let rows = rows
         .into_iter()
         .map(
-            |(id, template_id, template_version, title, status, version, created_at)| {
+            |(
+                id,
+                template_id,
+                template_version,
+                title,
+                status,
+                version,
+                created_at,
+                interval_minutes,
+                last_measured_at,
+            )| {
                 Ok(ChartAssignmentChoice {
+                    interval_minutes,
+                    last_measured_at,
                     id,
                     template_id,
                     template_version,
@@ -562,6 +450,13 @@ async fn require_current_context(
     Ok(())
 }
 
+fn valid_interval(minutes: Option<i32>) -> bool {
+    matches!(
+        minutes,
+        Some(0 | 15 | 30 | 60 | 120 | 240 | 360 | 480 | 720 | 1440)
+    )
+}
+
 pub async fn assign(
     pool: &PgPool,
     mut actor: ChartActor,
@@ -575,6 +470,7 @@ pub async fn assign(
     let facility = actor.identity.facility_id;
     if let Some(saved) = find_assignment(&mut tx, facility, patient, input.id, true).await? {
         if saved.created_by != actor.identity.user_id
+            || saved.initial_interval_minutes != input.interval_minutes
             || (
                 saved.template_id,
                 saved.template_version,
@@ -594,17 +490,19 @@ pub async fn assign(
         finish(tx, &actor).await?;
         return Ok(result);
     }
-    let scope: String = sqlx::query_scalar("SELECT v.scope FROM configured_chart_templates t JOIN configured_chart_template_versions v ON (v.facility_id,v.template_id,v.version)=(t.facility_id,t.id,t.current_version) WHERE t.facility_id=$1 AND t.id=$2 AND t.current_version=$3 AND v.active FOR SHARE OF t")
-        .bind(facility).bind(input.template_id).bind(input.template_version).fetch_optional(&mut *tx).await?.ok_or(ChartError::Missing)?;
-    if !matches!(
-        (scope.as_str(), input.encounter_id, input.admission_id),
-        ("patient", None, None) | ("encounter", Some(_), None) | ("admission", None, Some(_))
-    ) {
-        return Err(ChartError::Invalid(
-            "The selected care context does not match the chart template.",
-        )
-        .into());
+    let schema = monitoring::definition(input.template_id).ok_or(ChartError::Missing)?;
+    if input.template_version != 1 || !valid_interval(input.interval_minutes) {
+        return Err(ChartError::Invalid("Choose a monitoring frequency.").into());
     }
+    if !matches!(
+        (schema.scope, input.encounter_id, input.admission_id),
+        (ChartScope::Encounter, Some(_), None) | (ChartScope::Admission, None, Some(_))
+    ) {
+        return Err(
+            ChartError::Invalid("Choose the current visit or admission for this chart.").into(),
+        );
+    }
+    let scope = codec::encode(schema.scope)?;
     authority.retain_ward(&mut actor, input.admission_id);
     require_current_context(
         &mut tx,
@@ -615,9 +513,51 @@ pub async fn assign(
         None,
     )
     .await?;
-    sqlx::query("INSERT INTO configured_chart_assignments(facility_id,id,patient_id,template_id,template_version,scope,encounter_id,admission_id,status,version,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',1,$9)")
-        .bind(facility).bind(input.id).bind(patient).bind(input.template_id).bind(input.template_version).bind(scope).bind(input.encounter_id).bind(input.admission_id).bind(actor.identity.user_id)
+    // The definition is compiled into this release. No user-supplied schema
+    // or previously published facility chart can become a new assignment.
+    let inserted = sqlx::query(
+        "INSERT INTO configured_chart_templates(facility_id,id,current_version)
+        VALUES ($1,$2,1) ON CONFLICT DO NOTHING",
+    )
+    .bind(facility)
+    .bind(input.template_id)
+    .execute(&mut *tx)
+    .await?;
+    if inserted.rows_affected() == 1 {
+        sqlx::query(
+            "INSERT INTO configured_chart_template_versions
+            (facility_id,template_id,version,scope,active,schema,published_at)
+            VALUES($1,$2,1,$3,true,$4,clock_timestamp())",
+        )
+        .bind(facility)
+        .bind(input.template_id)
+        .bind(&scope)
+        .bind(Json(&schema))
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM configured_chart_template_versions
+            WHERE facility_id=$1 AND template_id=$2 AND version=1 AND published_by IS NULL
+            AND active AND scope=$3 AND schema=$4)",
+        )
+        .bind(facility)
+        .bind(input.template_id)
+        .bind(&scope)
+        .bind(Json(&schema))
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Err(ChartError::Conflict.into());
+        }
+    }
+    let created=sqlx::query("INSERT INTO configured_chart_assignments(facility_id,id,patient_id,template_id,template_version,scope,encounter_id,admission_id,status,version,created_by,initial_interval_minutes,interval_minutes)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',1,$9,$10,$10) ON CONFLICT DO NOTHING")
+        .bind(facility).bind(input.id).bind(patient).bind(input.template_id).bind(input.template_version).bind(scope).bind(input.encounter_id).bind(input.admission_id).bind(actor.identity.user_id).bind(input.interval_minutes)
         .execute(&mut *tx).await?;
+    if created.rows_affected() != 1 {
+        return Err(ChartError::Conflict.into());
+    }
     audit(
         &mut tx,
         &actor,
@@ -679,7 +619,18 @@ pub async fn change_assignment(
         return Ok(result);
     }
     let status: ChartAssignmentStatus = codec::decode(&source.status)?;
-    if source.version != input.expected_version || !status.allows(input.status) {
+    let reschedule = input.interval_minutes.is_some();
+    if reschedule
+        && (source.initial_interval_minutes.is_none()
+            || status != ChartAssignmentStatus::Active
+            || input.status != status
+            || !valid_interval(input.interval_minutes))
+    {
+        return Err(
+            ChartError::Invalid("Only an active monitoring plan can be rescheduled.").into(),
+        );
+    }
+    if source.version != input.expected_version || (!reschedule && !status.allows(input.status)) {
         return Err(ChartError::Conflict.into());
     }
     authority.retain_ward(&mut actor, source.admission_id);
@@ -699,19 +650,20 @@ pub async fn change_assignment(
     }
     let encoded = input.status.as_str();
     sqlx::query(
-        "UPDATE configured_chart_assignments SET status=$4,version=version+1
+        "UPDATE configured_chart_assignments SET status=$4,version=version+1,interval_minutes=COALESCE($5,interval_minutes)
          WHERE facility_id=$1 AND patient_id=$2 AND id=$3",
     )
     .bind(facility)
     .bind(patient)
     .bind(id)
     .bind(encoded)
+    .bind(input.interval_minutes)
     .execute(&mut *tx)
     .await?;
     let saved: AssignmentChangeRow = sqlx::query_as(
         "INSERT INTO configured_chart_assignment_changes(facility_id,client_request_id,patient_id,assignment_id,
-            expected_version,status,changed_by,discontinuation_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-         RETURNING assignment_id,expected_version,status,changed_by,changed_at,discontinuation_reason",
+            expected_version,status,changed_by,discontinuation_reason,interval_minutes,result_interval_minutes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         RETURNING assignment_id,expected_version,status,changed_by,changed_at,discontinuation_reason,interval_minutes,result_interval_minutes",
     )
     .bind(facility)
     .bind(input.client_request_id)
@@ -721,6 +673,8 @@ pub async fn change_assignment(
     .bind(encoded)
     .bind(actor.identity.user_id)
     .bind(input.discontinuation_reason)
+    .bind(input.interval_minutes)
+    .bind(input.interval_minutes.or(source.interval_minutes))
     .fetch_one(&mut *tx)
     .await?;
     audit(
@@ -738,6 +692,8 @@ pub async fn change_assignment(
 
 #[derive(FromRow)]
 struct AssignmentChangeRow {
+    interval_minutes: Option<i32>,
+    result_interval_minutes: Option<i32>,
     assignment_id: Uuid,
     expected_version: i32,
     status: String,
@@ -749,6 +705,7 @@ struct AssignmentChangeRow {
 impl AssignmentChangeRow {
     fn original_input(&self, client_request_id: Uuid) -> anyhow::Result<ChangeChartAssignment> {
         Ok(ChangeChartAssignment {
+            interval_minutes: self.interval_minutes,
             client_request_id,
             expected_version: self.expected_version,
             status: codec::decode(&self.status)?,
@@ -763,6 +720,7 @@ impl AssignmentChangeRow {
             .checked_add(1)
             .ok_or(ChartError::Conflict)?;
         let mut result = assignment.original_result(version, status)?;
+        result.interval_minutes = self.result_interval_minutes;
         result.discontinuation =
             (status == ChartAssignmentStatus::Discontinued).then(|| ChartDiscontinuation {
                 reason: self.discontinuation_reason,
@@ -780,7 +738,7 @@ async fn read_assignment_change(
     request: Uuid,
 ) -> anyhow::Result<Option<AssignmentChangeRow>> {
     Ok(sqlx::query_as(
-        "SELECT assignment_id,expected_version,status,changed_by,changed_at,discontinuation_reason
+        "SELECT assignment_id,expected_version,status,changed_by,changed_at,discontinuation_reason,interval_minutes,result_interval_minutes
          FROM configured_chart_assignment_changes
          WHERE facility_id=$1 AND patient_id=$2 AND client_request_id=$3",
     )
@@ -832,6 +790,12 @@ pub async fn record_observation(
     let source = find_assignment(&mut tx, facility, patient, assignment, true)
         .await?
         .ok_or(ChartError::Missing)?;
+    if source.initial_interval_minutes.is_some() && monitoring::native(source.template_id) {
+        return Err(ChartError::Invalid(
+            "Record this reading in the original observation workflow.",
+        )
+        .into());
+    }
     let evaluated =
         evaluate_chart_values(&source.schema.0, input.values).map_err(ChartError::Invalid)?;
     let existing: Option<ObservationRow> = sqlx::query_as("SELECT id,assignment_id,assignment_version,measured_at,observation_values,critical_fields,recorded_by,recorded_at FROM configured_chart_observations WHERE facility_id=$1 AND patient_id=$2 AND assignment_id=$3 AND id=$4")
@@ -970,7 +934,7 @@ pub async fn command_receipt(
         }
         ChartCommandKind::Transition => {
             let saved: AssignmentChangeRow = sqlx::query_as(
-                "SELECT assignment_id,expected_version,status,changed_by,changed_at,discontinuation_reason
+                "SELECT assignment_id,expected_version,status,changed_by,changed_at,discontinuation_reason,interval_minutes,result_interval_minutes
                  FROM configured_chart_assignment_changes
                  WHERE facility_id=$1 AND patient_id=$2 AND client_request_id=$3 AND changed_by=$4",
             )

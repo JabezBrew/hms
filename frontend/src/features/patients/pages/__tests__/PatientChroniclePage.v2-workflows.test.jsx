@@ -16,10 +16,10 @@ import { authorizationIdentity } from '@/shared/lib/authorizationScope'
 import { inputDigest, redactedIntent } from '@/features/referrals/consultations/model'
 import { actorId, at, context as consultationContext, facilityId, link, linked, patientId, referralId, selected } from '@/features/referrals/consultations/__tests__/fixtures'
 import { createClockHarness, json as clockJson } from '@/features/laboratory/ordered-definition/__tests__/clockHarness'
-import { buildChronicleWorkspaceProps } from '../../chronicle/workspaceRegistry'
+import { buildChronicleWorkspaceProps, canMountChronicleWorkspace } from '../../chronicle/workspaceRegistry'
 
 const authState = vi.hoisted(() => ({ user: null }));
-const realHookState = vi.hoisted(() => ({ enabled: false }));
+const realHookState = vi.hoisted(() => ({ enabled: false, hero: false }));
 let realChronicleHarness;
 const patientHookState = vi.hoisted(() => ({
   data: {
@@ -217,24 +217,31 @@ vi.mock('@/features/ward-board/hooks', () => ({
   useWardBoard: () => ({ isFetchedAfterMount: true, data: { results: [] } }),
 }))
 
-vi.mock('@/components/chronicle/PatientIdentityHero', () => ({
-  default: ({ accessControls, onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe, onShareRecord, onReceiveRecord, onOrderLabs }) => (
-    <div>
-      {accessControls}
-      <span data-testid="ask-chronicle-action">{String(Boolean(onAskChronicle))}</span>
-      <span data-testid="ward-round-action">{String(Boolean(onStartWardRound))}</span>
-      <span data-testid="preview-template-action">{String(Boolean(onPreviewNoteTemplate))}</span>
-      {onAddNote && <button type="button" onClick={onAddNote}>Add Note</button>}
-      <span data-testid="note-action">{String(Boolean(onAddNote))}</span>
-      <span data-testid="vitals-action">{String(Boolean(onRecordVitals))}</span>
-      <span data-testid="prescribe-action">{String(Boolean(onPrescribe))}</span>
-      {onOrderLabs && <button type="button" onClick={onOrderLabs}>Order labs</button>}
-      <span data-testid="discharge-action">{String(Boolean(onStartDischarge))}</span>
-      <span data-testid="share-record-action">{String(Boolean(onShareRecord))}</span>
-      <span data-testid="receive-record-action">{String(Boolean(onReceiveRecord))}</span>
-    </div>
-  ),
-}))
+vi.mock('@/components/chronicle/PatientIdentityHero', async (importOriginal) => {
+  const { default: Hero } = await importOriginal()
+  return {
+    default: (props) => {
+      if (realHookState.hero) return <Hero {...props} />
+      const { accessControls, onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe, onShareRecord, onReceiveRecord, onOrderLabs } = props
+      return (
+        <div>
+          {accessControls}
+          <span data-testid="ask-chronicle-action">{String(Boolean(onAskChronicle))}</span>
+          <span data-testid="ward-round-action">{String(Boolean(onStartWardRound))}</span>
+          <span data-testid="preview-template-action">{String(Boolean(onPreviewNoteTemplate))}</span>
+          {onAddNote && <button type="button" onClick={onAddNote}>Add Note</button>}
+          <span data-testid="note-action">{String(Boolean(onAddNote))}</span>
+          <span data-testid="vitals-action">{String(Boolean(onRecordVitals))}</span>
+          <span data-testid="prescribe-action">{String(Boolean(onPrescribe))}</span>
+          {onOrderLabs && <button type="button" onClick={onOrderLabs}>Order labs</button>}
+          <span data-testid="discharge-action">{String(Boolean(onStartDischarge))}</span>
+          <span data-testid="share-record-action">{String(Boolean(onShareRecord))}</span>
+          <span data-testid="receive-record-action">{String(Boolean(onReceiveRecord))}</span>
+        </div>
+      )
+    },
+  }
+})
 
 vi.mock('@/features/patients/components/ChronicleWorkspaceHost', () => ({
   default: (props) => {
@@ -325,6 +332,7 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     realHookState.enabled = false
+    realHookState.hero = false
     realChronicleHarness = null
     authState.user = { id: 'synthetic-clinician', role: 'admin', user_type: 'doctor', facilityCode: 'HMS', adminAccess: { capabilities: ['clinical_documentation.view', 'clinical_documentation.manage', 'nursing.task.manage'] }, accessContext: { facility_id: 'synthetic-facility', active_profile: 'hospital', session_version: 1, permission_version: 1, features: ['encounters', 'nursing'], patient_visibility: ['demographics', 'clinical_summary', 'full_clinical'] } }
     chronicleHookState.calls = []
@@ -515,12 +523,33 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     const chroniclePage = chronicleRow?.parentElement
 
     expect(summaryBoundary).toHaveClass('lg:sticky', 'chronicle-sticky-pane')
-    expect(summaryColumn).toHaveClass('lg:self-stretch', 'lg:[contain:size]')
+    expect(summaryColumn).toHaveClass('lg:self-stretch', 'lg:[contain:size]', 'bg-sidebar', 'border-r', 'border-border')
     expect(chronicleRow).toHaveClass('lg:grow', 'overflow-x-clip')
     expect(chronicleRow).not.toHaveClass('overflow-x-hidden')
     expect(chroniclePage).toHaveClass('overflow-x-clip')
     expect(chroniclePage).not.toHaveClass('overflow-x-hidden')
     expect(summarySidebarState.lastProps.style?.maxHeight).toBeUndefined()
+  })
+
+  it('accounts for the visible patient header before the summary reaches its sticky position', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    renderPage()
+    const pane = (await screen.findByTestId('clinical-summary')).parentElement
+    const column = pane.parentElement
+    const bounds = vi.spyOn(column, 'getBoundingClientRect')
+    try {
+      bounds.mockReturnValue({ top: 243 })
+      window.dispatchEvent(new Event('resize'))
+      expect(pane.style.getPropertyValue('--summary-top')).toBe('243px')
+      bounds.mockReturnValue({ top: 158 })
+      window.dispatchEvent(new Event('scroll'))
+      expect(pane.style.getPropertyValue('--summary-top')).toBe('158px')
+      bounds.mockReturnValue({ top: -40 })
+      window.dispatchEvent(new Event('scroll'))
+      expect(pane.style.getPropertyValue('--summary-top')).toBe('0px')
+    } finally {
+      bounds.mockRestore()
+    }
   })
 
   it('allows Rust V2 clinical reads when the legacy access envelope is absent', () => {
@@ -774,6 +803,86 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     expect(draft.noteChart.visitLabel).toContain('Current visit')
   })
 
+  it.each(['fluids', 'vitals'])('keeps %s on the opened admission as history changes and withdraws it on linkage loss', async workspace => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    const earlier = { id: 'prior', patient_id: 'patient-1', admission_id: 'earlier', status: workspace === 'vitals' ? 'in-progress' : 'completed' }
+    const expected = workspace === 'fluids' ? { admission: { id: 'earlier' } } : { encounter: earlier, admissionId: 'earlier' }
+    const current = { ...chronicleStartupState.data.active_encounter, patient_id: 'patient-1' }
+    chronicleStartupState.data.encounters = [current, earlier]
+    const user = userEvent.setup()
+    renderPage('/patients/patient-1/chronicle?visit=prior&action=' + workspace)
+    await waitFor(() => expect(screen.getByTestId('active-workspace')).toHaveTextContent(workspace))
+    const context = () => workspaceHostState.lastProps.workspaceContext
+    expect(buildChronicleWorkspaceProps(workspace, context())).toMatchObject(expected)
+    await user.click(await screen.findByRole('button', { name: 'All history' }))
+    expect(screen.getByRole('combobox', { name: 'Visit focus' })).toHaveTextContent('All history')
+    expect(buildChronicleWorkspaceProps(workspace, context())).toMatchObject(expected)
+    const updated = { ...earlier, placement_revision: 7 }
+    chronicleStartupState.data = { ...chronicleStartupState.data, encounters: [current, updated] }
+    act(() => chronicleStartupState.force())
+    expect(context().selectedPlacementRevision).toBe(7)
+    expect(canMountChronicleWorkspace(workspace, context())).toBe(true)
+    if (workspace === 'vitals') {
+      chronicleStartupState.data = { ...chronicleStartupState.data, encounters: [current, { ...updated, status: 'completed' }] }
+      act(() => chronicleStartupState.force())
+      expect(canMountChronicleWorkspace(workspace, context())).toBe(false)
+    }
+    chronicleStartupState.data = { ...chronicleStartupState.data, encounters: [current] }
+    act(() => chronicleStartupState.force())
+    expect(canMountChronicleWorkspace(workspace, context())).toBe(false)
+  })
+
+  it.each(['completed', 'ambiguous'])('prevents direct and beside-draft orders for a rejected %s visit', async reason => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    const startup = chronicleStartupState.data
+    startup.permissions.can_order_labs = true
+    startup.active_encounter = {
+      ...startup.active_encounter, patient_id: 'patient-1', admission_id: null,
+      status: reason === 'completed' ? 'completed' : 'in-progress',
+      admission_link_ambiguous: reason === 'ambiguous',
+    }
+    startup.active_admission = null
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByTestId('active-workspace')
+    await user.click(screen.getByRole('button', { name: 'Order labs' }))
+    expect(workspaceHostState.lastProps.activeWorkspace).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Add Note' }))
+    expect(workspaceHostState.lastProps.activeWorkspace).toBe('note')
+    act(() => workspaceHostState.lastProps.workspaceContext.noteChart.onOrderLabs())
+    expect(workspaceHostState.lastProps.workspaceContext.noteOrder).toBeNull()
+    expect(canMountChronicleWorkspace('labs', workspaceHostState.lastProps.workspaceContext)).toBe(false)
+    expect(workspaceHostState.lastProps.activeWorkspace).toBe('note')
+  })
+
+  it.each(['labs', 'prescription'])(
+    'binds %s to the authorized current visit and refuses to follow a changed active admission',
+    async workspace => {
+      window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+      const startup = chronicleStartupState.data
+      startup.permissions.can_order_labs = true
+      const earlier = { id: 'prior', patient_id: 'patient-1', admission_id: 'earlier', status: 'completed' }
+      const current = { ...startup.active_encounter, patient_id: 'patient-1' }
+      startup.encounters = [current, earlier]
+      startup.active_admission = { ...startup.active_admission, patient_id: 'patient-1', encounter_id: current.id }
+      const action = workspace === 'prescription' ? '&action=add_prescription' : ''
+      renderPage('/patients/patient-1/chronicle?visit=prior' + action)
+      if (workspace === 'labs') await userEvent.setup().click(await screen.findByRole('button', { name: 'Order labs' }))
+      await waitFor(() => expect(screen.getByTestId('active-workspace')).toHaveTextContent(workspace))
+      const context = () => workspaceHostState.lastProps.workspaceContext
+      expect(canMountChronicleWorkspace(workspace, context())).toBe(true)
+      const props = buildChronicleWorkspaceProps(workspace, context())
+      expect(props.encounter.id).toBe(current.id)
+      const next = { ...current, id: 'changed', admission_id: 'different' }
+      chronicleStartupState.data = {
+        ...startup, encounters: [next, earlier], active_encounter: next,
+        active_admission: { ...startup.active_admission, admission_id: next.admission_id, encounter_id: next.id },
+      }
+      act(() => chronicleStartupState.force())
+      expect(canMountChronicleWorkspace(workspace, context())).toBe(false)
+    },
+  )
+
   it('uses the Rust startup encounter list for documented visit focus options', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     chronicleStartupState.data = {
@@ -922,6 +1031,73 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
       expect(screen.getByTestId('active-workspace')).toHaveTextContent('none')
     })
   })
+  it.each([
+    ['doctor', true, ['Add Note', 'Prescribe', 'Order Labs', 'Monitoring charts'], 'doctor_note'],
+    ['nurse', false, ['Record Vitals', 'MAR / Treatment Sheet', 'Add Note', 'Fluids'], 'nursing_note'],
+    ['nurse', true, ['Record Vitals', 'MAR / Treatment Sheet', 'Add Note', 'Fluids'], 'nursing_note'],
+    ['staff', false, ['Record Vitals', 'MAR / Treatment Sheet', 'Add Note', 'Fluids'], 'nursing_note'],
+  ])('orders the real %s hero by role and patient proof (prescribing %s)', async (role, prescribing, actions, noteType) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    realHookState.hero = true
+    authState.user = { ...authState.user, role, user_type: role }
+    Object.assign(chronicleStartupState.data.active_encounter, { patient_id: 'patient-1' })
+    Object.assign(chronicleStartupState.data.active_admission, { patient_id: 'patient-1', encounter_id: 'encounter-1' })
+    Object.assign(chronicleStartupState.data.permissions, { can_prescribe: prescribing, can_order_labs: prescribing })
+    renderPage()
+    const hero = within(screen.getByRole('banner'))
+    expect(hero.getAllByRole('button').map(button => button.getAttribute('aria-label') || button.textContent))
+      .toEqual([...actions, 'More actions'])
+    const events = userEvent.setup()
+    await events.click(hero.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Patient handover' })).toBeVisible()
+    if (role === 'doctor') {
+      expect(screen.getByRole('menuitem', { name: 'Record Vitals' })).toBeVisible()
+      expect(screen.getByRole('menuitem', { name: 'MAR / Treatment Sheet' })).toBeVisible()
+    } else {
+      expect(screen.getByRole('menuitem', { name: 'Monitoring charts' })).toBeVisible()
+      expect(Boolean(screen.queryByRole('menuitem', { name: 'Prescribe' }))).toBe(prescribing)
+      expect(Boolean(screen.queryByRole('menuitem', { name: 'Order Labs' }))).toBe(prescribing)
+    }
+    await events.keyboard('{Escape}')
+    await events.click(hero.getByRole('button', { name: 'Add Note' }))
+    expect(await screen.findByTestId('active-workspace')).toHaveTextContent('note')
+    expect(workspaceHostState.lastProps.workspaceContext.noteChart.defaultNoteType).toBe(noteType)
+  })
+
+  it.each([
+    ['fluids', false, '', 'none'],
+    ['mar', false, '', 'none'],
+    ['treatment_sheet', false, '&admission=admission-1', 'none'],
+    ['treatment_sheet', true, '&admission=another', 'none'],
+    ['treatment_sheet', true, '&admission=admission-1', 'treatmentSheet'],
+    ['mar', true, '', 'medicationHistory'],
+    ['fluids', true, '', 'fluids'],
+  ])('validates direct %s navigation (nursing %s, %s)', async (action, nursing, extra, expected) => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    authState.user.role = 'nurse'
+    if (!nursing) authState.user.adminAccess.capabilities = ['clinical_documentation.view']
+    Object.assign(chronicleStartupState.data.active_encounter, { patient_id: 'patient-1' })
+    Object.assign(chronicleStartupState.data.active_admission, { patient_id: 'patient-1', encounter_id: 'encounter-1' })
+    renderPage('/patients/patient-1/chronicle?action=' + action + extra)
+    await waitFor(() => expect(screen.getByTestId('route-action-consumed')).toHaveTextContent('consumed'))
+    expect(await screen.findByTestId('active-workspace')).toHaveTextContent(expected)
+    if (expected !== 'none') {
+      expect(canMountChronicleWorkspace(expected, workspaceHostState.lastProps.workspaceContext)).toBe(true)
+    }
+  })
+
+  it('does not offer bedside controls from a nursing role without the patient and service grants', async () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    realHookState.hero = true
+    authState.user = { ...authState.user, role: 'nurse', adminAccess: { capabilities: [] } }
+    chronicleStartupState.data.permissions = { can_view_full_clinical: true }
+    renderPage()
+    const hero = within(screen.getByRole('banner'))
+    expect(hero.getAllByRole('button')).toEqual([hero.getByRole('button', { name: 'More actions' })])
+    await userEvent.setup().click(hero.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findAllByRole('menuitem')).toEqual([screen.getByRole('menuitem', { name: 'Print Summary' })])
+  })
+
   it.each([undefined, { can_view_full_clinical: false, can_add_note: true, can_record_vitals: true, can_prescribe: true }])('fails closed for missing or summary-only authoritative action facts (%j)', async (permissions) => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data = { ...chronicleStartupState.data, permissions }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('false'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.getByRole('button', { name: 'Summary access' })).toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions).toEqual({ can_view_full_clinical: false, can_add_note: false, can_record_vitals: false, can_prescribe: false, can_order_labs: false });
   });

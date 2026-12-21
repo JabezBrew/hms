@@ -564,6 +564,7 @@ mod tests {
     fn ctx() -> RequestContext {
         let facility_id = Uuid::new_v4();
         let mut user = AuthUser {
+            role: None,
             id: Uuid::new_v4(),
             email: "billing@hms.local".to_owned(),
             display_name: "Billing Officer".to_owned(),

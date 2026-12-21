@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClockHarness, json } from '@/features/laboratory/ordered-definition/__tests__/clockHarness';
 import { ids, order } from '@/features/laboratory/ordered-definition/__tests__/fixtures';
@@ -72,9 +73,11 @@ async function setup(onOrder = response) {
   await harness.replaceToken(token);
   const session = createNoteDraftSession();
   const refetch = vi.fn(), close = vi.fn();
-  const tree = props => <NoteDraftSession.Provider value={session}>
-    <Chart refetch={refetch} close={close} {...props} />
-  </NoteDraftSession.Provider>;
+  const tree = props => <MemoryRouter>
+    <NoteDraftSession.Provider value={session}>
+      <Chart refetch={refetch} close={close} {...props} />
+    </NoteDraftSession.Provider>
+  </MemoryRouter>;
   const view = render(tree(), { wrapper: harness.Wrapper });
   const events = userEvent.setup();
   const field = await screen.findByLabelText('Note', { exact: true });
@@ -124,6 +127,30 @@ it('places one lab order beside the same live editor and returns to its selectio
   expect(emitOnboardingEvent).toHaveBeenCalledWith('labs.order_created', { success: true });
   expect(close).not.toHaveBeenCalled();
   expectResumed(field);
+});
+
+it('keeps Escape local to the active pane and dismisses a nested priority menu before the order', async () => {
+  const { events, field, close, writes } = await setup();
+  await events.click(await startOrder(events));
+  await events.click(screen.getByRole('button', { name: 'Next' }));
+  const priority = screen.getByRole('combobox', { name: /Priority/ });
+  field.focus();
+  await events.keyboard('{Escape}');
+  expect(priority).toBeInTheDocument();
+  expect(field).toHaveFocus();
+
+  priority.focus();
+  await events.keyboard('{ArrowDown}');
+  await screen.findByRole('listbox');
+  await events.keyboard('{Escape}');
+  await waitFor(() => expect(priority).toHaveFocus());
+  expect(screen.queryByRole('listbox')).toBeNull();
+  await events.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Order Labs' })).toBeNull();
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue(draft);
+  expect(close).not.toHaveBeenCalled();
+  expect(writes).toHaveLength(0);
 });
 
 it('cancels by keyboard on narrow screens and a later note save makes only the note request', async () => {
@@ -221,6 +248,11 @@ it('passes only opaque tickets, rejecting mismatched or late copy and amendment 
   first.handleEditNote({ ...source, can_amend: false });
   hook.rerender({ ...props, writableAdmissionId: ids[4] });
   first.handleCopyNote(source);
+  // A historical visit is not a fallback for missing or rejected startup proof.
+  for (const writableEncounter of [null, undefined]) {
+    hook.rerender({ ...props, writableEncounter, writableAdmissionId: null });
+    hook.result.current.handleCopyNote(source);
+  }
   expect(open).not.toHaveBeenCalled();
   hook.rerender(props);
   hook.result.current.handleCopyNote(source);

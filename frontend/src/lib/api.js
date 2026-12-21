@@ -9,7 +9,6 @@ import { staffApi } from './api/staff';
 import { admissionsApi } from './api/admissions';
 import { encountersApi } from './api/encounters';
 import { apiClient } from './api-client';
-import { getAuthJSON } from '@/lib/auth-storage';
 
 export { apiClient };
 
@@ -92,80 +91,7 @@ export const cancelSchedule = async (mappingId) => {
   }
 };
 
-/**
- * Get upcoming appointments for notifications
- * @returns {Promise<Array>} List of upcoming appointments
- */
-export const fetchUpcomingAppointments = async () => {
-  try {
-    // Get user from local storage safely
-    const user = getAuthJSON('user');
-    if (!user) {
-      return [];
-    }
-
-    // If user is an admin, don't show any notifications
-    if (user.role === 'admin') {
-      return [];
-    }
-
-    // Get today's date
-    const today = new Date();
-    const formattedDate = today.toISOString().split('T')[0];
-
-    // Get appointments for today and future dates
-    const params = {
-      date: `ge ${formattedDate}`,
-      status: 'booked',
-      _sort: 'start',
-      _limit: 5
-    };
-
-    const response = await fetchAppointments(params);
-
-    // Process appointments for notifications
-    if (response && response.entry) {
-      return response.entry.reduce((acc, entry) => {
-        if (!entry.resource || entry.resource.resourceType !== 'Appointment') {
-          return acc;
-        }
-
-        const appointment = entry.resource;
-
-        // Get patient name
-        const patientParticipant = appointment.participant?.find(p =>
-          p.actor?.reference?.startsWith('Patient/'));
-        const patientName = patientParticipant?.actor?.display || 'Unknown Patient';
-
-        // Format start time
-        let startTime = 'Unknown time';
-        try {
-          if (appointment.start) {
-            const date = new Date(appointment.start);
-            startTime = date.toLocaleString();
-          }
-        } catch (error) {
-          console.error('Error parsing appointment date:', error);
-        }
-
-        acc.push({
-          id: appointment.id,
-          patientName,
-          startTime,
-          status: appointment.status,
-          type: appointment.appointmentType?.coding?.[0]?.display || 'General'
-        });
-
-        return acc;
-      }, []);
-    }
-
-    return [];
-  } catch (error) {
-    console.error('Error fetching upcoming appointments:', error);
-    return [];
-  }
-};
+export { fetchUpcomingAppointments } from '@/features/appointments/api/upcoming';
 
 // Ward API functions
 export const fetchWardsRoot = () => wardsApi.getWardsRoot();

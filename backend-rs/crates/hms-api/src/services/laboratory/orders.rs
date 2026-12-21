@@ -152,6 +152,7 @@ impl LabOrdersService {
             order,
             clinical_notes: None,
             selected_panels: None,
+            patient_context: None,
         }))
     }
 

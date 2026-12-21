@@ -1,3 +1,5 @@
+import { purchaseRequestPath } from '../procurement/purchaseRequestPath';
+import { usePurchaseRequestAccess } from '../procurement/usePurchaseRequestAccess';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,6 +21,7 @@ import {
 } from '@/features/inventory/hooks';
 import { cn } from '@/lib/utils';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { canReadCatalog } from '../catalog/access';
 import { canReadProcurement } from '../procurement/access';
 import { NativeExpiryPreview } from '../analytics/NativeInventorySignals';
@@ -38,14 +41,14 @@ const DEFAULT_EMPTY_ARRAY = [];
 /**
  * PendingActionsWidget - Shows pending actions requiring attention
  */
-function PendingActionsWidget({ isLoading, metrics, className }) {
+function PendingActionsWidget({ isLoading, metrics, className, canReadRegisters = true }) {
   const navigate = useNavigate();
 
   // Use real data from metrics, default to 0
   const pendingActions = {
     requisitions_pending: metrics?.pending_requisitions || 0,
     grns_to_inspect: metrics?.pending_grns || 0,
-    discrepancies: metrics?.discrepancies || 0,
+    discrepancies: canReadRegisters ? metrics?.discrepancies || 0 : 0,
   };
 
   if (isLoading) {
@@ -205,7 +208,8 @@ function RecentActivityWidget({ isLoading, activities = DEFAULT_EMPTY_ARRAY, cla
 /**
  * QuickActionsWidget - Quick action buttons
  */
-function QuickActionsWidget({ className, nativeUser }) {
+function QuickActionsWidget({ className, nativeUser, canReadRegisters = true }) {
+  const canPurchase = usePurchaseRequestAccess();
   const quickActions = [
     {
       label: nativeUser ? 'Item catalog' : 'Add Item',
@@ -215,18 +219,21 @@ function QuickActionsWidget({ className, nativeUser }) {
       hidden: nativeUser && !canReadCatalog(nativeUser),
     },
     {
-      label: 'Create Requisition',
+      label: nativeUser ? 'New purchase requisition' : 'Create Requisition',
       icon: ShoppingCart,
-      href: '/inventory/requisitions?action=create',
+      href: nativeUser ? purchaseRequestPath() : '/inventory/requisitions?action=create',
+      hidden: nativeUser && !canPurchase,
       variant: 'outline',
     },
     {
       label: nativeUser ? 'Controlled registers' : 'Record Count',
+      hidden: !canReadRegisters,
       icon: ClipboardList,
       href: nativeUser ? '/inventory/controlled' : '/inventory/controlled?action=count',
       variant: 'outline',
     },
   ].filter(action => !action.hidden);
+  if (!quickActions.length) return null;
 
   return (
     <Card className={cn('min-w-0 gap-3 py-4', className)}>
@@ -369,6 +376,7 @@ function NativeStockMetrics({ stats }) {
 function NativeInventoryDashboardContent({ scope, user }) {
   const client = useQueryClient();
   const summary = useNativeInventorySummary(scope);
+  const canReadRegisters = canAccessPath(user, '/inventory/controlled');
   const metrics = summary.isError ? null : summary.data?.data;
   const refresh = () => client.invalidateQueries({ queryKey: nativeInventoryKey(scope) });
   return <PageShell>
@@ -388,8 +396,8 @@ function NativeInventoryDashboardContent({ scope, user }) {
       <div className="grid min-w-0 items-start gap-4 @[42rem]:grid-cols-[minmax(0,1fr)_minmax(14rem,32%)]">
         <NativeExpiryPreview scope={scope} />
         <div className="grid min-w-0 gap-4">
-          {metrics && <PendingActionsWidget metrics={metrics} />}
-          <QuickActionsWidget nativeUser={user} />
+          {metrics && <PendingActionsWidget metrics={metrics} canReadRegisters={canReadRegisters} />}
+          <QuickActionsWidget nativeUser={user} canReadRegisters={canReadRegisters} />
         </div>
       </div>
     </div>

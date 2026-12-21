@@ -132,6 +132,7 @@ it('opens two earlier visits separately on demand, including their own pages, an
   outpatient.focus();
   await user.keyboard('{Enter}');
   await screen.findByText('101 lb');
+  expect(screen.queryByRole('button', { name: 'Collapse open visits' })).toBeNull();
   expect(screen.getAllByText('Patient-wide allergy')).toHaveLength(1);
   await user.click(screen.getByRole('button', { name: 'Load more' }));
   await screen.findByText('102 lb');
@@ -143,6 +144,13 @@ it('opens two earlier visits separately on demand, including their own pages, an
   await user.click(screen.getByRole('button', { name: 'Vitals' }));
   await screen.findByText('99 lb');
   expect(screen.getByRole('button', { name: /Outpatient Visit/ })).toHaveAttribute('aria-expanded', 'true');
+  const countBeforeCollapse = reads.length;
+  await user.click(screen.getByRole('button', { name: 'Collapse open visits' }));
+  expect(screen.getByRole('heading', { name: 'Other visits' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: /Outpatient Visit/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: /Inpatient Admission/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: 'Vitals' })).toHaveAttribute('aria-pressed', 'true');
+  expect(reads).toHaveLength(countBeforeCollapse);
 });
 
 it.each([401, 403])('withdraws the visible chart on an expanded visit %s and waits for a fresh read', async status => {

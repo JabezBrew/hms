@@ -206,7 +206,7 @@ const MobileWorkspaceContextDock = ({ activeWorkspace, context, triggerPlacement
 
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
-      <div className={triggerPlacement === 'floating' ? 'fixed bottom-[4.75rem] right-3 z-[120] lg:hidden' : 'flex justify-end lg:hidden'}>
+      <div data-floating-context={triggerPlacement === 'floating' ? '' : undefined} className={triggerPlacement === 'floating' ? 'fixed bottom-[4.75rem] right-3 z-[120] lg:hidden' : 'flex justify-end lg:hidden'}>
         <DialogPrimitive.Trigger asChild>
           <Button
             ref={triggerRef}

@@ -2,12 +2,12 @@ import { lazy } from 'react'
 import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes'
 import { ROLES } from '@/shared/constants/roles'
 
-const InboxPage = lazy(() => import('./pages/InboxPage'))
+const InboxWorkspace = lazy(() => import('./pages/InboxWorkspace'))
 
 export const inboxRoutes = [
   {
     path: '/inbox',
-    component: InboxPage,
+    component: InboxWorkspace,
     roles: [
       ROLES.ADMIN,
       ROLES.DOCTOR,

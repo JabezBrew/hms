@@ -25,12 +25,9 @@ function TemplateBadge({ categoryColor, template }) {
 
   return (
     <span className={cn(
-      "px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider",
-      categoryColor === 'amber' && "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400",
-      categoryColor === 'rose' && "bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-400",
-      categoryColor === 'sky' && "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400",
-      categoryColor === 'emerald' && "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400",
-      categoryColor === 'violet' && "bg-violet-100 text-violet-800 dark:bg-violet-900/30 dark:text-violet-400"
+      categoryColor === 'amber' && "badge-chronicle-amber",
+      categoryColor === 'sky' && "badge-chronicle-sky",
+      categoryColor === 'emerald' && "badge-chronicle-emerald"
     )}>
       {template.title}
     </span>
@@ -157,25 +154,24 @@ function AINoteAssistantCard({
     <div className="rounded-xl border border-border bg-card p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-amber-600" />
+          <Sparkles className="size-4 text-[var(--chronicle-amber-foreground)]" />
           <p className="font-heading text-sm text-foreground">AI Note Assistant</p>
         </div>
         <div className="flex items-center gap-2">
           <Badge
             variant="outline"
             className={cn(
-              "font-mono text-[10px]",
               hasLintForCurrentData
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                ? "badge-chronicle-emerald"
                 : lintResult
-                  ? "border-amber-200 bg-amber-50 text-amber-700"
+                  ? "badge-chronicle-amber"
                   : "border-border text-muted-foreground"
             )}
           >
             {hasLintForCurrentData ? 'Quality Checked' : lintResult ? 'Quality Check Stale' : 'Not Checked'}
           </Badge>
           {hasLintForCurrentData && lintResult?.can_finalize === false && (
-            <Badge variant="outline" className="font-mono text-[10px] border-rose-200 bg-rose-50 text-rose-700">
+            <Badge variant="outline" className="badge-chronicle-rose">
               Critical Block
             </Badge>
           )}
@@ -222,7 +218,7 @@ function SectionDiffCard({ currentStepCitations, currentStepDiff }) {
     <div className="rounded-xl border border-border bg-card p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-amber-600" />
+          <Sparkles className="size-4 text-[var(--chronicle-amber-foreground)]" />
           <p className="font-heading text-sm text-foreground">Section Diff</p>
         </div>
         <Badge variant="outline" className="font-mono text-[10px]">
@@ -252,8 +248,8 @@ function SectionDiffCard({ currentStepCitations, currentStepDiff }) {
             <span
               key={`${segment.added ? 'added' : segment.removed ? 'removed' : 'same'}:${segment.value}`}
               className={cn(
-                segment.added && "bg-emerald-100 text-emerald-900",
-                segment.removed && "bg-rose-100 text-rose-900 line-through"
+                segment.added && "bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)]",
+                segment.removed && "bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] line-through"
               )}
             >
               {segment.value}
@@ -288,32 +284,32 @@ function QualityCheckResultsCard({ aiStatus }) {
   return (
     <div className={cn(
       "rounded-xl border p-4 space-y-3",
-      hasLintForCurrentData ? "border-border bg-card" : "border-amber-200 bg-amber-50/70"
+      hasLintForCurrentData ? "border-border bg-card" : "border-[var(--chronicle-amber-border)] bg-[var(--chronicle-amber-bg)]"
     )}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {lintResult.can_finalize === false ? (
-            <ShieldAlert className="size-4 text-rose-600" />
+            <ShieldAlert className="size-4 text-[var(--chronicle-rose-foreground)]" />
           ) : (
-            <ShieldCheck className="size-4 text-emerald-600" />
+            <ShieldCheck className="size-4 text-[var(--chronicle-emerald-foreground)]" />
           )}
           <p className="font-heading text-sm text-foreground">Quality Check Results</p>
         </div>
         {!hasLintForCurrentData && (
-          <Badge variant="outline" className="font-mono text-[10px] border-amber-200 bg-amber-50 text-amber-700">
+          <Badge variant="outline" className="badge-chronicle-amber">
             Stale
           </Badge>
         )}
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <Badge variant="outline" className="font-mono text-[10px] border-rose-200 bg-rose-50 text-rose-700">
+        <Badge variant="outline" className="badge-chronicle-rose">
           Critical {lintResult.issue_counts?.critical || 0}
         </Badge>
-        <Badge variant="outline" className="font-mono text-[10px] border-amber-200 bg-amber-50 text-amber-700">
+        <Badge variant="outline" className="badge-chronicle-amber">
           Major {lintResult.issue_counts?.major || 0}
         </Badge>
-        <Badge variant="outline" className="font-mono text-[10px] border-sky-200 bg-sky-50 text-sky-700">
+        <Badge variant="outline" className="badge-chronicle-sky">
           Minor {lintResult.issue_counts?.minor || 0}
         </Badge>
       </div>
@@ -334,7 +330,7 @@ function QualityCheckResultsCard({ aiStatus }) {
                   {issue.severity} • {issue.section || issue.section_key}
                 </span>
                 {issue.blocking && (
-                  <Badge variant="outline" className="font-mono text-[10px] border-rose-200 bg-rose-50 text-rose-700">
+                  <Badge variant="outline" className="badge-chronicle-rose">
                     Blocking
                   </Badge>
                 )}
@@ -478,13 +474,13 @@ function MajorAcknowledgement({ acknowledgement }) {
   }
 
   return (
-    <label htmlFor="add-note-major-acknowledgement" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1">
+    <label htmlFor="add-note-major-acknowledgement" className="flex items-start gap-2 rounded-md border border-[var(--chronicle-amber-border)] bg-[var(--chronicle-amber-bg)] px-2 py-1">
       <Checkbox
         id="add-note-major-acknowledgement"
         checked={majorAcknowledged}
         onCheckedChange={onMajorAcknowledgementChange}
       />
-      <span className="font-mono text-[10px] leading-tight text-amber-800">
+      <span className="text-xs leading-tight text-[var(--chronicle-amber-foreground)]">
         Acknowledge major quality issues and continue.
       </span>
     </label>
@@ -517,8 +513,8 @@ function AddNoteFooter({
     <footer className="px-6 py-3 border-t border-border bg-card">
       <WorkflowKeyboardHints totalSteps={totalSteps} className="mb-3" />
 
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -543,7 +539,7 @@ function AddNoteFooter({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {currentStep > 1 && (
             <Button
               variant="outline"

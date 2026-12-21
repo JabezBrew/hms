@@ -1,80 +1,118 @@
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MyWorkPage from './MyWorkPage';
-import ProviderDashboard from './ProviderDashboard';
 
-const runtime = window.__HMS_RUNTIME_CONFIG__;
 const actor = {
-  role: 'nurse',
-  adminAccess: { capabilities: ['ward.view', 'appointment.view', 'patient.demographics.view'] },
-  accessContext: { features: ['wards', 'appointments', 'patients'], patient_visibility: ['demographics'] },
+  id: 'test', role: 'doctor',
+  adminAccess: { capabilities: ['ward.view', 'appointment.view', 'patient.demographics.view', 'clinical_documentation.view', 'encounter.manage'] },
+  accessContext: { facility_id: 'facility', active_profile: 'hospital', features: ['wards', 'appointments', 'patients', 'admissions', 'nursing', 'encounters'], patient_visibility: ['demographics', 'full_clinical'] },
 };
-const probe = vi.hoisted(() => ({ clinic: vi.fn(), work: vi.fn(), canUse: vi.fn() }));
+const probe = vi.hoisted(() => ({ work: vi.fn(), canUse: vi.fn(), wards: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor, facilityCode: 'TEST' }) }));
 vi.mock('@/features/dashboards/hooks', () => ({
   useDashboardModuleGates: () => ({
     hasFeatureMap: true,
     appointmentsEnabled: true,
+    rostersEnabled: true,
     isResolving: false,
     canUse: probe.canUse,
   }),
 }));
-vi.mock('@/features/care-areas/hooks/useCareAreaQueries', () => ({
-  useCareAreaMyWork: probe.work,
-  useSingleClinic: probe.clinic,
-}));
+vi.mock('@/features/care-areas/hooks/useCareAreaQueries', () => ({ useCareAreaMyWork: probe.work }));
+vi.mock('@/features/care-areas/components/OutpatientQueue', () => ({ default: () => <h2>Clinic queue</h2> }));
+vi.mock('@/features/wards/hooks/useWardQueries', () => ({ useWards: probe.wards }));
+vi.mock('@/features/triage/pages/TriagePage', () => ({ TriageQueuePanel: () => <h2>Triage queue</h2> }));
 vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
+vi.mock('@/features/patients/hooks/useChronicleIntent', () => ({ useChronicleIntent: () => ({}) }));
+vi.mock('@/shared/hooks/useIntentPrefetch', () => ({ useIntentPrefetch: () => ({}) }));
 
-describe('My Work access', () => {
+function LocationProbe() {
+  return <output>{useLocation().search}</output>;
+}
+
+function mount(path = '/my-work') {
+  render(<MemoryRouter initialEntries={[path]}><MyWorkPage /><LocationProbe /></MemoryRouter>);
+}
+
+describe('My Work clinical lanes', () => {
   beforeEach(() => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
-    probe.clinic.mockReturnValue(null);
-    probe.work.mockReturnValue({ data: {} });
+    vi.stubGlobal('__HMS_RUNTIME_CONFIG__', { apiMode: 'rust-v2' });
+    probe.work.mockReturnValue({ data: {
+      inpatient: { assigned_wards: [{ ward_id: 'w1', ward_name: 'Synthetic Ward' }] },
+      outpatient: { active_visits: [{ patient_id: 'p1', encounter_id: 'enc', patient_display_name: 'Active visit' }] },
+    } });
+    probe.wards.mockReturnValue({ data: { results: [{ id: 'w1', name: 'Synthetic Ward' }] } });
     probe.canUse.mockReturnValue(true);
   });
   afterEach(() => {
-    window.__HMS_RUNTIME_CONFIG__ = runtime;
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
+    actor.adminAccess.capabilities = actor.adminAccess.capabilities.slice(0, 5);
+    actor.accessContext.features = actor.accessContext.features.slice(0, 6);
   });
-  it('uses the assigned work preview and permitted schedule actions on the provider dashboard', () => {
-    probe.work.mockReturnValue({ data: { inpatient: { assigned_wards: [{ ward_id: 'w1', ward_name: 'Synthetic Ward' }] } } });
-    render(<MemoryRouter><ProviderDashboard /></MemoryRouter>);
-    expect(screen.getByText('Synthetic Ward')).toBeVisible();
+
+  it('keeps the live clinic and visit context in view and mounts inpatient work only after selection', async () => {
+    mount();
+    expect(await screen.findByText('Clinic queue')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Active visit' })).toHaveAttribute('href', '/patients/p1?visit=enc');
     expect(screen.getByRole('link', { name: 'Schedule' })).toHaveAttribute('href', '/appointments');
-    expect(screen.queryByText('New Appointment')).not.toBeInTheDocument();
-    expect(screen.queryByText(/tasks pending/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /New appointment/i })).toBeNull();
+    expect(probe.wards).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Inpatient' }), { button: 0 });
+    expect(await screen.findByRole('link', { name: 'Synthetic Ward' })).toHaveAttribute('href', '/wards/w1/board');
+    expect(screen.getByText('?tab=inpatient')).toBeVisible();
+    expect(screen.queryByText('Clinic queue')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Find or register/ })).toBeNull();
+    expect(probe.wards).toHaveBeenCalledWith({ is_active: true }, { enabled: false });
   });
-  it('lets registration-only facilities reach Patient Directory without Chronicle', () => {
-    probe.canUse.mockImplementation((features) => features.every((feature) => feature === 'patient_registration'));
-    render(<MemoryRouter><MyWorkPage /></MemoryRouter>);
+
+  it('keeps intake beside assigned wards for authorized admissions', async () => {
+    actor.adminAccess.capabilities.push('admission.manage', 'patient.create');
+    mount('/my-work?tab=inpatient');
+    expect(await screen.findByRole('link', { name: 'Find or register Synthetic Ward' })).toHaveAttribute('href', '/patients/find-or-register?intent=inpatient&ward_id=w1');
+    expect(screen.getByRole('link', { name: 'Admission requests' })).toHaveAttribute('href', '/admissions/requests');
+  });
+
+  it('shows the actionable emergency queue only when granted', async () => {
+    actor.adminAccess.capabilities.push('nursing.task.manage');
+    actor.accessContext.features.push('emergency');
+    mount('/my-work?tab=emergency');
+    expect(await screen.findByText('Triage queue')).toBeVisible();
+    expect(screen.queryByText('Clinic queue')).toBeNull();
+  });
+
+  it('ignores unauthorized tab overrides', async () => {
+    mount('/my-work?tab=emergency');
+    expect(await screen.findByText('Clinic queue')).toBeVisible();
+    expect(screen.queryByRole('tab', { name: 'Emergency' })).toBeNull();
+    expect(screen.queryByText('Triage queue')).toBeNull();
+  });
+
+  it.each([true, false])('requires an explicit roster grant when the service is enabled (%s)', (granted) => {
+    actor.accessContext.features.push('department_rosters');
+    if (granted) actor.adminAccess.capabilities.push('roster.view');
+    probe.canUse.mockImplementation(features => features.includes('patient_chronicle'));
+    mount();
+    const roster = screen.queryByRole('link', { name: 'Duty Roster' });
+    if (granted) expect(roster).toHaveAttribute('href', '/admin/organization/duty-roster');
+    else expect(roster).toBeNull();
+  });
+
+  it('retains a context-only landing for patients without a care-area module', () => {
+    probe.canUse.mockImplementation(features => features.length === 1 && features[0] === 'patient_chronicle');
+    probe.work.mockReturnValue({ data: { patient_context: { recent_patients: [{ id: 'p2', display_name: 'Recent' }] } } });
+    mount();
+    expect(screen.getByRole('link', { name: 'My Patients' })).toHaveAttribute('href', '/patients?tab=mine');
+    expect(screen.getByRole('link', { name: 'Recent' })).toHaveAttribute('href', '/patients/p2');
+    expect(screen.queryByRole('tab')).toBeNull();
+  });
+
+  it('lets registration-only facilities reach Patient Directory without preview reads', () => {
+    probe.canUse.mockImplementation(features => features.every(feature => feature === 'patient_registration'));
+    mount();
     expect(screen.getByRole('link', { name: 'Open Patient Directory' })).toHaveAttribute('href', '/patients');
-    expect(screen.queryByRole('link', { name: 'Open My context' })).not.toBeInTheDocument();
-    expect(probe.clinic).toHaveBeenCalledWith(false);
     expect(probe.work).toHaveBeenCalledWith({ enabled: false });
-  });
-  it('opens the sole clinic and assigned ward directly and keeps intake reachable', () => {
-    probe.clinic.mockReturnValue('clinic-1');
-    probe.work.mockReturnValue({ data: { inpatient: { assigned_wards: [{ ward_id: 'ward-1', ward_name: 'Ward' }] } } });
-    render(<MemoryRouter><MyWorkPage /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: 'Open Waiting room' })).toHaveAttribute('href', '/clinics/clinic-1/waiting-room');
-    expect(screen.getByRole('link', { name: 'Open Ward Board' })).toHaveAttribute('href', '/wards/ward-1/board');
-    expect(screen.getByRole('link', { name: 'All inpatient actions' })).toHaveAttribute('href', '/care-areas/inpatient');
-    expect(screen.getByRole('link', { name: 'All outpatient actions' })).toHaveAttribute('href', '/care-areas/outpatient');
-    expect(screen.queryByText('Emergency')).toBeNull();
-  });
-  it('retains work area choices when several wards are assigned or no sole clinic was confirmed', () => {
-    probe.work.mockReturnValue({ data: { inpatient: { assigned_wards: [{ ward_id: 'w1' }, { ward_id: 'w2' }] } } });
-    render(<MemoryRouter><MyWorkPage /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: 'Open Outpatient' })).toHaveAttribute('href', '/care-areas/outpatient');
-    expect(screen.getByRole('link', { name: 'Open Inpatient' })).toHaveAttribute('href', '/care-areas/inpatient');
-  });
-  it('keeps full destination names and accessible actions in compact work cards', () => {
-    render(<MemoryRouter><MyWorkPage /></MemoryRouter>);
-    for (const title of ['Outpatient', 'Inpatient', 'Patient Directory']) {
-      const label = screen.getByText(title);
-      expect(label).not.toHaveClass('truncate');
-      expect(screen.getByRole('link', { name: `Open ${title}` })).toHaveAccessibleName(`Open ${title}`);
-    }
+    expect(screen.queryByRole('tab')).toBeNull();
   });
 });

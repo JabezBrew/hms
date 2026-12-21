@@ -1,5 +1,5 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import { useState, useMemo } from "react";
-import { cn } from "@/lib/utils";
 import { useCreateVitalSigns } from "@/features/nursing/hooks";
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useScopedNotifications } from '@/shared/hooks/useScopedNotifications';
@@ -17,7 +17,13 @@ const EMPTY_VITALS_FORM = {
   blood_pressure_diastolic: '',
   respiratory_rate: '',
   oxygen_saturation: '',
-  pain_level: ''
+  pain_level: '',
+  oxygen_support: '',
+  oxygen_flow: '',
+  blood_glucose: '',
+  weight: '',
+  height: '',
+  news2: ''
 };
 
 /**
@@ -39,6 +45,7 @@ const AddVitalsSlideOverContent = ({
 }) => {
   const patientId = resolvedPatientId;
   const admissionCaseId = resolvedAdmissionId;
+  const missingAdmission = isRustV2ApiMode() && !admissionCaseId;
 
   // Form state
   const [formData, setFormData] = useState(EMPTY_VITALS_FORM);
@@ -84,7 +91,8 @@ const AddVitalsSlideOverContent = ({
   const updateVitalField = (field, value) => {
     setFormData(prev => ({
       ...prev,
-      [field]: value
+      [field]: value,
+      ...(field === 'oxygen_support' && (!value || value === 'Room air') ? { oxygen_flow: '' } : {})
     }));
     // Clear error for this field
     if (errors[field]) {
@@ -132,13 +140,26 @@ const AddVitalsSlideOverContent = ({
       newErrors.pain_level = 'Enter a valid pain level (0-10)';
     }
 
+    if (isRustV2ApiMode()) {
+      if (hasAnyVital && !['temperature', 'heart_rate', 'blood_pressure_systolic', 'respiratory_rate', 'oxygen_saturation'].some(field => formData[field])) {
+        newErrors.general = 'Include at least one core vital sign with these observations.';
+      }
+      for (const field of ['oxygen_flow', 'weight', 'height', 'blood_glucose']) {
+        if (formData[field] && (!(Number(formData[field]) > 0) || !/^\d*\.?\d+$/.test(formData[field]) || formData[field].length > 12)) {
+          newErrors[field] = 'Enter a positive measurement';
+        }
+      }
+      if (formData.news2 && (!Number.isInteger(Number(formData.news2)) || Number(formData.news2) < 0 || Number(formData.news2) > 20)) {
+        newErrors.news2 = 'Enter a recorded whole score from 0 to 20';
+      }
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   // Handle submit
   const handleSubmit = async () => {
-    if (unconfirmed || createVitalsMutation.isPending || !validate()) return;
+    if (missingAdmission || unconfirmed || createVitalsMutation.isPending || !validate()) return;
     const notifications = captureNotifications();
 
     // Build data object with only non-empty values
@@ -154,6 +175,12 @@ const AddVitalsSlideOverContent = ({
     if (formData.respiratory_rate) data.respiratory_rate = Number(formData.respiratory_rate);
     if (formData.oxygen_saturation) data.oxygen_saturation = Number(formData.oxygen_saturation);
     if (formData.pain_level) data.pain_level = Number(formData.pain_level);
+    if (isRustV2ApiMode()) {
+      for (const field of ['oxygen_flow', 'weight', 'height', 'blood_glucose', 'news2']) {
+        if (formData[field]) data[field] = Number(formData[field]);
+      }
+      if (formData.oxygen_support) data.oxygen_support = formData.oxygen_support;
+    }
 
     try {
       await createVitalsMutation.mutateAsync(data);
@@ -182,35 +209,41 @@ const AddVitalsSlideOverContent = ({
     : patient?.name || 'Patient';
 
   return (
-    <div
+    <SlideOver
+      open
+      onClose={handleClose}
+      title="Record Vital Signs"
+      data-chronicle-split=""
       data-chronicle-slideover="open"
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-[var(--shadow-card)]",
-        "translate-x-0"
-      )}
+      className="lg:max-w-none"
+      bodyClassName="contents"
+      header={<VitalsSlideOverHeader patientCode={patient?.local_data?.medical_record_number || patient?.local_data?.patient_code || patient?.medical_record_number || patient?.patient_code} patientName={patientName} onClose={handleClose} isPending={createVitalsMutation.isPending} />}
     >
-      <VitalsSlideOverHeader patientCode={patient?.local_data?.medical_record_number || patient?.local_data?.patient_code || patient?.medical_record_number || patient?.patient_code} patientName={patientName} onClose={handleClose} isPending={createVitalsMutation.isPending} />
-      <VitalsAlerts criticalWarnings={criticalWarnings} generalError={errors.general} />
-      <VitalsFormContent formData={formData} errors={errors} onChange={updateVitalField} supportsPainLevel={!isRustV2ApiMode()} disabled={unconfirmed || createVitalsMutation.isPending} />
+      <VitalsAlerts
+        criticalWarnings={criticalWarnings}
+        generalError={missingAdmission ? 'An active admission is required. Close this panel and select the admission before recording vital signs.' : errors.general}
+      />
+      <VitalsFormContent formData={formData} errors={errors} onChange={updateVitalField} showContext={isRustV2ApiMode()} disabled={missingAdmission || unconfirmed || createVitalsMutation.isPending} />
       <VitalsSlideOverFooter
         isPending={createVitalsMutation.isPending}
-        isUnconfirmed={unconfirmed}
+        submitBlocked={missingAdmission || unconfirmed}
         onCancel={handleClose}
         onSubmit={handleSubmit}
         renderMobileContextDock={renderMobileContextDock}
       />
-    </div>
+    </SlideOver>
   );
 };
 
 const AddVitalsSlideOver = (props) => {
   if (!props.open) return null;
   const patientId = props.patient?.local_data?.id || props.patient?.id;
-  const admissionId = props.admissionId
-    || props.encounter?.admission_id || props.encounter?.admission?.id
-    || props.patient?.local_data?.current_admission_id || props.patient?.current_admission_id || null;
+  // A selected outpatient visit has no admission. Preserve the explicit null
+  // even when the patient also has an active inpatient admission.
+  const admissionId = isRustV2ApiMode() && props.admissionId !== undefined
+    ? props.admissionId
+    : props.admissionId || props.encounter?.admission_id || props.encounter?.admission?.id
+      || props.patient?.local_data?.current_admission_id || props.patient?.current_admission_id || null;
   return <AddVitalsSlideOverContent key={`${patientId}:${admissionId}`} {...props} resolvedPatientId={patientId} resolvedAdmissionId={admissionId} />;
 };
 

@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 import AppointmentDetail from './AppointmentDetail';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { renderWithProviders } from '../../../tests/utils/test-utils';
+
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: {
+  role: 'receptionist',
+  adminAccess: { capabilities: ['appointment.view', 'appointment.manage', 'patient.demographics.view'] },
+  accessContext: { facility_id: 'facility', features: ['appointments', 'patients'], patient_visibility: ['demographics'] },
+} }) }));
+vi.mock('@/contexts/ReadOnlyModeContext', () => ({ useReadOnlyMode: () => ({ isReadOnly: false }) }));
 
 let appointmentStatus = 'booked';
 let seriesId = null;
@@ -16,6 +25,7 @@ vi.mock('@/features/appointments/hooks/useAppointmentQueries', () => {
         start_time: '2026-02-08T22:10:00Z',
         end_time: '2026-02-08T22:40:00Z',
         patient: 'patient-1',
+        patient_id: 'patient-1',
         patient_details: {
           id: 'patient-1',
           user_details: {
@@ -74,6 +84,18 @@ describe('AppointmentDetail', () => {
     expect(getAllByText('Pat One').length).toBeGreaterThan(0);
     expect(getByText(/with/i)).toBeInTheDocument();
     expect(getAllByText('Doc Two').length).toBeGreaterThan(0);
+  });
+
+  it('uses the patient profile without showing clinical free text in the reception detail', () => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const router = createMemoryRouter([
+      { path: '/', element: <AppointmentDetail appointmentId="appt-1" /> },
+      { path: '/patients/:id/profile', element: <p>Profile</p> },
+    ]);
+    render(<RouterProvider router={router} />);
+    expect(screen.queryByText(/Bring labs|Checkup|Chronicle/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'View Profile' }));
+    expect(router.state.location).toMatchObject({ pathname: '/patients/patient-1/profile', search: '' });
   });
 
   it('hides unsupported delete and arbitrary status controls in Rust V2 mode', () => {

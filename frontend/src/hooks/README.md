@@ -26,7 +26,7 @@ span feature modules. New feature-specific hooks should live under
 | `useDashboardQueries.js`, `useDashboardActions.js`, `useDoctorDashboard.js`, `useInboxQueries.js`, `useInboxCount.js`, `useConsultationWorkflow.js` | dashboard, inbox, role landing, and consultation workflow hooks. |
 | `useAuditLogs.js`, `useFacilityQueries.js`, `useOrganization.js`, `useStaffQueries.js`, `useSettingsQueries.js`, `useSystemQueries.js`, `useConsentQueries.js`, `useInteropQueries.js` | admin, settings, consent, and system hooks. |
 | `useWebSocket.js`, `websocket/*` | realtime and notification socket hooks. |
-| `usePaginatedQuery.js`, `useSearchQuery.js`, `useReceiptPrint.js`, `useInView.js`, `useLatest.js`, `useOnlineStatus.js`, `useSidebarState.js`, `useSlideOver.js`, `useWorkflow.js`, `useWorkflowQueries.js`, `workflowV2Guard.js`, `nursingQueriesV2Bridge.js`, `queries` | shared UI/query/workflow utilities and compatibility shims. |
+| `usePaginatedQuery.js`, `useSearchQuery.js`, `useReceiptPrint.js`, `useInView.js`, `useLatest.js`, `useOnlineStatus.js`, `useSlideOver.js`, `useWorkflow.js`, `workflowV2Guard.js`, `nursingQueriesV2Bridge.js`, `queries` | shared UI/query/workflow utilities and compatibility shims. |
 
 ## Invariants
 

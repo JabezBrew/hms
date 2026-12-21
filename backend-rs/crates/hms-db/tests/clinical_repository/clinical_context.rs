@@ -2,29 +2,19 @@ use hms_db::clinical::{
     NewAllergy, NewClinicalNote, NewPrescription, NewProblem, NewProblemArtifactLink,
 };
 use hms_db::laboratory::NewLabOrder;
-use hms_db::test_support::TestDatabase;
+use hms_db::test_support::TestDb;
 use hms_domain::clinical::{AllergySeverity, ClinicalNoteType, ProblemArtifactKind};
-use hms_domain::deployment::DeploymentProfile;
 use hms_domain::laboratory::LabPriority;
 use uuid::Uuid;
 
 #[tokio::test]
 async fn problem_links_and_context_slices_stay_same_patient_scoped() {
-    let (_database, pool) = TestDatabase::provisioned(DeploymentProfile::Hospital)
+    let db = TestDb::hospital()
         .await
         .expect("hospital fixture is available");
-
-    let facility_id = hms_db::facilities::facility_id_by_code(&pool, "HMS")
-        .await
-        .expect("facility query succeeds")
-        .expect("facility exists");
-    let owner_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM users WHERE facility_id = $1 AND email = 'owner@hms.local'",
-    )
-    .bind(facility_id)
-    .fetch_one(&pool)
-    .await
-    .expect("owner exists");
+    let pool = db.pool().clone();
+    let facility_id = db.facility_id();
+    let owner_id = db.owner_user_id();
     let patients = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM patients WHERE facility_id = $1 ORDER BY created_at, id LIMIT 2",
     )
@@ -118,11 +108,32 @@ async fn problem_links_and_context_slices_stay_same_patient_scoped() {
     .await
     .expect("prescription creates");
 
+    let actor = super::treatment_courses::actor(&db).await;
     let pharmacy_context =
-        hms_db::clinical::pharmacy_clinical_context(&pool, facility_id, patient_id)
+        hms_db::clinical::pharmacy_clinical_context(&pool, actor.clone(), patient_id, None, true)
             .await
-            .expect("pharmacy context loads");
-    assert_eq!(pharmacy_context.active_problems[0].id, problem.id);
+            .expect("pharmacy context loads")
+            .expect("local patient");
+    assert!(pharmacy_context.prescription_id.is_none());
+    assert!(pharmacy_context.instructions.is_none());
+    assert!(!pharmacy_context.medications_truncated);
+    assert!(!pharmacy_context.allergies_truncated);
+    let order = pharmacy_context.order_relevant_medications[0].id;
+    for patient in [patient_id, other_patient_id] {
+        assert!(
+            hms_db::clinical::pharmacy_clinical_context(
+                &pool,
+                actor.clone(),
+                patient,
+                Some(order),
+                true
+            )
+            .await
+            .expect("context check succeeds")
+            .is_none(),
+            "an unqueued or unrelated order must not expose dispensing details"
+        );
+    }
     assert_eq!(pharmacy_context.active_allergies[0].substance, "Penicillin");
     assert_eq!(
         pharmacy_context.order_relevant_medications[0].medication_name,

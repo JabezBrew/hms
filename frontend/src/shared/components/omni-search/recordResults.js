@@ -3,12 +3,34 @@ import { ROLE_GROUPS } from '@/shared/constants/roles'
 import { recordScopes } from './searchScopes'
 
 const fallbackRoots = new Set(['patients', 'wards', 'encounters', 'appointments', 'admissions', 'staff'])
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
+const targetKeys = new Set(['clinic', 'visit', 'order', 'result', 'test', 'panel', 'service', 'payment', 'claim', 'location', 'referral', 'waitlist'])
+const targetTabs = new Set(['sessions', 'waitlist', 'panels', 'tests'])
 
-function destination(item, type, role, action) {
+function isScopedTarget(path, type) {
+  const { pathname, searchParams, hash } = new URL(path, 'https://hms.invalid')
+  const root = pathname.split('/')[1]
+  const expected = { visits: 'clinics', clinics: 'appointments' }[type] || type
+  if (hash || (root !== expected && !(type === 'referrals' && root === 'appointments'))) return false
+  for (const [key, value] of searchParams) {
+    if (key === 'tab' ? !targetTabs.has(value) : !targetKeys.has(key) || !uuid.test(value)) return false
+  }
+  return true
+}
+
+function destination(item, type, openEncounterWorkspace, action, patientSurface) {
+  if (patientSurface && type === 'patients') {
+    // Rust patient results use the patient UUID. Never retain indexed query
+    // strings, fragments or actions across a change of clinical workspace.
+    if (!uuid.test(item.id)) return null
+    if (action && patientSurface !== 'chronicle') return null
+    return '/patients/' + item.id + '/' + patientSurface + (action ? '?action=' + action : '')
+  }
   const path = internalPath(item.route_path) || internalPath(item.href) ||
     (fallbackRoots.has(type) && /^[\w-]+$/.test(item.id) ? '/' + type + '/' + item.id : null)
   if (!path) return null
-  if (type === 'encounters' && ROLE_GROUPS.ENCOUNTER_WORKSPACE.includes(role)) {
+  if (patientSurface && !isScopedTarget(path, type)) return null
+  if (type === 'encounters' && openEncounterWorkspace) {
     return path.replace(/^(\/encounters\/[^/?#]+)\/?(?=[?#]|$)/, '$1/workspace')
   }
   if (type !== 'patients' || !action) return path
@@ -41,15 +63,16 @@ function describe(item, type) {
 
 // Preserve the server's ranking within each category, including ties. Only
 // compare the leading scores across groups, never fuzzy-match patient data.
-export function recordResults(groups, parsed, { role, isAdmin, scopes }) {
+export function recordResults(groups, parsed, { role, isAdmin, scopes, canOpenEncounterWorkspace = true, patientSurface }) {
   if (!groups || parsed.unavailable) return []
+  const openEncounterWorkspace = canOpenEncounterWorkspace && ROLE_GROUPS.ENCOUNTER_WORKSPACE.includes(role)
   const results = []
   const recent = !parsed.effectiveQuery
   // The picker selects one category or all records.
   const selectedType = parsed.types?.[0]
   for (const { id, label } of recordScopes) {
     if (scopes && !scopes.some(scope => scope.id === id)) continue
-    if (id === 'staff' && !isAdmin) continue
+    if (id === 'staff' && !scopes && !isAdmin) continue
     if (selectedType && selectedType !== id) continue
     if (recent && id !== 'patients') continue
     const items = recent ? groups.recent_patients : groups[id]
@@ -58,7 +81,7 @@ export function recordResults(groups, parsed, { role, isAdmin, scopes }) {
     const rows = []
     for (const item of items) {
       if (!item?.id || seen.has(item.id)) continue
-      const href = destination(item, id, role, parsed.patientAction)
+      const href = destination(item, id, openEncounterWorkspace, parsed.patientAction, patientSurface)
       if (!href) continue
       seen.add(item.id)
       rows.push({

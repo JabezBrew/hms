@@ -10,7 +10,8 @@ import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
 import { lazy, Suspense, useContext, useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { AuthContext } from '@/lib/auth/AuthContext';
-import { canManageWardBeds, canOpenCareArea } from '@/shared/lib/features';
+import { canManageWardBeds } from '@/shared/lib/features';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { userHasCapability } from '@/shared/lib/access';
 import { WardBedForm } from '../components/WardCapacityForm';
 import { getAuthJSON } from '@/lib/auth-storage';
@@ -58,7 +59,7 @@ export default function WardDetailPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const user = useContext(AuthContext)?.user;
   const rust = isRustV2ApiMode();
-  const isAdmin = rust ? user?.role === 'admin' && canManageWardBeds(user) : getAuthJSON('user')?.role === 'admin';
+  const isAdmin = rust ? canAccessPath(user, '/wards/:wardId/edit') : getAuthJSON('user')?.role === 'admin';
   const canStaff = rust ? userHasCapability(user, 'admin.staff.manage') : isAdmin;
   const [activeTab, setActiveTab] = useUrlEnumParam({
     param: 'tab',
@@ -67,7 +68,7 @@ export default function WardDetailPage() {
   });
   const { data: deploymentCapabilities } = useSystemCapabilities();
   const enabledFeatures = deploymentCapabilities?.features;
-  const canOpenWardBoard = canOpenCareArea(user, 'inpatient') && enabledFeatures?.ward_task_board === true
+  const canOpenWardBoard = (!rust || canAccessPath(user, '/wards/:wardId/board')) && enabledFeatures?.ward_task_board === true
     && enabledFeatures?.patient_chronicle === true
     && enabledFeatures?.wards === true
     && enabledFeatures?.inpatient_admissions === true
@@ -231,7 +232,8 @@ export default function WardDetailPage() {
       <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
         <WardDashboardHeader
           ward={ward}
-          onNewAdmission={activeTab === 'overview' ? () => navigate('/admissions/new', { state: { wardId } }) : null}
+          onNewAdmission={activeTab === 'overview' && (!rust || canAccessPath(user, '/admissions/new'))
+            ? () => navigate('/admissions/new', { state: { wardId } }) : null}
         />
         {rust && canManageWardBeds(user) && ward.id === wardId && ward.is_active && (
           <WardBedForm ward={ward} />

@@ -85,9 +85,11 @@ export function usePatient(id, options = {}) {
  * @returns {Object} Query result
  */
 export function usePatientDemographics(id, options = {}) {
+  const { user } = useAuth();
+  const scope = useAuthScope(user);
   const { enabled = true } = options;
   return useQuery({
-    queryKey: [...patientKeys.detail(id), 'demographics'],
+    queryKey: patientKeys.demographics(id, scope),
     queryFn: ({ signal }) => patientsApi.getPatientDemographics(id, { signal }),
     enabled: !!id && enabled,
     staleTime: 5 * 60 * 1000,

@@ -1,6 +1,8 @@
+import { purchaseRequestPath } from '../procurement/purchaseRequestPath';
+import { usePurchaseRequestAccess } from '../procurement/usePurchaseRequestAccess';
 import { stockRequestColumns, stockRequestStatus } from './StockRequestColumn';
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -371,7 +373,7 @@ function RequisitionsLoadingState() {
 function RequisitionsHeader({ totalCount, isLoading, onRefresh, onCreateRequisition }) {
   return (
     <PageHeader
-      title={isRustV2ApiMode() ? 'Stock requisitions' : 'Purchase Requisitions'}
+      title={isRustV2ApiMode() ? 'Stock requests' : 'Purchase Requisitions'}
       description={isRustV2ApiMode() ? 'Review requests for stock by location.' : `${totalCount} requisition${totalCount !== 1 ? 's' : ''}`}
       actions={(
         <div className="flex flex-wrap items-center gap-2">
@@ -388,10 +390,10 @@ function RequisitionsHeader({ totalCount, isLoading, onRefresh, onCreateRequisit
             )}
             Refresh
           </Button>
-          <Button onClick={onCreateRequisition}>
+          {onCreateRequisition && <Button onClick={onCreateRequisition}>
             <Plus className="size-4 mr-2" />
             New Requisition
-          </Button>
+          </Button>}
         </div>
       )}
     />
@@ -484,14 +486,14 @@ function RequisitionsEmptyState({ hasActiveFilters, onCreateRequisition }) {
         <ClipboardList className="size-8 text-muted-foreground" />
       </div>
       <h3 className="font-display text-xl text-foreground mb-2">
-        No Requisitions Found
+        {isRustV2ApiMode() ? 'No stock requests' : 'No Requisitions Found'}
       </h3>
       <p className="text-muted-foreground text-sm mb-4">
         {hasActiveFilters
           ? 'Try adjusting your filters'
-          : 'Create your first requisition to get started'}
+          : isRustV2ApiMode() ? 'Requests from stock locations will appear here.' : 'Create your first requisition to get started'}
       </p>
-      {!hasActiveFilters && (
+      {!hasActiveFilters && onCreateRequisition && (
         <Button onClick={onCreateRequisition} className="font-mono text-xs">
           <Plus className="size-4 mr-2" />
           New Requisition
@@ -529,7 +531,7 @@ function RequisitionsDisplay({
 function CreateRequisitionSheet({ isOpen, initialItems, onClose, onCreateSuccess }) {
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="sm:max-w-2xl overflow-y-auto">
+      <SheetContent widthKey="requisition" className="sm:max-w-2xl overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-2xl">New Requisition</SheetTitle>
           <SheetDescription>
@@ -548,18 +550,28 @@ function CreateRequisitionSheet({ isOpen, initialItems, onClose, onCreateSuccess
   );
 }
 
-/**
- * RequisitionsPage - Purchase requisitions list page
- */
+// Only old bookmarks use the stock URL to start a purchase. Require an
+// explicit choice here, and do not load either queue before the user chooses.
+function RequisitionHandoff({ selection }) {
+  const canPurchase = usePurchaseRequestAccess();
+  const purchase = purchaseRequestPath(selection === null ? [] : selection.split(','));
+  return <PageShell>
+    <PageHeader title="Stock requests" />
+    <div className="grid justify-items-start gap-3 p-4">
+      <p>Stock requests draw from existing supplies. To buy items from a supplier, start a purchase requisition.</p>
+      {!canPurchase ? <p role="alert">Creating a requisition requires inventory management permission and confirmed on-site access.</p>
+        : purchase ? <Button asChild><Link to={purchase}>Start purchase requisition</Link></Button>
+          : <p role="alert">Select the items again in Stock Levels.</p>}
+      <Button variant="outline" asChild><Link to="/inventory/requisitions">Review stock requests</Link></Button>
+    </div>
+  </PageShell>;
+}
+
 export default function RequisitionsPage() {
   const [params] = useSearchParams();
   const rustV2Mode = isRustV2ApiMode();
-  // The stock header endpoint cannot store item lines. All purchase requests,
-  // including item and dashboard shortcuts, use the governed procurement flow.
   if (rustV2Mode && params.get('action') === 'create') {
-    const target = new URLSearchParams({ action: 'create' });
-    if (params.has('items')) target.set('items', params.get('items'));
-    return <Navigate replace to={`/inventory/procurement?${target}`} />;
+    return <RequisitionHandoff selection={params.get('items')} />;
   }
   return <RequisitionList rustV2Mode={rustV2Mode} />;
 }
@@ -647,7 +659,7 @@ function RequisitionList({ rustV2Mode }) {
         totalCount={totalCount}
         isLoading={isLoading}
         onRefresh={refetch}
-        onCreateRequisition={handleCreateRequisition}
+        onCreateRequisition={rustV2Mode ? null : handleCreateRequisition}
       />
 
       <div className="min-w-0 space-y-4 p-4">
@@ -673,7 +685,7 @@ function RequisitionList({ rustV2Mode }) {
           columns={requisitionColumns}
           hasActiveFilters={hasActiveFilters}
           onOpenRequisition={handleRequisitionClick}
-          onCreateRequisition={handleCreateRequisition}
+          onCreateRequisition={rustV2Mode ? null : handleCreateRequisition}
         />
 
         <InventoryPagination

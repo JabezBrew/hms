@@ -1,7 +1,7 @@
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { useState, useRef, useEffect, useCallback, useId, forwardRef } from "react";
+import { useState, useRef, useCallback, useId, forwardRef } from "react";
 
 const DEFAULT_EMPTY_ARRAY = [];
 
@@ -56,21 +56,6 @@ const SearchBar = forwardRef(function SearchBar({
   const selectedOption = options.find((option) => option.value === value);
   const detailId = useId();
 
-  // Focus input when popover opens
-  useEffect(() => {
-    if (!open || !inputRef.current) {
-      return undefined;
-    }
-
-    const focusTimer = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 100);
-
-    return () => {
-      clearTimeout(focusTimer);
-    };
-  }, [open]);
-
   // Handle input change
   const handleInputChange = (value) => {
     setSearchQuery(value);
@@ -106,7 +91,7 @@ const SearchBar = forwardRef(function SearchBar({
         <PopoverTrigger asChild>
           <div className="flex items-center">
             <div className="relative flex-grow">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={setInputRef}
                 id={id}
@@ -143,7 +128,7 @@ const SearchBar = forwardRef(function SearchBar({
                   onClick={(e) => handleClear(e)}
                   disabled={disabled}
                 >
-                  <X className="size-4 text-muted-foreground" />
+                  <X aria-hidden="true" className="size-4 text-muted-foreground" />
                   <span className="sr-only">Clear</span>
                 </Button>
               )}
@@ -151,7 +136,13 @@ const SearchBar = forwardRef(function SearchBar({
           </div>
         </PopoverTrigger>
         <PopoverContent
-          className="p-0 w-[var(--radix-popover-trigger-width)] z-[400]"
+          className="w-[var(--radix-popover-trigger-width)] p-0"
+          aria-label="Search results"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            inputRef.current?.focus();
+          }}
+          onEscapeKeyDown={() => inputRef.current?.focus()}
           align="start"
           sideOffset={5}
         >
@@ -174,7 +165,7 @@ const SearchBar = forwardRef(function SearchBar({
                       key={option.value}
                       value={option.detail ? String(option.value) : option.label}
                       onSelect={() => handleSelect(option.value)}
-                      className="flex items-center"
+                      className="flex min-h-10 items-center"
                     >
                       {option.icon && (
                         <div className="mr-2">{option.icon}</div>

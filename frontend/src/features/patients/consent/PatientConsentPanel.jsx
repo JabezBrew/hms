@@ -142,23 +142,25 @@ export default function PatientConsentPanel({ open, onClose, patientId, patientN
   const access = usePatientConsentAccess();
   const focus = useWorkspaceDialogFocus(workspaceReturnFocus, open, workspaceFocusCycle);
   const [busy, setBusy] = useState(false);
-  return <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+  const authorized = Boolean(access && isConsentId(patientId));
+  return <Dialog split={authorized} open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
     <DialogContent ref={focus.ref} onCloseAutoFocus={focus.onCloseAutoFocus}
-      className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] min-w-0 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-2xl"
-      onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}
-      onInteractOutside={(event) => { if (busy) event.preventDefault(); }}>
-      <DialogHeader className="pr-6 text-left">
+      className="@container min-w-0 overflow-hidden [overflow-wrap:anywhere]"
+      onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}>
+      <DialogHeader className="shrink-0 pr-9 text-left">
         <DialogTitle>Patient consent</DialogTitle>
         <DialogDescription>
-          {access && patientName ? <>
+          {authorized && patientName ? <>
             <span className="font-medium text-foreground">{patientName}</span>
             {patientCode && <span className="ml-2 font-mono text-xs">MRN {patientCode}</span>}
           </> : 'Consent records for this facility.'}
         </DialogDescription>
       </DialogHeader>
-      {access && isConsentId(patientId)
-        ? <ConsentWorkspace key={`${access.scope}:${hashQueryValue(patientId)}`} patientId={patientId} access={access} busyChange={setBusy} />
-        : <p role="alert" className="text-sm">Current consent access could not be confirmed.</p>}
+      <div className="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto overscroll-contain p-1">
+        {authorized
+          ? <ConsentWorkspace key={`${access.scope}:${hashQueryValue(patientId)}`} patientId={patientId} access={access} busyChange={setBusy} />
+          : <p role="alert" className="text-sm">Current consent access could not be confirmed.</p>}
+      </div>
     </DialogContent>
   </Dialog>;
 }

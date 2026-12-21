@@ -520,7 +520,7 @@ function CreateTransferSheet({ isOpen, initialToLocation, onClose, onCreateSucce
   const close = () => { if (!busyRef.current) onClose(); };
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && close()}>
-      <SheetContent data-busy={busy} className="sm:max-w-2xl overflow-y-auto"
+      <SheetContent widthKey="transferRequest" data-busy={busy} className="sm:max-w-2xl overflow-y-auto"
         onEscapeKeyDown={(event) => { if (busyRef.current) event.preventDefault(); }}
         onPointerDownOutside={(event) => { if (busyRef.current) event.preventDefault(); }}
         onClickCapture={(event) => { if (busyRef.current && event.target.closest('[data-slot="sheet-close"]')) { event.preventDefault(); event.stopPropagation(); } }}>

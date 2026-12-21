@@ -116,7 +116,7 @@ describe('ItemDetailPage Rust V2 guards', () => {
 
     expect(screen.getByText('Paracetamol 500mg')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /create requisition/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /purchase requisition/i })).toBeNull();
     expect(
       screen.getByText(/Current metadata, dated corrections and active-state review/i),
     ).toBeInTheDocument();

@@ -4,24 +4,30 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright'
 import { networkDecision, token } from '../src/features/auth/__tests__/fixtures.js'
-import { captured, result } from '../src/features/laboratory/ordered-definition/__tests__/fixtures.js'
+import { captured, order, result } from '../src/features/laboratory/ordered-definition/__tests__/fixtures.js'
 import { startPerfServer } from './perf-server.mjs'
 
 const features = { patients: true, encounters: true, emergency: true, laboratory: true }
-// Include the synthetic admin role signal for the catalog route. A nursing-only
-// account can access triage but cannot open that catalog.
-const permissions = ['admin.authority.manage', 'system.deployment_capabilities.view',
+// Use clinical and laboratory grants directly for this multi-service clinician.
+const permissions = ['system.deployment_capabilities.view',
   'patient.demographics.view', 'encounter.view', 'nursing.task.manage', 'laboratory.order.manage',
-  'clinical_documentation.view']
+  'clinical_documentation.view', 'clinical_documentation.manage']
 const sample = () => ({
   id: randomUUID(), patient_id: randomUUID(), visit_id: randomUUID(),
   patient_code: 'TEST-01', patient_display_name: 'Sample One',
 })
-const metrics = { stage: 'init', step: 'boot', errors: 0, blocked: 0, tabs: 0, tables: 0 }
+const metrics = { stage: 'init', step: 'boot', errors: 0, blocked: 0, tabs: 0, tables: 0, logos: 0, splits: 0 }
+const patient = { id: randomUUID(), display_name: 'Synthetic sample for split workspace', patient_code: 'TEST-02' }
+const chart = '/patients/' + patient.id + '/chronicle'
 const routes = new Set(['/encounters', '/patients', '/triage', '/laboratory/catalog',
-  '/laboratory/results', '/clinical-notes/templates'])
+  '/laboratory/results', '/clinical-notes/templates', chart])
 
 async function installFixtures(context, origin) {
+  const encounter = { id: randomUUID(), patient_id: patient.id, status: 'in_progress',
+    encounter_type: 'inpatient', started_at: new Date().toISOString(), admission_id: randomUUID() }
+  const admission = { admission_id: encounter.admission_id, patient_id: patient.id,
+    encounter_id: encounter.id, status: 'admitted' }
+  const timeline = { data: [], page: { has_next: false, limit: 20, next_cursor: null } }
   const results = Array.from({ length: 100 }, (_, i) => ({
     ...result(captured({ name: 'Synthetic assay ' + i })), ...sample(), order_id: randomUUID(),
     status: 'verified', verified_at: '2026-05-01T10:00:00Z',
@@ -36,6 +42,7 @@ async function installFixtures(context, origin) {
   await context.addInitScript(expected => {
     if (location.origin === expected && window === top) {
       localStorage.setItem('hms_v1_auth_user', JSON.stringify({ facilityCode: 'HMS' }))
+      localStorage.setItem('hms_v1_theme', 'system')
     }
   }, origin)
   await context.routeWebSocket(/.*/, socket => socket.close())
@@ -54,13 +61,22 @@ async function installFixtures(context, origin) {
     if (/^\/(?:assets\/[\w.-]+|favicon[\w.-]*|build-info\.json)$/.test(path)) return route.continue()
     const reply = (data, page) => route.fulfill({ headers, json: { data, page } })
     const list = item => reply([item], { limit: 20, next_cursor: null, has_next: false })
+    const inChart = new URL(request.frame().url()).pathname === chart
+    const enabled = inChart ? { ...features, nursing: true } : features
     if (refresh) {
-      const identity = token(null, { permissions, features: Object.keys(features) })
+      const identity = token(null, { permissions, features: Object.keys(enabled),
+        role: inChart ? 'nurse' : 'doctor', patient_visibility: ['demographics', 'clinical_summary', 'full_clinical'] })
       delete identity.status
       return reply(identity)
     }
     if (path === '/api/v2/auth/network-access') return reply(networkDecision())
-    if (path === '/api/v2/system/deployment-capabilities') return reply({ features })
+    if (path === '/api/v2/system/deployment-capabilities') return reply({ features: enabled })
+    if (path === '/api/v2' + chart) return reply({
+      patient, active_context: { encounter, admission }, encounters: [encounter], timeline,
+      permissions: { can_view_full_clinical: true, can_record_vitals: true, can_add_note: true },
+      summaries: { vitals: [], labs: [], allergies: [], medications: [], problems: [] },
+    })
+    if (path === '/api/v2' + chart + '/timeline') return reply(timeline.data, timeline.page)
     if (path === '/api/v2/encounters') {
       const type = url.searchParams.get('encounter_type') || 'emergency'
       return list({ ...sample(), encounter_type: type, status: 'in_progress', started_at: new Date().toISOString() })
@@ -74,6 +90,15 @@ async function installFixtures(context, origin) {
     }
     if (path === '/api/v2/laboratory/test-catalog') return list({ id: randomUUID(), name: 'Sample test', code: 'TEST', is_active: true })
     if (path === '/api/v2/laboratory/panels') return list({ id: randomUUID(), name: 'Sample panel', code: 'PANEL', is_active: true })
+    if (path === '/api/v2/laboratory/orders/' + results[0].order_id) {
+      const row = results[0]
+      const detail = order(row.ordered_definition)
+      return reply({ ...detail, id: row.order_id, patient_id: row.patient_id, patient_code: row.patient_code,
+        specimens: detail.specimens.map(specimen => ({ ...specimen, order_id: row.order_id, patient_id: row.patient_id, patient_code: row.patient_code })),
+        patient_context: { patient_name: row.patient_display_name, date_of_birth: '1980-01-01', sex: 'female',
+          ward_name: null, bed_number: null, clinic_name: 'Sample clinic', ordering_clinician: null,
+          prior_results: [{ test_id: row.test_id, value: '11', unit: 'sample-unit', verified_at: '2026-04-01T09:00:00Z' }] } })
+    }
     if (path === '/api/v2/laboratory/results') {
       const critical = url.searchParams.get('critical_only') === 'true'
       return reply(critical ? [{ ...results[0], is_critical: true }] : results,
@@ -146,7 +171,167 @@ async function checkTable(page, endTarget) {
   metrics.tables++
 }
 
-async function run(page, origin) {
+// Inspect only the public SVG artwork in memory. This verifies that the
+// referenced paths actually paint in the selected theme, including <use>.
+async function checkLogo(page, selector, scheme) {
+  const svg = page.locator(selector)
+  await svg.waitFor()
+  const bytes = await svg.screenshot()
+  const colors = scheme === 'dark' ? [0x44b59e, 0x8de3ce, 0xedf3f0] : [0x0d5c57, 0x19877b, 0x132b29]
+  const painted = await page.evaluate(async ({ png, colors }) => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }))
+    const drawing = new OffscreenCanvas(image.width, image.height).getContext('2d')
+    drawing.drawImage(image, 0, 0)
+    const { data } = drawing.getImageData(0, 0, image.width, image.height)
+    image.close()
+    const pixels = new Set()
+    for (let n = 0; n < data.length; n += 4) pixels.add(data[n] * 65536 + data[n + 1] * 256 + data[n + 2])
+    return colors.map(color => pixels.has(color))
+  }, { png: [...bytes], colors })
+  assert.deepEqual(painted, [true, true, true])
+  metrics.logos++
+}
+
+async function checkBranding(page, origin, colorScheme) {
+  metrics.stage = 'branding-' + colorScheme
+  metrics.step = 'boot'
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme })
+  // Exercise the real boot fallback without the application entry. Reload
+  // with the production JavaScript to inspect the authenticated header.
+  const entry = /\/assets\/index-[\w-]+\.js$/
+  await page.route(entry, route => route.abort())
+  try {
+    await page.goto(origin + '/encounters')
+    await checkLogo(page, '.hms-boot .ossal-logo', colorScheme)
+  } finally {
+    await page.unroute(entry)
+  }
+  metrics.step = 'authenticated-shell'
+  await page.reload()
+  await page.getByRole('tab', { name: 'All Encounters', selected: true }).waitFor()
+  await checkLogo(page, 'html.' + colorScheme + ' header svg.ossal-logo:visible', colorScheme)
+}
+
+async function checkResize(page, panel, field, width) {
+  const handle = panel.getByRole('separator', { name: 'Resize panel' })
+  if (width < 768) {
+    assert.equal(await handle.isVisible(), false)
+    return
+  }
+  metrics.step = 'resize-panel'
+  await field.focus()
+  const initial = await panel.boundingBox()
+  const grip = await handle.boundingBox()
+  const y = grip.y + grip.height / 2
+  await page.mouse.move(grip.x + 4, y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(grip.x - 36, y, { steps: 4 })
+  } finally {
+    await page.mouse.up()
+  }
+  // Check the actual rendered boxes after the browser applies the width.
+  const waitForWidth = expected => page.waitForFunction(({ selector, expected }) =>
+    Math.abs(document.querySelector(selector).getBoundingClientRect().width - expected) < 1,
+  { selector: '[data-slide-over]', expected })
+  await waitForWidth(initial.width + 40)
+  const record = await page.locator('.chronicle-record').boundingBox()
+  assert(Math.abs(record.x + record.width - (await panel.boundingBox()).x) <= 1)
+  assert(await field.evaluate(node => document.activeElement === node))
+  await handle.press('ArrowRight')
+  await waitForWidth(initial.width + 24)
+  await handle.press('Enter')
+  await waitForWidth(initial.width)
+  await field.focus()
+}
+
+async function checkSplit(page, origin, width) {
+  metrics.stage = 'chronicle-' + width
+  metrics.step = 'open-vitals'
+  await page.setViewportSize({ width, height: width < 768 ? 700 : 800 })
+  await page.goto(origin + chart)
+  const identity = page.locator('[data-perf-ready="patient-chronicle"]')
+  const opener = identity.getByRole('button', { name: 'Record Vitals', exact: true })
+  await opener.click()
+  const panel = page.locator('[data-chronicle-split]')
+  const field = panel.getByLabel('Temperature', { exact: true })
+  const submit = panel.getByRole('button', { name: 'Record Vitals', exact: true })
+  const search = page.getByRole('searchbox', { name: 'Search timeline' })
+  metrics.step = 'vitals-form'
+  await field.fill('36.7')
+  await page.evaluate(() => document.fonts.ready)
+  metrics.step = 'chronicle-panel-bounds'
+  const [navigation, sheet, panelBox] = await Promise.all([
+    page.locator('.hms-workspace-shell > header').boundingBox(),
+    page.locator('.hms-workspace-sheet').boundingBox(),
+    panel.boundingBox(),
+  ])
+  assert(panelBox.y >= Math.max(navigation.y + navigation.height, sheet.y))
+  assert(panelBox.x + panelBox.width <= sheet.x + sheet.width + 1)
+  assert(panelBox.y + panelBox.height <= page.viewportSize().height + 1)
+  if (width < 768) {
+    const switchBox = await page.locator('.chronicle-panel-switch').boundingBox()
+    assert(switchBox.y >= navigation.y + navigation.height)
+    assert(panelBox.y >= switchBox.y + switchBox.height)
+  }
+  await checkResize(page, panel, field, width)
+  // Hit-test without ever dispatching a clinical write.
+  await submit.click({ trial: true })
+  await unobscured(submit)
+  if (width < 768) {
+    metrics.step = 'show-chart'
+    await page.getByRole('button', { name: 'View chart', exact: true }).click()
+    await panel.waitFor({ state: 'hidden' })
+  }
+  metrics.step = 'timeline-search'
+  await search.click()
+  await search.fill('sample')
+  await unobscured(search)
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  if (width < 768) {
+    metrics.step = 'return-to-panel'
+    await page.getByRole('button', { name: 'Return to panel', exact: true }).click()
+  } else {
+    metrics.step = 'adjacent-panes'
+    const chartBox = await search.boundingBox()
+    assert(chartBox.x + chartBox.width <= panelBox.x + 1)
+    assert(panelBox.width >= width * 0.4 && panelBox.x + panelBox.width <= width + 1)
+    assert(await page.evaluate(() => getComputedStyle(document.body).overflowY !== 'hidden'))
+  }
+  metrics.step = 'preserved-draft'
+  await field.waitFor()
+  assert.equal(await field.inputValue(), '36.7')
+  assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await panel.waitFor({ state: 'hidden' })
+  await search.waitFor()
+  metrics.step = 'opener-focus'
+  await opener.and(page.locator(':focus')).waitFor()
+  assert.equal(await search.inputValue(), 'sample')
+  metrics.step = 'note-focus-ring'
+  await identity.getByRole('button', { name: 'Add Note', exact: true }).click()
+  const draft = page.locator('[data-chronicle-draft]')
+  const title = draft.getByLabel('Note title', { exact: true })
+  await title.focus()
+  await checkResize(page, draft, title, width)
+  assert((await draft.boundingBox()).y >= navigation.y + navigation.height)
+  // The outside focus ring needs two pixels of offset and two of stroke.
+  assert(await title.evaluate(input => {
+    const box = input.getBoundingClientRect()
+    for (let node = input.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflowX === 'visible') continue
+      const left = node.getBoundingClientRect().left + node.clientLeft
+      if (box.left - left < 4 || left + node.clientWidth - box.right < 4) return false
+    }
+    return true
+  }))
+  await draft.getByRole('button', { name: 'Close note workspace' }).click()
+  await draft.waitFor({ state: 'hidden' })
+  metrics.splits++
+}
+
+async function checkQueues(page, origin) {
   metrics.stage = 'encounter-shell'
   await page.goto(origin + '/encounters')
   await page.getByRole('tab', { name: 'All Encounters', selected: true }).waitFor()
@@ -157,6 +342,11 @@ async function run(page, origin) {
   metrics.step = 'drawer-open'
   const drawer = page.getByRole('dialog', { name: 'Navigation' })
   await drawer.waitFor()
+  const nav = drawer.getByRole('navigation', { name: 'Main navigation' })
+  await nav.getByRole('link', { name: 'My Work', exact: true }).waitFor()
+  await nav.getByRole('link', { name: 'Patients', exact: true }).waitFor()
+  await nav.getByRole('link', { name: 'Settings', exact: true }).waitFor()
+  assert.equal(await nav.getByRole('button').count(), 0)
   metrics.step = 'drawer-focus'
   await drawer.getByRole('button', { name: 'Close', exact: true }).focus()
   await drawer.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
@@ -199,6 +389,7 @@ async function run(page, origin) {
   await details.click()
   metrics.step = 'inline-expansion'
   await page.getByText('Synthetic assay 0', { exact: true }).first().waitFor()
+  await page.getByText('11 sample-unit', { exact: true }).waitFor()
   const expanded = page.getByRole('button', { name: 'Hide', exact: true }).first()
   assert(await expanded.evaluate(button => button.closest('[role=row]').nextElementSibling?.textContent.includes('Synthetic assay 0')))
   await expanded.click()
@@ -209,6 +400,12 @@ async function run(page, origin) {
   await page.goto(origin + '/clinical-notes/templates')
   await page.getByRole('heading', { name: 'Clinical note templates' }).waitFor()
   await page.getByText('No templates match this page and search.').waitFor()
+}
+
+async function run(page, origin) {
+  if (!process.argv.includes('--chronicle-only')) await checkQueues(page, origin)
+  for (const scheme of ['dark', 'light']) await checkBranding(page, origin, scheme)
+  for (const width of [1280, 820, 768, 390, 320]) await checkSplit(page, origin, width)
   metrics.stage = 'audit'
   assert.equal(metrics.errors + metrics.blocked, 0)
   metrics.step = 'done'

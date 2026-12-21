@@ -1,3 +1,4 @@
+import { LabPatientContext, SelectedOrderDetail } from '@/features/laboratory/components/LabPatientContext';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
@@ -81,7 +82,7 @@ function testLabel({ panel, test }) {
   return test?.ordered_definition?.state === 'legacy_unknown' ? `Current label: ${label} (historical definition not recorded)` : label;
 }
 
-function OrderSummary({ order }) {
+function OrderSummary({ order, detail }) {
   const tests = order?.order_tests || [];
   return (
     <div className="space-y-1 rounded-lg border border-border bg-muted/30 p-3 text-sm [overflow-wrap:anywhere]">
@@ -91,6 +92,7 @@ function OrderSummary({ order }) {
         )}
         <p className="font-mono font-medium">MRN: {order?.patient_mrn || "Unavailable"}</p>
       </div>
+      {detail && <LabPatientContext order={detail} />}
       {tests.length > 0 && (
         <p>
           <span className="text-muted-foreground">{tests.length} {tests.length === 1 ? 'test' : 'tests'} · </span>
@@ -394,7 +396,11 @@ const SpecimenCollectionDialog = ({
       <DialogContent className={cn("max-h-[90dvh] overflow-y-auto sm:max-w-lg", fromOrderPanel && "z-[150]")}
         overlayClassName={fromOrderPanel ? 'z-[140]' : undefined}>
         <SpecimenCollectionHeader orderNumber={order?.order_number} />
-        <OrderSummary order={order} />
+        {rust && open && !fromOrderPanel && order?.patient_id ? (
+          <SelectedOrderDetail orderId={order.id} patientId={order.patient_id}>
+            {detail => <OrderSummary order={detail ?? order} detail={detail} />}
+          </SelectedOrderDetail>
+        ) : <OrderSummary order={order} detail={rust && fromOrderPanel ? order : null} />}
         <SpecimenCollectionFields
           formData={formData}
           errors={errors}

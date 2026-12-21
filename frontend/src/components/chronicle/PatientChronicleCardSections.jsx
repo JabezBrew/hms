@@ -22,50 +22,52 @@ export function PatientChronicleStatusRibbon({ status }) {
 
 export function PatientChronicleHeader({ displayName, demographics, status, allergies }) {
   return (
-    <header className="flex items-start justify-between gap-2 mb-3 sm:mb-4">
-      <div className="min-w-0 flex-1">
-        <h3 className="font-display text-lg sm:text-2xl text-foreground tracking-tight truncate">
+    <header className="mb-3 flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0 flex-[1_1_12rem] [overflow-wrap:anywhere]">
+        <h3 className="font-display text-xl text-foreground sm:text-2xl">
           {displayName}
         </h3>
-        <p className="font-mono text-[10px] sm:text-xs text-muted-foreground mt-0.5 sm:mt-1 truncate">
+        <p className="mt-1 font-mono text-xs text-muted-foreground">
           {demographics}
         </p>
       </div>
 
-      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1 sm:gap-2 shrink-0">
-        {status === 'critical' && (
-          <span className="badge-chronicle-rose flex items-center gap-1 text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5">
-            <AlertTriangle className="size-2.5 sm:h-3 sm:w-3" aria-hidden="true" />
-            <span className="hidden sm:inline">CRITICAL</span>
-          </span>
-        )}
-        {allergies.length > 0 && (
-          <span className="badge-chronicle-amber text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5">
-            <span className="sm:hidden">ALLERGY</span>
-            <span className="hidden sm:inline">ALLERGIES</span>
-          </span>
-        )}
-      </div>
+      {(status === 'critical' || allergies.length > 0) && (
+        <div className="flex flex-wrap gap-1">
+          {status === 'critical' && (
+            <span className="badge-chronicle-rose gap-1">
+              <AlertTriangle className="size-4" aria-hidden="true" />
+              CRITICAL
+            </span>
+          )}
+          {allergies.length > 0 && (
+            <span className="badge-chronicle-rose gap-1">
+              <AlertTriangle className="size-4" aria-hidden="true" />
+              Allergies
+            </span>
+          )}
+        </div>
+      )}
     </header>
   );
 }
 
 export function PatientChronicleSynopsis({ primaryDx, admissionDays, ward, attending }) {
   return (
-    <div className="grid grid-cols-3 gap-2 sm:gap-6 mb-3 sm:mb-6">
+    <dl className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-2 [overflow-wrap:anywhere]">
       <div className="min-w-0">
-        <dt className="font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-muted-foreground mb-0.5 sm:mb-1">
+        <dt className="mb-0.5 text-xs text-muted-foreground">
           Primary Dx
         </dt>
-        <dd className="text-foreground/90 font-medium text-xs sm:text-sm truncate">
+        <dd className="text-sm font-medium text-foreground">
           {primaryDx || <span className="text-muted-foreground">Not recorded</span>}
         </dd>
       </div>
       <div className="min-w-0">
-        <dt className="font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-muted-foreground mb-0.5 sm:mb-1">
+        <dt className="mb-0.5 text-xs text-muted-foreground">
           Admitted
         </dt>
-        <dd className="text-foreground/90 font-medium text-xs sm:text-sm">
+        <dd className="text-sm font-medium text-foreground">
           {admissionDays ? (
             `Day ${admissionDays}`
           ) : ward === 'Waiting List' ? (
@@ -78,40 +80,41 @@ export function PatientChronicleSynopsis({ primaryDx, admissionDays, ward, atten
         </dd>
       </div>
       <div className="min-w-0">
-        <dt className="font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-muted-foreground mb-0.5 sm:mb-1">
+        <dt className="mb-0.5 text-xs text-muted-foreground">
           Attending
         </dt>
-        <dd className="text-foreground/90 font-medium text-xs sm:text-sm truncate">
+        <dd className="text-sm font-medium text-foreground">
           {attending || <span className="text-muted-foreground">Not assigned</span>}
         </dd>
       </div>
-    </div>
+    </dl>
   );
 }
 
+const vitalFlags = new Map([
+  ['critical', { text: 'Critical', tone: 'text-destructive' }],
+  ['high', { text: 'High', tone: 'text-destructive' }],
+  ['low', { text: 'Low', tone: 'text-[var(--chronicle-sky-foreground)]' }],
+  ['warning', { text: 'Warning', tone: 'text-[var(--chronicle-amber-foreground)]' }],
+]);
+
 function VitalDisplay({ label, value, unit = '', trend, status }) {
   const trendIcon = trend === 'up' ? '↑' : trend === 'down' ? '↓' : '';
-  const trendClass = cn(
-    'font-mono text-[9px] sm:text-xs shrink-0',
-    (status === 'critical' || status === 'high') && 'text-destructive',
-    status === 'warning' && 'text-primary',
-    status === 'low' && 'text-[oklch(0.70_0.15_230)]',
-    !['critical', 'high', 'warning', 'low'].includes(status) && 'text-muted-foreground'
-  );
+  const hasValue = value != null && value !== '';
+  const flag = vitalFlags.get(status);
 
   return (
-    <div className="flex-1 min-w-0">
-      <div className="flex items-baseline gap-1">
-        <span className="font-mono text-sm sm:text-xl text-foreground truncate">
-          {value || '—'}{value && unit}
-        </span>
-        {trend && (
-          <span className={trendClass}>
-            {trendIcon}
-          </span>
-        )}
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="font-mono text-sm tabular-nums text-foreground">
+        {hasValue ? <>{value}{unit}</> : '—'} {trendIcon}
       </div>
-      <span className="font-mono text-[8px] sm:text-[10px] text-muted-foreground">{label}</span>
+      {flag && (
+        <span className={cn('flex items-center gap-1 text-xs font-medium', flag.tone)}>
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          {flag.text}
+        </span>
+      )}
     </div>
   );
 }
@@ -120,22 +123,20 @@ export function PatientChronicleVitals({ vitals }) {
   if (!vitals) return null;
 
   return (
-    <div className="grid grid-cols-4 gap-2 sm:flex sm:items-center sm:gap-4 p-2 sm:p-3 rounded-lg sm:rounded-xl bg-background/50 mb-3 sm:mb-4">
+    <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-2 border-t border-border pt-3">
       <VitalDisplay
         label="TEMP"
         value={vitals.temperature}
-        unit="°"
+        unit="°C"
         trend={vitals.temperature_trend}
         status={vitals.temperature_status}
       />
-      <div className="hidden sm:block w-px h-8 bg-border" />
       <VitalDisplay
         label="BP"
         value={vitals.blood_pressure}
         trend={vitals.bp_trend}
         status={vitals.bp_status}
       />
-      <div className="hidden sm:block w-px h-8 bg-border" />
       <VitalDisplay
         label="SpO2"
         value={vitals.spo2}
@@ -143,11 +144,10 @@ export function PatientChronicleVitals({ vitals }) {
         trend={vitals.spo2_trend}
         status={vitals.spo2_status}
       />
-      <div className="hidden sm:block w-px h-8 bg-border" />
       <VitalDisplay
         label="HR"
         value={vitals.heart_rate}
-        unit=""
+        unit=" bpm"
         trend={vitals.hr_trend}
         status={vitals.hr_status}
       />
@@ -172,38 +172,35 @@ export function PatientChronicleFooter({ card, actions }) {
   } = actions;
 
   return (
-    <footer className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 sm:pt-4 border-t border-border">
+    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
       <div className="flex items-center gap-2 text-muted-foreground">
         {isPinned && (
           <span className="flex items-center gap-1 text-primary">
             <Star className="size-3 fill-current" aria-hidden="true" />
-            <span className="font-mono text-[10px] sm:text-xs">Pinned</span>
+            <span className="text-xs">Pinned</span>
           </span>
         )}
         {!isPinned && pendingOrders > 0 && (
-          <>
-            <span className="size-2 rounded-full bg-primary animate-pulse" aria-hidden="true" />
-            <span className="font-mono text-[10px] sm:text-xs">{pendingOrders} pending</span>
-          </>
+          <span className="text-xs tabular-nums">{pendingOrders} pending</span>
         )}
         {!isPinned && pendingOrders === 0 && (
-          <span className="font-mono text-[10px] sm:text-xs flex items-center gap-1">
+          <span className="text-xs flex items-center gap-1">
             <Clock className="size-3" aria-hidden="true" />
             No pending items
           </span>
         )}
       </div>
 
-      <div className="pointer-events-auto flex gap-2 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+      <div className="pointer-events-auto flex flex-wrap gap-2">
         {showMyPatientsActions && !isInMyPatients && addToMyPatients && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="font-mono text-[10px] sm:text-xs h-8"
+            className="pointer-coarse:h-10"
             onClick={addToMyPatients}
           >
-            <UserPlus className="size-3 mr-1" />
+            <UserPlus className="size-4" aria-hidden="true" />
             Add to List
           </Button>
         )}
@@ -213,17 +210,15 @@ export function PatientChronicleFooter({ card, actions }) {
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className={cn(
-                  'font-mono text-[10px] sm:text-xs h-8',
-                  isPinned && 'text-primary'
-                )}
+                size="icon"
+                aria-label={isPinned ? 'Unpin patient' : 'Pin patient'}
+                className={cn('pointer-coarse:size-10', isPinned && 'text-primary')}
                 onClick={togglePin}
               >
                 {isPinned ? (
-                  <StarOff className="size-3" />
+                  <StarOff className="size-4" aria-hidden="true" />
                 ) : (
-                  <Star className="size-3" />
+                  <Star className="size-4" aria-hidden="true" />
                 )}
               </Button>
             )}
@@ -231,11 +226,12 @@ export function PatientChronicleFooter({ card, actions }) {
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="font-mono text-[10px] sm:text-xs h-8 text-destructive hover:text-destructive"
+                size="icon"
+                aria-label="Remove from My Patients"
+                className="text-destructive hover:text-destructive pointer-coarse:size-10"
                 onClick={removeFromMyPatients}
               >
-                <UserMinus className="size-3" />
+                <UserMinus className="size-4" aria-hidden="true" />
               </Button>
             )}
           </>
@@ -244,7 +240,7 @@ export function PatientChronicleFooter({ card, actions }) {
           type="button"
           variant="secondary"
           size="sm"
-          className="font-mono text-[10px] sm:text-xs h-8 flex-1 sm:flex-none"
+          className="h-10"
           onClick={viewRecord}
         >
           View Record
@@ -253,11 +249,11 @@ export function PatientChronicleFooter({ card, actions }) {
           <Button
             type="button"
             size="sm"
-            className="font-mono text-[10px] sm:text-xs h-8 flex-1 sm:flex-none"
+            className="h-10"
             onClick={startConsultation}
           >
             Consult
-            <ChevronRight className="size-3 ml-1" />
+            <ChevronRight className="size-4" aria-hidden="true" />
           </Button>
         )}
       </div>

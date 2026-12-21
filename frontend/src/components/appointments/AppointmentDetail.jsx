@@ -1,4 +1,8 @@
 import { useState } from 'react';
+import { useAuth } from '@/lib/auth';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { canManageAppointments } from '@/features/appointments/access';
+import { AppointmentReschedulePanel } from '@/features/appointments/components/AppointmentReschedulePanel';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -9,6 +13,7 @@ import {
   useDeleteAppointment,
 } from '@/features/appointments/hooks/useAppointmentQueries';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { AppointmentDetailContent } from './AppointmentDetailContent';
 import { AppointmentDetailEmptyState } from './AppointmentDetailEmptyState';
 import { AppointmentDetailErrorState } from './AppointmentDetailErrorState';
@@ -21,16 +26,21 @@ import {
   getAppointmentRange,
 } from './appointmentDetailUtils';
 
-const AppointmentDetail = ({ appointmentId, onBack }) => {
+const AppointmentDetail = ({ appointmentId, onBack, editOnOpen = false }) => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const network = useReadOnlyMode({ optional: true });
+  const canManage = network?.isReadOnly === false && canManageAppointments(user);
+  const [editing, setEditing] = useState(editOnOpen);
   const [cancellationReason, setCancellationReason] = useState('');
 
+  const appointmentQuery = useAppointment(appointmentId);
   const {
     data: appointment,
     isLoading,
     isError,
     error,
-  } = useAppointment(appointmentId);
+  } = appointmentQuery;
   const updateStatusMutation = useUpdateAppointmentStatus();
   const cancelAppointmentMutation = useCancelAppointment();
   const deleteMutation = useDeleteAppointment();
@@ -94,7 +104,13 @@ const AppointmentDetail = ({ appointmentId, onBack }) => {
   };
 
   const handleEdit = () => {
-    navigate(`/appointments/${appointmentId}/edit`);
+    if (isRustV2ApiMode()) setEditing(true);
+    else navigate(`/appointments/${appointmentId}/edit`);
+  };
+
+  const closeEditor = () => {
+    if (editOnOpen) navigate(`/appointments/${appointmentId}`, { replace: true });
+    else setEditing(false);
   };
 
   if (isLoading) {
@@ -115,33 +131,49 @@ const AppointmentDetail = ({ appointmentId, onBack }) => {
   }
 
   const patient = getAppointmentPatient(appointment);
+  const rust = isRustV2ApiMode();
+  const patientId = rust ? appointment.patient_id : patient.id;
+  const profile = rust && !canAccessPath(user, '/patients/:id/chronicle');
+  const patientPath = patientId && (!profile || canAccessPath(user, '/patients/:id/profile'))
+    ? `/patients/${encodeURIComponent(patientId)}${profile ? '/profile' : ''}`
+    : null;
   const practitioner = getAppointmentPractitioner(appointment);
   const timeRange = getAppointmentRange(appointment);
-  const actionState = getAppointmentActionState(appointment, isRustV2ApiMode());
+  const showEditor = editing && canManage;
+  const actionState = getAppointmentActionState(appointment, rust, {
+    canManage: canManage && !cancelAppointmentMutation.isPending && !updateStatusMutation.isPending,
+    editing: showEditor,
+  });
 
   return (
-    <div className="@container min-w-0 space-y-3 p-3 sm:p-4 lg:p-5 animate-chronicle-enter [overflow-wrap:anywhere]">
-      <AppointmentDetailHeader
-        actionState={actionState}
-        appointment={appointment}
-        cancellationReason={cancellationReason}
-        cancelAppointmentMutation={cancelAppointmentMutation}
-        deleteMutation={deleteMutation}
-        onBack={handleBack}
-        onNavigate={navigate}
-        onCancelAppointment={handleCancelAppointment}
-        onDelete={handleDelete}
-        onEdit={handleEdit}
-        onStatusUpdate={handleStatusUpdate}
-        patient={patient}
-        practitioner={practitioner}
-        setCancellationReason={setCancellationReason}
-        timeRange={timeRange}
-        updateStatusMutation={updateStatusMutation}
-      />
+    <div className="flex min-w-0">
+      <div className="@container flex-1 min-w-0 space-y-3 p-3 sm:p-4 lg:p-5 animate-chronicle-enter [overflow-wrap:anywhere]">
+        <AppointmentDetailHeader
+          actionState={actionState}
+          appointment={appointment}
+          cancellationReason={cancellationReason}
+          cancelAppointmentMutation={cancelAppointmentMutation}
+          deleteMutation={deleteMutation}
+          onBack={handleBack}
+          onNavigate={navigate}
+          onCancelAppointment={handleCancelAppointment}
+          onDelete={handleDelete}
+          onEdit={handleEdit}
+          onStatusUpdate={handleStatusUpdate}
+          patient={patient}
+          patientPath={patientPath}
+          practitioner={practitioner}
+          setCancellationReason={setCancellationReason}
+          timeRange={timeRange}
+          updateStatusMutation={updateStatusMutation}
+        />
 
-      <AppointmentDetailContent appointment={appointment} rustV2Mode={actionState.rustV2Mode} />
-      {isRustV2ApiMode() && appointment.series_id && <Link to={`/appointments/series/${appointment.series_id}`} className="inline-flex rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">Review appointment group</Link>}
+        <AppointmentDetailContent appointment={appointment} rustV2Mode={actionState.rustV2Mode} />
+        {isRustV2ApiMode() && appointment.series_id && <Link to={`/appointments/series/${appointment.series_id}`} className="inline-flex rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">Review appointment group</Link>}
+      </div>
+      {showEditor && (
+        <AppointmentReschedulePanel id={appointmentId} onClose={closeEditor} appointmentQuery={appointmentQuery} />
+      )}
     </div>
   );
 };

@@ -1,34 +1,26 @@
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Bell from 'lucide-react/dist/esm/icons/bell.js';
 import React, { useEffect, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import {
-  useAdminDashboard,
-  useInpatientDashboard,
-  dashboardKeys,
-} from '@/features/dashboards/hooks';
+import { useNavigate } from 'react-router-dom';
+import { useInpatientDashboard } from '@/features/dashboards/hooks';
 import { useActiveAlerts, useOverdueMedications } from '@/features/nursing/hooks';
 import { toast } from 'sonner';
 
 import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
-import { useAuthScope } from '@/features/auth/useAuthScope';
-import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
+import { userHasCapability } from '@/shared/lib/access';
 import { usePageVisibility } from '@/shared/hooks/usePageVisibility';
 
 /**
  * CriticalAlertsMonitor - Background component that monitors for critical alerts
  * and shows real-time toast notifications
  *
- * This component should be mounted in the app root for nurses, doctors, and admins
+ * This component should be mounted in the app root only for bedside clinicians
  */
 export default function CriticalAlertsMonitor() {
   const { user } = useAuth();
   const rust = isRustV2ApiMode();
-  const scope = useAuthScope(user);
-  const reads = optionalReadAccess(user);
   const { isPageActive } = usePageVisibility();
-  const location = useLocation();
   const navigate = useNavigate();
   const alertPreviewNotice = useRef(null);
   const previousAlertIdsRef = useRef(null);
@@ -42,19 +34,18 @@ export default function CriticalAlertsMonitor() {
 
   // Determine which dashboard to monitor based on role
   const userRole = user?.role;
-  const shouldMonitor =
-    isPageActive &&
-    userRole &&
-    ['nurse', 'head_nurse', 'nurse_practitioner', 'doctor', 'inpatient_doctor', 'admin'].includes(userRole);
-
-  // Use role-appropriate dashboard hook
   const isNurse = ['nurse', 'head_nurse', 'nurse_practitioner'].includes(userRole);
   const isInpatientDoctor = ['doctor', 'inpatient_doctor'].includes(userRole);
-  const isAdmin = userRole === 'admin';
-  const isAdminDashboardRoute = location.pathname === '/dashboards/admin';
+  const access = user?.accessContext;
+  const nursingAccess = !rust || (
+    access?.facility_id && userHasCapability(user, 'nursing.task.manage')
+    && userHasCapability(user, 'patient.demographics.view')
+    && Array.isArray(access.features) && access.features.includes('nursing')
+    && Array.isArray(access.patient_visibility) && access.patient_visibility.includes('demographics')
+    && access.patient_visibility.includes('full_clinical')
+  );
+  const shouldMonitor = isPageActive && ((isNurse && nursingAccess) || (!rust && isInpatientDoctor));
   const inpatientEnabled = !rust && shouldMonitor && isInpatientDoctor;
-  const adminEnabled = shouldMonitor && isAdmin && !isAdminDashboardRoute && (!rust || reads.dashboardSnapshot);
-
   const { data: nurseAlerts = [], hasNextPage: moreNursingAlerts = false, isError: nursingAlertsFailed = false } = useActiveAlerts({
     enabled: shouldMonitor && isNurse,
     criticalOnly: true,
@@ -70,16 +61,7 @@ export default function CriticalAlertsMonitor() {
     refetchIntervalInBackground: false,
   });
 
-  const adminQuery = useAdminDashboard({
-    ...(rust ? { queryKey: [...dashboardKeys.admin(), scope] } : {}),
-    enabled: adminEnabled,
-    refetchInterval: 30000,
-    refetchIntervalInBackground: false,
-  });
-
-  const inpatientData = rust ? null : inpatientQuery.data;
-  const adminData = !rust || (adminEnabled && !adminQuery.isError) ? adminQuery.data : null;
-  const dashboardData = isInpatientDoctor ? inpatientData : isAdmin ? adminData : null;
+  const dashboardData = inpatientEnabled && !inpatientQuery.isError ? inpatientQuery.data : null;
 
   useEffect(() => {
     const notice = shouldMonitor && isNurse ? (nursingAlertsFailed ? 'unavailable' : moreNursingAlerts ? 'partial' : null) : null;

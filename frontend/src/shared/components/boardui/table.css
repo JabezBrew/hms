@@ -14,7 +14,7 @@
   border-collapse: collapse;
   text-align: start;
   color: var(--foreground);
-  font-family: var(--font-dm-sans), sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 500;
   line-height: 20px;

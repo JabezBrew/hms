@@ -1,4 +1,3 @@
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import Search from 'lucide-react/dist/esm/icons/search.js';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Filter from 'lucide-react/dist/esm/icons/funnel.js';
@@ -29,13 +28,16 @@ import { BillingPagination } from '@/features/billing/components/BillingPaginati
 import { useInvoices } from '@/features/billing/hooks';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
+import { useAuth } from '@/lib/auth';
+import { userHasCapability } from '@/shared/lib/access';
 import { useBillingListParams } from '../hooks/useBillingListParams';
 import { createReturnToLocation } from '@/shared/lib/returnTo';
 import format from 'date-fns/format';
 import parseISO from 'date-fns/parseISO';
 
-import { usePatient } from '@/features/patients/hooks/usePatientQueries';
-import PatientContextPanel from '@/components/patients/PatientContextPanel';
+import { usePatientDemographics } from '@/features/patients/hooks/usePatientQueries';
+import { InvoicePatientDetails } from '../components/InvoicePatientDetails';
 
 const LEGACY_STATUS_OPTIONS = [
   { value: 'all', label: 'All Status' },
@@ -170,13 +172,13 @@ function useInvoiceFilters({ statusOptions }) {
   };
 }
 
-function useFilteredPatientName(patientId) {
-  const { data: patient, isError } = usePatient(patientId, { enabled: !!patientId });
+function useFilteredPatientName(patientId, canRead) {
+  const { data: patient, isError } = usePatientDemographics(patientId, { enabled: !!patientId && canRead });
 
   if (!patientId) {
     return '';
   }
-  if (isError) {
+  if (!canRead || isError || (isRustV2ApiMode() && patient && patient.id !== patientId)) {
     return 'Patient';
   }
   if (!patient) {
@@ -190,7 +192,7 @@ function useFilteredPatientName(patientId) {
 
 function InvoicesLoadingState() {
   return (
-    <PageState variant="loading">
+    <PageState variant="loading" title="Loading invoices" fullHeight={false}>
       <div className="space-y-3">
         {[...Array(8)].map((_, i) => (
           <Skeleton key={i} className="h-20 rounded-xl" />
@@ -210,33 +212,31 @@ function InvoicesHeader({
   return (
     <PageHeader
       title="Invoices"
-      description={(
+      description={(countLabel || patientName) && (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-muted-foreground">
-            {countLabel}
-          </p>
+          {countLabel && <p className="text-muted-foreground">{countLabel}</p>}
           {patientId && patientName && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-mono">
-              <User className="size-3" />
-              {patientName}
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-xl bg-secondary px-2 text-sm text-secondary-foreground">
+              <User aria-hidden="true" className="size-4 shrink-0" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{patientName}</span>
               <button
                 type="button"
                 onClick={onClearPatientFilter}
-                className="ml-0.5 hover:bg-primary/20 rounded-full p-0.5 transition-colors"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 title="Clear patient filter"
               >
-                <X className="size-3" />
+                <X aria-hidden="true" className="size-4" />
               </button>
             </span>
           )}
         </div>
       )}
-      actions={(
+      actions={onCreateInvoice && (
         <Button
           onClick={onCreateInvoice}
-          className="font-mono text-xs w-full sm:w-auto"
+          className="w-full sm:w-auto"
         >
-          <Plus className="size-4 mr-2" />
+          <Plus aria-hidden="true" />
           New Invoice
         </Button>
       )}
@@ -257,11 +257,11 @@ function InvoiceFilters({
   onClearFilters,
 }) {
   return (
-    <div className="@container p-3 sm:px-5 bg-card/50 border-b border-border">
+    <div className="@container border-b border-border px-4 py-3 sm:px-6">
       <div className="flex flex-col @4xl:flex-row @4xl:items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-col @lg:flex-row gap-3">
           <div className="relative min-w-0 flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
               type="search"
               aria-label="Search by invoice number or patient"
@@ -273,12 +273,12 @@ function InvoiceFilters({
           </div>
           <Select value={status} onValueChange={onStatusChange}>
             <SelectTrigger aria-label="Invoice status" className="w-full @lg:w-44 text-sm">
-              <Filter className="size-4 mr-2 text-muted-foreground" />
+              <Filter aria-hidden="true" className="size-4 mr-2 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {statusOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value} className="font-mono text-sm">
+                <SelectItem key={option.value} value={option.value} className="text-sm">
                   {option.label}
                 </SelectItem>
               ))}
@@ -301,7 +301,7 @@ function InvoiceFilters({
                 variant="ghost"
                 size="sm"
                 onClick={onClearFilters}
-                className="font-mono text-xs text-muted-foreground hover:text-foreground"
+                className="h-10 text-muted-foreground hover:text-foreground"
               >
                 Clear filters
               </Button>
@@ -313,7 +313,7 @@ function InvoiceFilters({
   );
 }
 
-function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
+function createInvoiceColumns({ onOpenInvoice, onPatientContext, expanded }) {
   return [
     {
       key: 'invoice',
@@ -373,13 +373,15 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
       key: 'actions',
       header: 'Actions',
       headerClassName: 'text-right',
-      width: '146px',
+      width: '166px',
       render: (invoice) => (
         <div className="flex items-center justify-end gap-2">
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 px-2 text-xs"
+            className="h-10 px-2"
+            aria-expanded={expanded(invoice)}
+            disabled={!invoice.patient}
             onClick={(event) => {
               event.stopPropagation();
               onPatientContext(invoice);
@@ -390,7 +392,7 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 px-2 text-xs"
+            className="h-10 px-2"
             onClick={(event) => {
               event.stopPropagation();
               onOpenInvoice(invoice.id);
@@ -404,31 +406,28 @@ function createInvoiceColumns({ onOpenInvoice, onPatientContext }) {
   ];
 }
 
-function InvoicesTable({ invoices, columns, hasActiveFilters, onOpenInvoice, onCreateInvoice }) {
+function InvoicesTable({ invoices, hasActiveFilters, onOpenInvoice }) {
+  const [selected, setSelected] = useState(null);
+  const expanded = invoice => selected !== null && selected.id === invoice.id && selected.patient === invoice.patient;
+  const columns = createInvoiceColumns({
+    onOpenInvoice,
+    expanded,
+    onPatientContext: invoice => setSelected(expanded(invoice) ? null : { id: invoice.id, patient: invoice.patient }),
+  });
+
   if (invoices.length === 0) {
     return (
-      <div className="bg-card/50 border border-border rounded-2xl p-12 text-center">
-        <div className="size-16 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
-          <FileText className="size-8 text-muted-foreground" />
-        </div>
-        <h3 className="font-display text-xl text-foreground mb-2">No Invoices Found</h3>
-        <p className="text-muted-foreground text-sm mb-4">
-          {hasActiveFilters
-            ? 'Try adjusting your filters'
-            : 'Create your first invoice to get started'}
-        </p>
-        {!hasActiveFilters && (
-          <Button onClick={onCreateInvoice} className="font-mono text-xs">
-            <Plus className="size-4 mr-2" />
-            Create Invoice
-          </Button>
-        )}
-      </div>
+      <PageState
+        fullHeight={false}
+        variant="empty"
+        title={hasActiveFilters ? 'No invoices match these filters' : 'No invoices yet'}
+      />
     );
   }
 
   return (
     <VirtualizedTable
+      aria-label="Invoices"
       stickyColumn={1}
       rows={invoices}
       rowKey={(invoice) => invoice.id}
@@ -436,18 +435,18 @@ function InvoicesTable({ invoices, columns, hasActiveFilters, onOpenInvoice, onC
       columns={columns}
       onRowClick={(invoice) => onOpenInvoice(invoice.id)}
       rowClassName="hover:bg-muted/30"
-      headerClassName="bg-muted/50 border-b border-border"
+      headerClassName="font-sans text-sm font-medium"
+      renderRowDetails={invoice => expanded(invoice) && <InvoicePatientDetails invoice={invoice} />}
     />
   );
 }
 
 export default function InvoicesPage() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const rustV2Mode = isRustV2ApiMode();
   const statusOptions = rustV2Mode ? RUST_V2_STATUS_OPTIONS : LEGACY_STATUS_OPTIONS;
-  const [contextOpen, setContextOpen] = useState(false);
-  const [contextInvoice, setContextInvoice] = useState(null);
   const {
     search,
     status,
@@ -464,7 +463,9 @@ export default function InvoicesPage() {
     clearFilters,
     clearPatientFilter,
   } = useInvoiceFilters({ statusOptions });
-  const patientName = useFilteredPatientName(patientId);
+  const patientName = useFilteredPatientName(patientId, !rustV2Mode || (
+    canAccessPath(user, '/patients/:id/profile') && canAccessPath(user, '/billing')
+  ));
 
   const {
     data: invoicesData,
@@ -475,10 +476,6 @@ export default function InvoicesPage() {
 
   const invoices = invoicesData?.results || [];
 
-  const handlePatientContext = (invoice) => {
-    setContextInvoice(invoice);
-    setContextOpen(true);
-  };
   const handleOpenInvoice = (invoiceId) => navigate(`/billing/invoices/${invoiceId}`, {
     state: {
       returnTo: createReturnToLocation(location),
@@ -487,31 +484,14 @@ export default function InvoicesPage() {
   const handleCreateInvoice = () => navigate('/billing/invoices/new', {
     state: patientId ? { 'billing:invoicesPrivateFilters': { patientId } } : null,
   });
-  const invoiceColumns = createInvoiceColumns({
-    onOpenInvoice: handleOpenInvoice,
-    onPatientContext: handlePatientContext,
-  });
-
-  // Error state
-  if (error) {
-    return (
-      <PageState
-        variant="error"
-        title="Error Loading Invoices"
-        description={error.message}
-        action={() => refetch()}
-      />
-    );
-  }
-
   return (
     <PageShell>
       <InvoicesHeader
-        countLabel={isLoading ? 'Loading invoices…' : formatBillingListCount(invoicesData, 'invoice')}
+        countLabel={error ? null : isLoading ? 'Loading invoices…' : formatBillingListCount(invoicesData, 'invoice')}
         patientId={patientId}
         patientName={patientName}
         onClearPatientFilter={clearPatientFilter}
-        onCreateInvoice={handleCreateInvoice}
+        onCreateInvoice={!rustV2Mode || userHasCapability(user, 'billing.manage') ? handleCreateInvoice : undefined}
       />
 
       <InvoiceFilters
@@ -527,14 +507,15 @@ export default function InvoicesPage() {
         onClearFilters={clearFilters}
       />
 
-      {isLoading ? <InvoicesLoadingState /> : (
-        <div className="p-3 sm:p-5">
+      {error ? (
+        <PageState variant="error" fullHeight={false} title="Invoices unavailable" action={() => refetch()} />
+      ) : isLoading ? <InvoicesLoadingState /> : (
+        <div className="min-w-0 px-4 py-3 sm:px-6">
           <InvoicesTable
             invoices={invoices}
-            columns={invoiceColumns}
+            key={location.key}
             hasActiveFilters={hasActiveFilters}
             onOpenInvoice={handleOpenInvoice}
-            onCreateInvoice={handleCreateInvoice}
           />
 
           <BillingPagination
@@ -547,15 +528,6 @@ export default function InvoicesPage() {
           />
         </div>
       )}
-
-      <PatientContextPanel
-        open={contextOpen}
-        onClose={() => setContextOpen(false)}
-        mode="billing"
-        patientId={contextInvoice?.patient}
-        patientName={contextInvoice?.patient_name}
-        patientMrn={contextInvoice?.patient_mrn}
-      />
     </PageShell>
   );
 }

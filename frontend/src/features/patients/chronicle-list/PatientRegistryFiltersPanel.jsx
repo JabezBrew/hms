@@ -24,7 +24,6 @@ import {
 } from './registryConstants';
 
 export function PatientRegistryFiltersPanel({
-  activeFilterCount,
   draftFilters,
   onApplyFilters,
   onClearFilters,
@@ -83,7 +82,7 @@ export function PatientRegistryFiltersPanel({
   };
 
   return (
-    <div className="@container/filters rounded-xl border border-border bg-muted/30 p-3 space-y-3">
+    <div className="@container/filters space-y-3 border-t border-border pt-3">
       <div className="grid gap-3 @min-[29rem]/filters:grid-cols-2 @min-[45rem]/filters:grid-cols-3 @min-[60rem]/filters:grid-cols-4">
         <SelectFilter
           label="Record Status"
@@ -129,30 +128,9 @@ export function PatientRegistryFiltersPanel({
           onDraftFilterChange={updateDraftFilter}
         />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-muted-foreground">
-          {activeFilterCount > 0
-            ? `${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}`
-            : 'No active filters'}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClearFilters}
-            className="text-sm"
-          >
-            Reset
-          </Button>
-          <Button
-            size="sm"
-            onClick={onApplyFilters}
-            disabled={Boolean(ageError)}
-            className="text-sm"
-          >
-            Apply Filters
-          </Button>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button variant="ghost" onClick={onClearFilters}>Reset</Button>
+        <Button onClick={onApplyFilters} disabled={Boolean(ageError)}>Apply Filters</Button>
       </div>
     </div>
   );

@@ -1,0 +1,137 @@
+@media screen {
+  .timeline-window {
+    --reader-gutter: min(1rem, 2vw);
+    --reader-max-width: 36rem;
+    --reader-top: calc(var(--pane-top, 3.5rem) + var(--reader-gutter));
+    --reader-bottom: calc(var(--reader-gutter) + env(safe-area-inset-bottom));
+    position: fixed;
+    /* Default to the middle of the chart. Translate percentages refer to
+       the window itself, so content, view and viewport changes stay bounded. */
+    --chart-end: calc(var(--reader-left, 0px) + var(--reader-width, 100vw));
+    --center-x: calc(var(--reader-left, 0px) + (var(--reader-width, 100vw) - 100%) / 2);
+    --travel-y: calc(100dvh - var(--reader-top) - var(--reader-bottom) - 100%);
+    --limit-x: var(--reader-limit, var(--chart-end));
+    /* Only new, unplaced windows get an offset. Each slot stays fixed for the
+       lifetime of its window, even when other readers close or minimize. */
+    --reader-offset: calc(var(--reader-slot, 0) * 1.5rem);
+    --position-x: var(--reader-x, calc(var(--center-x) + var(--reader-offset)));
+    --position-y: var(--reader-y, calc(var(--travel-y) / 2 + var(--reader-offset)));
+    top: var(--reader-top);
+    left: 0;
+    margin-bottom: var(--reader-bottom);
+    translate: clamp(0px, var(--position-x), var(--limit-x) - 100%)
+               clamp(0px, var(--position-y), var(--travel-y));
+    height: fit-content;
+    width: min(var(--reader-max-width), calc(var(--reader-width, 100vw) - 2 * var(--reader-gutter)));
+    max-height: min(85dvh, calc(100dvh - var(--reader-top) - var(--reader-bottom)));
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+    color: var(--card-foreground);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card, 14px);
+    box-shadow: 0 6px 14px rgb(20 44 38 / .09), 0 18px 45px rgb(20 44 38 / .16);
+  }
+
+  .timeline-window[data-size="wide"] {
+    --reader-max-width: 56rem;
+  }
+
+  .timeline-window[data-size="table"] {
+    --reader-max-width: 46rem;
+  }
+
+  .timeline-window[data-view="minimized"] {
+    --reader-max-width: 17rem;
+    --limit-x: var(--minimized-limit, var(--chart-end));
+    --position-x: var(--minimized-x, var(--center-x));
+    --position-y: var(--minimized-y, calc(var(--travel-y) - var(--reader-slot, 0) * 3.5rem));
+  }
+
+  .timeline-window[data-view="minimized"] h2 button span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .timeline-window[data-resized]:not([data-view="minimized"]) {
+    width: min(var(--window-width), var(--limit-x), 100dvw);
+    height: var(--window-height);
+  }
+
+  .timeline-window[data-resized] > .timeline-window-body {
+    flex: 1;
+  }
+
+  /* Keep the resize grip clear of the last line of content. */
+  .timeline-window-body {
+    padding-bottom: 1.5rem;
+  }
+
+  .timeline-window > [data-resize] {
+    position: absolute;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .timeline-window > [data-resize="n"],
+  .timeline-window > [data-resize="s"] {
+    inset-inline: 14px;
+    height: 6px;
+    cursor: ns-resize;
+  }
+
+  .timeline-window > [data-resize="w"],
+  .timeline-window > [data-resize="e"] {
+    inset-block: 14px;
+    width: 5px;
+    cursor: ew-resize;
+  }
+
+  .timeline-window > [data-resize^="n"] { top: 0; }
+  .timeline-window > [data-resize^="s"] { bottom: 0; }
+  .timeline-window > [data-resize$="w"] { left: 0; }
+  .timeline-window > [data-resize$="e"] { right: 0; }
+
+  .timeline-window > :is([data-resize="nw"], [data-resize="ne"], [data-resize="sw"]) {
+    width: 16px;
+    height: 16px;
+    cursor: nesw-resize;
+  }
+
+  .timeline-window > [data-resize="nw"] { cursor: nwse-resize; }
+  .timeline-window > [data-resize="se"] {
+    display: grid;
+    place-items: end;
+    padding: 0 5px 5px 0;
+    width: 26px;
+    height: 26px;
+    cursor: nwse-resize;
+    outline-offset: -3px;
+    border-radius: 6px;
+  }
+
+  @media (pointer: coarse) {
+    .timeline-window > [data-resize="se"] {
+      width: 36px;
+      height: 36px;
+    }
+  }
+
+  .timeline-window > :first-child {
+    flex-shrink: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .timeline-window {
+      animation: timeline-window-enter 150ms ease-out;
+    }
+  }
+}
+
+@keyframes timeline-window-enter {
+  from { opacity: 0; transform: translateY(.4rem); }
+  to { opacity: 1; transform: translateY(0); }
+}

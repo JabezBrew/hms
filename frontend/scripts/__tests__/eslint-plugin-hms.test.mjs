@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { RuleTester } from 'eslint'
+import { ESLint, RuleTester } from 'eslint'
 import { hmsPlugin } from '../../eslint-plugin-hms.js'
 
 const tester = new RuleTester({
@@ -134,6 +134,20 @@ describe('eslint-plugin-hms', () => {
         },
       ],
       invalid: [
+        ...[
+          'window.localStorage.setItem("theme", body)',
+          'globalThis["sessionStorage"]["setItem"]("filter", search)',
+          'localStorage.entries = values',
+          'sessionStorage["patient"] = value',
+          'safeStorage.setJSON("list", results)',
+          'rawStorage.set("secret", value)',
+          'window.history.replaceState({search}, "", url)',
+          'navigator.clipboard.writeText(secret)',
+          'document.cookie = value',
+          'window.indexedDB.open("records")',
+          'caches.open("records")',
+          'import { safeStorage as prefs } from "@/lib/safe-storage"',
+        ].map(code => ({ code, filename: '/repo/frontend/src/features/example/Page.jsx', errors: 1 })),
         {
           code: 'localStorage.setItem("pref", "1")',
           filename: '/repo/frontend/src/features/patients/Page.jsx',
@@ -146,5 +160,30 @@ describe('eslint-plugin-hms', () => {
         },
       ],
     })
+  })
+})
+
+describe('Chronicle reference windows', () => {
+  it('requires shared windows for new references while allowing blocking confirmations', async () => {
+    const eslint = new ESLint()
+    for (const area of ['components/chronicle', 'features/patients/chronicle', 'features/clinical-notes']) {
+      const filePath = 'src/' + area + '/NewReference.jsx'
+      const check = async code => {
+        const [result] = await eslint.lintText(code, { filePath })
+        return result.messages.filter(message => message.severity === 2)
+      }
+      for (const code of [
+        'import { Dialog as Overlay } from "@/components/ui/dialog"',
+        'import { createPortal as mount } from "react-dom"',
+        'const view = <dialog />',
+        'const view = <section role="dialog" />',
+      ]) {
+        const errors = await check(code)
+        assert.equal(errors.length, 1)
+        assert.match(errors[0].message, /TimelineWindow/)
+      }
+      assert.deepEqual(await check('import { TimelineWindow } from "@/components/ui/TimelineWindow"; const view = <TimelineWindow kind="trend" entryId={1} />'), [])
+      assert.deepEqual(await check('import { AlertDialog } from "@/components/ui/alert-dialog"; const view = <AlertDialog />'), [])
+    }
   })
 })

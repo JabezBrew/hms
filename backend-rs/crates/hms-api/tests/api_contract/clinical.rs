@@ -1,5 +1,38 @@
 use super::*;
 
+// Reconstruct historical evidence without a live chart publishing surface.
+#[allow(clippy::too_many_arguments)]
+async fn legacy_assignment(
+    pool: &sqlx::PgPool,
+    facility: Uuid,
+    owner: Uuid,
+    patient: Uuid,
+    admission: Option<Uuid>,
+    template: Uuid,
+    assignment: Uuid,
+    schema: Value,
+) {
+    let scope = if admission.is_some() {
+        "admission"
+    } else {
+        "patient"
+    };
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO configured_chart_templates (facility_id,id,current_version) VALUES($1,$2,1)",
+    )
+    .bind(facility)
+    .bind(template)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO configured_chart_template_versions (facility_id,template_id,version,scope,active,schema,published_by,client_request_id,published_at) VALUES($1,$2,1,$3,true,$4,$5,gen_random_uuid(),now())")
+        .bind(facility).bind(template).bind(scope).bind(schema).bind(owner).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO configured_chart_assignments(facility_id,id,patient_id,template_id,template_version,scope,admission_id,status,version,created_by) VALUES($1,$2,$3,$4,1,$5,$6,'active',1,$7)")
+        .bind(facility).bind(assignment).bind(patient).bind(template).bind(scope).bind(admission).bind(owner).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 async fn assert_chart_receipt_expires_while_waiting(
     app: &TestApp,
     reader: &Actor,
@@ -194,36 +227,16 @@ async fn configured_admission_chart_requires_the_current_ward_for_critical_publi
                 .unwrap(),
         )
     };
+    // An existing chart with a critical field retains its pinned interpretation.
     let template = Uuid::new_v4();
-    let publish_request = Uuid::new_v4();
-    let response = call(&owner_auth, Method::PUT, format!("/api/v2/clinical/configured-chart-templates/{template}"), json!({
-        "client_request_id":publish_request,"expected_version":0,"active":true,
-        "schema":{"title":"Synthetic admission chart","scope":"admission","fields":[
-            {"key":"reading","label":"Reading","required":true,"rule":{"kind":"numeric","bounds":{"critical_high":20}}}
-        ]}
-    })).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let original = format!(
-        "/api/v2/clinical/configured-chart-templates/publication-requests/{publish_request}"
-    );
-    let response = call(&clinician_auth, Method::GET, original.clone(), json!(null))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = call(&owner_auth, Method::GET, original, json!(null))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let original = json_body(response).await;
-    assert_eq!(
-        original["data"]["client_request_id"],
-        json!(publish_request)
-    );
-    assert_eq!(original["data"]["published_by_user_id"], json!(owner));
-    assert_eq!(original["data"]["template"]["id"], json!(template));
-    let directory = format!("/api/v2/patients/{patient}/clinical/configured-charts");
     let assignment = Uuid::new_v4();
-    let assign = json!({"client_request_id":assignment,"template_id":template,"template_version":1,"admission_id":admission});
+    legacy_assignment(&pool,facility,owner,patient,Some(admission),template,assignment,
+        json!({"title":"Synthetic admission chart","scope":"admission","fields":[
+            {"key":"reading","label":"Reading","required":true,"rule":{"kind":"numeric","bounds":{"critical_high":20}}}
+        ]})).await;
+    let template = Uuid::from_u128(0x7932be1a_7c8a_4c07_847a_7ed5a3110007);
+    let directory = format!("/api/v2/patients/{patient}/clinical/configured-charts");
+    let assign = json!({"client_request_id":Uuid::new_v4(),"template_id":template,"template_version":1,"admission_id":admission,"interval_minutes":120});
     let forbidden = call(
         &clinician_auth,
         Method::POST,
@@ -233,13 +246,41 @@ async fn configured_admission_chart_requires_the_current_ward_for_critical_publi
     .await
     .unwrap();
     assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    for _ in 0..2 {
+        let started = call(&owner_auth, Method::POST, directory.clone(), assign.clone())
+            .await
+            .unwrap();
+        assert_eq!(started.status(), StatusCode::OK);
+        let body = json_body(started).await;
+        assert_eq!(body["data"]["interval_minutes"], 120);
+        assert_eq!(body["data"]["template"]["schema"]["title"], "Wound care");
+    }
+    let mut duplicate = assign.clone();
+    duplicate["client_request_id"] = json!(Uuid::new_v4());
     assert_eq!(
-        call(&owner_auth, Method::POST, directory.clone(), assign)
+        call(&owner_auth, Method::POST, directory.clone(), duplicate)
             .await
             .unwrap()
             .status(),
-        StatusCode::OK
+        StatusCode::CONFLICT
     );
+    let reschedule = json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"status":"active","interval_minutes":240});
+    let schedule_path = format!(
+        "{directory}/{}",
+        assign["client_request_id"].as_str().unwrap()
+    );
+    for _ in 0..2 {
+        let response = call(
+            &owner_auth,
+            Method::PATCH,
+            schedule_path.clone(),
+            reschedule.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(json_body(response).await["data"]["interval_minutes"], 240);
+    }
     let detail = format!("{directory}/{assignment}");
     assert_eq!(
         call(&clinician_auth, Method::GET, detail.clone(), json!(null))
@@ -306,12 +347,53 @@ async fn configured_admission_chart_requires_the_current_ward_for_critical_publi
         &reader,
         &directory,
         json!({
-            "client_request_id": owned, "template_id": template, "template_version": 1,
+            "client_request_id": owned, "template_id": Uuid::from_u128(0x7932be1a_7c8a_4c07_847a_7ed5a3110008), "template_version": 1, "interval_minutes":60,
             "admission_id": admission,
         }),
     )
     .await;
     assert_eq!(assigned.status(), StatusCode::OK);
+    let neuro_path = format!("{directory}/{owned}/observations");
+    let assessment = json!({
+        "client_request_id":Uuid::new_v4(), "assignment_version":1,
+        "measured_at":Utc::now()-Duration::minutes(1),
+        "values":{
+            "eyes":{"kind":"text","value":"4"},
+            "verbal":{"kind":"text","value":"Not testable"},
+            "motor":{"kind":"text","value":"6"}
+        }
+    });
+    for _ in 0..2 {
+        let recorded = api_post_json(app.clone(), &reader, &neuro_path, assessment.clone()).await;
+        assert_eq!(recorded.status(), StatusCode::OK);
+    }
+    let history = json_body(api_get(app.clone(), &reader, &neuro_path).await).await;
+    assert_eq!(history["data"].as_array().unwrap().len(), 1);
+    assert_eq!(history["data"][0]["values"], assessment["values"]);
+    let pain = Uuid::new_v4();
+    let scheduled = api_post_json(
+        app.clone(),
+        &reader,
+        &directory,
+        json!({
+            "client_request_id":pain, "template_id":Uuid::from_u128(0x7932be1a_7c8a_4c07_847a_7ed5a3110002),
+            "template_version":1, "interval_minutes":0, "admission_id":admission,
+        }),
+    )
+    .await;
+    assert_eq!(scheduled.status(), StatusCode::OK);
+    let duplicate = api_post_json(
+        app.clone(),
+        &reader,
+        &format!("{directory}/{pain}/observations"),
+        json!({
+            "client_request_id":Uuid::new_v4(), "assignment_version":1,
+            "measured_at":Utc::now()-Duration::minutes(1),
+            "values":{"pain_score":{"kind":"number","value":2}}
+        }),
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
     let receipt = format!("{directory}/command-requests/assignment/{owned}");
     assert_eq!(
         api_get(app.clone(), &reader, &receipt).await.status(),
@@ -389,7 +471,7 @@ async fn configured_chart_keeps_published_schema_observations_and_trends_patient
     };
     let chart = Uuid::new_v4();
     let template = format!("/api/v2/clinical/configured-chart-templates/{chart}");
-    let mut schema = json!({"title":"Synthetic monitoring", "scope":"patient", "fields":[
+    let schema = json!({"title":"Synthetic monitoring", "scope":"patient", "fields":[
         {"key":"intake", "label":"Intake", "required":true, "rule":{"kind":"numeric", "bounds":{"min":0,"unit":"mL"}}},
         {"key":"output", "label":"Output", "required":true, "rule":{"kind":"numeric", "bounds":{"min":0,"unit":"mL"}}},
         {"key":"balance", "label":"Balance", "required":true, "rule":{"kind":"calculated", "bounds":{"unit":"mL","critical_high":50}, "terms":[{"field":"intake","subtract":false},{"field":"output","subtract":true}]}},
@@ -399,39 +481,23 @@ async fn configured_chart_keeps_published_schema_observations_and_trends_patient
             {"key":"second","label":"Second","bounds":{}}
         ]}},
     ]});
-    let publish_request = Uuid::new_v4();
-    let response = call(Method::PUT, template.clone(), json!({"client_request_id":publish_request,"expected_version":0,"active":true,"schema":schema})).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let assignment = Uuid::new_v4();
+    let response = call(Method::PUT, template, json!({})).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let directory = format!("/api/v2/patients/{patient}/clinical/configured-charts");
-    let response = call(
-        Method::POST,
-        directory.clone(),
-        json!({"client_request_id":assignment,"template_id":chart,"template_version":1}),
+    let assignment = Uuid::new_v4();
+    legacy_assignment(
+        &pool,
+        facility,
+        owner,
+        patient,
+        None,
+        chart,
+        assignment,
+        schema.clone(),
     )
-    .await
-    .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-
-    schema["fields"][2]["rule"]["bounds"]["unit"] = json!("L");
-    let response = call(Method::PUT, template, json!({"client_request_id":Uuid::new_v4(),"expected_version":1,"active":true,"schema":schema})).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let original = call(
-        Method::GET,
-        format!(
-            "/api/v2/clinical/configured-chart-templates/publication-requests/{publish_request}"
-        ),
-        json!(null),
-    )
-    .await
-    .unwrap();
-    assert_eq!(original.status(), StatusCode::OK);
-    let original = json_body(original).await;
-    assert_eq!(original["data"]["template"]["version"], 1);
-    assert_eq!(
-        original["data"]["template"]["schema"]["fields"][2]["rule"]["bounds"]["unit"],
-        "mL"
-    );
+    .await;
+    let denied=call(Method::POST,directory.clone(),json!({"client_request_id":Uuid::new_v4(),"template_id":chart,"template_version":1,"interval_minutes":0})).await.unwrap();
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
     let observation_id = Uuid::new_v4();
     let measurement = chrono::Utc::now() - chrono::Duration::minutes(1);
     let detail = format!("{directory}/{assignment}");
@@ -612,14 +678,17 @@ async fn configured_chart_keeps_published_schema_observations_and_trends_patient
     assert!(immutable.is_err());
 
     let reasonless_assignment = Uuid::new_v4();
-    let reasonless = call(
-        Method::POST,
-        directory.clone(),
-        json!({"client_request_id":reasonless_assignment,"template_id":chart,"template_version":2}),
+    legacy_assignment(
+        &pool,
+        facility,
+        owner,
+        patient,
+        None,
+        Uuid::new_v4(),
+        reasonless_assignment,
+        schema,
     )
-    .await
-    .unwrap();
-    assert_eq!(reasonless.status(), StatusCode::OK);
+    .await;
     let reasonless_detail = format!("{directory}/{reasonless_assignment}");
     let reasonless = call(
         Method::PATCH,
@@ -2122,10 +2191,11 @@ async fn clinical_documentation_stays_patient_scoped_and_chronicle_ready() {
         .expect("pharmacy clinical context succeeds");
     assert_eq!(pharmacy_context.status(), StatusCode::OK);
     let pharmacy_context_body = json_body(pharmacy_context).await;
-    assert_eq!(
-        pharmacy_context_body["data"]["active_problems"][0]["label"],
-        "Essential hypertension"
-    );
+    assert!(pharmacy_context_body["data"]
+        .get("active_problems")
+        .is_none());
+    assert!(pharmacy_context_body["data"]["instructions"].is_null());
+    assert!(pharmacy_context_body["data"]["prescriber_name"].is_null());
     assert_eq!(
         pharmacy_context_body["data"]["active_allergies"][0]["substance"],
         "Penicillin"

@@ -10,6 +10,22 @@ Scope: Rust V2 SQL migrations.
 This directory contains the ordered SQL migration history for the active Rust V2
 backend.
 
+## Staff workspace selection
+
+Migration `202612210087` adds a nullable, constrained workspace preference
+to staff profiles. It maps a limited list of exact clinical job titles for
+existing practitioners at the same facility. Other records retain automatic
+selection. Staff administrators can correct the selection without changing
+the access grants or practitioner profile. Run the matching migrator before
+the API and worker. Older runtimes require their exact migration history.
+
+## Built-in monitoring
+
+Migration `202612210086` adds plan intervals and retained transition results,
+reserves one open plan per built-in chart and care context, and permits system
+definitions without a human publisher. Run the matching migrator before the
+updated API and worker. Existing observations and historical authorship remain.
+
 ## Migration Groups
 
 | Range | Area |
@@ -156,3 +172,15 @@ together. Once 084 commits, keep earlier writers stopped. Use a compatible
 release or a separately approved database restore for recovery. To restore
 the care relationship requirement, turn on **Require care team** in
 **Settings → Facility services** without rolling back the database.
+
+## Observation rounds, epoch 085
+
+Migration `202612210085` adds a nullable UUID to chart entries. Existing
+records keep a null ID because their original submission boundaries are
+unknown. The default gives new single readings an independent ID. Batched
+observations use one server-generated UUID and enforce one value per type
+per round. The index excludes historical rows.
+
+Pause writers, retain a verified backup and deploy the matching migrator,
+API, worker and frontend together. After migration, keep older runtimes
+stopped. Use a compatible release or a separately approved restore.

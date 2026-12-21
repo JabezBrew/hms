@@ -1,10 +1,9 @@
 import { ChroniclePanelHeader } from './ChroniclePanelHeader';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   DeleteInsuranceDialog,
   PatientInsuranceContent,
   PatientInsuranceFooter,
-  PatientInsurancePanel,
 } from './PatientInsuranceSlideOverSections';
 
 import {
@@ -13,7 +12,8 @@ import {
 } from '@/features/billing/hooks';
 import { useAuth } from '@/lib/auth';
 import { toast } from 'sonner';
-import { PatientInsuranceFormSlideOver } from '@/components/billing';
+import { SlideOver } from '@/components/ui/SlideOver';
+import PatientInsuranceFormSlideOver from '@/components/billing/PatientInsuranceFormSlideOver';
 
 /**
  * PatientInsuranceSlideOver - Slide-over for managing a patient's insurance records
@@ -59,15 +59,6 @@ export default function PatientInsuranceSlideOver({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const insuranceToDeleteRef = useRef(null);
 
-  useEffect(() => {
-    if (!open || showFormSlideOver || deleteDialogOpen) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, showFormSlideOver, deleteDialogOpen, onClose]);
-
   const handleAddInsurance = () => {
     setEditingInsurance(null);
     setShowFormSlideOver(true);
@@ -99,15 +90,26 @@ export default function PatientInsuranceSlideOver({
 
   return (
     <>
-      <PatientInsurancePanel open={open}>
-        <ChroniclePanelHeader
-          title="Insurance"
-          patient={patient}
-          patientName={patientName}
-          onClose={onClose}
-          closeLabel="Close insurance panel"
-          renderMobileContextDock={renderMobileContextDock}
-        />
+      <SlideOver
+        open={open}
+        onClose={onClose}
+        title="Insurance"
+        data-chronicle-split=""
+        data-chronicle-slideover="open"
+        inert={showFormSlideOver && canManageInsurance ? '' : undefined}
+        className={showFormSlideOver && canManageInsurance ? 'invisible' : undefined}
+        header={(
+          <ChroniclePanelHeader
+            title="Insurance"
+            patient={patient}
+            patientName={patientName}
+            onClose={onClose}
+            closeLabel="Close insurance panel"
+            renderMobileContextDock={renderMobileContextDock}
+          />
+        )}
+        bodyClassName="contents"
+      >
         <PatientInsuranceContent
           isLoading={isLoading}
           error={error}
@@ -121,12 +123,13 @@ export default function PatientInsuranceSlideOver({
           show={insurances.length > 0 && canManageInsurance}
           onAddInsurance={handleAddInsurance}
         />
-      </PatientInsurancePanel>
+      </SlideOver>
 
       {/* Form Slide-Over for Add/Edit */}
-      {canManageInsurance && (
+      {open && canManageInsurance && (
         <>
           <PatientInsuranceFormSlideOver
+            chronicle
             open={showFormSlideOver}
             onClose={() => {
               setShowFormSlideOver(false);

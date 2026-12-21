@@ -240,6 +240,20 @@ async fn central_pharmacy_requires_prescription_purpose_but_not_bedside_relation
         .status(),
         StatusCode::FORBIDDEN
     );
+    let safety_path =
+        format!("/api/v2/patients/{patient}/clinical/pharmacy-context?prescription_id={source}");
+    assert_eq!(
+        send(&app, &token, Method::GET, safety_path.clone(), None)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE prescriptions SET instructions='Synthetic directions', reason='Excluded indication' WHERE id=$1")
+        .bind(source).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO chart_entries(id,facility_id,patient_id,entry_type,measured_at,value,unit)
+        SELECT gen_random_uuid(),facility_id,patient_id,'weight',now() - interval '1 hour','62.5','kg'
+        FROM prescriptions WHERE id=$1")
+        .bind(source).execute(&pool).await.unwrap();
     grant_test_patient_visibility(&app, user, PatientDataVisibility::Prescription).await;
     let token = login(app.clone(), "limited@hms.local").await.0;
     let response = send(
@@ -256,6 +270,106 @@ async fn central_pharmacy_requires_prescription_purpose_but_not_bedside_relation
     assert_eq!(body["data"][0]["patient_id"], patient.to_string());
     assert_eq!(body["data"][0]["overdue_count"], 1);
     assert!(body["data"][0]["next_due_at"].is_string());
+    // Legacy safety reads cannot gain identity or order metadata by omitting the selection.
+    let unselected = send(
+        &app,
+        &token,
+        Method::GET,
+        format!("/api/v2/patients/{patient}/clinical/pharmacy-context"),
+        None,
+    )
+    .await;
+    assert_eq!(unselected.status(), StatusCode::OK);
+    let unselected = &json_body(unselected).await["data"];
+    for field in [
+        "patient_code",
+        "date_of_birth",
+        "sex",
+        "prescription_id",
+        "prescriber_name",
+        "instructions",
+        "ward_name",
+        "bed_label",
+        "weight_kg",
+        "weight_recorded_at",
+    ] {
+        assert!(
+            unselected.get(field).is_none(),
+            "unselected safety response exposed {field}"
+        );
+    }
+    assert!(unselected["active_allergies"].is_array());
+    assert!(unselected["order_relevant_medications"].is_array());
+    // Pure dispensing staff can check a matched order without registry access.
+    sqlx::query("DELETE FROM user_features WHERE user_id=$1 AND feature_key='patients'")
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let token = login(app.clone(), "limited@hms.local").await.0;
+    let unbound = send(
+        &app,
+        &token,
+        Method::GET,
+        format!("/api/v2/patients/{patient}/clinical/pharmacy-context"),
+        None,
+    )
+    .await;
+    assert_eq!(unbound.status(), StatusCode::FORBIDDEN);
+    let safety = send(&app, &token, Method::GET, safety_path.clone(), None).await;
+    assert_eq!(safety.status(), StatusCode::OK);
+    let safety = &json_body(safety).await["data"];
+    assert_eq!(safety["patient_id"], patient.to_string());
+    assert_eq!(safety["prescription_id"], source.to_string());
+    assert_eq!(safety["instructions"], "Synthetic directions");
+    assert!(safety["prescriber_name"].is_string());
+    for key in [
+        "patient_code",
+        "date_of_birth",
+        "sex",
+        "ward_name",
+        "weight_recorded_at",
+    ] {
+        assert!(safety[key].is_string(), "missing {key}");
+    }
+    assert_eq!(safety["weight_kg"], 62.5);
+    assert!(!safety.to_string().contains("Excluded indication"));
+    for key in [
+        "active_problems",
+        "notes",
+        "billing",
+        "laboratory",
+        "chart_entries",
+    ] {
+        assert!(safety.get(key).is_none(), "unexpected {key}");
+    }
+    assert!(safety["order_relevant_medications"][0]
+        .get("instructions")
+        .is_none());
+    let mismatch = format!(
+        "/api/v2/patients/{patient}/clinical/pharmacy-context?prescription_id={}",
+        Uuid::new_v4()
+    );
+    assert_eq!(
+        send(&app, &token, Method::GET, mismatch, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query(
+        "INSERT INTO chart_entries(id,facility_id,patient_id,entry_type,measured_at,value,unit)
+        SELECT gen_random_uuid(),facility_id,patient_id,'weight',now(),'137.5','lb'
+        FROM prescriptions WHERE id=$1",
+    )
+    .bind(source)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let changed = send(&app, &token, Method::GET, safety_path, None).await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let changed = json_body(changed).await;
+    assert!(changed["data"]["weight_kg"].is_null());
+    assert!(changed["data"]["weight_recorded_at"].is_null());
     let related:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM patient_contexts WHERE user_id=$1) OR EXISTS(SELECT 1 FROM clinical_notes WHERE created_by_user_id=$1) OR EXISTS(SELECT 1 FROM ward_staff_assignments a JOIN practitioner_profiles p ON p.id=a.practitioner_profile_id JOIN staff_profiles s ON s.id=p.staff_id WHERE s.user_id=$1)").bind(user).fetch_one(&pool).await.unwrap();
     assert!(
         !related,

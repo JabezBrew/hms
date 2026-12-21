@@ -52,7 +52,7 @@ export const notificationsApi = {
         throw error;
       }
       if (isRustV2ApiMode()) {
-        throw new Error(handleV2ApiError(error, 'Failed to fetch inbox'));
+        throw Object.assign(new Error(handleV2ApiError(error, 'Failed to fetch inbox')), { status: error?.status });
       }
       throw new Error(handleApiError(error, 'Failed to fetch inbox'));
     }
@@ -64,11 +64,12 @@ export const notificationsApi = {
         const response = await v2Api.getNotificationCounts({
           signal: options.signal,
         });
-        return {
-          unread: Number(response?.data?.unread || 0),
-          action_required: Number(response?.data?.action_required || 0),
-          total: Number(response?.data?.total || 0),
-        };
+        const { unread, total, action_required = 0 } = response?.data ?? {};
+        if (![unread, total, action_required].every(value => Number.isSafeInteger(value) && value >= 0)
+            || unread > total || action_required > total) {
+          throw new Error('Invalid notification counts');
+        }
+        return { unread, action_required, total };
       }
       return await apiClient.get('/notifications/inbox/counts/', options);
     } catch (error) {
@@ -76,7 +77,7 @@ export const notificationsApi = {
         throw error;
       }
       if (isRustV2ApiMode()) {
-        throw new Error(handleV2ApiError(error, 'Failed to fetch inbox counts'));
+        throw Object.assign(new Error(handleV2ApiError(error, 'Failed to fetch inbox counts')), { status: error?.status });
       }
       throw new Error(handleApiError(error, 'Failed to fetch inbox counts'));
     }

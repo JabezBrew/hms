@@ -37,6 +37,7 @@ function getScrollMargin(element) {
 }
 
 export function VirtualizedTable({
+  'aria-label': ariaLabel,
   rows = EMPTY_ROWS,
   columns = EMPTY_COLUMNS,
   rowKey,
@@ -195,7 +196,7 @@ export function VirtualizedTable({
       className={cn('rounded-lg border border-border/60 overflow-x-auto', className)}
       style={containerStyle}
     >
-      <div role="table" style={desktopSurfaceStyle}>
+      <div role="table" aria-label={ariaLabel} style={desktopSurfaceStyle}>
         <div
           role="row"
           className={cn('grid bg-muted/50 text-xs font-mono', shouldVirtualize && 'sticky top-0 z-10', headerClassName)}

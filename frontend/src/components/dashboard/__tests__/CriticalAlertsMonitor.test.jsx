@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import CriticalAlertsMonitor from '../CriticalAlertsMonitor';
 const mocks = vi.hoisted(() => ({ alerts: vi.fn(), warning: vi.fn(), error: vi.fn(), navigate: vi.fn() }));
 vi.mock('@/features/nursing/hooks', () => ({ useActiveAlerts: (options) => mocks.alerts(options), useOverdueMedications: () => ({ data: [] }) }));
-vi.mock('@/features/dashboards/hooks', () => ({ useAdminDashboard: () => ({}), useInpatientDashboard: () => ({}) }));
+vi.mock('@/features/dashboards/hooks', () => ({ useInpatientDashboard: () => ({}) }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { role: 'nurse' } }) }));
 vi.mock('@/shared/hooks/usePageVisibility', () => ({ usePageVisibility: () => ({ isPageActive: true }) }));
 vi.mock('sonner', () => ({ toast: { warning: (...args) => mocks.warning(...args), error: (...args) => mocks.error(...args) } }));

@@ -20,7 +20,7 @@ export default function PublicAuthApp({ connect }) {
           <Route path="/reset-password" element={<ResetPasswordForm />} />
           <Route path="/reset-password/confirm" element={<ResetPasswordConfirmForm />} />
         </Route>
-        <Route path="*" element={<Navigate to="/login" />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     </Suspense>
   )

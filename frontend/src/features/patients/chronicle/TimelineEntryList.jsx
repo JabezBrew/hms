@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { defaultRangeExtractor, measureElement, useWindowVirtualizer } from '@tanstack/react-virtual';
+import { TimelineWindowPins } from '@/components/ui/timeline-window/windowTrigger';
 import TimelineEntry from '@/components/chronicle/TimelineEntry';
 
 const ESTIMATED_HEIGHT = 120;
@@ -48,6 +49,17 @@ function useListLayout(list, enabled) {
 export default function TimelineEntryList({ entries, actions }) {
   const list = useRef(null);
   const [anchor, setAnchor] = useState(null);
+  const [references, setReferences] = useState(() => new Map());
+  const pin = useCallback(id => {
+    setReferences(current => new Map(current).set(id, (current.get(id) ?? 0) + 1));
+    return () => setReferences(current => {
+      const next = new Map(current);
+      const count = next.get(id);
+      if (count > 1) next.set(id, count - 1);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   // Without ResizeObserver a note can grow over the following entry.
   const longList = entries.length > 40 && typeof ResizeObserver === 'function';
   const { offset, printing } = useListLayout(list, longList);
@@ -58,10 +70,10 @@ export default function TimelineEntryList({ entries, actions }) {
   const pinned = useMemo(() => {
     const indices = [];
     if (longList) entries.forEach((entry, index) => {
-      if (actions.expandedNoteIds.has(String(entry.id)) || entryKey(entry) === anchor) indices.push(index);
+      if (references.has(entry.id) || actions.expandedNoteIds.has(String(entry.id)) || entryKey(entry) === anchor) indices.push(index);
     });
     return indices;
-  }, [actions.expandedNoteIds, anchor, entries, longList]);
+  }, [actions.expandedNoteIds, anchor, entries, longList, references]);
   const rangeExtractor = useCallback(range => {
     const visible = defaultRangeExtractor(range);
     return pinned.length ? [...new Set([...visible, ...pinned])].sort((a, b) => a - b) : visible;
@@ -90,24 +102,26 @@ export default function TimelineEntryList({ entries, actions }) {
       onPointerDownCapture={rememberTrigger}
       style={windowed ? { height: virtualizer.getTotalSize() } : undefined}
     >
-      {rows.map(({ index, start }) => (
-        <TimelineEntry
-          key={getItemKey(index)}
-          entry={entries[index]}
-          index={index}
-          virtualRow={windowed ? {
-            count: entries.length,
-            measure: virtualizer.measureElement,
-            offset: start - offset,
-          } : undefined}
-          currentUserId={actions.userId}
-          isNoteExpanded={actions.expandedNoteIds.has(String(entries[index].id))}
-          onToggleNoteExpanded={actions.onToggleNoteExpanded}
-          onCopyNote={actions.onCopyNote}
-          onEditNote={actions.onEditNote}
-          onNoteUpdated={actions.onNoteUpdated}
-        />
-      ))}
+      <TimelineWindowPins.Provider value={longList ? pin : null}>
+        {rows.map(({ index, start }) => (
+          <TimelineEntry
+            key={getItemKey(index)}
+            entry={entries[index]}
+            index={index}
+            virtualRow={windowed ? {
+              count: entries.length,
+              measure: virtualizer.measureElement,
+              offset: start - offset,
+            } : undefined}
+            currentUserId={actions.userId}
+            isNoteExpanded={actions.expandedNoteIds.has(String(entries[index].id))}
+            onToggleNoteExpanded={actions.onToggleNoteExpanded}
+            onCopyNote={actions.onCopyNote}
+            onEditNote={actions.onEditNote}
+            onNoteUpdated={actions.onNoteUpdated}
+          />
+        ))}
+      </TimelineWindowPins.Provider>
     </div>
   );
 }

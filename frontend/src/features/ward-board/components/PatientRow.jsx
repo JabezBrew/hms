@@ -1,3 +1,4 @@
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js';
 import { Link } from 'react-router-dom';
@@ -34,19 +35,26 @@ function SafetyCell({ patient }) {
   const critical = Number(patient?.critical_alert_count ?? 0);
   const fluidCount = Number(patient?.fluid_condition_count ?? 0);
   const fluidCritical = Number(patient?.fluid_critical_count ?? 0);
-  if (active === 0 && critical === 0 && fluidCount === 0) {
+  if (active === 0 && critical === 0 && fluidCount === 0 && fluidCritical === 0) {
     return <span className="font-mono text-[11px] text-muted-foreground">-</span>;
   }
   return (
     <div className="space-y-0.5">
-      {fluidCount > 0 && <Badge variant={fluidCritical > 0 ? 'destructive' : 'outline'} className="max-w-full whitespace-normal rounded-md px-1.5 text-[11px]">{fluidCount} fluid {fluidCount === 1 ? 'condition' : 'conditions'}{fluidCritical > 0 ? ' · critical balance' : ''}</Badge>}
+      {fluidCount > 0 || fluidCritical > 0 ? (
+        <Badge variant={fluidCritical > 0 ? 'destructive' : 'outline'} className="max-w-full whitespace-normal rounded-md px-1.5 text-[11px]">
+          {fluidCritical > 0 && <AlertTriangle aria-hidden="true" />}
+          {fluidCount > 0 ? `${fluidCount} fluid ${fluidCount === 1 ? 'condition' : 'conditions'}` : ''}
+          {fluidCritical > 0 ? (fluidCount ? ' · critical balance' : 'Critical fluid balance') : ''}
+        </Badge>
+      ) : null}
       {critical > 0 ? (
-        <Badge variant="outline" className={cn('px-1.5 text-[11px]', URGENCY_STYLES.critical)}>
+        <Badge variant="outline" className={cn('max-w-full whitespace-normal px-1.5 text-[11px]', URGENCY_STYLES.critical)}>
+          <AlertTriangle aria-hidden="true" />
           {critical} critical
         </Badge>
       ) : null}
       {active > critical ? (
-        <p className="text-xs text-amber-700 dark:text-amber-300">{active - critical} active</p>
+        <p className="text-xs text-[var(--chronicle-amber-foreground)]">{active - critical} active</p>
       ) : null}
     </div>
   );
@@ -80,7 +88,7 @@ function TaskCell({ patient }) {
     <div>
       <span className="font-mono text-sm text-foreground">{total}</span>
       {Number(overdue) > 0 ? (
-        <p className="text-xs text-rose-700 dark:text-rose-300">{overdue} overdue</p>
+        <p className="text-xs text-[var(--chronicle-rose-foreground)]">{overdue} overdue</p>
       ) : patient?.next_nursing_task_due_at ? (
         <p className="font-mono text-[11px] text-muted-foreground">{formatTime(patient.next_nursing_task_due_at)}</p>
       ) : null}
@@ -97,7 +105,7 @@ function MedicationCell({ patient }) {
     <div>
       <span className="font-mono text-sm text-foreground">{due}</span>
       {patient?.next_due_medication_at ? (
-        <p className="font-mono text-[11px] text-amber-700 dark:text-amber-300">{formatTime(patient.next_due_medication_at)}</p>
+        <p className="font-mono text-[11px] text-[var(--chronicle-amber-foreground)]">{formatTime(patient.next_due_medication_at)}</p>
       ) : null}
     </div>
   );
@@ -121,21 +129,22 @@ function ResultCell({ patient }) {
   const count = getPatientResultCount(patient);
   const critical = Number(patient?.critical_unverified_result_count ?? 0);
   const pendingOrders = getPatientPendingLabOrderCount(patient);
-  if (count === 0 && pendingOrders === 0) {
+  if (count === 0 && pendingOrders === 0 && critical === 0) {
     return <span className="font-mono text-[11px] text-muted-foreground">-</span>;
   }
   return (
     <div className="space-y-0.5">
-      {count > 0 ? (
+      {count > 0 || critical > 0 ? (
         <Badge
           variant="outline"
           className={cn(
-            'px-1.5 text-[11px]',
+            'max-w-full whitespace-normal px-1.5 text-[11px]',
             critical > 0
               ? URGENCY_STYLES.critical
               : URGENCY_STYLES.info
           )}
         >
+          {critical > 0 && <AlertTriangle aria-hidden="true" />}
           {critical > 0 ? `${critical} critical` : `${count} review`}
         </Badge>
       ) : null}
@@ -183,8 +192,8 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
         scope="row"
         className={cn(
           'sticky left-0 z-[1] border-r border-b border-border bg-card px-2.5 py-1.5 text-left align-middle font-normal',
-          isCritical && 'border-l-[3px] border-l-rose-600 pl-2 dark:border-l-rose-400',
-          (urgency === 'urgent' || urgency === 'high') && 'border-l-[3px] border-l-amber-500 pl-2 dark:border-l-amber-400',
+          isCritical && 'border-l-[3px] border-l-chronicle-rose pl-2',
+          (urgency === 'urgent' || urgency === 'high') && 'border-l-[3px] border-l-chronicle-amber pl-2',
           selected && 'bg-secondary',
         )}
       >
@@ -235,13 +244,13 @@ export function PatientRow({ patient, selected, onOpenDetail, isPreviousPage = f
             {...chronicleIntent}
             to={patientChronicleHref(patient)}
             onClick={(e) => e.stopPropagation()}
-            className="ml-1 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-10"
             aria-label={`Open Chronicle for ${name}`}
           >
-            <ExternalLink className="size-3 text-muted-foreground hover:text-amber-700" />
+            <ExternalLink className="size-4" aria-hidden="true" />
           </Link>
           <ChevronRight
-            className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-150', selected && 'text-amber-600')}
+            className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-150', selected && 'text-[var(--chronicle-amber-foreground)]')}
             aria-hidden="true"
           />
         </div>
@@ -262,25 +271,26 @@ function RowSpacer({ height }) {
 export function PatientTable({ children, rowCount, paddingTop, paddingBottom }) {
   return (
     <table
+      aria-label="Ward patients"
       aria-rowcount={rowCount + 1}
-      className="w-full min-w-[calc(45rem+clamp(9rem,38cqw,12rem))] shrink-0 table-fixed border-separate border-spacing-0 text-left [&_td]:border-b [&_td]:border-border"
+      className="w-full min-w-[calc(48rem+clamp(9rem,38cqw,12rem))] shrink-0 table-fixed border-separate border-spacing-0 text-left [&_td]:border-b [&_td]:border-border"
     >
       <colgroup>
         <col className="w-[clamp(9rem,38cqw,12rem)]" />
-        <col className="w-22" />
-        <col className="w-22" />
+        <col className="w-24" />
+        <col className="w-24" />
         <col className="w-20" />
         <col className="w-20" />
-        <col className="w-22" />
+        <col className="w-24" />
         <col className="w-23" />
-        <col className="w-22" />
+        <col className="w-24" />
         <col />
       </colgroup>
       <thead className="sticky top-0 z-10">
         <tr className="bg-muted">
           <th scope="col" className="sticky left-0 border-r border-border bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
             Patient / Bed
-            <span className="ml-1 @[57rem]/rows:hidden" title="Scroll horizontally for more columns">↔</span>
+            <span className="ml-1 @[60rem]/rows:hidden" title="Scroll horizontally for more columns">↔</span>
           </th>
           {['Status', 'Safety', 'Tasks', 'Meds', 'Results', 'Discharge', 'Last Obs', 'Updated'].map((col) => (
             <th

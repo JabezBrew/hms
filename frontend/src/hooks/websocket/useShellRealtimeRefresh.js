@@ -7,7 +7,6 @@ import { patchRustDashboardFreshness } from '@/features/dashboards/hooks/realtim
 import { dashboardKeys } from '@/hooks/useDashboardQueries';
 import { doctorDashboardKeys } from '@/hooks/useDoctorDashboard';
 import { inboxKeys } from '@/hooks/useInboxQueries';
-import { referralKeys } from '@/hooks/useReferralQueries';
 import { useRustRealtime } from './useRustRealtime';
 
 function refreshSnapshot(client, queryKey, onlyIfMounted = false) {
@@ -20,10 +19,6 @@ function refreshSnapshot(client, queryKey, onlyIfMounted = false) {
     void client.cancelQueries(filters);
   }
   void client.invalidateQueries(filters, { cancelRefetch: true });
-}
-
-export function referralPreviewParams(scope) {
-  return { page_size: 20, ...(scope ? { authorizationScope: scope } : {}) };
 }
 
 const pendingRefreshes = new WeakSet();
@@ -50,7 +45,7 @@ function refreshPreview(client, queryKey) {
   refreshSnapshot(client, queryKey, true);
 }
 
-export function useShellRealtimeRefresh({ user, facilityCode, scope, visible, referralPreview }) {
+export function useShellRealtimeRefresh({ user, facilityCode, scope, visible }) {
   const client = useQueryClient();
   const { pathname } = useLocation();
   const access = optionalReadAccess(user);
@@ -63,33 +58,37 @@ export function useShellRealtimeRefresh({ user, facilityCode, scope, visible, re
   // capacity panel is a separate protected read with no polling timer.
   const admin = pathname === '/dashboards/admin' || (pathname === '/' && user?.role === 'admin');
   const snapshotKey = admin && scope ? [...dashboardKeys.adminV2Root({ window: 'today' }), scope]
-    : pathname === '/dashboard/doctor' && scope ? doctorDashboardKeys.dashboard(scope) : null;
+    : pathname === '/my-work' && scope ? doctorDashboardKeys.dashboard(scope) : null;
+  const refreshWork = () => refreshPreview(client, careAreaKeys.myWork(buildMyWorkScope(user, facilityCode)));
   const refreshCapacity = () => {
     if (!admin || !scope) return;
     refreshSnapshot(client, [...dashboardKeys.adminV2Capacity({ window: 'today' }), scope], true);
   };
 
   useRustRealtime('dashboard', visible && dashboardRoute && access.dashboardSnapshot, () => {
+    if (pathname === '/my-work') {
+      refreshWork();
+      if (snapshotKey) refreshSnapshot(client, snapshotKey, true);
+      return;
+    }
     if (snapshotKey) {
       refreshSnapshot(client, snapshotKey);
       refreshCapacity();
       return;
     }
-    if (pathname === '/my-work') {
-      refreshPreview(client, careAreaKeys.myWork(buildMyWorkScope(user, facilityCode)));
-      return;
-    }
     refresh(dashboardKeys.all);
   }, undefined, snapshotKey ? delta => {
     if (!patchRustDashboardFreshness(client, snapshotKey, delta, user?.accessContext)) return false;
-    refreshCapacity();
+    if (pathname === '/my-work') refreshWork();
+    else refreshCapacity();
     return true;
   } : undefined);
   useRustRealtime('notifications', visible && access.notifications, () => {
-    refresh(inboxKeys.all);
-    if (referralPreview && scope) {
-      refreshPreview(client, [...referralKeys.notifications(), referralPreviewParams(scope)]);
-      refreshPreview(client, [...referralKeys.notificationCount(), scope]);
+    // Reconcile every mounted list and counter once, including initial reads
+    // that started before this hint. Inactive previews refresh on next open.
+    for (const query of client.getQueryCache().findAll({ queryKey: inboxKeys.all })) {
+      if (query.isActive()) refreshPreview(client, query.queryKey);
+      else query.invalidate();
     }
   });
 }

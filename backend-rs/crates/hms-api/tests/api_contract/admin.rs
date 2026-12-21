@@ -403,7 +403,7 @@ async fn staff_management_is_admin_scoped_and_practitioner_ready() {
     assert_eq!(setup_delivery.email, "akosua.clinician@hms.local");
     assert!(setup_delivery
         .setup_url
-        .contains("/reset-password/confirm?token="));
+        .contains("/reset-password/confirm#token="));
     let complete_setup_response = app
         .clone()
         .oneshot(

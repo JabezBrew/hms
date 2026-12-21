@@ -58,6 +58,26 @@ it('preserves an eligible same-principal opener through a proof/transport bindin
   expect(restore()).toBe(true); expect(opener).toHaveFocus();
 });
 const route = (id = '88111111-0000-4000-8000-000000000003', pathname = '/synthetic-chronicle') => ({ id, pathname, search: '', navigate: f.sidebar });
+it.each([false, true])('waits for mobile chart visibility without stealing a new focus target (moved=%s)', moved => {
+  const frames = [];
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+  try {
+    const opener = button();
+    const hook = renderHook(() => useChronicleWorkspaceRouting(route()));
+    act(() => hook.result.current.openChronicleWorkspace('vitals'));
+    opener.blur();
+    opener.style.visibility = 'hidden';
+    act(() => hook.result.current.slideOvers.close());
+    frames.shift()();
+    frames.shift()();
+    opener.style.visibility = 'visible';
+    const destination = moved ? button() : opener;
+    frames.shift()();
+    expect(destination).toHaveFocus();
+  } finally {
+    frame.mockRestore();
+  }
+});
 it('keeps the active workspace and return page when a retired launcher is encountered', () => {
   const navigate = vi.fn();
   const hook = renderHook(() => useChronicleWorkspaceRouting({

@@ -1,17 +1,11 @@
 import X from 'lucide-react/dist/esm/icons/x.js';
 import User from 'lucide-react/dist/esm/icons/user.js';
-import Shield from 'lucide-react/dist/esm/icons/shield.js';
-import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
-import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
-import { useMemo, useState } from "react";
-import { cn } from "@/lib/utils";
+import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -20,16 +14,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { usePatient } from "@/features/patients/hooks/usePatientQueries";
-import { usePatientInsurance, usePatientInvoices } from "@/features/billing/hooks";
 import { useAppointments } from "@/features/appointments/hooks/useAppointmentQueries";
 
 import format from "date-fns/format";
-
-const GHS_CURRENCY_FORMATTER = new Intl.NumberFormat('en-GH', {
-  style: 'currency',
-  currency: 'GHS',
-  minimumFractionDigits: 2,
-});
 
 const formatDate = (value) => {
   if (!value) return "-";
@@ -47,10 +34,6 @@ const formatDateTime = (value) => {
   } catch {
     return "-";
   }
-};
-
-const formatCurrency = (amount) => {
-  return GHS_CURRENCY_FORMATTER.format(amount || 0);
 };
 
 function PatientContextHeader({ headerName, headerMrn, onClose }) {
@@ -113,157 +96,6 @@ function DemographicsSection({ demographics, headerName, headerMrn }) {
         )}
       </div>
     </section>
-  );
-}
-
-function PharmacyContextSections({ patientContext, clinicalOpen, onClinicalOpenChange }) {
-  return (
-    <>
-      <section className="rounded-xl border border-border/70 bg-card/70 p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="size-4 text-rose-600" />
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-            Allergies
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {(patientContext?.allergies || []).length > 0 ? (
-            patientContext.allergies.map((allergy, index) => (
-              <span
-                key={`${allergy}-${index}`}
-                className="badge-chronicle-rose text-[10px]"
-              >
-                {allergy}
-              </span>
-            ))
-          ) : (
-            <span className="text-xs text-muted-foreground">No allergies recorded</span>
-          )}
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-border/70 bg-card/70 p-4">
-        <Collapsible open={clinicalOpen} onOpenChange={onClinicalOpenChange}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <ClipboardList className="size-4 text-muted-foreground" />
-              <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                Clinical Context
-              </p>
-            </div>
-            <CollapsibleTrigger asChild>
-              <Button variant="ghost" size="sm" className="font-mono text-xs">
-                <ChevronDown className={cn("size-3 mr-1 transition-transform", clinicalOpen && "rotate-180")} />
-                {clinicalOpen ? "Hide" : "Expand"}
-              </Button>
-            </CollapsibleTrigger>
-          </div>
-          <CollapsibleContent className="mt-4 space-y-4">
-            <div>
-              <p className="text-xs text-muted-foreground mb-2">Problems</p>
-              {(patientContext?.problems || []).length > 0 ? (
-                <ul className="space-y-1 text-sm">
-                  {patientContext.problems.map((problem, index) => (
-                    <li key={`${problem}-${index}`} className="text-foreground">
-                      {problem}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="text-xs text-muted-foreground">No active problems</span>
-              )}
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground mb-2">Other Active Medications</p>
-              {(patientContext?.medications || []).length > 0 ? (
-                <ul className="space-y-1 text-sm">
-                  {patientContext.medications.map((med, index) => (
-                    <li key={`${med}-${index}`} className="text-foreground">
-                      {med}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="text-xs text-muted-foreground">No additional medications</span>
-              )}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      </section>
-    </>
-  );
-}
-
-function BillingContextSections({ billingSummary, insuranceLoading, insurances, invoicesLoading, invoices }) {
-  return (
-    <>
-      <section className="rounded-xl border border-border/70 bg-card/70 p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <Shield className="size-4 text-emerald-600" />
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-            Insurance
-          </p>
-        </div>
-        {insuranceLoading ? (
-          <Skeleton className="h-16 w-full" />
-        ) : insurances.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No insurance on file</p>
-        ) : (
-          <div className="space-y-2 text-sm">
-            {insurances.slice(0, 3).map((insurance) => (
-              <div key={insurance.id} className="flex items-center justify-between">
-                <span className="text-foreground">
-                  {insurance.plan_name || "Insurance Plan"}
-                </span>
-                <Badge variant="outline" className="text-[10px]">
-                  {insurance.coverage_percentage || 0}%
-                </Badge>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-border/70 bg-card/70 p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <FileText className="size-4 text-primary" />
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-            Billing Summary
-          </p>
-        </div>
-        {invoicesLoading ? (
-          <Skeleton className="h-20 w-full" />
-        ) : invoices.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No invoices found</p>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Outstanding</span>
-              <span className="font-mono text-foreground">
-                {formatCurrency(billingSummary.outstanding)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>{billingSummary.pendingCount} pending</span>
-            </div>
-            <div className="divide-y divide-border/60">
-              {billingSummary.recent.map((invoice) => (
-                <div key={invoice.id} className="flex items-center justify-between py-2 text-xs">
-                  <span className="font-mono text-primary">
-                    {invoice.invoice_number}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {formatCurrency(
-                      invoice.balance_due > 0 ? invoice.balance_due : invoice.total_amount
-                    )}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-    </>
   );
 }
 
@@ -330,37 +162,15 @@ export default function PatientContextPanel({
   patientMrn,
   patientContext,
 }) {
-  const showBilling = mode === "billing";
   const showReception = mode === "reception";
-  const showPharmacy = mode === "pharmacy";
-  const [clinicalOpen, setClinicalOpen] = useState(false);
 
   const { data: patientDetails } = usePatient(patientId, { enabled: open && !!patientId });
-  const { data: insuranceData, isLoading: insuranceLoading } = usePatientInsurance(
-    patientId,
-    {},
-    { enabled: open && showBilling && !!patientId }
-  );
-  const { data: invoicesData, isLoading: invoicesLoading } = usePatientInvoices(
-    patientId,
-    {},
-    { enabled: open && showBilling && !!patientId }
-  );
-
   const { data: appointmentsData, isLoading: appointmentsLoading } = useAppointments(
     fhirPatientId ? { patient_id: fhirPatientId } : {},
     { enabled: open && showReception && !!fhirPatientId }
   );
 
   const demographics = useMemo(() => {
-    if (showPharmacy) {
-      return {
-        name: patientContext?.name || patientName,
-        mrn: patientContext?.mrn || patientMrn,
-        ward: patientContext?.ward,
-      };
-    }
-
     if (showReception && patientContext) {
       return {
         name: patientContext.name || patientName,
@@ -379,22 +189,7 @@ export default function PatientContextPanel({
       dob: local?.user_details?.date_of_birth || local?.date_of_birth,
       gender: local?.user_details?.gender || local?.gender,
     };
-  }, [patientDetails, patientContext, patientName, patientMrn, showPharmacy, showReception]);
-
-  const insurances = useMemo(() => insuranceData?.results || insuranceData || [], [insuranceData]);
-  const invoices = useMemo(() => invoicesData?.results || invoicesData || [], [invoicesData]);
-
-  const billingSummary = useMemo(() => {
-    if (!invoices.length) {
-      return { outstanding: 0, pendingCount: 0, recent: [] };
-    }
-    const outstanding = invoices.reduce((acc, inv) => acc + (inv.balance_due || 0), 0);
-    const pendingCount = invoices.filter((inv) =>
-      ["pending", "partially_paid", "overdue"].includes(inv.status)
-    ).length;
-    const recent = [...invoices].slice(0, 3);
-    return { outstanding, pendingCount, recent };
-  }, [invoices]);
+  }, [patientDetails, patientContext, patientName, patientMrn, showReception]);
 
   const appointments = useMemo(() => {
     if (!appointmentsData) return [];
@@ -440,24 +235,6 @@ export default function PatientContextPanel({
         <PatientContextHeader headerName={headerName} headerMrn={headerMrn} onClose={onClose} />
         <div className="p-6 space-y-6">
         <DemographicsSection demographics={demographics} headerName={headerName} headerMrn={headerMrn} />
-
-        {showPharmacy && (
-          <PharmacyContextSections
-            patientContext={patientContext}
-            clinicalOpen={clinicalOpen}
-            onClinicalOpenChange={setClinicalOpen}
-          />
-        )}
-
-        {showBilling && (
-          <BillingContextSections
-            billingSummary={billingSummary}
-            insuranceLoading={insuranceLoading}
-            insurances={insurances}
-            invoicesLoading={invoicesLoading}
-            invoices={invoices}
-          />
-        )}
 
         {showReception && (
           <ReceptionContextSections

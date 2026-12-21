@@ -90,3 +90,16 @@ it('shows counts for matching ward admissions only and reopens those drafts thro
   act(() => session.clearPatient('two'));
   expect(screen.queryByText(/Drafts/)).not.toBeInTheDocument();
 });
+
+it('keeps ward rows readable without dropping a live panel by switching patients', () => {
+  const leave = vi.fn();
+  mount({ compact: true, navigationPaused: true, onBeforeLeave: leave });
+  expect(screen.queryByText('Next patient')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Unit A' }));
+  expect(screen.getByRole('button', { name: 'Open Ward Board' })).toBeDisabled();
+  const other = screen.getByRole('button', { name: /Synthetic two/ });
+  expect(other).toBeDisabled();
+  fireEvent.click(other);
+  expect(leave).not.toHaveBeenCalled();
+  expect(screen.getByRole('status')).not.toHaveTextContent('wardAdmission');
+});

@@ -1,5 +1,8 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { PageMetaProvider } from '@/shared/hooks/usePageMeta';
+import { PageBreadcrumb } from '@/components/layout/PageBreadcrumb';
 import { patientsApi } from '@/features/patients/api';
 import { useChroniclePatientRecord } from '../useChroniclePatientRecord';
 import { patientKeys } from '@/features/patients/hooks/usePatientQueries';
@@ -9,7 +12,6 @@ vi.mock('@/features/patients/api', () => ({ patientsApi: { getPatientChronicleSt
 vi.mock('@/features/billing/hooks', () => ({ usePatientInsurance: () => ({ data: [] }) }));
 vi.mock('@/features/encounters/hooks/useEncounterQueries', () => ({ usePatientEncounters: () => ({ data: [], refetch: vi.fn() }) }));
 vi.mock('@/hooks/useChronicleContext', () => ({ useChronicleContext: () => ({ data: null, refetch: vi.fn() }) }));
-vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 
 const cached = { patient: { id: 'patient-1', name: 'Synthetic patient' }, clinical_marker: 'Previously authorized clinical text', access_source: 'break_glass' };
 let queryClient;
@@ -34,6 +36,22 @@ beforeEach(async () => {
 afterEach(() => { cleanup(); harness?.dispose(); });
 
 describe('Chronicle authorization on remount', () => {
+  it('keeps an authorized patient identity inside the chart and out of navigation metadata', async () => {
+    patientsApi.getPatientChronicleStartup.mockResolvedValueOnce(cached);
+    function Chart() {
+      const { pageMeta, patientName } = useChroniclePatientRecord({ id: cached.patient.id, rustV2Mode: true });
+      return <>{pageMeta}<h1>{patientName}</h1></>;
+    }
+    render(<MemoryRouter><PageMetaProvider><Chart /><PageBreadcrumb /></PageMetaProvider></MemoryRouter>,
+      { wrapper: harness.Wrapper });
+    expect(await screen.findByRole('heading', { name: cached.patient.name })).toBeVisible();
+    await waitFor(() => expect(document.title).toBe('Patient Chronicle | Ossal'));
+    const navigation = screen.getByRole('navigation', { name: 'breadcrumb' });
+    expect(navigation).toHaveTextContent('Patient Chronicle');
+    expect(navigation).not.toHaveTextContent(cached.patient.name);
+    expect(Array.from(navigation.querySelectorAll('a'), link => link.getAttribute('href'))).toEqual(['/', '/patients']);
+  });
+
   it('uses authoritative current placement revision over stale patient location fields, including a null bed', async () => {
     const source = { ...cached, patient: { ...cached.patient, current_admission_id: 'old-case', current_ward: 'Old ward', current_bed: 'Old bed', local_data: { current_ward: 'Old local ward', current_bed: 'Old local bed' } }, active_admission: { admission_id: 'actual-case', placement_revision: 5, ward_id: 'actual-ward', ward_name: 'Actual ward', bed_code: 'Actual bed' } };
     patientsApi.getPatientChronicleStartup.mockResolvedValueOnce(source);

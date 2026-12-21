@@ -1,5 +1,4 @@
 import Search from 'lucide-react/dist/esm/icons/search.js';
-import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Filter from 'lucide-react/dist/esm/icons/filter.js';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import { lazy, Suspense } from 'react';
@@ -9,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { PageHeader } from '@/shared/components/page/PageHeader';
 
 import {
   ADMISSION_STATUS_OPTIONS,
@@ -22,68 +20,44 @@ const PatientRegistryFiltersPanel = lazy(() => import('./PatientRegistryFiltersP
 })));
 
 export function PatientRegistryHeader({ state, handlers }) {
-  const headerActions = ['admin', 'receptionist'].includes(state.userRole) ? (
-    <Button onClick={handlers.onAddPatient} size="sm">
-      <Plus className="size-4" />
-      Register Patient
-    </Button>
-  ) : null;
-
   return (
-    <PageHeader
-      title="Patient Directory"
-      size="md"
-      actions={headerActions}
-    >
-      <div className="mt-3 flex min-w-0 flex-col gap-2">
-        <PatientRegistrySearchControls
-          searchQuery={state.searchQuery}
-          hasSearchQuery={state.hasSearchQuery}
-          activeFilterCount={state.activeFilterCount}
-          filtersOpen={state.filtersOpen}
-          onSearchChange={handlers.onSearchChange}
-          onClearSearch={handlers.onClearSearch}
-          onToggleFilters={handlers.onToggleFilters}
-        />
+    <div className="flex min-w-0 flex-col gap-2 border-b border-border bg-card px-4 py-3 sm:px-6">
+      <PatientRegistrySearchControls
+        searchQuery={state.searchQuery}
+        hasSearchQuery={state.hasSearchQuery}
+        activeFilterCount={state.activeFilterCount}
+        filtersOpen={state.filtersOpen}
+        onSearchChange={handlers.onSearchChange}
+        onClearSearch={handlers.onClearSearch}
+        onToggleFilters={handlers.onToggleFilters}
+      />
 
-        {state.filtersOpen && (
-          <Suspense fallback={<PatientRegistryFiltersFallback />}>
-            <PatientRegistryFiltersPanel
-              draftFilters={state.draftFilters}
-              activeFilterCount={state.activeFilterCount}
-              onDraftFiltersChange={handlers.onDraftFiltersChange}
-              onClearFilters={handlers.onClearFilters}
-              onApplyFilters={handlers.onApplyFilters}
-            />
-          </Suspense>
-        )}
-
-        {state.hasActiveFilters && (
-          <ActiveFilterChips
-            appliedFilters={state.appliedFilters}
-            displayState={{
-              hasSearchQuery: state.hasSearchQuery,
-              hasActiveFilters: state.hasActiveFilters,
-            }}
-            onRemoveFilter={handlers.onRemoveFilter}
-            onClearAll={handlers.onClearAll}
+      {state.filtersOpen && (
+        <Suspense fallback={<PatientRegistryFiltersFallback />}>
+          <PatientRegistryFiltersPanel
+            draftFilters={state.draftFilters}
+            onDraftFiltersChange={handlers.onDraftFiltersChange}
+            onClearFilters={handlers.onClearFilters}
+            onApplyFilters={handlers.onApplyFilters}
           />
-        )}
+        </Suspense>
+      )}
 
-        {state.hasSearchSignal && (
-          <div className="text-xs text-muted-foreground">
-            <span>{state.searchSummary}</span>
-          </div>
-        )}
-      </div>
-    </PageHeader>
+      {state.hasActiveFilters && (
+        <ActiveFilterChips
+          appliedFilters={state.appliedFilters}
+          onRemoveFilter={handlers.onRemoveFilter}
+          onClearAll={handlers.onClearAll}
+        />
+      )}
+    </div>
   );
 }
 
 function PatientRegistryFiltersFallback() {
   return (
     <div
-      className="rounded-xl border border-border bg-muted/30 p-4"
+      className="border-t border-border pt-3"
       aria-label="Loading patient directory filters"
     >
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
@@ -117,14 +91,15 @@ function PatientRegistrySearchControls({
           placeholder="Name, MRN or NHIS ID"
           value={searchQuery}
           onChange={onSearchChange}
-          className="pl-9 pr-8 text-sm bg-background"
+          autoComplete="off"
+          className="pl-9 pr-10"
         />
         {hasSearchQuery && (
           <button
             type="button"
             onClick={onClearSearch}
             aria-label="Clear search"
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded"
+            className="absolute right-0 top-0 grid size-10 place-items-center text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -138,7 +113,7 @@ function PatientRegistrySearchControls({
           aria-expanded={filtersOpen}
           className="h-10"
         >
-          <Filter className="size-4" />
+          <Filter aria-hidden="true" className="size-4" />
           Filters
           {activeFilterCount > 0 && (
             <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">
@@ -153,7 +128,6 @@ function PatientRegistrySearchControls({
 
 function ActiveFilterChips({
   appliedFilters,
-  displayState,
   onRemoveFilter,
   onClearAll,
 }) {
@@ -205,28 +179,21 @@ function ActiveFilterChips({
           onRemove={() => onRemoveFilter('ageRange')}
         />
       )}
-      {(displayState.hasSearchQuery || displayState.hasActiveFilters) && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onClearAll}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground"
-        >
-          Clear all
-        </Button>
-      )}
+      <Button variant="ghost" size="sm" onClick={onClearAll}>
+        Clear all
+      </Button>
     </div>
   );
 }
 
 function FilterChip({ label, onRemove }) {
   return (
-    <Badge variant="secondary" className="gap-1 pr-1 text-xs font-mono">
+    <Badge variant="secondary" className="max-w-full gap-1 pr-1 text-xs">
       <span className="truncate max-w-[220px]">{label}</span>
       <button
         type="button"
         onClick={onRemove}
-        className="rounded-full p-0.5 text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         aria-label={`Remove ${label}`}
       >
         <X className="size-3" aria-hidden="true" />

@@ -199,8 +199,7 @@ const LegacyConsultationSlideOver = ({
         onComplete?.();
         onClose();
       }
-    } catch (err) {
-      console.error("Failed to complete consultation:", err);
+    } catch {
       toast.error("Failed to complete consultation");
     }
   };
@@ -215,14 +214,15 @@ const LegacyConsultationSlideOver = ({
   };
 
   // Keyboard navigation
+  const panelRef = useRef(null);
   useWorkflowKeyboard({
-    enabled: open && !!workflowId,
+    enabled: open && !!workflowId && !isLoading && !isCompleting,
+    scopeRef: panelRef,
     currentStep,
     totalSteps,
-    onNextStep: nextStep,
-    onPrevStep: prevStep,
-    onGoToStep: goToStep,
-    onComplete: handleComplete,
+    onNextStep: handleNext,
+    onPrevStep: handleBack,
+    onComplete: isSaving ? undefined : handleComplete,
     onClose: handleClose,
   });
 
@@ -233,6 +233,7 @@ const LegacyConsultationSlideOver = ({
 
   return (
     <ConsultationSlideOverPanel
+      panelRef={panelRef}
       contextData={contextData}
       currentStep={currentStep}
       currentStepConfig={currentStepConfig}

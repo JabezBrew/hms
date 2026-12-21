@@ -1,16 +1,15 @@
-import { Navigate, Route } from 'react-router-dom'
+import { Route } from 'react-router-dom'
 import { FeatureBasedRoute } from '@/components/auth/FeatureBasedRoute'
 import { RoleBasedRoute } from '@/components/auth/RoleBasedRoute'
 import { Layout } from '@/components/layout/layout'
-import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { PageMeta } from '@/shared/hooks/usePageMeta'
 import { ROUTE_LAYOUTS } from './routeTypes'
 
 function wrapWithLayout(route, content) {
-  const { layout, sidebar } = route
+  const { layout } = route
 
   if (layout === ROUTE_LAYOUTS.APP) {
-    return <Layout sidebar={sidebar}>{content}</Layout>
+    return <Layout>{content}</Layout>
   }
   return content
 }
@@ -27,10 +26,7 @@ export function renderRoutes(routes) {
       </>
     )
 
-    const routeContent = route.rustV2Supported === false && isRustV2ApiMode()
-      ? <Navigate to="/feature-unavailable" replace />
-      : withMeta
-    const withLayout = wrapWithLayout(route, routeContent)
+    const withLayout = wrapWithLayout(route, withMeta)
 
     return (
       <Route
@@ -38,7 +34,7 @@ export function renderRoutes(routes) {
         path={route.path}
         element={
           <FeatureBasedRoute features={route.features}>
-            <RoleBasedRoute allowedRoles={route.roles} allowedCapabilities={route.capabilities}>
+            <RoleBasedRoute routePath={route.path} allowedRoles={route.roles} allowedCapabilities={route.capabilities}>
               {withLayout}
             </RoleBasedRoute>
           </FeatureBasedRoute>

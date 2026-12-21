@@ -83,14 +83,11 @@ export function useChroniclePatientRecord({ id, rustV2Mode }) {
   const isLoading = rustV2Mode ? isStartupLoading || awaitingStartupAuthorization : isPatientLoading;
   const error = rustV2Mode ? startupError : patientError;
   const patientName = useMemo(() => resolvePatientDisplayName(patient), [patient]);
-  const patientPath = id ? `/patients/${id}/chronicle` : '/patients';
   const pageMeta = usePageMeta({
-    title: patientName
-      ? `${patientName} Chronicle | Hospital Management System`
-      : 'Patient Chronicle | Hospital Management System',
+    title: 'Patient Chronicle',
     breadcrumbs: [
       { label: 'Patients', path: '/patients' },
-      { label: patientName || 'Patient Chronicle', path: patientPath },
+      { label: 'Patient Chronicle' },
     ],
   });
 

@@ -1,6 +1,12 @@
 import { hashQueryValue } from '@/shared/lib/privateQueryKey'
 import { validId } from '../catalog/model'
 
+export const MAX_LINES = 100
+
+export function validSelection(ids) {
+  return ids.length <= MAX_LINES && ids.every(validId) && new Set(ids).size === ids.length
+}
+
 export const eligibleItem = row => Boolean(validId(row?.id) && row.controlled === false && !row.is_controlled
   && ['medication', 'supply'].includes(row.item_type) && row.unit?.trim() && row.name?.trim())
 

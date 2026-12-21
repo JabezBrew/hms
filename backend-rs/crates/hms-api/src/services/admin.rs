@@ -845,6 +845,7 @@ impl AdminService {
                 setup_token_expires_at,
                 department: payload.department,
                 position: payload.position,
+                workspace_role: payload.workspace_role,
                 hire_date: payload.hire_date,
                 created_by_user_id: ctx.user_id,
                 practitioner_profile: payload.practitioner_profile.map(practitioner_profile),

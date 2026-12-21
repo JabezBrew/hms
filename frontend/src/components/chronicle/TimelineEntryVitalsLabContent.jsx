@@ -1,5 +1,6 @@
 import { readingUnit } from './labReportRows';
 import { LabReportReadings, PanelReadings } from './LabReportReadings';
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import { SCALAR_VITAL_LABELS } from '@/features/patients/chronicle/scalarVitals';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js';
@@ -22,28 +23,29 @@ function groupedVitalItems(vitals) {
   ];
 }
 
-export const VitalsContent = ({ vitals }) => {
-  if (!vitals) return null;
-
+function vitalItemsForEntry(vitals) {
   const label = SCALAR_VITAL_LABELS.get(vitals.entry_type) || vitals.entry_type?.replaceAll('_', ' ');
-  const items = label
+  return label
     ? [{ label, value: vitals.value, unit: vitals.unit ? ` ${vitals.unit}` : '' }]
     : groupedVitalItems(vitals);
+}
+
+export const VitalsContent = ({ vitals, round }) => {
+  if (!vitals) return null;
+  const items = round ? round.flatMap(row => vitalItemsForEntry(row.data)) : vitalItemsForEntry(vitals);
   const vitalItems = items.filter(item => item.value !== null && item.value !== undefined && String(item.value).trim() !== '');
 
   return (
-    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+    <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
       {vitalItems.map((item) => (
         <div key={item.label} className="flex flex-wrap items-baseline gap-x-2">
-          <div className="font-mono text-lg text-foreground">
+          <dt className="text-sm text-muted-foreground">{item.label}</dt>
+          <dd className="font-mono text-lg text-foreground">
             {item.value}{item.unit}
-          </div>
-          <div className="-order-1 text-sm text-muted-foreground">
-            {item.label}
-          </div>
+          </dd>
         </div>
       ))}
-    </div>
+    </dl>
   );
 };
 
@@ -77,17 +79,43 @@ function LabTimes({ result }) {
   );
 }
 
-function LabFlags({ result }) {
+// Use the reported assessment only. A missing flag never means "normal".
+function isCritical(result) {
+  return result.is_critical === true || ['critical', 'critical_high', 'critical_low'].includes(result.flag);
+}
+
+function isAbnormal(result) {
+  return result.is_abnormal === true || ['low', 'high', 'abnormal'].includes(result.flag);
+}
+
+function LabWarning({ critical, children }) {
   return (
-    <>
-        {result.value != null && result.ordered_definition && (
-          <span className={result.is_critical ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-            {result.is_critical ? 'Critical' : 'Not assessed'}
-          </span>
-        )}
-        {result.is_abnormal && <span className="badge-chronicle-rose">{result.abnormal_flag || 'ABNORMAL'}</span>}
-    </>
+    <span className={cn('gap-1', critical ? 'badge-chronicle-rose' : 'badge-chronicle-amber')}>
+      <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+      {children}
+    </span>
   );
+}
+
+function LabFlags({ result }) {
+  const critical = isCritical(result);
+  if (critical || isAbnormal(result)) {
+    const flag = result.abnormal_flag || result.flag;
+    const direction = ['critical_low', 'low'].includes(flag) ? 'Low'
+      : ['critical_high', 'high'].includes(flag) ? 'High' : '';
+    const detail = direction || result.abnormal_flag;
+    return (
+      <LabWarning critical={critical}>
+        {critical ? 'Critical' : 'Abnormal'}{detail && ` · ${detail}`}
+      </LabWarning>
+    );
+  }
+  if (result.flag === 'normal') return <span className="text-xs">Normal</span>;
+  if (result.flag === 'unassessed' || (result.ordered_definition && !result.flag)) {
+    if (result.value == null) return null;
+    return <span className="text-xs text-muted-foreground">Not assessed</span>;
+  }
+  return result.flag ? <span className="text-xs text-muted-foreground">{result.flag}</span> : null;
 }
 
 function RecordedLabResult({ result, complete, entryId, sharedTimes = false }) {
@@ -95,20 +123,20 @@ function RecordedLabResult({ result, complete, entryId, sharedTimes = false }) {
   const pending = result.status === 'pending' || result.status === 'entered';
   const status = pending ? (result.status === 'pending' ? 'Pending' : 'Awaiting verification') : result.status;
   return (
-    <div className="min-w-0 space-y-1">
+    <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
       <div className="lab-timeline-report">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h4 className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</h4>
           {hasValue && (
             <LabReportReadings result={result} entryId={entryId} complete={complete}>
-              <span className={cn('font-mono text-lg', (result.is_critical || result.is_abnormal) && 'text-destructive')}>
+              <span className={cn('font-mono text-lg', (isCritical(result) || isAbnormal(result)) && 'text-destructive')}>
                 {result.value} {readingUnit(result.unit)}
               </span>
             </LabReportReadings>
           )}
+          <LabFlags result={result} />
           {status && <span className="text-xs font-medium capitalize">{status.replaceAll('_', ' ')}</span>}
           {result.reference_range && <span className="font-mono text-xs text-muted-foreground">Ref: {result.reference_range}</span>}
-          <LabFlags result={result} />
         </div>
       </div>
       {!sharedTimes && <LabTimes result={result} />}
@@ -116,9 +144,8 @@ function RecordedLabResult({ result, complete, entryId, sharedTimes = false }) {
   );
 }
 
-export const LabResultContent = ({ result, entryId }) => {
+export function LabResultContent({ result, entryId }) {
   const [isExpanded, setIsExpanded] = useState(false);
-
   if (!result) return null;
   if (result.panelReadings?.length) {
     const [first] = result.panelReadings;
@@ -136,192 +163,79 @@ export const LabResultContent = ({ result, entryId }) => {
       </section>
     );
   }
-
-  if ((result.ordered_definition || result.test_name) && !result.results) {
+  if ((result.ordered_definition || result.test_name || result.value != null) && !result.results) {
     return <RecordedLabResult result={result} entryId={entryId} />;
   }
 
-  const { results_summary: summary, results, order_number, priority_display } = result;
-
-  const getFlagStyle = (flag, isCritical) => {
-    if (isCritical) return 'text-rose-600 bg-rose-50 dark:bg-rose-900/20 font-semibold';
-    if (flag === 'low' || flag === 'high' || flag === 'abnormal') {
-      return 'text-amber-600 bg-amber-50 dark:bg-amber-900/20';
-    }
-    return 'text-emerald-600';
-  };
-
-  const getFlagLabel = (flag) => {
-    const labels = {
-      critical_low: '↓↓ CRITICAL',
-      critical_high: '↑↑ CRITICAL',
-      low: '↓ Low',
-      high: '↑ High',
-      abnormal: '⚠ Abnormal',
-      normal: '✓',
-    };
-    return labels[flag] || flag;
-  };
-
-  const abnormalResults = Array.isArray(results)
-    ? results.filter(r => r.is_abnormal || r.is_critical)
-    : [];
+  const { results_summary: summary, order_number, priority_display } = result;
+  const results = Array.isArray(result.results) ? result.results : [];
+  // A critical result must stay visible even after several abnormal results.
+  const critical = isExpanded ? [] : results.filter(isCritical);
+  const abnormal = isExpanded ? [] : results.filter(row => !isCritical(row) && isAbnormal(row));
+  const preview = critical.concat(abnormal.slice(0, Math.max(0, 3 - critical.length)));
+  const remaining = critical.length + abnormal.length - preview.length;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-3 flex-wrap">
-        <span className="font-mono text-xs text-muted-foreground">
-          {order_number}
-        </span>
+    <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+        {order_number && <span className="font-mono text-xs text-muted-foreground">{order_number}</span>}
         {priority_display && priority_display !== 'Routine' && (
-          <span className="badge-chronicle-rose text-[10px]">
-            {priority_display.toUpperCase()}
-          </span>
+          <LabWarning critical>{priority_display.toUpperCase()}</LabWarning>
         )}
-
-        <div className="flex items-center gap-2 ml-auto">
-          {summary?.critical > 0 && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400">
-              {summary.critical} critical
-            </span>
-          )}
-          {summary?.abnormal > 0 && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
-              {summary.abnormal} abnormal
-            </span>
-          )}
-          {summary?.normal > 0 && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
-              {summary.normal} normal
-            </span>
-          )}
-        </div>
+        {summary?.critical > 0 && <LabWarning critical>{summary.critical} critical</LabWarning>}
+        {summary?.abnormal > 0 && <LabWarning>{summary.abnormal} abnormal</LabWarning>}
+        {summary?.normal > 0 && <span className="text-xs text-muted-foreground">{summary.normal} normal</span>}
       </div>
-
-      {!isExpanded && results && results.length > 0 && (
-        <div className="space-y-1.5">
-          {abnormalResults.slice(0, 3).map((r) => (
-            <div
-              key={r.id || r.test_id || r.test_name || `${r.value}-${r.unit}-${r.reference_range || 'result'}`}
-              className={cn(
-                'flex items-center justify-between px-2 py-1 rounded text-sm',
-                r.is_critical ? 'bg-rose-50 dark:bg-rose-900/10' : 'bg-amber-50 dark:bg-amber-900/10'
-              )}
-            >
-              <span className="font-mono text-xs text-muted-foreground">
-                {r.test_name}
-              </span>
-              <div className="flex items-center gap-2">
-                <span className={cn(
-                  'font-mono text-sm font-medium',
-                  r.is_critical ? 'text-rose-600' : 'text-amber-600'
-                )}>
-                  {r.value} {r.unit}
-                </span>
-                <span className={cn(
-                  'text-[10px] font-mono',
-                  getFlagStyle(r.flag, r.is_critical)
-                )}>
-                  {getFlagLabel(r.flag)}
-                </span>
-              </div>
-            </div>
-          ))}
-          {abnormalResults.length > 3 && (
-            <p className="text-xs text-muted-foreground font-mono pl-2">
-              +{abnormalResults.length - 3} more abnormal…
-            </p>
-          )}
+      {preview.map((row, index) => (
+        <div key={row.id || row.test_id || `result-${index}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+          <span>{row.test_name}</span>
+          <span className="font-mono font-medium">{row.value} {row.unit}</span>
+          <LabFlags result={row} />
         </div>
-      )}
-
-      {isExpanded && results && results.length > 0 && (
-        <div className="border border-border/50 rounded-lg overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
+      ))}
+      {remaining > 0 && <p className="text-xs text-muted-foreground">{remaining} more abnormal</p>}
+      {isExpanded && results.length > 0 && (
+        <div className="overflow-x-auto">
+          <table aria-label="Lab results" className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 text-left font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Test
-                </th>
-                <th className="px-3 py-2 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Value
-                </th>
-                <th className="px-3 py-2 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Ref Range
-                </th>
-                <th className="px-3 py-2 text-center font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Flag
-                </th>
+                <th scope="col" className="py-2 pr-2 text-left">Test</th>
+                <th scope="col" className="p-2 text-right">Value</th>
+                <th scope="col" className="p-2 text-right">Reference range</th>
+                <th scope="col" className="py-2 pl-2 text-center">Flag</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border/30">
-              {results.map((r) => (
-                <tr
-                  key={r.id || r.test_id || r.test_name || `${r.value}-${r.unit}-${r.reference_range || 'result'}`}
-                  className={cn(
-                    'transition-colors',
-                    r.is_critical && 'bg-rose-50/50 dark:bg-rose-900/10',
-                    r.is_abnormal && !r.is_critical && 'bg-amber-50/50 dark:bg-amber-900/10'
-                  )}
-                >
-                  <td className="px-3 py-2">
-                    <span className="font-mono text-xs text-foreground/80">
-                      {r.test_name}
-                    </span>
-                    {r.test_full_name && r.test_full_name !== r.test_name && (
-                      <span className="block text-[10px] text-muted-foreground">
-                        {r.test_full_name}
-                      </span>
+            <tbody className="divide-y divide-border">
+              {results.map((row, index) => (
+                <tr key={row.id || row.test_id || `result-${index}`}>
+                  <th scope="row" className="py-2 pr-2 text-left font-medium">
+                    {row.test_name}
+                    {row.test_full_name && row.test_full_name !== row.test_name && (
+                      <span className="block text-xs font-normal text-muted-foreground">{row.test_full_name}</span>
                     )}
+                  </th>
+                  <td className={cn('whitespace-nowrap p-2 text-right font-mono', isCritical(row) && 'font-semibold text-destructive')}>
+                    {row.value} {row.unit}
                   </td>
-                  <td className="px-3 py-2 text-right">
-                    <span className={cn(
-                      'font-mono font-medium',
-                      r.is_critical ? 'text-rose-600' : r.is_abnormal ? 'text-amber-600' : 'text-foreground'
-                    )}>
-                      {r.value}
-                    </span>
-                    <span className="text-muted-foreground ml-1 text-xs">
-                      {r.unit}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">
-                    {r.reference_range || '—'}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <span className={cn(
-                      'inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono',
-                      getFlagStyle(r.flag, r.is_critical)
-                    )}>
-                      {getFlagLabel(r.flag)}
-                    </span>
-                  </td>
+                  <td className="p-2 text-right font-mono text-xs text-muted-foreground">{row.reference_range || '—'}</td>
+                  <td className="py-2 pl-2 text-center"><LabFlags result={row} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-
-      {results && results.length > 0 && (
+      {results.length > 0 && (
         <button
           type="button"
           onClick={() => setIsExpanded(!isExpanded)}
-          className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-mono transition-colors"
+          aria-expanded={isExpanded}
+          className="flex min-h-8 items-center gap-1 text-sm text-primary hover:underline pointer-coarse:min-h-10"
         >
-          {isExpanded ? (
-            <>
-              <ChevronUp className="size-3" />
-              Hide details
-            </>
-          ) : (
-            <>
-              <ChevronDown className="size-3" />
-              View all {results.length} results
-            </>
-          )}
+          {isExpanded ? <ChevronUp aria-hidden="true" className="size-4" /> : <ChevronDown aria-hidden="true" className="size-4" />}
+          {isExpanded ? 'Hide details' : `View all ${results.length} results`}
         </button>
       )}
     </div>
   );
-};
+}

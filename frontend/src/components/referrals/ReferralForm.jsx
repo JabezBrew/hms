@@ -1,11 +1,10 @@
 import X from 'lucide-react/dist/esm/icons/x.js';
 import Send from 'lucide-react/dist/esm/icons/send.js';
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
-import Building2 from 'lucide-react/dist/esm/icons/building-2.js';
-import FileText from 'lucide-react/dist/esm/icons/file-text.js';
-import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { SlideOver } from '@/components/ui/SlideOver';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,8 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useCreateReferral, useSubmitReferral } from "@/features/referrals/hooks";
@@ -71,27 +68,27 @@ const DEPARTMENTS = [
 const URGENCY_CONFIG = {
   routine: {
     label: "Routine",
-    color: "bg-muted text-muted-foreground",
+    color: "text-sm font-medium",
     description: "Standard appointment within 2-4 weeks",
   },
   urgent: {
     label: "Urgent",
-    color: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400",
+    color: "badge-chronicle-amber",
     description: "Needs to be seen within 1 week",
   },
   emergency: {
     label: "Emergency",
-    color: "bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400",
+    color: "badge-chronicle-rose",
     description: "Requires immediate attention within 24-48 hours",
   },
 };
 
-function ReferralFormHeader({ patientName, onClose }) {
+function ReferralFormHeader({ patientName, onClose, isSubmitting }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-emerald-100 dark:bg-emerald-900/30">
-          <Send className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+    <header className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+        <div className="p-2 rounded-lg bg-secondary">
+          <Send className="size-5 text-primary" aria-hidden="true" />
         </div>
         <div>
           <h2 id="referral-form-title" className="font-display text-xl text-foreground">
@@ -104,10 +101,10 @@ function ReferralFormHeader({ patientName, onClose }) {
       </div>
 
       <Button
-        variant="destructive"
+        variant="ghost"
         size="sm"
+        disabled={isSubmitting}
         onClick={onClose}
-        className="font-mono text-xs bg-red-500 hover:bg-red-600 text-white"
       >
         <X className="size-4 mr-1.5" aria-hidden="true" />
         Close
@@ -119,7 +116,7 @@ function ReferralFormHeader({ patientName, onClose }) {
 function EmergencyReferralAlert() {
   return (
     <Alert variant="destructive">
-      <AlertCircle className="size-4" />
+      <AlertTriangle className="size-4" aria-hidden="true" />
       <AlertDescription>
         Emergency referrals require immediate attention. Please ensure all
         critical information is included and consider direct communication
@@ -131,131 +128,126 @@ function EmergencyReferralAlert() {
 
 function ReferralDestinationSection({ formData, errors, onChange }) {
   return (
-    <Card className="border-border">
-      <CardContent className="pt-6 space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="department">
-            Department *
-            <Building2 className="inline size-3 ml-1 text-muted-foreground" />
-          </Label>
-          <Select
-            value={formData.department}
-            onValueChange={(value) => onChange("department", value)}
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="department">
+          Department *
+        </Label>
+        <Select
+          value={formData.department}
+          onValueChange={(value) => onChange("department", value)}
+        >
+          <SelectTrigger
+            id="department"
+            aria-invalid={Boolean(errors.department)}
+            aria-describedby={errors.department ? "department-error" : undefined}
           >
-            <SelectTrigger
-              className={cn(errors.department && "border-rose-500")}
-            >
-              <SelectValue placeholder="Select department..." />
-            </SelectTrigger>
-            <SelectContent className="z-[200]">
-              {DEPARTMENTS.map((dept) => (
-                <SelectItem key={dept.value} value={dept.value}>
-                  {dept.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {errors.department && (
-            <p className="text-sm text-rose-600">{errors.department}</p>
-          )}
-        </div>
+            <SelectValue placeholder="Select department..." />
+          </SelectTrigger>
+          <SelectContent>
+            {DEPARTMENTS.map((dept) => (
+              <SelectItem key={dept.value} value={dept.value}>
+                {dept.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {errors.department && (
+          <p id="department-error" className="text-sm text-destructive">{errors.department}</p>
+        )}
+      </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="specialty">Specific Specialty (Optional)</Label>
-          <Input
-            id="specialty"
-            placeholder="e.g., Interventional Cardiology, Pediatric Neurology"
-            value={formData.specialty}
-            onChange={(event) => onChange("specialty", event.target.value)}
-          />
-          <p className="text-xs text-muted-foreground">
-            If different from department
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+      <div className="space-y-2">
+        <Label htmlFor="specialty">Specific Specialty (Optional)</Label>
+        <Input
+          id="specialty"
+          placeholder="e.g., Interventional Cardiology, Pediatric Neurology"
+          value={formData.specialty}
+          onChange={(event) => onChange("specialty", event.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          If different from department
+        </p>
+      </div>
+    </div>
   );
 }
 
 function ReferralUrgencySection({ formData, errors, onChange }) {
   return (
-    <Card className="border-border">
-      <CardContent className="pt-6 space-y-3">
-        <Label>
-          Urgency Level *
-          <Clock className="inline size-3 ml-1 text-muted-foreground" />
-        </Label>
-        <div className="space-y-2">
-          {Object.entries(URGENCY_CONFIG).map(([key, config]) => (
-            <label
-              key={key}
-              className={cn(
-                "border-2 rounded-lg p-4 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                formData.urgency === key
-                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20"
-                  : "border-border hover:border-muted-foreground/50"
-              )}
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex items-start gap-3">
-                  <input
-                    type="radio"
-                    name="referral-urgency"
-                    value={key}
-                    aria-label={config.label}
-                    checked={formData.urgency === key}
-                    onChange={() => onChange("urgency", key)}
-                    className="mt-1"
-                  />
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <Badge className={config.color}>{config.label}</Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground">
-                      {config.description}
-                    </p>
+    <fieldset className="min-w-0 space-y-3">
+      <legend className="text-sm font-medium">
+        Urgency Level *
+      </legend>
+      <div className="space-y-2">
+        {Object.entries(URGENCY_CONFIG).map(([key, config]) => (
+          <label
+            key={key}
+            className={cn(
+              "block border rounded-lg p-3 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
+              formData.urgency === key
+                ? "border-primary bg-secondary"
+                : "border-input hover:border-primary"
+            )}
+          >
+            <div className="flex items-start justify-between">
+              <div className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="referral-urgency"
+                  value={key}
+                  aria-label={config.label}
+                  checked={formData.urgency === key}
+                  onChange={() => onChange("urgency", key)}
+                  className="mt-1 size-6 shrink-0 accent-primary"
+                />
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={config.color}>{config.label}</span>
                   </div>
+                  <p className="text-sm text-muted-foreground">
+                    {config.description}
+                  </p>
                 </div>
               </div>
-            </label>
-          ))}
-        </div>
-        {errors.urgency && (
-          <p className="text-sm text-rose-600">{errors.urgency}</p>
-        )}
-      </CardContent>
-    </Card>
+            </div>
+          </label>
+        ))}
+      </div>
+      {errors.urgency && (
+        <p className="text-sm text-destructive">{errors.urgency}</p>
+      )}
+    </fieldset>
   );
 }
 
 function ReferralReasonSection({ formData, errors, onChange }) {
   return (
-    <Card className="border-border">
-      <CardContent className="pt-6 space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="reason">
-            Reason for Referral *
-            <FileText className="inline size-3 ml-1 text-muted-foreground" />
-          </Label>
-          <Textarea
-            id="reason"
-            placeholder="Brief statement of why the patient needs specialist consultation (e.g., 'Evaluation of persistent chest pain', 'Management of uncontrolled diabetes')"
-            value={formData.reason}
-            onChange={(event) => onChange("reason", event.target.value)}
-            className={cn(
-              "min-h-[100px]",
-              errors.reason && "border-rose-500"
-            )}
-          />
-          {errors.reason && (
-            <p className="text-sm text-rose-600">{errors.reason}</p>
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="reason">
+          Reason for Referral *
+        </Label>
+        <Textarea
+          id="reason"
+          aria-invalid={Boolean(errors.reason)}
+          aria-describedby={errors.reason ? "reason-error" : undefined}
+          placeholder="Brief statement of why the patient needs specialist consultation (e.g., 'Evaluation of persistent chest pain', 'Management of uncontrolled diabetes')"
+          value={formData.reason}
+          onChange={(event) => onChange("reason", event.target.value)}
+          className={cn(
+            "min-h-[100px]",
+            errors.reason && "border-destructive"
           )}
-          <p className="text-xs text-muted-foreground">
-            The consulted specialist will have access to the patient's full chronicle.
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+        />
+        {errors.reason && (
+          <p id="reason-error" className="text-sm text-destructive">{errors.reason}</p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          The consulted specialist will have access to the patient's full chronicle.
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -274,14 +266,13 @@ function ReferralNotice({ department }) {
 
 function ReferralFormFooter({ isSubmitting, onCancel, onSubmit }) {
   return (
-    <footer className="border-t border-border bg-card px-6 py-4 flex items-center justify-between">
-      <Button variant="ghost" onClick={onCancel} className="font-mono text-xs">
+    <footer className="flex-wrap gap-2 border-t border-border bg-card px-6 py-4 flex items-center justify-between">
+      <Button variant="ghost" disabled={isSubmitting} onClick={onCancel} className="font-mono text-xs">
         Cancel
       </Button>
       <Button
         onClick={onSubmit}
         disabled={isSubmitting}
-        className="bg-emerald-600 hover:bg-emerald-700 font-mono text-xs"
       >
         {isSubmitting ? (
           "Submitting..."
@@ -302,30 +293,17 @@ const ReferralForm = ({ open, onClose, patient, encounter, onReferralCreated }) 
   const encounterId = encounter?.local_data?.id || encounter?.id;
   const contentKey = `${patientId || "no-patient"}:${encounterId || "no-encounter"}`;
 
-  return (
-    <dialog
-      open={open}
-      aria-labelledby="referral-form-title"
-      className={cn(
-        "fixed inset-y-0 left-auto right-0 z-[100] m-0 h-auto max-h-none w-full max-w-none p-0 lg:w-1/2 bg-background border-0 border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col",
-        open ? "translate-x-0 shadow-2xl" : "translate-x-full"
-      )}
-    >
-      {open ? (
-        <ReferralFormContent
-          key={contentKey}
-          onClose={onClose}
-          patient={patient}
-          encounter={encounter}
-          patientId={patientId}
-          encounterId={encounterId}
-          onReferralCreated={onReferralCreated}
-        />
-      ) : null}
-    </dialog>
-  );
+  return open ? (
+    <ReferralFormContent
+      key={contentKey}
+      onClose={onClose}
+      patient={patient}
+      encounter={encounter}
+      patientId={patientId}
+      encounterId={encounterId}
+      onReferralCreated={onReferralCreated}
+    />
+  ) : null;
 };
 
 function ReferralFormContent({
@@ -434,11 +412,17 @@ function ReferralFormContent({
     ? `${patient.local_data.first_name} ${patient.local_data.last_name || ''}`.trim()
     : patient?.name || 'Patient';
 
+  const isSubmitting = createReferral.isPending || submitReferral.isPending;
   return (
-    <>
-      <ReferralFormHeader patientName={patientName} onClose={onClose} />
-
-      <div className="flex-1 overflow-y-auto p-6">
+    <SlideOver
+      data-chronicle-split=""
+      open
+      title="Request Consult"
+      onClose={() => { if (!isSubmitting) onClose(); }}
+      header={<ReferralFormHeader patientName={patientName} onClose={onClose} isSubmitting={isSubmitting} />}
+      bodyClassName="contents"
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="space-y-6">
           {formData.urgency === "emergency" && (
             <EmergencyReferralAlert />
@@ -467,11 +451,11 @@ function ReferralFormContent({
       </div>
 
       <ReferralFormFooter
-        isSubmitting={createReferral.isPending || submitReferral.isPending}
+        isSubmitting={isSubmitting}
         onCancel={onClose}
         onSubmit={handleSubmit}
       />
-    </>
+    </SlideOver>
   );
 }
 

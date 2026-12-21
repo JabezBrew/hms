@@ -1,7 +1,7 @@
 import { ScheduledStockPolicyField } from '@/features/pharmacy/components/ScheduledStockPolicyField';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
-import AlertCircle from 'lucide-react/dist/esm/icons/circle-alert.js';
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import Shield from 'lucide-react/dist/esm/icons/shield.js';
@@ -67,18 +67,18 @@ const getFrequencyLabel = (value) => (
   FREQUENCY_OPTIONS.find((frequency) => frequency.value === value)?.label || value
 );
 
-export function PrescriptionSlideOverHeader({ patientName, onClose }) {
+export function PrescriptionSlideOverHeader({ patientName, onClose, busy }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
-          <Pill className="size-5 text-sky-600 dark:text-sky-400" />
+    <header className="flex items-center justify-between gap-2 px-4 py-3 sm:px-5 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+        <div className="hidden shrink-0 rounded-lg bg-primary/10 p-2 sm:block">
+          <Pill className="size-5 text-primary" />
         </div>
         <div>
           <h2 className="font-display text-xl text-foreground">
             Prescribe Medication
           </h2>
-          <p className="font-mono text-xs text-muted-foreground mt-0.5">
+          <p className="text-sm text-muted-foreground mt-0.5">
             {patientName}
           </p>
         </div>
@@ -88,7 +88,8 @@ export function PrescriptionSlideOverHeader({ patientName, onClose }) {
         variant="outline"
         size="sm"
         onClick={onClose}
-        className="font-mono text-xs"
+        disabled={busy}
+        className="pointer-coarse:min-h-10"
       >
         <X className="size-4 mr-1.5" />
         Close
@@ -97,25 +98,23 @@ export function PrescriptionSlideOverHeader({ patientName, onClose }) {
   );
 }
 
-export function PatientAllergyWarning({ allergiesData }) {
-  if (!allergiesData?.allergies?.length) {
-    return null;
-  }
-
-  const activeAllergies = allergiesData.allergies.reduce((allergenNames, allergy) => {
-    if (allergy.is_active) {
-      allergenNames.push(allergy.allergen_name);
-    }
-    return allergenNames;
-  }, []);
+export function PatientAllergyWarning({ allergiesData, unavailable, loading }) {
+  if (loading) return <p role="status" className="px-4 pt-3 text-sm">Checking allergies…</p>;
+  const entries = allergiesData?.allergies || [];
+  const active = entries.filter((entry) => entry.is_active);
+  // The adapter count includes inactive records and may be a lower bound.
+  const incomplete = allergiesData?.count > entries.length;
+  if (!active.length && !incomplete && !unavailable) return null;
 
   return (
-    <div className="px-6 pt-4">
+    <div className="max-h-[25dvh] shrink-0 overflow-y-auto px-4 pt-3 [overflow-wrap:anywhere]">
       <Alert variant="destructive">
-        <AlertCircle className="size-4" />
+        <AlertTriangle aria-hidden="true" className="size-4" />
         <AlertDescription>
-          <span className="font-semibold">Patient Allergies ({allergiesData.count}):</span>{' '}
-          {activeAllergies.join(', ')}
+          <span className="font-semibold">Patient allergies</span>
+          {active.length > 0 && <span>{active.map((entry) => entry.allergen_name).join(', ')}</span>}
+          {unavailable && <span>Allergies could not be confirmed. Check the record before prescribing.</span>}
+          {incomplete && <span>More allergy records are available. Review the full list before prescribing.</span>}
         </AlertDescription>
       </Alert>
     </div>
@@ -129,10 +128,11 @@ function MedicationNameField({
   onMedicationSelect,
   onFieldChange,
 }) {
+  const id = useId();
   return (
     <div className="space-y-2">
-      <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-        <Shield className="size-3.5 text-sky-600" />
+      <Label htmlFor={drugSafetyEnhancementsAvailable ? undefined : id} className="text-sm font-medium flex items-center gap-2">
+        <Shield className="size-3.5 text-primary" />
         {drugSafetyEnhancementsAvailable
           ? 'Medication Name * (with drug safety check)'
           : 'Medication Name *'}
@@ -144,18 +144,21 @@ function MedicationNameField({
           placeholder="Search for medication..."
           className={cn(
             'font-mono',
-            errors.medication_name && 'border-red-500',
+            errors.medication_name && 'border-destructive',
           )}
         />
       ) : (
         <Input
+          id={id}
+          aria-invalid={Boolean(errors.medication_name)}
+          aria-describedby={errors.medication_name ? `${id}-error` : undefined}
           aria-label="Medication"
           placeholder="Enter medication name..."
           value={formData.medication_name}
           onChange={(event) => onFieldChange('medication_name', event.target.value)}
           className={cn(
             'font-mono',
-            errors.medication_name && 'border-red-500',
+            errors.medication_name && 'border-destructive',
           )}
         />
       )}
@@ -165,7 +168,7 @@ function MedicationNameField({
           : 'Automated drug interaction checks are not enabled for this deployment; patient allergy warnings remain visible.'}
       </p>
       {errors.medication_name && (
-        <p className="text-xs text-red-500">{errors.medication_name}</p>
+        <p id={`${id}-error`} className="text-xs text-destructive">{errors.medication_name}</p>
       )}
     </div>
   );
@@ -184,23 +187,23 @@ function DrugFormSelector({
 
   return (
     <div className="space-y-2">
-      <Label className="font-mono text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-        <Package className="size-3.5 text-sky-600" />
+      <Label className="text-sm font-medium flex items-center gap-2">
+        <Package className="size-3.5 text-primary" />
         Select Formulation (Optional)
       </Label>
       {isLoadingForms ? (
         <div className="flex items-center gap-2 py-3 px-4 bg-muted/50 rounded-lg">
-          <LoadingSpinner className="size-4 text-sky-600" />
+          <LoadingSpinner className="size-4 text-primary" />
           <span className="font-mono text-sm text-muted-foreground">
             Loading available formulations…
           </span>
         </div>
       ) : drugForms.length > 0 ? (
         <Select onValueChange={onDrugFormSelect}>
-          <SelectTrigger className="font-mono">
+          <SelectTrigger aria-label="Formulation" className="w-full min-w-0">
             <SelectValue placeholder="Select a formulation to auto-fill dosage & route" />
           </SelectTrigger>
-          <SelectContent className="z-[200] max-h-[300px]">
+          <SelectContent className="max-h-[300px]">
             {drugForms.map((form) => (
               <SelectItem
                 key={form.rxcui}
@@ -232,20 +235,22 @@ function DrugFormSelector({
 function DosageField({ value, error, onFieldChange }) {
   return (
     <div className="space-y-2">
-      <Label htmlFor="prescription-dosage" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+      <Label htmlFor="prescription-dosage" className="text-sm font-medium">
         Dosage *
       </Label>
       <Input
         id="prescription-dosage"
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? "prescription-dosage-error" : undefined}
         placeholder="e.g., 500 MG, 10 ML, 2 tablets"
         value={value}
         onChange={(event) => onFieldChange('dosage', event.target.value)}
         className={cn(
           'font-mono',
-          error && 'border-red-500',
+          error && 'border-destructive',
         )}
       />
-      {error && <p className="text-xs text-red-500">{error}</p>}
+      {error && <p id="prescription-dosage-error" className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }
@@ -254,14 +259,19 @@ function SelectField({ label, value, error, options, onValueChange }) {
   const controlId = useId();
   return (
     <div className="space-y-2">
-      <Label htmlFor={controlId} className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+      <Label htmlFor={controlId} className="text-sm font-medium">
         {label}
       </Label>
       <Select value={value} onValueChange={onValueChange}>
-        <SelectTrigger id={controlId} className={cn('font-mono', error && 'border-red-500')}>
+        <SelectTrigger
+          id={controlId}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? `${controlId}-error` : undefined}
+          className="w-full min-w-0"
+        >
           <SelectValue placeholder={`Select ${label.toLowerCase().replace(' *', '')}`} />
         </SelectTrigger>
-        <SelectContent className="z-[200]">
+        <SelectContent>
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value} className="font-mono">
               {option.label}
@@ -269,14 +279,14 @@ function SelectField({ label, value, error, options, onValueChange }) {
           ))}
         </SelectContent>
       </Select>
-      {error && <p className="text-xs text-red-500">{error}</p>}
+      {error && <p id={`${controlId}-error`} className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }
 
 function RouteFrequencyFields({ formData, errors, onFieldChange }) {
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
       <SelectField
         label="Route *"
         value={formData.route}
@@ -297,9 +307,9 @@ function RouteFrequencyFields({ formData, errors, onFieldChange }) {
 
 function DurationStartDateFields({ formData, errors, onFieldChange }) {
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
       <div className="space-y-2">
-        <Label htmlFor="prescription-duration" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="prescription-duration" className="text-sm font-medium">
           Duration (days)
         </Label>
         <Input
@@ -308,17 +318,18 @@ function DurationStartDateFields({ formData, errors, onFieldChange }) {
           min="1"
           step="1"
           aria-invalid={Boolean(errors.duration_days)}
+          aria-describedby={errors.duration_days ? "prescription-duration-error" : undefined}
           placeholder="e.g., 7, 14, 30"
           value={formData.duration_days}
           onChange={(event) => onFieldChange('duration_days', event.target.value)}
           className="font-mono"
         />
         <p className="text-xs text-muted-foreground">Leave empty for ongoing</p>
-        {errors.duration_days ? <p className="text-xs text-destructive">{errors.duration_days}</p> : null}
+        {errors.duration_days ? <p id="prescription-duration-error" className="text-xs text-destructive">{errors.duration_days}</p> : null}
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="prescription-start-date" className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="prescription-start-date" className="flex items-center gap-2 text-sm font-medium">
           <Calendar className="size-3.5" />
           Start Date
         </Label>
@@ -338,7 +349,7 @@ function ReasonInstructionsFields({ formData, onFieldChange, errors }) {
   return (
     <>
       <div className="space-y-2">
-        <Label htmlFor="prescription-reason" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="prescription-reason" className="text-sm font-medium">
           Reason for Prescription
         </Label>
         <Input
@@ -349,13 +360,12 @@ function ReasonInstructionsFields({ formData, onFieldChange, errors }) {
           aria-invalid={Boolean(errors?.reason)}
           aria-describedby={errors?.reason ? 'prescription-reason-error' : undefined}
           onChange={(event) => onFieldChange('reason', event.target.value)}
-          className="font-mono"
         />
         {errors?.reason && <p id="prescription-reason-error" className="text-sm text-destructive">{errors.reason}</p>}
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="prescription-instructions" className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="prescription-instructions" className="text-sm font-medium">
           Special Instructions
         </Label>
         <Textarea
@@ -366,7 +376,7 @@ function ReasonInstructionsFields({ formData, onFieldChange, errors }) {
           aria-invalid={Boolean(errors?.instructions)}
           aria-describedby={errors?.instructions ? 'prescription-instructions-error' : undefined}
           onChange={(event) => onFieldChange('instructions', event.target.value)}
-          className="font-mono min-h-[80px]"
+          className="min-h-[80px]"
         />
         {errors?.instructions && <p id="prescription-instructions-error" className="text-sm text-destructive">{errors.instructions}</p>}
       </div>
@@ -394,7 +404,7 @@ function MarGenerationPanel({
   }
 
   return (
-    <div className="p-4 bg-sky-50 dark:bg-sky-900/20 rounded-lg border border-sky-200 dark:border-sky-800">
+    <div className="border-y border-border py-4">
       <div className="flex items-start gap-3">
         <Checkbox
           id="generate-mar"
@@ -405,29 +415,30 @@ function MarGenerationPanel({
         <div className="flex-1 space-y-2">
           <Label
             htmlFor="generate-mar"
-            className="font-mono text-sm font-medium cursor-pointer flex items-center gap-2"
+            className="text-sm font-medium cursor-pointer flex items-center gap-2"
           >
-            <ClipboardList className="size-4 text-sky-600" />
+            <ClipboardList className="size-4 text-primary" />
             Generate Medication Administration Record (MAR)
           </Label>
           <p className="text-xs text-muted-foreground">
             Creates scheduled doses for nursing to administer and pharmacy to dispense.
             {isPatientAdmitted && (
-              <span className="text-sky-600 font-medium"> Patient is currently admitted.</span>
+              <span className="text-primary font-medium"> Patient is currently admitted.</span>
             )}
           </p>
           {generateMAR && (
-            <div className="flex items-center gap-2 pt-1">
-              <Label className="font-mono text-xs text-muted-foreground whitespace-nowrap">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Label htmlFor="generate-mar-days" className="text-sm text-muted-foreground whitespace-nowrap">
                 Generate for
               </Label>
               <Input
+                id="generate-mar-days"
                 type="number"
                 min="1"
                 max="30"
                 value={marDays}
                 onChange={(event) => onMarDaysChange(parseInt(event.target.value) || 7)}
-                className="font-mono w-16 h-8 text-center"
+                className="font-mono w-20 text-center"
               />
               <Label className="font-mono text-xs text-muted-foreground">
                 days
@@ -447,7 +458,7 @@ function PrescriptionSummary({ formData }) {
 
   return (
     <div className="p-4 bg-muted/50 rounded-lg border border-border">
-      <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground mb-2">
+      <h3 className="text-sm font-medium mb-2">
         Prescription Summary
       </h3>
       <p className="font-mono text-sm">
@@ -500,7 +511,7 @@ export function PrescriptionFormContent({
   onMarDaysChange,
 }) {
   return (
-    <div className="flex-1 overflow-y-auto p-6 chronicle-scrollbar">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 chronicle-scrollbar [overflow-wrap:anywhere]">
       <div className="space-y-6">
         <MedicationNameField
           formData={formData}
@@ -552,21 +563,20 @@ export function PrescriptionSlideOverFooter({
   onSubmit,
 }) {
   return (
-    <footer className="px-6 py-4 border-t border-border bg-card">
-      <div className="flex items-center justify-end gap-2">
+    <footer className="px-4 py-3 sm:px-5 border-t border-border bg-card">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           variant="outline"
           size="sm"
           onClick={onCancel}
-          className="font-mono text-xs"
+          disabled={isCreating || safetyCheckPending}
+          className="pointer-coarse:min-h-10"
         >
           Cancel
         </Button>
         <Button
-          size="sm"
           onClick={onSubmit}
           disabled={isCreating || safetyCheckPending || submitBlocked}
-          className="font-mono text-xs"
         >
           {safetyCheckPending ? (
             <>

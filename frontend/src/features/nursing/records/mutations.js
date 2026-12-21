@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import { patientKeys } from '@/features/patients/patientKeys';
 import { nursingKeys } from '@/hooks/nursing/nursingQueryKeys';
 import { adaptV2NursingTask, adaptV2PatientVitals, normalizeV2CreateVitalsPayload, normalizeV2TaskPayload } from '@/hooks/nursingQueriesV2Bridge';
 import { decideNursingTask, recordNursingTask, recordPatientVitals } from './api';
@@ -18,6 +19,7 @@ export function useCreateVitalSigns() {
       : apiClient.post('/nursing/vital-signs/', data),
     onSettled: (_data, _error, input) => {
       const patient = input?.patient_id || input?.patient;
+      if (patient && isRustV2ApiMode()) client.invalidateQueries({ queryKey: patientKeys.chronicle(patient) });
       for (const key of [nursingKeys.vitalSignsAll(), nursingKeys.vitalSignsTrendsAll(), nursingKeys.patientMonitoringAll(), nursingKeys.patientDetail(patient)]) client.invalidateQueries({ queryKey: key });
     },
   });

@@ -1349,7 +1349,12 @@ impl AppState {
             .unwrap_or("http://localhost");
         let mut url = reqwest::Url::parse(base)?;
         url.set_path("/reset-password/confirm");
+        // Form-encode before moving to the fragment. The initial document
+        // request and reverse-proxy access logs must never receive the secret.
         url.query_pairs_mut().clear().append_pair("token", token);
+        let fragment = url.query().map(str::to_owned);
+        url.set_query(None);
+        url.set_fragment(fragment.as_deref());
         Ok(url.to_string())
     }
 
@@ -3291,6 +3296,7 @@ mod clock_cache_tests {
                 Instant::now() - Duration::from_secs(2),
             ),
             user: AuthUser {
+                role: None,
                 id: Uuid::from_u128(1),
                 facility_id: Uuid::from_u128(2),
                 email: String::new(),

@@ -1,3 +1,5 @@
+import { purchaseRequestPath } from '../procurement/purchaseRequestPath';
+import { usePurchaseRequestAccess } from '../procurement/usePurchaseRequestAccess';
 import { useCallback, useState, useMemo, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -50,8 +52,8 @@ import {
 } from '@/features/inventory/hooks';
 import { useStorageLocationAccess } from '../locations/useStorageLocationAccess';
 import { validId } from '../locations/model';
-import { eligibleItem } from '../procurement/model';
-import { MAX_LINES, useRequisitionSelection } from '../procurement/useRequisitionSelection';
+import { eligibleItem, MAX_LINES } from '../procurement/model';
+import { useRequisitionSelection } from '../procurement/useRequisitionSelection';
 import { useDebounce } from '@/hooks/use-debounce';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import Search from 'lucide-react/dist/esm/icons/search.js';
@@ -121,7 +123,7 @@ function InventoryItemActionsMenu({
             Edit
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
+        {onCreateOrder && <DropdownMenuItem
           disabled={!canRequest}
           onClick={(event) => {
             event.stopPropagation();
@@ -129,8 +131,8 @@ function InventoryItemActionsMenu({
           }}
         >
           <ShoppingCart className="size-4 mr-2" />
-          {canRequest ? 'Create Order' : 'Not eligible for requisitions'}
-        </DropdownMenuItem>
+          {itemMutationsAvailable ? 'Create Order' : canRequest ? 'New purchase requisition' : 'Not eligible for purchase'}
+        </DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -147,7 +149,7 @@ function createItemColumns({
   onCreateOrder,
 }) {
   return [
-    {
+    ...(onCreateOrder ? [{
       key: 'select',
       header: (
         <Checkbox
@@ -167,7 +169,7 @@ function createItemColumns({
           onClick={(event) => event.stopPropagation()}
         />
       ),
-    },
+    }] : []),
     {
       key: 'item',
       header: 'Item / SKU',
@@ -492,8 +494,8 @@ function ItemsBulkToolbar({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      {selectionError && <p className="w-full text-sm" role="alert">{selectionError}</p>}
-      {hiddenItems.length > 0 && (
+      {onBulkReorder && selectionError && <p className="w-full text-sm" role="alert">{selectionError}</p>}
+      {onBulkReorder && hiddenItems.length > 0 && (
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
           <div className="min-w-0 flex-1 text-sm" role="status">
             <p className="font-medium">{hiddenItems.length} selected outside this page</p>
@@ -505,7 +507,7 @@ function ItemsBulkToolbar({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {items.length > 0 && (
+        {onBulkReorder && items.length > 0 && (
           <div className="flex items-center gap-2">
             <Checkbox
               id="select-all"
@@ -518,7 +520,7 @@ function ItemsBulkToolbar({
           </div>
         )}
 
-        {selectedItems.size > 0 && (
+        {onBulkReorder && selectedItems.size > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="font-mono text-xs">
@@ -529,8 +531,8 @@ function ItemsBulkToolbar({
             <DropdownMenuContent align="start">
               <DropdownMenuItem disabled={Boolean(selectionError)} onClick={onBulkReorder} className="font-mono text-xs">
                 {hiddenItems.length
-                  ? `Create requisition including ${hiddenItems.length} hidden ${hiddenItems.length === 1 ? 'item' : 'items'}`
-                  : 'Create Requisition'}
+                  ? `Create ${isRustV2ApiMode() ? 'purchase ' : ''}requisition including ${hiddenItems.length} hidden ${hiddenItems.length === 1 ? 'item' : 'items'}`
+                  : isRustV2ApiMode() ? 'Create purchase requisition' : 'Create Requisition'}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -574,7 +576,7 @@ function ItemsDisplay({
   if (items.length > 0) {
     return (
       <VirtualizedTable
-        stickyColumn={2}
+        stickyColumn={itemColumns.findIndex(column => column.key === 'item') + 1}
         rows={items}
         rowKey={(item) => item.id}
         rowHeight={64}
@@ -639,7 +641,7 @@ function ItemsPagination({
 function CreateItemSheet({ isOpen, onClose, onSuccess }) {
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="sm:max-w-2xl overflow-y-auto">
+      <SheetContent widthKey="inventoryItem" className="sm:max-w-2xl overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-2xl">Add Inventory Item</SheetTitle>
           <SheetDescription>
@@ -844,6 +846,7 @@ export default function ItemsPage() {
 
 function ItemsWorkspace({ scope, canReadLocations }) {
   const rememberSelection = useRequisitionSelection();
+  const canPurchase = usePurchaseRequestAccess();
   const navigate = useNavigate();
   const location = useLocation();
   const rustV2Mode = isRustV2ApiMode();
@@ -957,10 +960,16 @@ function ItemsWorkspace({ scope, canReadLocations }) {
 
   const createRequisition = useCallback((rows) => {
     if (!rows.length || (rustV2Mode && requisitionSelectionError(rows))) return;
-    if (rustV2Mode) rememberSelection(rows);
-    const itemIds = rows.map(item => item.id).join(',');
-    navigate(`/inventory/requisitions?action=create&items=${itemIds}`);
-  }, [navigate, rememberSelection, rustV2Mode]);
+    const ids = rows.map(item => item.id);
+    if (rustV2Mode) {
+      const path = purchaseRequestPath(ids);
+      if (!canPurchase || !path) return;
+      rememberSelection(rows);
+      navigate(path);
+      return;
+    }
+    navigate(`/inventory/requisitions?action=create&items=${ids.join(',')}`);
+  }, [canPurchase, navigate, rememberSelection, rustV2Mode]);
 
   const handleBulkReorder = () => {
     createRequisition(selectedRows);
@@ -1004,9 +1013,10 @@ function ItemsWorkspace({ scope, canReadLocations }) {
       onToggleItemSelection: toggleItemSelection,
       onViewItem: handleItemClick,
       onEditItem: handleEditItem,
-      onCreateOrder: handleCreateOrder,
+      onCreateOrder: itemMutationsAvailable || canPurchase ? handleCreateOrder : null,
     });
   }, [
+    canPurchase,
     handleCreateOrder,
     handleSelectAll,
     handleItemClick,
@@ -1097,7 +1107,7 @@ function ItemsWorkspace({ scope, canReadLocations }) {
                 selectAll={selectAll}
                 pageSize={pageSize}
                 onSelectAll={handleSelectAll}
-                onBulkReorder={handleBulkReorder}
+                onBulkReorder={itemMutationsAvailable || canPurchase ? handleBulkReorder : null}
                 onClearSelection={handleClearSelection}
                 onPageSizeChange={handlePageSizeChange}
               />

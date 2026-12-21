@@ -2,8 +2,7 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { laboratoryRoutes } from '../../routes';
 import { resolveSidebarSections } from '@/components/layout/sidebar';
-import { SIDEBARS } from '@/app/routes/routeTypes';
-import { userCanAccess } from '@/shared/lib/access';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { classifyLaboratoryCatalogWriteScope } from '@/lib/api/v2/laboratoryCatalogWriteScopes';
 import { prepareWriteIntent } from '@/lib/api/v2/writeReplayPolicy';
 import { commandWire } from '../commandWire';
@@ -17,11 +16,18 @@ const boot = vi.hoisted(() => {
 const runtime = boot.runtime;
 beforeEach(() => { vi.stubGlobal('crypto', webcrypto); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; });
 afterEach(() => { vi.unstubAllGlobals(); window.__HMS_RUNTIME_CONFIG__ = runtime; });
-const flatten = sections => { const queue = sections.flatMap(section => section.items), rows = []; while (queue.length) { const row = queue.shift(); rows.push(row); queue.push(...(row.children || [])); } return rows; };
-it.each([SIDEBARS.GLOBAL, SIDEBARS.LABORATORY])('makes sole-manager administration reachable through %s navigation and the actual route policy', sidebar => {
-  const user = manager(), route = laboratoryRoutes.find(row => row.path === '/laboratory/catalog-administration/*'); expect(userCanAccess(user, route)).toBe(true); expect(route.roles).toEqual([]); expect(route.features).toBeUndefined();
-  const rows = flatten(resolveSidebarSections({ sidebar, user, enabledFeatures: undefined, location: { pathname: '/laboratory/catalog-administration/tests' }, params: {}, inboxCount: 0 })); expect(rows.some(row => row.href === '/laboratory/catalog-administration')).toBe(true);
-  user.adminAccess.capabilities = ['laboratory.order.manage']; const denied = flatten(resolveSidebarSections({ sidebar, user, enabledFeatures: undefined, location: { pathname: '/' }, params: {}, inboxCount: 0 })); expect(denied.some(row => row.href === '/laboratory/catalog-administration')).toBe(false);
+it.each(['/', '/laboratory/catalog-administration/tests'])('keeps sole-manager administration reachable from %s without a deployment grant', pathname => {
+  const user = manager();
+  const route = laboratoryRoutes.find(row => row.path === '/laboratory/catalog-administration/*');
+  const href = '/laboratory/catalog-administration';
+  const links = () => resolveSidebarSections({ user, location: { pathname } }).flatMap(section => section.items);
+  expect(route.roles).toEqual([]);
+  expect(route.features).toBeUndefined();
+  expect(canAccessPath(user, href)).toBe(true);
+  expect(links()).toContainEqual(expect.objectContaining({ href, active: pathname.startsWith(href) }));
+  user.adminAccess.capabilities = ['laboratory.order.manage'];
+  expect(canAccessPath(user, href)).toBe(false);
+  expect(links().some(link => link.href === href)).toBe(false);
 });
 it.each(['/api/v2/laboratory/test-administration', '/api/v2/laboratory/panel-administration', `/api/v2/laboratory/test-catalog/${testId}/administration`, `/api/v2/laboratory/panels/${panelId}/history`, '/api/v2/laboratory/catalog-commands/not-a-uuid'])('excludes current or malformed %s from original-result acknowledgment', path => {
   expect(classifyLaboratoryCatalogWriteScope(path)).toEqual({ excludeRead: true });

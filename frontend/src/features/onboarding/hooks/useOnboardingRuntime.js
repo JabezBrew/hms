@@ -37,7 +37,7 @@ const FLOW_COPY = {
 const STEP_COPY = {
   core_01_start: {
     title: 'Open My Work',
-    description: 'Begin from your care-context landing page.',
+    description: 'Choose a clinic or ward in My Work.',
     action: { label: 'Open My Work', route: '/my-work' },
     ui: {
       target: '[data-onboarding="nav-my-work"]',
@@ -56,7 +56,7 @@ const STEP_COPY = {
       target: '[data-onboarding="nav-patients"]',
       placement: 'right',
       title: 'Open Patient Directory',
-      body: 'Click Patient Directory in the sidebar.',
+      body: 'Select Patients in the sidebar.',
       arrow: true,
       scroll_into_view: true,
     },
@@ -117,14 +117,7 @@ const STEP_COPY = {
     title: 'Open note templates',
     description: 'Go to clinical note templates.',
     action: { label: 'Open Note Templates', route: '/clinical-notes/templates' },
-    ui: {
-      target: '[data-onboarding="nav-clinical-content-toggle"]',
-      placement: 'right',
-      title: 'Open Clinical Content',
-      body: 'Use this menu to access note and chart templates.',
-      arrow: true,
-      scroll_into_view: true,
-    },
+    ui: null,
   },
   tpl_02_create_note_template: {
     title: 'Create a note template',
@@ -148,45 +141,6 @@ const STEP_COPY = {
       placement: 'bottom',
       title: 'Use The Template',
       body: 'Open Add Note and create a note with your new template.',
-      arrow: true,
-      scroll_into_view: true,
-    },
-  },
-  tpl_04_open_chart_templates: {
-    title: 'Open chart templates',
-    description: 'Go to chart templates.',
-    action: { label: 'Open Chart Templates', route: '/charts/templates' },
-    ui: {
-      target: '[data-onboarding="nav-clinical-content-toggle"]',
-      placement: 'right',
-      title: 'Open Clinical Content',
-      body: 'Open Clinical Content to access chart templates.',
-      arrow: true,
-      scroll_into_view: true,
-    },
-  },
-  tpl_05_create_chart_template: {
-    title: 'Create a chart template',
-    description: 'Create a chart template you can assign to a patient.',
-    action: { label: 'Create Chart Template', route: '/charts/builder' },
-    ui: {
-      target: '[data-onboarding="chart-template-create"]',
-      placement: 'left',
-      title: 'Create Chart Template',
-      body: 'Click New Template to create a chart template.',
-      arrow: true,
-      scroll_into_view: true,
-    },
-  },
-  tpl_06_use_chart_template: {
-    title: 'Use your chart template',
-    description: 'Assign the template and record one chart entry.',
-    action: { label: 'Open Patients', route: '/patients' },
-    ui: {
-      target: '[data-onboarding="chronicle-more-actions"]',
-      placement: 'bottom',
-      title: 'Assign Then Record',
-      body: 'Use More actions to assign a chart, then record a chart entry.',
       arrow: true,
       scroll_into_view: true,
     },
@@ -222,6 +176,11 @@ function canAutoStartFlow(flow, progressByKey) {
 
 function mergeStepMeta(step) {
   const fallback = STEP_COPY[step?.id] || {}
+  // The original guided flows point at retired navigation controls. Keep
+  // navigation steps tied to the current shell, including direct actions.
+  if (step?.id === 'core_01_start' || step?.id === 'core_02_open_registry' || step?.id === 'tpl_01_open_note_templates') {
+    return { ...fallback, id: step.id }
+  }
   const stepAction = step?.action || {}
   const fallbackAction = fallback.action || {}
   const stepUi = step?.ui && typeof step.ui === 'object' ? step.ui : {}

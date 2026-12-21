@@ -30,7 +30,9 @@ import { authorizationScope } from '@/shared/lib/authorizationScope';
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client';
 import { useRestrictedConsultationEntry } from '@/features/referrals/consultations/hooks/useRestrictedConsultationEntry';
 import { clearPatientNoteDrafts } from '@/features/clinical-notes/noteDraftSession';
+import { useChronicleWorkspaceVisit } from '../chronicle/useChronicleWorkspaceVisit';
 import { chronicleWriteTarget } from '../chronicle/chronicleWriteTarget';
+import { userHasCapability } from '@/shared/lib/access';
 import { chronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 
 const ChronicleConsultationPreparation = lazy(() => import('@/features/referrals/consultations/components/ChronicleConsultationPreparation'));
@@ -156,6 +158,13 @@ function usePatientChroniclePageModel(defaultAction) {
     startupError,
   } = useChroniclePatientRecord({ id, rustV2Mode });
   const clinicalPermissions = useMemo(() => chronicleClinicalPermissions(chronicleContext, rustV2Mode), [chronicleContext, rustV2Mode]);
+  const currentEncounter = rustV2Mode
+    ? chronicleWriteTarget(patientLocalId, activeEncounter, chronicleContext?.active_admission)
+    : null;
+  const nursing = !rustV2Mode || (userHasCapability(user, 'nursing.task.manage')
+    && Array.isArray(user?.accessContext?.features) && user.accessContext.features.includes('nursing'));
+  const canViewNursingClinical = clinicalPermissions.can_view_full_clinical && nursing && (!rustV2Mode
+    || (Array.isArray(user?.accessContext?.patient_visibility) && user.accessContext.patient_visibility.includes('full_clinical')));
   const {
     clearQueryParams,
     openChronicleWorkspace,
@@ -180,6 +189,9 @@ function usePatientChroniclePageModel(defaultAction) {
     setRequestedTreatmentSheetAdmissionId,
     visitParam,
   } = useChronicleRouteState({
+    canViewNursingClinical,
+    currentTreatmentAdmissionId: currentEncounter?.admission_id,
+    awaitingStartup: rustV2Mode && isLoading,
     canUseStandaloneClinicalWorkflows,
     clearQueryParams,
     defaultAction,
@@ -201,7 +213,6 @@ function usePatientChroniclePageModel(defaultAction) {
   const debouncedSearch = useDebounce(searchInput, 300);
 
   const isAnySlideOverOpen = slideOvers.activeSlideOver !== null;
-  const isCopilotSlideOverOpen = slideOvers.isOpen('copilot');
 
   const canViewDischargeCase = !rustV2Mode && DISCHARGE_CASE_ROLES.has(user?.user_type);
   const {
@@ -324,28 +335,38 @@ function usePatientChroniclePageModel(defaultAction) {
     resolvedVisitScope,
   });
 
-  const writableEncounter = rustV2Mode
-    ? chronicleWriteTarget(patientLocalId, activeEncounter, chronicleContext?.active_admission)
-    : chartContextEncounter;
+  const writableEncounter = rustV2Mode ? currentEncounter : chartContextEncounter;
   const writableAdmissionId = rustV2Mode ? writableEncounter?.admission_id ?? null : chartContextAdmissionId;
   const onNoteAccessDenied = useCallback(() => {
     clearPatientNoteDrafts(patientLocalId);
     void refetchStartup();
   }, [patientLocalId, refetchStartup]);
 
+  const workspaceVisit = useChronicleWorkspaceVisit({
+    activeWorkspace: rustV2Mode ? slideOvers.activeSlideOver : null,
+    medicalSummary: Boolean(workspaceOptions?.noteDraft?.medicalSummaryCase),
+    ready: hasClinicalAccess && !areEncountersLoading,
+    patientId: patientLocalId,
+    encounters,
+    chartContextEncounter,
+    chartContextAdmissionId,
+    isAllVisitsScope,
+    writableEncounter,
+    activeAdmissionId: rustV2ActiveAdmissionId,
+  });
   const workspaceActions = useChronicleWorkspaceActions({
+    ...workspaceVisit,
+    userType: user?.user_type,
+    startupEncounter: chronicleContext?.active_encounter,
     writableEncounter,
     writableAdmissionId,
     activeEncounter,
     activeFilter,
     canUseAiAssistant,
     canUseStandaloneClinicalWorkflows,
-    chartContextAdmissionId,
-    chartContextEncounter,
     copilotPatientName,
     id,
     invalidateTimeline,
-    isAllVisitsScope,
     mobileWorkspaceContext,
     navigate,
     openChronicleWorkspace,
@@ -445,8 +466,8 @@ function usePatientChroniclePageModel(defaultAction) {
       preparationOnly: !hasClinicalAccess || !clinicalPermissions.can_view_full_clinical,
       open: slideOvers.activeSlideOver === 'consultation',
       requestedReferralId: workspaceOptions?.referralId || null,
-      selectedEncounter: hasClinicalAccess ? selectedEncounter : null,
-      allHistory: !hasClinicalAccess || isAllVisitsScope,
+      selectedEncounter: hasClinicalAccess ? workspaceVisit.chartContextEncounter : null,
+      allHistory: !hasClinicalAccess || workspaceVisit.isAllVisitsScope,
       onClose: slideOvers.close,
       onRecorded: refetchStartup,
       onResponse: workspaceActions.workspaceContext.onConsultationResponse,
@@ -505,10 +526,11 @@ function usePatientChroniclePageModel(defaultAction) {
       loadMoreRef,
       medications,
       modeState: {
+        canViewNursingClinical,
+        nursing,
         canOpenWardBoard,
         canUseAiAssistant,
         canUseStandaloneClinicalWorkflows,
-        isCopilotSlideOverOpen,
         rustV2Mode,
       },
       pageMeta,

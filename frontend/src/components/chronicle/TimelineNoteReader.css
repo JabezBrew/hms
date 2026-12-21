@@ -1,0 +1,13 @@
+@media screen {
+  .timeline-window[data-resized] .chronicle-reader-history {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    --history-pane-height: 100%;
+  }
+
+  .timeline-window[data-resized] .chronicle-reader-history > section {
+    flex: 1;
+    min-height: 11rem;
+  }
+}

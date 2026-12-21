@@ -4,6 +4,8 @@ import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
 import Clock from 'lucide-react/dist/esm/icons/clock.js';
 import XCircle from 'lucide-react/dist/esm/icons/circle-x.js';
+import Ban from 'lucide-react/dist/esm/icons/ban.js';
+import Pause from 'lucide-react/dist/esm/icons/pause.js';
 import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
@@ -14,7 +16,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { UI_Z_INDEX } from '@/components/ui/zIndex';
 import { Progress } from '@/components/ui/progress';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import { PageState } from '@/shared/components/page/PageState';
@@ -39,52 +41,24 @@ const utcDoseTime = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
 });
 
-// Status colors for dose indicators
+// The legend uses the same icon and semantic color as the dose target.
+const inactive = 'border-input bg-muted text-muted-foreground';
+const amber = 'border-current bg-[var(--chronicle-amber-bg)] text-[var(--chronicle-amber-foreground)]';
 const DOSE_STATUS = {
-  administered: {
-    bg: 'bg-emerald-500',
-    border: 'border-emerald-500',
-    text: 'text-white',
-    label: 'Given',
-  },
-  due: {
-    bg: 'bg-amber-500',
-    border: 'border-amber-500',
-    text: 'text-white',
-    label: 'Due',
-    pulse: true,
-  },
-  scheduled: {
-    bg: 'bg-transparent',
-    border: 'border-slate-300',
-    text: 'text-slate-400',
-    label: 'Scheduled',
-  },
-  missed: {
-    bg: 'bg-rose-500',
-    border: 'border-rose-500',
-    text: 'text-white',
-    label: 'Missed',
-  },
-  refused: { bg: 'bg-amber-100', border: 'border-amber-600', text: 'text-amber-900', label: 'Refused' },
-  held: { bg: 'bg-slate-100', border: 'border-slate-500', text: 'text-slate-700', label: 'Held' },
-  not_started: {
-    bg: 'bg-slate-100',
-    border: 'border-slate-200',
-    text: 'text-slate-300',
-    label: 'Not Started',
-  },
-  completed: {
-    bg: 'bg-slate-100',
-    border: 'border-slate-200',
-    text: 'text-slate-300',
-    label: 'Course Complete',
-  },
+  administered: { label: 'Given', Icon: Check, tone: 'border-current bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)]' },
+  due: { label: 'Due', Icon: Clock, tone: amber },
+  scheduled: { label: 'Scheduled', tone: 'border-input bg-card' },
+  missed: { label: 'Missed', Icon: XCircle, tone: 'border-current bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)]' },
+  refused: { label: 'Refused', Icon: Ban, tone: amber },
+  held: { label: 'Held', Icon: Pause, tone: inactive },
+  not_started: { label: 'Not Started', tone: inactive },
+  completed: { label: 'Course Complete', tone: inactive },
 };
 
 // Single dose indicator component
 function DoseIndicator({ dose, medication, date, onAdminister }) {
   const status = DOSE_STATUS[dose.status] || DOSE_STATUS.scheduled;
+  const { Icon } = status;
   const rustV2Mode = isRustV2ApiMode();
   const statusLabel = dose.prescription_held ? 'Prescription on hold' : status.label;
   const isClickable = (rustV2Mode ? ['scheduled', 'due'] : ['scheduled', 'due', 'missed']).includes(dose.status);
@@ -119,33 +93,27 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
             disabled={!isClickable || !onAdminister}
             aria-label={`${isClickable ? 'Record outcome' : statusLabel}: ${dose.medication_name || medication.medication_name}, dose ${dose.dose_number}, ${date}${scheduledTime ? `, ${scheduledTime}` : ''}`}
             className={cn(
-              "size-7 rounded-full border-2 flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              status.bg,
-              status.border,
-              status.text,
-              status.pulse && "animate-pulse",
+              "size-8 pointer-coarse:size-10 rounded-full border-2 flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              status.tone,
               isClickable && "cursor-pointer hover:ring-2 hover:ring-ring",
               !isClickable && "cursor-default"
             )}
           >
-            {dose.status === 'administered' && <Check className="size-4" />}
-            {dose.status === 'due' && <Clock className="size-3.5" />}
-            {dose.status === 'missed' && <XCircle className="size-3.5" />}
-            {['refused', 'held'].includes(dose.status) && <XCircle className="size-3.5" />}
+            {Icon && <Icon className="size-4" aria-hidden="true" />}
           </button>
         </TooltipTrigger>
-        <TooltipContent side="top" className="z-[200] max-w-xs">
+        <TooltipContent side="top" className={cn(UI_Z_INDEX.POPOVER_OVERLAY, "max-w-xs")}>
           <div className="text-sm space-y-1">
             <p className="font-semibold">{statusLabel}</p>
             <p className="text-xs">{medication.medication_name} {medication.dosage}</p>
             <p className="text-xs">Scheduled {date}{scheduledTime ? ` at ${scheduledTime}` : ''}</p>
             {dose.administered_time && (
-              <p className="text-xs text-emerald-600 font-medium">
+              <p className="text-xs font-medium">
                 Given at {formatTime(dose.administered_time)}
               </p>
             )}
             {dose.administered_by && (
-              <p className="text-xs text-muted-foreground">By: {dose.administered_by}</p>
+              <p className="text-xs">By: {dose.administered_by}</p>
             )}
             {dose.notes && (
               <p className="text-xs italic mt-1">{dose.notes}</p>
@@ -153,9 +121,9 @@ function DoseIndicator({ dose, medication, date, onAdminister }) {
             {stockReview && <p className="text-xs">{stockReview}</p>}
             {dose.dispensed_stock_quantity != null && dose.dispensed_stock_unit && <p className="text-xs">Saved supplied stock: {dose.dispensed_stock_quantity} {dose.dispensed_stock_unit}</p>}
             {dose.reason_not_given && <p className="text-xs">Reason: {dose.reason_not_given}</p>}
-            {dose.outcome_recorded_at && <p className="text-xs text-muted-foreground">Recorded at {formatTime(dose.outcome_recorded_at)}{dose.outcome_recorded_by_display_name ? ` by ${dose.outcome_recorded_by_display_name}` : ''}</p>}
+            {dose.outcome_recorded_at && <p className="text-xs">Recorded at {formatTime(dose.outcome_recorded_at)}{dose.outcome_recorded_by_display_name ? ` by ${dose.outcome_recorded_by_display_name}` : ''}</p>}
             {isClickable && (
-              <p className="text-xs text-blue-600 mt-1">Click to record dose outcome</p>
+              <p className="text-xs mt-1">Record dose outcome</p>
             )}
           </div>
         </TooltipContent>
@@ -189,7 +157,7 @@ function DayDoses({ dayData, medication, date, onAdminister }) {
       {/* Progress text */}
       <span className={cn(
         "text-xs font-mono",
-        doses_given === doses_required ? "text-emerald-600" : "text-muted-foreground"
+        doses_given === doses_required ? "text-[var(--chronicle-emerald-foreground)]" : "text-muted-foreground"
       )}>
         {doses_given}/{doses_required}
       </span>
@@ -209,7 +177,7 @@ function MedicationRow({ medication, dateHeaders, onAdminister }) {
     <div className="border-b border-border last:border-b-0 hover:bg-muted/20 transition-colors">
       <div className="flex items-stretch">
         {/* Medication info column */}
-        <div className="sticky left-0 z-[1] w-40 shrink-0 self-stretch border-r bg-card p-2 [overflow-wrap:anywhere] sm:w-56 sm:p-3 lg:w-64">
+        <div className="sticky left-0 z-[1] w-[var(--med-width)] shrink-0 self-stretch border-r bg-card p-2 [overflow-wrap:anywhere] @min-[35rem]/mar:p-3">
           <div className="flex items-start gap-2">
             <Pill className="size-4 text-primary mt-0.5 shrink-0" />
             <div className="min-w-0 flex-1">
@@ -229,17 +197,17 @@ function MedicationRow({ medication, dateHeaders, onAdminister }) {
                     <span className="text-muted-foreground">{medication.progress_scope === 'selected_period' ? 'Given in selected period' : 'Course progress'}</span>
                     <span className={cn(
                       "font-medium",
-                      medication.course_complete ? "text-emerald-600" : "text-foreground"
+                      medication.course_complete ? "text-[var(--chronicle-emerald-foreground)]" : "text-foreground"
                     )}>
                       {medication.total_doses_administered}/{medication.total_doses_required}
                     </span>
                   </div>
                   <Progress value={progressPercent} className="h-1.5" />
                   {(medication.course_complete || medication.period_complete) && (
-                    <Badge variant="outline" className="h-auto max-w-full whitespace-normal border-emerald-300 text-xs text-emerald-700 dark:text-emerald-300">
+                    <span className="badge-chronicle-emerald max-w-full whitespace-normal">
                       <Check className="size-3 mr-1" />
                       {medication.progress_scope === 'selected_period' ? 'All shown doses recorded' : 'Complete'}
-                    </Badge>
+                    </span>
                   )}
                 </div>
               )}
@@ -435,29 +403,17 @@ function TreatmentSheetWorkspace({
 
       {/* Legend */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-        <span className="text-muted-foreground font-medium">Legend:</span>
-        <div className="flex items-center gap-1.5">
-          <div className="size-5 rounded-full bg-emerald-500 flex items-center justify-center">
-            <Check className="size-3 text-white" />
-          </div>
-          <span className="text-xs text-muted-foreground">Given</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="size-5 rounded-full bg-amber-500 flex items-center justify-center animate-pulse">
-            <Clock className="size-3 text-white" />
-          </div>
-          <span className="text-xs text-muted-foreground">Due</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="size-5 rounded-full border-2 border-slate-300" />
-          <span className="text-xs text-muted-foreground">Scheduled</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="size-5 rounded-full bg-rose-500 flex items-center justify-center">
-            <XCircle className="size-3 text-white" />
-          </div>
-          <span className="text-xs text-muted-foreground">Missed</span>
-        </div>
+        {['administered', 'due', 'scheduled', 'missed', 'refused', 'held'].map(key => {
+          const { Icon, tone, label } = DOSE_STATUS[key];
+          return (
+            <div key={key} className="flex items-center gap-1.5">
+              <span aria-hidden="true" className={cn('flex size-5 items-center justify-center rounded-full border-2', tone)}>
+                {Icon && <Icon className="size-3" />}
+              </span>
+              <span className="text-xs text-muted-foreground">{label}</span>
+            </div>
+          );
+        })}
       </div>
 
       {/* Error State */}
@@ -486,20 +442,20 @@ function TreatmentSheetWorkspace({
 
       {/* MAR Grid */}
       {marData && (
-        <Card className="gap-0 overflow-hidden py-0">
+        <Card className="@container/mar gap-0 overflow-hidden py-0">
           {marData.medications?.length > 0 && (
-            <p className="border-b px-3 py-2 text-xs text-muted-foreground xl:hidden">Scroll horizontally to see the full week.</p>
+            <p className="border-b px-3 py-2 text-xs text-muted-foreground @min-[58rem]/mar:hidden">Scroll horizontally to see the full week.</p>
           )}
           <CardContent
-            className="overflow-x-auto scroll-pl-40 p-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:scroll-pl-56 lg:scroll-pl-64"
+            className="overflow-x-auto [--med-width:min(46cqi,16rem)] scroll-pl-[var(--med-width)] p-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             role="region"
             aria-label="Medication schedule by day"
             tabIndex={0}
           >
-            <div className={marData.medications?.length ? 'min-w-[52rem] sm:min-w-[56rem] lg:min-w-[58rem]' : undefined}>
+            <div className={marData.medications?.length ? 'min-w-[calc(42rem+var(--med-width))]' : undefined}>
               {/* Date Headers */}
               {marData.medications?.length > 0 && <div className="sticky top-0 z-10 flex border-b border-border bg-muted">
-                <div className="sticky left-0 z-[1] w-40 shrink-0 self-stretch border-r bg-muted p-2 text-sm font-medium sm:w-56 sm:p-3 lg:w-64">
+                <div className="sticky left-0 z-[1] w-[var(--med-width)] shrink-0 self-stretch border-r bg-muted p-2 text-sm font-medium @min-[35rem]/mar:p-3">
                   Medication
                 </div>
                 {marData.date_headers?.map((header) => (
@@ -572,16 +528,16 @@ function TreatmentSheetActions({
         </Button>
       )}
       <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={onPreviousWeek}>
+        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10 pointer-coarse:min-w-10" onClick={onPreviousWeek}>
           <ChevronLeft className="size-4" />
-          <span className={compact ? 'sr-only' : 'hidden sm:inline ml-1'}>Prev Week</span>
+          <span className={compact ? 'sr-only' : 'sr-only sm:not-sr-only sm:ml-1'}>Prev Week</span>
         </Button>
-        <Button variant="outline" size="sm" onClick={onToday}>
+        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10 pointer-coarse:min-w-10" onClick={onToday}>
           <Calendar className="size-4 sm:mr-2" />
-          <span className={compact ? 'inline' : 'hidden sm:inline'}>Today</span>
+          <span className={compact ? 'inline' : 'sr-only sm:not-sr-only'}>Today</span>
         </Button>
-        <Button variant="outline" size="sm" onClick={onNextWeek}>
-          <span className={compact ? 'sr-only' : 'hidden sm:inline mr-1'}>Next Week</span>
+        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10 pointer-coarse:min-w-10" onClick={onNextWeek}>
+          <span className={compact ? 'sr-only' : 'sr-only sm:not-sr-only sm:mr-1'}>Next Week</span>
           <ChevronRight className="size-4" />
         </Button>
       </div>

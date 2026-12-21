@@ -5,7 +5,7 @@ use hms_db::{
 };
 use hms_domain::{
     auth::PatientDataVisibility,
-    deployment::PermissionCode,
+    deployment::{FeatureKey, PermissionCode},
     discharge_supply::{
         DischargeSupplyIssueReceipt, DischargeSupplyItem, DischargeSupplyOrderReceipt,
         DischargeSupplyOriginalIssue, DischargeSupplyQueueQuery, IssueDischargeSupplyRequest,
@@ -177,7 +177,8 @@ fn require_clinical(
 
 fn require_pharmacy(ctx: &RequestContext, facility: Uuid) -> Result<(), ApiError> {
     hms_access::require_inventory_access(ctx, facility, PermissionCode::PharmacyDispense)?;
-    hms_access::require_patient_workflow_access(ctx, facility, PermissionCode::PharmacyDispense)?;
+    hms_access::require_feature(ctx, FeatureKey::Patients)?;
+    hms_access::require_feature(ctx, FeatureKey::Admissions)?;
     medication_access::require_pharmacy_purpose(ctx)
 }
 

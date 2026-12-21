@@ -47,8 +47,8 @@ function buildRoutes(patientId) {
     },
     {
       label: 'patient_chronicle',
-      path: `/patients/${encodedPatientId}`,
-      reportPath: '/patients/:id',
+      path: `/patients/${encodedPatientId}/chronicle`,
+      reportPath: '/patients/:id/chronicle',
       readySelector: '[data-perf-ready="patient-chronicle"]',
     },
     {

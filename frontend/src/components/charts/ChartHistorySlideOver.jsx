@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.js';
@@ -414,14 +415,9 @@ const ChartHistorySlideOver = ({
   }, []);
 
   return (
-    <div
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-background border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full',
-      )}
-    >
+    <SlideOver widthKey="chartHistory" open={open} customLayout title="Chart history"
+      onClose={onClose}
+      size="wide">
       <ChartHistoryHeader
         patientName={patientName}
         selectedAssignmentId={selectedAssignmentId}
@@ -452,7 +448,7 @@ const ChartHistorySlideOver = ({
           onStatusFilterChange={setStatusFilter}
         />
       )}
-    </div>
+    </SlideOver>
   );
 };
 

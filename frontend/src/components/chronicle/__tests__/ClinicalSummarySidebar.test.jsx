@@ -27,6 +27,21 @@ function sectionByHeading(container, heading) {
 }
 
 describe('ClinicalSummarySidebar', () => {
+  it('distinguishes an empty allergy record from a confirmed negative and labels severe allergies', () => {
+    const { rerender } = render(<ClinicalSummarySidebar allergies={[]} />);
+    expect(screen.getByText('No allergies listed')).toBeVisible();
+    rerender(<ClinicalSummarySidebar allergies={[{ substance: 'Example', severity: 'severe' }]} />);
+    expect(screen.getByText('Example · Severe')).toBeVisible();
+    expect(screen.queryByText('No allergies listed')).not.toBeInTheDocument();
+  });
+
+  it('shows a critical flag even without a separate abnormal flag', () => {
+    render(<ClinicalSummarySidebar labResults={[{ id: 'lab', name: 'Example', value: '1', is_critical: true }]} />);
+    const warning = screen.getByText('Critical');
+    expect(warning).toBeVisible();
+    expect(warning.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+  });
+
   it('uses the active admission for the Rust fluid summary', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
     try {

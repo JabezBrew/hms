@@ -18,6 +18,7 @@ import { useAuth } from '@/lib/auth'
 import { useAuthScope } from '@/features/auth/useAuthScope'
 import { usePatient } from '@/features/patients/hooks/usePatientQueries'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
+import { canAccessPath } from '@/shared/lib/workspaceAccess'
 import { canUseAdmissionAdvisories } from '@/features/admissions/advisory/access'
 import { canUseAdmissionMoves } from '@/features/admissions/moves/access'
 import { uuid } from '@/features/admissions/advisory/model'
@@ -65,13 +66,14 @@ function getUserCapabilities(user) {
   ])
 }
 
-function AdmissionCaseHeaderActions({ admissionCase, cancelCase, onNavigate, canFollowUp, canMove, canCancel }) {
+function AdmissionCaseHeaderActions({ admissionCase, cancelCase, onNavigate, canOpenProfile, canFollowUp, canMove, canCancel }) {
   return (
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={() => onNavigate('/admissions/requests')}>
         <ChevronLeft className="mr-2 size-4" />
         Admissions
       </Button>
+      {canOpenProfile && <Button variant="outline" size="sm" onClick={() => onNavigate(`/patients/${encodeURIComponent(admissionCase.patient)}/profile`)}>View Profile</Button>}
       {canFollowUp && <Button variant="outline" size="sm" onClick={() => onNavigate(`/patients/${encodeURIComponent(admissionCase.patient)}/chronicle?${new URLSearchParams({ action: 'admission_follow_up', admission: admissionCase.id, visit: 'all' }).toString()}`)}>Admission follow-up</Button>}
       {canMove && <Button variant="outline" size="sm" onClick={() => onNavigate(`/patients/${encodeURIComponent(admissionCase.patient)}/chronicle?${new URLSearchParams({ action: 'admission_move', admission: admissionCase.id, visit: 'all' }).toString()}`)}>{['admitted', 'discharge_pending'].includes(admissionCase.status) ? 'Move bed' : 'Placement history'}</Button>}
       {admissionCase.admission_id && (
@@ -294,7 +296,7 @@ function AdmissionTaskItem({
           <p className="text-sm text-muted-foreground">
             {task.assigned_role ? `Assigned to ${task.assigned_role.replaceAll('_', ' ')}` : 'Unassigned'}
           </p>
-          {task.notes && <p className="text-sm">{task.notes}</p>}
+          {admissionTaskMutationsAvailable && task.notes && <p className="text-sm">{task.notes}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           {canComplete && (
@@ -340,7 +342,7 @@ function AdmissionTasksCard({
           <ClipboardList className="size-5" />
           Tasks
         </CardTitle>
-        <CardDescription>{admissionTaskMutationsAvailable ? 'Blocking tasks must clear before activation or intake completion. Advisory tasks stay visible but do not block.' : 'System clearance and intake tasks remain separate from nonblocking admission follow-up in Patient Chronicle.'}</CardDescription>
+        <CardDescription>{admissionTaskMutationsAvailable ? 'Blocking tasks must clear before activation or intake completion. Advisory tasks stay visible but do not block.' : 'Review clearance and intake status before activation.'}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 px-4">
         {!admissionTaskMutationsAvailable && <AdmissionTaskReviewNotice />}
@@ -446,6 +448,8 @@ function AdmissionCaseDetail({ caseId, user }) {
   }
 
   // V2 only filters available beds by ward. Do not imply a compatibility check.
+  const canChart = isRustV2ApiMode() && canAccessPath(user, '/patients/:id/chronicle')
+  const canOpenCase = canChart && uuid(admissionCase.id) && uuid(admissionCase.patient)
   const patientGender = isRustV2ApiMode() ? null : patient?.gender || patient?.user?.gender || patient?.user_details?.gender || null
 
   async function handleTaskComplete(task) {
@@ -479,8 +483,9 @@ function AdmissionCaseDetail({ caseId, user }) {
         actions={(
           <AdmissionCaseHeaderActions
             admissionCase={admissionCase}
-            canFollowUp={isRustV2ApiMode() && uuid(admissionCase.id) && uuid(admissionCase.patient) && canUseAdmissionAdvisories(user, user?.accessContext?.patient_visibility?.includes('full_clinical'))}
-            canMove={isRustV2ApiMode() && uuid(admissionCase.id) && uuid(admissionCase.patient) && canUseAdmissionMoves(user, user?.accessContext?.patient_visibility?.includes('full_clinical'))}
+            canOpenProfile={isRustV2ApiMode() && !canChart && uuid(admissionCase.patient) && canAccessPath(user, '/patients/:id/profile')}
+            canFollowUp={canOpenCase && canUseAdmissionAdvisories(user, canChart)}
+            canMove={canOpenCase && canUseAdmissionMoves(user, canChart)}
             canCancel={canChangeCase}
             cancelCase={cancelCase}
             onNavigate={navigate}

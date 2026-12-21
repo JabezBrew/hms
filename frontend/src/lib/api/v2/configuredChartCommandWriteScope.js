@@ -39,6 +39,7 @@ export function chartDiscontinuationReasonStatus(value) {
 
 export function chartTransitionMatches(input, result, receipt) {
   if (!isVersion(input.expected_version) || result?.version !== input.expected_version + 1
+      || (input.interval_minutes != null && result.interval_minutes !== input.interval_minutes)
       || result.status !== input.status) return false;
   const reason = input.discontinuation_reason ?? undefined;
   const evidence = result.discontinuation;
@@ -155,7 +156,8 @@ export function chartCommandReceipt(envelope, { kind, patient, requestId, actorI
         || !Number.isFinite(Date.parse(result.created_at))) throw unavailable();
     if (kind === 'assignment' && (receipt.assignment_id !== id(requestId) || result.version !== 1
         || result.status !== 'active' || result.template.id !== input.template_id
-        || result.template.version !== input.template_version || result.encounter_id !== input.encounter_id
+        || result.template.version !== input.template_version || result.interval_minutes !== input.interval_minutes
+        || result.encounter_id !== input.encounter_id
         || result.admission_id !== input.admission_id)) throw unavailable();
     if (kind === 'transition' && !chartTransitionMatches(input, result, receipt)) throw unavailable();
   }

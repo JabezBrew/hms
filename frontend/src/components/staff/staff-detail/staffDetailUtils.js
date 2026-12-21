@@ -7,6 +7,7 @@ import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import format from 'date-fns/format';
 import * as z from 'zod';
+import { workspaceSchema, staffRoleLabels } from '../staffForm.utils';
 
 export const staffSchema = z.object({
   first_name: z.string().min(1, 'First name is required'),
@@ -15,6 +16,7 @@ export const staffSchema = z.object({
   phone_number: z.string().optional(),
   department: z.string().optional(),
   position: z.string().optional(),
+  workspace_role: workspaceSchema.optional(),
   hire_date: z.date().optional().nullable(),
   license_number: z.string().optional(),
   specialization: z.string().optional(),
@@ -105,6 +107,7 @@ export const getStaffEditValues = (staff, practitioner) => {
     phone_number: staff.user_details?.phone_number || '',
     department: staff.department || '',
     position: staff.position || '',
+    workspace_role: staff.workspace_role ?? 'automatic',
     hire_date: staff.hire_date ? new Date(staff.hire_date) : null,
     license_number: practitioner?.license_number || '',
     specialization: practitioner?.specialization || '',
@@ -166,6 +169,7 @@ export const getStaffViewModel = (staff, practitioner) => {
     employeeId: staff.employee_id || 'N/A',
     department: staff.department || null,
     position: staff.position || null,
+    workspace: staffRoleLabels[staff.workspace_role ?? 'automatic'],
     hireDate: staff.hire_date ? format(new Date(staff.hire_date), 'MMMM d, yyyy') : null,
     tenure: calculateTenure(staff.hire_date),
     isPractitioner: PRACTITIONER_USER_TYPES.has(userType),

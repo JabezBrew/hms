@@ -10,19 +10,8 @@ import {
   PatientChronicleVitals,
 } from './PatientChronicleCardSections';
 
-/**
- * PatientChronicleCard - A magazine-style patient card for the Chronicle design system
- *
- * Displays patient information in a narrative-focused format with:
- * - Priority status ribbon
- * - Patient identity with distinctive typography
- * - Clinical synopsis (diagnosis, admission, attending)
- * - Vital signs sparkline
- * - Contextual actions
- */
 const PatientChronicleCard = ({
   patient,
-  index = 0,
   onStartConsultation,
   onAddToMyPatients,
   onRemoveFromMyPatients,
@@ -75,17 +64,15 @@ const PatientChronicleCard = ({
       onPointerEnter={handleIntentPrefetch}
       onFocus={handleIntentPrefetch}
       className={cn(
-        'group relative bg-card border border-border',
+        'relative min-w-0 border border-border bg-card',
         'rounded-[14px] p-4 sm:p-5',
         'hover:border-input hover:bg-accent/35 transition-[border-color,background-color] duration-150',
-        'animate-chronicle-enter',
         className
       )}
-      style={{ animationDelay: `${index * 50}ms` }}
     >
       <button
         type="button"
-        className="absolute inset-0 z-0 rounded-xl sm:rounded-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="absolute inset-0 z-0 rounded-[14px] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         onClick={handleViewRecord}
         aria-label={`View patient ${card.displayName}, ${card.mrn}`}
       />

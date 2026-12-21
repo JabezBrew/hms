@@ -116,15 +116,18 @@ async function signIn(page, bootstrap) {
     login = await exchange(page, 'POST', '/auth/login/passkey/verify', () => button(page, 'Use an existing passkey').click())
   }
   check(login.status === 'authenticated' && login.user.active_profile === profile && login.user.facility_code === facility)
-  await page.waitForURL(url => url.pathname !== '/login')
+  await page.waitForURL(url => url.pathname === '/dashboards/admin')
+  await expect(page.getByRole('heading', { name: 'Admin Dashboard', exact: true })).toBeVisible()
 }
 
 async function verifyServices(page) {
   step('facility services')
-  await page.goto('/settings/feature-entitlements')
+  await button(page.getByRole('main'), 'Settings').click()
+  await page.waitForURL(url => url.pathname === '/settings/feature-entitlements')
   const emergency = page.getByRole('switch', { name: 'Emergency care', exact: true })
   const inpatient = page.getByRole('switch', { name: 'Inpatient care', exact: true })
-  await expect(page.getByRole('switch')).toHaveCount(7)
+  // The separate care-team policy has its own switch outside the service list.
+  await expect(page.locator('[id^="service-"][role="switch"]')).toHaveCount(7)
   await expect(page.getByRole('button', { name: /^(facility:|switch facility|choose facility)/i })).toHaveCount(0)
   await expect(emergency).toBeChecked({ checked: hospital })
   for (const enabled of [!hospital, hospital]) {
@@ -168,15 +171,29 @@ async function intake(page) {
   // Registration by itself is not authority to read a chart.
   const patient = work.patient_context.recent_patients.find(item => item.context_kind === 'assigned' && item.record_status === 'registered')
   check(patient?.id && patient.patient_code && patient.display_name)
-  const areas = page.getByRole('region', { name: 'Care contexts' })
-  const area = key => areas.locator('a[href="/care-areas/' + key + '"]')
-  await expect(area('outpatient')).toBeVisible()
-  await expect(area('inpatient')).toHaveCount(hospital ? 1 : 0)
-  await expect(area('emergency')).toHaveCount(hospital ? 1 : 0)
+  await expect(page.getByRole('heading', { name: 'My Work', exact: true })).toBeVisible()
+  check(new URL(page.url()).pathname === '/my-work')
+  const areas = page.getByRole('tablist', { name: 'Care areas', exact: true })
+  const area = name => areas.getByRole('tab', { name, exact: true })
+  // A clinic with a single permitted queue opens it without a redundant tab.
+  await expect(areas).toHaveCount(hospital ? 1 : 0)
+  await expect(page.getByRole('combobox', { name: 'Clinic', exact: true })).toBeVisible()
+  if (hospital) {
+    await expect(page.getByRole('tabpanel', { name: 'Outpatient' })).toBeVisible()
+    await expect(area('Outpatient')).toHaveAttribute('aria-selected', 'true')
+    await expect(area('Inpatient')).toBeVisible()
+    await expect(area('Emergency')).toBeVisible()
+  }
   const intent = hospital ? 'inpatient' : 'outpatient'
   step(intent + ' entry')
-  await area(intent).click()
-  await page.getByRole('link', { name: /^Find or register\b/ }).first().click()
+  if (hospital) {
+    await area('Inpatient').click()
+    await page.waitForURL(url => url.pathname === '/my-work' && url.searchParams.get('tab') === intent)
+    await expect(area('Inpatient')).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('tabpanel', { name: 'Inpatient' }).getByRole('link', { name: /^Find or register\b/ }).first().click()
+  } else {
+    await page.getByRole('main').getByRole('link', { name: 'Register / Walk-In', exact: true }).click()
+  }
   await page.waitForURL(url => url.pathname === '/patients/find-or-register' && url.searchParams.get('intent') === intent)
   const destination = new URL(page.url()).searchParams.get(hospital ? 'ward_id' : 'clinic_id')
   check(destination)
@@ -197,6 +214,8 @@ async function intake(page) {
     check(result.visit.status === 'waiting')
     step('waiting room')
     await page.waitForURL(url => url.pathname === '/clinics/' + destination + '/waiting-room')
+    await expect(page.getByRole('link', { name: 'Register / Walk-In', exact: true }))
+      .toHaveAttribute('href', '/patients/find-or-register?intent=outpatient&clinic_id=' + encodeURIComponent(destination))
     const called = await exchange(page, 'POST', '/visits/' + result.visit.id + '/call', () => button(page, 'Room Patient').click())
     check(called.status === 'called' && called.patient_id === patient.id)
     await expect(button(page, 'Start Consultation')).toBeVisible()
@@ -232,7 +251,7 @@ async function openFromWard(page, patient, admission) {
   step('admission queue')
   await page.waitForURL(url => url.pathname === '/ward-board')
   await page.goto('/admissions/requests')
-  await button(page, 'Open Case').click()
+  await button(page, 'Open Case for ' + patient.display_name + ' ' + patient.patient_code).click()
   await page.waitForURL(url => url.pathname === '/admissions/cases/' + admission.id)
   step('admission activation')
   const stay = await exchange(page, 'POST', '/admissions/cases/' + admission.id + '/activate',
@@ -301,7 +320,7 @@ async function createPractitioner(page) {
   await page.locator('[name="qualification"]').fill('Synthetic')
   await button(page, 'Next').click()
   const member = await exchange(page, 'POST', '/admin/staff', () => button(page, 'Create Staff Member').click())
-  check(member.user_id && member.practitioner_profile?.id)
+  check(member.user_id && member.practitioner_profile?.id && member.workspace_role === 'nurse')
   await page.waitForURL(url => url.pathname.startsWith('/staff/') && url.pathname !== '/staff/create')
   return member
 }

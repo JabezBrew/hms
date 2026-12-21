@@ -7,13 +7,14 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
 
 ## Routes
 
-- `/settings`
-- `/settings/profile`
+- `/settings` and `/settings/profile` both open Profile directly.
 - `/settings/security`
 - `/settings/preferences`
 - `/settings/feature-entitlements` opens Facility services in Rust V2. Legacy
   installations keep their feature entitlement editor at the same address.
 - `/settings/network-access`
+- `/settings/scheduled-booking`
+- `/settings/fluid-monitoring`
 
 ## Backend Contracts
 
@@ -49,8 +50,8 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
   current setting after a write and never automatically repeat a failed save.
 - Appearance supports light, dark, and the device preference, persists locally,
   and responds to device changes while the device option is selected.
-- The hub links clinical templates to their existing feature-gated manager;
-  it must not advertise unimplemented clinical or notification preferences.
+- The Settings workspace uses the registered routes as its tabs. Only the
+  selected page mounts. The current session controls facility tab visibility.
 - Rust network policy uses a fresh authoritative current-request decision,
   explicit canonical network review, current-connection lockout protection and
   versioned idempotent publication. Operator bootstrap and trusted proxies stay

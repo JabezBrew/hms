@@ -630,6 +630,59 @@ pub async fn complete_care_area_intake_idempotency_key(
     Ok(row.map(care_area_intake_idempotency_from_row))
 }
 
+pub async fn upcoming_appointments(
+    pool: &PgPool,
+    facility_id: Uuid,
+    practitioner_user_id: Uuid,
+) -> anyhow::Result<hms_domain::care::UpcomingAppointments> {
+    use hms_domain::care::{UpcomingAppointment, UpcomingAppointments};
+
+    #[derive(FromRow)]
+    struct Reminder {
+        id: Uuid,
+        patient_display_name: String,
+        appointment_type_name: Option<String>,
+        starts_at: DateTime<Utc>,
+        total: i64,
+        as_of: DateTime<Utc>,
+    }
+
+    // The badge and the five nearest bookings must describe the same snapshot.
+    let rows = sqlx::query_as::<_, Reminder>(
+        r#"
+        SELECT a.id, p.first_name || ' ' || p.last_name AS patient_display_name,
+               t.name AS appointment_type_name, a.starts_at,
+               count(*) OVER () AS total, statement_timestamp() AS as_of
+        FROM appointments a
+        JOIN patients p ON p.id = a.patient_id AND p.facility_id = a.facility_id
+        LEFT JOIN appointment_types t ON t.id = a.appointment_type_id
+             AND t.facility_id = a.facility_id
+        WHERE a.facility_id = $1 AND a.practitioner_user_id = $2
+          AND a.status = 'scheduled' AND a.starts_at > statement_timestamp()
+        ORDER BY a.starts_at, a.id
+        LIMIT 5
+        "#,
+    )
+    .bind(facility_id)
+    .bind(practitioner_user_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(UpcomingAppointments {
+        as_of: rows.first().map_or_else(Utc::now, |row| row.as_of),
+        total: rows.first().map_or(0, |row| row.total),
+        appointments: rows
+            .into_iter()
+            .map(|row| UpcomingAppointment {
+                id: row.id,
+                patient_display_name: row.patient_display_name,
+                appointment_type_name: row.appointment_type_name,
+                starts_at: row.starts_at,
+            })
+            .collect(),
+    })
+}
+
 pub async fn list_appointments(
     pool: &PgPool,
     facility_id: Uuid,

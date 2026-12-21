@@ -40,7 +40,7 @@ export function StaffReviewStep({ form, departmentNameById, includePersonalDetai
             </p>
           </>}
           <p className="text-sm">
-            <span className="font-medium">{includePersonalDetails ? 'Role:' : 'Profile:'}</span>{' '}
+            <span className="font-medium">{includePersonalDetails ? 'Role:' : 'Workspace:'}</span>{' '}
             {staffRoleLabels[form.getValues('user_type')] || 'Not set'}
           </p>
           {!includePersonalDetails && <p className="text-sm text-muted-foreground">Assign permissions in Authority after creating the account.</p>}

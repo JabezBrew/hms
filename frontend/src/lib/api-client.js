@@ -1,3 +1,5 @@
+import { getAccessToken, getFacilityCode, onRefreshFailure, setAccessTokenFn, recordApiTimingDeferred } from './clientSession';
+export { setAuthTokenProvider, setFacilityCodeProvider } from './clientSession';
 /**
  * Base API client for making requests to the backend
  */
@@ -15,15 +17,6 @@ const AUTH_ENDPOINTS = [
   '/auth/mfa/'
 ];
 const RESPONSE_ERROR_META_FIELDS = new Set(['status', 'code']);
-const RUM_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
-
-// Token provider - will be set by the auth context
-let getAccessToken = () => null;
-let setAccessTokenFn = () => {};
-let onRefreshFailure = async () => {};
-let getFacilityCode = () => null;
-let rumModulePromise = null;
-
 // Flag to track if a token refresh is in progress (singleton across all callers)
 let isRefreshing = false;
 // Promise to track the current refresh operation
@@ -38,49 +31,6 @@ const REFRESH_GRACE_PERIOD = 5000;
 
 // Refresh access tokens slightly before they expire to avoid avoidable 401s during polling.
 const ACCESS_TOKEN_REFRESH_SKEW_SECONDS = 60;
-
-function normalizeRumBoolean(value) {
-  if (value === true) {
-    return true;
-  }
-  if (value === false || value == null) {
-    return false;
-  }
-  return RUM_TRUE_VALUES.has(String(value).trim().toLowerCase());
-}
-
-function isBrowserRumEnabled() {
-  const runtimeConfig = globalThis?.window?.__HMS_RUNTIME_CONFIG__;
-  if (runtimeConfig && typeof runtimeConfig === 'object' && 'rumEnabled' in runtimeConfig) {
-    return normalizeRumBoolean(runtimeConfig.rumEnabled);
-  }
-  return normalizeRumBoolean(import.meta.env?.VITE_RUM_ENABLED);
-}
-
-function loadRumModule() {
-  if (!rumModulePromise) {
-    rumModulePromise = import('./observability/rum');
-  }
-  return rumModulePromise;
-}
-
-function syncRumAuth() {
-  if (!isBrowserRumEnabled()) {
-    return;
-  }
-  void loadRumModule().then(({ configureRumAuth }) => {
-    configureRumAuth({ getAccessToken, getFacilityCode });
-  }).catch(() => {});
-}
-
-function recordApiTimingDeferred(event) {
-  if (!isBrowserRumEnabled()) {
-    return;
-  }
-  void loadRumModule().then(({ recordApiTiming }) => {
-    recordApiTiming(event);
-  }).catch(() => {});
-}
 
 function base64UrlDecodeToString(value) {
   const normalized = String(value).replace(/-/g, '+').replace(/_/g, '/');
@@ -122,19 +72,6 @@ function isJwtExpiringSoon(token, skewSeconds = ACCESS_TOKEN_REFRESH_SKEW_SECOND
   }
   const now = Math.floor(Date.now() / 1000);
   return exp <= now + skewSeconds;
-}
-
-// Function to set the token provider from the auth context
-export function setAuthTokenProvider(tokenGetter, tokenSetter, refreshFailureHandler) {
-  getAccessToken = tokenGetter;
-  setAccessTokenFn = tokenSetter;
-  onRefreshFailure = refreshFailureHandler;
-  syncRumAuth();
-}
-
-export function setFacilityCodeProvider(facilityGetter) {
-  getFacilityCode = facilityGetter;
-  syncRumAuth();
 }
 
 /**

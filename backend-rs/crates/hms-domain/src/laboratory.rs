@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -204,6 +204,30 @@ pub struct LabOrderDetail {
     /// Available only with current laboratory or full clinical visibility.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_panels: Option<LabOrderPanelSelection>,
+    /// Available only with current laboratory or full clinical visibility and demographics.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patient_context: Option<LabPatientContext>,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct LabPatientContext {
+    pub patient_name: String,
+    pub date_of_birth: NaiveDate,
+    pub sex: String,
+    pub ward_name: Option<String>,
+    pub bed_number: Option<String>,
+    pub clinic_name: Option<String>,
+    pub ordering_clinician: Option<String>,
+    /// Latest observation verified before this order for each matching test.
+    pub prior_results: Vec<LabPriorResult>,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct LabPriorResult {
+    pub test_id: Uuid,
+    pub value: String,
+    pub unit: Option<String>,
+    pub verified_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

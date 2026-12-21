@@ -6,9 +6,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthContext } from '@/lib/auth/AuthContext'
 import { OmniSearchProvider } from '../OmniSearchProvider'
 
+const recordId = '00000000-0000-4000-8000-000000000010'
 const role = {
   id: 'operator', role: 'doctor',
-  accessContext: { permission_version: 1, features: ['patients', 'inventory', 'nursing', 'laboratory', 'wards'] },
+  adminAccess: { capabilities: ['patient.demographics.view', 'clinical_documentation.view', 'nursing.task.manage', 'ward.view', 'inventory.view', 'laboratory.order.manage'] },
+  accessContext: {
+    facility_id: 'test', active_profile: 'hospital', permission_version: 1,
+    features: ['patients', 'encounters', 'inventory', 'nursing', 'laboratory', 'wards'],
+    patient_visibility: ['demographics', 'full_clinical'],
+  },
 }
 const config = window.__HMS_RUNTIME_CONFIG__
 let calls
@@ -175,14 +181,14 @@ describe('Omni keyboard workflow over the V2 client', () => {
 
   it.each([false, true])('offers waiting-room visits only with outpatient access (%s)', async outpatient => {
     const features = ['patients', 'encounters', 'appointments']
-    const permissions = ['encounter.view', 'patient.demographics.view']
+    const permissions = ['encounter.view', 'patient.demographics.view', 'clinical_documentation.view']
     if (outpatient) permissions.push('appointment.view')
     mount({
       ...role, adminAccess: { capabilities: permissions },
-      accessContext: { permission_version: 1, features, patient_visibility: ['demographics'] },
+      accessContext: { ...role.accessContext, features },
     })
     reply = () => response({ groups: {
-      visits: [{ id: 'visit', title: 'Waiting visit', route_path: '/clinics/example/waiting-room?visit=visit' }],
+      visits: [{ id: recordId, title: 'Waiting visit', route_path: '/clinics/example/waiting-room?visit=' + recordId }],
       encounters: [{ id: 'encounter', title: 'Matching encounter', route_path: '/encounters/example' }],
     } })
     const field = await open()
@@ -199,8 +205,40 @@ describe('Omni keyboard workflow over the V2 client', () => {
     }
   })
 
+  it('withholds encounter results without clinical chart access', async () => {
+    mount({ ...role, adminAccess: { capabilities: ['encounter.view', 'patient.demographics.view'] } })
+    reply = () => response({ groups: {
+      encounters: [{ id: 'encounter', title: 'Matching encounter', route_path: '/encounters/example' }],
+    } })
+    const field = await open()
+    change(field, 'example')
+    await screen.findByText(/No results found/)
+    expect(calls.at(-1).types).not.toContain('encounters')
+    expect(screen.queryByText('Matching encounter')).not.toBeInTheDocument()
+  })
+
+  it.each([true, false])('checks staff management authority independently of the role name (%s)', async allowed => {
+    mount({
+      ...role, role: allowed ? 'doctor' : 'admin',
+      adminAccess: { capabilities: allowed ? ['admin.staff.manage'] : ['admin.staff.view'] },
+      accessContext: { ...role.accessContext, features: ['admin'] },
+    })
+    reply = () => response({ groups: {
+      staff: [{ id: 'staff', title: 'Matching staff member', route_path: '/staff/example' }],
+    } })
+    const field = await open()
+    change(field, '@ example')
+    if (allowed) {
+      fireEvent.click(await screen.findByText('Matching staff member'))
+      expect(screen.getByTestId('current').textContent).toBe('/staff/example')
+    } else {
+      expect(screen.getByText(/Staff search is unavailable/)).toBeInTheDocument()
+      expect(calls).toHaveLength(0)
+    }
+  })
+
   it('removes unavailable service choices and rejects typed shortcuts without searching', async () => {
-    mount({ ...role, accessContext: { permission_version: 1, features: ['patients', 'encounters'] } })
+    mount({ ...role, accessContext: { ...role.accessContext, features: ['patients', 'encounters'] } })
     const field = await open()
     await waitFor(() => expect(calls).toHaveLength(1))
     change(field, '?')
@@ -223,7 +261,7 @@ describe('Omni keyboard workflow over the V2 client', () => {
     for (const term of ['A', 'Ab', 'Ab-', 'Ab-90']) change(field, term)
     await screen.findByText('Stock row')
     expect(calls.filter(r => r.q)).toHaveLength(1)
-    expect(calls.at(-1)).toMatchObject({ q: 'Ab-90', types: [], limit: 8 })
+    expect(calls.at(-1)).toMatchObject({ q: 'Ab-90', types: ['patients', 'wards', 'laboratory', 'inventory'], limit: 8 })
     const filter = screen.getByRole('combobox', { name: 'Search in' })
     change(filter, 'inventory')
     expect(field).toHaveFocus()
@@ -237,7 +275,7 @@ describe('Omni keyboard workflow over the V2 client', () => {
   })
 
   it('sets a patient shortcut once and preserves identity review before a Chronicle action', async () => {
-    reply = () => response({ groups: { patients: [{ id: 'test', title: 'Synthetic record', route_path: '/patients/test' }] } })
+    reply = () => response({ groups: { patients: [{ id: recordId, title: 'Synthetic record', route_path: '/patients/test' }] } })
     mount()
     const field = await open()
     change(field, 'vitals')
@@ -248,11 +286,95 @@ describe('Omni keyboard workflow over the V2 client', () => {
     expect(calls.at(-1)).toMatchObject({ types: ['patients'], q: 'Test' })
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.getByTestId('current')).toHaveTextContent('/patients/test?action=vitals')
+    expect(screen.getByTestId('current')).toHaveTextContent('/patients/' + recordId + '/chronicle?action=vitals')
+  })
+
+  it('keeps clinical write shortcuts unavailable for a read-only clinical grant', async () => {
+    mount({ ...role, adminAccess: { capabilities: ['patient.demographics.view', 'clinical_documentation.view'] } })
+    const field = await open()
+    await waitFor(() => expect(calls).toHaveLength(1))
+    for (const shortcut of ['vitals', 'rx', 'fluids', 'mar']) {
+      change(field, shortcut + ' Test')
+      expect(screen.getByText(/This search is unavailable/)).toBeInTheDocument()
+    }
+    expect(calls).toHaveLength(1)
+  })
+
+  it.each([
+    ['store_keeper', 'inventory', 'inventory.view'],
+    ['admin', 'admin', 'admin.staff.manage'],
+    ['pharmacist', 'inventory', 'inventory.view'],
+    ['lab_technician', 'laboratory', 'laboratory.order.manage'],
+  ])('limits %s to departmental results and never loads patient recents', async (workspace, service, permission) => {
+    const { client } = mount({
+      ...role, role: workspace,
+      adminAccess: { capabilities: ['patient.demographics.view', 'appointment.view', 'encounter.view', permission] },
+      accessContext: { ...role.accessContext, features: ['patients', 'appointments', 'encounters', service], patient_visibility: ['demographics', 'laboratory'] },
+    })
+    const type = service === 'admin' ? 'staff' : service
+    reply = () => response({ groups: {
+      patients: [{ id: recordId, title: 'Restricted example' }],
+      visits: [{ id: 'example', title: 'Restricted example' }],
+      [type]: [{ id: 'example', title: 'Permitted result', route_path: '/' + type + '/example' }],
+    } })
+    const field = await open()
+    change(field, '# Example')
+    expect(screen.getByText(/This search is unavailable/)).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+    change(field, 'Example')
+    await screen.findByText('Permitted result')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].types).toEqual([type])
+    expect(screen.queryByText('Restricted example')).not.toBeInTheDocument()
+    expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state.data))).not.toContain('Restricted example')
+  })
+
+  it.each(['receptionist', 'billing'])('opens only the patient profile for %s and drops indexed query data', async workspace => {
+    const { client } = mount({
+      ...role, role: workspace,
+      adminAccess: { capabilities: ['patient.demographics.view', 'billing.view', 'appointment.view'] },
+      accessContext: { ...role.accessContext, features: ['patients', 'appointments', 'billing'], patient_visibility: ['demographics', 'billing'] },
+    })
+    reply = () => response({ groups: {
+      patients: [{ id: recordId, title: 'Synthetic identity', route_path: '/patients/' + recordId + '/chronicle?name=PrivateTerm' }],
+    } })
+    const field = await open()
+    await waitFor(() => expect(calls.at(-1)?.types).toEqual(['patients']))
+    change(field, '# PrivateTerm')
+    fireEvent.click(await screen.findByText('Synthetic identity'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(screen.getByTestId('current').textContent).toBe('/patients/' + recordId + '/profile')
+    expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.queryKey))).not.toContain('PrivateTerm')
+    expect(document.title).not.toContain('PrivateTerm')
+  })
+
+  it('keeps searches local when no record categories are authorized', async () => {
+    mount({ ...role, role: 'pharmacist', accessContext: { ...role.accessContext, features: ['patients', 'pharmacy'] } })
+    const field = await open()
+    startSearchClock()
+    change(field, 'Example')
+    await advance(350)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('accepts the scoped lab order target and rejects out-of-workspace or identity-bearing targets', async () => {
+    mount({ ...role, role: 'lab_technician' })
+    reply = () => response({ groups: { laboratory: [
+      { id: 'invalid', title: 'Wrong surface', route_path: '/patients/' + recordId + '/chronicle' },
+      { id: 'unsafe', title: 'Unsafe target', route_path: '/laboratory/orders?order=PrivateTerm' },
+      { id: recordId, title: 'Permitted order', route_path: '/laboratory/orders?order=' + recordId },
+    ] } })
+    const field = await open()
+    change(field, 'lab: Example')
+    const order = await screen.findByText('Permitted order')
+    expect(screen.queryByText('Wrong surface')).not.toBeInTheDocument()
+    expect(screen.queryByText('Unsafe target')).not.toBeInTheDocument()
+    fireEvent.click(order)
+    expect(screen.getByTestId('current').textContent).toBe('/laboratory/orders?order=' + recordId)
   })
 
   it('never reuses a draft, selection or cached search across changes to the current grant', async () => {
-    reply = () => response({ groups: { patients: [{ id: 'test', title: 'First scope' }] } })
+    reply = () => response({ groups: { patients: [{ id: recordId, title: 'First scope' }] } })
     const { switchTo } = mount()
     const field = await open()
     change(field, '# Ab')
@@ -261,7 +383,7 @@ describe('Omni keyboard workflow over the V2 client', () => {
     const replacement = await screen.findByPlaceholderText('Type a command or search...')
     expect(replacement).toHaveValue('')
     expect(screen.queryByText('First scope')).not.toBeInTheDocument()
-    reply = () => response({ groups: { patients: [{ id: 'test', title: 'New scope' }] } })
+    reply = () => response({ groups: { patients: [{ id: recordId, title: 'New scope' }] } })
     change(replacement, '# Ab')
     fireEvent.click(await screen.findByText('New scope'))
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()

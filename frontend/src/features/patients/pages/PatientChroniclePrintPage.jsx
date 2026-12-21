@@ -3,7 +3,7 @@ import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
 import Printer from 'lucide-react/dist/esm/icons/printer.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { OfflineIndicator } from '@/components/OfflineIndicator';
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,8 @@ import { useChronicleContext } from '@/hooks/useChronicleContext';
 import { fetchAllTimelineEntries, timelineKeys } from '@/hooks/useTimelineQueries';
 import { useAuth } from '@/lib/auth';
 import { usePageMeta } from '@/shared/hooks/usePageMeta';
+import { PageState } from '@/shared/components/page/PageState';
+import { CHRONICLE_TYPE_MAPPING } from '@/features/patients/chronicle/timelineFilters';
 import { normalizeScalarVitals, scalarVital } from '@/features/patients/chronicle/scalarVitals';
 import { resolvePatientDisplayName } from '@/features/patients/utils/resolvePatientDisplayName';
 import {
@@ -588,23 +590,34 @@ function SummaryList({ title, items, getLabel, measuredAt }) {
 }
 
 export default function PatientChroniclePrintPage() {
-  const { id } = useParams();
   const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  const requestedType = params.get('type') || 'all';
+  // Discard legacy links before any query can use their text as a cache key.
+  // Keep the refusal on refresh instead of falling back to an unfiltered print.
+  if (params.has('search') || !Object.values(CHRONICLE_TYPE_MAPPING).includes(requestedType)) {
+    return <Navigate replace to="?filter=unsupported" />;
+  }
+  if (params.get('filter') === 'unsupported') {
+    return <PageState variant="error" title="This print filter is unavailable"
+      description="Open Patient Chronicle and clear the timeline search before printing." />;
+  }
+  return <ChroniclePrintDocument requestedType={requestedType} requestedVisit={params.get(CHRONICLE_VISIT_PARAM)} />;
+}
+
+function ChroniclePrintDocument({ requestedType, requestedVisit }) {
+  const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const hasPrintedRef = useRef(false);
   const [printedAt] = useState(() => new Date());
-  const params = useMemo(() => new URLSearchParams(search), [search]);
-  const requestedVisit = params.get(CHRONICLE_VISIT_PARAM);
-  const requestedType = params.get('type') || 'all';
-  const requestedSearch = params.get('search') || '';
 
   const { data: patient, isLoading: isPatientLoading, error: patientError } = usePatient(id);
   const patientLocalId = patient?.local_data?.id || patient?.id || id;
   const { data: chronicleContext, isLoading: isContextLoading, error: contextError } = useChronicleContext(id, {
     enabled: !!id && !isPatientLoading,
   });
-  const { data: encounters = [], isLoading: areEncountersLoading } = usePatientEncounters(patientLocalId, {
+  const { data: encounters = [], isLoading: areEncountersLoading, error: encounterError } = usePatientEncounters(patientLocalId, {
     enabled: !!patientLocalId && !isPatientLoading,
   });
   const activeEncounter = chronicleContext?.active_encounter;
@@ -614,33 +627,46 @@ export default function PatientChroniclePrintPage() {
     encounters,
     areEncountersLoading,
   });
-  const encounterId = resolvedVisitScope && resolvedVisitScope !== CHRONICLE_ALL_VISITS
+  // While visits load, the resolver temporarily holds the raw URL value.
+  // Only place an authorized encounter selection in a query key.
+  const encounterId = !areEncountersLoading && resolvedVisitScope && resolvedVisitScope !== CHRONICLE_ALL_VISITS
     ? resolvedVisitScope
     : undefined;
 
+  // A stale visit link must never fall back to a different visit or all history.
+  const unavailableVisit = !areEncountersLoading && !isContextLoading && (
+    !!encounterError || (requestedVisit !== null && requestedVisit !== resolvedVisitScope)
+  );
   const timelineQuery = useQuery({
     queryKey: [
-      ...timelineKeys.listParams(id, requestedType, requestedSearch, PRINT_PAGE_SIZE, undefined, undefined, encounterId),
+      ...timelineKeys.listParams(id, requestedType, '', PRINT_PAGE_SIZE, undefined, undefined, encounterId),
       'print',
     ],
     queryFn: ({ signal }) => fetchAllTimelineEntries(id, {
       type: requestedType,
-      search: requestedSearch,
       encounter_id: encounterId,
       page_size: PRINT_PAGE_SIZE,
     }, { signal }),
-    enabled: !!id && !!resolvedVisitScope && !isPatientLoading && !isContextLoading,
+    enabled: !!id && !!resolvedVisitScope && !areEncountersLoading && !isPatientLoading && !isContextLoading
+      && !unavailableVisit && !patientError && !contextError,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,
   });
 
   const patientDetails = useMemo(() => getPatientDetails(patient), [patient]);
   const pageMeta = usePageMeta({
-    title: `${patientDetails.name} Chronicle Print | Hospital Management System`,
+    title: 'Print Chronicle',
   });
-  const entries = useMemo(() => (
-    (timelineQuery.data?.results || []).map(normalizeTimelineEntryForPrint)
-  ), [timelineQuery.data]);
+  const entries = useMemo(() => {
+    // V2 assembles this page from patient-wide context. Only print rows
+    // explicitly linked to the selected encounter, even with cached data.
+    const rows = timelineQuery.data?.results || [];
+    const scoped = encounterId ? rows.filter(row => {
+      const links = [row.encounter_id, row.encounter?.id].filter(value => value != null);
+      return links.length > 0 && links.every(value => String(value) === encounterId);
+    }) : rows;
+    return scoped.map(normalizeTimelineEntryForPrint);
+  }, [timelineQuery.data, encounterId]);
   const groupedEntries = useMemo(() => groupEntriesByEncounter(entries, encounters), [entries, encounters]);
   const visitScopeLabel = useMemo(() => {
     if (resolvedVisitScope === CHRONICLE_ALL_VISITS) {
@@ -665,14 +691,19 @@ export default function PatientChroniclePrintPage() {
   const error = patientError || contextError || timelineQuery.error;
 
   useEffect(() => {
-    if (hasPrintedRef.current || isLoading || error) {
+    if (hasPrintedRef.current || isLoading || error || unavailableVisit) {
       return;
     }
 
     hasPrintedRef.current = true;
     const timer = window.setTimeout(() => window.print(), 250);
     return () => window.clearTimeout(timer);
-  }, [error, isLoading]);
+  }, [error, isLoading, unavailableVisit]);
+
+  if (unavailableVisit) {
+    return <PageState variant="error" title="Unable to verify the visit"
+      description="Return to Patient Chronicle and select the visit again before printing." />;
+  }
 
   return (
     <>
@@ -782,6 +813,7 @@ export default function PatientChroniclePrintPage() {
                 </dl>
               </header>
 
+              {encounterId && <h2 className="font-semibold">Current patient summary across visits</h2>}
               <section className="grid gap-3 md:grid-cols-3">
                 <SummaryList
                   title="Allergies"
@@ -811,12 +843,14 @@ export default function PatientChroniclePrintPage() {
               <section className="space-y-3">
                 <div className="flex flex-wrap items-end justify-between gap-3 border-b border-neutral-300 pb-2">
                   <div>
-                    <h2 className="text-lg font-semibold leading-tight text-neutral-950">Timeline</h2>
+                    <h2 className="text-lg font-semibold leading-tight text-neutral-950">
+                      {encounterId ? 'Timeline for the selected visit' : 'Timeline'}
+                    </h2>
                     <p className="mt-0.5 font-mono text-[11px] text-neutral-600">
-                      {timelineQuery.data?.count ?? entries.length} entries
+                      {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
                       {requestedType !== 'all' ? ` | ${titleize(requestedType)}` : ''}
-                      {requestedSearch ? ` | Search: ${requestedSearch}` : ''}
                     </p>
+                    {encounterId && <p className="text-sm text-neutral-600">Only entries linked to this visit are shown.</p>}
                   </div>
                 </div>
 

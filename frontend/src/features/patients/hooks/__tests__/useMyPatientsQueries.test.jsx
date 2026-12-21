@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useCheckPatientInList, useMyPatients } from '../useMyPatientsQueries';
 import { myPatientsApi } from '@/features/patients/api';
+import { AuthContext } from '@/lib/auth/AuthContext';
 
 vi.mock('@/features/patients/api', () => ({
   myPatientsApi: {
@@ -61,6 +62,29 @@ describe('useMyPatientsQueries', () => {
     expect(myPatientsApi.getMyPatients).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
     });
+  });
+
+  it('does not replay the previous authority’s personal list when a grant changes', async () => {
+    const previous = window.__HMS_RUNTIME_CONFIG__;
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' };
+    const Provider = createWrapper();
+    let version = 1;
+    function Wrapper({ children }) {
+      const user = { id: 'worker', accessContext: { permission_version: version } };
+      return <AuthContext.Provider value={{ user }}><Provider>{children}</Provider></AuthContext.Provider>;
+    }
+    try {
+      myPatientsApi.getMyPatients.mockResolvedValueOnce({ results: [{ id: 'first' }] }).mockResolvedValueOnce({ results: [] });
+      const { result, rerender } = renderHook(() => useMyPatients(), { wrapper: Wrapper });
+      await waitFor(() => expect(result.current.data?.results).toHaveLength(1));
+      version = 2;
+      rerender();
+      expect(result.current.data).toBeUndefined();
+      await waitFor(() => expect(result.current.data?.results).toEqual([]));
+      expect(myPatientsApi.getMyPatients).toHaveBeenCalledTimes(2);
+    } finally {
+      window.__HMS_RUNTIME_CONFIG__ = previous;
+    }
   });
 
   it('threads React Query AbortSignal into patient membership checks', async () => {

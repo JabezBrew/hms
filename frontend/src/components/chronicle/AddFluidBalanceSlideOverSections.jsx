@@ -52,28 +52,28 @@ const getCategoryLabel = (category) => CATEGORY_LABELS[category] || category;
 
 function BalanceSummary({ intake, output, balance, label }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3 bg-muted/30 rounded-lg">
-      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-muted/30 rounded-lg">
+      <span className="text-sm font-medium">
         {label}
       </span>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-1.5">
-          <ArrowDownCircle className="size-3.5 text-sky-500" />
-          <span className="font-mono text-sm text-sky-600">{intake}ml</span>
+          <ArrowDownCircle className="size-3.5 text-[var(--chronicle-sky-foreground)]" />
+          <span className="font-mono text-sm text-[var(--chronicle-sky-foreground)]"><span className="sr-only">Intake </span>{intake} mL</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <ArrowUpCircle className="size-3.5 text-amber-500" />
-          <span className="font-mono text-sm text-amber-600">{output}ml</span>
+          <ArrowUpCircle className="size-3.5 text-[var(--chronicle-amber-foreground)]" />
+          <span className="font-mono text-sm text-[var(--chronicle-amber-foreground)]"><span className="sr-only">Output </span>{output} mL</span>
         </div>
         <div
           className={cn(
             'font-mono text-sm font-medium px-2 py-0.5 rounded',
-            balance > 0 && 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
-            balance < 0 && 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400',
+            balance > 0 && 'badge-chronicle-emerald',
+            balance < 0 && 'badge-chronicle-rose',
             balance === 0 && 'bg-muted text-muted-foreground',
           )}
         >
-          {balance > 0 ? '+' : ''}{balance}ml
+          {balance > 0 ? '+' : ''}{balance} mL
         </div>
       </div>
     </div>
@@ -89,24 +89,17 @@ function FluidEntryRow({
   onDelete,
 }) {
   return (
-    <div
-      className={cn(
-        'flex items-center justify-between p-3 rounded-lg border',
-        record.entry_type === 'intake'
-          ? 'bg-sky-50/50 border-sky-200 dark:bg-sky-900/10 dark:border-sky-800'
-          : 'bg-amber-50/50 border-amber-200 dark:bg-amber-900/10 dark:border-amber-800',
-      )}
-    >
+    <div className="flex items-center justify-between gap-2 border-b border-border py-3 last:border-0 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-3">
         {record.entry_type === 'intake' ? (
-          <ArrowDownCircle className="size-4 text-sky-500 flex-shrink-0" />
+          <ArrowDownCircle className="size-4 text-[var(--chronicle-sky-foreground)] flex-shrink-0" />
         ) : (
-          <ArrowUpCircle className="size-4 text-amber-500 flex-shrink-0" />
+          <ArrowUpCircle className="size-4 text-[var(--chronicle-amber-foreground)] flex-shrink-0" />
         )}
         <div>
           <div className="font-mono text-sm">
-            <span className={record.entry_type === 'intake' ? 'text-sky-700 dark:text-sky-400' : 'text-amber-700 dark:text-amber-400'}>
-              {record.volume_ml}ml
+            <span className={record.entry_type === 'intake' ? 'text-[var(--chronicle-sky-foreground)]' : 'text-[var(--chronicle-amber-foreground)]'}>
+              {record.entry_type === 'intake' ? 'Intake' : 'Output'} {record.volume_ml} mL
             </span>
             <span className="text-muted-foreground ml-2">
               {getCategoryLabel(record.category)}
@@ -118,7 +111,7 @@ function FluidEntryRow({
               </span>
             )}
           </div>
-          <div className="font-mono text-[10px] text-muted-foreground">
+          <div className="font-mono text-xs text-muted-foreground">
             {utc ? `${new Date(record.recorded_at).toISOString().slice(11, 16)} UTC` : format(new Date(record.recorded_at), 'h:mm a')}
             {record.notes && <span className="ml-2">• {record.notes}</span>}
           </div>
@@ -129,7 +122,7 @@ function FluidEntryRow({
           variant="ghost"
           size="icon"
           aria-label="Delete fluid balance entry"
-          className="size-7 text-muted-foreground hover:text-destructive flex-shrink-0"
+          className="size-9 pointer-coarse:size-10 text-muted-foreground hover:text-destructive flex-shrink-0"
           onClick={() => onDelete(record.id)}
           disabled={deletePending}
         >
@@ -142,16 +135,16 @@ function FluidEntryRow({
 
 export function FluidBalanceHeader({ patientName, scopeLabel, onClose }) {
   return (
-    <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-sky-100 dark:bg-sky-900/30">
-          <Droplets className="size-5 text-sky-600 dark:text-sky-400" />
+    <header className="flex items-center justify-between gap-2 px-4 py-3 sm:px-5 border-b border-border bg-card">
+      <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+        <div className="hidden shrink-0 rounded-lg bg-primary/10 p-2 sm:block">
+          <Droplets className="size-5 text-primary" />
         </div>
         <div>
           <h2 className="font-display text-xl text-foreground">
             Fluid Balance
           </h2>
-          <p className="font-mono text-xs text-muted-foreground mt-0.5">
+          <p className="text-sm text-muted-foreground mt-0.5">
             {patientName}{scopeLabel ? ` · ${scopeLabel}` : ''}
           </p>
         </div>
@@ -161,7 +154,7 @@ export function FluidBalanceHeader({ patientName, scopeLabel, onClose }) {
         variant="outline"
         size="sm"
         onClick={onClose}
-        className="font-mono text-xs"
+        className="pointer-coarse:min-h-10"
       >
         <X className="size-4 mr-1.5" />
         Close
@@ -176,12 +169,13 @@ export function FluidBalanceTabs({ allowEntry, activeTab, onTabChange }) {
       {allowEntry && (
         <button
           type="button"
+          aria-pressed={activeTab === 'entry'}
           onClick={() => onTabChange('entry')}
           className={cn(
             'flex-1 flex items-center justify-center gap-2 px-4 py-3 font-mono text-sm transition-colors',
             'border-b-2',
             activeTab === 'entry'
-              ? 'border-sky-500 text-sky-600 bg-sky-50/50 dark:bg-sky-900/10'
+              ? 'border-primary bg-secondary text-secondary-foreground'
               : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50',
           )}
         >
@@ -191,13 +185,14 @@ export function FluidBalanceTabs({ allowEntry, activeTab, onTabChange }) {
       )}
       <button
         type="button"
+        aria-pressed={activeTab === 'history'}
         onClick={() => onTabChange('history')}
         className={cn(
           'flex items-center justify-center gap-2 px-4 py-3 font-mono text-sm transition-colors',
           'border-b-2',
           allowEntry ? 'flex-1' : 'w-full',
           activeTab === 'history'
-            ? 'border-amber-500 text-amber-600 bg-amber-50/50 dark:bg-amber-900/10'
+            ? 'border-primary bg-secondary text-secondary-foreground'
             : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50',
         )}
       >
@@ -223,19 +218,20 @@ function RustV2DeletionNotice({ visible }) {
 function EntryTypeToggle({ value, onTypeChange }) {
   return (
     <div className="space-y-2">
-      <Label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+      <Label className="text-sm font-medium">
         Entry Type
       </Label>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
         <button
           type="button"
+          aria-pressed={value === 'intake'}
           onClick={() => onTypeChange('intake')}
           className={cn(
             'flex items-center justify-center gap-2 p-3 rounded-lg border-2 transition-all',
             'font-mono text-sm',
             value === 'intake'
-              ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-900/20 dark:text-sky-400'
-              : 'border-border hover:border-sky-300 text-muted-foreground',
+              ? 'border-primary bg-secondary text-secondary-foreground'
+              : 'border-input hover:border-primary text-muted-foreground',
           )}
         >
           <ArrowDownCircle className="size-4" />
@@ -243,13 +239,14 @@ function EntryTypeToggle({ value, onTypeChange }) {
         </button>
         <button
           type="button"
+          aria-pressed={value === 'output'}
           onClick={() => onTypeChange('output')}
           className={cn(
             'flex items-center justify-center gap-2 p-3 rounded-lg border-2 transition-all',
             'font-mono text-sm',
             value === 'output'
-              ? 'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
-              : 'border-border hover:border-amber-300 text-muted-foreground',
+              ? 'border-primary bg-secondary text-secondary-foreground'
+              : 'border-input hover:border-primary text-muted-foreground',
           )}
         >
           <ArrowUpCircle className="size-4" />
@@ -268,16 +265,16 @@ function CategoryFields({
   onSubcategoryChange,
 }) {
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
       <div className="space-y-2">
-        <Label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        <Label className="text-sm font-medium">
           Category *
         </Label>
         <Select value={formData.category} onValueChange={onCategoryChange}>
           <SelectTrigger className="font-mono">
             <SelectValue placeholder="Select..." />
           </SelectTrigger>
-          <SelectContent className="z-[200]">
+          <SelectContent>
             {categoryOptions.map((option) => (
               <SelectItem key={option.value} value={option.value} className="font-mono">
                 {option.label}
@@ -288,7 +285,7 @@ function CategoryFields({
       </div>
 
       <div className="space-y-2">
-        <Label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        <Label className="text-sm font-medium">
           Subcategory
         </Label>
         <Select
@@ -299,7 +296,7 @@ function CategoryFields({
           <SelectTrigger className="font-mono">
             <SelectValue placeholder="Optional..." />
           </SelectTrigger>
-          <SelectContent className="z-[200]">
+          <SelectContent>
             {subcategoryOptions.map((option) => (
               <SelectItem key={option.value} value={option.value} className="font-mono">
                 {option.label}
@@ -316,7 +313,7 @@ function AmountField({ value, onAmountChange }) {
   const amountId = useId();
   return (
     <div className="space-y-2">
-      <Label htmlFor={amountId} className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+      <Label htmlFor={amountId} className="text-sm font-medium">
         Amount (ml)
       </Label>
       <div className="relative">
@@ -344,13 +341,13 @@ function AmountField({ value, onAmountChange }) {
             type="button"
             onClick={() => onAmountChange(amount.toString())}
             className={cn(
-              'px-3 py-1.5 rounded font-mono text-xs transition-colors',
+              'min-h-8 pointer-coarse:min-h-10 px-3 py-1.5 rounded font-mono text-xs transition-colors',
               value === amount.toString()
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-muted hover:bg-muted/80 text-muted-foreground',
             )}
           >
-            {amount}ml
+            {amount} mL
           </button>
         ))}
       </div>
@@ -382,7 +379,7 @@ function FluidEntryForm({
 
       {!rustV2Mode && formData.type === 'output' && (
         <div className="space-y-2">
-          <Label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          <Label className="text-sm font-medium">
             Colour
           </Label>
           <Input
@@ -396,7 +393,7 @@ function FluidEntryForm({
       )}
 
       {!rustV2Mode && <div className="space-y-2">
-        <Label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        <Label className="text-sm font-medium">
           Notes
         </Label>
         <Textarea
@@ -428,7 +425,7 @@ function RecentFluidEntries({
     <>
       <div className="my-6 border-t border-border" />
       <div>
-        <h3 className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mb-3">
+        <h3 className="text-sm font-medium mb-3">
           Latest entries (up to 10{rustV2Mode ? ', UTC' : ''})
         </h3>
         {loading ? (
@@ -464,26 +461,19 @@ function FluidEntryFooter({
   onSubmit,
 }) {
   return (
-    <footer className="px-6 py-4 border-t border-border bg-card">
-      <div className="flex items-center justify-end gap-2">
+    <footer className="px-4 py-3 sm:px-5 border-t border-border bg-card">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           variant="outline"
           size="sm"
           onClick={onCancel}
-          className="font-mono text-xs"
+          className="pointer-coarse:min-h-10"
         >
           Cancel
         </Button>
         <Button
-          size="sm"
           onClick={onSubmit}
           disabled={isPending || writeUnconfirmed || (!rustV2Mode && !formData.category) || !formData.amount}
-          className={cn(
-            'font-mono text-xs',
-            formData.type === 'intake'
-              ? 'bg-sky-600 hover:bg-sky-700'
-              : 'bg-amber-600 hover:bg-amber-700',
-          )}
         >
           {isPending ? (
             <>
@@ -526,7 +516,7 @@ export function FluidEntryTab({
 }) {
   return (
     <>
-      <div className="flex-1 overflow-y-auto p-6 chronicle-scrollbar">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 chronicle-scrollbar [overflow-wrap:anywhere]">
         {error ? <FluidReadError onRetry={onRetry} /> : loading ? <LoadingSpinner className="size-5 text-muted-foreground" /> : <BalanceSummary
           intake={summary.intake}
           output={summary.output}
@@ -585,13 +575,14 @@ function FluidHistoryDateNav({
   onToday,
 }) {
   return (
-    <div className="px-6 py-3 bg-muted/50 border-b border-border">
+    <div className="px-3 py-3 bg-muted/50 border-b border-border">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="ghost"
             size="icon"
-            className="size-8"
+            className="size-8 pointer-coarse:size-10"
+            aria-label="Previous day"
             onClick={onPreviousDay}
           >
             <ChevronLeft className="size-4" />
@@ -607,7 +598,7 @@ function FluidHistoryDateNav({
                 {format(historyDate, 'EEE, MMM d, yyyy')}
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-auto p-0 z-[200]" align="start">
+            <PopoverContent className="w-auto p-0" align="start">
               <Calendar
                 mode="single"
                 selected={historyDate}
@@ -621,7 +612,8 @@ function FluidHistoryDateNav({
           <Button
             variant="ghost"
             size="icon"
-            className="size-8"
+            className="size-8 pointer-coarse:size-10"
+            aria-label="Next day"
             onClick={onNextDay}
             disabled={isHistoryToday}
           >
@@ -659,7 +651,7 @@ function FluidHistoryContent({
 }) {
   if (error) return <div className="flex-1 p-6"><FluidReadError onRetry={onRetry} /></div>;
   return (
-    <div className="flex-1 overflow-y-auto p-6 chronicle-scrollbar">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 chronicle-scrollbar [overflow-wrap:anywhere]">
       {!loading && <BalanceSummary
         intake={summary.intake}
         output={summary.output}
@@ -669,7 +661,7 @@ function FluidHistoryContent({
       <RustV2DeletionNotice visible={rustV2Mode} />
 
       <div className="mt-6">
-        <h3 className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mb-3">
+        <h3 className="text-sm font-medium mb-3">
           {isHistoryToday ? "Today's Entries" : `Entries for ${format(historyDate, 'MMMM d, yyyy')}`}
           {rustV2Mode ? ' (UTC)' : ''}
         </h3>
@@ -707,7 +699,7 @@ function FluidHistoryContent({
 
 function FluidHistoryFooter({ count, onClose }) {
   return (
-    <footer className="px-6 py-4 border-t border-border bg-card">
+    <footer className="px-4 py-3 sm:px-5 border-t border-border bg-card">
       <div className="flex items-center justify-between">
         <p className="font-mono text-xs text-muted-foreground">
           {count} {count === 1 ? 'entry' : 'entries'}
@@ -716,7 +708,7 @@ function FluidHistoryFooter({ count, onClose }) {
           variant="outline"
           size="sm"
           onClick={onClose}
-          className="font-mono text-xs"
+          className="pointer-coarse:min-h-10"
         >
           Close
         </Button>

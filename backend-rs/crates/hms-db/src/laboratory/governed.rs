@@ -3,7 +3,9 @@ use super::*;
 use crate::care::lifecycle::{self, CareActor};
 use hms_domain::care::VisitStatus;
 use hms_domain::deployment::{FeatureKey, PermissionCode};
-use hms_domain::laboratory::{LabOrderDetail, LabOrderPanelSelection, LabOrderSelectedPanel};
+use hms_domain::laboratory::{
+    LabOrderDetail, LabOrderPanelSelection, LabOrderSelectedPanel, LabPatientContext,
+};
 use serde::Deserialize;
 use sqlx::Transaction;
 
@@ -172,6 +174,13 @@ struct OrderedPanelSnapshot {
     panels: Vec<LabOrderSelectedPanel>,
 }
 
+#[derive(FromRow)]
+struct OrderClinicalDetail {
+    clinical_notes: Option<String>,
+    selected_panels: Option<Json<OrderedPanelSnapshot>>,
+    patient_context: Json<LabPatientContext>,
+}
+
 pub async fn get_order_detail_authorized(
     pool: &PgPool,
     mut actor: CareActor,
@@ -211,14 +220,57 @@ pub async fn get_order_detail_authorized(
     if visibility.is_none() {
         return Err(lifecycle::CareLifecycleError::Unavailable.into());
     }
-    let row: Option<(Option<String>, Option<Json<OrderedPanelSnapshot>>)> =
+    // Project only what the lab needs for this order. Restrict previous results
+    // to the same patient, a valid original specimen and both exact test links.
+    let row: Option<OrderClinicalDetail> =
         hms_observability::observe_db_query(
             "laboratory.order.clinical_detail",
             sqlx::query_as(
                 r#"
-            SELECT o.clinical_notes, o.selected_panels
+            SELECT o.clinical_notes, o.selected_panels,
+                   jsonb_build_object(
+                       'patient_name', concat_ws(' ',p.first_name,p.last_name),
+                       'date_of_birth', p.date_of_birth,
+                       'sex', p.sex,
+                       'ward_name', w.name,
+                       'bed_number', b.bed_code,
+                       'clinic_name', c.name,
+                       'ordering_clinician', u.display_name,
+                       'prior_results', COALESCE((
+                           SELECT jsonb_agg(prior ORDER BY prior.test_id)
+                           FROM (
+                               SELECT DISTINCT ON (r.test_id)
+                                      r.test_id, r.value, r.unit, r.verified_at
+                               FROM lab_results r
+                               JOIN lab_tests t ON t.id=r.test_id AND t.facility_id=r.facility_id
+                               JOIN lab_order_tests requested
+                                 ON requested.order_id=o.id AND requested.test_id=r.test_id
+                               JOIN lab_orders original
+                                 ON original.id=r.order_id AND original.facility_id=r.facility_id
+                                AND original.patient_id=r.patient_id AND original.status<>'cancelled'
+                               JOIN lab_order_tests ordered
+                                 ON ordered.order_id=original.id AND ordered.test_id=r.test_id
+                               JOIN lab_specimens s
+                                 ON s.id=r.specimen_id AND s.order_id=r.order_id
+                                AND s.facility_id=r.facility_id AND s.patient_id=r.patient_id
+                                AND s.status='received'
+                               WHERE r.facility_id=o.facility_id AND r.patient_id=o.patient_id
+                                 AND r.order_id<>o.id AND r.status='verified'
+                                 AND r.verified_at<o.ordered_at
+                               ORDER BY r.test_id, r.verified_at DESC, r.id DESC
+                           ) prior
+                       ), '[]'::jsonb)
+                   ) AS patient_context
             FROM lab_orders o
             JOIN patients p ON p.id=o.patient_id AND p.facility_id=o.facility_id
+            LEFT JOIN users u ON u.id=o.ordered_by_user_id AND u.facility_id=o.facility_id
+            LEFT JOIN admission_cases a ON a.facility_id=o.facility_id AND a.patient_id=o.patient_id
+                                      AND a.status IN ('admitted','discharge_pending')
+            LEFT JOIN wards w ON w.id=a.ward_id AND w.facility_id=o.facility_id
+            LEFT JOIN beds b ON b.id=a.bed_id AND b.ward_id=w.id AND b.facility_id=o.facility_id
+            LEFT JOIN visits v ON v.id=o.visit_id AND v.facility_id=o.facility_id
+                              AND v.patient_id=o.patient_id AND a.id IS NULL
+            LEFT JOIN clinics c ON c.id=v.clinic_id AND c.facility_id=o.facility_id
             WHERE o.facility_id=$1 AND o.id=$2 AND o.patient_id=$3
             FOR SHARE OF o, p
             "#,
@@ -231,21 +283,20 @@ pub async fn get_order_detail_authorized(
         .await?;
     let result = match row {
         None => None,
-        Some((clinical_notes, panels)) => {
-            fetch_order_by_id(&mut *tx, facility, order_id, Some(viewer))
-                .await?
-                .map(|order| LabOrderDetail {
-                    order,
-                    clinical_notes,
-                    selected_panels: Some(match panels {
-                        None => LabOrderPanelSelection::LegacyUnknown,
-                        Some(Json(snapshot)) => LabOrderPanelSelection::Captured {
-                            test_ids: snapshot.test_ids,
-                            panels: snapshot.panels,
-                        },
-                    }),
-                })
-        }
+        Some(detail) => fetch_order_by_id(&mut *tx, facility, order_id, Some(viewer))
+            .await?
+            .map(|order| LabOrderDetail {
+                order,
+                clinical_notes: detail.clinical_notes,
+                patient_context: Some(detail.patient_context.0),
+                selected_panels: Some(match detail.selected_panels {
+                    None => LabOrderPanelSelection::LegacyUnknown,
+                    Some(Json(snapshot)) => LabOrderPanelSelection::Captured {
+                        test_ids: snapshot.test_ids,
+                        panels: snapshot.panels,
+                    },
+                }),
+            }),
     };
     lifecycle::deadline_tx(&mut tx, &actor).await?;
     tx.commit().await?;

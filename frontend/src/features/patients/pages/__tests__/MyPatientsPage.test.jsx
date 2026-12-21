@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -61,7 +61,10 @@ function renderPage() {
   )
 }
 
+const previousRuntime = window.__HMS_RUNTIME_CONFIG__
+
 describe('MyPatientsPage PHI prefetch', () => {
+  afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = previousRuntime })
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -75,7 +78,8 @@ describe('MyPatientsPage PHI prefetch', () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     const { queryByText, getByText } = renderPage()
 
-    expect(getByText('Open Registry')).toBeInTheDocument()
+    expect(getByText('1 context in this list')).toBeInTheDocument()
+    expect(queryByText('Open Registry')).not.toBeInTheDocument()
     expect(queryByText('Add from Registry')).not.toBeInTheDocument()
     expect(queryByText('Remove')).not.toBeInTheDocument()
   })

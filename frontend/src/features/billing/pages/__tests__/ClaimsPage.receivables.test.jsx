@@ -14,14 +14,18 @@ import ClaimsPage from '../ClaimsPage';
 
 const CLAIM_ID = '812dd88d-fc21-4175-a9ec-20b14bc86af9';
 const ACTOR = {
+  role: 'billing',
   id: 'e03faede-3fd2-4568-803e-75faec73276d',
   facilityCode: 'HMS',
-  adminAccess: { capabilities: ['nhis.claim.manage'] },
-  accessContext: { facility_id: '6b26cc23-473f-4838-8fbc-5ee10c32bbc6', active_profile: 'hospital' },
+  adminAccess: { capabilities: ['nhis.claim.manage', 'patient.demographics.view'] },
+  accessContext: { facility_id: '6b26cc23-473f-4838-8fbc-5ee10c32bbc6', active_profile: 'hospital',
+    features: ['billing', 'nhis'], patient_visibility: ['demographics', 'billing'] },
 };
 const claim = {
   id: CLAIM_ID,
   claim_number: 'SYNTHETIC-CLAIM-1',
+  nhis_service_code: 'COVERED-1',
+  clinical_notes: 'Unrelated clinical narrative',
   status: 'submitted',
   amount_minor: 40000,
   currency: 'GHS',
@@ -100,6 +104,10 @@ describe('NHIS receivables for the current selected claim', () => {
     await user.keyboard('{Enter}');
 
     const table = within(await screen.findByRole('grid', { name: 'Claim receivables' }));
+    const panel = screen.getByRole('dialog', { name: 'Claim details' });
+    expect(panel).toHaveTextContent('COVERED-1');
+    expect(panel).not.toHaveTextContent('Unrelated clinical narrative');
+    expect(panel.querySelector('a[href*="chronicle"]')).toBeNull();
     expect(table.getByRole('row', { name: /Payer receivable/ })).toHaveTextContent('312.35');
     expect(table.getByRole('row', { name: /Patient liability/ })).toHaveTextContent('0.00');
     expect(table.getByRole('row', { name: /Written off/ })).toHaveTextContent('87.65');
@@ -129,6 +137,13 @@ describe('NHIS receivables for the current selected claim', () => {
     expect(await screen.findByText('Claim unavailable.')).toBeInTheDocument();
     expect(readClaim).not.toHaveBeenCalled();
     expect(screen.queryByRole('grid', { name: 'Claim receivables' })).not.toBeInTheDocument();
+  });
+
+  it('does not fetch claim details when billing visibility is missing', async () => {
+    mount({ actor: { ...ACTOR, accessContext: { ...ACTOR.accessContext, patient_visibility: ['demographics'] } } });
+    expect(await screen.findByText('Claim unavailable.')).toBeVisible();
+    expect(readClaim).not.toHaveBeenCalled();
+    expect(screen.queryByText('COVERED-1')).not.toBeInTheDocument();
   });
 
   it('never displays a different claim returned by the exact producer', async () => {

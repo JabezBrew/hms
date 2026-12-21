@@ -189,7 +189,7 @@ const DischargePlanningStep = ({ formData = DEFAULT_EMPTY_OBJECT, onChange, cont
         </CardContent>
       </Card>
 
-      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+      <div className="rounded-lg border border-[var(--chronicle-amber-border)] bg-[var(--chronicle-amber-bg)] p-3 text-xs text-[var(--chronicle-amber-foreground)]">
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 size-3.5" />
           <p>Only continue when disposition and discharge time are confirmed with the care team.</p>

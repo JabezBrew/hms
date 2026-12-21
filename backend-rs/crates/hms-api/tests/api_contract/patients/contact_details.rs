@@ -233,6 +233,79 @@ async fn versioned_contact_details_patch_keeps_omissions_and_audits_only_changed
 }
 
 #[tokio::test]
+async fn reception_receives_waiting_status_without_triage_acuity() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let patient = patient_id(&app).await;
+    let id: Uuid = sqlx::query_scalar(
+        "WITH intake AS (
+            INSERT INTO visits (id,facility_id,patient_id,status)
+            VALUES (gen_random_uuid(),$1,$2,'waiting') RETURNING id,facility_id,patient_id
+         )
+         INSERT INTO triage_queue (id,facility_id,visit_id,patient_id,acuity,status)
+         SELECT gen_random_uuid(),facility_id,id,patient_id,'urgent','waiting' FROM intake
+         RETURNING visit_id",
+    )
+    .bind(app.state().facility_id())
+    .bind(patient)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_permission(&app, limited, PermissionCode::PatientDemographicsView).await;
+    grant_test_patient_visibility(&app, limited, PatientDataVisibility::Demographics).await;
+    let path = format!("/api/v2/patients/{patient}/current-contexts");
+    for clinical in [false, true] {
+        if clinical {
+            grant_test_feature(&app, limited, FeatureKey::Encounters).await;
+            grant_test_permission(&app, limited, PermissionCode::ClinicalDocumentationView).await;
+            grant_test_patient_visibility(&app, limited, PatientDataVisibility::FullClinical).await;
+        }
+        let viewer = Actor::login(&app, "limited@hms.local").await;
+        let body = assert_json_status(
+            call(&app, &viewer, Method::GET, &path, None).await,
+            StatusCode::OK,
+        )
+        .await;
+        let row = body["data"]["emergency"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["visit_id"] == json!(id))
+            .expect("current emergency visit");
+        assert_eq!(row["status"], "waiting");
+        assert_eq!(row["acuity"].as_str(), clinical.then_some("urgent"));
+    }
+}
+
+#[tokio::test]
+async fn stock_authority_does_not_open_patient_details_or_current_contexts() {
+    let app = app().await;
+    let pool = app.db_pool().await;
+    let patient = patient_id(&app).await;
+    let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    grant_test_feature(&app, limited, FeatureKey::Inventory).await;
+    grant_test_permission(&app, limited, PermissionCode::InventoryView).await;
+    grant_test_permission(&app, limited, PermissionCode::PatientDemographicsView).await;
+    grant_test_patient_visibility(&app, limited, PatientDataVisibility::Demographics).await;
+    sqlx::query("DELETE FROM user_features WHERE user_id=$1 AND feature_key='patients'")
+        .bind(limited)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stock = Actor::login(&app, "limited@hms.local").await;
+    assert_json_status(
+        call(&app, &stock, Method::GET, "/api/v2/inventory/items", None).await,
+        StatusCode::OK,
+    )
+    .await;
+    for suffix in ["", "/current-contexts", "/contact-details", "/chronicle"] {
+        let path = format!("/api/v2/patients/{patient}{suffix}");
+        assert_forbidden(call(&app, &stock, Method::GET, &path, None).await).await;
+    }
+}
+
+#[tokio::test]
 async fn contact_details_require_current_demographic_visibility_and_stay_facility_scoped() {
     let app = app().await;
     let pool = app.db_pool().await;

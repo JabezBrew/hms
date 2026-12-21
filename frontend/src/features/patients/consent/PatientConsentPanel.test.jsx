@@ -65,6 +65,8 @@ describe('local patient consent', () => {
     renderPanel();
     const dialog = await screen.findByRole('dialog', { name: 'Patient consent' });
     await within(dialog).findByText('No consent records.');
+    expect(dialog).toHaveAttribute('data-chronicle-split');
+    expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull();
     fireEvent.change(within(dialog).getByLabelText('Consent scope'), { target: { value: active.scope } });
     fireEvent.change(within(dialog).getByLabelText('Purpose'), { target: { value: `  ${active.purpose}  ` } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Review consent' }));
@@ -115,6 +117,8 @@ describe('local patient consent', () => {
     stubs.readScope = false;
     view.rerender();
     expect(screen.getByText('Current consent access could not be confirmed.')).toBeVisible();
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('data-chronicle-split');
+    expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeInTheDocument();
     expect(screen.queryByText(active.purpose)).toBeNull();
     expect(screen.queryByText('Synthetic Patient')).toBeNull();
   });

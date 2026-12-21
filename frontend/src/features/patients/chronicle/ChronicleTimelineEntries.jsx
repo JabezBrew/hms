@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Calendar from 'lucide-react/dist/esm/icons/calendar.js';
+import ChevronsUp from 'lucide-react/dist/esm/icons/chevrons-up.js';
 
 import TimelineEntryList from './TimelineEntryList';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
@@ -19,6 +21,7 @@ function Pagination({ query, loadMoreRef, onFetchNextPage }) {
         type="button"
         variant="ghost"
         size="sm"
+        className="pointer-coarse:min-h-10"
         disabled={query.isFetchingNextPage}
         onClick={() => onFetchNextPage({ cancelRefetch: false })}
       >
@@ -63,6 +66,7 @@ function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, exp
     index >= VISIT_PREVIEW && expanded.has(String(visit.id)));
   const [showAll, setShowAll] = useState(false);
   const focusRequested = useRef(false);
+  const heading = useRef(null);
   if (!encounters.length || activeFilter === 'allergy' || activeFilter === 'problem') return null;
   const preview = encounters.length > 40 && !showAll && !hasOlderPanel;
 
@@ -81,7 +85,20 @@ function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, exp
 
   return (
     <section className="mt-3 border-t border-border">
-      <h3 className="pt-3 text-sm font-semibold">Other visits</h3>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 pt-3">
+        <h3 ref={heading} tabIndex={-1} className="text-sm font-semibold">Other visits</h3>
+        {expanded.size > 1 && (
+          <Button type="button" size="sm" variant="ghost" className="px-2 text-primary pointer-coarse:min-h-10"
+            onClick={() => {
+              heading.current?.focus({ preventScroll: true });
+              changeVisits([]);
+            }}
+          >
+            <ChevronsUp aria-hidden="true" className="size-3.5" />
+            Collapse open visits
+          </Button>
+        )}
+      </div>
       <Accordion type="multiple" value={expandedVisits} onValueChange={changeVisits}>
         {(preview ? encounters.slice(0, VISIT_PREVIEW) : encounters).map((encounter, index) => (
           <AccordionItem key={encounter.id} value={String(encounter.id)}>
@@ -101,7 +118,7 @@ function OtherVisits({ groupedByEncounter, patientId, activeFilter, actions, exp
         ))}
       </Accordion>
       {preview && (
-        <Button type="button" variant="ghost" size="sm" onClick={() => {
+        <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={() => {
           focusRequested.current = true;
           setShowAll(true);
         }}>
@@ -117,9 +134,9 @@ function TimelineEmptyState({ searchInput, selectedEncounterId, onClearSearch, o
     <div className="py-3 text-center text-sm text-muted-foreground">
       <p>{searchInput ? 'No entries match your search' : selectedEncounterId
         ? 'No matching entries for this visit' : 'No entries found'}</p>
-      {searchInput && <Button variant="ghost" size="sm" onClick={onClearSearch}>Clear search</Button>}
+      {searchInput && <Button variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={onClearSearch}>Clear search</Button>}
       {!searchInput && selectedEncounterId && (
-        <Button variant="ghost" size="sm" onClick={onViewAllHistory}>View all history</Button>
+        <Button variant="ghost" size="sm" className="pointer-coarse:min-h-10" onClick={onViewAllHistory}>View all history</Button>
       )}
     </div>
   );
@@ -136,8 +153,11 @@ export default function ChronicleTimelineEntries({
   return (
     <div className="relative min-w-0 max-w-full">
       {selectedEncounter && (
-        <div className="mb-3 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span className="font-mono">{formatEncounterDateRange(selectedEncounter)}</span>
+        <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-foreground">
+            <Calendar aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+            {formatEncounterDateRange(selectedEncounter)}
+          </span>
           {selectedEncounter.practitioner_name}
           {selectedEncounter.status && <span className="capitalize">{selectedEncounter.status.replaceAll('-', ' ')}</span>}
         </div>

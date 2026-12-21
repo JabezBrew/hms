@@ -245,3 +245,22 @@ databases remaining and a lowest observed free-space sample of 77.38 GiB.
 - Do not hide failures behind broad helper names like `setup_everything`.
   Helpers should build named clinical states: registered patient, ward bed,
   admission case, lab order, stock item, invoice, or cash session.
+
+## Verify staff workspaces with distinct accounts
+
+Build the matching API and migrator through the shared Cargo guard and build
+the frontend. Start the Docker Compose PostgreSQL service. The role fixture
+uses argon2-cffi from the local `backend/.venv` for disposable password hashes.
+Run from the repository root on the managed Mac.
+
+```bash
+python3 "$HOME/.codex/bin/browser-test.py" -- python3 scripts/test-facility-browser.py --target-dir "$(git config --local hms.cargoTarget)" --roles
+```
+
+Each profile gets a fresh database and eight separate password-only accounts.
+The doctor and nurse have identical grants, features and visibility. The
+runner checks the authenticated identity on login, refresh and profile reads,
+the landing page and menu, recovery from a denied workspace, and navigation
+through Settings on desktop and mobile. Credential inputs
+travel by private pipe. Each browser context is closed and the disposable
+database is dropped after its run. No existing site or account is used.

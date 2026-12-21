@@ -56,9 +56,49 @@ export function observedLabOrder(value) {
   }) };
 }
 
+// Exact order reads and verification share this check before either admits
+// patient context. No worklist or result search is a source of delta values.
+const OPTIONAL_CONTEXT_FIELDS = ['ward_name', 'bed_number', 'clinic_name', 'ordering_clinician'];
+const CONTEXT_FIELDS = new Set(['patient_name', 'date_of_birth', 'sex', 'prior_results', ...OPTIONAL_CONTEXT_FIELDS]);
+const DELTA_FIELDS = new Set(['test_id', 'value', 'unit', 'verified_at']);
+const nullableText = value => value === null || typeof value === 'string';
+
+function predates(verifiedAt, orderedAt) {
+  const difference = Date.parse(verifiedAt) - Date.parse(orderedAt);
+  if (difference !== 0) return difference < 0;
+  // PostgreSQL can distinguish two events in the same millisecond.
+  const fraction = value => (value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0');
+  return fraction(verifiedAt) < fraction(orderedAt);
+}
+
+function checkPatientContext(order) {
+  const context = order.patient_context;
+  if (context == null) return;
+  if (!order.patient_id || !recordedInstant(order.ordered_at)
+    || typeof context.patient_name !== 'string' || typeof context.sex !== 'string'
+    || typeof context.date_of_birth !== 'string' || !recordedInstant(context.date_of_birth + 'T00:00:00Z')
+    || !OPTIONAL_CONTEXT_FIELDS.every(key => nullableText(context[key]))
+    || Object.keys(context).some(key => !CONTEXT_FIELDS.has(key))
+    || !Array.isArray(context.prior_results) || context.prior_results.length > order.order_tests.length) throw observationUnavailable();
+  const remaining = new Set();
+  for (const row of order.order_tests) {
+    if (!row.test_id || row.test_id !== row.test.id) throw observationUnavailable();
+    remaining.add(row.test_id);
+  }
+  for (const result of context.prior_results) {
+    if (typeof result?.test_id !== 'string' || !result.test_id || !remaining.delete(result.test_id)
+      || Object.keys(result).some(key => !DELTA_FIELDS.has(key))
+      || typeof result.value !== 'string' || !nullableText(result.unit)
+      || !recordedInstant(result.verified_at)
+      || !predates(result.verified_at, order.ordered_at)) throw observationUnavailable();
+  }
+}
+
 export function validateLaboratoryResponse(kind, response) {
-  if (kind === 'order') observedLabOrder(response?.data);
-  else if (kind === 'result') observedLabResult(response?.data);
+  if (kind === 'order') {
+    observedLabOrder(response?.data);
+    checkPatientContext(response.data);
+  } else if (kind === 'result') observedLabResult(response?.data);
   else if (kind === 'orders' || kind === 'results') {
     if (!Array.isArray(response?.data)) throw observationUnavailable();
     response.data.forEach(kind === 'orders' ? observedLabOrder : observedLabResult);

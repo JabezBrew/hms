@@ -51,8 +51,8 @@ function buildReferenceSeries(normalizedData, normalRange, referenceLines, theme
   const end = normalizedData[normalizedData.length - 1].timestamp;
   const thresholdLines = [
     ...(normalRange ? [
-      { color: theme.palette[1], label: 'Normal low', value: normalRange.low },
-      { color: theme.palette[1], label: 'Normal high', value: normalRange.high },
+      { color: theme.muted, label: 'Normal low', value: normalRange.low },
+      { color: theme.muted, label: 'Normal high', value: normalRange.high },
     ] : []),
     ...referenceLines,
   ];

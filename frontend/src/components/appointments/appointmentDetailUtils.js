@@ -1,3 +1,4 @@
+import { isScheduled } from '@/features/appointments/components/appointmentStatus';
 import format from 'date-fns/format';
 import parseISO from 'date-fns/parseISO';
 import isValid from 'date-fns/isValid';
@@ -157,12 +158,10 @@ export const getAppointmentDuration = (startDate, endDate) => {
   return `${durationMinutes} minutes`;
 };
 
-export const getAppointmentActionState = (appointment, rustV2Mode) => ({
-  canCancelInRustV2: rustV2Mode
-    && (appointment.v2_status === 'scheduled' || appointment.status === 'booked'),
-  canCheckInInRustV2: rustV2Mode && !TERMINAL_RUST_V2_STATUSES.has(appointment.status),
-  canEditInRustV2: !rustV2Mode
-    || appointment.v2_status === 'scheduled'
-    || appointment.status === 'booked',
+export const getAppointmentActionState = (appointment, rustV2Mode, { canManage, editing }) => ({
+  editing,
+  canCancelInRustV2: rustV2Mode && !editing && canManage && isScheduled(appointment),
+  canCheckInInRustV2: rustV2Mode && !editing && canManage && !TERMINAL_RUST_V2_STATUSES.has(appointment.status),
+  canEditInRustV2: !rustV2Mode || (canManage && isScheduled(appointment)),
   rustV2Mode,
 });

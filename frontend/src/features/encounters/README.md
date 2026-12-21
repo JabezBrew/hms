@@ -3,7 +3,7 @@
 Status: active
 Owner: Frontend/Encounter Workflow
 Last reviewed: 2026-06-06
-Scope: encounters list, create/edit/detail, and encounter workspace.
+Scope: encounter lists, creation, editing, details and handoff to Chronicle.
 
 ## Routes
 
@@ -20,9 +20,10 @@ Scope: encounters list, create/edit/detail, and encounter workspace.
 
 ## Invariants
 
-- Encounter workspace must preserve patient/visit context.
-- Clinical actions from encounters should write into Chronicle-compatible
-  patient clinical records.
+- The workspace compatibility link resolves a fresh authorized encounter and
+  opens its visit in Patient Chronicle for review. Only the clinical-notes link
+  requests a composer, and only for an in-progress visit.
+- Notes, review of systems and prescriptions belong in Chronicle.
 - Encounter lists must be server-paginated and cancellable.
 - Encounter list tabs and type filters must be capability-scoped before
   sending list queries. Do not let `/encounters?tab=emergency`,

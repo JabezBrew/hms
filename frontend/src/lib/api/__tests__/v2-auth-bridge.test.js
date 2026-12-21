@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '../auth';
-import { __resetV2ApiClientForTests } from '../v2/client';
+import { __resetV2ApiClientForTests, configureV2ApiClient } from '../v2/client';
 import { fixtureClock, json, jwtFor, token } from '@/features/auth/__tests__/fixtures';
 
 // Complete current wire fixtures remain synthetic. The actual auth adapter
@@ -38,17 +38,30 @@ describe('Rust V2 auth bridge', () => {
 
   it.each([
     [['system.deployment_capabilities.view'], 'staff'],
-    [['system.deployment_capabilities.view', 'appointment.view', 'patient.demographics.view'], 'doctor'],
+    [['patient.demographics.view'], 'staff'],
+    [['system.deployment_capabilities.view', 'appointment.view', 'patient.demographics.view'], 'receptionist'],
+    [['appointment.manage', 'patient.create', 'encounter.view'], 'receptionist'],
+    [['patient.demographics.view', 'appointment.view', 'clinical_documentation.view'], 'staff'],
+    [['patient.demographics.view', 'appointment.view', 'encounter.manage'], 'doctor'],
     [['admin.staff.manage', 'system.deployment_capabilities.view'], 'admin'],
+    [['admin.authority.manage', 'billing.view'], 'admin'],
+    [['admin.feature_entitlements.manage'], 'admin'],
     [['system.ops.view'], 'admin'],
     [['nursing.task.manage', 'system.deployment_capabilities.view'], 'nurse'],
-    [['pharmacy.medication.manage', 'system.deployment_capabilities.view'], 'pharmacist'],
+    [['nursing.task.manage', 'clinical_documentation.view', 'appointment.view', 'patient.demographics.view'], 'nurse'],
+    [['pharmacy.dispense', 'inventory.manage'], 'pharmacist'],
+    [['inventory.view'], 'store_keeper'],
+    [['inventory.manage', 'patient.demographics.view'], 'store_keeper'],
     [['inventory.item.manage', 'system.deployment_capabilities.view'], 'staff'],
+    [['billing.view', 'patient.demographics.view'], 'billing'],
+    [['billing.manage', 'nhis.claim.manage'], 'billing'],
     [['laboratory.order.manage', 'patient.demographics.view', 'clinical_documentation.manage'], 'doctor'],
     [['encounter.manage', 'laboratory.order.manage'], 'doctor'],
+    [['encounter.manage', 'nursing.task.manage'], 'doctor'],
     [['patient.demographics.view', 'laboratory.order.manage'], 'lab_technician'],
-    [['laboratory.result.verify', 'clinical_documentation.manage', 'laboratory.order.manage'], 'lab_technician'],
-    [['nursing.task.manage', 'clinical_documentation.manage', 'laboratory.order.manage'], 'nurse'],
+    [['laboratory.result.verify', 'laboratory.order.manage'], 'lab_technician'],
+    [['laboratory.result.verify', 'clinical_documentation.manage', 'laboratory.order.manage'], 'doctor'],
+    [['nursing.task.manage', 'clinical_documentation.manage', 'laboratory.order.manage'], 'doctor'],
     [['admin.staff.manage', 'encounter.manage', 'laboratory.order.manage'], 'admin'],
   ])('infers the UI role while preserving the supplied permissions: %j → %s', async (permissions, expectedRole) => {
     fetch.mockResolvedValueOnce(json(loginToken(permissions)));
@@ -56,6 +69,55 @@ describe('Rust V2 auth bridge', () => {
     expect(response.user.user_type).toBe(expectedRole);
     expect(response.user.admin_access.capabilities).toEqual(permissions);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it.each(['admin', 'doctor', 'nurse', 'receptionist', 'lab_technician', 'pharmacist', 'store_keeper', 'billing'])(
+    'keeps the assigned %s workspace at sign-in and profile read with identical multi-department grants',
+    async role => {
+      const permissions = [
+        'admin.staff.manage', 'dashboard.view', 'patient.demographics.view', 'appointment.view',
+        'encounter.manage', 'clinical_documentation.view', 'clinical_documentation.manage',
+        'nursing.task.manage', 'laboratory.result.verify', 'pharmacy.dispense', 'inventory.view', 'billing.view',
+      ];
+      const raw = loginToken(permissions);
+      raw.user.role = role;
+      fetch.mockResolvedValueOnce(json(raw)).mockResolvedValueOnce(json(raw.user));
+      const login = await authApi.login('synthetic@example.test', 'Synthetic current password');
+      configureV2ApiClient({ getAccessToken: () => login.access, getFacilityCode: () => login.user.facility_code });
+      const profile = await authApi.getProfile();
+      for (const user of [login.user, profile]) {
+        expect(user.user_type).toBe(role);
+        expect(user.admin_access.capabilities).toEqual(permissions);
+      }
+      expect(login.access_context.permissions).toEqual(permissions);
+      expect(profile.permissions).toEqual(permissions);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([null, 'automatic', 'unknown', 'admin', 'nurse ', { name: 'nurse' }])(
+    'falls back to current grants for unassigned, invalid or unauthorized admin role %j',
+    async role => {
+      const raw = loginToken(['inventory.view']);
+      raw.user.role = role;
+      fetch.mockResolvedValueOnce(json(raw));
+      const login = await authApi.login('synthetic@example.test', 'Synthetic current password');
+      expect(login.user.user_type).toBe('store_keeper');
+      expect(login.user.admin_access.capabilities).toEqual(['inventory.view']);
+    },
+  );
+
+  it.each(['role', 'user_type'])('respects an explicit clinic nurse %s when grants overlap', async key => {
+    const permissions = ['patient.demographics.view', 'appointment.view', 'clinical_documentation.manage'];
+    const raw = loginToken(permissions);
+    raw.user[key] = 'nurse';
+    raw.user.active_profile = 'clinic';
+    raw.user.features = ['patients', 'appointments', 'encounters'];
+    raw.access_token = jwtFor(raw);
+    raw.user.auth_security.auth_clock = fixtureClock(Date.now(), raw.access_token);
+    fetch.mockResolvedValueOnce(json(raw));
+    const response = await authApi.login('synthetic@example.test', 'Synthetic current password');
+    expect(response.user.user_type).toBe('nurse');
+    expect(response.user.admin_access.capabilities).toEqual(permissions);
   });
   it('logs in through /api/v2 and adapts the Rust envelope to the existing auth context shape', async () => {
     const raw = loginToken(['system.deployment_capabilities.view', 'patient.demographics.view']);
@@ -76,7 +138,7 @@ describe('Rust V2 auth bridge', () => {
       session_idle_expires_at: raw.session_idle_expires_at,
       session_absolute_expires_at: raw.session_absolute_expires_at,
       user: {
-        id: raw.user.id, email: 'owner@hms.local', user_type: 'doctor',
+        id: raw.user.id, email: 'owner@hms.local', user_type: 'staff',
         first_name: 'HMS', last_name: 'Owner', facility_code: 'HMS',
         admin_access: { capabilities: ['system.deployment_capabilities.view', 'patient.demographics.view'] },
       },
@@ -118,6 +180,9 @@ describe('Rust V2 auth bridge', () => {
 
   it.each([
     [['system.deployment_capabilities.view'], 'staff'],
+    [['billing.view'], 'billing'],
+    [['inventory.view'], 'store_keeper'],
+    [['patient.demographics.view', 'appointment.manage'], 'receptionist'],
     [['patient.demographics.view', 'encounter.manage', 'laboratory.order.manage'], 'doctor'],
   ])('loads the current profile through /api/v2/auth/me as %j → %s', async (permissions, expectedRole) => {
     globalThis.fetch.mockResolvedValueOnce(
@@ -172,6 +237,7 @@ describe('Rust V2 auth bridge', () => {
             id: 'user-1',
             email: 'owner@hms.local',
             display_name: 'Updated Owner',
+            role: 'nurse',
             facility_id: 'facility-1',
             facility_code: 'HMS',
             active_profile: 'hospital',
@@ -195,6 +261,8 @@ describe('Rust V2 auth bridge', () => {
     const profile = await authApi.updateProfile({
       first_name: 'Updated',
       last_name: 'Owner',
+      role: 'admin',
+      workspace_role: 'admin',
     }, { signal });
 
     expect(globalThis.fetch).toHaveBeenCalledWith(
@@ -210,6 +278,7 @@ describe('Rust V2 auth bridge', () => {
     );
     expect(profile).toMatchObject({
       id: 'user-1',
+      user_type: 'nurse',
       first_name: 'Updated',
       last_name: 'Owner',
       facility_code: 'HMS',

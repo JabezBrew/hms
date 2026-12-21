@@ -1091,7 +1091,8 @@ problem_codes
 allergies
 prescriptions
 medication_courses
-chart_templates
+configured_chart_assignments
+configured_chart_observations
 chart_entries
 vital_signs
 nursing_tasks
@@ -1959,7 +1960,7 @@ NHIS claim settings where applicable
 lab catalog
 inventory catalog
 pharmacy catalog
-note/chart templates
+note templates
 dashboard defaults
 ```
 

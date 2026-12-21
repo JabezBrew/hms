@@ -1,4 +1,5 @@
 import { taskRoutingKnown } from '@/features/nursing/records/taskRouting';
+import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js';
 import { useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,6 +11,7 @@ import { userHasCapability } from '@/shared/lib/access';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 import { useChronicleIntent } from '@/features/patients/hooks/useChronicleIntent';
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
+import { TableViewport } from '@/components/ui/TableViewport';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useWardBoardPatient } from '@/features/ward-board/hooks';
@@ -39,9 +41,9 @@ import {
 } from './wardBoardUtils';
 
 const ACK_STYLES = {
-  acked: 'font-mono text-[10px] text-sky-600',
-  unacked: 'font-mono text-[10px] text-rose-700 dark:text-rose-300',
-  seen: 'font-mono text-[10px] text-muted-foreground',
+  acked: 'font-mono text-xs text-[var(--chronicle-sky-foreground)]',
+  unacked: 'font-mono text-xs text-[var(--chronicle-rose-foreground)]',
+  seen: 'font-mono text-xs text-muted-foreground',
 };
 
 const PATIENT_CHRONICLE_QUICK_ACTIONS = [
@@ -78,12 +80,12 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
     );
   }
   return (
-    <div className="space-y-3"><div className="overflow-x-auto">
-      <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+    <div className="space-y-3"><TableViewport stickyColumn={2} className="overflow-x-auto">
+      <table aria-label="Nursing tasks" className="w-full min-w-[600px] border-collapse text-left text-xs">
         <thead>
           <tr className="border-b border-border bg-muted/30">
             {(rust ? ['Category', 'Task / Action', 'Owner', 'Due', 'Status', 'Actions'] : ['Category', 'Task / Action', 'Priority', 'Owner', 'Due', 'Status', 'Ack', 'Actions']).map((h) => (
-              <th key={h} className="px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+              <th key={h} className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
                 {h}
               </th>
             ))}
@@ -104,22 +106,22 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
                 key={task?.id ?? task?.task_id ?? index}
                 className={cn(
                   'border-b border-border/50 transition-colors last:border-0',
-                  isOverdue ? 'bg-rose-50/40 dark:bg-rose-950/10' : 'hover:bg-muted/30'
+                  isOverdue ? 'bg-destructive/5' : 'hover:bg-muted/30'
                 )}
               >
                 <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">
                   {getTaskCategory(task) ?? '—'}
                 </td>
-                <td className="px-3 py-2">
+                <th scope="row" className="px-3 py-2 font-normal">
                   <span className="text-sm font-medium text-foreground">{getTaskTitle(task)}</span>
                   {!routingKnown && <p className="mt-1 text-xs text-muted-foreground">Task routing could not be confirmed. Refresh before a decision.</p>}
                   {movedFromOrigin && <p className="mt-1 text-xs text-muted-foreground">{earlierWard ? 'Origin and responsibility wards differ.' : 'Created in another ward. Responsibility is now in this ward.'}</p>}
                   {earlierWard && <p className="mt-1 text-xs text-muted-foreground">Responsibility is in another ward</p>}
-                </td>
+                </th>
                 {!rust && <td className="px-3 py-2">
                   <Badge
                     variant="outline"
-                    className={cn('font-mono text-[10px] capitalize', URGENCY_STYLES[priority] ?? URGENCY_STYLES.pending)}
+                    className={cn('font-mono text-xs capitalize', URGENCY_STYLES[priority] ?? URGENCY_STYLES.pending)}
                   >
                     {priority}
                   </Badge>
@@ -128,15 +130,15 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
                   {getTaskOwner(task) ?? '—'}
                 </td>
                 <td className="px-3 py-2">
-                  <span className={cn('font-mono text-[11px]', isOverdue ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
+                  <span className={cn('font-mono text-[11px]', isOverdue ? 'text-[var(--chronicle-rose-foreground)]' : 'text-muted-foreground')}>
                     {formatTime(task?.due_at ?? task?.due_time ?? task?.target_time) ?? '—'}
-                    {isOverdue ? <span className="ml-1 block text-[10px] font-medium">Overdue</span> : null}
+                    {isOverdue ? <span className="ml-1 block text-xs font-medium">Overdue</span> : null}
                   </span>
                 </td>
                 <td className="px-3 py-2">
                   <Badge
                     variant="outline"
-                    className={cn('font-mono text-[10px] capitalize', TASK_STATUS_STYLES[status] ?? TASK_STATUS_STYLES.pending)}
+                    className={cn('font-mono text-xs capitalize', TASK_STATUS_STYLES[status] ?? TASK_STATUS_STYLES.pending)}
                   >
                     {status}
                   </Badge>
@@ -163,7 +165,7 @@ function TaskTable({ tasks, patientId, currentWardId, onTaskAction, pendingActio
           })}
         </tbody>
       </table>
-    </div>{pages > 1 && <nav aria-label="Nursing task pages" className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{(page - 1) * 8 + 1}–{Math.min(page * 8, tasks.length)} of {tasks.length} visible tasks</p><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous tasks</Button><Button variant="outline" size="sm" disabled={page === pages} onClick={() => setPage(page + 1)}>Next tasks</Button></div></nav>}</div>
+    </TableViewport>{pages > 1 && <nav aria-label="Nursing task pages" className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{(page - 1) * 8 + 1}–{Math.min(page * 8, tasks.length)} of {tasks.length} visible tasks</p><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous tasks</Button><Button variant="outline" size="sm" disabled={page === pages} onClick={() => setPage(page + 1)}>Next tasks</Button></div></nav>}</div>
   );
 }
 
@@ -175,6 +177,7 @@ function SignalCard({ label, value, meta, tone = 'info' }) {
       <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">{value}</p>
       {meta ? (
         <Badge variant="outline" className={cn('mt-1 max-w-full whitespace-normal rounded-md px-1.5 text-[11px]', toneClassName)}>
+          {tone === 'critical' && <AlertTriangle aria-hidden="true" />}
           {meta}
         </Badge>
       ) : null}
@@ -194,7 +197,7 @@ function BoardSignals({ patient }) {
   const lastObs = patient?.last_vitals_recorded_at ?? patient?.last_obs_at;
 
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border @[38rem]/signals:grid-cols-4 [&>div:last-child]:col-span-2">
+    <div className="grid grid-cols-2 gap-px border-y border-border bg-border @[38rem]/signals:grid-cols-4 [&>div:last-child]:col-span-2">
       <SignalCard
         label="Nursing alerts"
         value={activeAlerts}
@@ -250,7 +253,13 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
     && isRustV2ApiMode() && canReviewNursingRelease(user)
     ? { admissionId, wardId: patient.ward_id, caseId: patient.discharge_case_id }
     : null;
-  const { data, isLoading, isError, error } = useWardBoardPatient(patientId, { admissionId, enabled: canReadTasks });
+  const { data, isLoading, isError: readFailed, error } = useWardBoardPatient(patientId, { admissionId, enabled: canReadTasks });
+  // A late response from the adjacent row must never supply shortcuts or tasks.
+  const detailAdmission = data?.admission_case_id ?? data?.admission_id;
+  const isError = canReadTasks && (readFailed ||
+    (data?.patient_id != null && data.patient_id !== patientId)
+    || (detailAdmission != null && admissionId != null && detailAdmission !== admissionId)
+  );
   const detail = canReadTasks && !isError && data && typeof data === 'object' ? { ...patient, ...data } : patient;
   const canWarm = !isError && !isLoading && detail?.patient_id === patient?.patient_id;
   const chronicleIntent = useChronicleIntent(patient?.patient_id, canWarm, { patientAlias: true });
@@ -258,7 +267,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
   const tasks = canReadTasks && !isError ? getPatientTasks(detail) : [];
 
   return (
-    <div className="bg-background">
+    <div className="bg-card">
       {isLoading ? (
         <div className="space-y-2 p-4">
           <Skeleton className="h-8 w-full rounded" />
@@ -268,9 +277,9 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
       ) : null}
 
       {isError ? (
-        <div className="px-4 py-3 font-mono text-xs text-rose-700 dark:text-rose-300">
-          {error?.message || 'Unable to load patient board details.'}
-        </div>
+        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+          {readFailed && error?.message ? error.message : 'Unable to confirm tasks for this patient. Refresh the board and try again.'}
+        </p>
       ) : null}
 
       {!isLoading ? (
@@ -284,7 +293,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
                 <Link
                   {...chronicleIntent}
                   to={patientChronicleHref(detail)}
-                  className="flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+                  className="flex min-h-8 pointer-coarse:min-h-10 items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
                 >
                   Patient Chronicle
                   <ExternalLink className="size-3" aria-hidden="true" />
@@ -301,7 +310,7 @@ export function ExpandedPatientDetailPanel({ patient, onTaskAction, pendingActio
                     key={item.action}
                     {...chronicleIntent}
                     to={patientChronicleActionHref(detail, item.action)}
-                    className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+                    className="inline-flex min-h-8 pointer-coarse:min-h-10 items-center rounded-md border border-input bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
                   >
                     {item.label}
                   </Link>

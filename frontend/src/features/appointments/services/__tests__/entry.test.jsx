@@ -1,11 +1,11 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { userCanAccess } from '@/shared/lib/access';
 import { renderRoutes } from '@/app/routes/renderRoutes';
-import { ROUTE_LAYOUTS, SIDEBARS } from '@/app/routes/routeTypes';
+import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes';
 import BookableServicesPanel from '../../components/BookableServicesPanel';
 import ScheduleRoute from '../../pages/AppointmentsPage';
 import { actor, service } from './fixtures';
@@ -95,19 +95,38 @@ it('keeps automation settings available to an authority administrator without bo
   expect(userCanAccess(actor, automation)).toBe(false);
 });
 
-it('matches the Rust Schedule link to current authority and the appointment feature', async () => {
+it('keeps Services inside the scheduling workspace and hides it from unrelated sidebars', async () => {
   const { resolveSidebarSections } = await import('@/components/layout/sidebar');
-  const walk = items => items.flatMap(item => [item.href, ...walk(item.children || [])]);
-  const appointmentLinks = (user, enabled) => resolveSidebarSections({ sidebar: SIDEBARS.GLOBAL, user, enabledFeatures: { appointments: enabled }, inboxCount: 0, location: { pathname: '/' }, params: {} })
-    .flatMap(section => walk(section.items)).filter(href => href?.startsWith('/appointments'));
-  expect(appointmentLinks(actor, true)).toEqual(['/appointments', '/appointments/services']);
-  expect(appointmentLinks(actor, undefined)).toEqual(['/appointments']);
-  expect(appointmentLinks({ ...actor, role: 'doctor', adminAccess: { capabilities: [] } }, true)).toEqual([]);
-  expect(appointmentLinks(actor, false)).toEqual([]);
-  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' };
-  expect(appointmentLinks({ role: 'doctor' }, true)).toContain('/appointments');
-  expect(appointmentLinks(actor, true)).not.toContain('/appointments');
+  const appointmentLinks = (user, enabled) => resolveSidebarSections({
+    user, enabledFeatures: { appointments: enabled }, location: { pathname: '/' },
+  }).flatMap(section => section.items.map(item => item.href)).filter(href => href?.startsWith('/appointments'));
+  const scheduler = { ...actor, role: 'receptionist' };
+  expect(appointmentLinks(scheduler, true)).toEqual(['/appointments']);
+  expect(appointmentLinks(actor, true)).toEqual([]);
+  expect(appointmentLinks({ ...scheduler, adminAccess: { capabilities: [] } }, true)).toEqual([]);
+  expect(appointmentLinks(scheduler, false)).toEqual([]);
 });
 it('guards the direct Rust Host before legacy mutation or directory hooks mount', async () => { render(<AuthContext.Provider value={{ user: { ...actor, role: 'admin', adminAccess: { capabilities: [] } } }}><MemoryRouter><BookableServicesPanel services={[service]} /></MemoryRouter></AuthContext.Provider>); await screen.findByText('Bookable service administration unavailable'); expect(hooks.legacy).not.toHaveBeenCalled(); expect(screen.queryByText(service.name)).not.toBeInTheDocument(); });
 it('redirects the exact legacy Services tab URL before unrelated Schedule queries mount', async () => { render(<MemoryRouter initialEntries={['/appointments?tab=services']}><Routes><Route path="/appointments" element={<ScheduleRoute />} /><Route path="/appointments/services" element={<p>Independent service entry</p>} /></Routes></MemoryRouter>); await screen.findByText('Independent service entry'); expect(hooks.unrelated).not.toHaveBeenCalled(); expect(hooks.legacy).not.toHaveBeenCalled(); });
 it('preserves the Django role route and supplied legacy form without Rust administration', async () => { window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'django' }; const { bookableServiceRouteAccess } = await import('../access'); expect(userCanAccess({ role: 'doctor' }, bookableServiceRouteAccess())).toBe(true); render(<BookableServicesPanel services={[service]} />); await screen.findByRole('button', { name: 'Add Service' }); expect(screen.getByText(service.name)).toBeInTheDocument(); expect(hooks.legacy).toHaveBeenCalledTimes(1); });
+
+
+it('redirects a legacy booking link to the canonical form while retaining booking context', async () => {
+  const alias = (await routes()).find(route => route.path === '/appointments/new');
+  const { component: Guard, props } = alias;
+  function BookingLocation() {
+    const { search, state } = useLocation();
+    return <p>{search === '?slot=synthetic' && state?.origin === 'test' ? 'Booking context retained' : 'Missing context'}</p>;
+  }
+  render(
+    <AuthContext.Provider value={{ user: actor }}>
+      <MemoryRouter initialEntries={[{ pathname: alias.path, search: '?slot=synthetic', state: { origin: 'test' } }]}>
+        <Routes>
+          <Route path={alias.path} element={<Guard {...props} />} />
+          <Route path="/appointments/create" element={<BookingLocation />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthContext.Provider>,
+  );
+  expect(await screen.findByText('Booking context retained')).toBeVisible();
+});

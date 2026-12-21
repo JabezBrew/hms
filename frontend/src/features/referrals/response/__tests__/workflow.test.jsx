@@ -50,6 +50,22 @@ function mount(initial = {}) {
 const events = () => userEvent.setup();
 async function edit(ev) { await ev.click(await screen.findByRole('button', { name: 'Draft or complete response' })); fireEvent.change(screen.getByLabelText('Specialist notes'), { target: { value: revision.specialist_notes } }); fireEvent.change(screen.getByLabelText('Recommendations'), { target: { value: revision.recommendations } }); }
 async function review(ev, action = 'draft') { await ev.click(screen.getByRole('button', { name: action === 'draft' ? 'Review draft save' : 'Review referral completion' })); await screen.findByRole('region', { name: 'Review referral response' }); expect(screen.getByRole('button', { name: /^(Save response draft|Complete referral)$/ })).toHaveClass('whitespace-normal', 'max-w-full'); await ev.click(screen.getByLabelText(/I confirmed this patient and referral/)); }
+it('keeps an unsaved response interactive beside the chart without closing on chart Escape', async () => {
+  mount();
+  const ev = events();
+  await edit(ev);
+  const panel = screen.getByRole('dialog', { name: 'Referral response' });
+  expect(panel).toHaveAttribute('data-chronicle-split');
+  expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull();
+  const chart = render(<button type="button">Expand history</button>);
+  const expand = chart.getByRole('button', { name: 'Expand history' });
+  await ev.click(expand);
+  await ev.keyboard('{Escape}');
+  expect(expand).toHaveFocus();
+  expect(screen.getByLabelText('Specialist notes')).toHaveValue(revision.specialist_notes);
+  expect(writes).toHaveLength(0);
+});
+
 it('uses actual retained Host and generated command to save a reviewed exact draft without completing', async () => {
   mount(); const ev = events(); await edit(ev); expect(writes).toHaveLength(0); await review(ev); await ev.click(screen.getByRole('button', { name: 'Save response draft', exact: true })); await screen.findByText('Original saved response · version 1'); expect(writes).toHaveLength(1); expect(writes[0].payload.operation).toBe('save_draft'); expect(writes[0].payload.specialist_notes).toBe(revision.specialist_notes); expect(current.status).toBe('accepted'); expect(getWriteUncertaintySnapshot().entries).toHaveLength(0);
 });

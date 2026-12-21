@@ -6,8 +6,18 @@ import { toast } from 'sonner';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 import PaymentsPage from '../PaymentsPage';
 
-const { payments } = vi.hoisted(() => ({ payments: vi.fn() }));
-vi.mock('@/features/billing/hooks', () => ({ usePayments: payments }));
+const { payments, insurance, invoices, actor } = vi.hoisted(() => ({
+  payments: vi.fn(), insurance: vi.fn(), invoices: vi.fn(),
+  actor: {
+    id: 'cashier', role: 'billing',
+    accessContext: { active_profile: 'hospital', facility_id: 'facility', features: ['patients', 'billing'] },
+    adminAccess: { capabilities: ['patient.demographics.view', 'billing.view'] },
+  },
+}));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: actor }) }));
+vi.mock('@/features/billing/hooks', () => ({
+  usePayments: payments, usePatientInsurance: insurance, usePatientInvoices: invoices,
+}));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 const payment = {
@@ -29,6 +39,7 @@ function renderHistory() {
 
 describe('Payment History', () => {
   beforeEach(() => {
+    actor.accessContext.patient_visibility = ['demographics', 'billing'];
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost:8080/api/v2' };
     __resetV2ApiClientForTests();
     configureV2ApiClient({ getAccessToken: () => 'test', getFacilityCode: () => 'HMS' });
@@ -43,6 +54,45 @@ describe('Payment History', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.clearAllMocks();
+  });
+
+  it('keeps patient context in the payment panel and discards mismatched and unrelated fields', async () => {
+    const patientId = 'private-id';
+    const unrelated = { clinical_notes: 'Private clinical note', allergies: 'Private allergy', phone: 'Private contact' };
+    payments.mockReturnValue({ data: { results: [{ ...payment, patient_id: patientId, ...unrelated }] } });
+    insurance.mockReturnValue({ data: { results: [{ id: 'plan', patient_id: patientId, policy_number: 'Policy-A', member_id: 'Member-A', ...unrelated }] } });
+    invoices.mockReturnValue({ data: [{ id: 'inv', patient_id: 'other-id', invoice_number: 'Other invoice' }] });
+    const { rerender } = renderHistory();
+    expect(insurance).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'TEST-1' }));
+    const panel = screen.getByRole('dialog', { name: 'Payment details' });
+    expect(panel).toHaveTextContent('Policy-A');
+    expect(panel).toHaveTextContent('Member-A');
+    expect(panel).toHaveTextContent('Recent invoice balances unavailable');
+    expect(panel).not.toHaveTextContent(/Private|Other invoice/);
+    expect(panel.querySelector('a[href*="patients"]')).toBeNull();
+    expect(document.title).not.toMatch(/TEST-1|Policy-A|Member-A/);
+    expect(insurance).toHaveBeenCalledWith(patientId, { limit: 3, authorization_scope: expect.any(String) });
+    actor.accessContext.patient_visibility = ['demographics'];
+    rerender(<MemoryRouter><PaymentsPage /></MemoryRouter>);
+    expect(screen.queryByText(/Policy-A/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Payment details' })).not.toBeInTheDocument();
+    expect(insurance).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps payment filters and suppresses stale receipts on a failed read', async () => {
+    const { rerender } = renderHistory();
+    const search = screen.getByRole('searchbox');
+    search.focus();
+    expect(screen.getByRole('table', { name: 'Payments' })).toBeVisible();
+    const refetch = vi.fn();
+    payments.mockReturnValue({ error: new Error('internal detail'), data: { results: [payment] }, refetch });
+    rerender(<MemoryRouter><PaymentsPage /></MemoryRouter>);
+    expect(search).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('Payments unavailable');
+    expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
   });
 
   it('renders a usable empty history when no payments match', () => {

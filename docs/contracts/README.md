@@ -67,7 +67,7 @@ Scope: durable Interfaces that code, tests, deploys, and frontend integrations r
   `status`, `acuity`, or `assigned_to_user_id` filters for Emergency, and
   `/api/v2/wards/my-board-context` plus `/api/v2/wards/board` for Inpatient.
 - Staff creation uses `POST /api/v2/admin/staff` with identity, employment,
-  and optional practitioner facts only. The request must not accept
+  optional workspace preference and optional practitioner facts. The request must not accept
   administrator-entered Employee IDs or passwords, and the action requires
   fresh high-risk admin reauthentication. Rust V2 allocates the facility-scoped
   Employee ID server-side and creates a short-lived setup/reset token plus a
@@ -76,6 +76,13 @@ Scope: durable Interfaces that code, tests, deploys, and frontend integrations r
   not be persisted in domain events, audit logs, or response bodies. Forced
   reset tokens must remain unusable until the finalization transaction commits
   session revocation, audit, and token activation.
+- Staff management accepts an optional `workspace_role` when creating or
+  updating a staff record. An omitted or null value leaves the current
+  selection unchanged on update. Sending `automatic` clears it. The staff
+  directory omits the preference. The current user's login, refresh and
+  profile responses include `role` only for an explicit selection at the
+  same facility. No role is accepted as authority for a request. Personal
+  profile edits cannot change the staff preference.
 - The API determines the facility from the installation. Sign-in accepts
   email and password. Public password-reset requests accept email alone.
   Both reject a client-supplied `facility_code`, even when it matches the site.
@@ -169,6 +176,24 @@ dependencies or outstanding work return `feature_dependency_conflict` or
 serialize on the facility row. See `service_shutdown`,
 `admin_contract::cases::feature_` and `facility_journeys` for the regression
 tests across both starting configurations.
+
+### Built-in monitoring charts
+
+Patient Chronicle uses `/api/v2/patients/{patient_id}/clinical/configured-charts`
+for plans, observations, trends and command receipts. The server accepts only
+compiled chart identifiers at version 1 for new plans. A plan targets one
+current encounter or admission and has an `interval_minutes` value of 0
+(as needed), 15, 30, 60, 120, 240, 360, 480, 720 or 1440. A second active or
+paused plan for the same chart and context conflicts. A frequency change
+requires an active plan, its expected version and a fresh command ID.
+Uncertain retries must reuse the original command and payload.
+
+Chart access checks still apply to the patient and admitting ward. A denied
+plan read must not retry automatically. Historical assignments keep their
+immutable schema and receipts. Vital signs, pain, glucose, oxygen and weight
+use `chart-entries` and `observation-rounds`. Fluid balance stays in its
+admission ledger. The plan observation endpoint rejects duplicate recording
+for these six chart types. No template directory or publication API is exposed.
 
 ### Patient Chronicle access
 
@@ -324,7 +349,9 @@ eligibility forward once and guards service writes. Migration 083 links staff
 assignments to service and visibility rights. Verify upgrades from populated
 078 and 081 databases with the `service_shutdown` suite. Migration 084 adds
 the versioned Chronicle access policy. The runtime defaults the requirement to off.
-The runtime requires epoch 084 before accepting work.
+Observation rounds (085), monitoring plans (086) and staff workspace roles
+(087) follow in order. The API and worker require epoch `202612210087` before
+accepting work. The deployment probe still recognises earlier upgrade sources.
 
 Invoice finalization preserves the first finalizer, named reviewer and time
 evidence and emits one finalization event. A valid repeat returns the protected
@@ -850,6 +877,15 @@ notification and dashboard reads require their own current permission and
 feature. Unavailable data stays unavailable until a fresh authorized read;
 restoring clock readiness alone cannot revive an earlier result.
 
+The notification bell reads `GET /api/v2/appointments/upcoming` with the
+same appointment and demographic grants as the schedule. The server binds
+facility and practitioner to the authenticated request. A confirmed booking
+is stored as `scheduled`. Only bookings starting strictly after the database
+statement time qualify. The response contains that time as `as_of`, the exact
+`total`, and at most five appointments ordered by `starts_at` then `id`.
+The bell adds the separate recipient-scoped unread Inbox count. Opening an
+appointment does not mark any Inbox message read or change the booking.
+
 Service preparation can be cancelled before submission, including after its
 success lease expires. Actual writes retain the existing close/re-entry lock.
 A current GET denial can conceal its own review through a transport-owned,
@@ -997,13 +1033,35 @@ proof. Configured defaults and memberships remain preserved; unavailable require
 seed definitions cause a whole optional laboratory journey to skip. Retained demo
 clinical evidence refuses reset.
 
-The Rust V2 main Patient Chronicle route accepts the exact current
-`clinical_documentation.view` capability as an alternative to its existing role
-list, without changing legacy, print, or Ward alias admission. The outer feature
-check and protected patient-specific backend access remain authoritative. The
-selected encounter-list admission link wins over a thin same-ID active-context
-object, and unresolved/denied startup cannot automatically rewrite the requested
-visit.
+### Patient workspace boundaries
+
+The Rust V2 UI requires Patients and Encounters, demographics and full clinical
+visibility, and both `patient.demographics.view` and `clinical_documentation.view`
+to open or print Chronicle. A bedside workspace or clinical staff assignment
+is required. An administrator also needs separate clinical management authority.
+Patient-specific relationship, emergency grant and current network checks stay
+on the server. A selected workspace never grants write access. The selected
+encounter-list admission link wins over a thin same-ID active-context object.
+An unresolved or denied startup cannot rewrite the requested visit.
+
+Patient detail and current contexts require the same Patients feature and
+demographic access as the registry. Stock permissions alone do not establish
+registry access. The operational projection withholds triage acuity from
+users without full clinical read authority. Contact, consent and insurance
+reads retain their own checks.
+
+Laboratory order detail can include `patient_context` for authorized laboratory
+or full clinical readers. It includes the most recent verified result strictly
+before the order for each exact ordered test on that patient at that facility.
+Order lists and mutation responses omit this context. Clinical indication text
+belongs to the order. Reading linked problems requires separate clinical access.
+
+The dispensing safety request supplies the selected `prescription_id` to the
+existing pharmacy context endpoint. Only the matching patient's dispensing
+or discharge order can supply order-specific details. The response separates
+active and held medication statuses, reports truncation of either bounded list,
+and omits problems, clinical notes, unrelated laboratory data and charges.
+Missing allergy data and an empty list are distinct states.
 
 ### Patient Chronicle, 16 December 2026
 
@@ -1051,3 +1109,38 @@ Encounter scope preserves patient-wide problems and allergies.
 Dedicated Ward Round writes now return `ward_round_retired` for authorized,
 well-formed requests. Historical reads and original receipts remain protected.
 See [retirement and deployment checks](../v2/ward-round-retirement.md).
+
+### Patient Chronicle observation rounds
+
+`POST /api/v2/patients/{patient_id}/clinical/observation-rounds` accepts a shared
+`measured_at`, optional encounter and visit IDs, and one to twelve distinct
+`readings` with `entry_type`, `value` and optional `unit`. The server checks the
+same patient, care context and write authority as individual chart entries.
+It assigns one UUID and inserts the full set atomically. A second request
+creates a separate round even at the same time. An unconfirmed response
+requires reviewing the chart before another submission.
+
+Each returned chart entry includes `observation_round_id`. The same field
+appears in Chronicle vital summaries and in timeline `data`. Pagination
+continues to use individual event IDs and times. Group readings after
+deduplicating loaded pages. Historical readings with no round ID stay
+separate. The existing single-entry endpoint assigns a new round to each
+write. A nursing vitals submission retains its admission access checks and
+writes the ward record and Chronicle readings in one transaction. The ward
+record ID is the shared observation round ID.
+
+`POST /api/v2/nursing/vitals` accepts up to seven optional
+`additional_observations` alongside at least one core nursing measurement.
+The write receipt confirms these readings. Ward list responses stay compact.
+Read the observations back through Chronicle. The extra types are weight (kg),
+height (cm), blood glucose (mmol/L or mg/dL), pain score (0–10, unit /10),
+clinician-recorded NEWS2, oxygen support and flow (L/min). Flow requires a
+supplemental oxygen device or support type in the same round. No support
+is inferred when the field is absent.
+
+Chronicle startup returns up to five readings per core type and the most recent
+measurement per additional type in `summaries.vitals`, newest first. The bar
+only compares consecutive numeric readings with matching measurement units
+and care context. Blood pressure keeps its systolic and diastolic series.
+BMI is derived only from weight in kg and height in cm with the same round ID.
+The bar shows no inferred NEWS2 score and makes no treatment recommendations.

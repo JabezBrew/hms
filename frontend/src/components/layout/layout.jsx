@@ -1,6 +1,7 @@
 import { OmniBar } from "./OmniBar"
 import { AppSidebar } from "./sidebar"
 import { PageBreadcrumb } from "./PageBreadcrumb"
+import { WorkspaceTabs } from "./WorkspaceTabs"
 import { useMatch } from 'react-router-dom'
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { ReadOnlyBanner } from '@/components/readonly'
@@ -20,7 +21,7 @@ function getSidebarDefaultOpen() {
   return true
 }
 
-export function Layout({ children, sidebar }) {
+export function Layout({ children }) {
   const chart = useMatch('/patients/:id/chronicle')
   const clinical = isRustV2ApiMode() && Boolean(chart)
   return (
@@ -36,7 +37,7 @@ export function Layout({ children, sidebar }) {
         <OmniBar clinical={clinical} />
         <div className={clinical ? 'flex min-h-svh w-full pt-14' : 'flex min-h-svh w-full pt-16'}>
           <Sidebar variant="floating">
-            <AppSidebar sidebar={sidebar} />
+            <AppSidebar />
           </Sidebar>
           <SidebarInset className={clinical ? 'min-w-0 flex-1 bg-transparent md:p-2' : 'bg-transparent p-0 md:p-2 lg:p-3 lg:pl-0 flex-1 min-w-0 flex flex-col'}>
             <main
@@ -47,6 +48,7 @@ export function Layout({ children, sidebar }) {
             >
               <ReadOnlyBanner />
               {!clinical && <PageBreadcrumb />}
+              {!clinical && isRustV2ApiMode() && <WorkspaceTabs />}
               {children}
             </main>
           </SidebarInset>

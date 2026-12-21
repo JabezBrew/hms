@@ -114,6 +114,72 @@ async fn definite_self_refusal(response: axum::response::Response) {
 }
 
 #[tokio::test]
+async fn order_detail_only_projects_the_last_verified_value_for_this_patient_and_exact_test() {
+    let mut f = Fixture::new().await;
+    let patient = f.patient;
+    let test = f.tests[0];
+    let mut last_match = Value::Null;
+    // The fixture creates two tests with identical names and different IDs.
+    // Verify both, repeat the first, then verify it for another patient.
+    for index in 0..3 {
+        if index == 2 {
+            f.patient = [
+                hms_db::provision::PATIENT_ONE_ID,
+                hms_db::provision::PATIENT_TWO_ID,
+            ]
+            .into_iter()
+            .map(Uuid::from_u128)
+            .find(|other| *other != patient)
+            .unwrap();
+        }
+        let (_, specimen) = f.order().await;
+        for &test_id in &f.tests {
+            let result = f.result(specimen, test_id, &f.entrant).await;
+            let verified = ok(api_post_json(
+                f.app.clone(),
+                &f.reviewer,
+                format!("/api/v2/laboratory/results/{result}/verify"),
+                json!({}),
+            )
+            .await)
+            .await;
+            if index == 1 && test_id == test {
+                last_match = verified;
+            }
+        }
+    }
+    f.patient = patient;
+    f.tests.truncate(1);
+    let (_, pending) = f.order().await;
+    let pending_result = f.result(pending, test, &f.entrant).await;
+    let (order, _) = f.order().await;
+    let path = format!("/api/v2/laboratory/orders/{order}");
+    for verify_after_order in [false, true] {
+        if verify_after_order {
+            ok(api_post_json(
+                f.app.clone(),
+                &f.reviewer,
+                format!("/api/v2/laboratory/results/{pending_result}/verify"),
+                json!({}),
+            )
+            .await)
+            .await;
+        }
+        let detail = ok(api_get(f.app.clone(), &f.reviewer, &path).await).await;
+        let prior = &detail["patient_context"]["prior_results"];
+        assert!(
+            prior
+                == &json!([{
+                    "test_id":test,
+                    "value":last_match["value"],
+                    "unit":last_match["unit"],
+                    "verified_at":last_match["verified_at"]
+                }])
+        );
+    }
+}
+
+#[tokio::test]
 async fn router_single_verification_refuses_entrant_and_allows_a_distinct_authorized_reviewer() {
     let f = Fixture::new().await;
     let (_order, specimen) = f.order().await;

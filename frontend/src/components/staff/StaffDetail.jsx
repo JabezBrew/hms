@@ -7,6 +7,7 @@ import format from 'date-fns/format';
 import { toast } from 'sonner';
 
 import { Form } from '@/components/ui/form';
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { staffApi } from '@/features/staff/api';
 import {
   staffKeys,
@@ -71,6 +72,10 @@ const StaffDetail = ({ staff, practitioner, onBack, onDeleted }) => {
         position: data.position || undefined,
         hire_date: data.hire_date ? format(data.hire_date, 'yyyy-MM-dd') : undefined,
       };
+
+      if (isRustV2ApiMode() && data.workspace_role !== editValues.workspace_role) {
+        updateData.workspace_role = data.workspace_role;
+      }
 
       await updateMutation.mutateAsync({ id: staff.id, data: updateData });
 

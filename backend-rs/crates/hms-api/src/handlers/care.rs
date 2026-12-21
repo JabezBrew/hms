@@ -1,5 +1,6 @@
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use hms_domain::care::UpcomingAppointments;
 use hms_domain::care::{
     AppointmentListGetQuery, AppointmentListItem, AppointmentListQuery, AppointmentTypeListItem,
     CancelAppointmentRequest, CareAreaMyWorkResponse, CareTeamAssignment, CheckInVisitRequest,
@@ -119,6 +120,27 @@ pub async fn emergency_intake(
             .care_service()
             .emergency_intake(&user, payload)
             .await?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v2/appointments/upcoming",
+    operation_id = "getUpcomingAppointments",
+    tag = "care",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, description = "Next five scheduled appointments and total for the signed-in practitioner", body = ObjectResponse<UpcomingAppointments>),
+        (status = 401, description = "Authentication required", body = ApiErrorResponse),
+        (status = 403, description = "Permission denied", body = ApiErrorResponse)
+    )
+)]
+pub async fn upcoming_appointments(
+    State(state): State<AppState>,
+    RequestContext(user): RequestContext,
+) -> Result<Json<ObjectResponse<UpcomingAppointments>>, ApiError> {
+    Ok(Json(
+        state.care_service().upcoming_appointments(&user).await?,
     ))
 }
 

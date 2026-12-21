@@ -940,6 +940,10 @@ pub struct PatientVitalsListItem {
     pub pulse: Option<i32>,
     pub respiratory_rate: Option<i32>,
     pub oxygen_saturation: Option<i32>,
+    /// Optional contextual measurements. Included in the write receipt only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_items = 7)]
+    pub additional_observations: Vec<crate::clinical::ObservationReading>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema)]
@@ -971,6 +975,10 @@ pub struct CreatePatientVitalsRequest {
     pub pulse: Option<i32>,
     pub respiratory_rate: Option<i32>,
     pub oxygen_saturation: Option<i32>,
+    /// Optional contextual measurements. Included in the write receipt only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_items = 7)]
+    pub additional_observations: Vec<crate::clinical::ObservationReading>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

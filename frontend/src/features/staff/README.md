@@ -17,6 +17,15 @@ Scope: staff directory, staff creation, and staff profile UI.
 - `/api/v2/admin/staff/:id/*`
 - `/api/v2/admin/practitioners/*`
 
+## Workspace selection
+
+In Rust V2, choose **Staff Profile & Workspace** when creating an account.
+An administrator can change **Workspace** on the staff employment form.
+The choice selects the staff member’s landing page and menu. It grants no
+access. Choose **Automatic** to infer the workspace from current permissions.
+Set an explicit workspace for clinicians with overlapping permissions,
+especially when a Clinic has no inpatient nursing service.
+
 ## Invariants
 
 - Staff management is admin-scoped.

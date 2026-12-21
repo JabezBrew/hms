@@ -182,3 +182,33 @@ describe('FeatureBasedRoute', () => {
     }
   })
 })
+
+it.each([
+  ['pharmacy', { inventory: false, pharmacy: true }, 'Transfers'],
+  ['inventory', { inventory: true, pharmacy: false }, 'Transfers'],
+  ['inventory', { inventory: false, pharmacy: true }, 'Unavailable'],
+  ['pharmacy', { inventory: false, pharmacy: false }, 'Unavailable'],
+])('requires a shared active transfer service for %s with %j', (service, features, expected) => {
+  const previous = window.__HMS_RUNTIME_CONFIG__
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+  try {
+    const user = {
+      adminAccess: { capabilities: ['system.deployment_capabilities.view'] },
+      accessContext: { features: [service] },
+    }
+    useSystemCapabilities.mockReturnValue({ data: { features } })
+    render(
+      <AuthContext.Provider value={{ user }}>
+        <MemoryRouter initialEntries={['/inventory/transfers']}>
+          <Routes>
+            <Route path="/inventory/transfers" element={<FeatureBasedRoute>Transfers</FeatureBasedRoute>} />
+            <Route path="/feature-unavailable" element={<div>Unavailable</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+    expect(screen.getByText(expected)).toBeInTheDocument()
+  } finally {
+    window.__HMS_RUNTIME_CONFIG__ = previous
+  }
+})

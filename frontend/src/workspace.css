@@ -1,6 +1,253 @@
 /* Use the same Tailwind theme and layer order as the public shell.
-   Preflight, the variables and application rules already came from index.css. */
+   The public entry supplies preflight, global variables and base styles. */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
 @import "./theme.css";
+
+/* ============================================
+   OSSAL WORKSPACE SHELL
+   ============================================ */
+
+.hms-workspace-shell {
+  background: var(--surface-page);
+}
+
+/* Work panels share the navigation offset, including portals mounted on body.
+   Chronicle places them in its chart column. Modal sheets retain their backdrop. */
+:where(body:has(.hms-workspace-shell)) [data-slide-over="panel"] {
+  top: 4rem;
+  height: calc(100dvh - 4rem);
+}
+
+.hms-workspace-sheet {
+  background: var(--surface-paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel-token);
+  box-shadow: var(--shadow-card);
+  overflow: clip;
+}
+
+.hms-floating-sidebar-inner {
+  background: var(--sidebar);
+  border: 1px solid var(--surface-paper);
+  border-radius: var(--radius-panel-token);
+  box-shadow: var(--shadow-card);
+}
+
+.dark .hms-floating-sidebar-inner {
+  border-color: var(--sidebar-border);
+}
+
+@media (max-width: 767px) {
+  .hms-workspace-sheet {
+    border-radius: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    box-shadow: none;
+  }
+}
+
+/* ============================================
+   CHRONICLE & MOTION ANIMATIONS
+   ============================================ */
+
+@keyframes chronicle-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chronicle-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes chronicle-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes node-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgb(25 107 91 / 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgb(25 107 91 / 0);
+  }
+}
+
+@keyframes vital-update {
+  0% {
+    background-color: var(--surface-selected);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/* Animation utility classes */
+.animate-chronicle-enter {
+  animation: chronicle-enter 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  /* Render every row immediately, including lists that still set an inline delay. */
+  animation-delay: 0s !important;
+}
+
+.animate-chronicle-fade {
+  animation: chronicle-fade-in 0.24s ease-out both;
+}
+
+.animate-chronicle-scale {
+  animation: chronicle-scale-in 0.24s ease-out both;
+}
+
+.animate-node-pulse {
+  animation: node-pulse 2s ease-in-out 3;
+}
+
+.animate-vital-update {
+  animation: vital-update 1s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-chronicle-enter,
+  .animate-chronicle-fade,
+  .animate-chronicle-scale,
+  .animate-node-pulse,
+  .animate-vital-update {
+    animation: none !important;
+  }
+}
+
+/* ============================================
+   CHRONICLE COMPONENT STYLES
+   ============================================ */
+
+/* Subtle hover tint for worklist cards */
+.chronicle-card-glow {
+  @apply relative transition-colors duration-150;
+}
+
+.chronicle-card-glow::before {
+  content: '';
+  @apply absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 pointer-events-none;
+  background: radial-gradient(
+    520px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgb(25 107 91 / 0.06),
+    transparent 45%
+  );
+}
+
+.chronicle-card-glow:hover::before {
+  @apply opacity-100;
+}
+
+/* Status ribbon for priority indication */
+.status-ribbon {
+  @apply absolute -left-px top-6 bottom-6 w-[3px] rounded-full;
+}
+
+.status-ribbon-critical {
+  background: linear-gradient(
+    to bottom,
+    var(--chronicle-rose),
+    rgb(156 49 94 / 0.45),
+    transparent
+  );
+}
+
+.status-ribbon-warning {
+  background: linear-gradient(
+    to bottom,
+    var(--chronicle-amber),
+    rgb(201 127 23 / 0.45),
+    transparent
+  );
+}
+
+.status-ribbon-stable {
+  background: linear-gradient(
+    to bottom,
+    var(--chronicle-emerald),
+    rgb(34 109 77 / 0.45),
+    transparent
+  );
+}
+
+/* Hairline dividers */
+.divider-gradient {
+  @apply h-px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--border),
+    transparent
+  );
+}
+
+/* Chronicle status badges */
+.badge-chronicle-amber {
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-amber-bg);
+  border-color: var(--chronicle-amber-border);
+  color: var(--chronicle-amber-foreground);
+}
+
+.badge-chronicle-emerald {
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-emerald-bg);
+  border-color: var(--chronicle-emerald-border);
+  color: var(--chronicle-emerald-foreground);
+}
+
+.badge-chronicle-rose {
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-rose-bg);
+  border-color: var(--chronicle-rose-border);
+  color: var(--chronicle-rose-foreground);
+}
+
+.badge-chronicle-sky {
+  @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  background-color: var(--chronicle-sky-bg);
+  border-color: var(--chronicle-sky-border);
+  color: var(--chronicle-sky-foreground);
+}
+
+/* Scrollbar styling */
+.chronicle-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--input) transparent;
+}
+
+.chronicle-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.chronicle-scrollbar::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+
+.chronicle-scrollbar::-webkit-scrollbar-thumb {
+  @apply bg-border rounded-full;
+}
+
+.chronicle-scrollbar::-webkit-scrollbar-thumb:hover {
+  @apply bg-muted-foreground/40;
+}

@@ -16,17 +16,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { TabsContent } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 
-import { isPractitionerUserType, staffRoleOptions } from '../staffForm.utils';
+import { StaffProfileField } from '../StaffProfileField';
+import { isPractitionerUserType } from '../staffForm.utils';
 import { MIN_STAFF_DATE } from './staffFormDate';
 
 export function StaffIdentityStep({ form, currentDate, includePersonalDetails, onUserTypeChange }) {
@@ -135,39 +129,13 @@ export function StaffIdentityStep({ form, currentDate, includePersonalDetails, o
           )}
         />}
 
-        <FormField
+        <StaffProfileField
           control={form.control}
           name="user_type"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel className="text-sm font-medium text-foreground">
-                {includePersonalDetails ? 'User Type' : 'Staff Profile'} <span className="text-rose-500">*</span>
-              </FormLabel>
-              <Select
-                onValueChange={(value) => {
-                  field.onChange(value);
-                  if (!isPractitionerUserType(value)) {
-                    onUserTypeChange(value);
-                  }
-                }}
-                value={field.value}
-              >
-                <FormControl>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder={includePersonalDetails ? 'Select user type' : 'Select staff profile'} />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {staffRoleOptions.map((role) => (
-                    <SelectItem key={role.value} value={role.value}>
-                      {role.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
+          legacy={includePersonalDetails}
+          onChange={(value) => {
+            if (!isPractitionerUserType(value)) onUserTypeChange(value);
+          }}
         />
       </div>
     </TabsContent>

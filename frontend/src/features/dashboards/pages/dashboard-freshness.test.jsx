@@ -8,8 +8,7 @@ import { useShellRealtimeRefresh } from '@/hooks/websocket/useShellRealtimeRefre
 import { doctorDashboardKeys } from '@/hooks/useDoctorDashboard';
 import { v2Api } from '@/lib/api/v2/client';
 import { patchRustDashboardFreshness } from '../hooks/realtimePatchesLiveUpdates';
-import DoctorDashboard from './DoctorDashboard';
-import MyWorkPage from './MyWorkPage';
+import MyWorkPage, { ClinicSnapshot } from './MyWorkPage';
 
 const gate = vi.hoisted(() => ({ canUse: vi.fn(), hasFeatureMap: true, outpatientEncountersEnabled: true }));
 vi.mock('@/features/dashboards/hooks', async () => ({
@@ -21,6 +20,8 @@ const user = {
   id: 'operator', adminAccess: { capabilities: ['dashboard.view', 'nursing.task.manage', 'patient.demographics.view'] },
   accessContext: { features: ['dashboards', 'emergency_encounters', 'emergency', 'patients'], patient_visibility: ['demographics'] },
 };
+vi.mock('@/features/triage/pages/TriagePage', () => ({ TriageQueuePanel: () => null }));
+vi.mock('@/shared/lib/workspaceAccess', () => ({ canAccessPath: () => true }));
 vi.mock('@/hooks/websocket/useRustRealtime', () => ({ useRustRealtime: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ facilityCode: 'TEST', user }) }));
 vi.mock('@/features/auth/useAuthScope', () => ({ useAuthScope: () => 'scope' }));
@@ -72,7 +73,7 @@ it('discovers an emergency row without any socket event on a slow connection', a
   await tick(29_999);
   expect(read).toHaveBeenCalledOnce();
   expect(screen.queryByText('No current items')).toBeInTheDocument();
-  read.mockResolvedValue({ data: { emergency: { waiting_triage: [
+  read.mockResolvedValue({ data: { emergency: { assigned_triage: [
     { id: 'waiting', patient_id: 'synthetic', patient_display_name: 'New triage row' },
   ] } } });
   await tick(2);
@@ -81,7 +82,7 @@ it('discovers an emergency row without any socket event on a slow connection', a
   expect(screen.queryByText('New triage row')).toBeInTheDocument();
 });
 
-it.each([true, false])('shows only a fresh facility count on the doctor dashboard (stale: %s)', async (stale) => {
+it.each([true, false])('shows only a fresh facility count on My Work (stale: %s)', async (stale) => {
   const original = { features: user.accessContext.features, capabilities: user.adminAccess.capabilities };
   user.accessContext.features = [...original.features, 'appointments'];
   user.adminAccess.capabilities = [...original.capabilities, 'appointment.view'];
@@ -90,9 +91,8 @@ it.each([true, false])('shows only a fresh facility count on the doctor dashboar
       data: { metrics: [{ key: 'waiting_visits', value: 4 }] },
       meta: { ...snapshot.meta, is_stale: stale },
     });
-    mount(DoctorDashboard);
+    mount(ClinicSnapshot);
     await tick(100);
-    expect(screen.getByRole('link', { name: 'Open clinics' })).toHaveAttribute('href', '/care-areas/outpatient');
     expect(screen.queryByText('4') !== null).toBe(!stale);
     expect(screen.queryByText(/Waiting count unavailable/) !== null).toBe(stale);
     expect(screen.queryByText(/No upcoming appointments/i)).not.toBeInTheDocument();
@@ -104,7 +104,7 @@ it.each([true, false])('shows only a fresh facility count on the doctor dashboar
 
 it('retains the adaptive doctor snapshot deadline after a projection hint', async () => {
   const read = v2Api.getDashboardSnapshot;
-  mount(DoctorDashboard);
+  mount(ClinicSnapshot);
   await tick(25_000);
   const key = doctorDashboardKeys.dashboard('scope');
   const facility = '10101010-0000-4000-8000-000000000001';
@@ -168,7 +168,7 @@ it('never polls disabled previews', async () => {
 
 it.each([
   ['My Work', MyWorkPage, v2Api.getCareAreaMyWork, 20],
-  ['Doctor', DoctorDashboard, v2Api.getDashboardSnapshot, 5],
+  ['Facility waiting count', ClinicSnapshot, v2Api.getDashboardSnapshot, 5],
 ])('%s bounds 10 minutes of visible 2G polling without realtime', async (page, Page, read, expected) => {
   mount(Page);
   await tick(600_000);
@@ -208,7 +208,7 @@ it('replaces a pre-hint poll, coalesces slow responses and rejects the late tria
   act(refresh);
   expect(next.aborted).toBe(false);
   expect(read).toHaveBeenCalledTimes(3);
-  read.mockResolvedValue({ data: { emergency: { waiting_triage: [
+  read.mockResolvedValue({ data: { emergency: { assigned_triage: [
     { id: 'waiting', patient_id: 'synthetic', patient_display_name: 'Updated assignment' },
   ] } } });
   second.resolve({ data: {} });

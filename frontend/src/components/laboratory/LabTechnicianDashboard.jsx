@@ -15,10 +15,12 @@ import Package from 'lucide-react/dist/esm/icons/package.js';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
 import Play from 'lucide-react/dist/esm/icons/play.js';
 import Beaker from 'lucide-react/dist/esm/icons/beaker.js';
+import { PageState } from '@/shared/components/page/PageState';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/shared/components/page/PageHeader';
 import Droplet from 'lucide-react/dist/esm/icons/droplet.js';
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js';
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,34 +74,10 @@ const ACTION_CONFIG = {
 };
 
 const LAB_TABS = [
-  {
-    id: "ordered",
-    label: "Awaiting Collection",
-    activeColor: "text-rose-700 dark:text-rose-300",
-    indicatorColor: "bg-[oklch(0.65_0.22_15)]",
-    badgeClassName: "badge-chronicle-rose",
-  },
-  {
-    id: "collected",
-    label: "Collected",
-    activeColor: "text-primary",
-    indicatorColor: "bg-primary",
-    badgeClassName: "badge-chronicle-amber",
-  },
-  {
-    id: "processing",
-    label: "Processing",
-    activeColor: "text-sky-700 dark:text-sky-300",
-    indicatorColor: "bg-[oklch(0.70_0.15_230)]",
-    badgeClassName: "badge-chronicle-sky",
-  },
-  {
-    id: "verify",
-    label: "Pending Verification",
-    activeColor: "text-emerald-700 dark:text-emerald-300",
-    indicatorColor: "bg-[oklch(0.70_0.17_155)]",
-    badgeClassName: "badge-chronicle-emerald",
-  },
+  { id: 'ordered', label: 'Awaiting Collection' },
+  { id: 'collected', label: 'Collected' },
+  { id: 'processing', label: 'Processing' },
+  { id: 'verify', label: 'Pending Verification' },
 ];
 const LAB_TAB_VALUES = LAB_TABS.map((tab) => tab.id);
 const processingLabel = () => isRustV2ApiMode() ? "Result Entry" : "Processing";
@@ -172,83 +150,27 @@ function LabWorklistSearch({ searchQuery, onSearchChange }) {
         placeholder="Patient, MRN or order number"
         value={searchQuery}
         onChange={onSearchChange}
-        className="pl-10 h-10 bg-card/50 border-border text-sm placeholder:text-muted-foreground"
+        type="search"
+        className="pl-10"
       />
     </div>
   );
 }
 
-function LabWorklistTabs({ activeTab, orderCounts, onTabChange }) {
+function LabWorklistTabs({ orderCounts }) {
   return (
-    <div role="tablist" aria-label="Lab order status" className="grid grid-cols-2 gap-1 border-b border-border @3xl:grid-cols-4">
-      {LAB_TABS.map((tab) => (
-        <button
+    <TabsList aria-label="Lab order status" className="grid h-auto w-full grid-cols-2 gap-1 @3xl:grid-cols-4">
+      {LAB_TABS.map(tab => (
+        <TabsTrigger
           key={tab.id}
-          type="button"
-          role="tab"
-          id={`tab-${tab.id}`}
-          aria-selected={activeTab === tab.id}
-          aria-controls={`tabpanel-${tab.id}`}
-          onClick={() => onTabChange(tab.id)}
-          className={cn(
-            "relative min-w-0 px-2 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            activeTab === tab.id ? tab.activeColor : "text-muted-foreground hover:text-foreground"
-          )}
+          value={tab.id}
+          className="min-h-10 min-w-0 flex-wrap gap-1 px-2 whitespace-normal [overflow-wrap:anywhere] data-[state=active]:text-primary"
         >
-          <span className="flex flex-wrap items-center justify-center gap-1.5">
-            {tab.id === 'processing' ? processingLabel() : tab.label}
-            <span className={cn(tab.badgeClassName, "px-1.5 py-0.5 text-xs tabular-nums")}>
-              {orderCounts[tab.id]}
-            </span>
-          </span>
-          {activeTab === tab.id && (
-            <span className={cn("absolute bottom-0 left-0 right-0 h-0.5", tab.indicatorColor)} aria-hidden="true" />
-          )}
-        </button>
+          {tab.id === 'processing' ? processingLabel() : tab.label}
+          <span className="text-xs tabular-nums">{orderCounts[tab.id]}</span>
+        </TabsTrigger>
       ))}
-    </div>
-  );
-}
-
-function LabLoadingState() {
-  return (
-    <div className="rounded-xl border border-border bg-card/50 px-4 py-8">
-      <div className="text-center">
-        <p className="font-mono text-xs text-muted-foreground">Loading worklist…</p>
-      </div>
-    </div>
-  );
-}
-
-function LabVerifyEmptyState() {
-  return (
-    <div className="rounded-xl border border-border bg-card/50 px-4 py-8">
-      <div className="text-center">
-        <div className="mx-auto mb-2 flex size-10 items-center justify-center rounded-lg bg-muted/50">
-          <ShieldCheck className="size-6 text-muted-foreground" aria-hidden="true" />
-        </div>
-        <p className="font-display text-xl text-foreground mb-2">No results pending verification</p>
-        <p className="text-sm text-muted-foreground">
-          Entered results awaiting a second technician&apos;s review will appear here
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function LabOrdersEmptyState() {
-  return (
-    <div className="rounded-xl border border-border bg-card/50 px-4 py-8">
-      <div className="text-center">
-        <div className="mx-auto mb-2 flex size-10 items-center justify-center rounded-lg bg-muted/50">
-          <TestTube2 className="size-6 text-muted-foreground" aria-hidden="true" />
-        </div>
-        <p className="font-display text-xl text-foreground mb-2">No orders in this category</p>
-        <p className="text-sm text-muted-foreground">
-          Orders will appear here as they progress through the workflow
-        </p>
-      </div>
-    </div>
+    </TabsList>
   );
 }
 
@@ -259,10 +181,10 @@ function WorklistOrderHeader({ order, showPriority = false }) {
   return (
     <header className="space-y-1 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 className="text-base font-semibold text-foreground">
+        <h2 className="text-base font-semibold text-foreground">
           {showName && <span>{order.patient_name} · </span>}
           <span className="font-mono">MRN: {order.patient_mrn || 'Unavailable'}</span>
-        </h3>
+        </h2>
         {showPriority && (
           <span className={cn(
             "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
@@ -295,7 +217,7 @@ function WorklistOrderHeader({ order, showPriority = false }) {
 function VerificationGroupCard({ group, bulkVerify, verifyingOrderId, onVerifyOrder }) {
   const isVerifying = bulkVerify.isPending && verifyingOrderId === group.id;
   return (
-    <article className="space-y-3 rounded-xl border border-border bg-card/50 p-3 @lg:p-4">
+    <article className="min-w-0 space-y-2 border-b border-border py-3">
       <WorklistOrderHeader order={group} />
       <div className="space-y-1.5">
         <p className="text-xs font-medium text-muted-foreground mb-1.5">
@@ -306,24 +228,22 @@ function VerificationGroupCard({ group, bulkVerify, verifyingOrderId, onVerifyOr
         ))}
       </div>
 
-      <footer className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
+      <footer className="flex flex-wrap items-center justify-between gap-2">
         {isRustV2ApiMode() ? <OrderVerificationAction orderId={group.id} results={group.results} /> : group.canVerify ? (
           <>
-            <span className="font-mono text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               Must be verified by a different technician than the one who entered the results
             </span>
             <Button
               onClick={() => onVerifyOrder(group)}
-              size="sm"
               disabled={isVerifying}
-              className="font-mono text-xs bg-[oklch(0.70_0.17_155)] hover:bg-[oklch(0.65_0.17_155)]"
             >
               <ShieldCheck className="size-3 mr-1.5" />
               {isVerifying ? "Verifying…" : "Verify All"}
             </Button>
           </>
         ) : (
-          <span className="font-mono text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             You entered these results — another technician must verify them.
           </span>
         )}
@@ -343,20 +263,24 @@ function VerificationResultRow({ result }) {
         <span className="font-mono text-sm text-foreground">
           {result.value}{result.unit ? ` ${result.unit}` : ""}
         </span>
-        {result.flag && result.flag !== "normal" && <VerificationResultFlag result={result} />}
+        {(result.is_critical || (result.flag && result.flag !== "normal")) && <VerificationResultFlag result={result} />}
       </span>
     </div>
   );
 }
 
 function VerificationResultFlag({ result }) {
+  const critical = result.is_critical === true
+    || (!result.ordered_definition && ['critical', 'critical_low', 'critical_high'].includes(result.flag));
+  const label = result.ordered_definition
+    ? (critical ? 'Critical' : 'Not assessed')
+    : result.flag_display || result.flag || 'Critical';
   return (
-    <span className={cn(
-      "px-1.5 py-0.5 rounded text-[10px] font-mono uppercase",
-      (result.flag === "critical" || result.flag === "critical_low" || result.flag === "critical_high") && "bg-[oklch(0.65_0.22_15)]/10 text-[oklch(0.65_0.22_15)]",
-      (result.flag === "low" || result.flag === "high" || result.flag === "abnormal") && "bg-primary/10 text-primary"
-    )}>
-      {result.ordered_definition ? (result.is_critical ? 'Critical' : 'Not assessed') : result.flag_display || result.flag}
+    <span className={cn('inline-flex items-center gap-1 text-xs', critical
+      ? 'badge-chronicle-rose font-semibold'
+      : result.ordered_definition ? 'text-muted-foreground' : 'badge-chronicle-amber')}>
+      {critical && <AlertTriangle className="size-4" aria-hidden="true" />}
+      {label}
     </span>
   );
 }
@@ -364,9 +288,9 @@ function VerificationResultFlag({ result }) {
 function LabOrderCard({ order, activeTab, onCollectClick, onActionClick, onEnterResults }) {
   return (
     <article className={cn(
-      "space-y-3 rounded-xl border border-border bg-card/50 p-3 @lg:p-4",
-      order.priority === 'stat' && "border-l-4 border-l-rose-500",
-      order.priority === 'urgent' && "border-l-4 border-l-amber-500"
+      "min-w-0 space-y-2 border-b border-border py-3",
+      order.priority === 'stat' && "border-l-4 border-l-destructive pl-3",
+      order.priority === 'urgent' && "border-l-4 border-l-chronicle-amber pl-3"
     )}>
       <WorklistOrderHeader order={order} showPriority />
       {order.indication && <LabOrderIndication indication={order.indication} />}
@@ -404,7 +328,7 @@ function LabOrderTests({ orderTests }) {
         {orderTests?.map((orderTest) => (
           <div
             key={orderTest.id}
-            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 rounded-md bg-muted/40 px-2 py-1.5 text-sm text-foreground [overflow-wrap:anywhere]"
+            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 text-sm text-foreground [overflow-wrap:anywhere]"
           >
             {orderTest.panel ? (
               <>
@@ -419,7 +343,7 @@ function LabOrderTests({ orderTests }) {
             )}
             <OrderedDefinitionStatus definition={orderTest.test?.ordered_definition} currentLabel={orderTest.test?.name} />
             {orderTest.result && (
-              <CheckCircle2 className="size-3 text-[oklch(0.70_0.17_155)] ml-1" />
+              <CheckCircle2 className="size-3 text-chronicle-emerald ml-1" aria-label="Result entered" />
             )}
           </div>
         ))}
@@ -439,7 +363,7 @@ function LabOrderSpecimens({ specimens }) {
         {specimens.map((specimen) => (
           <span
             key={specimen.id}
-            className="font-mono text-xs text-foreground bg-muted/50 px-2 py-1 rounded"
+            className="min-w-0 font-mono text-xs text-foreground"
           >
             {rust ? `${specimen.specimen_type} · ${specimen.status}` : specimen.barcode_number}
           </span>
@@ -455,32 +379,26 @@ function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEn
   const canEnterResults = rust
     ? orderReadyForResultEntry(order) && resultEntrySpecimens(order).length > 0
     : Boolean(getLegacySpecimenForOrder(order));
-  const stageCopy = activeTab === 'ordered'
-    ? 'Awaiting specimen collection'
-    : !rust && (activeTab === 'collected' ? 'Ready for processing' : 'In progress');
+  const stageCopy = !rust && activeTab !== 'ordered'
+    && (activeTab === 'collected' ? 'Ready for processing' : 'In progress');
 
   return (
-    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+    <footer className="flex flex-wrap items-center justify-between gap-2">
       {stageCopy && <span className="text-xs text-muted-foreground flex items-center gap-1">
         <Clock className="size-3" />
         {stageCopy}
       </span>}
       <div className="ml-auto flex flex-wrap gap-2">
         {activeTab === "ordered" && (
-          <Button
-            onClick={() => onCollectClick(order)}
-            size="sm"
-            className="text-sm"
-          >
+          <Button onClick={() => onCollectClick(order)}>
             <Droplet className="size-3 mr-1.5" />
             Collect Specimen
           </Button>
         )}
         {!rust && activeTab === "collected" && (
           <Button
+            disabled={!onActionClick}
             onClick={() => onActionClick(order, "start")}
-            size="sm"
-            className="font-mono text-xs bg-[oklch(0.70_0.15_230)] hover:bg-[oklch(0.65_0.15_230)]"
           >
             <Play className="size-3 mr-1.5" />
             Start Processing
@@ -489,10 +407,10 @@ function LabOrderActions({ activeTab, order, onCollectClick, onActionClick, onEn
         {rust && resultEntryTab && <SpecimenReceiptAction order={order} />}
         {resultEntryTab && (
           <Button
-            onClick={() => onEnterResults(order)}
+            onClick={() => onEnterResults?.(order)}
+            aria-disabled={!onEnterResults || undefined}
             disabled={!canEnterResults}
-            size="sm"
-            className="font-mono text-xs bg-primary hover:bg-primary/90"
+            className="aria-disabled:bg-muted aria-disabled:text-muted-foreground"
           >
             <Beaker className="size-3 mr-1.5" />
             Enter Results
@@ -510,6 +428,8 @@ function LabWorklistPanel({
   activeTotalCount,
   filteredOrders,
   isActiveLoading,
+  searching,
+  clearSearch,
   verificationGroups,
   bulkVerify,
   verifyingOrderId,
@@ -520,9 +440,17 @@ function LabWorklistPanel({
   onVerifyOrder,
 }) {
   return (
-    <div role="tabpanel" id={`tabpanel-${activeTab}`} aria-labelledby={`tab-${activeTab}`} className="space-y-4">
+    <TabsContent value={activeTab} className="min-w-0">
       {isActiveLoading ? (
-        <LabLoadingState />
+        <PageState variant="loading" title="Loading worklist" fullHeight={false} />
+      ) : !(activeTab === 'verify' ? verificationGroups : filteredOrders).length ? (
+        <PageState
+          variant="empty"
+          fullHeight={false}
+          title={searching ? 'No matches in this category' :
+            activeTab === 'verify' ? 'No results pending verification' : 'No orders in this category'}
+          action={searching && <Button variant="outline" onClick={clearSearch}>Clear search</Button>}
+        />
       ) : activeTab === "verify" ? (
         <VerificationGroupList
           groups={verificationGroups}
@@ -549,7 +477,7 @@ function LabWorklistPanel({
         onPageChange={onPageChange}
         itemLabel={activeTab === "verify" ? "results" : "orders"}
       />
-    </div>
+    </TabsContent>
   );
 }
 
@@ -559,6 +487,7 @@ function WorklistCards({ items, renderItem }) {
     <VirtualizedList
       items={items}
       getItemKey={item => item.id}
+      gap={0}
       estimateSize={230}
       renderItem={renderItem}
     />
@@ -566,7 +495,6 @@ function WorklistCards({ items, renderItem }) {
 }
 
 function VerificationGroupList({ groups, bulkVerify, verifyingOrderId, onVerifyOrder }) {
-  if (groups.length === 0) return <LabVerifyEmptyState />;
   const renderCard = (group) => (
     <VerificationGroupCard
       key={group.id}
@@ -580,7 +508,6 @@ function VerificationGroupList({ groups, bulkVerify, verifyingOrderId, onVerifyO
 }
 
 function LabOrderList({ orders, activeTab, onActionClick, onCollectClick, onEnterResults }) {
-  if (orders.length === 0) return <LabOrdersEmptyState />;
   const renderCard = (order) => (
     <LabOrderCard
       key={order.id}
@@ -646,7 +573,6 @@ function LabActionDialog({
               collectOrder.isPending ||
               startProcessing.isPending
             }
-            className="font-mono text-xs bg-[oklch(0.70_0.15_230)] hover:bg-[oklch(0.65_0.15_230)]"
           >
             {collectOrder.isPending || startProcessing.isPending ? "Processing..." : ACTION_CONFIG[currentAction]?.buttonLabel}
           </Button>
@@ -693,7 +619,7 @@ function LabActionDialogBody({
             placeholder="Scan or enter barcode..."
             value={specimenBarcode}
             onChange={onSpecimenBarcodeChange}
-            className="font-mono bg-background/50 border-border"
+            className="font-mono"
           />
         </div>
       )}
@@ -708,7 +634,7 @@ function LabActionDialogBody({
             placeholder="Any notes about the collection..."
             value={collectionNotes}
             onChange={onCollectionNotesChange}
-            className="min-h-[80px] bg-background/50 border-border"
+            className="min-h-[80px]"
           />
         </div>
       )}
@@ -762,8 +688,8 @@ const LabTechnicianDashboardContent = () => {
     setVerifyPage(1);
   };
 
-  const handleSearchChange = (event) => {
-    setSearchQuery(event.target.value);
+  const handleSearchChange = (value) => {
+    setSearchQuery(value);
     resetWorklistPages();
   };
 
@@ -890,7 +816,6 @@ const LabTechnicianDashboardContent = () => {
       setSelectedOrder(null);
       setCurrentAction(null);
     } catch (error) {
-      console.error("Error performing action:", error);
       toast.error("Action failed", {
         description: error.message || "Please try again",
       });
@@ -924,33 +849,63 @@ const LabTechnicianDashboardContent = () => {
     id, searchPending || tabLoadingMap[id] ? '—' : worklistCount(tabResponseMap[id]),
   ]));
 
-  if (orderedError || collectedError || processingError || verifyError) return <ObservationUnavailable onRetry={() => Promise.all([orderedRefetch(), collectedRefetch(), processingRefetch(), verifyRefetch()])} />;
+  const errors = [orderedError, collectedError, processingError, verifyError].filter(Boolean);
+  // Conceal all selected records on denial, loss of scope or invalid proof.
+  // An unrelated transport failure only replaces the queue.
+  const accessUnconfirmed = errors.some(error => error.code !== 'laboratory_list_temporarily_unavailable');
+  useEffect(() => {
+    if (!accessUnconfirmed) return;
+    setResultEntryOpen(false);
+    setSelectedOrder(null);
+    setOrderToCollect(null);
+    setCollectDialogOpen(false);
+    setActionDialogOpen(false);
+    setSpecimenBarcode('');
+    setCollectionNotes('');
+  }, [accessUnconfirmed]);
+  const retry = () => Promise.all([orderedRefetch(), collectedRefetch(), processingRefetch(), verifyRefetch()]);
+  if (accessUnconfirmed) {
+    return (
+      <div className="space-y-3 px-4 py-4 sm:px-6">
+        <PageHeader title="Laboratory Worklist" wrap={false} />
+        <ObservationUnavailable onRetry={retry} />
+      </div>
+    );
+  }
 
   return (
-    <div className="@container min-w-0 space-y-3 p-4 sm:px-6">
-      <PageHeader title="Laboratory Worklist" wrap={false} />
-      <LabWorklistSearch searchQuery={searchQuery} onSearchChange={handleSearchChange} />
-      <LabWorklistTabs activeTab={activeTab} orderCounts={orderCounts} onTabChange={setActiveTab} />
-      <LabWorklistPanel
-        activeTab={activeTab}
-        activeOrdersResponse={activeOrdersResponse}
-        activePage={activePage}
-        activeTotalCount={activeTotalCount}
-        filteredOrders={filteredOrders}
-        isActiveLoading={isActiveLoading}
-        verificationGroups={verificationGroups}
-        bulkVerify={bulkVerify}
-        verifyingOrderId={verifyingOrderId}
-        onActionClick={handleActionClick}
-        onCollectClick={handleCollectClick}
-        onEnterResults={handleEnterResults}
-        onPageChange={(newPage) => {
-          if (newPage < 1) return;
-          const setter = tabSetPageMap[activeTab];
-          if (setter) setter(newPage);
-        }}
-        onVerifyOrder={handleVerifyOrder}
-      />
+    <>
+      <div className={cn('@container min-w-0 space-y-3 px-4 py-4 sm:px-6', resultEntryOpen && 'max-md:pb-[calc(4rem+env(safe-area-inset-bottom))] md:mr-[50vw]')}>
+        <PageHeader title="Laboratory Worklist" wrap={false} />
+        <LabWorklistSearch searchQuery={searchQuery} onSearchChange={event => handleSearchChange(event.target.value)} />
+        {errors.length ? <ObservationUnavailable onRetry={retry} /> : (
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
+            <LabWorklistTabs orderCounts={orderCounts} />
+            <LabWorklistPanel
+              activeTab={activeTab}
+              activeOrdersResponse={activeOrdersResponse}
+              activePage={activePage}
+              activeTotalCount={activeTotalCount}
+              filteredOrders={filteredOrders}
+              isActiveLoading={isActiveLoading}
+              searching={Boolean(searchQuery.trim())}
+              clearSearch={() => handleSearchChange('')}
+              verificationGroups={verificationGroups}
+              bulkVerify={bulkVerify}
+              verifyingOrderId={verifyingOrderId}
+              onActionClick={resultEntryOpen ? null : handleActionClick}
+              onCollectClick={handleCollectClick}
+              onEnterResults={resultEntryOpen ? null : handleEnterResults}
+              onPageChange={(newPage) => {
+                if (newPage < 1) return;
+                const setter = tabSetPageMap[activeTab];
+                if (setter) setter(newPage);
+              }}
+              onVerifyOrder={handleVerifyOrder}
+            />
+          </Tabs>
+        )}
+      </div>
 
       <LabActionDialog
         actionDialogOpen={actionDialogOpen}
@@ -968,6 +923,7 @@ const LabTechnicianDashboardContent = () => {
 
       {/* Bulk Result Entry Slide-Over */}
       <LabResultEntrySlideOver
+        fromWorklist
         open={resultEntryOpen && Boolean(selectedOrder)}
         onClose={() => {
           setResultEntryOpen(false);
@@ -986,7 +942,7 @@ const LabTechnicianDashboardContent = () => {
         order={orderToCollect}
         onSuccess={handleCollectSuccess}
       />
-    </div>
+    </>
   );
 };
 

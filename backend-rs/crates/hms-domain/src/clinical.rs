@@ -80,7 +80,7 @@ pub struct MedicationCatalogQuery {
     pub search: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChartEntryType {
     Temperature,
@@ -89,6 +89,12 @@ pub enum ChartEntryType {
     BloodPressure,
     OxygenSaturation,
     Weight,
+    Height,
+    OxygenSupport,
+    OxygenFlow,
+    BloodGlucose,
+    PainScore,
+    News2,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -214,9 +220,55 @@ pub struct ProblemArtifactLinkItem {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct PharmacyClinicalContext {
     pub patient_id: Uuid,
-    pub active_problems: Vec<ProblemListItem>,
-    pub active_allergies: Vec<AllergyListItem>,
-    pub order_relevant_medications: Vec<PrescriptionListItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patient_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date_of_birth: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sex: Option<crate::patients::Sex>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prescription_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prescriber_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ward_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bed_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight_kg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight_recorded_at: Option<DateTime<Utc>>,
+    pub active_allergies: Vec<PharmacyAllergy>,
+    pub allergies_truncated: bool,
+    pub order_relevant_medications: Vec<PharmacyMedication>,
+    pub medications_truncated: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PharmacyContextQuery {
+    /// Only scoped dispensing or reviewed take-home orders can supply instructions.
+    pub prescription_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PharmacyAllergy {
+    pub id: Uuid,
+    pub substance: String,
+    pub reaction: Option<String>,
+    pub severity: AllergySeverity,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PharmacyMedication {
+    pub id: Uuid,
+    pub medication_name: String,
+    pub dose: String,
+    pub route: String,
+    pub frequency: String,
+    pub status: PrescriptionStatus,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -617,6 +669,7 @@ pub struct GenerateMedicationAdministrationResponse {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct ChartEntryListItem {
     pub id: Uuid,
+    pub observation_round_id: Option<Uuid>,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     pub visit_id: Option<Uuid>,
@@ -624,6 +677,24 @@ pub struct ChartEntryListItem {
     pub measured_at: DateTime<Utc>,
     pub value: String,
     pub unit: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObservationReading {
+    pub entry_type: ChartEntryType,
+    pub value: String,
+    pub unit: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateObservationRoundRequest {
+    pub encounter_id: Option<Uuid>,
+    pub visit_id: Option<Uuid>,
+    pub measured_at: DateTime<Utc>,
+    #[schema(min_items = 1, max_items = 12)]
+    pub readings: Vec<ObservationReading>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

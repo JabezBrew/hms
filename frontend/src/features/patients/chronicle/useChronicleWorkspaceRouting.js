@@ -23,6 +23,25 @@ export function useChronicleWorkspaceRouting({
   const [workspaceOptions, setWorkspaceOptions] = useState(null);
   const openSlideOver = rawSlideOvers.open;
   const closeSlideOver = rawSlideOvers.close;
+  const pendingReturn = useRef(null);
+  useLayoutEffect(() => {
+    // Restore after React has revealed the chart controls. Never move focus
+    // away from a chart field the user is still editing or a new dialog.
+    if (rawSlideOvers.activeSlideOver !== null || !pendingReturn.current) return;
+    const restore = pendingReturn.current;
+    pendingReturn.current = null;
+    // The mobile chart can remain hidden for several frames after dismissal.
+    // Retry only during that transition, without taking focus from a new task.
+    let frame;
+    const deadline = performance.now() + 250;
+    const restoreIfIdle = () => {
+      if (document.activeElement !== document.body || performance.now() > deadline || restore()) return;
+      frame = requestAnimationFrame(restoreIfIdle);
+    };
+    restoreIfIdle();
+    return () => cancelAnimationFrame(frame);
+  }, [rawSlideOvers.activeSlideOver]);
+
   const focusLifetime = useRef({ mounted: false, cycle: 0 });
   useLayoutEffect(() => {
     const lifetime = focusLifetime.current; lifetime.mounted = true; lifetime.cycle++;
@@ -49,10 +68,21 @@ export function useChronicleWorkspaceRouting({
   const openChronicleWorkspace = useCallback((workspaceId, options = null) => {
     if (!isChronicleWorkspace(workspaceId)) return;
     const lifetime = focusLifetime.current, cycle = ++lifetime.cycle;
-    const workspaceReturnFocus = ownsModalContextDock(workspaceId)
-      ? captureWorkspaceReturnFocus(() => lifetime.mounted && lifetime.cycle === cycle) : null;
+    const restore = captureWorkspaceReturnFocus(() => lifetime.mounted && lifetime.cycle === cycle);
+    const workspaceReturnFocus = ownsModalContextDock(workspaceId) ? restore : null;
+    pendingReturn.current = workspaceReturnFocus ? null : restore;
     prefetchWorkspaceForOpen(workspaceId);
-    setWorkspaceOptions(workspaceReturnFocus ? { ...(options && typeof options === 'object' ? options : {}), workspaceReturnFocus, workspaceFocusCycle: Object.freeze({}) }
+    const workspaceFocusCycle = Object.freeze({});
+    // A 403 invalidates network proof and can unmount the entire workspace host.
+    // Only the opening that issued the read may block or retry its panel.
+    const chartAccess = workspaceId === 'configuredCharts' ? {
+      denied: false,
+      setDenied: denied => setWorkspaceOptions(current => current?.workspaceFocusCycle === workspaceFocusCycle
+        && !(current.chartAccess?.denied === 'all' && denied === true)
+        ? { ...current, chartAccess: { ...current.chartAccess, denied } }
+        : current),
+    } : undefined;
+    setWorkspaceOptions(workspaceReturnFocus || chartAccess ? { ...(options && typeof options === 'object' ? options : {}), workspaceReturnFocus, workspaceFocusCycle, chartAccess }
       : options && typeof options === 'object' ? options : null);
     openSlideOver(workspaceId);
   }, [openSlideOver, prefetchWorkspaceForOpen]);

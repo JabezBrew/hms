@@ -35,6 +35,9 @@ const vitalFields = [
   { name: 'systolic', label: 'Systolic (mmHg)' },
   { name: 'diastolic', label: 'Diastolic (mmHg)' },
   { name: 'weight', label: 'Weight (kg)', fractional: true },
+  { name: 'height', label: 'Height (cm)', fractional: true, rustOnly: true },
+  { name: 'blood_glucose', label: 'Glucose (mmol/L)', fractional: true, rustOnly: true },
+  { name: 'pain_score', label: 'Pain (0–10)', rustOnly: true },
 ];
 
 const optionalNumericField = z.string().trim().optional().refine(
@@ -51,12 +54,23 @@ const triageSchema = z.object({
   diastolic: optionalNumericField,
   oxygen_saturation: optionalNumericField,
   weight: optionalNumericField,
+  height: optionalNumericField,
+  pain_score: optionalNumericField,
+  blood_glucose: optionalNumericField,
   notes: z.string().optional(),
 }).superRefine((data, ctx) => {
   // Rust validates the trimmed UTF-8 length. Do that before any independent
   // Chronicle write so an oversized note cannot leave a partial assessment.
   if (isRustV2ApiMode() && new TextEncoder().encode(data.notes?.trim() ?? '').length > 4000) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notes'], message: 'Shorten the notes to 4,000 bytes or less.' });
+  }
+  for (const field of isRustV2ApiMode() ? ['height', 'weight', 'blood_glucose'] : []) {
+    if (data[field] && (!(Number(data[field]) > 0) || !/^\d*\.?\d+$/.test(data[field]) || data[field].length > 12)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: 'Enter a positive measurement' });
+    }
+  }
+  if (data.pain_score && !/^(?:[0-9]|10)$/.test(data.pain_score)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pain_score'], message: 'Enter a whole score from 0 to 10' });
   }
   const hasSystolic = Boolean(data.systolic);
   const hasDiastolic = Boolean(data.diastolic);
@@ -121,6 +135,11 @@ function buildVitalChartEntries(data, patientId, context = {}) {
   addVitalEntry(entries, data, 'oxygen_saturation', 'oxygen_saturation', '%', patientId, measuredAt, chartContext);
   addVitalEntry(entries, data, 'weight', 'weight', 'kg', patientId, measuredAt, chartContext);
 
+  if (isRustV2ApiMode()) {
+    addVitalEntry(entries, data, 'height', 'height', 'cm', patientId, measuredAt, chartContext);
+    addVitalEntry(entries, data, 'blood_glucose', 'blood_glucose', 'mmol/L', patientId, measuredAt, chartContext);
+    addVitalEntry(entries, data, 'pain_score', 'pain_score', '/10', patientId, measuredAt, chartContext);
+  }
   if (hasValue(data.systolic) && hasValue(data.diastolic)) {
     entries.push({
       patient_id: patientId,
@@ -191,6 +210,9 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
       diastolic: '',
       oxygen_saturation: '',
       weight: '',
+      height: '',
+      blood_glucose: '',
+      pain_score: '',
       notes: '',
     },
   });
@@ -229,12 +251,12 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
 
     try {
       // Complete triage only after every requested reading is confirmed.
-      // Keep independent chart writes locked even if completion later fails.
+      // Keep the recorded round locked even if completion later fails.
       if (rust && vitalEntries.length && !recording) {
         const unconfirmed = await recordTriageVitals(vitalEntries);
         if (!isCurrent()) return;
         void invalidateChartEntryMutationQueries(client, { patientId });
-        setRecording({ unconfirmed, count: vitalEntries.length });
+        setRecording({ unconfirmed });
         if (unconfirmed.length) return;
       }
       await triagePatient.mutateAsync({
@@ -329,7 +351,7 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
             <legend className="text-sm font-medium">Vitals</legend>
             {rust && <p className="text-sm text-muted-foreground">Entered vitals are recorded in Chronicle before the assessment is completed.</p>}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {vitalFields.map(({ name, label, fractional }) => (
+              {vitalFields.filter(field => rust || !field.rustOnly).map(({ name, label, fractional }) => (
                 <div key={name} className="space-y-1.5 last:col-span-2">
                   <Label htmlFor={name} className="text-xs text-muted-foreground">{label}</Label>
                   <Input
@@ -368,7 +390,7 @@ function TriageAssessmentForm({ open, entry, onClose, onSuccess }) {
           {recording && !isSubmitting && (
             <div role="alert" ref={notice} tabIndex={-1} className="rounded-lg border border-destructive p-3 text-sm">
               {recording.unconfirmed.length ? (
-                <p>Triage was not submitted. Chronicle confirmed {recording.count - recording.unconfirmed.length} of {recording.count} readings.
+                <p>Triage was not submitted. Chronicle could not confirm this observation round.
                   {' '}Unconfirmed readings include {recording.unconfirmed.join(', ')}. Check Chronicle before recording any missing values.</p>
               ) : (
                 <p>Vitals were recorded in Chronicle. Check the queue before continuing. Saving this assessment again will only send acuity and notes.</p>

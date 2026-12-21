@@ -16,9 +16,8 @@ import { triageRoutes } from '@/features/triage/routes'
 import { referralRoutes } from '@/features/referrals/routes'
 import { inboxRoutes } from '@/features/inbox/routes'
 import { staffRoutes } from '@/features/staff/routes'
-import { workflowRoutes } from '@/features/workflows/routes'
+import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { clinicalNotesRoutes } from '@/features/clinical-notes/routes'
-import { chartRoutes } from '@/features/charts/routes'
 import { opsRoutes } from '@/features/ops/routes'
 import { wardBoardRoutes } from '@/features/ward-board/routes'
 import { careAreaRoutes } from '@/features/care-areas/routes'
@@ -83,7 +82,7 @@ export const featureRoutes = [
   ...withFeature(wardRoutes, 'wards'),
   ...wardTaskBoardRoutes,
   ...withFeature(admissionRoutes, 'inpatient_admissions'),
-  ...withFeature(inventoryRoutes, 'inventory'),
+  ...withFeature(inventoryRoutes, route => isRustV2ApiMode() && route.path === '/inventory/transfers' ? [] : ['inventory']),
   ...withFeature(billingRoutes, 'billing'),
   // The no-patient catalog purpose checks its current user feature in its own
   // scoped workspace; the deployment metadata endpoint has a different grant.
@@ -98,9 +97,7 @@ export const featureRoutes = [
   ...withFeature(referralRoutes, 'referrals'),
   ...inboxRoutes,
   ...staffRoutes,
-  ...workflowRoutes,
   ...clinicalNotesRoutes,
-  ...chartRoutes,
   ...opsRoutes,
 ]
 

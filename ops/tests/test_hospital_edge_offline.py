@@ -18,7 +18,7 @@ SPEC = importlib.util.spec_from_file_location("edge_offline_test", SCRIPT)
 edge = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(edge)
 REV = "a" * 40
-EPOCH = "202612210084"
+EPOCH = "202612210087"
 
 
 def sha(raw):

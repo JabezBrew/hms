@@ -13,6 +13,7 @@ import History from 'lucide-react/dist/esm/icons/history.js';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { CareTeamBadge } from '@/components/organization/CareTeamBadge';
+import { SummarySection } from '@/components/chronicle/ChartSummaryLists';
 import { cn } from '@/lib/utils';
 
 /**
@@ -78,7 +79,7 @@ export function PatientCareTeamCard({ encounter, className }) {
       <Card className={cn('border-border', className)}>
         <CardHeader className="pb-2">
           <CardTitle className="flex items-center gap-2 text-base font-heading">
-            <Users className="size-4" />
+            <Users aria-hidden="true" className="size-4" />
             Care Team
           </CardTitle>
         </CardHeader>
@@ -93,7 +94,7 @@ export function PatientCareTeamCard({ encounter, className }) {
     <Card className={cn('border-border', className)}>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-base font-heading">
-          <Users className="size-4" />
+          <Users aria-hidden="true" className="size-4" />
           Care Team
         </CardTitle>
       </CardHeader>
@@ -102,8 +103,8 @@ export function PatientCareTeamCard({ encounter, className }) {
         {primary_team && (
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <UserCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+              <UserCheck aria-hidden="true" className="size-4 text-primary" />
+              <span className="font-heading text-sm font-semibold text-foreground">
                 Primary Team
               </span>
             </div>
@@ -118,11 +119,11 @@ export function PatientCareTeamCard({ encounter, className }) {
 
         {/* Transfer History */}
         {wasTransferred && (
-          <div className="flex items-center gap-2 text-sm pl-6 py-2 bg-muted/30 rounded-lg">
-            <History className="size-4 text-muted-foreground" />
+          <div className="flex flex-wrap items-center gap-2 text-sm pl-6 py-2 [overflow-wrap:anywhere]">
+            <History aria-hidden="true" className="size-4 text-muted-foreground" />
             <span className="text-muted-foreground">Originally admitted by:</span>
             <span className="font-medium">{admitted_by_team.name}</span>
-            <ArrowRight className="size-3 text-muted-foreground mx-1" />
+            <ArrowRight aria-hidden="true" className="size-3 text-muted-foreground mx-1" />
             <span className="text-xs text-muted-foreground">Transferred</span>
           </div>
         )}
@@ -130,7 +131,7 @@ export function PatientCareTeamCard({ encounter, className }) {
         {/* Consulting Teams */}
         {activeConsults.length > 0 && (
           <div className="space-y-2">
-            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+            <span className="font-heading text-sm font-semibold text-foreground">
               Consulting Teams
             </span>
             <div className="flex flex-wrap gap-2 pl-0">
@@ -153,7 +154,7 @@ export function PatientCareTeamCard({ encounter, className }) {
 /**
  * Compact version for sidebar use.
  */
-export function PatientCareTeamCompact({ encounter, className }) {
+export function PatientCareTeamCompact({ encounter, compact = false, className }) {
   if (!encounter) {
     return null;
   }
@@ -179,6 +180,46 @@ export function PatientCareTeamCompact({ encounter, className }) {
     (a) => a.is_active && (a.status === 'active' || a.status === 'accepted')
   );
 
+  if (compact) {
+    const teamCount = (primary_team ? 1 : 0) + activeConsults.length;
+    return (
+      <SummarySection
+        title="Care Team"
+        count={teamCount}
+        emptyText="No care team assigned"
+      >
+        <div className="chart-care-team">
+          {primary_team && (
+            <div className="chart-care-primary">
+              <span className="chart-care-dot" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="chart-item-name">{primary_team.name}</p>
+                {wasTransferred && (
+                  <p className="chart-item-meta">from {admitted_by_team.name}</p>
+                )}
+              </div>
+            </div>
+          )}
+          {activeConsults.length > 0 && (
+            <ul className="chart-care-consults">
+              {activeConsults.slice(0, 3).map((consult) => (
+                <li key={consult.id} className="chart-care-consult">
+                  <span className="chart-item-meta">Consulting</span>
+                  <span className="chart-item-name">{consult.team?.name || consult.team_name}</span>
+                </li>
+              ))}
+              {activeConsults.length > 3 && (
+                <li className="chart-item-meta">
+                  +{activeConsults.length - 3} more consulting
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
+      </SummarySection>
+    );
+  }
+
   if (!primary_team && activeConsults.length === 0) {
     return (
       <div className={cn('text-sm text-muted-foreground', className)}>
@@ -190,7 +231,7 @@ export function PatientCareTeamCompact({ encounter, className }) {
   return (
     <section className={className}>
       <header className="flex items-center justify-between mb-3">
-        <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+        <h3 className="font-heading text-sm font-semibold text-foreground">
           Care Team
         </h3>
         {activeConsults.length > 0 && (
@@ -203,21 +244,15 @@ export function PatientCareTeamCompact({ encounter, className }) {
       <div className="space-y-2">
         {/* Primary Team */}
         {primary_team && (
-          <div
-            className={cn(
-              'flex items-center gap-3 p-3 rounded-lg',
-              'bg-emerald-50/50 dark:bg-emerald-900/20',
-              'border border-emerald-200 dark:border-emerald-800'
-            )}
-          >
-            <UserCheck className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <div className="flex items-center gap-2 py-1">
+            <UserCheck aria-hidden="true" className="size-4 text-primary shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-emerald-900 dark:text-emerald-100 truncate">
+              <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
                 {primary_team.name}
               </p>
               {wasTransferred && (
-                <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  <span className="opacity-70">from</span> {admitted_by_team.name}
+                <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  from {admitted_by_team.name}
                 </p>
               )}
             </div>
@@ -226,14 +261,11 @@ export function PatientCareTeamCompact({ encounter, className }) {
 
         {/* Consulting Teams */}
         {activeConsults.length > 0 && (
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-border">
             {activeConsults.slice(0, 3).map((consult) => (
               <li
                 key={consult.id}
-                className={cn(
-                  'flex items-center gap-2 px-3 py-2 rounded-lg',
-                  'bg-card/50 border border-border'
-                )}
+                className="flex items-center gap-2 py-2"
               >
                 <CareTeamBadge
                   role={consult.role || 'consulting'}

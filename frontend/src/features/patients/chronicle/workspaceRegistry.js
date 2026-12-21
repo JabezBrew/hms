@@ -132,8 +132,10 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
     activeEncounter,
     selectedEncounterId,
     selectedAdmissionId,
-    writableEncounter = context.selectedEncounter,
-    writableAdmissionId = selectedAdmissionId,
+    // Older note hosts supply one explicit destination. Chronicle always
+    // supplies its independently checked target, including an explicit null.
+    writableEncounter = workspaceId === 'note' ? context.selectedEncounter : null,
+    writableAdmissionId = workspaceId === 'note' ? selectedAdmissionId : null,
     writableWardId = context.selectedWardId,
     chronicleAllHistory,
     initialTrendTab,
@@ -157,8 +159,26 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
   } = context;
 
   switch (workspaceId) {
-    case 'configuredCharts':
-      return { open: true, onClose, patientId, ...panelIdentity(patient, patientId), encounterId: selectedEncounterId, admissionId: selectedAdmissionId, allHistory: chronicleAllHistory === true, canManage: context.clinicalPermissions?.can_add_note === true, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle };
+    case 'configuredCharts': {
+      const current = !chronicleAllHistory && Boolean(selectedEncounterId || selectedAdmissionId)
+        && (!selectedEncounterId || selectedEncounterId === writableEncounter?.id)
+        && (!selectedAdmissionId || selectedAdmissionId === writableAdmissionId);
+      return {
+        open: true, onClose, patientId, ...panelIdentity(patient, patientId),
+        encounterId: selectedEncounterId, admissionId: selectedAdmissionId,
+        allHistory: chronicleAllHistory === true, canManage: context.clinicalPermissions?.can_add_note === true,
+        workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle,
+        monitoring: {
+          current, visitId: context.selectedEncounter?.visit_id, clinicalPermissions: context.clinicalPermissions,
+          wardId: selectedAdmissionId ? context.selectedWardId || (current && context.writableWardId) || null : null,
+          nurse: ['nurse', 'head_nurse', 'nurse_practitioner'].includes(context.userType),
+          ward: context.selectedEncounter?.admission?.ward_name || context.selectedEncounter?.ward_name || patient?.ward_name,
+          onVitals: current && context.clinicalPermissions?.can_record_vitals ? context.onMonitorVitals : null,
+          onFluids: context.onMonitorFluids, onTrends: context.onMonitorTrends,
+          onSaved: context.onMonitorSaved, access: context.chartAccess,
+        },
+      };
+    }
     case 'admissionMove':
       return { open: true, onClose, patient, selectedAdmissionId: selectedAdmissionId || null, requestedAdmissionId: context.requestedMoveAdmissionId || null, allHistory: chronicleAllHistory === true, placementRevision: !context.requestedMoveAdmissionId || context.requestedMoveAdmissionId === selectedAdmissionId ? context.selectedPlacementRevision ?? null : null, onMoved: context.onAdmissionMoved };
     case 'copilot':
@@ -196,8 +216,11 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         open: true,
         onClose,
         patient,
-        encounter: activeEncounter,
-        admissionId: getChronicleAdmissionReference(patient, selectedAdmissionId)?.id || null,
+        // Observation entry follows the selected admission. Only all-history
+        // has no explicit selection and may use the current writable visit.
+        encounter: isRustV2ApiMode() ? (chronicleAllHistory ? writableEncounter : context.selectedEncounter) : activeEncounter,
+        admissionId: isRustV2ApiMode() ? (chronicleAllHistory ? writableAdmissionId : selectedAdmissionId) || null
+          : getChronicleAdmissionReference(patient, selectedAdmissionId)?.id || null,
         onVitalsRecorded,
       };
     case 'prescription':
@@ -205,7 +228,7 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
         open: true,
         onClose,
         patient,
-        encounter: activeEncounter,
+        encounter: isRustV2ApiMode() ? writableEncounter : activeEncounter,
         onPrescriptionCreated,
       };
     case 'labs':
@@ -332,14 +355,31 @@ export function buildChronicleWorkspaceProps(workspaceId, context) {
   }
 }
 
+const nursingWorkspaces = new Set(['fluids', 'medicationHistory', 'treatmentSheet', 'handover']);
+function treatmentSheetMatches(context) {
+  const target = context.requestedTreatmentSheetAdmissionId;
+  if (!target) return false;
+  if (!context.courseAdmissionId) return target === context.writableAdmissionId;
+  // Only the internal course viewer can select an older, still authorized admission.
+  const encounter = context.selectedEncounter;
+  return !context.chronicleAllHistory && target === context.courseAdmissionId
+    && target === context.selectedAdmissionId && target === encounter?.admission_id
+    && !encounter.admission_link_ambiguous && Boolean(context.patientId)
+    && encounter.patient_id === context.patientId;
+}
+
 const actionPermissions = { note: 'can_add_note', vitals: 'can_record_vitals', prescription: 'can_prescribe', labs: 'can_order_labs' };
 export function canMountChronicleWorkspace(workspaceId, context) {
-  if (!isChronicleWorkspace(workspaceId)) return false;
+  if (!isChronicleWorkspace(workspaceId) || context?.blockedWorkspace === workspaceId) return false;
+  if (context?.invalidOrderTarget && (workspaceId === 'labs' || workspaceId === 'prescription')) return false;
   if (workspaceId === 'patientConsent') return isRustV2ApiMode() && context?.canUsePatientConsent === true;
   if (workspaceId === 'configuredCharts' && !isRustV2ApiMode()) return false;
   if (!isRustV2ApiMode() || workspaceId === 'insurance') return true;
   if (workspaceId === 'crossFacility' || workspaceId === 'receiveRecord') return false;
   if (workspaceId === 'trends' && (!context?.initialTrendTab || context.initialTrendTab === 'vitals')) return true;
+  if ((nursingWorkspaces.has(workspaceId) || (workspaceId === 'trends' && context?.initialTrendTab === 'fluids'))
+    && context?.canViewNursingClinical !== true) return false;
+  if (workspaceId === 'treatmentSheet' && !treatmentSheetMatches(context)) return false;
   const proof = context?.clinicalPermissions;
   return proof?.can_view_full_clinical === true && (!actionPermissions[workspaceId] || proof[actionPermissions[workspaceId]] === true);
 }

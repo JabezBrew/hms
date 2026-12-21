@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import { Button } from '@/components/ui/button';
+import { NoteSections } from './NoteSections';
 
 function utcStamp(at) {
   return at.toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
@@ -59,18 +60,23 @@ function chartSummaries(chart) {
 
 export function NoteChartInserts({ chart, body, onChange }) {
   const groups = useMemo(() => chartSummaries(chart), [chart]);
-  if (!groups.length || !narrative(body)) return null;
+  if (!narrative(body)) return null;
   return (
-    <div role="group" aria-label="Insert from this chart" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-      <span className="w-full text-xs font-medium text-muted-foreground">Insert chart summary across visits</span>
-      {groups.map(({ label, text }) => (
-        <Button key={label} type="button" size="sm" variant="outline" className="h-7 shrink-0 px-2.5 text-xs text-primary"
-          aria-label={`Insert ${label.toLowerCase()}`}
-          disabled={body.includes(text)}
-          onClick={() => onChange([body, text].filter(Boolean).join('\n\n'))}>
-          <Plus className="size-3.5" aria-hidden="true" />{label}
-        </Button>
-      ))}
-    </div>
+    <>
+      {groups.length > 0 && (
+        <div role="group" aria-label="Insert from this chart" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+          <span className="w-full text-xs font-medium text-muted-foreground">Insert chart summary across visits</span>
+          {groups.map(({ label, text }) => (
+            <Button key={label} type="button" size="sm" variant="outline" className="h-7 shrink-0 px-2.5 text-xs text-primary"
+              aria-label={`Insert ${label.toLowerCase()}`}
+              disabled={body.includes(text)}
+              onClick={() => onChange([body, text].filter(Boolean).join('\n\n'))}>
+              <Plus className="size-3.5" aria-hidden="true" />{label}
+            </Button>
+          ))}
+        </div>
+      )}
+      <NoteSections body={body} onChange={onChange} />
+    </>
   );
 }

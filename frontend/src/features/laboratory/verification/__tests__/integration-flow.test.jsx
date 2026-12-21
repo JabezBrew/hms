@@ -6,9 +6,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VerificationFlowProvider, ResultVerificationAction, OrderVerificationAction } from '../VerificationFlow';
 import { unknown } from '../../ordered-definition/__tests__/fixtures';
-import { integrationResult, integrationOrder, orderId } from './integration-fixtures';
+import { integrationResult, integrationOrder, integrationIds, orderId } from './integration-fixtures';
 
-const seams = vi.hoisted(() => ({ access: null, admitted: new WeakSet(), readResult: vi.fn(), readOrder: vi.fn(), writeResult: vi.fn(), writeOrder: vi.fn(), current: true }));
+const seams = vi.hoisted(() => ({ detail: null, access: null, admitted: new WeakSet(), readResult: vi.fn(), readOrder: vi.fn(), writeResult: vi.fn(), writeOrder: vi.fn(), current: true }));
+vi.mock('../../hooks', async original => ({
+  ...await original(), useLabOrder: () => ({ data: seams.detail }),
+}));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'synthetic-current-actor' } }) }));
 vi.mock('../useVerificationAccess', () => ({ useVerificationAccess: () => seams.access }));
 vi.mock('../api', () => ({ verificationApi: { readResult: (...args) => seams.readResult(...args), readOrder: (...args) => seams.readOrder(...args), writeResult: (...args) => seams.writeResult(...args), writeOrder: (...args) => seams.writeOrder(...args) }, currentVerificationRead: value => seams.admitted.has(value), uncertainVerificationFailure: error => error.status !== 403 }));
@@ -21,6 +24,7 @@ function admitted(value) { seams.admitted.add(value); return value; }
 function tree(child) { return <MemoryRouter><QueryClientProvider client={client}><VerificationFlowProvider>{child}</VerificationFlowProvider></QueryClientProvider></MemoryRouter>; }
 beforeEach(() => {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  seams.detail = null;
   seams.access = { scope: 'synthetic-scope', canRead: true, canReview: true, canWrite: true, observation: {} }; seams.current = true; seams.admitted = new WeakSet();
   seams.readResult.mockImplementation(async () => admitted(integrationResult())); seams.readOrder.mockImplementation(async () => admitted(integrationOrder()));
   seams.writeResult.mockResolvedValue({}); seams.writeOrder.mockResolvedValue({ verified_count: 0, message: 'Synthetic count' });
@@ -122,4 +126,38 @@ it('presents the fresh authorized order identity and included test results befor
   expect(review.getByText('Current label: Current only')).toBeVisible();
   expect(review.getByText('No result')).toBeVisible();
   expect(seams.writeOrder).not.toHaveBeenCalled();
+});
+
+
+it.each(['order', 'result', 'mismatched result'])('checks prior values inside the %s verification review', async purpose => {
+  const result = admitted(integrationResult({ patient_code: 'SYN-DETAIL', test_id: integrationIds[6], specimen_id: integrationIds[7] }));
+  const detail = admitted(integrationOrder({
+    patient_id: result.patient_id, patient_code: result.patient_code, priority: 'urgent', ordered_at: '2026-06-11T16:30:00Z',
+    patient_context: {
+      patient_name: 'Synthetic review', date_of_birth: '2020-10-05', sex: 'male',
+      ward_name: null, bed_number: null, clinic_name: 'Synthetic OPD', ordering_clinician: 'Synthetic clinician',
+      prior_results: [{ test_id: result.test_id, value: '4.3', unit: 'mmol/L', verified_at: '2026-05-20T12:00:00Z' }],
+    },
+    specimens: [{ id: result.specimen_id, order_id: result.order_id, patient_id: result.patient_id, specimen_type: 'Synthetic sample', collected_at: '2026-06-11T17:30:00Z' }],
+    order_tests: [{ id: integrationIds[5], test_id: result.test_id, test: { ordered_definition: result.ordered_definition },
+      result: purpose === 'mismatched result' ? { ...result, id: integrationIds[5] } : result }],
+  }));
+  seams.detail = detail;
+  seams.readOrder.mockResolvedValue(detail);
+  seams.readResult.mockResolvedValue(result);
+  render(tree(purpose === 'order' ? <OrderVerificationAction orderId={orderId} results={[result]} /> : <ResultVerificationAction result={result} />));
+  fireEvent.click(screen.getByRole('button', { name: purpose === 'order' ? 'Verify All' : 'Verify' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(await dialog.findByText('4.2 mmol/L')).toBeVisible();
+  if (purpose === 'mismatched result') {
+    expect(dialog.queryByText('4.3 mmol/L')).toBeNull();
+    expect(dialog.queryByText('Synthetic review')).toBeNull();
+    return;
+  }
+  expect(dialog.getByText('4.3 mmol/L')).toBeVisible();
+  expect(dialog.getByText('Synthetic review')).toBeVisible();
+  expect(dialog.getByText('Synthetic OPD')).toBeVisible();
+  expect(dialog.getByText('Urgent')).toBeVisible();
+  expect(dialog.getByText(/Synthetic sample/)).toBeVisible();
+  expect(dialog.queryByRole('link')).toBeNull();
 });

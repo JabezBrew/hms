@@ -1,6 +1,9 @@
 /* oxlint-disable react-doctor/prefer-useReducer -- Auth state has independent concerns: token memory, MFA challenge state, facility scope, and session restore. A reducer would obscure existing tested transitions without adding a shared invariant. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { getAuthValue, removeAuthValue, setAuthValue } from '@/lib/auth-storage'
+import { toast } from 'sonner'
+import { signOutWarning, clearSessionData } from '../sessionPrivacy'
+import { announceSessionEnd, watchSession } from './sessionBoundary'
+import { forgetActiveUser, setAuthJSON, getAuthValue, removeAuthValue, setAuthValue } from '@/lib/auth-storage'
 
 import { authApi, adaptV2AuthTokenResponse } from "../api/auth"
 import { loginResult, sameSessionIdentity } from '@/features/auth/model'
@@ -14,11 +17,10 @@ import { tokenClaims } from '@/features/auth/clock'
 import { networkKeys } from '@/features/settings/network/keys'
 import { serverClock, clockNow, setActiveTokenClock } from '@/shared/lib/serverClock'
 import { notifications } from "../notifications"
-import { setAuthTokenProvider, setFacilityCodeProvider, performTokenRefresh } from "../api-client"
+import { setAuthTokenProvider, setFacilityCodeProvider } from "../clientSession"
 import { adoptV2BootRefresh, configureV2ApiClient, performV2TokenRefresh } from "../api/v2/session"
 import { isRustV2ApiMode } from "../api/v2/runtime"
 import { queryClient } from '../react-query'
-import { parseStoredUser } from './bootRefresh'
 
 const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const ABSOLUTE_SESSION_TIMEOUT_MS = 8 * 60 * 60 * 1000
@@ -145,7 +147,16 @@ export function useAuthProviderController() {
     factorRef.current = null
     setPendingFactor(null)
   }, [])
-  useLayoutEffect(() => { providerMounted.current = true; return () => { providerMounted.current = false; authLifetime.current.generation += 1; authLifetime.current.request?.abort() } }, [])
+  useLayoutEffect(() => {
+    const lifetime = authLifetime.current
+    providerMounted.current = true
+    return () => {
+      providerMounted.current = false
+      lifetime.generation += 1
+      lifetime.request?.abort()
+      forgetActiveUser()
+    }
+  }, [])
 
   const getSessionBudget = useCallback(() => {
     if (authLifetime.current.blocked || !applied.current) return { remaining: 0, localRemaining: 0, checking: true }
@@ -179,17 +190,25 @@ export function useAuthProviderController() {
     if (!currentUser || !currentUser.passwordChangeRequired) return
     const updatedUser = { ...currentUser, passwordChangeRequired: false }
     userRef.current = updatedUser
-    setAuthValue("user", JSON.stringify(updatedUser))
+    setAuthJSON("user", updatedUser)
     setUser(updatedUser)
   }, [])
 
   const clearLocalAuthState = useCallback(async (reason = 'auth-clear') => {
-    removeAuthValue("user")
-    removeAuthValue("sessionStartTime")
-    removeAuthValue("lastActivityAt")
-    removeAuthValue("refreshTokenIssuedAt")
-    removeAuthValue("sessionIdleExpiresAt")
-    removeAuthValue("sessionAbsoluteExpiresAt")
+    if (reason !== 'other-tab') {
+      announceSessionEnd()
+      removeAuthValue("user")
+      removeAuthValue("sessionStartTime")
+      removeAuthValue("lastActivityAt")
+      removeAuthValue("refreshTokenIssuedAt")
+      removeAuthValue("sessionIdleExpiresAt")
+      removeAuthValue("sessionAbsoluteExpiresAt")
+    }
+    forgetActiveUser()
+    clearSessionData()
+    toast.dismiss?.()
+    try { sessionStorage.removeItem('hms.pendingLoginToast') } catch { /* unavailable */ }
+    setError(null)
     userRef.current = null
     applied.current = null
     workspaceKeyRef.current = null
@@ -222,6 +241,9 @@ export function useAuthProviderController() {
     if (logoutPromiseRef.current) {
       return logoutPromiseRef.current
     }
+    // A suspended timeout handler can run during the same focus event that
+    // revoked this tab. Never send a second logout with the new account's cookie.
+    if (authLifetime.current.blocked && !userRef.current && !factorRef.current) return
     cancelAuthOperation()
 
     // A sign-out button may pass its click event. Only an explicit true
@@ -234,7 +256,11 @@ export function useAuthProviderController() {
       await clearLocalAuthState(reason)
       const serverRetired = !localOnly && await ending === true
       if (!localOnly && generation === authLifetime.current.generation) {
-        notifications.success("Logged out successfully")
+        if (serverRetired) notifications.success("Logged out successfully")
+        else {
+          setError(signOutWarning)
+          notifications.error(signOutWarning, { duration: Infinity })
+        }
       }
       return { serverRetired }
     })()
@@ -252,6 +278,7 @@ export function useAuthProviderController() {
   }, [isReady])
 
   const handleRefreshFailure = useCallback(async () => {
+    if (authLifetime.current.blocked) return
     await logout(false, 'session-expired')
     notifications.info("Your session has expired. Please log in again.")
   }, [logout])
@@ -270,13 +297,24 @@ export function useAuthProviderController() {
       }
     }
     if (!isSessionValid()) { await handleRefreshFailure(); return null }
+    const { performTokenRefresh } = await import('../api-client')
     const token = await performTokenRefresh()
     if (!token) { await handleRefreshFailure(); return null }
     setAuthValue('refreshTokenIssuedAt', Date.now().toString())
     return token
   }, [isSessionValid, handleRefreshFailure])
 
+  useLayoutEffect(() => watchSession(() => {
+    cancelAuthOperation()
+    authLifetime.current.blocked = true
+    setLoading(false)
+    void clearLocalAuthState('other-tab')
+  }, () => {
+    if (userRef.current && isRustV2ApiMode()) void refreshAccessToken()
+  }), [cancelAuthOperation, clearLocalAuthState, refreshAccessToken])
+
   useEffect(() => {
+    if (authLifetime.current.blocked) return
     const initializeAuth = async () => {
       const generation = authLifetime.current.generation
       const boot = bootRefresh.current
@@ -291,7 +329,7 @@ export function useAuthProviderController() {
       const storedUser = getAuthValue("user")
       if (storedUser) {
         try {
-          const userData = parseStoredUser(storedUser)
+          const userData = JSON.parse(storedUser)
 
           if (!isRustV2ApiMode() && !isSessionValid()) {
             void notifyBackendLogout()
@@ -302,12 +340,20 @@ export function useAuthProviderController() {
 
           if (authLifetime.current.blocked || authLifetime.current.generation !== generation) return
           // Persisted Rust metadata is a restore hint, never current authority.
-          if (!isRustV2ApiMode()) { setUser(userData); userRef.current = userData }
+
           facilityRef.current = userData.facilityCode || null
           if (!isRustV2ApiMode()) setFacilityCodeState(facilityRef.current)
           if (!justLoggedInRef.current && !accessTokenRef.current) {
             try {
-              await refreshAccessToken()
+              const token = await refreshAccessToken()
+              if (token && !isRustV2ApiMode()) {
+                const profile = await authApi.getProfile()
+                if (!providerMounted.current || generation !== authLifetime.current.generation) return
+                const current = providerUser({ user: profile.data ?? profile })
+                setAuthJSON('user', current)
+                userRef.current = current
+                setUser(current)
+              }
             } catch {
               // Silent fail - user will be redirected to login if needed.
             }
@@ -426,7 +472,7 @@ export function useAuthProviderController() {
       void clearCockpitCache('facility-change')
     }
 
-    setAuthValue("user", JSON.stringify(userData))
+    setAuthJSON("user", userData)
     setUser(userData)
     setFacilityCodeState(userData.facilityCode || null)
 
@@ -578,9 +624,11 @@ export function useAuthProviderController() {
     if (!isRustV2ApiMode() || !user || !sessionReady) return undefined
     let timer
     const check = () => {
+      if (authLifetime.current.blocked) return
       const budget = getSessionBudget()
       if (budget.localRemaining <= 0) { void logout(false, 'local-inactivity'); return }
       if (budget.remaining <= 0) { void refreshAccessToken(); return }
+      window.clearTimeout(timer)
       timer = window.setTimeout(check, Math.min(budget.remaining, budget.localRemaining, 2147483647))
     }
     check(); window.addEventListener('focus', check); document.addEventListener('visibilitychange', check)

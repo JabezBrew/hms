@@ -8,18 +8,6 @@ export const ROUTE_LAYOUTS = Object.freeze({
   BARE: 'bare',
 })
 
-export const SIDEBARS = Object.freeze({
-  GLOBAL: 'global',
-  PATIENTS: 'patients',
-  PATIENT_WORKSPACE: 'patient-workspace',
-  BILLING: 'billing',
-  INVENTORY: 'inventory',
-  LABORATORY: 'laboratory',
-  PHARMACY: 'pharmacy',
-  ADMIN: 'admin',
-  SETTINGS: 'settings',
-})
-
 const TIER_CONTROLLED_ROUTE_REQUIREMENTS = [
   { prefix: '/appointments', features: ['appointments'] },
   { prefix: '/practitioner-availability', features: ['appointments'] },
@@ -50,7 +38,6 @@ const TIER_CONTROLLED_ROUTE_REQUIREMENTS = [
   { prefix: '/laboratory', features: ['laboratory'] },
   { prefix: '/pharmacy', features: ['pharmacy'] },
   { path: '/dashboards/inpatient', features: ['inpatient_admissions'] },
-  { path: '/workflows/discharge', features: ['discharge_workflows'] },
   { prefix: '/clinics', features: ['outpatient_encounters'] },
   { prefix: '/clinical-notes', features: ['clinical_notes'] },
   { prefix: '/charts', features: ['clinical_notes'] },
@@ -74,6 +61,9 @@ export function requiredFeaturesForRoute(routePath) {
   // This exact administration route owns current-user Laboratory validation.
   // It must not require the separately authorized global deployment query.
   if (routePath === '/laboratory/catalog-administration/*') return []
+  // TransferRoute checks current Inventory OR Pharmacy service and list authority.
+  // Adding an inventory-only requirement would block pharmacy-only readers.
+  if (routePath === '/inventory/transfers' && isRustV2ApiMode()) return []
   if (routePath === NOTE_TEMPLATE_CATALOG_PATH && isRustV2ApiMode()) return []
   if (isRustV2ApiMode() && Object.values(rosterPaths).includes(routePath)) return []
   if (usesAppointmentSessionFeature(routePath)) return []
@@ -133,9 +123,6 @@ export function validateRoutes(routes, { source = 'routes' } = {}) {
     }
     if (route.capabilities !== undefined && !Array.isArray(route.capabilities)) {
       throw new Error(`[${source}] Route ${route.path} capabilities must be an array`)
-    }
-    if (route.sidebar !== undefined && !Object.values(SIDEBARS).includes(route.sidebar)) {
-      throw new Error(`[${source}] Route ${route.path} has invalid sidebar`)
     }
     const missingFeatures = requiredFeaturesForRoute(route.path)
       .filter((feature) => !route.features?.includes(feature))

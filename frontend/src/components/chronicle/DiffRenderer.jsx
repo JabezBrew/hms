@@ -124,25 +124,21 @@ const FieldDiff = ({ fieldName, oldValue, newValue, status }) => {
 
   const statusConfig = {
     added: {
-      icon: Plus,
       badge: "Added",
-      badgeClass: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400",
-      borderClass: "border-l-emerald-500",
+      badgeClass: "badge-chronicle-emerald",
+      borderClass: "border-l-chronicle-emerald",
     },
     removed: {
-      icon: Minus,
       badge: "Removed",
-      badgeClass: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400",
-      borderClass: "border-l-rose-500",
+      badgeClass: "badge-chronicle-rose",
+      borderClass: "border-l-chronicle-rose",
     },
     changed: {
-      icon: RefreshCw,
       badge: "Changed",
-      badgeClass: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
-      borderClass: "border-l-amber-500",
+      badgeClass: "badge-chronicle-amber",
+      borderClass: "border-l-chronicle-amber",
     },
     unchanged: {
-      icon: null,
       badge: null,
       badgeClass: "",
       borderClass: "border-l-border",
@@ -150,7 +146,6 @@ const FieldDiff = ({ fieldName, oldValue, newValue, status }) => {
   };
 
   const config = statusConfig[status];
-  const Icon = config.icon;
 
   // Skip empty values
   if (
@@ -164,15 +159,15 @@ const FieldDiff = ({ fieldName, oldValue, newValue, status }) => {
     <div
       className={cn(
         "border-l-2 pl-3 py-1",
-        config.borderClass,
-        status === "unchanged" && "opacity-60"
+        config.borderClass
       )}
     >
       {/* Field Header */}
       <button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
-        className="flex items-center gap-2 w-full text-left group"
+        aria-expanded={isExpanded}
+        className="flex min-h-8 pointer-coarse:min-h-10 items-center gap-2 w-full text-left group"
       >
         {isExpanded ? (
           <ChevronDown className="size-3 text-muted-foreground" />
@@ -183,12 +178,7 @@ const FieldDiff = ({ fieldName, oldValue, newValue, status }) => {
           {formatLabel(fieldName)}
         </span>
         {config.badge && (
-          <span
-            className={cn(
-              "text-[10px] px-1.5 py-0.5 rounded font-medium",
-              config.badgeClass
-            )}
-          >
+          <span className={config.badgeClass}>
             {config.badge}
           </span>
         )}
@@ -284,7 +274,7 @@ const TextDiff = ({ oldText, newText }) => {
           return (
             <span
               key={key}
-              className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 px-0.5 rounded"
+              className="bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)] px-0.5 rounded"
             >
               {part.value}
             </span>
@@ -294,7 +284,7 @@ const TextDiff = ({ oldText, newText }) => {
           return (
             <span
               key={key}
-              className="bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300 line-through px-0.5 rounded"
+              className="bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] line-through px-0.5 rounded"
             >
               {part.value}
             </span>
@@ -333,7 +323,7 @@ const ArrayDiff = ({ oldArray, newArray }) => {
       {removed.map((i) => (
         <li
           key={`removed-${i.key}`}
-          className="flex items-start gap-2 bg-rose-50 dark:bg-rose-900/20 text-rose-800 dark:text-rose-300 px-2 py-1 rounded line-through"
+          className="flex items-start gap-2 bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] px-2 py-1 rounded line-through"
         >
           <Minus className="size-3 mt-1 flex-shrink-0" />
           <span>{i.display}</span>
@@ -342,7 +332,7 @@ const ArrayDiff = ({ oldArray, newArray }) => {
       {added.map((i) => (
         <li
           key={`added-${i.key}`}
-          className="flex items-start gap-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300 px-2 py-1 rounded"
+          className="flex items-start gap-2 bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)] px-2 py-1 rounded"
         >
           <Plus className="size-3 mt-1 flex-shrink-0" />
           <span>{i.display}</span>
@@ -377,7 +367,7 @@ const AddedValue = ({ value }) => {
 
   if (type === "string") {
     return (
-      <p className="whitespace-pre-wrap bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300 px-2 py-1 rounded">
+      <p className="whitespace-pre-wrap bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)] px-2 py-1 rounded">
         {value}
       </p>
     );
@@ -389,7 +379,7 @@ const AddedValue = ({ value }) => {
         {withOccurrenceKeys(value).map((item) => (
           <li
             key={item.key}
-            className="flex items-start gap-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300 px-2 py-1 rounded"
+            className="flex items-start gap-2 bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)] px-2 py-1 rounded"
           >
             <Plus className="size-3 mt-1 flex-shrink-0" />
             <span>{item.display}</span>
@@ -401,8 +391,8 @@ const AddedValue = ({ value }) => {
 
   if (type === "object") {
     return (
-      <div className="bg-emerald-50 dark:bg-emerald-900/20 px-2 py-1 rounded">
-        <pre className="text-xs text-emerald-800 dark:text-emerald-300 whitespace-pre-wrap">
+      <div className="bg-[var(--chronicle-emerald-bg)] px-2 py-1 rounded">
+        <pre className="text-xs text-[var(--chronicle-emerald-foreground)] whitespace-pre-wrap">
           {JSON.stringify(value, null, 2)}
         </pre>
       </div>
@@ -410,7 +400,7 @@ const AddedValue = ({ value }) => {
   }
 
   return (
-    <span className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 px-1 rounded">
+    <span className="bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)] px-1 rounded">
       {String(value)}
     </span>
   );
@@ -424,7 +414,7 @@ const RemovedValue = ({ value }) => {
 
   if (type === "string") {
     return (
-      <p className="whitespace-pre-wrap bg-rose-50 dark:bg-rose-900/20 text-rose-800 dark:text-rose-300 line-through px-2 py-1 rounded">
+      <p className="whitespace-pre-wrap bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] line-through px-2 py-1 rounded">
         {value}
       </p>
     );
@@ -436,7 +426,7 @@ const RemovedValue = ({ value }) => {
         {withOccurrenceKeys(value).map((item) => (
           <li
             key={item.key}
-            className="flex items-start gap-2 bg-rose-50 dark:bg-rose-900/20 text-rose-800 dark:text-rose-300 line-through px-2 py-1 rounded"
+            className="flex items-start gap-2 bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] line-through px-2 py-1 rounded"
           >
             <Minus className="size-3 mt-1 flex-shrink-0" />
             <span>{item.display}</span>
@@ -448,8 +438,8 @@ const RemovedValue = ({ value }) => {
 
   if (type === "object") {
     return (
-      <div className="bg-rose-50 dark:bg-rose-900/20 px-2 py-1 rounded">
-        <pre className="text-xs text-rose-800 dark:text-rose-300 line-through whitespace-pre-wrap">
+      <div className="bg-[var(--chronicle-rose-bg)] px-2 py-1 rounded">
+        <pre className="text-xs text-[var(--chronicle-rose-foreground)] line-through whitespace-pre-wrap">
           {JSON.stringify(value, null, 2)}
         </pre>
       </div>
@@ -457,7 +447,7 @@ const RemovedValue = ({ value }) => {
   }
 
   return (
-    <span className="bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300 line-through px-1 rounded">
+    <span className="bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)] line-through px-1 rounded">
       {String(value)}
     </span>
   );

@@ -2,16 +2,13 @@ import { lazy } from 'react'
 import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes'
 import { ROLES, ROLE_GROUPS } from '@/shared/constants/roles'
 
-const DoctorDashboard = lazy(() => import('./pages/DoctorDashboard'))
-const ProviderDashboard = lazy(() => import('./pages/ProviderDashboard'))
-const InpatientDashboardRoute = lazy(() => import('./pages/InpatientDashboardRoute'))
+const CareAreaRedirect = lazy(() => import('@/features/care-areas/pages/CareAreaRedirect'))
 const ReceptionistDashboard = lazy(() => import('./pages/ReceptionistDashboard'))
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'))
 const RoleDashboard = lazy(() => import('./pages/RoleDashboard'))
 const MyWorkPage = lazy(() => import('./pages/MyWorkPage'))
 
 const DASHBOARDS_BREADCRUMB = { label: 'Dashboards', path: '/' }
-const MY_WORK_ROLES = [ROLES.ADMIN, ...ROLE_GROUPS.CLINICAL]
 
 export const dashboardRoutes = [
   {
@@ -25,15 +22,16 @@ export const dashboardRoutes = [
   {
     path: '/my-work',
     component: MyWorkPage,
-    roles: MY_WORK_ROLES,
+    roles: ROLE_GROUPS.CLINICAL,
     layout: ROUTE_LAYOUTS.APP,
     title: 'My Work | Hospital Management System',
     breadcrumbs: [{ label: 'My Work', path: '/my-work' }],
   },
   {
     path: '/dashboards/inpatient',
-    component: InpatientDashboardRoute,
-    roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.PHYSICIAN, ROLES.PRACTITIONER],
+    component: CareAreaRedirect,
+    props: { area: 'inpatient' },
+    roles: ROLE_GROUPS.CLINICAL,
     features: ['inpatient_admissions'],
     layout: ROUTE_LAYOUTS.BARE,
     title: 'Inpatient Dashboard | Hospital Management System',
@@ -54,21 +52,5 @@ export const dashboardRoutes = [
     layout: ROUTE_LAYOUTS.BARE,
     title: 'Admin Dashboard | Hospital Management System',
     breadcrumbs: [DASHBOARDS_BREADCRUMB, { label: 'Admin', path: '/dashboards/admin' }],
-  },
-  {
-    path: '/dashboard/doctor',
-    component: DoctorDashboard,
-    roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.PHYSICIAN, ROLES.PRACTITIONER],
-    layout: ROUTE_LAYOUTS.APP,
-    title: 'Doctor Dashboard | Hospital Management System',
-    breadcrumbs: [DASHBOARDS_BREADCRUMB, { label: 'Doctor', path: '/dashboard/doctor' }],
-  },
-  {
-    path: '/dashboard/provider',
-    component: ProviderDashboard,
-    roles: [ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE, ROLES.PRACTITIONER, ROLES.PHYSICIAN],
-    layout: ROUTE_LAYOUTS.APP,
-    title: 'Provider Dashboard | Hospital Management System',
-    breadcrumbs: [DASHBOARDS_BREADCRUMB, { label: 'Provider', path: '/dashboard/provider' }],
   },
 ]

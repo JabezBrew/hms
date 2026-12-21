@@ -393,3 +393,39 @@ describe('RoleBasedRoute', () => {
     })
   })
 })
+
+it.each([
+  ['/admissions/cases/:caseId', ['billing.view'], false],
+  ['/billing/admissions', ['billing.view'], false, 'billing'],
+  ['/billing/admissions', ['billing.view', 'admission.manage'], true, 'billing'],
+  ['/billing/discharges', ['billing.view'], true, 'billing'],
+  ['/billing/admissions', ['billing.view', 'admission.manage'], false],
+  ['/billing/discharges', ['billing.view'], false],
+  ['/billing', ['admin.authority.manage'], false],
+  ['/inventory', ['inventory.manage'], false],
+  ['/inventory', ['inventory.view'], true],
+  ['/unknown', ['admin.authority.manage'], false],
+  [undefined, ['admin.authority.manage'], false],
+])('checks current Rust grants and workspace on %s with %j', (path, permissions, admitted, role = 'admin') => {
+  const previous = window.__HMS_RUNTIME_CONFIG__
+  window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+  try {
+    const user = {
+      role, id: 'actor',
+      adminAccess: { capabilities: ['patient.demographics.view', ...permissions] },
+      accessContext: {
+        facility_id: 'facility', patient_visibility: ['demographics', 'billing'],
+        features: path === '/billing/discharges' ? ['billing'] : ['billing', 'admissions', 'inventory'],
+      },
+    }
+    useAuth.mockReturnValue({ user, isAuthenticated: true })
+    renderWithRouter(
+      <RoleBasedRoute routePath={path} allowedRoles={['admin']} allowedCapabilities={['billing.view']}>
+        <div>Protected Content</div>
+      </RoleBasedRoute>,
+    )
+    expect(screen.getByText(admitted ? 'Protected Content' : 'Unauthorized Page')).toBeInTheDocument()
+  } finally {
+    window.__HMS_RUNTIME_CONFIG__ = previous
+  }
+})

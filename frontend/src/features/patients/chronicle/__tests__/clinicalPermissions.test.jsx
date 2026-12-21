@@ -11,8 +11,6 @@ import { ChronicleClinicalPermissionsContext, chronicleClinicalPermissions } fro
 const originalFetch = globalThis.fetch;
 const originalRuntime = window.__HMS_RUNTIME_CONFIG__;
 vi.mock('@/components/chronicle/PrescriptionActionsDialog', () => ({ default: () => <div>Synthetic prescription detail</div> }));
-vi.mock('@/components/chronicle/NoteDetailModal', () => ({ default: ({ entry }) => <div role="dialog">{entry.data?.assessment || entry.data?.instructions || entry.data?.clinical_notes || entry.data?.notes}</div> }));
-vi.mock('@/components/chronicle/ChronicleNoteBody', () => ({ default: ({ data }) => <p>{data.assessment}</p> }));
 const actor = { id: 'synthetic-actor', adminAccess: { capabilities: ['clinical_documentation.view', 'clinical_documentation.manage'] }, accessContext: { features: ['encounters'], patient_visibility: ['demographics', 'clinical_summary', 'full_clinical'] } };
 const note = { id: 'synthetic-note', type: 'progress_note', title: 'Synthetic authorized note title', timestamp: '2026-10-16T01:00:00Z', author_id: actor.id, data: { assessment: 'SYNTHETIC-PRIVATE-NARRATIVE' }, template: { id: 'synthetic-template', title: 'Synthetic note' } };
 const full = { can_view_full_clinical: true, can_add_note: true, can_prescribe: true, can_record_vitals: false };
@@ -49,13 +47,17 @@ it.each([
   const view = render(tree(false));
   const expectSummaryOnly = () => {
     expect(screen.getByText(visibleSummary)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^(View details|Result details)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(View details|Result details|Resize window)$/ })).not.toBeInTheDocument();
     expect(screen.queryByText('SYNTHETIC-PRIVATE-CACHED-NARRATIVE')).not.toBeInTheDocument();
   };
   expectSummaryOnly();
   view.rerender(tree(true));
   await user.click(screen.getByRole('button', { name: 'View details' }));
-  expect(await screen.findByRole('dialog')).toHaveTextContent('SYNTHETIC-PRIVATE-CACHED-NARRATIVE');
+  const panel = await screen.findByRole('dialog');
+  expect(panel).toHaveTextContent('SYNTHETIC-PRIVATE-CACHED-NARRATIVE');
+  screen.getByRole('button', { name: 'Resize window' }).focus();
+  await user.keyboard('{ArrowDown}');
+  expect(panel).toHaveAttribute('data-resized');
   view.rerender(tree(false));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expectSummaryOnly();

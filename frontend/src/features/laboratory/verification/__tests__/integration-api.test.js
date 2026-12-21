@@ -32,6 +32,28 @@ it('requires the actual opt-in and loads exact raw result and order reads with t
   expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([`/api/v2/laboratory/results/${resultId}`, `/api/v2/laboratory/orders/${orderId}`]);
   for (const [, request] of fetch.mock.calls) { expect(request.method).toBe('GET'); expect(request.body).toBeUndefined(); expect(request.signal).toBe(signal); }
 });
+it('admits exact same-test history during verification and rejects a different test', async () => {
+  const [row] = integrationOrder().order_tests;
+  const prior = { test_id: row.id, value: '4.2', unit: null, verified_at: '2026-11-04T08:00:00.123401Z' };
+  const order = integrationOrder({
+    patient_id: integrationResult().patient_id, ordered_at: '2026-11-04T08:00:00.123402Z',
+    order_tests: [{ ...row, test_id: row.id, test: { ...row.test, id: row.id } }],
+    patient_context: {
+      patient_name: 'Synthetic context', date_of_birth: '1990-01-01', sex: 'female',
+      ward_name: null, bed_number: null, clinic_name: null, ordering_clinician: null, prior_results: [prior],
+    },
+  });
+  fetch.mockResolvedValueOnce(integrationJson({ data: order }));
+  const review = await verificationApi.readOrder(orderId);
+  expect(currentVerificationRead(review)).toBe(true);
+  expect(review.patient_context.prior_results).toEqual([prior]);
+  fetch.mockResolvedValueOnce(integrationJson({ data: {
+    ...order, patient_context: { ...order.patient_context, prior_results: [{ ...prior, test_id: resultId }] },
+  } }));
+  await expect(verificationApi.readOrder(orderId)).rejects.toMatchObject({
+    data: { error: { code: 'laboratory_observation_unavailable' } },
+  });
+});
 it('uses the actual body-free single verification signature despite a supplied notes argument', async () => {
   fetch.mockResolvedValueOnce(integrationJson({ data: integrationResult({ status: 'verified', verification_eligibility: 'already_verified', verified_at: '2026-11-04T08:10:00Z', order_verification_eligibility: 'no_pending_results' }) }));
   await verificationApi.writeResult(resultId, { verificationNotes: 'Synthetic ignored unsupported single notes' });

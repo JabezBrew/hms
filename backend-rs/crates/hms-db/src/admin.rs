@@ -10,7 +10,7 @@ use hms_domain::admin::{
     PractitionerProfileSummary, StaffDirectoryItem, StaffFilterFacetOption, StaffFilterFacets,
     StaffKind, StaffListItem, StaffWardOption, UpdateStaffRequest,
 };
-use hms_domain::auth::{ActiveAuthority, AuthorityScope, AuthoritySource};
+use hms_domain::auth::{ActiveAuthority, AuthorityScope, AuthoritySource, WorkspaceRole};
 use hms_domain::capabilities::{feature_flags_for_profile, ALL_FEATURES};
 use hms_domain::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
 use hms_events::DomainEventKind;
@@ -190,6 +190,7 @@ pub struct NewStaffAccount {
     pub setup_token_expires_at: DateTime<Utc>,
     pub department: String,
     pub position: String,
+    pub workspace_role: Option<WorkspaceRole>,
     pub hire_date: NaiveDate,
     pub created_by_user_id: Uuid,
     pub practitioner_profile: Option<NewPractitionerProfile>,
@@ -314,6 +315,7 @@ struct StaffRow {
     employee_id: String,
     department: String,
     position: String,
+    workspace_role: Option<String>,
     hire_date: NaiveDate,
     is_active: bool,
     password_change_required: bool,
@@ -1771,11 +1773,12 @@ async fn create_staff_account_with_proof(
             employee_id,
             department,
             position,
+            workspace_role,
             hire_date,
             created_by_user_id,
             updated_by_user_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+        VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 'automatic'), $8, $9, $9)
         "#,
     )
     .bind(staff_id)
@@ -1784,6 +1787,7 @@ async fn create_staff_account_with_proof(
     .bind(&employee_id)
     .bind(staff.department.trim())
     .bind(staff.position.trim())
+    .bind(staff.workspace_role.map(WorkspaceRole::as_str))
     .bind(staff.hire_date)
     .bind(staff.created_by_user_id)
     .execute(&mut *tx)
@@ -2001,12 +2005,14 @@ pub async fn update_staff_account(
         "UPDATE staff_profiles
          SET department = COALESCE($1, department),
              position = COALESCE($2, position),
-             updated_by_user_id = $3,
+             workspace_role = NULLIF(COALESCE($3, workspace_role), 'automatic'),
+             updated_by_user_id = $4,
              updated_at = now()
-         WHERE id = $4 AND facility_id = $5",
+         WHERE id = $5 AND facility_id = $6",
     )
     .bind(department)
     .bind(position)
+    .bind(update.workspace_role.map(WorkspaceRole::as_str))
     .bind(actor_user_id)
     .bind(staff_id)
     .bind(facility_id)
@@ -3358,6 +3364,7 @@ fn staff_query() -> &'static str {
             staff_profiles.employee_id,
             staff_profiles.department,
             staff_profiles.position,
+            staff_profiles.workspace_role,
             staff_profiles.hire_date,
             users.is_active,
             users.password_change_required,
@@ -3617,6 +3624,11 @@ fn staff_from_row(row: StaffRow) -> anyhow::Result<StaffListItem> {
         employee_id: row.employee_id,
         department: row.department,
         position: row.position,
+        workspace_role: row
+            .workspace_role
+            .as_deref()
+            .map(codec::decode)
+            .transpose()?,
         hire_date: row.hire_date,
         is_active: row.is_active,
         password_change_required: row.password_change_required,

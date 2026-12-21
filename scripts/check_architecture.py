@@ -70,6 +70,7 @@ PHI_FORMAT_INTERP_RE = re.compile(
 ROUTE_PATH_LITERAL_RE = re.compile(r"""path\s*:\s*['"]([^'"]+)['"]""")
 LEGACY_API_IMPORT_RE = re.compile(r"""from\s+['"](?:@/lib/api(?:\.js)?|(?:\.\./)+lib/api(?:\.js)?)['"]""")
 DANGEROUS_JS_RE = re.compile(r"\bdangerouslySetInnerHTML\b|\beval\s*\(|\bnew\s+Function\s*\(")
+FIXED_PANEL_CLASSES = re.compile(r"""['"`]([^'"`]{0,320}\bfixed\b[^'"`]{0,320})['"`]""")
 HMS_DB_CALL_RE = re.compile(r"\bhms_db::[a-z0-9_:]+::[a-z0-9_]+\s*\(")
 SQLX_USE_RE = re.compile(r"\bsqlx::")
 BACKTICK_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+/[A-Za-z0-9_./-]+)`")
@@ -241,6 +242,16 @@ def check_frontend_contracts(root: Path) -> list[Violation]:
         if is_test:
             continue
         txt = f.read_text(encoding="utf-8", errors="ignore")
+        if "fixed" in txt and rel != "frontend/src/components/ui/SlideOverSurface.jsx":
+            for match in FIXED_PANEL_CLASSES.finditer(txt):
+                classes = set(match.group(1).split())
+                if {"fixed", "right-0"} <= classes and (
+                    classes & {"inset-y-0", "h-dvh", "h-screen"} or {"top-0", "bottom-0"} <= classes
+                ):
+                    violations.append(Violation(
+                        "frontend-shared-slide-over", rel, _line_of(txt, match.start()),
+                        "Use the shared SlideOver from @/components/ui/SlideOver for right-hand work panels.",
+                    ))
         for m in LEGACY_API_IMPORT_RE.finditer(txt):
             violations.append(Violation("frontend-no-legacy-api", rel, _line_of(txt, m.start()), "Import feature/shared API modules instead of legacy lib/api.js"))
         for m in DANGEROUS_JS_RE.finditer(txt):

@@ -4,6 +4,7 @@ import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { SlideOver } from '@/components/ui/SlideOver';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -95,6 +96,7 @@ function getSelectedPatientName(selectedPatient) {
 export default function PatientInsuranceFormSlideOver({
   open,
   onClose,
+  chronicle = false,
   insurance = null, // null for create, object for edit
   defaultPatient = null, // Pre-fill patient for new insurance (from chronicle page)
 }) {
@@ -106,6 +108,7 @@ export default function PatientInsuranceFormSlideOver({
     <PatientInsuranceFormContent
       key={getInsuranceFormKey(insurance, defaultPatient)}
       open={open}
+      chronicle={chronicle}
       onClose={onClose}
       insurance={insurance}
       defaultPatient={defaultPatient}
@@ -113,12 +116,12 @@ export default function PatientInsuranceFormSlideOver({
   );
 }
 
-function InsuranceFormHeader({ isEditing, onClose }) {
+function InsuranceFormHeader({ isEditing, isPending, onClose }) {
   return (
     <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card">
       <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-[oklch(0.70_0.15_230_/_0.1)]">
-          <Shield className="size-5 text-[oklch(0.70_0.15_230)]" />
+        <div className="p-2 rounded-lg bg-secondary">
+          <Shield className="size-5 text-primary" />
         </div>
         <div>
           <h2 className="font-display text-xl text-foreground">
@@ -131,9 +134,10 @@ function InsuranceFormHeader({ isEditing, onClose }) {
       </div>
       <Button
         variant="ghost"
-        size="sm"
+        size="icon"
+        aria-label="Close insurance form"
+        disabled={isPending}
         onClick={onClose}
-        className="font-mono text-xs"
       >
         <X className="size-4" />
       </Button>
@@ -190,7 +194,7 @@ function InsuranceProviderField({
         <SelectTrigger>
           <SelectValue placeholder="Select provider" />
         </SelectTrigger>
-        <SelectContent className="z-[200]">
+        <SelectContent>
           {providers.map((provider) => (
             <SelectItem key={provider.id} value={provider.id} className="font-mono text-sm">
               {provider.name}
@@ -222,7 +226,7 @@ function InsurancePlanField({
         <SelectTrigger className={cn(error && 'border-destructive')}>
           <SelectValue placeholder={selectedProviderId ? 'Select plan' : 'Select provider first'} />
         </SelectTrigger>
-        <SelectContent className="z-[200]">
+        <SelectContent>
           {plans.map((plan) => (
             <SelectItem key={plan.id} value={plan.id} className="font-mono text-sm">
               <div className="flex flex-col">
@@ -410,7 +414,7 @@ function InsuranceFormFields({
 
 function InsuranceFormFooter({ isEditing, isPending, onClose }) {
   return (
-    <footer className="border-t border-border bg-card px-6 py-4 flex items-center justify-between">
+    <footer className="border-t border-border bg-card px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-2">
       <Button
         variant="outline"
         onClick={onClose}
@@ -444,6 +448,7 @@ function InsuranceFormFooter({ isEditing, isPending, onClose }) {
 function PatientInsuranceFormContent({
   open,
   onClose,
+  chronicle = false,
   insurance = null,
   defaultPatient = null,
 }) {
@@ -548,18 +553,16 @@ function PatientInsuranceFormContent({
   const isPending = createMutation.isPending || updateMutation.isPending;
 
   return (
-    <div
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-[520px] bg-background border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
-      )}
+    <SlideOver widthKey="insuranceForm"
+      open={open}
+      onClose={() => { if (!isPending) onClose(); }}
+      data-chronicle-split={chronicle ? '' : undefined}
+      title={isEditing ? 'Edit Insurance' : 'Add Patient Insurance'}
+      header={<InsuranceFormHeader isEditing={isEditing} isPending={isPending} onClose={onClose} />}
+      bodyClassName="contents"
     >
-      <InsuranceFormHeader isEditing={isEditing} onClose={onClose} />
-
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <form id={INSURANCE_FORM_ID} onSubmit={handleSubmit} className="space-y-5">
           <InsuranceFormFields
             defaultPatient={defaultPatient}
@@ -586,6 +589,6 @@ function PatientInsuranceFormContent({
         isPending={isPending}
         onClose={onClose}
       />
-    </div>
+    </SlideOver>
   );
 }

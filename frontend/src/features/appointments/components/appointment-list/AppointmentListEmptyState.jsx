@@ -21,7 +21,7 @@ export function AppointmentListEmptyState({ onCreateAppointment, onClearFilters 
       </p>
       {onClearFilters ? (
         <Button variant="outline" onClick={onClearFilters}>Clear filters</Button>
-      ) : (
+      ) : onCreateAppointment && (
         <Button onClick={onCreateAppointment}>
           <Plus className="size-4" />
           Create New Appointment

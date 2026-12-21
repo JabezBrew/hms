@@ -139,6 +139,23 @@ it.each(['stored', 'missing'])('adopts one early refresh under StrictMode and wa
   expect(getAuthValue('user')).not.toContain('auth_clock');
 });
 
+it.each(['doctor', 'nurse'])('publishes the assigned %s on refresh despite identical clinical and admin grants', async role => {
+  storedUser();
+  const next = clockToken();
+  const permissions = ['admin.staff.manage', 'clinical_documentation.view', 'clinical_documentation.manage', 'patient.demographics.view'];
+  Object.assign(next.user, { role, permissions, features: ['admin', 'patients', 'encounters'] });
+  expect(beginBootRefresh()).toBe(true);
+  mount();
+  await act(async () => refresh.resolve(json(next)));
+  await waitFor(() => expect(auth?.sessionReady).toBe(true));
+  expect(auth.user.role).toBe(role);
+  expect(auth.user.adminAccess.capabilities).toEqual(permissions);
+  expect(auth.user.accessContext.permissions).toEqual(permissions);
+  await act(async () => network.resolve());
+  await screen.findByText('Clinics loaded');
+  expect(calls(refreshPath)).toHaveLength(1);
+});
+
 it('adopts a response that beat React without resetting the original elapsed-time budget', async () => {
   storedUser();
   const hint = getAuthValue('user');
@@ -179,7 +196,8 @@ it('does not sign out a newer stored account when the old refresh returns 401', 
   expect(beginBootRefresh()).toBe(true);
   mount();
   await waitFor(() => expect(auth?.loading).toBe(true));
-  const replacement = JSON.stringify({ id: 'another-actor', facilityCode: 'HMS' });
+  localStorage.setItem('hms_v1_session_boundary', 'different-session');
+  const replacement = JSON.stringify({ facilityCode: 'HMS' });
   setAuthValue('user', replacement);
   await act(async () => refresh.resolve(failure('unauthorized', 401)));
   await waitFor(() => expect(auth.loading).toBe(false));
@@ -199,7 +217,7 @@ it.each(['sign out', 'facility change', 'unmount'])('discards a late successful 
   await waitFor(() => expect(auth?.loading).toBe(true));
   if (change === 'unmount') view.unmount();
   if (change === 'sign out') await act(async () => { await auth.logout(true); });
-  const replacement = JSON.stringify({ id: actor, facilityCode: 'OTHER' });
+  const replacement = JSON.stringify({ facilityCode: 'OTHER' });
   if (change === 'facility change') setAuthValue('user', replacement);
   await act(async () => refresh.resolve(json(clockToken())));
   expect(auth.user).toBeNull();
@@ -259,8 +277,32 @@ it.each(['no csrf', 'malformed metadata', 'csrf cookie only'])('skips speculativ
     storedUser();
     document.cookie = 'hms_v2_csrf=;max-age=0;path=/';
   } else if (reason === 'malformed metadata') {
-    setAuthValue('user', 'invalid');
+    localStorage.setItem('hms_v1_auth_user', 'invalid');
   }
   expect(beginBootRefresh()).toBe(false);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+
+it.each(['storage', 'pageshow', 'focus'])('revokes a previous workspace on %s without retiring the replacement session', async event => {
+  storedUser();
+  expect(beginBootRefresh()).toBe(true);
+  mount();
+  await act(async () => {
+    refresh.resolve(json(clockToken()));
+    network.resolve();
+  });
+  await screen.findByText('Clinics loaded');
+  const key = 'hms_v1_session_boundary';
+  const hint = getAuthValue('user');
+  localStorage.setItem(key, 'other-workspace');
+  await act(async () => {
+    window.dispatchEvent(event === 'storage' ? new StorageEvent(event, { key }) : new Event(event));
+  });
+  expect(auth.user).toBeNull();
+  expect(auth.getAccessToken()).toBeNull();
+  expect(getAuthValue('user')).toBe(hint);
+  expect(calls(logoutPath)).toHaveLength(0);
+  expect(calls(refreshPath)).toHaveLength(1);
+  expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
 });

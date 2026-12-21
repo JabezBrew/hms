@@ -130,8 +130,8 @@ function renderWardAdmin(user, element = <EditWardPage />) {
   );
 }
 
-it('limits ward editing to the name, code and active status supported by V2', async () => {
-  renderWardAdmin({ ...actor, role: 'admin' });
+it.each(['admin', 'nurse', 'doctor'])('allows an administrator using the %s workspace to edit supported ward fields', async role => {
+  renderWardAdmin({ ...actor, role, adminAccess: { capabilities: [...actor.adminAccess.capabilities, 'admin.staff.manage'] } });
   expect(await screen.findByLabelText('Ward Code')).toHaveValue('WEST');
   expect(screen.queryByLabelText(/Base Rate|Ward Type|Total Beds/i)).not.toBeInTheDocument();
   edit('Ward Code', 'WEST-2');
@@ -141,8 +141,13 @@ it('limits ward editing to the name, code and active status supported by V2', as
   expect(JSON.parse(patch[1].body)).toEqual({ name: ward.name, code: 'WEST-2', status: 'active' });
 });
 
-it('requires viewing and bed management access before fetching an edit target', () => {
-  renderWardAdmin({ ...actor, role: 'admin', adminAccess: { capabilities: ['ward.view'] } });
+it.each([
+  ['administration', ['ward.view', 'ward.manage_beds']],
+  ['administration despite roster management', ['roster.manage', 'ward.view', 'ward.manage_beds']],
+  ['viewing', ['admin.staff.manage', 'ward.manage_beds']],
+  ['bed management', ['admin.staff.manage', 'ward.view']],
+])('requires %s access before fetching an edit target, including for an admin label', (_, capabilities) => {
+  renderWardAdmin({ ...actor, role: 'admin', adminAccess: { capabilities } });
   expect(screen.getByText('Ward editing unavailable')).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
 });

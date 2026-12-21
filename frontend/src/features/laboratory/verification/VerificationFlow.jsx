@@ -1,3 +1,4 @@
+import { DeltaChecks, LabPatientContext, PriorTestResult, SelectedOrderDetail } from '@/features/laboratory/components/LabPatientContext';
 import { createContext, useContext, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
@@ -83,7 +84,7 @@ function ScopedVerificationFlow({ access, children }) {
       <div className="min-w-0 space-y-4 [@media(min-height:640px)]:min-h-0 [@media(min-height:640px)]:overflow-y-auto">
         {workflow.busy && <p role="status" className="text-sm text-muted-foreground">{workflow.phase === 'writing' ? 'Submitting verification…' : 'Confirming the exact record and current access…'}</p>}
         {workflow.reviewValue && (selected.purpose === 'result'
-          ? <ResultReview value={workflow.reviewValue} />
+          ? <SingleReview value={workflow.reviewValue} />
           : <OrderReview order={workflow.reviewValue} />)}
         {deniedSelf && <Alert><AlertDescription>The server refused self-verification. Another authorized reviewer must verify this result or order.</AlertDescription></Alert>}
         {!access.canWrite && access.canReview && <Alert><AlertDescription>To verify results, confirm your password and use a connection that allows changes.</AlertDescription><div className="col-start-2 mt-3 flex flex-wrap gap-2">{access.requestReauthentication && <Button type="button" variant="outline" disabled={workflow.busy} onClick={access.requestReauthentication}>Confirm current credentials</Button>}</div></Alert>}
@@ -95,25 +96,51 @@ function ScopedVerificationFlow({ access, children }) {
 }
 function OrderReview({ order }) {
   return (
-    <dl className="divide-y text-sm">
-      {order.order_tests.map(({ id, test, result }) => (
-        <div key={id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 [overflow-wrap:anywhere]">
-          <dt className="font-medium">
-            {test.ordered_definition.state === 'captured'
-              ? test.ordered_definition.name || "Blank text"
-              : <OrderedDefinitionStatus definition={test.ordered_definition} currentLabel={test.name} />}
-          </dt>
-          <dd>
-            {result ? (
-              <>
-                <span className="whitespace-pre-wrap font-mono">{result.value} {result.unit}</span>
-                <span className="ml-2 text-xs text-muted-foreground">{result.verified_at ? "Verified" : "Pending"}</span>
-              </>
-            ) : "No result"}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <DeltaChecks order={order}>
+      <LabPatientContext order={order} showName showSpecimens />
+      <dl className="divide-y text-sm">
+        {order.order_tests.map(({ id, test_id, test, result }) => (
+          <div key={id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 [overflow-wrap:anywhere]">
+            <dt className="font-medium">
+              {test.ordered_definition.state === 'captured'
+                ? test.ordered_definition.name || "Blank text"
+                : <OrderedDefinitionStatus definition={test.ordered_definition} currentLabel={test.name} />}
+            </dt>
+            <dd>
+              {result ? (
+                <>
+                  <span className="whitespace-pre-wrap font-mono">{result.value} {result.unit}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{result.verified_at ? "Verified" : "Pending"}</span>
+                </>
+              ) : "No result"}
+              <PriorTestResult testId={test_id} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </DeltaChecks>
+  );
+}
+
+function SingleReview({ value }) {
+  if (!value.test_id || !value.patient_id || !value.specimen_id) return <ResultReview value={value} />;
+  return (
+    <SelectedOrderDetail orderId={value.order_id} patientId={value.patient_id}>
+      {(order, pending) => {
+        const exact = order?.order_tests.some(row => row.test_id === value.test_id && row.result?.id === value.id)
+          && order.specimens.some(specimen => specimen.id === value.specimen_id);
+        return (
+          <DeltaChecks order={exact ? order : null}>
+            {exact ? <LabPatientContext order={order} showName showSpecimens specimenId={value.specimen_id} /> : (
+              <p role="status" className="text-sm text-muted-foreground">
+                {pending ? 'Loading order details…' : 'Patient context and previous results unavailable.'}
+              </p>
+            )}
+            <ResultReview value={value} />
+          </DeltaChecks>
+        );
+      }}
+    </SelectedOrderDetail>
   );
 }
 
@@ -133,6 +160,7 @@ function ResultReview({ value }) {
       <div>
         <dt className="text-muted-foreground">Entered result and unit</dt>
         <dd className="whitespace-pre-wrap font-mono text-base">{value.value} {value.unit}</dd>
+        <dd><PriorTestResult testId={value.test_id} /></dd>
       </div>
     </dl>
   );

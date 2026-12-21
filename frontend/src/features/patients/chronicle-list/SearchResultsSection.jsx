@@ -1,12 +1,11 @@
 import { useId } from 'react';
-import Search from 'lucide-react/dist/esm/icons/search.js';
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js';
 import ArrowDown from 'lucide-react/dist/esm/icons/arrow-down.js';
 import ArrowUp from 'lucide-react/dist/esm/icons/arrow-up.js';
 import ArrowUpDown from 'lucide-react/dist/esm/icons/arrow-up-down.js';
 
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { PageState } from '@/shared/components/page/PageState';
 import { TablePagination } from '@/components/ui/table-pagination';
 import {
   Tooltip,
@@ -32,7 +31,6 @@ import {
   getPatientAge,
   getPatientId,
   getPatientLocationDisplay,
-  getPatientRowKey,
 } from './registryHelpers';
 
 const SKELETON_ROW_KEYS = [
@@ -64,7 +62,7 @@ export function PatientListRefreshButton({ onRefresh }) {
 export function SearchResultsSection({
   patients,
   isLoading,
-  searchQuery,
+  hasSearchQuery,
   hasActiveFilters,
   ordering,
   onOrderingChange,
@@ -88,7 +86,7 @@ export function SearchResultsSection({
       onPointerDownPatient={onPointerDownPatient}
       canOpenChronicle={canOpenChronicle && !isPreviousPage}
       isLoading={isLoading}
-      searchQuery={searchQuery}
+      hasSearchQuery={hasSearchQuery}
       hasActiveFilters={hasActiveFilters}
     />
   );
@@ -97,7 +95,7 @@ export function SearchResultsSection({
 function SortableTableHead({ column, ordering, onOrderingChange }) {
   if (column.sortable === false) {
     return (
-      <TableHead className="h-11 text-xs font-mono uppercase tracking-wider text-muted-foreground">
+      <TableHead className="h-11 text-[13px] font-medium text-muted-foreground">
         {column.label}
       </TableHead>
     );
@@ -128,7 +126,7 @@ function SortButton({ column, ordering, onOrderingChange }) {
     <button
       type="button"
       onClick={() => onOrderingChange(column.key)}
-      className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-mono uppercase tracking-wider text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
+      className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-[13px] font-medium text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-sm"
       aria-label={`Sort by ${column.label} ${nextDirection}`}
     >
       <span>{column.label}</span>
@@ -139,7 +137,7 @@ function SortButton({ column, ordering, onOrderingChange }) {
           <ArrowUp className="size-3.5" aria-hidden="true" />
         )
       ) : (
-        <ArrowUpDown className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
+        <ArrowUpDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
       )}
     </button>
   );
@@ -155,14 +153,9 @@ function SearchResultsTable({
   onPointerDownPatient,
   canOpenChronicle,
   isLoading,
-  searchQuery,
+  hasSearchQuery,
   hasActiveFilters,
 }) {
-  const emptyDescription = searchQuery
-    ? `No patients match "${searchQuery}". Try a different search term.`
-    : hasActiveFilters
-      ? 'No patients match these filters. Try adjusting your criteria.'
-      : 'No patients found.';
   const {
     currentPage,
     pageSize,
@@ -173,8 +166,19 @@ function SearchResultsTable({
     hasPreviousPage,
   } = pagination;
 
+  if (!isLoading && patients.length === 0 && !hasPreviousPage) {
+    return (
+      <PageState
+        variant="empty"
+        fullHeight={false}
+        title={hasSearchQuery ? 'No matching patients' : hasActiveFilters ? 'No patients match these filters' : 'No recent registrations'}
+      />
+    );
+  }
+
   return (
-    <div className="rounded-xl border border-border/70 bg-card">
+    <div className="border-t border-border">
+      {isLoading && <span role="status" className="sr-only">Loading patients</span>}
       <Table stickyColumn={1} aria-label="Patient directory" className="min-w-[48rem]">
         <TableHeader className="bg-muted/30">
           <TableRow>
@@ -194,7 +198,7 @@ function SearchResultsTable({
               <TableRow key={rowKey}>
                 {TABLE_COLUMNS.map((column) => (
                   <TableCell key={`${rowKey}-${column.key}`}>
-                    <div className="h-3.5 w-full max-w-[120px] rounded bg-muted/70 animate-pulse" />
+                    <div className="h-3.5 w-full max-w-[120px] rounded bg-muted motion-safe:animate-pulse" />
                   </TableCell>
                 ))}
               </TableRow>
@@ -202,15 +206,12 @@ function SearchResultsTable({
           ) : patients.length === 0 ? (
             <TableRow>
               <TableCell colSpan={TABLE_COLUMNS.length} className="py-12 text-center">
-                <div className="flex flex-col items-center gap-2">
-                  <Search className="size-5 text-muted-foreground" aria-hidden="true" />
-                  <p className="text-sm text-muted-foreground">{emptyDescription}</p>
-                </div>
+                No more patients on this page.
               </TableCell>
             </TableRow>
-          ) : patients.map((patient) => (
+          ) : patients.map((patient, index) => (
             <PatientSearchResultRow
-              key={getPatientRowKey(patient)}
+              key={getPatientId(patient) || `unavailable-${index}`}
               patient={patient}
               isFirstRow={patient === patients[0]}
               onOpenPatient={onOpenPatient}
@@ -257,7 +258,7 @@ function PatientSearchResultRow({
   return (
     <TableRow
       {...intent}
-      className="cursor-pointer [&>td]:py-2"
+      className="cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&>td]:py-2"
       data-onboarding={isFirstRow ? 'patient-list-row' : undefined}
       onPointerDown={() => onPointerDownPatient(patient)}
       onClick={() => onOpenPatient(patient)}
@@ -292,7 +293,7 @@ function PatientSearchResultRow({
             <TooltipTrigger asChild>
               <button
                 type="button"
-                className="cursor-help underline decoration-dotted underline-offset-2"
+                className="min-h-8 min-w-8 cursor-help underline decoration-dotted underline-offset-2"
                 onClick={(event) => {
                   event.stopPropagation();
                 }}
@@ -303,19 +304,21 @@ function PatientSearchResultRow({
                 {locationDisplay.label}
               </button>
             </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-[320px] font-mono text-xs">
+            <TooltipContent side="top" className="max-w-[min(20rem,90vw)] text-sm">
               {locationDisplay.tooltip}
             </TooltipContent>
           </Tooltip>
         )}
       </TableCell>
       <TableCell>
-        <Badge variant="outline" className="flex w-fit flex-col items-start gap-0.5 font-mono text-xs leading-tight">
-          <span>{formatAdmissionStatus(recordStatus)}</span>
+        <div className="text-[13px]">
+          <span className={recordStatus === 'registered' ? 'text-muted-foreground' : 'font-medium'}>
+            {formatAdmissionStatus(recordStatus)}
+          </span>
           {vitalStatus && vitalStatus !== 'presumed_alive' ? (
-            <span className="text-muted-foreground">{formatAdmissionStatus(vitalStatus)}</span>
+            <div className="font-semibold">{formatAdmissionStatus(vitalStatus)}</div>
           ) : null}
-        </Badge>
+        </div>
       </TableCell>
     </TableRow>
   );

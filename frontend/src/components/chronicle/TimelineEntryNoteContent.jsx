@@ -114,7 +114,7 @@ export const NotePreview = ({ entry }) => {
 
       {previewItems.map((item) => (
         <div key={`${item.label}-${item.preview}`}>
-          <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground/70">
+          <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
             {item.label}:{' '}
           </span>
           <span className="text-sm text-muted-foreground">
@@ -130,7 +130,7 @@ export const NotePreview = ({ entry }) => {
       )}
 
       {previewItems.length === 0 && !content && (
-        <p className="text-sm text-muted-foreground/60 italic">
+        <p className="text-sm text-muted-foreground italic">
           Open details to review this entry.
         </p>
       )}

@@ -1,11 +1,9 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
-import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js';
-import { Button } from '@/components/ui/button';
 import { NotePatientContext } from '@/features/clinical-notes/NotePatientContext';
 import { NoteReaderContext } from '@/features/clinical-notes/NoteReaderContext';
 import { useNoteAccess } from '@/features/clinical-notes/hooks/useNoteAccess';
-import { ProtectedNote } from '@/features/clinical-notes/components/ProtectedNote';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
+import NoteWindows from './NoteWindows';
 
 function readingPosition(trigger) {
   let scroll = trigger.parentElement;
@@ -17,75 +15,60 @@ function readingPosition(trigger) {
 }
 
 function Reader({ children, patient, access, onCopyNote, onEditNote, onAccessDenied }) {
-  const [focus, setFocus] = useState(null);
+  const [windows, setWindows] = useState([]);
   const [denied, setDenied] = useState(false);
   const revoked = useRef(false);
   const position = useRef(null);
-  const back = useRef(null);
-  const panel = useRef(null);
   const open = (trigger, target) => {
-    position.current = readingPosition(trigger);
-    setFocus(target);
+    const origin = readingPosition(trigger);
+    setWindows(current => {
+      const match = current.find(item => item.target.id === target.id);
+      if (!match) {
+        const number = (current.at(-1)?.number ?? 0) + 1;
+        return [...current, { target, origin, number, minimized: false }];
+      }
+      return current.map(item => item === match ? { ...item, target, origin, minimized: false } : item);
+    });
   };
-  const close = () => setFocus(null);
+  const toggle = id => setWindows(current => current.map(item =>
+    item.target.id === id ? { ...item, minimized: !item.minimized } : item));
+  const close = item => {
+    position.current = item.origin;
+    setWindows(current => current.filter(other => other.target.id !== item.target.id));
+  };
   const onDenied = () => {
     if (revoked.current) return;
     revoked.current = true;
+    position.current = null;
     setDenied(true);
-    close();
+    setWindows([]);
     (onAccessDenied || patient.onNoteAccessDenied)?.();
   };
   useLayoutEffect(() => {
-    if (focus) {
-      back.current?.focus({ preventScroll: true });
-      panel.current?.scrollIntoView?.({ block: 'start' });
-      // The draft is a non-modal Radix dialog, which also listens for Escape.
-      // Only claim it when the keyboard is inside the focused reader.
-      const escape = event => {
-        if (event.key !== 'Escape' || !panel.current?.contains(event.target)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      };
-      window.addEventListener('keydown', escape, true);
-      return () => window.removeEventListener('keydown', escape, true);
-    }
-    if (position.current) {
-      const { trigger, scroll, top, anchor } = position.current;
-      position.current = null;
+    if (!position.current) return;
+    const { trigger, scroll, top, anchor } = position.current;
+    position.current = null;
+    if (!trigger.isConnected) return;
+    if (!windows.length) {
       scroll.scrollTop = top;
-      if (trigger.isConnected) {
-        // Opening a draft can wrap the underlying timeline to a new width.
-        scroll.scrollTop += trigger.getBoundingClientRect().top - anchor;
-        trigger.focus({ preventScroll: true });
-      }
+      // Opening a draft can wrap the underlying timeline to a new width.
+      scroll.scrollTop += trigger.getBoundingClientRect().top - anchor;
     }
-  }, [focus]);
+    trigger.focus({ preventScroll: true });
+  }, [windows]);
 
   const canWrite = access.canWrite && !denied;
-  const openEncounter = !patient.encounterId || ['in_progress', 'in-progress'].includes(patient.encounterStatus);
+  const openEncounter = patient.encounterId && ['in_progress', 'in-progress'].includes(patient.encounterStatus);
   const reader = {
     patientId: patient.id, scope: access.scope, canRead: access.canRead && !denied,
     onCopyNote: canWrite && openEncounter ? onCopyNote : undefined,
     onEditNote: canWrite ? onEditNote : undefined,
-    onDenied, open,
+    onDenied, open, focusedIds: new Set(windows.map(item => item.target.id)),
   };
   return <NoteReaderContext.Provider value={reader}>
     {denied && <p role="alert" className="mb-3 text-sm">Note access denied. Refresh the chart to check access.</p>}
-    <div hidden={Boolean(focus)}>{children}</div>
-    {focus && reader.canRead && (
-      <section ref={panel} aria-label="Focused note" className="mx-auto max-w-3xl scroll-mt-28 space-y-3">
-        <div className="sticky top-[var(--pane-top,3.5rem)] z-10 flex flex-wrap items-center gap-2 border-b bg-card py-1.5">
-          <Button ref={back} type="button" variant="ghost" size="sm" onClick={close}>
-            <ArrowLeft aria-hidden="true" />Back to record
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setFocus({ ...focus, history: !focus.history })}>
-            {focus.history ? 'Current note' : 'Version history'}
-          </Button>
-        </div>
-        <ProtectedNote {...focus} reader={reader} focused />
-      </section>
-    )}
+    <div>{children}</div>
+    {reader.canRead && windows.length > 0 && <NoteWindows {...{ windows, reader, close, toggle }} />}
   </NoteReaderContext.Provider>;
 }
 

@@ -1,16 +1,13 @@
 // Aliases enrich an existing, admitted destination. They never grant access or
 // create a second entry for the same route.
 export const pageAliases = new Map([
-  ['/', ['home', 'dashboard']],
   ['/patients', ['patient registry', 'patient list', 'find patient', 'medical records', 'mrn']],
-  ['/patients/my-patients', ['my caseload', 'my charts']],
   ['/patients/find-or-register', ['patient lookup', 'patient registration']],
   ['/wards', ['beds', 'bed management', 'ward list']],
   ['/ward-board', ['ward tasks', 'bed board', 'wardboard']],
   ['/admissions/requests', ['admission queue', 'pending admissions']],
-  ['/care-areas/outpatient', ['opd', 'outpatients']],
-  ['/care-areas/inpatient', ['ipd', 'inpatients']],
-  ['/care-areas/emergency', ['er', 'ed', 'a&e', 'emergency department']],
+  ['/dashboards/reception', ['arrivals']],
+  ['/triage', ['er', 'ed', 'a&e', 'emergency department']],
   ['/encounters', ['visits', 'consultations']],
   ['/appointments', ['calendar', 'appointments', 'bookings', 'waiting list']],
   ['/practitioner-availability', ['schedule slots', 'availability']],
@@ -35,7 +32,7 @@ export const pageAliases = new Map([
 ])
 
 export const pageActions = new Map([
-  ['/patients/create', { label: 'Register patient', keywords: ['new patient', 'patient registration', 'create patient', 'add patient'] }],
+  ['/patients/find-or-register', { label: 'Register patient', keywords: ['new patient', 'patient registration', 'create patient', 'add patient'] }],
   ['/appointments/create', { label: 'New appointment', keywords: ['schedule appointment', 'book appointment', 'create appointment'] }],
   ['/encounters/new', { label: 'New encounter', keywords: ['new visit', 'start visit', 'create encounter'] }],
   ['/admissions/new', { label: 'New admission', keywords: ['admit patient', 'create admission'] }],

@@ -145,3 +145,45 @@ describe('TimelineEntry note expansion', () => {
     expect(screen.getByText(display)).toBeInTheDocument();
   });
 });
+
+describe('timeline warning labels', () => {
+  const lab = data => <TimelineEntry entry={{
+    id: 'synthetic-lab', type: 'lab_result', timestamp: noteEntry.timestamp, data,
+  }} />;
+
+  it('labels a critical reading with a warning independently of its category and definition', () => {
+    render(lab({ test_name: 'Synthetic test', value: 0, unit: 'u', is_critical: true }));
+    expect(screen.getByText('Lab Result')).toHaveClass('badge-chronicle-sky');
+    expect(screen.getByText('0 u')).toBeVisible();
+    expect(screen.getByText('Critical').querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByText('Not assessed')).not.toBeInTheDocument();
+  });
+
+  it('keeps an unassessed result distinct from normal and from critical flags', () => {
+    render(lab({ test_name: 'Synthetic test', value: 2, flag: 'unassessed' }));
+    expect(screen.getByText('Not assessed')).toBeVisible();
+    expect(screen.queryByText(/Critical|Normal/)).not.toBeInTheDocument();
+  });
+
+  it('retains a late critical result beside the reading before and after expansion', async () => {
+    const user = userEvent.setup();
+    const results = Array.from({ length: 4 }, (_, i) => ({
+      id: String(i), test_name: 'Synthetic test ' + i, value: i, unit: 'u',
+      flag: i === 3 ? 'critical_high' : 'low', is_abnormal: true,
+    }));
+    render(lab({ results, clinical_notes: 'Synthetic private narrative' }));
+    const toggle = screen.getByRole('button', { name: 'View all 4 results' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Critical · High').parentElement).toHaveTextContent('3 u');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Critical · High').closest('tr')).toHaveTextContent('3 u');
+    expect(screen.getAllByText('Abnormal · Low')).toHaveLength(3);
+    expect(screen.queryByText('Synthetic private narrative')).not.toBeInTheDocument();
+  });
+
+  it('shows the warning icon alongside the allergy label', () => {
+    render(<TimelineEntry entry={{ id: 'synthetic-allergy', type: 'allergy', title: 'Synthetic allergen', timestamp: noteEntry.timestamp }} />);
+    expect(screen.getByText('Allergy').querySelector('svg')).toHaveClass('lucide-triangle-alert');
+  });
+});

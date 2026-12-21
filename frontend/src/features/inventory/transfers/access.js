@@ -15,5 +15,3 @@ export const canManageTransferLifecycle = (user, network) => canReadTransferList
 // FeatureBasedRoute expresses ALL requirements; the wrapper checks the actual
 // Inventory OR Pharmacy list purpose without changing that shared contract.
 export const transferRouteAccess = () => isRustV2ApiMode() ? { roles: [], capabilities: TRANSFER_READ_CAPABILITIES } : { roles: ROLE_GROUPS.INVENTORY };
-export const transferNavigationFeatures = ({ enabledFeatures }) => isRustV2ApiMode() && enabledFeatures?.inventory !== true ? ['pharmacy'] : ['inventory'];
-export const transferNavigationHref = ({ user, enabledFeatures }) => !isRustV2ApiMode() || (canReadTransferList(user) && features(user).some(feature => LIST_FEATURES.has(feature) && enabledFeatures?.[feature] === true)) ? '/inventory/transfers' : null;

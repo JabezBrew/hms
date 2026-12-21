@@ -19,18 +19,22 @@ export const DEFAULT_BOARD_VIEW = BOARD_VIEWS[0].value;
 export const DEFAULT_PAGE_SIZE = 25;
 export const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
+const criticalTone = 'border-[var(--chronicle-rose-border)] bg-[var(--chronicle-rose-bg)] text-[var(--chronicle-rose-foreground)]';
+const warningTone = 'border-[var(--chronicle-amber-border)] bg-[var(--chronicle-amber-bg)] text-[var(--chronicle-amber-foreground)]';
+const stableTone = 'border-[var(--chronicle-emerald-border)] bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)]';
+
 export const URGENCY_STYLES = {
-  critical: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300',
-  high: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300',
-  urgent: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300',
-  moderate: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300',
-  medium: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300',
-  pending: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300',
-  low: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300',
-  routine: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300',
-  stable: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300',
-  normal: 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300',
-  info: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-300',
+  critical: criticalTone,
+  high: criticalTone,
+  urgent: criticalTone,
+  moderate: warningTone,
+  medium: warningTone,
+  pending: warningTone,
+  low: stableTone,
+  routine: stableTone,
+  stable: stableTone,
+  normal: stableTone,
+  info: 'border-[var(--chronicle-sky-border)] bg-[var(--chronicle-sky-bg)] text-[var(--chronicle-sky-foreground)]',
 };
 
 export const TASK_STATUS_STYLES = {
@@ -40,7 +44,7 @@ export const TASK_STATUS_STYLES = {
   active: URGENCY_STYLES.moderate,
   pending: URGENCY_STYLES.moderate,
   open: URGENCY_STYLES.moderate,
-  acknowledged: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-300',
+  acknowledged: URGENCY_STYLES.info,
   completed: URGENCY_STYLES.stable,
   cancelled: 'border-border bg-muted text-muted-foreground',
 };

@@ -10,14 +10,8 @@ vi.mock('@/shared/components/omni-search/OmniSearchContext', () => ({
 }))
 vi.mock('@/components/ui/sidebar', () => ({ SidebarTrigger: () => null }))
 vi.mock('../../theme-toggle', () => ({ ThemeToggle: () => null }))
-vi.mock('@/hooks/useSystemQueries', () => ({
-  useSystemCapabilities: () => ({ data: { features: { facility_switcher: true } } }),
-}))
-vi.mock('@/hooks/useFacilityQueries', () => ({
-  useFacilities: () => ({ data: [{ code: 'MAIN', name: 'Main' }, { code: 'EAST', name: 'East' }] }),
-}))
 vi.mock('../NotificationCenter', () => ({ default: () => null }))
-vi.mock('../sidebar', () => ({ ChronicleNavigation: () => null }))
+vi.mock('../sidebar', () => ({ ChronicleNavigation: () => <nav aria-label="Clinical navigation" /> }))
 
 function renderToolbar(clinical) {
   const connection = new EventTarget()
@@ -45,6 +39,8 @@ describe('toolbar connectivity status', () => {
   it.each([true, false])('keeps one polite live region and working search in clinical=%s', (clinical) => {
     const { status, changeLink } = renderToolbar(clinical)
     const search = screen.getByRole('button', { name: /Search patients/ })
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Meta+K Control+K')
+    expect(screen.queryAllByRole('navigation', { name: 'Clinical navigation' })).toHaveLength(clinical ? 1 : 0)
     expect(screen.queryByRole('button', { name: /^facility:/i })).not.toBeInTheDocument()
     search.focus()
     expect(status).toBeEmptyDOMElement()

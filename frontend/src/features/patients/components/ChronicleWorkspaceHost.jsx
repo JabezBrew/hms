@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { buildChronicleWorkspaceProps, canMountChronicleWorkspace, chronicleWorkspaceLoaders } from '@/features/patients/chronicle/workspaceRegistry';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { SlideOverWidthKey } from '@/components/ui/slideOverWidth';
 import { Button } from '@/components/ui/button';
 import MobileWorkspaceContextDock from '@/features/patients/components/MobileWorkspaceContextDock';
 import { ownsModalContextDock, useWorkspaceDialogFocus } from './workspaceDialogFocus';
@@ -34,7 +35,9 @@ function RetainedWorkspace({ id, activeWorkspace, context, inlineDock }) {
   const contextProps = modalContext
     ? { renderMobileContextDock, workspaceReturnFocus: context.workspaceReturnFocus, workspaceFocusCycle: context.workspaceFocusCycle }
     : activeWorkspace === id && inlineDock ? { renderMobileContextDock: inlineDock } : {};
-  return props ? <Component {...props} open={activeWorkspace === id} {...contextProps} /> : null;
+  return props ? <SlideOverWidthKey.Provider value={id}>
+    <Component {...props} open={activeWorkspace === id} {...contextProps} />
+  </SlideOverWidthKey.Provider> : null;
 }
 function retainedKey(id, context) {
   if (id === 'admissionMove') return id;
@@ -42,15 +45,29 @@ function retainedKey(id, context) {
   const ward = ordinaryNote ? context.writableWardId : context.selectedWardId;
   return `${id}:${ward || ''}`;
 }
-function DeniedWorkspace({ onClose, workspaceReturnFocus, workspaceFocusCycle, managedFocus }) {
+function DeniedWorkspace({ onClose, workspaceReturnFocus, workspaceFocusCycle, managedFocus, chartDenied, onRetry }) {
   const focus = useWorkspaceDialogFocus(workspaceReturnFocus, true, workspaceFocusCycle);
   return <Dialog open onOpenChange={(next) => { if (!next) onClose?.(); }}>
-    <DialogContent {...(managedFocus ? { ref: focus.ref, onCloseAutoFocus: focus.onCloseAutoFocus, 'aria-modal': 'true' } : {})}><DialogHeader><DialogTitle>Clinical workspace unavailable</DialogTitle><DialogDescription>Current patient clinical access and permission for this action could not be confirmed. Close this panel and refresh your access.</DialogDescription></DialogHeader><Button variant="outline" onClick={onClose}>Close</Button></DialogContent>
+    <DialogContent {...(managedFocus ? { ref: focus.ref, onCloseAutoFocus: focus.onCloseAutoFocus, 'aria-modal': 'true' } : {})}>
+      <DialogHeader>
+        <DialogTitle>{chartDenied ? 'Monitoring charts unavailable' : 'Clinical workspace unavailable'}</DialogTitle>
+        <DialogDescription>{chartDenied
+          ? 'Access to monitoring charts was denied. Check your patient assignment and clinical permissions before trying again.'
+          : 'Current patient clinical access and permission for this action could not be confirmed. Close this panel and refresh your access.'}</DialogDescription>
+      </DialogHeader>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" onClick={onClose}>Close</Button>
+        {onRetry && <Button onClick={onRetry}>Try again</Button>}
+      </div>
+    </DialogContent>
   </Dialog>;
 }
 const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
   const retained = useRetainedClinicalWorkspaces(activeWorkspace, workspaceContext);
-  const denied = activeWorkspace && !canMountChronicleWorkspace(activeWorkspace, workspaceContext);
+  const chartAccess = activeWorkspace === 'configuredCharts' ? workspaceContext.chartAccess : null;
+  const chartDenied = chartAccess?.denied === 'all';
+  const authorized = activeWorkspace && canMountChronicleWorkspace(activeWorkspace, workspaceContext);
+  const denied = activeWorkspace && (!authorized || chartDenied);
   const active = !denied && !retained.includes(activeWorkspace) ? activeWorkspace : null;
   const Component = chronicleWorkspaceComponents[active];
   const props = Component ? buildChronicleWorkspaceProps(active, workspaceContext) : null;
@@ -61,9 +78,11 @@ const ChronicleWorkspaceHost = ({ activeWorkspace, workspaceContext }) => {
     ? () => <MobileWorkspaceContextDock activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} triggerPlacement="inline" />
     : undefined;
   return <Suspense fallback={null}>
-    {denied && <DeniedWorkspace onClose={workspaceContext.onClose} workspaceReturnFocus={workspaceContext.workspaceReturnFocus} workspaceFocusCycle={workspaceContext.workspaceFocusCycle} managedFocus={ownsModalContextDock(activeWorkspace)} />}
+    {denied && <DeniedWorkspace chartDenied={chartDenied} onRetry={chartDenied && authorized ? () => chartAccess.setDenied(false) : undefined} onClose={workspaceContext.onClose} workspaceReturnFocus={workspaceContext.workspaceReturnFocus} workspaceFocusCycle={workspaceContext.workspaceFocusCycle} managedFocus={ownsModalContextDock(activeWorkspace)} />}
     {retained.map((id) => <RetainedWorkspace key={retainedKey(id, workspaceContext)} id={id} activeWorkspace={activeWorkspace} context={workspaceContext} inlineDock={inlineDock} />)}
-    {Component && props && <Component {...props} {...(inlineDock && { renderMobileContextDock: inlineDock })} />}
+    {Component && props && <SlideOverWidthKey.Provider value={active}>
+      <Component {...props} {...(chartAccess && { onReadDenied: () => chartAccess.setDenied(true) })} {...(inlineDock && { renderMobileContextDock: inlineDock })} />
+    </SlideOverWidthKey.Provider>}
     {showDock && !inlineDock && <MobileWorkspaceContextDock key={activeWorkspace} activeWorkspace={activeWorkspace} context={workspaceContext.mobileContext} />}
   </Suspense>;
 };

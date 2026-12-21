@@ -233,6 +233,8 @@ function AppointmentDetailActions({
           variant="outline"
           size="sm"
           className="text-sm"
+          aria-expanded={actionState.rustV2Mode ? actionState.editing : undefined}
+          aria-haspopup={actionState.rustV2Mode ? 'dialog' : undefined}
           onClick={onEdit}
         >
           <Edit className="size-4" />
@@ -253,6 +255,7 @@ function AppointmentDetailActions({
 }
 
 export function AppointmentDetailHeader({
+  patientPath,
   actionState,
   appointment,
   cancellationReason,
@@ -310,9 +313,9 @@ export function AppointmentDetailHeader({
             </h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               {appointment.patient_mrn && <p className="font-mono text-muted-foreground">MRN {appointment.patient_mrn}</p>}
-              {patient.id && (
-                <Button type="button" variant="link" className="h-auto p-0" onClick={() => onNavigate(`/patients/${patient.id}`)}>
-                  Open patient
+              {patientPath && (
+                <Button type="button" variant="link" className="h-auto p-0" onClick={() => onNavigate(patientPath)}>
+                  {patientPath.endsWith('/profile') ? 'View Profile' : 'Open patient'}
                 </Button>
               )}
             </div>

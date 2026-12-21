@@ -1138,7 +1138,14 @@ function getAdmissionCaseId(data = {}) {
 }
 
 export function normalizeV2CreateVitalsPayload(data = {}) {
-  if (data.pain_level !== undefined && data.pain_level !== null && data.pain_level !== '') throw new Error('Pain score is not supported by this vital-sign record.');
+  const additional = [];
+  for (const [field, type, unit] of [
+    ['oxygen_support', 'oxygen_support', null], ['oxygen_flow', 'oxygen_flow', 'L/min'],
+    ['weight', 'weight', 'kg'], ['height', 'height', 'cm'], ['pain_level', 'pain_score', '/10'],
+    ['blood_glucose', 'blood_glucose', 'mmol/L'], ['news2', 'news2', null],
+  ]) {
+    if (data[field] != null && data[field] !== '') additional.push({ entry_type: type, value: String(data[field]), unit });
+  }
   const admissionCaseId = getAdmissionCaseId(data);
   if (!admissionCaseId) {
     throw new Error('Active admission is required to record vital signs in Rust V2');
@@ -1147,6 +1154,7 @@ export function normalizeV2CreateVitalsPayload(data = {}) {
   const payload = {
     admission_case_id: admissionCaseId,
     recorded_at: data.recorded_at || new Date().toISOString(),
+    ...(additional.length ? { additional_observations: additional } : {}),
     temperature_c: normalizeOptionalNumber(data.temperature_c ?? data.temperature),
     systolic_bp: normalizeOptionalNumber(data.systolic_bp ?? data.blood_pressure_systolic),
     diastolic_bp: normalizeOptionalNumber(data.diastolic_bp ?? data.blood_pressure_diastolic),

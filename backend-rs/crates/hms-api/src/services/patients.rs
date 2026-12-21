@@ -445,6 +445,7 @@ impl PatientsService {
         ctx: &hms_access::RequestContext,
         patient_id: Uuid,
     ) -> Result<ObjectResponse<PatientCurrentContexts>, ApiError> {
+        require_patient_registry_access(ctx, self.facility_id())?;
         let patient = load_patient_for_access(
             &self.state,
             ctx,
@@ -452,7 +453,7 @@ impl PatientsService {
             "You do not have access to this patient.",
         )
         .await?;
-        let contexts = hms_db::patients::get_patient_current_contexts(
+        let mut contexts = hms_db::patients::get_patient_current_contexts(
             self.pool(),
             self.facility_id(),
             patient.id,
@@ -464,6 +465,14 @@ impl PatientsService {
                 "Patient current contexts could not be loaded.",
             )
         })?;
+        // Routing and location are operational facts. Triage acuity is clinical.
+        if !ctx.has_patient_visibility(hms_domain::auth::PatientDataVisibility::FullClinical)
+            || hms_access::require_chronicle_read_access(ctx, self.facility_id()).is_err()
+        {
+            for emergency in &mut contexts.emergency {
+                emergency.acuity = None;
+            }
+        }
         Ok(object(contexts))
     }
 
@@ -652,6 +661,7 @@ impl PatientsService {
         ctx: &hms_access::RequestContext,
         id: Uuid,
     ) -> Result<ObjectResponse<PatientDetail>, ApiError> {
+        require_patient_registry_access(ctx, self.facility_id())?;
         let patient = load_patient_for_access(
             &self.state,
             ctx,

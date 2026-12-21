@@ -19,14 +19,14 @@ domain-specific components. Shared primitives belong in `src/shared/` or
 | `admissions` | `/admissions/*`, billing admission queue | `/api/v2/admissions/*`, `/api/v2/admissions/cases/*` |
 | `appointments` | `/appointments/*`, `/practitioner-availability`, schedule slots | `/api/v2/appointments`, `/api/v2/scheduling/*` |
 | `billing` | `/billing/*`, invoices, payments, cash, NHIS | `/api/v2/billing/*`, `/api/v2/nhis/*` |
-| `care-areas` | `/care-areas/outpatient`, `/care-areas/inpatient`, `/care-areas/emergency` | scoped OPD/IPD/Emergency queues through clinics, ward board, triage, and `/api/v2/care-areas/my-work` |
-| `charts` | `/charts/templates`, `/charts/builder` | `/api/v2/patients/:id/clinical/chart-entries` and clinical template APIs |
+| `care-areas` | My Work tabs, reception waiting room and redirects from `/care-areas/*` | scoped clinic, ward and triage queues and `/api/v2/care-areas/my-work` |
+| `charts` | Patient Chronicle → Monitoring charts | Patient chart entries, observation rounds, fluid balance and configured charts |
 | `clinical-notes` | encounter note route and template admin | `/api/v2/clinical/*` |
 | `clinics` | clinic waiting room | `/api/v2/clinics`, `/api/v2/visits` |
-| `dashboards` | role dashboards and app root | `/api/v2/dashboards/*`, notifications, realtime |
+| `dashboards` | home resolution, My Work, Reception and administrator overview | `/api/v2/dashboards/*`, notifications, realtime |
 | `discharge` | discharge feature helpers; routed through admissions, Ward Board, Chronicle, and billing flows | `/api/v2/discharges/*` |
 | `encounters` | `/encounters/*` | `/api/v2/encounters/*` |
-| `inbox` | `/inbox` | `/api/v2/notifications/*` |
+| `inbox` | `/inbox` with alerts, referrals and lab results as permitted | notifications, admission advisories, referrals and laboratory reads |
 | `inventory` | `/inventory/*` | `/api/v2/inventory/*`, controlled-substance APIs |
 | `laboratory` | `/laboratory/*` | `/api/v2/laboratory/*` |
 | `nursing` | no standalone routes; used by OPD, triage, Ward Board, and Chronicle surfaces | `/api/v2/nursing/*` |
@@ -41,7 +41,6 @@ domain-specific components. Shared primitives belong in `src/shared/` or
 | `triage` | `/triage` | `/api/v2/triage/*` |
 | `ward-board` | `/ward-board`, `/wards/:wardId/board` | `/api/v2/wards/board`, nursing task APIs |
 | `wards` | `/wards/*` | `/api/v2/wards/*` |
-| `workflows` | `/workflows/discharge` is a compatibility route with `rustV2Supported: false` | use Patient Chronicle, ward, admission, nursing, and discharge feature APIs for active Rust V2 work |
 
 ## Feature Invariants
 

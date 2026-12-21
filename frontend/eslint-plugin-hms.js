@@ -266,27 +266,57 @@ export const hmsPlugin = {
       },
       create(context) {
         const normalized = (context.filename || '').replace(/\\/g, '/')
-        const isSafeStorage = normalized.endsWith('/src/lib/safe-storage.js')
-        const SECRET_OR_PHI_STORAGE_RE = /(?:refresh_?token|access_?token|jwt|password|mrn|patient_?name|clinical_?note)/i
+        const file = normalized.split('/src/').at(-1)
+        const approved = new Set([
+          'lib/auth-storage.js', 'lib/auth/sessionBoundary.js', 'components/theme-provider.jsx',
+          'components/ui/slideOverWidth.js', 'components/ui/timeline-window/readerGeometry.js',
+          'shared/components/omni-search/OmniSearchProvider.jsx',
+        ])
+        const name = node => node?.name ?? node?.value ?? node?.property?.name ?? node?.property?.value
+        const sensitive = /(?:refresh_?token|access_?token|jwt|password|mrn|patient_?(?:name|id)|clinical_?note|admission_?id|appointment_?id|recovery_?code|secret)/i
+        const storage = new Set(['localStorage', 'sessionStorage'])
         return {
+          ImportDeclaration(node) {
+            if (/\/safe-storage(?:\.js)?$/.test(node.source.value) && !approved.has(file)) {
+              context.report({ node, message: 'Use a reviewed preference helper instead of importing browser storage.' })
+            }
+          },
+          AssignmentExpression(node) {
+            if (storage.has(name(node.left?.object)) || name(node.left?.object) === 'history' || (name(node.left) === 'cookie' && file !== 'components/ui/sidebar.jsx')) {
+              context.report({ node, message: 'Do not persist browser data by direct assignment.' })
+            }
+          },
           CallExpression(node) {
             if (node.callee?.type !== 'MemberExpression') return
-            const obj = node.callee.object?.name
-            const prop = node.callee.property?.name
-            if ((obj !== 'localStorage' && obj !== 'sessionStorage') || prop !== 'setItem') return
-            const firstArg = node.arguments?.[0]
-            if (firstArg?.type === 'Literal' && typeof firstArg.value === 'string' && SECRET_OR_PHI_STORAGE_RE.test(firstArg.value)) {
-              context.report({
-                node,
-                message: `Never store auth tokens or PHI ("${firstArg.value}") in ${obj}.`,
-              })
-              return
+            const obj = name(node.callee.object)
+            const prop = name(node.callee.property)
+            const [key, value] = node.arguments
+            const inFile = path => file === path
+            const reject = message => context.report({ node, message })
+            if ((obj === 'indexedDB' && prop === 'open' && !inFile('lib/cockpit-cache.js'))
+              || (obj === 'caches' && prop === 'open' && !normalized.endsWith('/public/hms-static-sw.js'))) {
+              reject('Persistent caches are limited to approved non-clinical storage.')
             }
-            if (obj === 'localStorage' && !isSafeStorage) {
-              context.report({
-                node,
-                message: 'Do not write directly to localStorage; use src/lib/safe-storage.js (and never persist tokens or PHI).',
-              })
+            if (obj === 'clipboard' && ['write', 'writeText'].includes(prop)
+              && !inFile('lib/sensitiveClipboard.js') && !inFile('app/AppFailureState.jsx')) {
+              reject('Use copySensitiveText for a deliberate, confirmed clipboard transfer.')
+            }
+            if (obj === 'history' && ['pushState', 'replaceState'].includes(prop)
+              && !inFile('app/privateHistory.js') && !inFile('lib/resetLink.js')) {
+              reject('Use the private router to keep sensitive values out of browser history.')
+            }
+            if (['safeStorage', 'rawStorage'].includes(obj) && ['set', 'setJSON'].includes(prop)) {
+              if (!approved.has(file) || sensitive.test(key?.value)) reject('New browser persistence requires a reviewed storage policy.')
+            }
+            if (!storage.has(obj) || prop !== 'setItem') return
+            if (sensitive.test(key?.value)) return reject('Never store auth tokens or PHI in browser storage.')
+            if (obj === 'localStorage' && !inFile('lib/safe-storage.js')) {
+              reject('Do not write directly to localStorage. Use src/lib/safe-storage.js.')
+            }
+            if (obj === 'sessionStorage'
+              && !(inFile('lib/auth/useAuthProviderController.js') && key?.value === 'hms.pendingLoginToast' && value?.value === '1')
+              && !(inFile('lib/api/v2/writeUncertainty.js') && name(key) === 'WRITE_UNCERTAINTY_KEY')) {
+              reject('New sessionStorage writes require a reviewed storage policy.')
             }
           },
         }

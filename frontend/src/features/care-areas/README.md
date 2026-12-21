@@ -2,40 +2,41 @@
 
 Status: active
 Owner: Frontend Clinical Workflow Engineering
-Last reviewed: 2026-06-06
-Scope: entry hubs for scoped patient access by care context.
+Last reviewed: 2026-12-21
+Scope: scoped patient queues on My Work and Reception.
 
 ## Routes
 
-- `/care-areas/outpatient`
-- `/care-areas/inpatient`
-- `/care-areas/emergency`
+- `/my-work?tab=outpatient` opens a clinic selector and a live waiting room.
+- `/my-work?tab=inpatient` opens assigned wards and permitted admission actions.
+- `/my-work?tab=emergency` opens the actionable triage queue.
+
+[CareAreaRedirect](pages/CareAreaRedirect.jsx) sends existing
+`/care-areas/outpatient`, `/care-areas/inpatient` and `/care-areas/emergency`
+links to the matching view. The outpatient link opens the reception waiting
+room for receptionists. Preserve an authorized clinic selection. If a requested
+clinic is unavailable, ask the user to choose a clinic.
 
 ## Backend Contracts
 
 - My Work uses `/api/v2/care-areas/my-work` for a bounded, role/profile/facility
   scoped landing summary. It returns preview rows only; it is not a replacement
   for Patient Directory.
-- My Work outpatient previews use `/api/v2/appointments` with `date=<today>`
-  and `practitioner_user_id=<current user>` plus `/api/v2/visits` with
-  `practitioner_user_id=<current user>` and `active_only=true`.
-- Outpatient hub uses `/api/v2/clinics` for clinic metadata and links to
-  `/clinics/:clinicId/waiting-room`. The embedded queue table calls
+- Outpatient uses `/api/v2/clinics` for clinic metadata and shares its queue
+  with `/clinics/:clinicId/waiting-room`. The embedded queue calls
   `/api/v2/visits` with `clinic_id` and `active_only=true`.
 - Outpatient intake starts at
   `/patients/find-or-register?intent=outpatient&clinic_id=<clinic_id>` and then
   calls `/api/v2/care-areas/outpatient/intake` with a resolved `patient_id`,
   explicit `clinic_id`, and idempotency key.
-- Inpatient hub uses `/api/v2/wards` and `/api/v2/wards/my-board-context` for
-  assigned ward entry points. The actual inpatient patient table remains Ward
-  Board.
+- Inpatient uses My Work assignments and loads `/api/v2/wards` for authorized
+  admission intake. Ward Board owns the ward patient list.
 - Inpatient intake starts at
   `/patients/find-or-register?intent=inpatient&ward_id=<ward_id>` and then calls
   `/api/v2/care-areas/inpatient/intake`. If the patient already has any current
   admission, the workflow routes to Ward Board instead of creating another
   admission case.
-- Emergency hub links to `/triage` and embeds `/api/v2/triage` with server-side
-  status/assignment filters.
+- Emergency shares the queue panel with `/triage`. The server scopes the list.
 - Emergency walk-in intake starts at
   `/patients/find-or-register?intent=emergency` and then calls
   `/api/v2/care-areas/emergency/intake` with an idempotency key.
@@ -55,17 +56,14 @@ Scope: entry hubs for scoped patient access by care context.
 
 ## Invariants
 
-- Care-area hubs are scoped workflow surfaces, not patient registries.
-- Do not fetch broad patient queues on the hub pages just to show counts or
-  local filters.
+- Only mount the selected, authorized care area's queue. Avoid a full patient
+  list fetch to show counts or local filters.
 - Outpatient, Inpatient, and Emergency tables must use server-side filters and
   bounded pages. Do not sort/filter partial pages in the browser.
-- Care-area entry cards must keep their action controls inside the card at all
-  supported widths; long clinic, ward, or queue names truncate before pushing
-  actions outside the card.
-- Preserve the distinction between patient record status and encounter,
-  admission, or triage status; the hubs route users to the relevant context
-  instead of redefining those statuses.
+- Keep queue actions reachable at all supported widths, including when clinic
+  or ward names wrap.
+- Keep patient record status independent of encounter, admission and triage
+  status.
 - Care-area intake must only use opaque context ids in URLs. Patient identity
   search text, MRNs, names, DOBs, phones, or duplicate-review notes stay in
   request bodies and must not enter URLs or React Query keys.

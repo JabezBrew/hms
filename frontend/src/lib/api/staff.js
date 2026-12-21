@@ -167,6 +167,7 @@ function normalizeV2StaffCreatePayload(data = {}) {
     display_name: displayName,
     department: data.department,
     position: data.position,
+    workspace_role: data.workspace_role === 'automatic' ? undefined : data.workspace_role,
     hire_date: data.hire_date,
     practitioner_profile: practitionerProfile,
   });
@@ -181,6 +182,7 @@ function normalizeV2StaffUpdatePayload(data = {}) {
     display_name: displayName,
     department: data.department,
     position: data.position,
+    workspace_role: data.workspace_role,
   });
 }
 

@@ -2,9 +2,7 @@ import X from 'lucide-react/dist/esm/icons/x.js';
 import Save from 'lucide-react/dist/esm/icons/save.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useState } from "react";
-import { usePortalVisible } from "@/contexts/PortalVisibility";
-import { createPortal } from "react-dom";
-import { cn } from "@/lib/utils";
+import { SlideOver } from "@/components/ui/SlideOver";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -94,39 +92,28 @@ const EditNoteSlideOverContent = ({ onOpenChange, entry, onSuccess }) => {
     onOpenChange(false);
   };
 
-  if (!usePortalVisible()) return null;
-  return createPortal(
-    <>
-      {/* Backdrop */}
-      <button
-        type="button"
-        aria-label="Close edit note"
-        className="fixed inset-0 z-[99] bg-black/50 animate-in fade-in duration-200"
-        onClick={handleClose}
-      />
-      {/* Slide panel */}
-      <div
-        className={cn(
-          "fixed inset-y-0 right-0 z-[100]",
-          "w-full max-w-md",
-          "bg-background border-l border-border shadow-xl",
-          "flex flex-col overflow-hidden",
-          "animate-in slide-in-from-right duration-300"
-        )}
-      >
-        {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-        <div>
-          <h2 className="font-display text-lg font-semibold">Edit Note</h2>
-          <p className="text-xs text-muted-foreground font-mono">
-            {entry?.title || "Clinical Note"}
-          </p>
-        </div>
-        <Button variant="ghost" size="icon" onClick={handleClose}>
-          <X className="size-4" />
-        </Button>
-      </div>
-
+  return (
+    <SlideOver widthKey="editNote"
+      open
+      portal
+      onClose={handleClose}
+      title="Edit Note"
+      data-chronicle-split=""
+      data-chronicle-slideover="open"
+      className="lg:max-w-md"
+      bodyClassName="flex flex-col overflow-hidden p-0"
+      header={(
+        <header className="flex max-h-[40dvh] shrink-0 items-start justify-between gap-2 overflow-y-auto border-b border-border px-4 py-3">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <h2 className="font-display text-xl">Edit Note</h2>
+            <p className="text-sm text-muted-foreground">{entry?.title || "Clinical Note"}</p>
+          </div>
+          <Button type="button" variant="ghost" size="icon" className="size-10" onClick={handleClose} aria-label="Close edit note">
+            <X aria-hidden="true" />
+          </Button>
+        </header>
+      )}
+    >
       {/* Content */}
       <ScrollArea className="flex-1 min-h-0">
         <div className="px-6 py-4 space-y-6">
@@ -160,8 +147,8 @@ const EditNoteSlideOverContent = ({ onOpenChange, entry, onSuccess }) => {
       </ScrollArea>
 
       {/* Footer */}
-      <div className="px-6 py-4 border-t border-border bg-muted/30">
-        <div className="flex gap-3">
+      <div className="shrink-0 border-t border-border bg-muted/30 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-wrap gap-3">
           <Button variant="outline" className="flex-1" onClick={handleClose}>
             Cancel
           </Button>
@@ -184,9 +171,7 @@ const EditNoteSlideOverContent = ({ onOpenChange, entry, onSuccess }) => {
           </Button>
         </div>
       </div>
-      </div>
-    </>,
-    document.body
+    </SlideOver>
   );
 };
 
@@ -303,7 +288,7 @@ const FormFields = ({ data, onChange, path }) => {
                 aria-label={label}
                 checked={value}
                 onChange={(e) => onChange(fieldPath, e.target.checked)}
-                className="size-4"
+                className="size-6 accent-primary"
               />
               <Label htmlFor={fieldPath} className="text-sm">
                 {label}

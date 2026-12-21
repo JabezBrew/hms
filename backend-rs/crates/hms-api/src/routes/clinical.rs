@@ -96,24 +96,12 @@ pub fn routes() -> Router<AppState> {
             post(clinical::generate_prescription_mar),
         )
         .route(
+            "/api/v2/patients/:patient_id/clinical/observation-rounds",
+            post(clinical::create_observation_round),
+        )
+        .route(
             "/api/v2/patients/:patient_id/clinical/chart-entries",
             get(clinical::list_chart_entries).post(clinical::create_chart_entry),
-        )
-        .route(
-            "/api/v2/clinical/configured-chart-templates",
-            get(configured_charts::templates),
-        )
-        .route(
-            "/api/v2/clinical/configured-chart-templates/:id",
-            get(configured_charts::template).put(configured_charts::publish),
-        )
-        .route(
-            "/api/v2/clinical/configured-chart-templates/publication-requests/:request_id",
-            get(configured_charts::publication_receipt),
-        )
-        .route(
-            "/api/v2/clinical/configured-chart-templates/:id/versions/:version",
-            get(configured_charts::version),
         )
         .route(
             "/api/v2/patients/:patient_id/clinical/configured-charts",

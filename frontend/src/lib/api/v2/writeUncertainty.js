@@ -193,11 +193,6 @@ export async function insuranceChangeRecoveryCandidate() {
 export async function servicePriceVersionRecoveryCandidate(serviceId) {
   return (await import('./priceVersionWriteScope')).findPriceVersionRecovery(manualStore(), serviceId);
 }
-export async function configuredChartPublicationRecoveryCandidate() {
-  const store = manualStore();
-  const origin = store.current();
-  return (await import('./configuredChartPublicationWriteScope')).chartPublicationRecoveryCandidate(store, origin);
-}
 export async function configuredChartCommandRecoveryCandidate(patientId) {
   const store = manualStore();
   const origin = store.current();

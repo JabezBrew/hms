@@ -3,7 +3,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { userCanAccess } from '@/shared/lib/access';
-import { SIDEBARS } from '@/app/routes/routeTypes';
 import CurrentPage from '../StorageLocationDirectoryPage';
 const hook = vi.hoisted(() => vi.fn(() => ({ data: { results: [], count: 0 }, isLoading: false, error: null, refetch: vi.fn() })));
 vi.mock('@/features/inventory/hooks', () => ({ useStorageLocations: hook }));
@@ -15,19 +14,21 @@ async function route(){vi.resetModules();return (await import('@/features/invent
 it('allows the real inventory view authority without inventing a role restriction',async()=>{expect(userCanAccess(user,await route())).toBe(true);});
 it('does not let an inventory role substitute for real Rust view authority',async()=>{expect(userCanAccess({...user,role:'pharmacist',adminAccess:{capabilities:[]}},await route())).toBe(false);});
 it('preserves the explicit Django inventory role route',async()=>{window.__HMS_RUNTIME_CONFIG__={apiMode:'django'};expect(userCanAccess({...user,role:'pharmacist',adminAccess:{capabilities:[]}},await route())).toBe(true);});
-it('keeps the real-capability locations entry reachable from the global sidebar',async()=>{vi.resetModules();const{resolveSidebarSections}=await import('@/components/layout/sidebar');const sections=resolveSidebarSections({sidebar:SIDEBARS.GLOBAL,user,enabledFeatures:{inventory:true},inboxCount:0,location:{pathname:'/'},params:{}});const walk=items=>items.flatMap(x=>[x.href,...walk(x.children||[])]);expect(sections.flatMap(s=>walk(s.items))).toContain('/inventory/locations');});
+it('exposes the locations workspace to an authorized stock reader only while Inventory is enabled', async () => {
+  vi.resetModules();
+  const { canOpenWorkspace } = await import('@/shared/lib/workspaceAccess');
+  const reader = {
+    ...user,
+    adminAccess: { capabilities: [...user.adminAccess.capabilities, 'system.deployment_capabilities.view'] },
+    accessContext: { ...user.accessContext, active_profile: 'hospital' },
+  };
+  expect(canOpenWorkspace(reader, '/inventory/locations', { inventory: true })).toBe(true);
+  expect(canOpenWorkspace(reader, '/inventory/locations', { inventory: false })).toBe(false);
+});
 it('guards the page before invoking any directory query when demographics authority is absent',()=>{render(<AuthContext.Provider value={{user:{...user,adminAccess:{capabilities:['inventory.view']},accessContext:{...user.accessContext,patient_visibility:[]}}}}><MemoryRouter><CurrentPage/></MemoryRouter></AuthContext.Provider>);expect(hook).not.toHaveBeenCalled();expect(screen.getByText('Storage location administration unavailable')).toBeInTheDocument();});
 
-it('keeps existing inventory sidebar and sibling role restrictions for the capability-only actor', async () => {
+it('keeps legacy role-only routes distinct from inventory capability routes', async () => {
   vi.resetModules();
-  const { resolveSidebarSections } = await import('@/components/layout/sidebar');
-  const walk = items => items.flatMap(item => [item.href, ...walk(item.children || [])]);
-  for (const sidebar of [SIDEBARS.GLOBAL, SIDEBARS.INVENTORY]) {
-    const sections = resolveSidebarSections({ sidebar, user, enabledFeatures: { inventory: true }, inboxCount: 0, location: { pathname: '/' }, params: {} });
-    const links = sections.flatMap(section => walk(section.items)).filter(href => href?.startsWith('/inventory'));
-    expect(links).toEqual(['/inventory/catalog', '/inventory/categories', '/inventory/suppliers', '/inventory/locations', '/inventory/transfers']);
-  }
-
   const { inventoryRoutes } = await import('@/features/inventory/routes');
   const capabilityRoutes = [
     '/inventory/locations', '/inventory/catalog/*', '/inventory/categories/*',

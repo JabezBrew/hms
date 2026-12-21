@@ -4,12 +4,16 @@ import { toast } from 'sonner';
 
 import PatientContextPanel from '@/components/patients/PatientContextPanel';
 import { getAppointmentPatientId } from '@/components/patients/patient-context-utils';
+import { AppointmentReschedulePanel } from '../AppointmentReschedulePanel';
+import { canManageAppointments } from '../../access';
+import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext';
 import { useAuth } from '@/lib/auth';
 import { isRustV2ApiMode } from '@/lib/api/v2/runtime';
 import { useAppointments } from '@/features/appointments/hooks/useAppointmentQueries';
 import { PageState } from '@/shared/components/page/PageState';
 import { useListFilters } from '@/shared/hooks/useListFilters';
 import { createReturnToLocation } from '@/shared/lib/returnTo';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 
 import { AppointmentListEmptyState } from './AppointmentListEmptyState';
 import { AppointmentListFilters } from './AppointmentListFilters';
@@ -26,7 +30,10 @@ import {
 export default function AppointmentList() {
   const { user } = useAuth();
   const userRole = user?.role || user?.user_type;
-  const canOpenContext = ['receptionist', 'admin'].includes(userRole);
+  const rustV2Mode = isRustV2ApiMode();
+  const canOpenContext = rustV2Mode
+    ? canAccessPath(user, '/patients/:id/profile')
+    : ['receptionist', 'admin'].includes(userRole);
   const {
     search,
     status,
@@ -48,7 +55,10 @@ export default function AppointmentList() {
   const [contextAppointment, setContextAppointment] = useState(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const rustV2Mode = isRustV2ApiMode();
+  const network = useReadOnlyMode({ optional: true });
+  const canManage = !rustV2Mode || (canManageAppointments(user) && network?.isReadOnly === false);
+  const [editingId, setEditingId] = useState(null);
+  const editorOpen = Boolean(editingId && canManage && rustV2Mode);
   const showSearch = true;
   const showStatusFilter = true;
   const effectiveHasActiveFilters = Boolean(date)
@@ -111,9 +121,17 @@ export default function AppointmentList() {
   }, [location, navigate]);
 
   const handlePatientContext = useCallback((appointment) => {
+    if (rustV2Mode) {
+      if (canOpenContext && appointment.patient_id) {
+        navigate(`/patients/${encodeURIComponent(appointment.patient_id)}/profile`, {
+          state: { returnTo: createReturnToLocation(location) },
+        });
+      }
+      return;
+    }
     setContextAppointment(appointment);
     setContextOpen(true);
-  }, []);
+  }, [canOpenContext, location, navigate, rustV2Mode]);
 
   const handleCloseContext = () => {
     setContextOpen(false);
@@ -125,74 +143,80 @@ export default function AppointmentList() {
   };
 
   return (
-    <div className="min-w-0 space-y-3">
-      <AppointmentListToolbar
-        filtersState={{ hasActiveFilters: effectiveHasActiveFilters, showFilters }}
-        onSearchChange={handleSearch}
-        onToggleFilters={() => setShowFilters((visible) => !visible)}
-        search={search}
-        showSearch={showSearch}
-      />
-
-      {showFilters && (
-        <AppointmentListFilters
-          date={date}
-          hasActiveFilters={effectiveHasActiveFilters}
-          onClearFilters={clearFilters}
-          onDateChange={updateDate}
-          onStatusChange={updateStatus}
-          showStatus={showStatusFilter}
-          status={status}
-          statusOptions={rustV2Mode ? RUST_V2_STATUS_OPTIONS : undefined}
+    <div className="flex min-w-0">
+      <div className="min-w-0 flex-1 space-y-3">
+        <AppointmentListToolbar
+          filtersState={{ hasActiveFilters: effectiveHasActiveFilters, showFilters }}
+          onSearchChange={handleSearch}
+          onToggleFilters={() => setShowFilters((visible) => !visible)}
+          search={search}
+          showSearch={showSearch}
         />
-      )}
 
-      {isLoading ? <AppointmentListLoadingState /> : isError ? (
-        <PageState
-          variant="error"
-          title="Error Loading Appointments"
-          description={error?.message || 'Failed to load appointments.'}
-          action={() => refetch()}
-          fullHeight={false}
-        />
-      ) : appointments.length === 0 ? (
-        <AppointmentListEmptyState onCreateAppointment={createAppointment} onClearFilters={effectiveHasActiveFilters ? clearFilters : undefined} />
-      ) : (
-        <AppointmentListTable
-          appointments={appointments}
-          canOpenContext={canOpenContext}
-          onOpenPatientContext={handlePatientContext}
-          onViewAppointment={viewAppointmentDetail}
-        />
-      )}
+        {showFilters && (
+          <AppointmentListFilters
+            date={date}
+            hasActiveFilters={effectiveHasActiveFilters}
+            onClearFilters={clearFilters}
+            onDateChange={updateDate}
+            onStatusChange={updateStatus}
+            showStatus={showStatusFilter}
+            status={status}
+            statusOptions={rustV2Mode ? RUST_V2_STATUS_OPTIONS : undefined}
+          />
+        )}
 
-      {!isLoading && !isError && <AppointmentListPagination
-        canJumpToPage={!rustV2Mode}
-        countExact={countExact}
-        hasNextPage={hasNextPage}
-        page={page}
-        pageSize={pageSize}
-        setPage={setPage}
-        totalCount={totalCount}
-        totalPages={totalPages}
-      />}
+        {isLoading ? <AppointmentListLoadingState /> : isError ? (
+          <PageState
+            variant="error"
+            title="Error Loading Appointments"
+            description={error?.message || 'Failed to load appointments.'}
+            action={() => refetch()}
+            fullHeight={false}
+          />
+        ) : appointments.length === 0 ? (
+          <AppointmentListEmptyState onCreateAppointment={canManage ? createAppointment : undefined} onClearFilters={effectiveHasActiveFilters ? clearFilters : undefined} />
+        ) : (
+          <AppointmentListTable
+            rustV2Mode={rustV2Mode}
+            appointments={appointments}
+            onReschedule={rustV2Mode && canManage && !contextOpen ? setEditingId : undefined}
+            editorOpen={editorOpen}
+            canOpenContext={canOpenContext && !editorOpen}
+            onOpenPatientContext={handlePatientContext}
+            onViewAppointment={viewAppointmentDetail}
+          />
+        )}
 
-      {contextOpen && contextAppointment && (
-        <PatientContextPanel
-          open
-          onClose={handleCloseContext}
-          mode="reception"
-          patientId={
-            contextAppointment?.patient_details?.id ||
-            contextAppointment?.patient?.id ||
-            contextAppointment?.patient ||
-            null
-          }
-          fhirPatientId={getAppointmentPatientId(contextAppointment)}
-          patientContext={contextAppointment.hms_patient_context}
-          patientName={getPatientName(contextAppointment)}
-        />
-      )}
+        {!isLoading && !isError && <AppointmentListPagination
+          canJumpToPage={!rustV2Mode}
+          countExact={countExact}
+          hasNextPage={hasNextPage}
+          page={page}
+          pageSize={pageSize}
+          setPage={setPage}
+          totalCount={totalCount}
+          totalPages={totalPages}
+        />}
+
+        {!rustV2Mode && contextOpen && contextAppointment && (
+          <PatientContextPanel
+            open
+            onClose={handleCloseContext}
+            mode="reception"
+            patientId={
+              contextAppointment?.patient_details?.id ||
+              contextAppointment?.patient?.id ||
+              contextAppointment?.patient ||
+              null
+            }
+            fhirPatientId={getAppointmentPatientId(contextAppointment)}
+            patientContext={contextAppointment.hms_patient_context}
+            patientName={getPatientName(contextAppointment)}
+          />
+        )}
+      </div>
+      {editorOpen && <AppointmentReschedulePanel id={editingId} onClose={() => setEditingId(null)} />}
     </div>
   );
 }

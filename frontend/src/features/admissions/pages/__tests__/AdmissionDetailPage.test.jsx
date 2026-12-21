@@ -31,6 +31,16 @@ import { useAuth } from '@/lib/auth'
 import { admissionsApi } from '@/features/admissions/api'
 import { dischargeApi } from '@/features/discharge/api'
 
+const clinician = {
+  id: 'user-1', role: 'doctor',
+  accessContext: {
+    facility_id: 'facility', active_profile: 'hospital',
+    features: ['patients', 'encounters', 'admissions', 'wards', 'nursing'],
+    patient_visibility: ['demographics', 'full_clinical'],
+  },
+  adminAccess: { capabilities: ['patient.demographics.view', 'clinical_documentation.view', 'admission.manage', 'ward.view'] },
+}
+
 function Destination() {
   const { pathname, search, state } = useLocation()
   return <div data-testid="destination">{pathname}{search}{state?.['billing:invoicesPrivateFilters']?.patientId}</div>
@@ -47,6 +57,7 @@ function renderPage(initialEntry = '/admissions/adm-1') {
             <Route path="/wards" element={<div>Ward List</div>} />
             <Route path="/patients/:patientId" element={<div>Patient Detail</div>} />
             <Route path="/patients/:patientId/chronicle" element={<Destination />} />
+            <Route path="/patients/:patientId/profile" element={<Destination />} />
             <Route path="/billing/invoices/*" element={<Destination />} />
             <Route path="/wards/:wardId/board" element={<Destination />} />
             <Route path="/ward-board" element={<div>Ward Board</div>} />
@@ -143,15 +154,23 @@ describe('AdmissionDetailPage', () => {
     expect(screen.getAllByText('N/A').length).toBeGreaterThan(0)
   })
 
+  it.each(['vitals', 'notes'])('keeps the %s deep link operational for reception without chart access', async tab => {
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    useAuth.mockReturnValue({ user: { ...clinician, role: 'receptionist' } })
+    admissionsApi.getAdmission.mockResolvedValue({
+      id: 'adm-1', patient_id: 'opaque', status: 'admitted', ward_name: 'Synthetic Ward',
+      admission_notes: 'Private admission note', discharge_notes: 'Private discharge note',
+    })
+    renderPage(`/admissions/adm-1?tab=${tab}`)
+    expect(await screen.findByText('Synthetic Ward')).toBeVisible()
+    expect(screen.queryByText(/private|chronicle|vital signs|notes|request discharge/i)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'View Profile' }))
+    expect(screen.getByTestId('destination').textContent).toBe('/patients/opaque/profile')
+  })
+
   it('requests a discharge case through Rust V2 mode and opens the ward discharge workflow', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
-    useAuth.mockReturnValue({
-      user: {
-        id: 'user-1', user_type: 'doctor',
-        accessContext: { facility_id: 'facility', active_profile: 'profile', features: ['admissions'], patient_visibility: ['demographics'] },
-        adminAccess: { capabilities: ['admission.manage', 'patient.demographics.view'] },
-      },
-    })
+    useAuth.mockReturnValue({ user: clinician })
     admissionsApi.getAdmission.mockResolvedValue({
       id: 'adm-3',
       patient: 'pat-3',
@@ -188,6 +207,7 @@ describe('AdmissionDetailPage', () => {
 
   it('uses the recorded admission date and points pending discharges to review without issuing a new request', async () => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
+    useAuth.mockReturnValue({ user: clinician })
     admissionsApi.getAdmission.mockResolvedValue({
       id: 'adm-1', patient_id: 'pat-1', patient_name: 'Test patient', ward_id: 'ward-1',
       admitted_at: '2026-04-01T12:00:00Z', status: 'discharge_pending',
@@ -210,9 +230,9 @@ describe('AdmissionDetailPage', () => {
   ])('hands off %s through %s with the right patient', async (tab, label, expected) => {
     window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }
     useAuth.mockReturnValue({ user: {
-      user_type: 'admin',
-      accessContext: { patient_visibility: ['demographics', 'full_clinical'], features: ['billing', 'nursing'] },
-      adminAccess: { capabilities: ['nursing.task.manage', 'billing.view', 'billing.manage', 'patient.demographics.view'] },
+      ...clinician, role: tab === 'billing' ? 'billing' : 'nurse',
+      accessContext: { ...clinician.accessContext, patient_visibility: ['demographics', 'full_clinical', 'billing'], features: [...clinician.accessContext.features, 'billing'] },
+      adminAccess: { capabilities: [...clinician.adminAccess.capabilities, 'nursing.task.manage', 'billing.view', 'billing.manage'] },
     } })
     admissionsApi.getAdmission.mockResolvedValue({ id: 'adm-1', patient_id: 'pat-1', status: 'admitted' })
     renderPage(`/admissions/adm-1?tab=${tab}`)

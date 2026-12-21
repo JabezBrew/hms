@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
  * Displays patient context, referral info, and clinical history
  * No user input required - just review
  */
-const PatientReviewStep = ({ formData, onChange, contextData }) => {
+const PatientReviewStep = ({ contextData }) => {
   const prepData = contextData?.prep_data || {};
 
   return (
@@ -54,24 +54,22 @@ const PatientReviewStep = ({ formData, onChange, contextData }) => {
 
       {/* Referral Context */}
       {prepData.referral && (
-        <Card className="border-sky-200 dark:border-sky-900 bg-sky-50/50 dark:bg-sky-900/10">
+        <Card className="border-border">
           <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base text-sky-700 dark:text-sky-400">
+            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
               <Send className="size-4" />
               Referral Details
               <Badge
                 variant="secondary"
-                className="ml-2 bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400 text-[10px]"
+                className="ml-2 font-mono text-xs"
               >
                 {prepData.referral.referral_number}
               </Badge>
               {prepData.referral.urgency && prepData.referral.urgency !== "routine" && (
-                <Badge
-                  variant={prepData.referral.urgency === "emergency" ? "destructive" : "warning"}
-                  className="text-[10px]"
-                >
+                <span className={prepData.referral.urgency === "emergency" ? "badge-chronicle-rose" : "badge-chronicle-amber"}>
+                  <AlertTriangle aria-hidden="true" className="mr-1 size-4" />
                   {prepData.referral.urgency.toUpperCase()}
-                </Badge>
+                </span>
               )}
             </CardTitle>
           </CardHeader>
@@ -90,7 +88,7 @@ const PatientReviewStep = ({ formData, onChange, contextData }) => {
             {prepData.referral.reason && (
               <div>
                 <p className="text-muted-foreground text-xs mb-1">Reason for Referral</p>
-                <div className="p-2 bg-background rounded border text-sm">
+                <div className="text-sm">
                   {prepData.referral.reason}
                 </div>
               </div>
@@ -99,7 +97,7 @@ const PatientReviewStep = ({ formData, onChange, contextData }) => {
             {prepData.referral.clinical_summary && (
               <div>
                 <p className="text-muted-foreground text-xs mb-1">Clinical Summary</p>
-                <div className="p-2 bg-background rounded border text-sm whitespace-pre-wrap">
+                <div className="text-sm whitespace-pre-wrap">
                   {prepData.referral.clinical_summary}
                 </div>
               </div>
@@ -111,7 +109,7 @@ const PatientReviewStep = ({ formData, onChange, contextData }) => {
                   <MessageCircle className="size-3" />
                   Questions to Address
                 </p>
-                <div className="p-2 bg-amber-50 dark:bg-amber-900/10 rounded border border-amber-200 dark:border-amber-800 text-sm whitespace-pre-wrap">
+                <div className="text-sm whitespace-pre-wrap">
                   {prepData.referral.questions}
                 </div>
               </div>
@@ -122,10 +120,10 @@ const PatientReviewStep = ({ formData, onChange, contextData }) => {
 
       {/* Alerts */}
       {prepData.alerts && prepData.alerts.length > 0 && (
-        <Card className="border-amber-200 dark:border-amber-900">
+        <Card className="border-[var(--chronicle-amber-border)]">
           <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base text-amber-600">
-              <AlertTriangle className="size-4" />
+            <CardTitle className="flex items-center gap-2 text-base text-[var(--chronicle-amber-foreground)]">
+              <AlertTriangle aria-hidden="true" className="size-4" />
               Clinical Alerts
             </CardTitle>
           </CardHeader>
@@ -134,9 +132,9 @@ const PatientReviewStep = ({ formData, onChange, contextData }) => {
               {prepData.alerts.map((alert) => (
                 <div
                   key={alert}
-                  className="flex items-start gap-2 p-2 bg-amber-50 dark:bg-amber-900/10 rounded text-sm"
+                  className="flex items-start gap-2 py-1 text-sm"
                 >
-                  <AlertTriangle className="size-3 text-amber-600 mt-0.5 shrink-0" />
+                  <AlertTriangle aria-hidden="true" className="size-4 text-[var(--chronicle-amber-foreground)] mt-0.5 shrink-0" />
                   <span>{alert}</span>
                 </div>
               ))}

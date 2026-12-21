@@ -3,9 +3,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { WaitingRoomQueue } from '@/components/visits/WaitingRoomQueue';
-import MyWorkPage from '@/features/dashboards/pages/MyWorkPage';
 import { TriageWorkTable } from '@/features/triage/components/TriageWorkTable';
-import { EmergencyQueueTable, OutpatientVisitTable } from './CareAreaWorkTables';
+import { MyWorkPreviewList } from './CareAreaWorkTables';
 
 const probes = vi.hoisted(() => ({ chart: vi.fn(), ward: vi.fn(), visits: [] }));
 
@@ -18,9 +17,6 @@ vi.mock('@/features/patients/hooks/useChronicleIntent', () => ({
 vi.mock('@/shared/hooks/useIntentPrefetch', () => ({
   useIntentPrefetch: (options) => ({ onFocus: () => probes.ward(options) }),
 }));
-vi.mock('@/features/dashboards/hooks', () => ({
-  useDashboardModuleGates: () => ({ hasFeatureMap: true, canUse: () => true }),
-}));
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: {
     role: 'doctor',
@@ -28,16 +24,6 @@ vi.mock('@/lib/auth', () => ({
     accessContext: { features: ['wards', 'appointments', 'emergency', 'patients'], patient_visibility: ['demographics'] },
   } }),
 }));
-vi.mock('@/features/care-areas/hooks/useCareAreaQueries', () => ({
-  useSingleClinic: () => null,
-  useCareAreaMyWork: () => ({ data: {
-    outpatient: { appointments: [{ id: 'booking', patient_id: 'first', patient_display_name: 'Booked' }] },
-    inpatient: { assigned_wards: [{ ward_id: 'ward-key', ward_name: 'Ward' }] },
-    emergency: { waiting_triage: [{ id: 'waiting', patient_id: 'second', patient_display_name: 'Emergency row' }] },
-    patient_context: { recent_patients: [{ id: 'third', display_name: 'Recent' }] },
-  } }),
-}));
-vi.mock('@/shared/hooks/usePageMeta', () => ({ usePageMeta: () => null }));
 vi.mock('@/hooks/useVisitQueries', () => ({
   useWaitingRoom: () => ({ data: probes.visits }),
   useVisitActions: () => ({ callPatient: {}, startConsultation: {}, markNoShow: {} }),
@@ -63,7 +49,16 @@ function Destination() {
 
 describe('queue navigation intent', () => {
   it('selects the correct patient for each My Work row and keeps ward intent independent', () => {
-    render(<MemoryRouter><MyWorkPage /></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <MyWorkPreviewList items={[{ ward_id: 'ward-key', ward_name: 'Ward' }]} type="ward" />
+        <MyWorkPreviewList items={[
+          { patient_id: 'first', patient_name: 'Booked' },
+          { patient_id: 'second', patient_name: 'Emergency row' },
+        ]} />
+        <MyWorkPreviewList type="context" items={[{ id: 'third', display_name: 'Recent' }]} />
+      </MemoryRouter>,
+    );
     expect(probes.chart).not.toHaveBeenCalled();
     fireEvent.focus(screen.getByRole('link', { name: 'Ward' }));
     expect(probes.ward).toHaveBeenCalledWith({ routePath: '/wards/ward-key/board' });
@@ -74,14 +69,13 @@ describe('queue navigation intent', () => {
     expect(probes.chart.mock.calls).toEqual([['first'], ['second'], ['third']]);
   });
 
-  it('warms the outpatient chart on intent, excluding the room link and incomplete rows', () => {
+  it('warms the outpatient chart on intent, excluding incomplete rows', () => {
     render(
       <MemoryRouter>
-        <OutpatientVisitTable visits={[item, { id: 'other-visit' }]} waitingRoomHref="/room" />
+        <MyWorkPreviewList items={[item, { id: 'other-visit' }]} />
       </MemoryRouter>,
     );
-    const [chart, missing] = screen.getAllByRole('link', { name: 'Chronicle' });
-    fireEvent.pointerOver(screen.getAllByRole('link', { name: 'Room' })[0]);
+    const [chart, missing] = screen.getAllByRole('link');
     fireEvent.focus(missing);
     expect(probes.chart).not.toHaveBeenCalled();
     expect(missing).toHaveAttribute('href', '/patients');
@@ -91,8 +85,8 @@ describe('queue navigation intent', () => {
   });
 
   it('keeps the emergency encounter on navigation while warming only the patient', () => {
-    render(<MemoryRouter><EmergencyQueueTable entries={[{ ...item, visit_encounter_id: 'encounter' }]} /></MemoryRouter>);
-    const link = screen.getByRole('link', { name: 'Chronicle' });
+    render(<MemoryRouter><MyWorkPreviewList items={[{ ...item, visit_encounter_id: 'encounter' }]} /></MemoryRouter>);
+    const link = screen.getByRole('link', { name: 'Queue row' });
     fireEvent.focus(link);
     expect(probes.chart).toHaveBeenCalledExactlyOnceWith('chart-key');
     expect(link).toHaveAttribute('href', '/patients/chart-key?visit=encounter');

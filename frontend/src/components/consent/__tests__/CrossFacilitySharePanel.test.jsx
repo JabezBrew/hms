@@ -60,6 +60,8 @@ describe('cross-facility record panels', () => {
     renderPanels();
     expect(screen.getByRole('heading', { name: 'Cross-Facility Share' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Receive Shared Record' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Cross-Facility Share' })).toHaveAttribute('data-chronicle-split');
+    expect(screen.getByRole('dialog', { name: 'Receive Shared Record' })).toHaveAttribute('data-chronicle-split');
     expect(screen.getAllByText('Referral Request').length).toBeGreaterThan(0);
     expect(screen.getByText('Access Token')).toBeInTheDocument();
     expect(globalThis.fetch).not.toHaveBeenCalled();

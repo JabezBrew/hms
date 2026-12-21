@@ -6,7 +6,6 @@ import { comparisonReports, comparisonRows, differentDefinitions } from '../labC
 
 const history = vi.hoisted(() => vi.fn());
 vi.mock('@/features/patients/hooks/usePatientQueries', () => ({ usePatientChronicleTimeline: history }));
-vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
 
 function event(id, value, extra = {}) {
   const data = {
@@ -114,4 +113,49 @@ it('pages whole dates and offers earlier pages without changing the timeline', a
   expect(screen.queryByText('9 g/dL')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Check older labs' }));
   expect(fetchNextPage).toHaveBeenCalledOnce();
+});
+
+it('keeps the shared lab window independent of observation details and the editor', async () => {
+  const user = userEvent.setup();
+  const { default: NoteDetailModal } = await import('../NoteDetailModal');
+  render(<div className="chronicle-record">
+    <textarea aria-label="Draft" />
+    <NoteDetailModal open entry={{ title: 'Observations', type: 'vitals', data: { heart_rate: 72 } }} onOpenChange={vi.fn()} />
+    {chart()}
+  </div>);
+  const observations = screen.getByRole('dialog', { name: 'Observations' });
+  const [first, second] = screen.getAllByRole('button', { name: 'Compare Blood count' });
+  await user.click(first);
+  const lab = screen.getByRole('dialog', { name: 'Blood count' });
+  expect(lab.parentElement).toBe(observations.parentElement);
+  expect(lab).not.toHaveAttribute('aria-modal', 'true');
+  expect(within(lab).getByRole('button', { name: 'Move window' })).toBeVisible();
+  expect(within(lab).getByRole('button', { name: 'Resize window' })).toBeVisible();
+  const slot = observations.style.getPropertyValue('--reader-slot');
+  expect(lab.style.getPropertyValue('--reader-slot')).not.toBe(slot);
+  await user.click(within(lab).getByRole('button', { name: 'Minimize window' }));
+  expect(within(lab).queryByRole('table')).toBeNull();
+  const draft = screen.getByRole('textbox', { name: 'Draft' });
+  await user.type(draft, 'Review pending{Escape}');
+  expect(lab).toBeVisible();
+  await user.click(within(lab).getByRole('button', { name: 'Restore window' }));
+  expect(within(lab).getByRole('table')).toBeVisible();
+  await user.click(second);
+  const trends = screen.getAllByRole('dialog', { name: 'Blood count' });
+  expect(trends).toHaveLength(2);
+  expect(trends[0]).toBe(lab);
+  expect(within(lab).getAllByRole('columnheader')[1]).toHaveTextContent('Selected');
+  expect(within(trends[1]).getAllByRole('columnheader')[2]).toHaveTextContent('Selected');
+  await user.click(within(lab).getByRole('button', { name: 'Minimize window' }));
+  await user.click(first);
+  expect(within(lab).getByRole('table')).toBeVisible();
+  expect(screen.getAllByRole('dialog')).toHaveLength(3);
+  await user.keyboard('{Escape}');
+  expect(first).toHaveFocus();
+  expect(trends[1]).toBeVisible();
+  await user.click(within(trends[1]).getByRole('button', { name: 'Close' }));
+  expect(second).toHaveFocus();
+  expect(observations).toBeVisible();
+  expect(observations.style.getPropertyValue('--reader-slot')).toBe(slot);
+  expect(draft).toHaveValue('Review pending');
 });

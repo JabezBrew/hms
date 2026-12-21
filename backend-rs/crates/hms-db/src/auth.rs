@@ -7,7 +7,7 @@ use hms_domain::auth::{
     ActiveAuthority, AuthSecurityState, AuthUser, BreakGlassCategory, BreakGlassGrant,
     BreakGlassGrantDenialReason, BreakGlassGrantOutcome, BreakGlassGrantSummary,
     ClinicalPatientAccessEvidence, ClinicalPatientAccessReason, CurrentBreakGlassStatus,
-    PatientDataVisibility, UpdateAuthProfileRequest, BREAK_GLASS_GRANT_TTL_HOURS,
+    PatientDataVisibility, UpdateAuthProfileRequest, WorkspaceRole, BREAK_GLASS_GRANT_TTL_HOURS,
     BREAK_GLASS_MAX_ACTIVE_GRANTS_PER_USER, BREAK_GLASS_PERMISSION_CODE,
 };
 use hms_domain::deployment::{DeploymentProfile, FeatureKey, PermissionCode};
@@ -79,6 +79,7 @@ pub struct UserAccount {
     pub id: Uuid,
     pub email: String,
     pub display_name: String,
+    pub role: Option<WorkspaceRole>,
     pub facility_id: Uuid,
     pub facility_code: String,
     pub active_profile: DeploymentProfile,
@@ -97,6 +98,7 @@ struct UserRow {
     id: Uuid,
     email: String,
     display_name: String,
+    workspace_role: Option<String>,
     facility_id: Uuid,
     facility_code: String,
     active_profile: String,
@@ -117,6 +119,7 @@ struct SessionUserRow {
     id: Uuid,
     email: String,
     display_name: String,
+    workspace_role: Option<String>,
     facility_id: Uuid,
     facility_code: String,
     active_profile: String,
@@ -139,6 +142,7 @@ struct RequestContextFactsRow {
     id: Uuid,
     email: String,
     display_name: String,
+    workspace_role: Option<String>,
     facility_id: Uuid,
     facility_code: String,
     active_profile: String,
@@ -373,6 +377,7 @@ impl UserAccount {
             id: self.id,
             email: self.email.clone(),
             display_name: self.display_name.clone(),
+            role: self.role,
             facility_id: self.facility_id,
             facility_code: self.facility_code.clone(),
             active_profile: self.active_profile,
@@ -395,6 +400,7 @@ pub async fn user_by_id(pool: &PgPool, user_id: Uuid) -> anyhow::Result<Option<U
         SELECT users.id,
                users.email,
                users.display_name,
+               staff_profiles.workspace_role,
                users.facility_id,
                facilities.code AS facility_code,
                facilities.deployment_profile AS active_profile,
@@ -416,6 +422,8 @@ pub async fn user_by_id(pool: &PgPool, user_id: Uuid) -> anyhow::Result<Option<U
                COALESCE(auth_recovery_codes.remaining, 0)::bigint AS recovery_codes_remaining
         FROM users
         JOIN facilities ON facilities.id = users.facility_id
+        LEFT JOIN staff_profiles ON staff_profiles.user_id = users.id
+                                AND staff_profiles.facility_id = users.facility_id
         LEFT JOIN LATERAL (
             SELECT array_agg(permission_code ORDER BY permission_code) AS permission_codes
             FROM effective_user_permissions
@@ -491,6 +499,7 @@ pub async fn user_by_id_for_facility_session_with_deadline(
         SELECT users.id,
                users.email,
                users.display_name,
+               staff_profiles.workspace_role,
                users.facility_id,
                facilities.code AS facility_code,
                facilities.deployment_profile AS active_profile,
@@ -520,6 +529,8 @@ pub async fn user_by_id_for_facility_session_with_deadline(
                ) AS session_expires_at
         FROM users
         JOIN facilities ON facilities.id = users.facility_id
+        LEFT JOIN staff_profiles ON staff_profiles.user_id = users.id
+                                AND staff_profiles.facility_id = users.facility_id
         JOIN refresh_sessions
           ON refresh_sessions.session_id = $3
          AND refresh_sessions.user_id = users.id
@@ -583,6 +594,7 @@ async fn user_by_id_for_facility_with_session(
         SELECT users.id,
                users.email,
                users.display_name,
+               staff_profiles.workspace_role,
                users.facility_id,
                facilities.code AS facility_code,
                facilities.deployment_profile AS active_profile,
@@ -604,6 +616,8 @@ async fn user_by_id_for_facility_with_session(
                COALESCE(auth_recovery_codes.remaining, 0)::bigint AS recovery_codes_remaining
         FROM users
         JOIN facilities ON facilities.id = users.facility_id
+        LEFT JOIN staff_profiles ON staff_profiles.user_id = users.id
+                                AND staff_profiles.facility_id = users.facility_id
         LEFT JOIN LATERAL (
             SELECT array_agg(permission_code ORDER BY permission_code) AS permission_codes
             FROM effective_user_permissions
@@ -834,6 +848,7 @@ pub async fn request_context_facts(
                    users.id,
                    users.email,
                    users.display_name,
+                   staff_profiles.workspace_role,
                    users.facility_id,
                    facilities.code AS facility_code,
                    facilities.deployment_profile AS active_profile,
@@ -936,6 +951,8 @@ pub async fn request_context_facts(
 	                   ) AS session_expires_at
 	            FROM users CROSS JOIN security_point
 	            JOIN facilities ON facilities.id = users.facility_id
+	            LEFT JOIN staff_profiles ON staff_profiles.user_id = users.id
+	                                    AND staff_profiles.facility_id = users.facility_id
 	            JOIN refresh_sessions
 	              ON refresh_sessions.session_id = $3
 	             AND refresh_sessions.user_id = users.id
@@ -1007,6 +1024,7 @@ pub async fn user_by_email_and_facility(
         SELECT users.id,
                users.email,
                users.display_name,
+               staff_profiles.workspace_role,
                users.facility_id,
                facilities.code AS facility_code,
                facilities.deployment_profile AS active_profile,
@@ -1028,6 +1046,8 @@ pub async fn user_by_email_and_facility(
                COALESCE(auth_recovery_codes.remaining, 0)::bigint AS recovery_codes_remaining
         FROM users
         JOIN facilities ON facilities.id = users.facility_id
+        LEFT JOIN staff_profiles ON staff_profiles.user_id = users.id
+                                AND staff_profiles.facility_id = users.facility_id
         LEFT JOIN LATERAL (
             SELECT array_agg(permission_code ORDER BY permission_code) AS permission_codes
             FROM effective_user_permissions
@@ -2886,6 +2906,10 @@ async fn insert_break_glass_audit_event(
     Ok(())
 }
 
+fn workspace_role(role: Option<&str>) -> anyhow::Result<Option<WorkspaceRole>> {
+    role.map(codec::decode).transpose()
+}
+
 fn hydrate_user(row: Option<UserRow>) -> anyhow::Result<Option<UserAccount>> {
     let Some(row) = row else {
         return Ok(None);
@@ -2901,6 +2925,7 @@ fn hydrate_user(row: Option<UserRow>) -> anyhow::Result<Option<UserAccount>> {
         id: row.id,
         email: row.email,
         display_name: row.display_name,
+        role: workspace_role(row.workspace_role.as_deref())?,
         facility_id: row.facility_id,
         facility_code: row.facility_code,
         active_profile: codec::decode(&row.active_profile)?,
@@ -2941,6 +2966,7 @@ fn hydrate_session_user(row: Option<SessionUserRow>) -> anyhow::Result<Option<Se
         id: row.id,
         email: row.email,
         display_name: row.display_name,
+        workspace_role: row.workspace_role,
         facility_id: row.facility_id,
         facility_code: row.facility_code,
         active_profile: row.active_profile,
@@ -2989,6 +3015,7 @@ fn hydrate_request_context_facts(
             id: row.id,
             email: row.email,
             display_name: row.display_name,
+            role: workspace_role(row.workspace_role.as_deref())?,
             facility_id: row.facility_id,
             facility_code: row.facility_code,
             active_profile: codec::decode(&row.active_profile)?,

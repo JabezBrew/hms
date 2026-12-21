@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { configureV2ApiClient } from '@/lib/api/v2/session'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import PatientChronicleListPage from '../PatientChronicleListPage'
@@ -16,8 +17,20 @@ vi.mock('@/features/patients/hooks/usePatientQueries', () => ({
   usePatientSearch: vi.fn(),
 }))
 
+vi.mock('@/hooks/useSystemQueries', () => ({
+  useSystemCapabilities: () => ({ data: { features: { patient_chronicle: true } } }),
+}))
+
 vi.mock('@/lib/auth', () => ({
-  useAuth: () => ({ user: { role: 'admin' } }),
+  useAuth: () => ({ user: {
+    id: 'clinician',
+    role: 'doctor',
+    accessContext: {
+      facility_id: 'facility', active_profile: 'hospital',
+      features: ['patients', 'encounters'], patient_visibility: ['demographics', 'full_clinical'],
+    },
+    adminAccess: { capabilities: ['patient.demographics.view', 'clinical_documentation.view'] },
+  } }),
 }))
 
 vi.mock('@/features/wards/hooks/useWardQueries', () => ({
@@ -169,6 +182,92 @@ describe('PatientChronicleListPage directory behavior', () => {
     expect(firstCallParams.include_total).toBeUndefined()
     expect(screen.getByText('Recent registrations')).toBeInTheDocument()
     expect(screen.getByText('(2)')).toBeInTheDocument()
+  })
+
+  it('keeps searches out of navigation state and restores only for the original owner', async () => {
+    const user = userEvent.setup()
+    let previous
+    function Destination() {
+      previous = useLocation().state.returnTo
+      return <p>Destination</p>
+    }
+    const first = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/patients']}>
+          <Routes>
+            <Route path="/patients" element={<PatientChronicleListPage />} />
+            <Route path="/patients/:id/*" element={<Destination />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const name = 'Search by name, MRN, or NHIS ID'
+    await user.type(screen.getByLabelText(name), 'synthetic-filter')
+    await user.click(screen.getByText('Patient One'))
+    expect(previous.search).toBe('')
+    expect(previous.state).toEqual({ patientRegistryState: expect.any(String) })
+    expect(JSON.stringify(previous)).not.toContain('synthetic-filter')
+    first.unmount()
+    const second = renderPage(previous)
+    expect(screen.getByLabelText(name)).toHaveValue('synthetic-filter')
+    second.unmount()
+    configureV2ApiClient({ getFacilityCode: () => 'another-site' })
+    try {
+      renderPage(previous)
+      expect(screen.getByLabelText(name)).toHaveValue('')
+    } finally {
+      configureV2ApiClient({ getFacilityCode: () => null })
+    }
+  })
+
+  it('retains both admission dates when Back restores an in-memory directory visit', async () => {
+    const user = userEvent.setup()
+    const appliedFilters = { admissionStart: '2026-05-30', admissionEnd: '2026-06-03' }
+    function Destination() {
+      const navigate = useNavigate()
+      return <button type="button" onClick={() => navigate(-1)}>Back</button>
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[{ pathname: '/patients', state: { patientRegistryState: { appliedFilters } } }]}>
+          <Routes>
+            <Route path="/patients" element={<PatientChronicleListPage />} />
+            <Route path="/patients/:id/*" element={<Destination />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    await user.click(screen.getByText('Patient One'))
+    mockUsePatientSearch.mockClear()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(mockUsePatientSearch.mock.calls[0][0]).toMatchObject({
+      admission_start: '2026-05-30',
+      admission_end: '2026-06-03',
+    })
+  })
+
+  it('keeps search available and retries the failed section without a second heading or refresh action', async () => {
+    const retry = vi.fn()
+    mockUsePatientSearch.mockReturnValue({ error: new Error('Unavailable'), refetch: retry })
+    renderPage()
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByLabelText('Search by name, MRN, or NHIS ID')).toBeEnabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Patient list unavailable')
+    expect(screen.queryByRole('button', { name: 'Refresh patient list' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('shows an empty search without echoing the query or a wide blank table', async () => {
+    mockUsePatientSearch.mockReturnValue({ data: createSearchResponse(0), refetch: vi.fn() })
+    renderPage()
+    expect(screen.getByText('No recent registrations')).toBeVisible()
+    await userEvent.type(screen.getByLabelText('Search by name, MRN, or NHIS ID'), 'synthetic-filter')
+    expect(screen.getByText('No matching patients')).toBeVisible()
+    expect(screen.queryByText(/synthetic-filter/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(screen.getByText('No recent registrations')).toBeVisible()
   })
 
   it('defers ward filter metadata until filters are opened', () => {
@@ -431,7 +530,7 @@ describe('PatientChronicleListPage directory behavior', () => {
     expect(screen.getByText('Medical Ward / Bed A-12')).toBeInTheDocument()
   })
 
-  it('restores patient search and clinical filters from history state without using URL query text', () => {
+  it('keeps legacy filters but rejects unscoped search text and its page from history or the URL', () => {
     renderPage({
       pathname: '/patients',
       search: '?q=ignored&scope=deceased',
@@ -471,9 +570,10 @@ describe('PatientChronicleListPage directory behavior', () => {
     expect(firstCallParams.vital_status).toBe('deceased')
     expect(firstCallParams.status).toBeUndefined()
     expect(firstCallParams.registry_scope).toBeUndefined()
-    expect(firstCallParams.query).toBe('akua')
+    expect(firstCallParams.query).toBeUndefined()
+    expect(screen.getByLabelText('Search by name, MRN, or NHIS ID')).toHaveValue('')
     expect(firstCallParams.ordering).toBe('name')
-    expect(firstCallParams.page).toBe(2)
+    expect(firstCallParams.page).toBe(1)
     expect(firstCallParams.admission_start).toBe('2026-06-01')
     expect(firstCallParams.admission_end).toBe('2026-06-03')
     expect(firstCallParams.ward).toBe('ward-1')

@@ -1,10 +1,10 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import Plus from 'lucide-react/dist/esm/icons/plus.js';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js';
 import { useState } from 'react';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -235,14 +235,9 @@ function InvoiceFormContent({
   const total = calculateInvoiceTotal(items);
 
   return (
-    <div
-      className={cn(
-        'fixed inset-y-0 right-0 z-[100] w-full lg:w-[600px] bg-background border-l border-border',
-        'transform transition-transform duration-300 ease-in-out',
-        'flex flex-col',
-        open ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
-      )}
-    >
+    <SlideOver widthKey="invoice" open={open} customLayout title="Create invoice"
+      onClose={createInvoiceMutation.isPending ? undefined : onClose}
+      className="md:w-full lg:w-[600px] lg:max-w-none">
       <InvoiceFormHeader onClose={onClose} />
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -280,7 +275,7 @@ function InvoiceFormContent({
         isPending={createInvoiceMutation.isPending}
         onClose={onClose}
       />
-    </div>
+    </SlideOver>
   );
 }
 

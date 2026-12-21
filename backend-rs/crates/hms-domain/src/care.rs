@@ -310,6 +310,21 @@ pub struct UpdateClinicRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct UpcomingAppointment {
+    pub id: Uuid,
+    pub patient_display_name: String,
+    pub appointment_type_name: Option<String>,
+    pub starts_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct UpcomingAppointments {
+    pub as_of: DateTime<Utc>,
+    pub total: i64,
+    pub appointments: Vec<UpcomingAppointment>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct AppointmentListItem {
     pub id: Uuid,
     pub patient_id: Uuid,

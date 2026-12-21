@@ -10,6 +10,10 @@ Scope: inventory catalog, locations, stock, requisitions, procurement, transfers
 - `/inventory`
 - `/inventory/items`
 - `/inventory/items/:id`
+- `/inventory/catalog/*`
+- `/inventory/categories/*`
+- `/inventory/suppliers/*`
+- `/inventory/procurement/*`
 - `/inventory/locations`
 - `/inventory/requisitions`
 - `/inventory/requisitions/:id`
@@ -49,6 +53,15 @@ The UI permits today or earlier dates in UTC. Future-dated versions currently
 have no activation worker/current-read projection, and the API has no version
 history list. Those remain separate parity work. An unconfirmed save disables a
 repeat submission until the user closes and reviews the refreshed item.
+
+## Stock requests and purchases
+
+Review requests against existing stock at `/inventory/requisitions`. New
+purchase requests from Stock Levels, item details and Overview open
+`/inventory/procurement?action=create` when the current user has on-site
+management access. Older `/inventory/requisitions?action=create` bookmarks
+require an explicit choice before opening a purchase. Only validated item IDs
+carry over. Bulk item details remain in the current authorized memory cache.
 
 ## Standing stock requests
 

@@ -4,6 +4,9 @@ import { CHRONICLE_VISIT_PARAM } from "./visitScopeUtils";
 import { useChronicleRouteActions } from "./useChronicleRouteActions";
 
 export function useChronicleRouteState({
+  awaitingStartup,
+  canViewNursingClinical,
+  currentTreatmentAdmissionId,
   canUseStandaloneClinicalWorkflows,
   clearQueryParams,
   defaultAction,
@@ -39,6 +42,9 @@ export function useChronicleRouteState({
     actionParam,
     admissionParam,
     advisoryParam,
+    awaitingStartup,
+    canViewNursingClinical,
+    currentTreatmentAdmissionId,
     canUseStandaloneClinicalWorkflows,
     clearQueryParams,
     consultationParam,
@@ -57,6 +63,9 @@ export function useChronicleRouteState({
     actionParam,
     admissionParam,
     advisoryParam,
+    awaitingStartup,
+    canViewNursingClinical,
+    currentTreatmentAdmissionId,
     canUseStandaloneClinicalWorkflows,
     clearQueryParams,
     consultationParam,

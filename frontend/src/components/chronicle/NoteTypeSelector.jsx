@@ -37,10 +37,10 @@ const ICON_MAP = {
 };
 
 // Color mapping for clinical note workstreams
-const CATEGORY_COLORS = {
-  [CLINICAL_NOTE_TYPES.DOCTOR]: 'amber',
-  [CLINICAL_NOTE_TYPES.NURSING]: 'sky',
-  [CLINICAL_NOTE_TYPES.ALLIED_HEALTH]: 'emerald',
+const CATEGORY_ICONS = {
+  [CLINICAL_NOTE_TYPES.DOCTOR]: 'bg-[var(--chronicle-amber-bg)] text-[var(--chronicle-amber-foreground)]',
+  [CLINICAL_NOTE_TYPES.NURSING]: 'bg-[var(--chronicle-sky-bg)] text-[var(--chronicle-sky-foreground)]',
+  [CLINICAL_NOTE_TYPES.ALLIED_HEALTH]: 'bg-[var(--chronicle-emerald-bg)] text-[var(--chronicle-emerald-foreground)]',
 };
 
 // Clinical note workstream display names
@@ -129,7 +129,7 @@ const NoteTypeSelector = ({ onSelect, templates: propTemplates, isLoading: propI
     return (
       <div className="flex items-center justify-center py-12">
         <LoadingSpinner className="size-8 text-muted-foreground" />
-        <span className="ml-3 font-mono text-sm text-muted-foreground">Loading templates…</span>
+        <span className="ml-3 text-sm text-muted-foreground">Loading templates…</span>
       </div>
     );
   }
@@ -137,9 +137,9 @@ const NoteTypeSelector = ({ onSelect, templates: propTemplates, isLoading: propI
   if (!templates?.length) {
     return (
       <div className="text-center py-12">
-        <FileText className="size-12 mx-auto text-muted-foreground/50 mb-4" />
+        <FileText className="size-12 mx-auto text-muted-foreground mb-4" />
         <h3 className="font-display text-lg text-foreground mb-2">No Templates Available</h3>
-        <p className="font-mono text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           No note templates are available. Please contact your administrator.
         </p>
       </div>
@@ -152,7 +152,7 @@ const NoteTypeSelector = ({ onSelect, templates: propTemplates, isLoading: propI
         <h3 className="font-display text-2xl text-foreground mb-2">
           Select Note Template
         </h3>
-        <p className="font-mono text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Choose the template that matches the clinical note you want to write
         </p>
       </div>
@@ -162,17 +162,17 @@ const NoteTypeSelector = ({ onSelect, templates: propTemplates, isLoading: propI
         const categoryTemplates = groupedTemplates[category];
         if (!categoryTemplates?.length) return null;
 
-        const color = CATEGORY_COLORS[category] || 'amber';
+        const iconStyle = CATEGORY_ICONS[category] || 'bg-muted text-muted-foreground';
 
         return (
           <div key={category} className="space-y-3">
             {/* Category Header */}
-            <h4 className="font-mono text-xs uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
+            <h4 className="text-xs font-medium text-muted-foreground border-b border-border pb-2">
               {CATEGORY_LABELS[category] || category}
             </h4>
 
             {/* Template Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
               {categoryTemplates.map((template) => {
                 const Icon = ICON_MAP[template.icon] || FileText;
                 const VisibilityIcon = VISIBILITY_ICONS[template.visibility] || Globe;
@@ -191,68 +191,48 @@ const NoteTypeSelector = ({ onSelect, templates: propTemplates, isLoading: propI
                     type="button"
                     key={template.id}
                     onClick={() => onSelect(template)}
-                    className={cn(
-                      "group relative flex flex-col items-start p-5 rounded-xl border-2 text-left",
-                      "transition-all duration-200 ease-out",
-                      "hover:shadow-lg hover:-translate-y-0.5",
-                      "focus:outline-none focus:ring-2 focus:ring-primary/50",
-                      "bg-card border-border",
-                      // Color-specific hover states
-                      color === 'amber' && "hover:border-amber-400 hover:bg-amber-50/50 dark:hover:bg-amber-900/10",
-                      color === 'rose' && "hover:border-rose-400 hover:bg-rose-50/50 dark:hover:bg-rose-900/10",
-                      color === 'sky' && "hover:border-sky-400 hover:bg-sky-50/50 dark:hover:bg-sky-900/10",
-                      color === 'emerald' && "hover:border-emerald-400 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/10",
-                      color === 'violet' && "hover:border-violet-400 hover:bg-violet-50/50 dark:hover:bg-violet-900/10"
-                    )}
+                    className="flex min-w-0 flex-col items-start rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {/* Top row: Icon and visibility */}
-                    <div className="flex items-start justify-between w-full mb-3">
-                      <div className={cn(
-                        "size-10 rounded-lg flex items-center justify-center",
-                        "transition-colors duration-200",
-                        color === 'amber' && "bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400",
-                        color === 'rose' && "bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400",
-                        color === 'sky' && "bg-sky-100 text-sky-600 dark:bg-sky-900/30 dark:text-sky-400",
-                        color === 'emerald' && "bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400",
-                        color === 'violet' && "bg-violet-100 text-violet-600 dark:bg-violet-900/30 dark:text-violet-400"
-                      )}>
-                        <Icon className="size-5" />
+                    <div className="mb-2 flex w-full items-center justify-between">
+                      <div className={cn("flex size-8 items-center justify-center rounded-lg", iconStyle)}>
+                        <Icon className="size-5" aria-hidden="true" />
                       </div>
 
                       {/* Visibility indicator */}
                       <div className="flex items-center gap-1.5">
                         {isSystemTemplate && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-primary/10 text-primary">
+                          <span className="px-1.5 py-0.5 rounded text-xs font-mono uppercase bg-primary/10 text-primary">
                             System
                           </span>
                         )}
-                        <VisibilityIcon className="size-3.5 text-muted-foreground" />
+                        <VisibilityIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                        <span className="sr-only">{template.visibility}</span>
                       </div>
                     </div>
 
                     {/* Title */}
-                    <h4 className="font-display text-base text-foreground mb-1">
+                    <h4 className="font-heading text-base font-medium text-foreground mb-1">
                       {template.title}
                     </h4>
 
                     {/* Description */}
                     {template.description && (
-                      <p className="font-mono text-[11px] text-muted-foreground mb-3 line-clamp-2">
+                      <p className="text-sm text-muted-foreground mb-3 line-clamp-2">
                         {template.description}
                       </p>
                     )}
 
                     {/* Steps indicator */}
                     <div className="flex flex-wrap items-center gap-1.5 mt-auto">
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-muted text-muted-foreground uppercase">
+                      <span className="px-1.5 py-0.5 rounded text-xs font-mono bg-muted text-muted-foreground uppercase">
                         {modeLabel}
                       </span>
                       {templateVersion ? (
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-muted text-muted-foreground">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-mono bg-muted text-muted-foreground">
                           v{templateVersion}
                         </span>
                       ) : null}
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {template.estimated_steps || steps.length} steps
                       </span>
                       {steps.length > 0 && steps.length <= 4 && (
@@ -260,29 +240,13 @@ const NoteTypeSelector = ({ onSelect, templates: propTemplates, isLoading: propI
                           {steps.slice(0, 4).map((step) => (
                             <span
                               key={step.id}
-                              className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-muted text-muted-foreground truncate max-w-[60px]"
+                              className="px-1.5 py-0.5 rounded text-xs font-mono bg-muted text-muted-foreground truncate max-w-[60px]"
                             >
                               {step.title}
                             </span>
                           ))}
                         </div>
                       )}
-                    </div>
-
-                    {/* Arrow indicator on hover */}
-                    <div className={cn(
-                      "absolute right-3 top-1/2 -translate-y-1/2",
-                      "opacity-0 translate-x-2 transition-all duration-200",
-                      "group-hover:opacity-100 group-hover:translate-x-0",
-                      color === 'amber' && "text-amber-500",
-                      color === 'rose' && "text-rose-500",
-                      color === 'sky' && "text-sky-500",
-                      color === 'emerald' && "text-emerald-500",
-                      color === 'violet' && "text-violet-500"
-                    )}>
-                      <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                      </svg>
                     </div>
                   </button>
                 );

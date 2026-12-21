@@ -1,5 +1,7 @@
 """Synthetic deployment checks for the migration sequence from 061 onward."""
 
+import re
+
 import pytest
 
 from test_current_workflow_schema_compatibility import RECONCILIATION_EPOCH, add_current_migrations
@@ -35,6 +37,9 @@ MIGRATIONS = [
     '202612170082_service_write_guards.sql',
     '202612170083_staff_service_assignments.sql',
     '202612210084_chronicle_access_policy.sql',
+    '202612210085_observation_rounds.sql',
+    '202612210086_monitoring.sql',
+    '202612210087_staff_workspace_role.sql',
 ]
 LATEST_MIGRATION = MIGRATIONS[-1]
 LATEST_EPOCH = LATEST_MIGRATION[:12]
@@ -87,11 +92,36 @@ def test_candidate_rejects_inexact_migration_filenames(tmp_path, migration):
 
 
 def test_checkout_runtime_declaration_matches_the_migration_fence():
+    backend = (REPO / 'backend-rs/crates/hms-db/src/schema_compatibility.rs').read_text()
+    constants = dict(re.findall(r'pub const (\w+): i64 = (\w+);', backend))
+    required = constants['REQUIRED_RUNTIME_SCHEMA_EPOCH']
+    assert constants.get(required, required) == LATEST_EPOCH
+    registered = {value for name, value in constants.items() if name.endswith('_BREAKING_EPOCH')}
+    accepted = shell(REPO, """
+        for path in "$1"/backend-rs/migrations/*.sql; do
+            filename=${path##*/}
+            epoch=${filename%%_*}
+            if hms_validate_database_epoch "$epoch" 2>/dev/null; then
+                echo "$epoch"
+            fi
+        done
+    """)
+    assert accepted.returncode == 0, accepted.stderr
+    assert set(accepted.stdout.splitlines()) == registered
+
     declared = shell(REPO, 'hms_runtime_schema_epoch "$1"')
     assert declared.returncode == 0, declared.stderr
     candidate = shell(REPO, 'hms_candidate_breaking_epoch "$1"')
     assert candidate.returncode == 0, candidate.stderr
     assert declared.stdout == candidate.stdout == LATEST_EPOCH + '\n'
+
+
+def test_unregistered_epoch_is_rejected_by_both_readers(tmp_path):
+    release(tmp_path, EXCEPTIONS_EPOCH)
+    unknown = str(int(LATEST_EPOCH) + 1)
+    (tmp_path / 'ops/compose-v2/runtime-schema-epoch').write_text(unknown + '\n')
+    assert shell(tmp_path, 'hms_runtime_schema_epoch "$1"').returncode != 0
+    assert shell(tmp_path, f'hms_validate_database_epoch {unknown}').returncode != 0
 
 
 @pytest.mark.parametrize('runtime, database', [
@@ -135,6 +165,8 @@ def test_deploy_with_stale_runtime_declaration_preserves_running_writers(tmp_pat
     ('202612170081', LATEST_EPOCH),
     ('202612170081', '202612170082'),
     ('202612170081', '202612170083'),
+    ('202612210085', LATEST_EPOCH),
+    ('202612210085', '202612210086'),
 ])
 def test_deploy_drains_writers_and_checks_committed_epoch_before_restart(tmp_path, initial_epoch, reported_epoch):
     root = tmp_path / 'release'
@@ -160,6 +192,7 @@ def test_deploy_drains_writers_and_checks_committed_epoch_before_restart(tmp_pat
 
 @pytest.mark.parametrize('prior_migration, committed_epoch', [
     (SUMMARY_MIGRATION, '202612100063'),
+    ('202612210085_observation_rounds.sql', '202612210086'),
     (MIGRATIONS[-2], LATEST_EPOCH),
 ])
 def test_failed_upgrade_after_migration_keeps_previous_writers_stopped(tmp_path, prior_migration, committed_epoch):

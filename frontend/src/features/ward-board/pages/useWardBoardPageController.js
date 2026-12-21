@@ -327,10 +327,6 @@ export function useWardBoardPageController() {
     if (!isPreviousPage) setSummaryOpen((value) => !value);
   }, [isPreviousPage]);
 
-  const handleHandoverMode = useCallback(() => {
-    updateParams({ view: 'by-urgency' }, { resetPage: true });
-  }, [updateParams]);
-
   const handleDetailSheetOpenChange = useCallback((open) => {
     if (!open) {
       setSelectedPatientId(null);
@@ -441,7 +437,6 @@ export function useWardBoardPageController() {
     actions: {
       handleClearFilters,
       handleDetailSheetOpenChange,
-      handleHandoverMode,
       handleOpenAssignedWard,
       handleOpenPatientDetail,
       handleOpenSummary,

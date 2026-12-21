@@ -4,7 +4,7 @@ import { isRustV2ApiMode } from '@/lib/api/v2/runtime'
 import { bookableServiceRouteAccess } from './services/access'
 import { ROLE_GROUPS } from '@/shared/constants/roles'
 import { schedulingPaths } from './access'
-import AppointmentRoute from './AppointmentRoute'
+import AppointmentRoute, { AppointmentCreateRedirect } from './AppointmentRoute'
 
 const AppointmentsPage = lazy(() => import('./pages/AppointmentsPage'))
 const AppointmentCreatePage = lazy(() => import('./pages/AppointmentCreatePage'))
@@ -55,13 +55,8 @@ export const appointmentRoutes = [
   },
   {
     path: schedulingPaths.createAlias,
-    ...appointmentPage(AppointmentCreatePage, true),
-    layout: ROUTE_LAYOUTS.APP,
-    title: 'New Appointment | Hospital Management System',
-    breadcrumbs: [
-      { label: 'Schedule', path: '/appointments' },
-      { label: 'New Appointment', path: '/appointments/new' },
-    ],
+    ...appointmentPage(AppointmentCreateRedirect, true),
+    layout: ROUTE_LAYOUTS.BARE,
   },
   {
     path: schedulingPaths.series,

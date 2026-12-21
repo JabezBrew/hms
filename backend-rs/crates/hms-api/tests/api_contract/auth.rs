@@ -105,6 +105,7 @@ async fn auth_login_refresh_logout_and_me_follow_session_contract() {
     assert_eq!(me_response.status(), StatusCode::OK);
     let me_body = json_body(me_response).await;
     assert_eq!(me_body["data"]["password_change_required"], false);
+    assert!(me_body["data"].get("role").is_none());
 
     let profile_update_response = app
         .clone()
@@ -116,7 +117,9 @@ async fn auth_login_refresh_logout_and_me_follow_session_contract() {
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "display_name": "Limited Updated"
+                        "display_name": "Limited Updated",
+                        "workspace_role": "admin",
+                        "role": "admin"
                     })
                     .to_string(),
                 ))
@@ -126,6 +129,7 @@ async fn auth_login_refresh_logout_and_me_follow_session_contract() {
         .expect("profile update request succeeds");
     assert_eq!(profile_update_response.status(), StatusCode::OK);
     let profile_update_body = json_body(profile_update_response).await;
+    assert!(profile_update_body["data"].get("role").is_none());
     assert_eq!(
         profile_update_body["data"]["display_name"],
         "Limited Updated"
@@ -177,6 +181,123 @@ async fn auth_login_refresh_logout_and_me_follow_session_contract() {
         .await
         .expect("csrf rejection succeeds");
     assert_eq!(rejected_refresh.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn workspace_role_survives_session_rotation_without_granting_authority() {
+    let app = app().await;
+    enroll_owner_test_passkey(&app).await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let staff_path = "/api/v2/admin/staff";
+    let mut identities = std::collections::HashSet::new();
+
+    // Identical position, grants and visibility. Only the chosen workspace differs.
+    for role in ["nurse", "doctor"] {
+        let email = format!("workspace-{role}@hms.local");
+        let created = api_post_json(
+            app.clone(),
+            &owner,
+            staff_path,
+            json!({
+                "email": email, "display_name": "Synthetic Clinician",
+                "department": "Clinical", "position": "Clinician",
+                "hire_date": "2026-05-10", "workspace_role": role
+            }),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let staff = &json_body(created).await["data"];
+        assert_eq!(staff["workspace_role"], role);
+        let staff_id = staff["id"].as_str().unwrap();
+        let user_id = Uuid::parse_str(staff["user_id"].as_str().unwrap()).unwrap();
+        assert!(identities.insert(user_id));
+        let delivery = app
+            .state()
+            .latest_test_account_setup_delivery(
+                user_id,
+                AccountSetupDeliveryPurpose::StaffAccountSetup,
+            )
+            .expect("staff onboarding delivered to test sink");
+        let password = format!("Synthetic-{}!", Uuid::new_v4());
+        let setup = fixture_json_post(
+            &app,
+            None,
+            "/api/v2/auth/password-reset/complete",
+            json!({"token": delivery.token, "new_password": password}),
+        )
+        .await;
+        assert_eq!(setup.status(), StatusCode::OK);
+        let login = raw_password_login(&app, &email, &password, None).await;
+        assert_eq!(login.status(), StatusCode::OK);
+        let (cookie, csrf) = auth_cookies(login.headers());
+        let session = &json_body(login).await["data"];
+        assert_eq!(session["user"]["role"], role);
+        assert_eq!(session["user"]["permissions"], json!(["auth.me.view"]));
+        assert_eq!(session["user"]["patient_visibility"], json!([]));
+        let refreshed = app
+            .clone()
+            .oneshot(
+                Request::post("/api/v2/auth/refresh")
+                    .header(COOKIE, cookie)
+                    .header("x-hms-csrf", csrf)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refreshed.status(), StatusCode::OK);
+        let session = &json_body(refreshed).await["data"];
+        assert_eq!(session["user"]["role"], role);
+        let bearer = format!("Bearer {}", session["access_token"].as_str().unwrap());
+        let get = |uri: &'static str| {
+            app.clone().oneshot(
+                Request::get(uri)
+                    .header(AUTHORIZATION, &bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let me = get("/api/v2/auth/me").await.unwrap();
+        assert_eq!(me.status(), StatusCode::OK);
+        assert_eq!(json_body(me).await["data"]["role"], role);
+
+        // An unrelated edit must preserve the choice. A change must invalidate
+        // the warmed profile, without changing the user's actual access.
+        for (patch, expected) in [
+            (json!({"position": "Clinician II"}), Some(role)),
+            (json!({"workspace_role": "admin"}), Some("admin")),
+            (json!({"workspace_role": "automatic"}), None),
+        ] {
+            let updated = api_patch_json(
+                app.clone(),
+                &owner,
+                format!("{staff_path}/{staff_id}"),
+                patch,
+            )
+            .await;
+            assert_eq!(updated.status(), StatusCode::OK);
+            let me = get("/api/v2/auth/me").await.unwrap();
+            assert_eq!(me.status(), StatusCode::OK);
+            let user = &json_body(me).await["data"];
+            assert_eq!(user.get("role"), expected.map(Value::from).as_ref());
+            assert_eq!(user["permissions"], json!(["auth.me.view"]));
+            assert_eq!(
+                get(staff_path).await.unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+
+        let failed =
+            sqlx::query("UPDATE staff_profiles SET workspace_role = 'unknown' WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&app.db_pool().await)
+                .await
+                .expect_err("invalid workspace must fail the database constraint");
+        assert_eq!(
+            failed.as_database_error().unwrap().code().as_deref(),
+            Some("23514")
+        );
+    }
 }
 
 #[tokio::test]

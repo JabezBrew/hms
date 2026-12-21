@@ -3,13 +3,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useConsultationWorkflow } from '../useConsultationWorkflow';
-import { useDischargeWorkflow as useDischargeWorkflowState } from '../useDischargeWorkflow';
+import { useDischargeWorkflow } from '../useDischargeWorkflow';
 import { useNoteWorkflow } from '../useNoteWorkflow';
 import { useDraftWorkflows, useWorkflow } from '../useWorkflow';
-import {
-  useDischargeWorkflow,
-  useWorkflowDetail,
-} from '../useWorkflowQueries';
 import { __resetV2ApiClientForTests } from '@/lib/api/v2/client';
 
 vi.mock('sonner', () => ({
@@ -81,35 +77,10 @@ describe('Rust V2 workflow guards', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('fails closed for workflow detail queries instead of calling legacy workflow URLs', async () => {
-    const { result } = renderHook(() => useWorkflowDetail('workflow-1'), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => expect(result.current.isError).toBe(true));
-
-    expect(result.current.error.message).toContain('no generated /api/v2 workflow contract');
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
-
-  it('fails closed for discharge workflow API mutations in Rust mode', async () => {
-    const { result } = renderHook(() => useDischargeWorkflow(), {
-      wrapper: createWrapper(),
-    });
-
-    const error = await captureMutationError(() => result.current.startDischarge.mutateAsync({
-      patientId: 'patient-1',
-      admissionId: 'admission-1',
-    }));
-
-    expect(error.message).toContain('no generated /api/v2 workflow contract');
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
-
   it('fails closed for stateful consultation and discharge workflow starters', async () => {
     const wrapper = createWrapper();
     const consultation = renderHook(() => useConsultationWorkflow('patient-1'), { wrapper });
-    const discharge = renderHook(() => useDischargeWorkflowState('patient-1', 'admission-1'), { wrapper });
+    const discharge = renderHook(() => useDischargeWorkflow('patient-1', 'admission-1'), { wrapper });
 
     await act(async () => {
       await expect(consultation.result.current.startWorkflow()).resolves.toBeNull();
@@ -202,13 +173,4 @@ describe('workflow query cancellation outside Rust V2 mode', () => {
     expect(globalThis.fetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('threads React Query AbortSignal through workflow detail query helpers', async () => {
-    renderHook(() => useWorkflowDetail('workflow-1'), {
-      wrapper: createWrapper(),
-    });
-
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-
-    expect(globalThis.fetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
-  });
 });

@@ -1,10 +1,33 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import Copy from 'lucide-react/dist/esm/icons/copy.js';
+import HistoryIcon from 'lucide-react/dist/esm/icons/history.js';
+import Pencil from 'lucide-react/dist/esm/icons/pencil.js';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { noteWorkspaceApi } from '../api/workspace';
 import { useProtectedNote } from '../hooks/useProtectedNote';
 import { NoteEvidence } from './NoteEvidence';
 
 const History = lazy(() => import('./NoteHistory').then(module => ({ default: module.NoteHistory })));
+
+export function NoteAction({ icon: Icon, secondary = false, children, ...props }) {
+  return (
+    <Button type="button" variant="ghost" size="sm"
+      className={cn('h-7 gap-1.5 has-[>svg]:px-1.5 pointer-coarse:min-h-10',
+        secondary ? 'text-muted-foreground' : 'text-primary')}
+      {...props}>
+      <Icon aria-hidden="true" className="size-3.5" />
+      {children}
+    </Button>
+  );
+}
+
+export function NoteHistoryAction({ version, onClick }) {
+  if (!Number.isSafeInteger(version) || version < 2) return null;
+  return <NoteAction icon={HistoryIcon} secondary onClick={onClick}>
+    Edited · View history ({version})
+  </NoteAction>;
+}
 
 // A collapsed preview is never a valid draft source. Only read this exact note
 // on demand, cancelling late responses on collapse, patient or authority change.
@@ -39,15 +62,15 @@ export function CopyFromPreview({ id, version, reader }) {
     }
   };
   return <>
-    <Button type="button" size="sm" variant="link" className="px-1" disabled={status === 'loading'} onClick={copy}>
+    <NoteAction icon={Copy} secondary disabled={status === 'loading'} onClick={copy}>
       {status === 'loading' ? 'Checking note…' : 'Copy note'}
-    </Button>
+    </NoteAction>
     {status === 'changed' && <p role="alert" className="text-sm">This note changed. Open it to review the latest version before copying.</p>}
     {status === 'unavailable' && <p role="alert" className="text-sm">Unable to confirm this note. Try again.</p>}
   </>;
 }
 
-export function ProtectedNote({ id, minimumVersion, reader, focused, history, initialVersion }) {
+export function ProtectedNote({ id, minimumVersion, reader, focused, history, initialVersion, onShowHistory }) {
   const { scope, patientId, onDenied, onCopyNote, onEditNote } = reader;
   const detail = useProtectedNote({ id, scope, patientId, onDenied });
   if (detail.isError) return <p role="alert" className="text-sm">
@@ -62,21 +85,28 @@ export function ProtectedNote({ id, minimumVersion, reader, focused, history, in
   }
   if (history) {
     // Version reads bind to a note UUID. Confirm the patient first with detail.
-    return <div className="space-y-2">
-      <h3 className="font-medium [overflow-wrap:anywhere]">{note.title}</h3>
+    return <div className="chronicle-reader-history space-y-3">
+      <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+        <span className="font-medium text-foreground">{note.title}</span> · {note.version} {note.version === 1 ? 'version' : 'versions'}
+      </p>
       <Suspense fallback={<p role="status">Loading recorded versions…</p>}>
-        <History {...{ id, scope, patientId, onDenied, initialVersion }} autoSelect />
+        <History {...{ id, scope, patientId, onDenied, initialVersion }} currentVersion={note.version} autoSelect />
       </Suspense>
     </div>;
   }
   return <div className="space-y-2">
-    <div className="flex flex-wrap items-center gap-x-2">
-      <h3 className="min-w-0 font-medium [overflow-wrap:anywhere]">{note.title}</h3>
-      <span className="text-xs text-muted-foreground">Version {note.version}</span>
-      {onCopyNote && <Button type="button" variant="link" size="sm" className="px-1" onClick={() => onCopyNote(note)}>Copy note</Button>}
-      {onEditNote && note.can_amend && <Button type="button" size="sm" variant="link" className="px-1" onClick={() => onEditNote(note)}>Amend</Button>}
-    </div>
-    {focused && <p className="text-sm text-muted-foreground">{note.author_display_name || 'Author not recorded'} · <time dateTime={note.created_at} className="font-mono text-xs">{new Date(note.created_at).toLocaleString(undefined, { hour12: false })}</time></p>}
+    <header className={focused ? 'mb-4 space-y-1' : undefined}>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+        <h3 className={cn('mr-auto min-w-0 font-semibold leading-snug [overflow-wrap:anywhere]', focused && 'font-heading text-lg')}>{note.title}</h3>
+        <NoteHistoryAction version={note.version} onClick={event => onShowHistory(event.currentTarget, note.version)} />
+        {onCopyNote && <NoteAction icon={Copy} onClick={() => onCopyNote(note)}>Copy note</NoteAction>}
+        {onEditNote && note.can_amend && <NoteAction icon={Pencil} onClick={() => onEditNote(note)}>Amend</NoteAction>}
+      </div>
+      {focused && <p className="flex flex-wrap items-baseline gap-x-3 text-sm [overflow-wrap:anywhere]">
+        <span className="font-medium">{note.author_display_name || 'Author not recorded'}</span>
+        <time dateTime={note.created_at} className="font-mono text-xs text-muted-foreground">{new Date(note.created_at).toLocaleString(undefined, { hour12: false })}</time>
+      </p>}
+    </header>
     <NoteEvidence note={note} compact />
   </div>;
 }

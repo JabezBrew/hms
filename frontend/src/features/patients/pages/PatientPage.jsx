@@ -1,5 +1,6 @@
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { patientAliasOpensChronicle } from '@/features/patients/chronicleAccess';
 
 /**
@@ -15,6 +16,7 @@ const PatientPage = ({ defaultAction }) => {
   const { id } = useParams();
   const location = useLocation();
   const { user } = useAuth();
+  if (!canAccessPath(user, '/patients/:id/profile')) return <Navigate replace to="/unauthorized" />;
   const target = patientAliasOpensChronicle(user)
     ? `/patients/${id}/chronicle${location.search}`
     : `/patients/${id}/profile${location.search}`;

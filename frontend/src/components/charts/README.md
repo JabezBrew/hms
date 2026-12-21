@@ -3,7 +3,7 @@
 Status: active
 Owner: Frontend Clinical UI Engineering
 Last reviewed: 2026-06-01
-Scope: chart templates, chart entry forms, review UI, and trend graphs.
+Scope: chart entry forms, review UI, and trend graphs.
 
 ## Invariants
 

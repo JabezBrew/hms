@@ -1,3 +1,4 @@
+import { SlideOver } from '@/components/ui/SlideOver';
 import X from 'lucide-react/dist/esm/icons/x.js';
 import TestTube2 from 'lucide-react/dist/esm/icons/test-tube-diagonal.js';
 import Check from 'lucide-react/dist/esm/icons/check.js';
@@ -617,14 +618,9 @@ function AddLabTestSlideOverContent({
   const isPending = createTest.isPending || createPanel.isPending;
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-[100] w-full lg:w-1/2 bg-card border-l border-border",
-        "transform transition-transform duration-300 ease-in-out",
-        "flex flex-col shadow-2xl",
-        "translate-x-0"
-      )}
-    >
+    <SlideOver widthKey="addLabTest" open customLayout title={isPanel ? 'Add lab panel' : 'Add lab test'}
+      onClose={isPending ? undefined : onClose}
+      size="wide">
       <AddLabTestHeader isPanel={isPanel} onClose={onClose} />
       <div className="flex-1 overflow-y-auto p-6 chronicle-scrollbar">
         {isPanel ? (
@@ -649,7 +645,7 @@ function AddLabTestSlideOverContent({
         onClose={onClose}
         onSubmit={handleSubmit}
       />
-    </div>
+    </SlideOver>
   );
 };
 

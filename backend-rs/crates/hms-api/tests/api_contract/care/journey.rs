@@ -1,6 +1,81 @@
 use super::*;
 
 #[tokio::test]
+async fn upcoming_appointments_are_personal_scheduled_and_nearest_first() {
+    let app = app().await;
+    let owner = Actor::login(&app, "owner@hms.local").await;
+    let limited = Actor::login(&app, "limited@hms.local").await;
+    let path = "/api/v2/appointments/upcoming";
+    assert_eq!(
+        api_get(app.clone(), &limited, path).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let patient = assert_json_status(
+        api_post_json(
+            app.clone(),
+            &owner,
+            "/api/v2/patients",
+            json!({
+                "first_name": "Synthetic", "last_name": "Reminder",
+                "date_of_birth": "1992-04-12", "sex": "female"
+            }),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let patient_id = Uuid::parse_str(patient["data"]["id"].as_str().unwrap()).unwrap();
+    let pool = app.db_pool().await;
+    let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
+    let other = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
+    let mut expected = Vec::new();
+    for (day, status, practitioner) in [
+        (-20, "scheduled", Some(owner_id)),
+        (0, "scheduled", Some(owner_id)),
+        (1, "scheduled", None),
+        (2, "scheduled", Some(other)),
+        (3, "cancelled", Some(owner_id)),
+        (4, "completed", Some(owner_id)),
+        (5, "checked_in", Some(owner_id)),
+        (11, "scheduled", Some(owner_id)),
+        (10, "scheduled", Some(owner_id)),
+        (9, "scheduled", Some(owner_id)),
+        (8, "scheduled", Some(owner_id)),
+        (7, "scheduled", Some(owner_id)),
+        (6, "scheduled", Some(owner_id)),
+    ] {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO appointments (id,facility_id,patient_id,practitioner_user_id,status,starts_at,ends_at)
+             VALUES ($1,$2,$3,$4,$5,now()+$6::int*interval '1 day',now()+$6::int*interval '1 day'+interval '30 minutes')"
+        )
+        .bind(id).bind(app.state().facility_id()).bind(patient_id).bind(practitioner)
+        .bind(status).bind(day).execute(&pool).await.unwrap();
+        if day >= 6 {
+            expected.push(id);
+        }
+    }
+    let spoofed = format!("{path}?practitioner_user_id={other}&status=completed&limit=100");
+    let result =
+        assert_json_status(api_get(app.clone(), &owner, &spoofed).await, StatusCode::OK).await;
+    let data = &result["data"];
+    assert_eq!(data["total"], 6);
+    assert!(data["as_of"].is_string());
+    let rows = data["appointments"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for (row, id) in rows.iter().zip(expected.iter().rev()) {
+        assert_eq!(row["id"], json!(id));
+        assert_eq!(row["patient_display_name"], "Synthetic Reminder");
+        assert_eq!(row.as_object().unwrap().len(), 4);
+    }
+    sqlx::query("UPDATE appointments SET status='cancelled' WHERE patient_id=$1 AND practitioner_user_id=$2 AND status='scheduled'")
+        .bind(patient_id).bind(owner_id).execute(&pool).await.unwrap();
+    let empty = assert_json_status(api_get(app.clone(), &owner, path).await, StatusCode::OK).await;
+    assert_eq!(empty["data"]["total"], 0);
+    assert_eq!(empty["data"]["appointments"], json!([]));
+}
+
+#[tokio::test]
 async fn appointment_directory_projects_only_facility_practitioner_names() {
     let app = app().await;
     let owner = Actor::login(&app, "owner@hms.local").await;

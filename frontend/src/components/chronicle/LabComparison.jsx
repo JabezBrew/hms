@@ -1,7 +1,6 @@
 import { LabWindowAction } from './LabWindowAction';
 import { readingUnit } from './labReportRows';
-import { createContext, useContext, useMemo, useState } from 'react';
-import { useIsMobile } from '@/hooks/use-mobile';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ChartLine from 'lucide-react/dist/esm/icons/chart-line.js';
 import { usePatientChronicleTimeline } from '@/features/patients/hooks/usePatientQueries';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
@@ -50,7 +49,9 @@ function CompareAction({ patientId, entry }) {
       trigger={<><ChartLine size={14} aria-hidden="true" />Compare</>}
       icon={<ChartLine aria-hidden="true" className="mr-1 size-5 shrink-0 text-primary" />}
       description="Verified and corrected results across visits · Newest first">
-      <LabHistory patientId={patientId} entry={entry} />
+      <div className="lab-comparison">
+        <LabHistory patientId={patientId} entry={entry} />
+      </div>
     </LabWindowAction>
   );
 }
@@ -86,9 +87,17 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
 function ComparisonTable({ reports }) {
-  const tiny = useIsMobile('(width < 24rem)');
-  const narrow = useIsMobile('(width < 45rem)');
-  const size = tiny ? 1 : narrow ? 2 : 3;
+  const table = useRef(null);
+  const [size, setSize] = useState(3);
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver !== 'function') return;
+    // Column count follows the reader even when the viewport stays wide.
+    const observer = new ResizeObserver(([{ contentRect: { width } }]) => {
+      if (width) setSize(width < 350 ? 1 : width < 600 ? 2 : 3);
+    });
+    observer.observe(table.current);
+    return () => observer.disconnect();
+  }, []);
   const [start, setStart] = useState(null);
   const selected = reports.findIndex(report => report.selected);
   const last = Math.max(0, reports.length - size);
@@ -106,7 +115,7 @@ function ComparisonTable({ reports }) {
           </div>
         </div>
       )}
-      <div className="lab-compare-scroll" role="region" aria-label="Result comparison" tabIndex={0}>
+      <div ref={table} className="lab-compare-scroll" role="region" aria-label="Result comparison" tabIndex={0}>
         <table>
           <thead>
             <tr>

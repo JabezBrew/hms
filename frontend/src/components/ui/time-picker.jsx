@@ -34,7 +34,7 @@ export function TimePicker({
   disabled = false,
   placeholder = "Select time",
   className,
-  popoverClassName = "z-[400]"
+  popoverClassName
 }) {
   const [open, setOpen] = React.useState(false)
 
@@ -95,6 +95,7 @@ export function TimePicker({
       <PopoverTrigger asChild>
         <Button
           id={id}
+          type="button"
           variant="outline"
           className={cn(
             "w-full justify-start text-left font-mono text-sm",
@@ -104,12 +105,13 @@ export function TimePicker({
           )}
           disabled={disabled}
         >
-          <Clock className="mr-2 size-3.5 text-muted-foreground" />
+          <Clock aria-hidden="true" className="mr-2 size-3.5 text-muted-foreground" />
           {formatDisplay() || <span className="text-muted-foreground">{placeholder}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className={cn("w-auto p-3", popoverClassName)}
+        aria-label="Choose time"
+        className={cn("w-72 max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-3", popoverClassName)}
         align="start"
         side="bottom"
         sideOffset={4}
@@ -123,10 +125,10 @@ export function TimePicker({
             onValueChange={(val) => handleTimeChange("hours", val)}
             disabled={disabled}
           >
-            <SelectTrigger className="w-[70px] font-mono text-sm">
+            <SelectTrigger aria-label="Hours" className="min-w-0 flex-1 px-2 font-mono text-sm">
               <SelectValue placeholder="HH" />
             </SelectTrigger>
-            <SelectContent className="max-h-[200px] z-[500]">
+            <SelectContent className="max-h-[200px]">
               {Array.from({ length: 12 }, (_, i) => {
                 const hour = (i + 1).toString().padStart(2, "0")
                 return (
@@ -146,10 +148,10 @@ export function TimePicker({
             onValueChange={(val) => handleTimeChange("minutes", val)}
             disabled={disabled}
           >
-            <SelectTrigger className="w-[70px] font-mono text-sm">
+            <SelectTrigger aria-label="Minutes" className="min-w-0 flex-1 px-2 font-mono text-sm">
               <SelectValue placeholder="MM" />
             </SelectTrigger>
-            <SelectContent className="max-h-[200px] z-[500]">
+            <SelectContent className="max-h-[200px]">
               {Array.from({ length: 12 }, (_, i) => {
                 const minute = (i * 5).toString().padStart(2, "0")
                 return (
@@ -167,10 +169,10 @@ export function TimePicker({
             onValueChange={(val) => handleTimeChange("period", val)}
             disabled={disabled}
           >
-            <SelectTrigger className="w-[70px] font-mono text-sm">
+            <SelectTrigger aria-label="AM or PM" className="min-w-0 flex-1 px-2 font-mono text-sm">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="z-[500]">
+            <SelectContent>
               <SelectItem value="AM" className="font-mono">AM</SelectItem>
               <SelectItem value="PM" className="font-mono">PM</SelectItem>
             </SelectContent>
@@ -179,16 +181,17 @@ export function TimePicker({
 
         {/* Quick select presets */}
         <div className="mt-3 pt-3 border-t border-border">
-          <p className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground mb-2">Quick select</p>
-          <div className="flex flex-wrap gap-1">
+          <p className="mb-2 text-sm font-medium text-muted-foreground">Quick select</p>
+          <div className="grid grid-cols-3 gap-1">
             {["08:00", "09:00", "12:00", "13:00", "17:00", "18:00"].map((preset) => {
               const { hours: h, minutes: m, period: p } = parseTime(preset)
               return (
                 <Button
                   key={preset}
+                  type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 font-mono text-xs"
+                  className="h-10 px-1 font-mono text-xs"
                   onClick={() => {
                     onChange?.(preset)
                     setOpen(false)

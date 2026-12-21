@@ -79,22 +79,15 @@ export function useAdminDashboardLiveUpdates(options = {}) {
         return;
       }
       const delta = { ...event, dashboard };
-      const patchedRoot = patchDashboardProjectionFreshness(
-        queryClient,
-        dashboardKeys.admin(),
-        delta,
-        'admin',
-      );
       const patchedV2 = patchDashboardProjectionFreshness(
         queryClient,
         dashboardKeys.adminV2Base(),
         delta,
         'admin',
       );
-      if (patchedRoot || patchedV2) {
+      if (patchedV2) {
         return;
       }
-      queryClient.invalidateQueries({ queryKey: dashboardKeys.admin() });
       queryClient.invalidateQueries({ queryKey: dashboardKeys.adminV2Base() });
     };
 

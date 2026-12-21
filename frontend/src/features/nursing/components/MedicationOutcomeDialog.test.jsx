@@ -25,6 +25,37 @@ describe('reachable Chronicle grid dose decisions',()=>{
   beforeEach(()=>{window.__HMS_RUNTIME_CONFIG__={apiMode:'rust-v2',v2ApiBaseUrl:'http://localhost:8080/api/v2'};globalThis.fetch=vi.fn();__resetV2ApiClientForTests();configureV2ApiClient({getAccessToken:()=> 'synthetic-token',getFacilityCode:()=> 'HMS'});});
   afterEach(()=>{globalThis.fetch=originalFetch;window.__HMS_RUNTIME_CONFIG__=originalConfig;__resetV2ApiClientForTests();});
 
+  it('dismisses the dose selector and confirmation separately without closing the MAR or recording a dose', async () => {
+    globalThis.fetch.mockImplementation(async url => response(
+      new URL(url).pathname.endsWith('/prn-orders') ? [] : [initialDose()],
+      { has_next: false },
+    ));
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const close = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TreatmentSheetSlideOver open patient={{ id: 'selected-patient' }} admission={{ id: 'selected-admission' }} onClose={close} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const dose = await screen.findByRole('button', { name: /Record outcome: Synthetic medication/ });
+    await user.click(dose);
+    const select = screen.getByRole('combobox', { name: 'Dose outcome' });
+    await user.click(select);
+    expect(screen.getByRole('listbox')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(select).toHaveFocus());
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(dose).toHaveFocus());
+    expect(screen.getByRole('dialog', { name: 'Medication Administration Record' })).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+    expect(globalThis.fetch.mock.calls.filter(([, options]) => options.method === 'POST')).toHaveLength(0);
+    client.clear();
+  });
+
   it('requires a reason and records Refused from the active grid without an administered claim',async()=>{
     let saved=initialDose();let writes=0;
     globalThis.fetch.mockImplementation(async(url,options)=>{

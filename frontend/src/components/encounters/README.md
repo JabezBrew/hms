@@ -3,7 +3,7 @@
 Status: active
 Owner: Frontend Care Engineering
 Last reviewed: 2026-06-06
-Scope: encounter detail, form, list, and workspace UI.
+Scope: encounter detail, form, list, and Chronicle links.
 
 ## Invariants
 
