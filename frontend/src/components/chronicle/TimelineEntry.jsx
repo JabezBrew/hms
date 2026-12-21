@@ -57,7 +57,7 @@ const TimelineEntry = ({
   const reader = useContext(NoteReaderContext);
   const v2 = isRustV2ApiMode();
   const rustNote = v2 && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note', 'note_amendment'].includes(entry.type));
-  const inlineLab = v2 && (entry.type === 'lab_order' || (entry.type === 'lab_result' && entry.data?.ordered_definition));
+  const inlineLab = v2 && entry.type === 'lab_order';
   const entryTimestamp = getTimelineEntryTimestamp(entry);
   const hasDetailContent = permissions.can_view_full_clinical && !inlineLab && (rustNote
     ? !reader && entry.type !== 'note_amendment'

@@ -18,7 +18,7 @@ import {
 const NoteDetailModal = lazy(() => import("./NoteDetailModal"));
 const CopyNoteModal = lazy(() => import("./CopyNoteModal"));
 
-const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
+const TimelineEntryMeta = ({ entry, config, entryTimestamp, onResultDetails }) => {
   const Icon = config.icon;
 
   return (
@@ -31,6 +31,12 @@ const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
           <Icon className="size-3 mr-1 inline" />
           {config.label}
         </span>
+        {onResultDetails && (
+          <button type="button" className="min-h-6 text-xs font-medium text-primary hover:underline pointer-coarse:min-h-10"
+            aria-haspopup="dialog" onClick={onResultDetails}>
+            Result details
+          </button>
+        )}
         {entry.visitLabel && <span className="text-xs text-muted-foreground">{entry.visitLabel}</span>}
         {entry.has_edits && (
           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400">
@@ -189,6 +195,7 @@ const TimelineEntryFrame = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
   const [detailVisited, setDetailVisited] = useState(false);
+  const resultDetails = entry.type === 'lab_result' && capabilities.hasDetailContent;
   const rustNote = isRustV2ApiMode() && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note'].includes(entry.type));
 
   return (
@@ -220,10 +227,11 @@ const TimelineEntryFrame = ({
           config={config}
           entry={entry}
           entryTimestamp={entryTimestamp}
+          onResultDetails={resultDetails ? () => setIsModalOpen(true) : undefined}
         />
         {children}
         <TimelineEntryActions
-          capabilities={capabilities}
+          capabilities={resultDetails ? { ...capabilities, hasDetailContent: false } : capabilities}
           noteBodyId={noteBodyId}
           noteExpanded={noteExpanded}
           onEditClick={onEditClick}

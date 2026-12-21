@@ -1,3 +1,4 @@
+import { LabResultContent } from './TimelineEntryVitalsLabContent';
 import XIcon from 'lucide-react/dist/esm/icons/x.js';
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js';
 import History from 'lucide-react/dist/esm/icons/history.js';
@@ -297,6 +298,8 @@ const LabResultsDetail = ({ data }) => {
           </span>
         )}
       </div>
+
+      {data.ordered_definition && !results && <LabResultContent result={data} detail />}
 
       {/* Clinical notes if present */}
       {clinical_notes && (

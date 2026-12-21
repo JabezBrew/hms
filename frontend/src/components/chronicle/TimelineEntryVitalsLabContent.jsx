@@ -89,7 +89,7 @@ function LabFlags({ result }) {
   );
 }
 
-function RecordedLabResult({ result }) {
+function RecordedLabResult({ result, detail }) {
   const hasValue = result.value != null;
   const pending = result.status === 'pending' || result.status === 'entered';
   const status = pending ? (result.status === 'pending' ? 'Pending' : 'Awaiting verification') : result.status;
@@ -108,20 +108,18 @@ function RecordedLabResult({ result }) {
         <LabFlags result={result} />
       </div>
       <LabTimes result={result} />
-      <div className="[&>details]:border-0 [&>details]:bg-transparent [&>details]:p-0">
-        <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />
-      </div>
+      {detail && <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />}
     </div>
   );
 }
 
-export const LabResultContent = ({ result }) => {
+export const LabResultContent = ({ result, detail = false }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   if (!result) return null;
 
   if ((result.ordered_definition || result.test_name) && !result.results) {
-    return <RecordedLabResult result={result} />;
+    return <RecordedLabResult result={result} detail={detail} />;
   }
 
   const { results_summary: summary, results, order_number, priority_display } = result;
