@@ -1,3 +1,4 @@
+import { LabSummaryGroups } from './LabSummaryGroups';
 import { useIsMobile } from '@/hooks/use-mobile';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import History from 'lucide-react/dist/esm/icons/history.js';
@@ -46,20 +47,7 @@ export function ActiveRegimens({ medications, onHistory }) {
   );
 }
 
-function panelsByOrder(results) {
-  const groups = new Map();
-  for (const result of results) {
-    // Multiple panels can share a test. Keep its value unique and retain all
-    // captured panel names. Never infer membership from today's catalogue.
-    const panels = result.panels || [];
-    const key = panels.length ? JSON.stringify([result.order_id, ...panels.map(panel => panel.id)]) : result.id;
-    if (!groups.has(key)) groups.set(key, { key, panels, rows: [] });
-    groups.get(key).rows.push(result);
-  }
-  return Array.from(groups.values());
-}
-
-function ResultStatus({ result, precise = false }) {
+function ResultStatus({ result, precise = false, hideDate = false }) {
   const when = labSummaryTime(result);
   const label = result.verified_at && result.status === 'corrected' ? 'Corrected'
     : result.verified_at && result.status === 'verified' ? 'Verified' : 'Unverified';
@@ -69,7 +57,7 @@ function ResultStatus({ result, precise = false }) {
       {result.is_critical ? <strong className="text-destructive">Critical</strong>
         : result.is_abnormal && <strong className="text-destructive">{result.abnormal_direction || 'Abnormal'}</strong>}
       <span className={label !== 'Verified' ? 'font-semibold text-foreground' : undefined}>{label}</span>
-      {date && <time dateTime={when} title={date.toLocaleString()}>{date.toLocaleString(undefined, {
+      {date && !hideDate && <time dateTime={when} title={date.toLocaleString()}>{date.toLocaleString(undefined, {
         dateStyle: 'medium', ...(precise && { timeStyle: 'short' }),
       })}</time>}
     </span>
@@ -134,7 +122,7 @@ function ObservationRow({ point, name, latest, single }) {
   );
 }
 
-function Investigation({ result, side }) {
+function Investigation({ result, side, sharedDate }) {
   const previous = result.previous || [];
   const name = result.name || 'Blank text';
   return (
@@ -142,10 +130,12 @@ function Investigation({ result, side }) {
       <PopoverTrigger asChild>
         <button type="button" className="chart-lab-row">
           <span className="chart-pair"><span>{name}</span><Reading result={result} /></span>
-          <span className="chart-pair">
-            <ResultStatus result={result} />
-            <MiniTrend result={result} />
-          </span>
+          {(!sharedDate || result.is_critical || result.is_abnormal || previous.length || result.status !== 'verified' || !result.verified_at) ? (
+            <span className="chart-pair">
+              <ResultStatus result={result} hideDate={sharedDate} />
+              <MiniTrend result={result} />
+            </span>
+          ) : <span className="sr-only">Verified</span>}
           <span className="sr-only">{previous.length ? 'Trend and order details' : 'Order details'}</span>
           <ChevronRight size={14} aria-hidden="true" />
         </button>
@@ -173,14 +163,9 @@ export function LatestInvestigations({ results, onHistory }) {
     <section>
       <SummaryHeading title="Recent Labs" count={results.length} total={results[0]?.investigation_total} onHistory={onHistory} />
       {results.length === 0 && <p className="text-sm text-muted-foreground">No recent labs recorded.</p>}
-      <ul className="chart-labs">
-        {panelsByOrder(results).map(group => (
-          <li key={group.key}>
-            {group.panels.length > 0 && <h4 className="text-xs font-semibold text-primary">{group.panels.map(panel => panel.name).join(' · ')}</h4>}
-            {group.rows.map(result => <Investigation key={result.id} result={result} side={narrow ? 'bottom' : 'right'} />)}
-          </li>
-        ))}
-      </ul>
+      <LabSummaryGroups results={results} renderReading={(result, sharedDate) => (
+        <Investigation key={result.id} result={result} sharedDate={sharedDate} side={narrow ? 'bottom' : 'right'} />
+      )} />
     </section>
   );
 }
