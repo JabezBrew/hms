@@ -1,3 +1,4 @@
+import { LabReportReadings } from './LabReportReadings';
 import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { SCALAR_VITAL_LABELS } from '@/features/patients/chronicle/scalarVitals';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
@@ -89,25 +90,29 @@ function LabFlags({ result }) {
   );
 }
 
-function RecordedLabResult({ result, detail }) {
+function RecordedLabResult({ result, detail, sharedTimes = false }) {
   const hasValue = result.value != null;
   const pending = result.status === 'pending' || result.status === 'entered';
   const status = pending ? (result.status === 'pending' ? 'Pending' : 'Awaiting verification') : result.status;
   return (
     <div className="min-w-0 space-y-1">
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h4 className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</h4>
-        {hasValue && (
-          <span className={cn('font-mono text-lg', (result.is_critical || result.is_abnormal) && 'text-destructive')}>
-            {result.value} {result.unit}
-          </span>
-        )}
-        {status && <span className="text-xs font-medium capitalize">{status.replaceAll('_', ' ')}</span>}
-        {result.specimen_type && <span className="text-xs text-muted-foreground">{result.specimen_type}</span>}
-        {result.reference_range && <span className="font-mono text-xs text-muted-foreground">Ref: {result.reference_range}</span>}
-        <LabFlags result={result} />
+      <div className="lab-timeline-report">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h4 className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</h4>
+          {hasValue && (
+            <LabReportReadings result={result} detail={detail}>
+              <span className={cn('font-mono text-lg', (result.is_critical || result.is_abnormal) && 'text-destructive')}>
+                {result.value} {result.unit}
+              </span>
+            </LabReportReadings>
+          )}
+          {status && <span className="text-xs font-medium capitalize">{status.replaceAll('_', ' ')}</span>}
+          {result.specimen_type && <span className="text-xs text-muted-foreground">{result.specimen_type}</span>}
+          {result.reference_range && <span className="font-mono text-xs text-muted-foreground">Ref: {result.reference_range}</span>}
+          <LabFlags result={result} />
+        </div>
       </div>
-      <LabTimes result={result} />
+      {!sharedTimes && <LabTimes result={result} />}
       {detail && <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />}
     </div>
   );
@@ -117,6 +122,20 @@ export const LabResultContent = ({ result, detail = false }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   if (!result) return null;
+  if (result.panelReadings?.length) {
+    const [first] = result.panelReadings;
+    const sharedTimes = result.panelReadings.every(row =>
+      row.reported_at === first.reported_at && row.collected_at === first.collected_at && row.ordered_at === first.ordered_at);
+    return (
+      <section className="lab-timeline-panel" aria-label={result.test_name}>
+        <h4>{result.test_name} <span className="text-xs font-normal text-muted-foreground">Panel · {result.panelReadings.length} shown</span></h4>
+        {result.panelReadings.map(row => (
+          <RecordedLabResult key={row.id} result={row} detail={detail} sharedTimes={sharedTimes} />
+        ))}
+        {sharedTimes && <LabTimes result={first} />}
+      </section>
+    );
+  }
 
   if ((result.ordered_definition || result.test_name) && !result.results) {
     return <RecordedLabResult result={result} detail={detail} />;

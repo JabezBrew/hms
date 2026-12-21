@@ -299,7 +299,7 @@ const LabResultsDetail = ({ data }) => {
         )}
       </div>
 
-      {data.ordered_definition && !results && <LabResultContent result={data} detail />}
+      {(data.ordered_definition || data.panelReadings) && !results && <LabResultContent result={data} detail />}
 
       {/* Clinical notes if present */}
       {clinical_notes && (

@@ -1,3 +1,4 @@
+import { LabReportReadings } from './LabReportReadings';
 import { LabSummaryGroups } from './LabSummaryGroups';
 import { useIsMobile } from '@/hooks/use-mobile';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
@@ -129,7 +130,7 @@ function Investigation({ result, side, sharedDate }) {
     <Popover>
       <PopoverTrigger asChild>
         <button type="button" className="chart-lab-row">
-          <span className="chart-pair"><span>{name}</span><Reading result={result} /></span>
+          <span className="chart-pair"><span>{name}</span><LabReportReadings result={result}><Reading result={result} /></LabReportReadings></span>
           {(!sharedDate || result.is_critical || result.is_abnormal || previous.length || result.status !== 'verified' || !result.verified_at) ? (
             <span className="chart-pair">
               <ResultStatus result={result} hideDate={sharedDate} />

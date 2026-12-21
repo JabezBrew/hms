@@ -2386,6 +2386,16 @@ LIMIT $3
 -- body, even for a short note. The protected detail read supplies the rest.
 SELECT p.entry_id, p.entry_type, p.occurred_at, p.encounter_id, p.title, p.summary,
        p.data || CASE
+         -- Only resolve the recorded membership of results on this cursor page.
+         -- Never substitute the current catalogue or include unrelated tests.
+         WHEN p.entry_type = 'lab_result' THEN jsonb_build_object('panels', coalesce((
+           SELECT jsonb_agg(jsonb_build_object('id', panel->'id', 'name', panel->'name') ORDER BY panel->>'id')
+           FROM lab_orders o
+           CROSS JOIN LATERAL jsonb_array_elements_text(o.selected_panels->'test_ids') WITH ORDINALITY t(test, idx)
+           CROSS JOIN LATERAL jsonb_array_elements(o.selected_panels->'panels') panel
+           WHERE o.facility_id = $1 AND o.patient_id = $2 AND o.id = (p.data->>'order_id')::uuid
+             AND t.test = p.data->>'test_id' AND substr(panel->>'member_bits', t.idx::int, 1) = '1'
+         ), '[]'::jsonb))
          WHEN note.id IS NOT NULL THEN jsonb_build_object(
            'author_display_name', author.display_name,
            'preview', CASE WHEN length(excerpt.source) >= 6 THEN

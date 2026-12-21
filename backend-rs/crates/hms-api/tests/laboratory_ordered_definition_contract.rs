@@ -180,6 +180,7 @@ async fn public_order_and_result_injected_snapshot_fields_cannot_influence_serve
             .find(|row| row["id"] == result["id"])
             .unwrap();
         assert!(entry["type"] == "lab_result" && entry["occurred_at"].is_string());
+        assert_eq!(entry["data"]["panels"], summary["panels"]);
         closed(&entry["data"]["ordered_definition"]);
         let actual = serde_json::from_value::<hms_domain::laboratory::LabOrderedDefinition>(
             entry["data"]["ordered_definition"].clone(),

@@ -1,3 +1,4 @@
+import { groupLabPanels } from "./groupLabPanels";
 import { useMemo } from "react";
 
 import { getEncounterKind } from "@/features/patients/chronicle/chronicleEncounterUtils";
@@ -204,7 +205,7 @@ export function timelineRows(data, visitLabels, earlierVisit = false) {
     }
     rows.push(row);
   }
-  return rows;
+  return groupLabPanels(rows);
 }
 
 export function useChronicleTimelineViewModel({

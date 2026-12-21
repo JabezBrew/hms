@@ -47,5 +47,18 @@ it.each([
   ['lab_result', { test_name: 'Synthetic scalar lab', value: '4.2', clinical_notes: 'SYNTHETIC-PRIVATE-CACHED-NARRATIVE' }, 'Synthetic scalar lab'],
 ])('never offers a generic full-detail modal for a summary %s and removes an already open full modal on downgrade', async (type, data, visibleSummary) => {
   window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; const user = userEvent.setup(); const tree = (fullClinical) => <AuthContext.Provider value={{ user: actor }}><ChronicleClinicalPermissionsContext.Provider value={chronicleClinicalPermissions({ permissions: { ...full, can_view_full_clinical: fullClinical } }, true)}><TimelineEntry entry={{ id: 'synthetic-scalar', type, timestamp: note.timestamp, data }} /></ChronicleClinicalPermissionsContext.Provider></AuthContext.Provider>;
-  const view = render(tree(false)); expect(screen.getByText(visibleSummary)).toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'View details' })).not.toBeInTheDocument(); expect(screen.queryByText('SYNTHETIC-PRIVATE-CACHED-NARRATIVE')).not.toBeInTheDocument(); view.rerender(tree(true)); await user.click(screen.getByRole('button', { name: 'View details' })); expect(await screen.findByRole('dialog')).toHaveTextContent('SYNTHETIC-PRIVATE-CACHED-NARRATIVE'); view.rerender(tree(false)); expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'View details' })).not.toBeInTheDocument(); expect(screen.queryByText('SYNTHETIC-PRIVATE-CACHED-NARRATIVE')).not.toBeInTheDocument(); expect(screen.getByText(visibleSummary)).toBeInTheDocument();
+  const action = type === 'lab_result' ? 'Result details' : 'View details';
+  const view = render(tree(false));
+  const expectSummaryOnly = () => {
+    expect(screen.getByText(visibleSummary)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(View details|Result details)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('SYNTHETIC-PRIVATE-CACHED-NARRATIVE')).not.toBeInTheDocument();
+  };
+  expectSummaryOnly();
+  view.rerender(tree(true));
+  await user.click(screen.getByRole('button', { name: action }));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('SYNTHETIC-PRIVATE-CACHED-NARRATIVE');
+  view.rerender(tree(false));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expectSummaryOnly();
 });
