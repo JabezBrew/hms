@@ -63,6 +63,7 @@ async fn assert_chronicle_denied(app: &TestApp, actor: &Actor, path: &str) {
 async fn reviewed_primary_team_requires_cross_ward_eligibility_and_grants_no_chronicle_access() {
     let fixture = MoveFixture::new().await;
     let app = &fixture.app;
+    require_test_care_team(app).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();
     let owner = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
@@ -250,6 +251,7 @@ async fn ward_primary_team_allocation_retains_actor_and_ward_bound_receipts_with
 {
     let fixture = MoveFixture::new().await;
     let app = &fixture.app;
+    require_test_care_team(app).await;
     let pool = app.db_pool().await;
     let facility = app.state().facility_id();
     let owner_id = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);

@@ -22,6 +22,7 @@ impl F {
     }
 
     async fn from_app(app: TestApp) -> Self {
+        require_test_care_team(&app).await;
         let pool = app.db_pool().await;
         let user = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
         let other_user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);

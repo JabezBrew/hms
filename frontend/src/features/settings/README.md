@@ -42,7 +42,8 @@ Scope: profile, security, preferences, session, password, and feature entitlemen
 - Session lists and device labels must avoid PHI.
 - Patient chart access appears in Facility services for administrators who can
   manage both services and staff authority. The switch changes the facility's
-  care relationship requirement for opening active charts. Staff still need
+  care relationship requirement for opening active charts. The server returns
+  off until the facility saves a choice. Staff still need
   permission and clinical visibility. Changes require onsite access, current
   credentials and an explicit save against the reviewed version. Check the
   current setting after a write and never automatically repeat a failed save.

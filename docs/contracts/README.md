@@ -171,7 +171,8 @@ administrator cannot open a chart by changing this setting. Clinical writes,
 emergency grants, ward membership and other workflow checks remain independent.
 
 `GET /api/v2/admin/chronicle-access` returns `require_care_team` and `version`.
-An unconfigured facility requires a relationship and starts at version zero.
+A facility with no saved setting starts with `require_care_team: false` and
+version zero. This includes existing facilities on upgrade. Saved choices persist.
 The Admin feature and `admin.authority.manage` are required. Onsite administrators
 with fresh confirmation can `PUT` a boolean `require_care_team` and the
 `expected_version` they reviewed. The update and audit event commit together.
@@ -292,7 +293,7 @@ follow the committed 078 → 081 sequence. Migration 082 carries existing triage
 eligibility forward once and guards service writes. Migration 083 links staff
 assignments to service and visibility rights. Verify upgrades from populated
 078 and 081 databases with the `service_shutdown` suite. Migration 084 adds
-the versioned Chronicle access policy and preserves the existing requirement.
+the versioned Chronicle access policy. The runtime defaults the requirement to off.
 The runtime requires epoch 084 before accepting work.
 
 Invoice finalization preserves the first finalizer, named reviewer and time

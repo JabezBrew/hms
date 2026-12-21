@@ -38,7 +38,7 @@ beforeEach(() => {
   writes = []
   reads = 0
   chartReads = 0
-  policy = { require_care_team: true, version: 0 }
+  policy = { require_care_team: false, version: 0 }
   rejection = null
   failRefresh = false
   vi.stubGlobal('fetch', vi.fn(async (url, init) => {
@@ -261,23 +261,24 @@ const saveChart = () => fireEvent.click(screen.getByRole('button', { name: 'Save
 
 it('reviews and verifies each direction of the care requirement without changing staff or services', async () => {
   openChartAccess()
-  expect(await chartSwitch()).toBeChecked()
+  expect(await chartSwitch()).not.toBeChecked()
   fireEvent.click(await chartSwitch())
-  expect(within(screen.getByRole('dialog')).getByText(/existing permissions still apply/i)).toBeVisible()
+  expect(within(screen.getByRole('dialog')).getByText(/staff need clinical access and a care relationship/i)).toBeVisible()
   expect(screen.getByRole('dialog')).toHaveTextContent('This applies to QA.')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(writes).toHaveLength(0)
   fireEvent.click(await chartSwitch())
   saveChart()
   await screen.findByText('Chart access updated.')
-  expect(await chartSwitch()).not.toBeChecked()
+  expect(await chartSwitch()).toBeChecked()
   fireEvent.click(await chartSwitch())
+  expect(within(screen.getByRole('dialog')).getByText(/existing permissions still apply/i)).toBeVisible()
   saveChart()
   await screen.findByText('Chart access updated.')
-  expect(await chartSwitch()).toBeChecked()
+  expect(await chartSwitch()).not.toBeChecked()
   expect(writes).toEqual([
-    ['chart-access', { require_care_team: false, expected_version: 0 }],
-    ['chart-access', { require_care_team: true, expected_version: 1 }],
+    ['chart-access', { require_care_team: true, expected_version: 0 }],
+    ['chart-access', { require_care_team: false, expected_version: 1 }],
   ])
   expect(chartReads).toBe(3)
   expect(fixture.auth.reauthenticate).not.toHaveBeenCalled()
@@ -355,10 +356,10 @@ it('shows a version conflict without retrying or exposing raw errors', async () 
   rejection = { status: 409, code: 'chronicle_access_version_conflict' }
   openChartAccess()
   fireEvent.click(await chartSwitch())
-  policy = { version: 1, require_care_team: false }
+  policy = { version: 1, require_care_team: true }
   saveChart()
   await screen.findByText(/Someone else changed/)
-  expect(await screen.findByText(/Existing permissions still apply/)).toBeVisible()
+  expect(await screen.findByText(/staff need clinical access and a care relationship/i)).toBeVisible()
   expect(screen.queryByText(/Internal failure details|Chart access updated/)).toBeNull()
   expect(writes).toHaveLength(1)
 })

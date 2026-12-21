@@ -62,7 +62,7 @@ async fn only_one_competing_publication_succeeds_at_each_version() -> anyhow::Re
     let facility = db.facility_id();
     let user = db.owner_user_id();
     let proof = actor(&db).await?;
-    for (version, require_care_team) in [(0, false), (1, true)] {
+    for (version, require_care_team) in [(0, true), (1, false)] {
         let publish = || {
             set(
                 pool,
@@ -109,21 +109,21 @@ async fn policy_is_bound_to_facility_and_current_network_proof() -> anyhow::Resu
         .execute(pool)
         .await?;
     let initial = Policy {
-        require_care_team: true,
+        require_care_team: false,
         version: 0,
     };
     let mut proof = actor(&db).await?;
-    let error = set(pool, other, false, 0, user, None, proof.clone())
+    let error = set(pool, other, true, 0, user, None, proof.clone())
         .await
         .unwrap_err();
     assert_eq!(
         error.downcast_ref::<FactorError>(),
         Some(&FactorError::AuthorizationExpired)
     );
-    set(pool, facility, false, 0, user, None, proof.clone()).await?;
+    set(pool, facility, true, 0, user, None, proof.clone()).await?;
     assert_eq!(get(pool, other).await?, initial);
     proof.resolved_network_policy_version += 1;
-    let stale = set(pool, facility, true, 1, user, None, proof)
+    let stale = set(pool, facility, false, 1, user, None, proof)
         .await
         .unwrap_err();
     assert_eq!(
@@ -132,7 +132,7 @@ async fn policy_is_bound_to_facility_and_current_network_proof() -> anyhow::Resu
     );
     let current = get(pool, facility).await?;
     assert_eq!(current.version, 1);
-    assert!(!current.require_care_team);
+    assert!(current.require_care_team);
     Ok(())
 }
 
@@ -140,14 +140,25 @@ async fn policy_is_bound_to_facility_and_current_network_proof() -> anyhow::Resu
 async fn missing_audit_prevents_relaxing_access() -> anyhow::Result<()> {
     let db = TestDb::hospital().await?;
     let proof = actor(&db).await?;
-    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT reject_policy_audit CHECK (event_type <> 'admin.chronicle_access_policy.updated')")
+    set(
+        db.pool(),
+        db.facility_id(),
+        true,
+        0,
+        db.owner_user_id(),
+        None,
+        proof.clone(),
+    )
+    .await?;
+    // Reject new events only, preserving the successful opt-in audit above.
+    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT reject_policy_audit CHECK (event_type <> 'admin.chronicle_access_policy.updated') NOT VALID")
         .execute(db.pool())
         .await?;
     let result = set(
         db.pool(),
         db.facility_id(),
         false,
-        0,
+        1,
         db.owner_user_id(),
         None,
         proof,
@@ -156,6 +167,6 @@ async fn missing_audit_prevents_relaxing_access() -> anyhow::Result<()> {
     assert!(result.is_err());
     let policy = get(db.pool(), db.facility_id()).await?;
     assert!(policy.require_care_team);
-    assert_eq!(policy.version, 0);
+    assert_eq!(policy.version, 1);
     Ok(())
 }

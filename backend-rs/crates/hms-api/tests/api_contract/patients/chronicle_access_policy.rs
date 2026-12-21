@@ -56,7 +56,7 @@ async fn changes_require_current_onsite_authority_and_strict_input() {
     enroll_owner_test_passkey(&app).await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;
     let limited = Actor::login(&app, "limited@hms.local").await;
-    let proposed = json!({"require_care_team":false,"expected_version":0});
+    let proposed = json!({"require_care_team":true,"expected_version":0});
     for request in [
         Request::get(POLICY).body(Body::empty()).unwrap(),
         update_request(None, proposed.clone()),
@@ -65,7 +65,7 @@ async fn changes_require_current_onsite_authority_and_strict_input() {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
     assert_forbidden(api_get(app.clone(), &limited, POLICY).await).await;
-    assert_forbidden(put(&app, &limited, false, 0).await).await;
+    assert_forbidden(put(&app, &limited, true, 0).await).await;
 
     let bearer = format!("Bearer {token}");
     let mut offsite = update_request(Some(bearer.clone()), proposed.clone());
@@ -114,7 +114,7 @@ async fn changes_require_current_onsite_authority_and_strict_input() {
         }
     );
     let owner = Actor::login(&app, "owner@hms.local").await;
-    assert_policy(api_get(app.clone(), &owner, POLICY).await, true, 0).await;
+    assert_policy(api_get(app.clone(), &owner, POLICY).await, false, 0).await;
 }
 
 #[tokio::test]
@@ -133,13 +133,14 @@ async fn restoring_team_checks_revokes_warm_reads_even_on_another_server() {
     grant_test_patient_visibility(&reader, id, PatientDataVisibility::FullClinical).await;
     let clinician = Actor::login(&reader, "limited@hms.local").await;
 
-    assert_policy(api_get(admin.clone(), &owner, POLICY).await, true, 0).await;
-    assert_forbidden(api_get(reader.clone(), &clinician, &path).await).await;
-    assert_policy(put(&admin, &owner, false, 0).await, false, 1).await;
-    let stale = put(&admin, &owner, true, 0).await;
+    assert_policy(api_get(admin.clone(), &owner, POLICY).await, false, 0).await;
+    assert_policy(put(&admin, &owner, true, 0).await, true, 1).await;
+    let stale = put(&admin, &owner, false, 0).await;
     let body = assert_json_status(stale, StatusCode::CONFLICT).await;
     assert_eq!(body["error"]["code"], "chronicle_access_version_conflict");
-    assert_policy(api_get(admin.clone(), &owner, POLICY).await, false, 1).await;
+    assert_policy(api_get(admin.clone(), &owner, POLICY).await, true, 1).await;
+    assert_forbidden(api_get(reader.clone(), &clinician, &path).await).await;
+    assert_policy(put(&admin, &owner, false, 1).await, false, 2).await;
 
     // Administrative authority does not grant clinical visibility. A clinician
     // without write permission receives the same read projection as before.
@@ -159,7 +160,7 @@ async fn restoring_team_checks_revokes_warm_reads_even_on_another_server() {
         );
     }
 
-    assert_policy(put(&admin, &owner, true, 1).await, true, 2).await;
+    assert_policy(put(&admin, &owner, true, 2).await, true, 3).await;
     let denied = revalidate(&reader, Some(&clinician), &path, &tag).await;
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     assert!(!denied.headers().contains_key(ETAG));
@@ -176,16 +177,17 @@ async fn restoring_team_checks_revokes_warm_reads_even_on_another_server() {
     .fetch_one(&admin.db_pool().await)
     .await
     .unwrap();
-    assert_eq!(events, 2, "only committed changes should be audited");
+    assert_eq!(events, 3, "only committed changes should be audited");
 }
 
 #[tokio::test]
-async fn relaxing_team_checks_preserves_summary_and_documentation_limits() {
+async fn default_access_preserves_summary_and_documentation_limits() {
     let app = app().await;
     enroll_owner_test_passkey(&app).await;
     let owner = Actor::login(&app, "owner@hms.local").await;
     let path = unassigned_chart(&app, &owner).await;
-    assert_policy(put(&app, &owner, false, 0).await, false, 1).await;
+    assert_policy(api_get(app.clone(), &owner, POLICY).await, false, 0).await;
+    assert_forbidden(api_get(app.clone(), &owner, &path).await).await;
 
     let id = Uuid::from_u128(LIMITED_USER_ID);
     grant_test_feature(&app, id, FeatureKey::Encounters).await;

@@ -811,6 +811,7 @@ async fn shared_request_reference_never_waits_on_another_referrals_uncommitted_c
 #[tokio::test]
 async fn actual_start_actor_link_opens_its_exact_chronicle_without_fabricating_patient_context() {
     let f = F::new().await;
+    require_test_care_team(&f.app).await;
     let r = f.referral().await;
     must(
         sqlx::query(

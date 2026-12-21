@@ -827,10 +827,10 @@ pub async fn get_patient_for_chronicle_access(
                    ) AS has_workflow_access,
                    p.record_status = 'registered' AND p.vital_status <> 'deceased'
                    AND p.superseded_by_patient_id IS NULL
-                   AND EXISTS (
+                   AND NOT EXISTS (
                        SELECT 1 FROM chronicle_access_policies policy
                        WHERE policy.facility_id = p.facility_id
-                         AND policy.require_care_team IS FALSE
+                         AND policy.require_care_team IS NOT FALSE
                    ) AS facility_policy_allows_read,
                    (
                        SELECT jsonb_build_object(

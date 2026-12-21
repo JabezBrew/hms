@@ -122,8 +122,9 @@ before upgrading.
 After the reconciliation witness migration (`202612170081`), migration
 `202612170082` introduces independent emergency access and service write
 guards. Migration `202612170083` adds staff service and visibility assignments.
-Migration `202612210084` adds the facility's Chronicle access policy and
-retains the previous care relationship requirement by default.
+Migration `202612210084` adds the facility's Chronicle access policy.
+The runtime defaults **Require care team** to off for facilities without
+a saved policy. Enable it in Facility services if a relationship is required.
 Keep a verified pre-upgrade backup and deploy the matching API, worker,
 migrator and web assets together. The runtime requires epoch `202612210084`.
 An earlier runtime cannot run against the upgraded schema.

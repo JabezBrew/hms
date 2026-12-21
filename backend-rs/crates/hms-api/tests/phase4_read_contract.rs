@@ -101,6 +101,7 @@ async fn chronicle_rechecks_relationship_before_reusing_a_warm_projection() {
         "changing the seeded assignment requires an isolated fixture"
     );
     let app = app().await;
+    require_test_care_team(&app).await;
     let user = Uuid::from_u128(hms_db::provision::OWNER_USER_ID);
     let patient = Uuid::from_u128(hms_db::provision::PATIENT_ONE_ID);
     grant_test_patient_visibility(&app, user, PatientDataVisibility::ClinicalSummary).await;

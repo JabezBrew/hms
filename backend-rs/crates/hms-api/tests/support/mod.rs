@@ -572,6 +572,21 @@ pub(crate) async fn grant_test_permission(
         .expect("test permission version updates");
 }
 
+/// Opt into relationship enforcement when testing which clinical events
+/// establish access. All other fixtures use the facility's actual default.
+pub(crate) async fn require_test_care_team(app: &TestApp) {
+    sqlx::query(
+        "INSERT INTO chronicle_access_policies
+         (facility_id, require_care_team, version, updated_by_user_id)
+         VALUES ($1, true, 1, $2)",
+    )
+    .bind(app.state().facility_id())
+    .bind(Uuid::from_u128(hms_db::provision::OWNER_USER_ID))
+    .execute(&app.db_pool().await)
+    .await
+    .expect("isolated facility requires a care relationship");
+}
+
 pub(crate) async fn grant_test_patient_visibility(
     app: &TestApp,
     user_id: Uuid,

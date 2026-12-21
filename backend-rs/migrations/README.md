@@ -146,9 +146,10 @@ Validate these migrations with `schema_compatibility`, `service_shutdown`,
 ## Chronicle access policy, epoch 084
 
 Migration `202612210084` adds the facility policy for the care relationship
-required to read a patient chart. A facility without a saved policy retains
-the existing requirement. Turning it off leaves individual clinical permissions
-and patient data visibility in effect. The migration grants no staff rights.
+required to read a patient chart. The runtime interprets an absent policy as
+**off** at version zero, including on upgrade. Each save supplies an explicit
+boolean. The column default in the original migration applies only to inserts
+that omit the value. Existing policy rows and staff permissions are unchanged.
 
 Keep a verified backup, pause writers and deploy matching runtime components
 together. Once 084 commits, keep earlier writers stopped. Use a compatible

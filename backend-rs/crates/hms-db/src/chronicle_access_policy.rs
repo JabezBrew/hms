@@ -29,7 +29,7 @@ impl std::error::Error for VersionConflict {}
 
 pub async fn get(pool: &PgPool, facility_id: Uuid) -> anyhow::Result<Policy> {
     Ok(sqlx::query_as(
-        r#"SELECT COALESCE(p.require_care_team, true) AS require_care_team,
+        r#"SELECT COALESCE(p.require_care_team, false) AS require_care_team,
                   COALESCE(p.version, 0) AS version
            FROM facilities f
            LEFT JOIN chronicle_access_policies p ON p.facility_id = f.id
