@@ -149,7 +149,7 @@ function ScopedInvoiceChronicleCard({ patientId, className, user, rustV2Mode, sc
       className
     )}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="invoice-heading flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <CreditCard className={cn(
             "size-4",
@@ -231,7 +231,7 @@ function ScopedInvoiceChronicleCard({ patientId, className, user, rustV2Mode, sc
         if (previewInvoices.length === 0) return null;
 
         return (
-          <div className="space-y-2 mb-3">
+          <div className="invoice-preview space-y-2 mb-3">
             {previewInvoices.map((invoice) => (
               canManageBilling ? (
                 <button
@@ -275,7 +275,7 @@ function ScopedInvoiceChronicleCard({ patientId, className, user, rustV2Mode, sc
 
       {/* Actions */}
       {canManageBilling && (
-        <div className="flex items-center gap-2">
+        <div className="invoice-actions flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"

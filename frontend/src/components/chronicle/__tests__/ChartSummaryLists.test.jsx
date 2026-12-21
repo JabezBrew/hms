@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ActiveRegimens, LatestInvestigations } from '../ChartSummaryLists';
 
+vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
+
 it('distinguishes orders from regimen counts and flags possible overlap', () => {
   const history = vi.fn();
   render(<ActiveRegimens medications={[{ id: 'a', medication_name: 'Example', dose: '10 mg', route: 'oral', frequency: 'daily', order_count: 13, possible_overlap: true, regimen_total: 6 }]} onHistory={history} />);
@@ -23,11 +25,26 @@ it('keeps captured panels order-specific and reveals prior values with their own
   ]} />);
   expect(screen.getAllByText('Panel')).toHaveLength(2);
   expect(screen.getByText('Critical')).toBeVisible();
-  expect(screen.getByText('5 mg/L')).toBeVisible();
-  expect(screen.getByText('2 mg/dL')).not.toBeVisible();
-  fireEvent.click(screen.getByText(/Trend/));
-  expect(screen.getByText('2 mg/dL')).toBeVisible();
+  expect(screen.getByRole('button', { name: /Test A/ })).toHaveTextContent('5 mg/L');
+  expect(screen.queryByText('mg/dL')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Test A.*Trend/ }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('2 mg/dL');
   expect(screen.getByText(/Corrected/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close lab details' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Recent Labs history' }));
   expect(history).toHaveBeenCalledOnce();
+});
+
+it('plots only comparable, released numeric readings', () => {
+  const ordered_definition = { state: 'captured', code: 'EX', catalog_version: '1', specimen_type: 'blood' };
+  const prior = { ordered_definition, status: 'verified', verified_at: '2025-01-01T10:00:00Z', value: '2', unit: 'mg/L' };
+  const latest = { ...prior, id: 'a', name: 'Example', verified_at: '2026-01-01T10:00:00Z', value: '5' };
+  const chart = overrides => <LatestInvestigations results={[{ ...latest, previous: [{ ...prior, ...overrides }] }]} />;
+  const { container, rerender } = render(chart({}));
+  expect(container.querySelector('polyline')).toBeInTheDocument();
+  for (const change of [{ unit: 'mg/dL' }, { status: 'preliminary' }, { value: '<2' }, { ordered_definition: { ...ordered_definition, catalog_version: '2' } }]) {
+    rerender(chart(change));
+    expect(container.querySelector('polyline')).not.toBeInTheDocument();
+  }
 });

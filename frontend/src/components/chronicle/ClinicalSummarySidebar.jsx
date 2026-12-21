@@ -71,7 +71,7 @@ const ClinicalSummarySidebar = ({
           <FluidBalanceSection patientId={patientId} admissionId={admissionId} onViewTrends={onViewFluidTrends} />
         )}
         {encounter && <PatientCareTeamCompact encounter={encounter} />}
-        {patientId && <InvoiceChronicleCard patientId={patientId} />}
+        {patientId && <InvoiceChronicleCard patientId={patientId} className="chart-billing" />}
       </aside>
     );
   }
@@ -252,7 +252,7 @@ const ProblemsSection = ({ problems }) => {
 
   return (
     <section>
-      <header className="flex items-center justify-between mb-4">
+      <header className="chart-summary-heading flex items-center justify-between mb-4">
         <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
           {normalizedProblems.some(problem => problem.status && problem.status !== 'active') ? 'Problems' : 'Active Problems'}
         </h3>

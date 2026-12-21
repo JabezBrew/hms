@@ -1,13 +1,19 @@
+import { useIsMobile } from '@/hooks/use-mobile';
+import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
+import History from 'lucide-react/dist/esm/icons/history.js';
+import X from 'lucide-react/dist/esm/icons/x.js';
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { Close } from '@radix-ui/react-popover';
 import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { labSummaryTime } from '@/features/patients/chronicle/labSummaryTime';
 
 function SummaryHeading({ title, count, total = count, onHistory }) {
   return (
-    <header className="flex flex-wrap items-center justify-between gap-1">
+    <header className="chart-summary-heading">
       <h3>{title}</h3>
       <span className="text-xs text-muted-foreground">{total > count ? count + ' of ' + total : total}</span>
       {onHistory && count > 0 && (
-        <button type="button" className="text-xs text-primary hover:underline" aria-label={title + ' history'} onClick={onHistory}>History</button>
+        <button type="button" className="chart-history" aria-label={title + ' history'} onClick={onHistory}><History size={13} aria-hidden="true" />History</button>
       )}
     </header>
   );
@@ -21,12 +27,15 @@ export function ActiveRegimens({ medications, onHistory }) {
       <ul>
         {medications.map(med => (
           <li key={med.id} className="text-sm">
-            <span className="font-medium">{med.medication_name || med.name}</span>{' '}
-            {[med.dose, med.route, med.frequency].filter(Boolean).join(' · ')}
+            <div className="chart-pair">
+              <span className="font-medium">{med.medication_name || med.name}</span>
+              <span className="chart-value">{med.dose}</span>
+            </div>
+            <div className="text-xs text-muted-foreground">{[med.route, med.frequency].filter(Boolean).join(' · ')}</div>
             {med.prn_policy && <div className="text-xs">As needed for {med.prn_policy.indication} · minimum {med.prn_policy.minimum_interval_hours} h apart · max {med.prn_policy.maximum_doses_per_24_hours} doses per 24 h</div>}
             {(med.order_count > 1 || med.possible_overlap) && (
-              <div className="text-xs font-medium">
-                {med.order_count > 1 && <span>{med.order_count} active orders </span>}
+              <div className="chart-order-warning">
+                {med.order_count > 1 && <span>{med.order_count} active orders</span>}
                 {med.possible_overlap && <span className="text-destructive">Possible overlap</span>}
               </div>
             )}
@@ -50,59 +59,125 @@ function panelsByOrder(results) {
   return Array.from(groups.values());
 }
 
-function Observation({ result, name }) {
+function ResultStatus({ result, precise = false }) {
   const when = labSummaryTime(result);
   const label = result.verified_at && result.status === 'corrected' ? 'Corrected'
     : result.verified_at && result.status === 'verified' ? 'Verified' : 'Unverified';
+  const date = when && new Date(when);
   return (
-    <>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
-        {name && <span className="font-medium">{name}</span>}
-        <span className="font-mono">{result.value}{result.unit && ' ' + result.unit}</span>
-        {result.is_critical ? <strong className="text-destructive">Critical</strong>
-          : result.is_abnormal && <strong className="text-destructive">{result.abnormal_direction || 'Abnormal'}</strong>}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {label}{when && <> · <time dateTime={when}>{new Date(when).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time></>}
-      </p>
-    </>
+    <span className="chart-lab-status">
+      {result.is_critical ? <strong className="text-destructive">Critical</strong>
+        : result.is_abnormal && <strong className="text-destructive">{result.abnormal_direction || 'Abnormal'}</strong>}
+      <span className={label !== 'Verified' ? 'font-semibold text-foreground' : undefined}>{label}</span>
+      {date && <time dateTime={when} title={date.toLocaleString()}>{date.toLocaleString(undefined, {
+        dateStyle: 'medium', ...(precise && { timeStyle: 'short' }),
+      })}</time>}
+    </span>
   );
 }
 
-function Investigation({ result }) {
-  const previous = result.previous || [];
+function Reading({ result }) {
+  return <span className="chart-value">{result.value === '' ? 'Blank text' : result.value}{result.unit && <small> {result.unit}</small>}</span>;
+}
+
+// Only compare numeric observations with the same recorded definition and unit.
+// Use actual time spacing and leave interpretation to the clinician.
+function MiniTrend({ result }) {
+  const points = [result, ...(result.previous || [])].reverse();
+  const definition = result.ordered_definition;
+  if (points.length < 2 || !result.unit || definition?.state !== 'captured') return null;
+  const times = points.map(point => Date.parse(labSummaryTime(point)));
+  const values = points.map(point => Number(point.value));
+  if (points.some((point, i) => point.unit !== result.unit || point.ordered_definition?.state !== 'captured'
+    || point.ordered_definition?.catalog_version !== definition.catalog_version
+    || point.ordered_definition?.code !== definition.code
+    || point.ordered_definition?.specimen_type !== definition.specimen_type
+    || !point.verified_at || !['corrected', 'verified'].includes(point.status)
+    || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(point.value)
+    || !Number.isFinite(values[i]) || !Number.isFinite(times[i]) || (i > 0 && times[i] <= times[i - 1]))) return null;
+  const low = Math.min(...values);
+  const range = Math.max(...values) - low;
+  if (!Number.isFinite(range)) return null;
+  const coords = values.map((v, i) => [
+    3 + 46 * (times[i] - times[0]) / (times.at(-1) - times[0]),
+    range ? 15 - 12 * ((v - low) / range) : 9,
+  ]);
   return (
-    <div className="py-1">
-      <Observation result={result} name={result.name || 'Blank text'} />
-      {previous.length > 0 && (
-        <details className="mt-1 text-xs">
-          <summary className="cursor-pointer text-primary">Trend · {previous.length} previous</summary>
-          <ol className="divide-y">
-            {previous.map((point, i) => (
-              <li key={i} className="py-1">
-                {point.ordered_definition?.name && point.ordered_definition.name !== result.name && <p>{point.ordered_definition.name}</p>}
-                <Observation result={point} />
-                <OrderedDefinitionDetails compact definition={point.ordered_definition} />
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-      <OrderedDefinitionDetails compact definition={result.ordered_definition} currentLabel={result.name} />
-    </div>
+    <svg aria-hidden="true" width="52" height="18" viewBox="0 0 52 18" className="text-primary">
+      <polyline fill="none" stroke="currentColor" strokeWidth="1.5" points={coords.map(pair => pair.join(',')).join(' ')} />
+      {coords.map(([x, y]) => <circle key={x} cx={x} cy={y} r="2" fill="currentColor" />)}
+    </svg>
+  );
+}
+
+function ObservationRow({ point, name, latest, single }) {
+  const definition = point.ordered_definition;
+  const label = latest ? 'Latest' : definition?.name && definition.name !== name ? definition.name : 'Previous';
+  const observation = (
+    <span className="chart-observation">
+      <span className="chart-pair"><span>{label}</span><Reading result={point} /></span>
+      <ResultStatus result={point} precise />
+    </span>
+  );
+  if (definition?.state !== 'captured') return (
+    <>
+      {observation}
+      <OrderedDefinitionDetails compact definition={definition} currentLabel={latest ? name : null} />
+    </>
+  );
+  return (
+    <OrderedDefinitionDetails compact definition={definition} openInitially={single}>
+      {observation}
+      <span className="sr-only">Order details</span>
+      <ChevronRight size={14} aria-hidden="true" />
+    </OrderedDefinitionDetails>
+  );
+}
+
+function Investigation({ result, side }) {
+  const previous = result.previous || [];
+  const name = result.name || 'Blank text';
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="chart-lab-row">
+          <span className="chart-pair"><span>{name}</span><Reading result={result} /></span>
+          <span className="chart-pair">
+            <ResultStatus result={result} />
+            <MiniTrend result={result} />
+          </span>
+          <span className="sr-only">{previous.length ? 'Trend and order details' : 'Order details'}</span>
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side={side} align="start" collisionPadding={{ top: 12, right: 12, bottom: 96, left: 12 }} className="chart-lab-popover" aria-label={name}>
+        <header>
+          <h4>{name}</h4>
+          <Close aria-label="Close lab details"><X size={16} aria-hidden="true" /></Close>
+        </header>
+        <ol>
+          {[result, ...previous].map((point, index) => (
+            <li key={labSummaryTime(point) + '-' + index}>
+              <ObservationRow point={point} name={name} latest={index === 0} single={!previous.length} />
+            </li>
+          ))}
+        </ol>
+      </PopoverContent>
+    </Popover>
   );
 }
 
 export function LatestInvestigations({ results, onHistory }) {
+  const narrow = useIsMobile('(width < 64rem)');
   return (
     <section>
       <SummaryHeading title="Recent Labs" count={results.length} total={results[0]?.investigation_total} onHistory={onHistory} />
       {results.length === 0 && <p className="text-sm text-muted-foreground">No recent labs recorded.</p>}
-      <ul>
+      <ul className="chart-labs">
         {panelsByOrder(results).map(group => (
           <li key={group.key}>
             {group.panels.length > 0 && <h4 className="text-xs font-semibold text-primary">{group.panels.map(panel => panel.name).join(' · ')}</h4>}
-            {group.rows.map(result => <Investigation key={result.id} result={result} />)}
+            {group.rows.map(result => <Investigation key={result.id} result={result} side={narrow ? 'bottom' : 'right'} />)}
           </li>
         ))}
       </ul>

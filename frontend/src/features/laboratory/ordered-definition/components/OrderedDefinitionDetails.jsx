@@ -11,11 +11,11 @@ export function OrderedDefinitionStatus({ definition, currentLabel = null }) {
   </div>;
 }
 
-export function OrderedDefinitionDetails({ definition, currentLabel = null, compact = false }) {
+export function OrderedDefinitionDetails({ definition, currentLabel = null, compact = false, openInitially, children }) {
   if (!definition) return null;
   if (definition.state === 'legacy_unknown') return <OrderedDefinitionStatus definition={definition} currentLabel={currentLabel} />;
-  return <details className={compact ? "min-w-0 text-xs text-muted-foreground" : "min-w-0 rounded-md border border-border bg-card/50 p-3 text-sm"}>
-    <summary className="cursor-pointer text-xs font-medium">{compact ? 'Order details' : 'Definition recorded with order'}</summary>
+  return <details open={openInitially} className={compact ? "min-w-0 text-xs text-muted-foreground" : "min-w-0 rounded-md border border-border bg-card/50 p-3 text-sm"}>
+    <summary className="cursor-pointer text-xs font-medium">{children || (compact ? 'Order details' : 'Definition recorded with order')}</summary>
     <p className="mt-2 text-xs text-muted-foreground">Recorded <time dateTime={definition.captured_at}>{new Date(definition.captured_at).toLocaleString()}</time></p>
     <dl className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
       {[['Code', definition.code], ['Name', definition.name], ['Category', definition.category], ['Required specimen', definition.specimen_type], ['Catalog unit', definition.result_unit]].map(([label, value]) =>
