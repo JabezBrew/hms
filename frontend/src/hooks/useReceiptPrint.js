@@ -171,7 +171,7 @@ export function generateReceiptHtml(receiptData, payment) {
     <body>
       <div class="header">
         <h1>Payment Receipt</h1>
-        <p>${printText(receiptData.facility_name, 'Hospital Management System')}</p>
+        <p>${printText(receiptData.facility_name, 'Ossal HMS')}</p>
       </div>
       <div class="receipt-number">Receipt #${printText(receiptData.receipt_number)}</div>
       <div class="details">
@@ -346,7 +346,7 @@ export function generateInvoiceHtml(invoiceData) {
       <div class="header">
         <div class="header-left">
           <h1>INVOICE</h1>
-          <p>${printText(invoiceData.facility_name, 'Hospital Management System')}</p>
+          <p>${printText(invoiceData.facility_name, 'Ossal HMS')}</p>
         </div>
         <div class="header-right">
           <div class="invoice-number">${printText(invoiceData.invoice_number)}</div>

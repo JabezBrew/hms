@@ -3,28 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>HMS - Hospital Management System</title>
-    <meta name="description" content="Workflow-oriented hospital management system for clinical staff" />
+    <title>Ossal — Hospital Management System</title>
+    <meta name="description" content="Ossal HMS helps hospital teams manage patient care and daily operations." />
 
     <!--__HMS_RUNTIME_CONFIG__-->
 
     <!-- Favicons -->
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-ossal-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-ossal-16x16.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon-ossal.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?ossal" />
+    <link rel="mask-icon" href="/mask-icon.svg?ossal" color="#0d5c57" />
 
     <!-- Self-hosted shell fonts: Timeless (interface), Timeless Serif (editorial display), IBM Plex Mono (clinical data) -->
     <link rel="stylesheet" href="/assets/hms-fonts-20260522.css" />
   </head>
   <body>
+    <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+      <defs><g id="ossal-logo"><!--__OSSAL_LOGO__--></g></defs>
+    </svg>
     <!--
       Boot loader:
       Lighthouse can report NO_FCP if JS fails before React mounts (blank page).
       Keep this minimal and non-PHI; React will replace it on hydrate/mount.
     -->
     <div id="root">
-      <div class="hms-boot" role="status" aria-live="polite" aria-label="Loading Hospital Management System">
+      <div class="hms-boot" role="status" aria-live="polite" aria-label="Loading Ossal">
         <div class="hms-boot__inner">
+          <svg width="164" height="48" viewBox="0 0 2048 601.02" aria-hidden="true">
+            <use href="#ossal-logo"></use>
+          </svg>
           <svg class="hms-boot__pulse" viewBox="0 0 128 64" aria-hidden="true" focusable="false">
             <polyline
               class="hms-boot__line hms-boot__line--back"
@@ -35,9 +43,6 @@
               points="0,45.486 38.514,45.486 44.595,33.324 50.676,45.486 57.771,45.486 62.838,55.622 71.959,9 80.067,63.729 84.122,45.486 97.297,45.486 103.379,40.419 110.473,45.486 150,45.486"
             ></polyline>
           </svg>
-          <div class="hms-boot__copy">
-            <p class="hms-boot__title">Hospital Management System</p>
-          </div>
         </div>
       </div>
     </div>
@@ -59,8 +64,8 @@
         text-align: center;
       }
       .hms-boot__pulse {
-        width: 112px;
-        height: 56px;
+        width: 64px;
+        height: 32px;
         overflow: visible;
       }
       .hms-boot__line {
@@ -78,11 +83,6 @@
         stroke-dasharray: 260;
         stroke-dashoffset: 0;
         animation: hms-boot-dash 1.4s linear infinite;
-      }
-      .hms-boot__title {
-        margin: 0;
-        font-size: 13px;
-        color: #5e6d65;
       }
       @keyframes hms-boot-dash {
         0% {

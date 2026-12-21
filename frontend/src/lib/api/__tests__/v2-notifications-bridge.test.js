@@ -66,8 +66,8 @@ describe('Rust V2 notification bridge', () => {
               {
                 id: 'notification-1',
                 notification_type: 'system',
-                title: 'HMS V2 foundation ready',
-                body: 'Production cutover baseline is available.',
+                title: 'Ossal is ready',
+                body: 'Your facility is set up.',
                 priority: 'normal',
                 read_at: null,
                 created_at: '2026-05-12T08:00:00Z',
@@ -88,8 +88,8 @@ describe('Rust V2 notification bridge', () => {
             data: {
               id: 'notification-1',
               notification_type: 'system',
-              title: 'HMS V2 foundation ready',
-              body: 'Production cutover baseline is available.',
+              title: 'Ossal is ready',
+              body: 'Your facility is set up.',
               priority: 'normal',
               read_at: '2026-05-12T09:00:00Z',
               created_at: '2026-05-12T08:00:00Z',
@@ -130,7 +130,7 @@ describe('Rust V2 notification bridge', () => {
         expect.objectContaining({
           id: 'notification-1',
           source_type: 'system',
-          summary: 'Production cutover baseline is available.',
+          summary: 'Your facility is set up.',
           occurred_at: '2026-05-12T08:00:00Z',
           is_read: false,
           status: 'unread',

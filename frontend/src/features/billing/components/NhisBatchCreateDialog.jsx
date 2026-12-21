@@ -64,7 +64,7 @@ export function NhisBatchCreateDialog({ onClose }) {
     <DialogContent className="block max-h-[90dvh] space-y-3 overflow-y-auto p-4 sm:w-[calc(100%-2rem)] sm:max-w-3xl sm:p-6">
       <DialogHeader>
         <DialogTitle>Create NHIS batch</DialogTitle>
-        <DialogDescription>Choose unbatched draft or ready claims in one currency. HMS checks eligibility again when you create the draft batch.</DialogDescription>
+        <DialogDescription>Choose unbatched draft or ready claims in one currency. Ossal checks eligibility again when you create the draft batch.</DialogDescription>
       </DialogHeader>
       {create.data ? <>
         <Alert role="status"><AlertTitle>Batch saved</AlertTitle><AlertDescription>

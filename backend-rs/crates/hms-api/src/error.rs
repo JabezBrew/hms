@@ -158,7 +158,7 @@ impl From<hms_access::AccessError> for ApiError {
             ),
             hms_access::AccessError::AdminAuthorityAccessDenied => ApiError::forbidden(
                 "permission_denied",
-                "You do not have permission to manage HMS authority.",
+                "You do not have permission to manage authority in Ossal.",
             ),
             hms_access::AccessError::ReauthRequired => ApiError::forbidden(
                 "reauth_required",

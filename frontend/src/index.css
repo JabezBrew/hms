@@ -12,6 +12,11 @@
 @source "./components/ui/field-classes.js";
 @source "./components/ui/public-control-styles.js";
 
+.dark .ossal-logo,
+.ossal-reverse {
+  filter: brightness(0) invert(1);
+}
+
 :root {
   color-scheme: light;
   --radius: 0.625rem;

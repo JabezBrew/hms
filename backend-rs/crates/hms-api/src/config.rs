@@ -728,7 +728,7 @@ fn webauthn_from_env(environment: &str) -> anyhow::Result<hms_auth::WebAuthnConf
         environment,
         rp,
         origin,
-        env::var("HMS_WEBAUTHN_RP_NAME").unwrap_or_else(|_| "HMS".to_owned()),
+        env::var("HMS_WEBAUTHN_RP_NAME").unwrap_or_else(|_| "Ossal".to_owned()),
     )
 }
 fn validate_webauthn_config(

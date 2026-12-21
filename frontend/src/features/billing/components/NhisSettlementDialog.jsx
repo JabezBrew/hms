@@ -91,7 +91,7 @@ export function NhisSettlementDialog({ batchId, onClose, onRecorded, returnFocus
         onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus?.(); }}>
         <DialogHeader>
           <DialogTitle>NHIS batch settlement</DialogTitle>
-          <DialogDescription>Record a payer submission made outside HMS, or post a received remittance to claim balances.</DialogDescription>
+          <DialogDescription>Record a payer submission made outside Ossal, or post a received remittance to claim balances.</DialogDescription>
         </DialogHeader>
         {content()}
         <DialogFooter><Button type="button" variant="outline" disabled={command.pending} onClick={close}>{command.unknown ? 'Close and check original result' : 'Close settlement review'}</Button></DialogFooter>

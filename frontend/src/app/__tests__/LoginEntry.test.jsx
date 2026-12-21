@@ -58,6 +58,7 @@ function completeForm() {
 
 it('keeps the same focused fields as the real provider connects', async () => {
   const view = render(entry())
+  expect(screen.getByRole('img', { name: 'Ossal' })).toBeVisible()
   completeForm()
   const password = screen.getByLabelText('Password')
   fireEvent.click(screen.getByRole('button', { name: 'Show password' }))

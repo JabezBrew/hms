@@ -63,7 +63,7 @@ const ROLE_DASHBOARD_MAP = {
 
 // Default dashboard for unknown roles
 function DefaultDashboard({
-  title = 'Welcome to HMS',
+  title = 'Welcome to Ossal',
   description = 'Your dashboard is being configured.',
 }) {
   const { user } = useAuth()

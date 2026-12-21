@@ -50,8 +50,8 @@ describe('RuntimeErrorGuard', () => {
 
     globalThis.window.dispatchEvent(event)
 
-    expect(await screen.findByText('Frontend update required')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Reload HMS' })).toBeInTheDocument()
+    expect(await screen.findByText('Ossal update required')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reload Ossal' })).toBeInTheDocument()
 
     consoleErrorSpy.mockRestore()
   })

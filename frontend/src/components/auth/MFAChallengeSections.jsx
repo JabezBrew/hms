@@ -1,4 +1,3 @@
-import Shield from 'lucide-react/dist/esm/icons/shield.js';
 import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js';
 import Key from 'lucide-react/dist/esm/icons/key.js';
 import CheckCircle2 from 'lucide-react/dist/esm/icons/circle-check.js';
@@ -13,9 +12,6 @@ import { Label } from '@/components/ui/label';
 export function MFAChallengeHeader({ enrollmentRequired }) {
   return (
     <div className="text-center space-y-3">
-      <div className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-border bg-secondary text-primary">
-        <Shield className="size-6" aria-hidden="true" />
-      </div>
       <div>
         <h1 className="font-display text-3xl text-foreground">
           {enrollmentRequired ? 'Secure Your Account' : 'Verify Identity'}

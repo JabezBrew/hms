@@ -1,6 +1,5 @@
 import Eye from 'lucide-react/dist/esm/icons/eye.js';
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js';
-import LogIn from 'lucide-react/dist/esm/icons/log-in.js';
 import { isRustV2ApiMode } from "../../lib/api/v2/runtime"
 import { Root as Label } from "@radix-ui/react-label"
 import styles from "../ui/public-control-styles.js"
@@ -59,9 +58,6 @@ function Credentials({ submit, authError, onInputFocus }) {
     <div className="mx-auto flex w-full flex-col justify-center gap-6">
       {/* Header */}
       <div className="flex flex-col items-center gap-4 text-center">
-        <div className="flex size-14 items-center justify-center rounded-2xl border border-border bg-secondary text-primary">
-          <LogIn className="size-6" aria-hidden="true" />
-        </div>
         <div className="space-y-1.5">
           <h1 className="font-display text-3xl text-foreground">
             Welcome Back

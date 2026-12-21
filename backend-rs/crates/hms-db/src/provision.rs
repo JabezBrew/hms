@@ -8314,7 +8314,7 @@ async fn seed_notifications(pool: &PgPool, baseline: &BaselineProvisioning) -> a
         INSERT INTO notifications (
             id, facility_id, recipient_user_id, notification_type, title, body, priority
         )
-        VALUES ($1, $2, $3, 'system', 'HMS V2 foundation ready', 'Production cutover baseline is available.', $4)
+        VALUES ($1, $2, $3, 'system', 'Ossal is ready', 'Your facility is set up.', $4)
         ON CONFLICT (id) DO NOTHING
         "#,
     )

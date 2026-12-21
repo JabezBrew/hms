@@ -15,7 +15,7 @@ it('mounts no consumers while the actual module loader is pending', async () => 
 it('fails closed on module rejection without exposing the private error or mounting children', async () => {
   const Runtime = authSessionRuntime(() => Promise.reject(new Error('SYNTHETIC PRIVATE MODULE DETAIL')));
   render(<AuthProvider Runtime={Runtime}><p>Synthetic protected child</p></AuthProvider>);
-  await screen.findByRole('button', { name: 'Reload HMS' }); expect(screen.queryByText('Synthetic protected child')).toBeNull(); expect(screen.queryByText(/PRIVATE MODULE/)).toBeNull();
+  await screen.findByRole('button', { name: 'Reload Ossal' }); expect(screen.queryByText('Synthetic protected child')).toBeNull(); expect(screen.queryByText(/PRIVATE MODULE/)).toBeNull();
 });
 it('keeps the loaded provider and child instance through host rerenders', async () => {
   let loads = 0; let mounts = 0;
@@ -26,5 +26,5 @@ it('keeps the loaded provider and child instance through host rerenders', async 
 });
 it('rejects an unusable loaded module without publishing any child', async () => {
   const Runtime = authSessionRuntime(async () => ({ default: null })); render(<AuthProvider Runtime={Runtime}><p>Synthetic protected child</p></AuthProvider>);
-  await screen.findByRole('button', { name: 'Reload HMS' }); expect(screen.queryByText('Synthetic protected child')).toBeNull();
+  await screen.findByRole('button', { name: 'Reload Ossal' }); expect(screen.queryByText('Synthetic protected child')).toBeNull();
 });

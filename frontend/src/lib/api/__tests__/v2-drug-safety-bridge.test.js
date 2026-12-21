@@ -88,7 +88,7 @@ describe('Rust V2 drug safety allergy bridge', () => {
           allergy_type_display: 'Other',
           notes: '',
           created_at: '2026-05-12T08:00:00Z',
-          created_by_name: 'HMS V2',
+          created_by_name: 'Ossal',
           verified_by: null,
           verified_by_name: null,
           verified_at: null,

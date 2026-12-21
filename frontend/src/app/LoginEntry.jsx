@@ -67,7 +67,7 @@ export default function LoginEntry({ early, runtime: Runtime }) {
   if (failed) {
     return (
       <AuthSurface>
-        <p role="alert" className="mb-4">HMS could not finish loading. Check your connection and reload.</p>
+        <p role="alert" className="mb-4">Ossal could not finish loading. Check your connection and reload.</p>
         <button type="button" data-slot="button" className={styles.setup} onClick={() => window.location.reload()}>Reload</button>
       </AuthSurface>
     )

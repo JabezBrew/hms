@@ -3,6 +3,7 @@ import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import UserCircle from 'lucide-react/dist/esm/icons/circle-user.js'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 
+import { OssalLogo } from '@/components/OssalLogo'
 import { OfflineIndicator } from '@/components/OfflineIndicator'
 import { Button } from '@/components/ui/button'
 import { SidebarTrigger } from '@/components/ui/sidebar'
@@ -38,7 +39,11 @@ export function OmniBar({ clinical = false }) {
             ? "h-14 gap-1 bg-[#153e35] text-white dark:bg-[#102f28] [&_button]:text-white [&_button:hover]:bg-white/15 [&_button:focus-visible]:ring-white [&_button_svg]:text-white"
             : "h-16 gap-2 bg-background/95 backdrop-blur-sm")}>
             <SidebarTrigger aria-keyshortcuts="Meta+B Control+B" title="Toggle navigation" className={cn("rounded-[10px] hover:bg-accent hover:text-foreground", !clinical && 'text-muted-foreground')} />
-            {clinical && <ChronicleNavigation />}
+            {clinical ? <ChronicleNavigation /> : (
+                <OssalLogo className="mr-2 hidden h-8 w-auto shrink-0 sm:block" />
+            )}
+            <img src="/favicon-ossal.svg" alt="Ossal" width="32" height="32"
+                className={cn("shrink-0 ossal-logo", clinical ? "ossal-reverse md:hidden" : "sm:hidden")} />
 
             <div className="@container flex min-w-16 max-w-xl flex-1 items-center justify-center gap-1 lg:gap-2">
                 <Button

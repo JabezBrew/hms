@@ -107,7 +107,7 @@ impl WebAuthnConfig {
         Self {
             rp_id: "localhost".to_owned(),
             rp_origin: "http://localhost:8080".to_owned(),
-            rp_name: "HMS".to_owned(),
+            rp_name: "Ossal".to_owned(),
             challenge_ttl: chrono::Duration::minutes(5),
         }
     }

@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import EyeOff from 'lucide-react/dist/esm/icons/eye-off.js'
-import ShieldAlert from 'lucide-react/dist/esm/icons/shield-alert.js'
+import { OssalLogo } from '@/components/OssalLogo'
 
 import { useAuth } from '@/lib/auth'
 import { notifications } from '@/lib/notifications'
@@ -65,9 +65,7 @@ export function ForcedPasswordChangeForm() {
   return (
     <div className="hms-workspace-sheet w-full max-w-md p-6 sm:p-8">
       <div className="mb-5 space-y-2 text-center">
-        <div className="mx-auto flex size-12 items-center justify-center rounded-2xl border border-border bg-secondary text-primary">
-          <ShieldAlert className="size-6" aria-hidden="true" />
-        </div>
+        <OssalLogo className="mx-auto mb-5 h-12 w-auto" />
         <h1 className="font-display text-3xl text-foreground">Update Your Password</h1>
         <p className="text-sm text-muted-foreground">
           For security, you must change your password before continuing.

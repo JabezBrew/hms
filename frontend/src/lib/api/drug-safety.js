@@ -42,7 +42,7 @@ function adaptV2Allergy(allergy) {
     allergy_type_display: 'Other',
     notes: '',
     created_at: allergy.created_at,
-    created_by_name: 'HMS V2',
+    created_by_name: 'Ossal',
     verified_by: null,
     verified_by_name: null,
     verified_at: null,

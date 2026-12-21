@@ -1,3 +1,4 @@
+import wordmark from '@/assets/ossal-wordmark.svg?no-inline'
 import { canReadCatalogAdministration as canReadLaboratoryCatalogAdministration, catalogRouteAccess as laboratoryCatalogRouteAccess } from '@/features/laboratory/administration/access'
 import { canOpenNoteTemplateCatalog, NOTE_TEMPLATE_CATALOG_PATH } from '@/features/clinical-notes/templateAccess'
 import { hasRosterFeature, rosterPaths, rosterRouteAccess } from '@/features/admin/roster/access'
@@ -936,7 +937,7 @@ export function ChronicleNavigation() {
   const shortcuts = sections.flatMap(group => group.items).filter(entry => ['ward-board', 'inbox'].includes(entry.key))
   return (
     <nav aria-label="Clinical navigation" className="hidden shrink-0 items-center gap-1 md:flex">
-      <span className="mr-2 text-lg font-semibold tracking-tight">HMS</span>
+      <img src={wordmark} alt="Ossal" className="mr-2 h-5 w-auto shrink-0 ossal-reverse" />
       <span aria-current="page" className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-sm">
         <BookOpen className="size-4" /> Chronicle
       </span>
@@ -995,7 +996,7 @@ export function AppSidebar({ sidebar = SIDEBARS.GLOBAL }) {
 
         <SidebarFooter>
           <div className="px-2 text-xs text-muted-foreground">
-            HMS v2.0
+            Ossal HMS v2.0
           </div>
         </SidebarFooter>
       </SidebarContent>

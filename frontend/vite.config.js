@@ -45,6 +45,13 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       {
+        name: "ossal-shell-logo",
+        transformIndexHtml(html) {
+          const logo = fs.readFileSync(path.resolve(__dirname, "src/assets/ossal-logo.svg"), "utf8")
+          return html.replace("<!--__OSSAL_LOGO__-->", () => logo)
+        },
+      },
+      {
         name: "hms-build-provenance",
         generateBundle() {
           this.emitFile({

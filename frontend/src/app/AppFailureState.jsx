@@ -13,7 +13,7 @@ export default function AppFailureState({
   diagnostics,
   error,
   onPrimaryAction,
-  primaryActionLabel = 'Reload HMS',
+  primaryActionLabel = 'Reload Ossal',
   title,
 }) {
   const [copyStatus, setCopyStatus] = useState('idle')

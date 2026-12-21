@@ -43,7 +43,7 @@ export class ErrorBoundary extends Component {
       return (
         <AppFailureState
           title="Something went wrong"
-          description="An unexpected frontend error occurred. Try again, or reload HMS if the problem persists."
+          description="Try again. If the problem continues, reload Ossal."
           error={this.state.error}
           diagnostics={this.state.diagnostics}
           onPrimaryAction={this.handleReset}

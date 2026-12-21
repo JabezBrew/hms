@@ -14,8 +14,8 @@ export function PageMeta({ title, breadcrumbs }) {
   return (
     <>
       {title ? (
-        <Helmet>
-          <title>{title}</title>
+        <Helmet titleTemplate="%s | Ossal">
+          <title>{title.replace(/ \| (?:Hospital Management System|HMS|Ossal)$/, '')}</title>
         </Helmet>
       ) : null}
       <BreadcrumbSetter breadcrumbs={breadcrumbs} />

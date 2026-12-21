@@ -87,8 +87,8 @@ export default function RuntimeErrorGuard({ appState, children }) {
   if (failure) {
     return (
       <AppFailureState
-        title="Frontend update required"
-        description="A required HMS code bundle failed to load. Reload the app to sync with the latest frontend assets."
+        title="Ossal update required"
+        description="Reload Ossal to get the latest version and continue."
         error={failure.error}
         diagnostics={failure.diagnostics}
         onPrimaryAction={() => globalThis?.window?.location?.reload()}

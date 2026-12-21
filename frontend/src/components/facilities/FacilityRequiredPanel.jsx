@@ -8,7 +8,7 @@ export default function FacilityRequiredPanel({ className }) {
         <CardContent role="alert" className="space-y-2 p-6">
           <h2 className="font-display text-2xl text-foreground">Facility unavailable</h2>
           <p className="max-w-xl text-sm text-muted-foreground">
-            HMS couldn’t confirm your facility. Sign in again. If the problem continues,
+            Ossal couldn’t confirm your facility. Sign in again. If the problem continues,
             contact your administrator.
           </p>
         </CardContent>

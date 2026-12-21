@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { HelmetProvider } from 'react-helmet-async'
 import { MemoryRouter, Route, Routes, useNavigate, useLocation } from 'react-router-dom'
 import { BreadcrumbProvider, PageBreadcrumb } from '@/components/layout/PageBreadcrumb'
-import { usePageMeta, PageMetaProvider } from '../usePageMeta'
+import { usePageMeta, PageMeta, PageMetaProvider } from '../usePageMeta'
 
 function TestComponent() {
   const meta = usePageMeta({
@@ -89,9 +89,20 @@ describe('usePageMeta', () => {
       </MemoryRouter>
     )
     await waitFor(() => {
-      expect(document.title).toBe('Test Title')
+      expect(document.title).toBe('Test Title | Ossal')
     })
     expect(getByText('Test')).toBeInTheDocument()
+  })
+
+  it.each(['HMS', 'Hospital Management System', 'Ossal'])('uses one Ossal suffix for %s titles', async suffix => {
+    render(
+      <MemoryRouter>
+        <PageMetaProvider>
+          <PageMeta title={`My Work | ${suffix}`} />
+        </PageMetaProvider>
+      </MemoryRouter>
+    )
+    await waitFor(() => expect(document.title).toBe('My Work | Ossal'))
   })
 
   it('keeps breadcrumbs visible on param-only navigation', async () => {

@@ -148,10 +148,7 @@ async fn dashboards_notifications_and_realtime_are_profile_aware_and_phi_safe() 
     let notification_id = notifications_body["data"][0]["id"]
         .as_str()
         .expect("seed notification exists");
-    assert_eq!(
-        notifications_body["data"][0]["title"],
-        "HMS V2 foundation ready"
-    );
+    assert_eq!(notifications_body["data"][0]["title"], "Ossal is ready");
     assert!(!notifications_body.to_string().contains("P-10001"));
 
     let read = app
