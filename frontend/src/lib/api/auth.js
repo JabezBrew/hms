@@ -23,7 +23,14 @@ function inferUserTypeFromV2Permissions(permissions = []) {
   if (permissions.some((permission) => permission.startsWith('nursing.') || permission.includes('.nursing.'))) {
     return 'nurse';
   }
-  if (permissions.some((permission) => permission.startsWith('laboratory.') || permission.startsWith('lab.'))) {
+  // Ordering tests is shared with clinicians. Demographics alone also occurs
+  // on lab accounts, so require a clinical workflow before ignoring this signal.
+  const clinicianOrderingLabs = permissions.includes('laboratory.order.manage')
+    && (permissions.includes('clinical_documentation.manage') || permissions.includes('encounter.manage'));
+  if (permissions.some((permission) =>
+    (permission.startsWith('laboratory.') || permission.startsWith('lab.'))
+    && !(clinicianOrderingLabs && permission === 'laboratory.order.manage')
+  )) {
     return 'lab_technician';
   }
   if (permissions.some((permission) => permission.startsWith('pharmacy.'))) {
@@ -32,7 +39,7 @@ function inferUserTypeFromV2Permissions(permissions = []) {
   if (permissions.some((permission) => permission.startsWith('billing.'))) {
     return 'billing_staff';
   }
-  if (permissions.some((permission) => permission.startsWith('patient.') || permission.startsWith('encounter.'))) {
+  if (clinicianOrderingLabs || permissions.some((permission) => permission.startsWith('patient.') || permission.startsWith('encounter.'))) {
     return 'doctor';
   }
   return 'staff';

@@ -44,7 +44,13 @@ describe('Rust V2 auth bridge', () => {
     [['nursing.task.manage', 'system.deployment_capabilities.view'], 'nurse'],
     [['pharmacy.medication.manage', 'system.deployment_capabilities.view'], 'pharmacist'],
     [['inventory.item.manage', 'system.deployment_capabilities.view'], 'staff'],
-  ])('keeps ordinary deployment reads out of privileged role inference: %j → %s', async (permissions, expectedRole) => {
+    [['laboratory.order.manage', 'patient.demographics.view', 'clinical_documentation.manage'], 'doctor'],
+    [['encounter.manage', 'laboratory.order.manage'], 'doctor'],
+    [['patient.demographics.view', 'laboratory.order.manage'], 'lab_technician'],
+    [['laboratory.result.verify', 'clinical_documentation.manage', 'laboratory.order.manage'], 'lab_technician'],
+    [['nursing.task.manage', 'clinical_documentation.manage', 'laboratory.order.manage'], 'nurse'],
+    [['admin.staff.manage', 'encounter.manage', 'laboratory.order.manage'], 'admin'],
+  ])('infers the UI role while preserving the supplied permissions: %j → %s', async (permissions, expectedRole) => {
     fetch.mockResolvedValueOnce(json(loginToken(permissions)));
     const response = await authApi.login('synthetic@example.test', 'Synthetic current password');
     expect(response.user.user_type).toBe(expectedRole);
@@ -110,7 +116,10 @@ describe('Rust V2 auth bridge', () => {
     expect(result.user.facility_code).toBe('HMS');
   });
 
-  it('loads the current profile through /api/v2/auth/me', async () => {
+  it.each([
+    [['system.deployment_capabilities.view'], 'staff'],
+    [['patient.demographics.view', 'encounter.manage', 'laboratory.order.manage'], 'doctor'],
+  ])('loads the current profile through /api/v2/auth/me as %j → %s', async (permissions, expectedRole) => {
     globalThis.fetch.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -121,7 +130,7 @@ describe('Rust V2 auth bridge', () => {
             facility_id: 'facility-1',
             facility_code: 'HMS',
             active_profile: 'hospital',
-            permissions: ['system.deployment_capabilities.view'],
+            permissions,
             features: ['patient_chronicle'],
             patient_visibility: ['demographics'],
             session_version: 1,
@@ -145,6 +154,8 @@ describe('Rust V2 auth bridge', () => {
       expect.objectContaining({ method: 'GET', credentials: 'include', signal }),
     );
     expect(profile).toMatchObject({
+      user_type: expectedRole,
+      admin_access: { capabilities: permissions },
       id: 'user-1',
       email: 'owner@hms.local',
       first_name: 'HMS',
