@@ -1,3 +1,4 @@
+import { PanelReadings } from './LabReportReadings';
 import { labSummaryTime } from '@/features/patients/chronicle/labSummaryTime';
 import './LabSummaryGroups.css';
 
@@ -38,11 +39,12 @@ export function LabSummaryGroups({ results, renderReading }) {
               <header>
                 <h4>{name}</h4>
                 <div>
-                  <span>{panels.length > 1 ? 'Shared across panels' : 'Panel'} · {rows.length} shown</span>
+                  <span>{panels.length > 1 ? 'Shared across panels' : 'Panel'} · {rows.length > 4 ? `${rows.length} readings` : `${rows.length} shown`}</span>
                   {day && <span>{day}</span>}
                 </div>
               </header>
-              {rows.map(row => renderReading(row, Boolean(day)))}
+              <PanelReadings name={name} entryId={rows[0].id} rows={rows}
+                renderReading={(row, complete) => renderReading(row, !complete && Boolean(day), complete)} />
             </section>
           </li>
         );

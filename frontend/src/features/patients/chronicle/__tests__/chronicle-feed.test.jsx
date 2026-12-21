@@ -98,7 +98,8 @@ it('renders chronological ties and amendments over a cursor without losing scala
   expect(reads).toEqual([[admitted.id, '20', null]]);
   const rows = screen.getAllByRole('article');
   expect(rows).toHaveLength(20);
-  expect(rows[0]).toHaveTextContent(/14:00.*9.1 mmol\/L.*corrected.*Synthetic specimen.*Ordered 08:00.*Collected 09:00.*Reported 14:00/);
+  expect(rows[0]).toHaveTextContent(/14:00.*9.1 mmol\/L.*corrected.*Ordered 08:00.*Collected 09:00.*Reported 14:00/);
+  expect(rows[0]).not.toHaveTextContent('Synthetic specimen');
   expect(rows[1]).toHaveTextContent(/13:00.*Note amended/);
   expect(rows[2]).toHaveTextContent(/12:00.*Doctor Note/);
   expect(rows[3]).toHaveTextContent('0 lb');

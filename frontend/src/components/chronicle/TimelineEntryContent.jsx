@@ -42,7 +42,7 @@ export const TimelineEntryContent = ({ entry, canInlineExpand, noteExpanded, not
       return <p className="text-sm">{entry.summary || entry.data?.status || entry.title}</p>;
     case 'lab_order':
     case 'lab_result':
-      return <LabResultContent result={entry.data} />;
+      return <LabResultContent result={entry.data} entryId={entry.id} />;
     case 'medication':
     case 'prescription':
       return <MedicationContent medication={entry.data} entry={entry} />;

@@ -1,12 +1,9 @@
+import { useState } from 'react';
+import { readingUnit } from './labReportRows';
 import { LabReportReadings } from './LabReportReadings';
 import { LabSummaryGroups } from './LabSummaryGroups';
-import { useIsMobile } from '@/hooks/use-mobile';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js';
 import History from 'lucide-react/dist/esm/icons/history.js';
-import X from 'lucide-react/dist/esm/icons/x.js';
-import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
-import { Close } from '@radix-ui/react-popover';
-import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { labSummaryTime } from '@/features/patients/chronicle/labSummaryTime';
 
 function SummaryHeading({ title, count, total = count, onHistory }) {
@@ -66,7 +63,7 @@ function ResultStatus({ result, precise = false, hideDate = false }) {
 }
 
 function Reading({ result }) {
-  return <span className="chart-value">{result.value === '' ? 'Blank text' : result.value}{result.unit && <small> {result.unit}</small>}</span>;
+  return <span className="chart-value">{result.value === '' ? 'Blank text' : result.value}{readingUnit(result.unit) && <small> {result.unit}</small>}</span>;
 }
 
 // Only compare numeric observations with the same recorded definition and unit.
@@ -99,73 +96,55 @@ function MiniTrend({ result }) {
   );
 }
 
-function ObservationRow({ point, name, latest, single }) {
-  const definition = point.ordered_definition;
-  const label = latest ? 'Latest' : definition?.name && definition.name !== name ? definition.name : 'Previous';
-  const observation = (
-    <span className="chart-observation">
-      <span className="chart-pair"><span>{label}</span><Reading result={point} /></span>
-      <ResultStatus result={point} precise />
-    </span>
-  );
-  if (definition?.state !== 'captured') return (
-    <>
-      {observation}
-      <OrderedDefinitionDetails compact definition={definition} currentLabel={latest ? name : null} />
-    </>
-  );
-  return (
-    <OrderedDefinitionDetails compact definition={definition} openInitially={single}>
-      {observation}
-      <span className="sr-only">Order details</span>
-      <ChevronRight size={14} aria-hidden="true" />
-    </OrderedDefinitionDetails>
-  );
-}
-
-function Investigation({ result, side, sharedDate }) {
+function Investigation({ result, sharedDate, complete }) {
+  const [expanded, setExpanded] = useState(false);
   const previous = result.previous || [];
   const name = result.name || 'Blank text';
+  const flag = result.is_critical ? 'critical' : result.is_abnormal ? 'abnormal' : undefined;
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" className="chart-lab-row">
-          <span className="chart-pair"><span>{name}</span><LabReportReadings result={result}><Reading result={result} /></LabReportReadings></span>
-          {(!sharedDate || result.is_critical || result.is_abnormal || previous.length || result.status !== 'verified' || !result.verified_at) ? (
-            <span className="chart-pair">
-              <ResultStatus result={result} hideDate={sharedDate} />
-              <MiniTrend result={result} />
-            </span>
-          ) : <span className="sr-only">Verified</span>}
-          <span className="sr-only">{previous.length ? 'Trend and order details' : 'Order details'}</span>
-          <ChevronRight size={14} aria-hidden="true" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent side={side} align="start" collisionPadding={{ top: 12, right: 12, bottom: 96, left: 12 }} className="chart-lab-popover" aria-label={name}>
-        <header>
-          <h4>{name}</h4>
-          <Close aria-label="Close lab details"><X size={16} aria-hidden="true" /></Close>
-        </header>
-        <ol>
-          {[result, ...previous].map((point, index) => (
-            <li key={labSummaryTime(point) + '-' + index}>
-              <ObservationRow point={point} name={name} latest={index === 0} single={!previous.length} />
-            </li>
-          ))}
-        </ol>
-      </PopoverContent>
-    </Popover>
+    <div className="chart-lab-row lab-static" data-flag={flag}>
+      <div className="chart-lab-body">
+        <div className="chart-pair">
+          <span className="chart-item-name">{name}</span>
+          <LabReportReadings result={result} complete={complete}><Reading result={result} /></LabReportReadings>
+        </div>
+        {(!sharedDate || flag || previous.length || result.status !== 'verified' || !result.verified_at) ? (
+          <div className="chart-pair chart-lab-meta">
+            <ResultStatus result={result} quietVerified hideDate={sharedDate} />
+            {previous.length > 0 && (
+              <button type="button" className="lab-prior-toggle" aria-expanded={expanded}
+                aria-label={name + ' · ' + previous.length + ' prior'} onClick={() => setExpanded(value => !value)}>
+                <MiniTrend result={result} />
+                {previous.length} prior
+                <ChevronRight size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ) : <span className="sr-only">Verified</span>}
+        {expanded && previous.length > 0 && (
+          <div className="lab-prior-results">
+            <ol>
+              {previous.map((point, index) => (
+                <li key={point.id || labSummaryTime(point) + '-' + index}>
+                  <ResultStatus result={point} precise />
+                  <LabReportReadings result={point} fallbackName={name} complete={complete}><Reading result={point} /></LabReportReadings>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
 export function LatestInvestigations({ results, onHistory }) {
-  const narrow = useIsMobile('(width < 64rem)');
   return (
     <section>
       <SummaryHeading title="Recent Labs" count={results.length} total={results[0]?.investigation_total} onHistory={onHistory} />
       {results.length === 0 && <p className="text-sm text-muted-foreground">No recent labs recorded.</p>}
-      <LabSummaryGroups results={results} renderReading={(result, sharedDate) => (
-        <Investigation key={result.id} result={result} sharedDate={sharedDate} side={narrow ? 'bottom' : 'right'} />
+      <LabSummaryGroups results={results} renderReading={(result, sharedDate, complete) => (
+        <Investigation key={result.id} result={result} sharedDate={sharedDate} complete={complete} />
       )} />
     </section>
   );

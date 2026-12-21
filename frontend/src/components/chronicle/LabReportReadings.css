@@ -27,7 +27,7 @@
   text-align: end;
 }
 .lab-report-unit { font-size: .75rem; color: var(--muted-foreground); }
-.chart-lab-row .chart-pair:has(> .lab-report-readings) {
+.chart-lab-row .chart-pair:has(> :is(.lab-report-readings, .lab-report-preview)) {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -70,3 +70,76 @@
 }
 .lab-timeline-panel > div { padding-block: .375rem; }
 .lab-timeline-panel > div + div { border-top: 1px solid var(--border); }
+
+.lab-report-preview {
+  display: block;
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  order: 1;
+}
+.lab-full-panel,
+.lab-prior-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  color: var(--primary);
+  font: 500 .8125rem/1.4 var(--font-sans);
+  min-height: 1.75rem;
+  cursor: pointer;
+}
+.lab-full-panel:hover,
+.lab-prior-toggle:hover { text-decoration: underline; }
+.lab-full-panel:focus-visible,
+.lab-prior-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lab-full-readings .lab-report-reading { padding: .375rem .25rem; }
+.chart-lab-row.lab-static {
+  display: block;
+  cursor: default;
+}
+.chart-lab-row.lab-static:not([data-flag]):hover { background: transparent; }
+.lab-prior-toggle { margin-inline-start: auto; }
+.lab-prior-toggle[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+.lab-prior-results {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: .5rem;
+  overflow-wrap: anywhere;
+}
+.lab-prior-results li { padding-block: .375rem; }
+.lab-prior-results li + li { border-top: 1px solid var(--border); }
+@media (pointer: coarse) {
+  .lab-full-panel, .lab-prior-toggle { min-height: 2.5rem; }
+}
+
+.lab-panel-list > div { border-bottom: 1px solid var(--border); }
+.lab-panel-list > div:last-child { border-bottom: 0; }
+.lab-panel-list > div > div:not(.chart-lab-row) { padding-block: .375rem; }
+.lab-panel-filter {
+  position: sticky;
+  top: -1rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding-block: .625rem;
+  margin-top: -.625rem;
+  background: var(--card);
+  font-size: .8125rem;
+  color: var(--muted-foreground);
+}
+.lab-panel-filter input {
+  padding: .375rem .625rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  flex: 1;
+  min-width: 0;
+  font-size: .875rem;
+  color: var(--foreground);
+}
+.lab-panel-scroller { max-height: min(54dvh, 100%); overscroll-behavior: contain; }
+.timeline-window-body:not([hidden]):has(.lab-panel-scroller),
+.lab-full-readings:has(.lab-panel-scroller) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}

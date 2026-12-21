@@ -1,7 +1,8 @@
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { LabWindowAction } from './LabWindowAction';
+import { readingUnit } from './labReportRows';
+import { createContext, useContext, useMemo, useState } from 'react';
 import { useIsMobile } from '@/hooks/use-mobile';
 import ChartLine from 'lucide-react/dist/esm/icons/chart-line.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { usePatientChronicleTimeline } from '@/features/patients/hooks/usePatientQueries';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 import { comparisonReports, comparisonRows, differentDefinitions, labMembers, released } from './labComparisonModel';
@@ -42,28 +43,15 @@ export function LabComparisonButton({ entry }) {
 }
 
 function CompareAction({ patientId, entry }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef(null);
   const title = entry.data.test_name || entry.title || 'Lab result';
   return (
-    <>
-      <button type="button" ref={trigger} className="lab-compare-trigger" aria-label={'Compare ' + title}
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        <ChartLine size={14} aria-hidden="true" />Compare
-      </button>
-      {open && (
-        <Dialog open onOpenChange={setOpen}>
-          <DialogContent className="lab-compare-dialog" onCloseAutoFocus={event => {
-            event.preventDefault();
-            trigger.current?.focus({ preventScroll: true });
-          }}>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>Verified and corrected results across visits · Newest first</DialogDescription>
-            <LabHistory patientId={patientId} entry={entry} />
-          </DialogContent>
-        </Dialog>
-      )}
-    </>
+    <LabWindowAction className="lab-compare-trigger" label={'Compare ' + title} title={title}
+      kind="lab-history" entryId={entry.id} size="table"
+      trigger={<><ChartLine size={14} aria-hidden="true" />Compare</>}
+      icon={<ChartLine aria-hidden="true" className="mr-1 size-5 shrink-0 text-primary" />}
+      description="Verified and corrected results across visits · Newest first">
+      <LabHistory patientId={patientId} entry={entry} />
+    </LabWindowAction>
   );
 }
 
@@ -160,7 +148,7 @@ function ComparisonCell({ cell, report }) {
   return (
     <>
       {value}
-      {component && test.unit && <small>Report unit: {test.unit}</small>}
+      {component && readingUnit(test.unit) && <small>Report unit: {test.unit}</small>}
       {report.tests.size > 1 && test.status === 'corrected' && <small>Corrected</small>}
       {report.tests.size > 1 && test.is_critical && <strong>{component ? 'Critical report' : 'Critical'}</strong>}
       {test.verified_at !== report.time && <small>{new Date(test.verified_at).toLocaleString()}</small>}

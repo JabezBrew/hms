@@ -19,7 +19,7 @@ it('distinguishes a partial panel from standalone tests and repeat orders withou
   const [first, repeat] = screen.getAllByRole('region', { name: panel.name });
   expect(within(first).getByText(/2 shown/)).toBeVisible();
   expect(within(first).getByText('Critical')).toBeVisible();
-  expect(within(first).getAllByRole('button')).toHaveLength(2);
+  expect(within(first).queryByRole('button')).toBeNull();
   expect(within(repeat).getByText(/1 shown/)).toBeVisible();
   expect(within(repeat).getByText('White cells')).toBeVisible();
   expect(screen.getByText('Glucose').closest('.lab-summary-panel')).toBeNull();
@@ -32,7 +32,7 @@ it('shows shared results once, retaining each date when days differ', () => {
   ]} />);
   const group = screen.getByRole('region', { name: /Complete blood count.*Other panel/ });
   expect(within(group).getByText(/Shared across panels/)).toBeVisible();
-  expect(within(group).getAllByRole('button')).toHaveLength(2);
+  expect(within(group).queryByRole('button')).toBeNull();
   expect(group.querySelectorAll('time')).toHaveLength(2);
 });
 

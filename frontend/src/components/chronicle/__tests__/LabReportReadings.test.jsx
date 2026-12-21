@@ -14,13 +14,11 @@ const blood = {
   verified_at: stamp, status: 'verified', is_critical: true,
 };
 
-it('shows one text report as labelled readings in both views and preserves the original sidebar report', () => {
+it('shows one text report as labelled readings in both views without an extra popup', () => {
   const view = render(<LatestInvestigations results={[blood]} />);
-  const button = screen.getByRole('button', { name: /Full Blood Count/ });
-  expect(within(button).getByText('7.3 ×10⁹/L')).toBeVisible();
-  expect(within(button).getByText('Critical')).toBeVisible();
-  fireEvent.click(button);
-  expect(screen.getByRole('dialog')).toHaveTextContent(blood.value);
+  expect(screen.getByText('7.3 ×10⁹/L')).toBeVisible();
+  expect(screen.getByText('Critical')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Full Blood Count/ })).toBeNull();
   view.rerender(<LabResultContent result={blood} />);
   for (const text of ['Hb', '13.2 g/dL', 'WBC', '7.3 ×10⁹/L', 'platelets', '250 ×10⁹/L']) {
     expect(screen.getByText(text)).toBeVisible();
@@ -77,4 +75,64 @@ it('keeps different orders, specimens, encounters, days, repeated tests and stan
     { ...lab('B'), occurred_at: '2026-11-27T11:00:00Z' },
   ]) expect(timelineRows(pages([first, next]))).toHaveLength(2);
   expect(timelineRows(pages([first, { id: 'x', type: 'problem' }, lab('B')]))).toHaveLength(3);
+});
+
+const longReport = {
+  ...blood, unit: 'summary', specimen_type: 'blood', ordered_definition: captured(),
+  value: blood.value + ', RBC 4.5 ×10¹²/L, Hct 40 %, MCV 85 fL, MCH 30 pg, MCHC 34 g/dL, RDW 14 %, Neutrophils 55 %, Lymphocytes 32 %, Monocytes 9 %, Eosinophils 4 %',
+};
+
+it.each(['sidebar', 'timeline'])('opens a 13-reading report from the %s only when there is more to show', source => {
+  render(source === 'sidebar' ? <LatestInvestigations results={[longReport]} /> : <LabResultContent result={longReport} />);
+  expect(screen.getByText('RBC')).toBeVisible();
+  expect(screen.queryByText('Eosinophils')).toBeNull();
+  expect(screen.queryByText('blood')).toBeNull();
+  const trigger = screen.getByRole('button', { name: /View all 13 readings/ });
+  fireEvent.click(trigger);
+  const panel = screen.getByRole('dialog', { name: 'Full Blood Count' });
+  expect(panel.querySelectorAll('.lab-report-reading')).toHaveLength(13);
+  expect(within(panel).getByText('Eosinophils')).toBeVisible();
+  expect(within(panel).getByText('4 %')).toBeVisible();
+  expect(panel).not.toHaveTextContent(/specimen|catalog|summary|order details|Hb 13.2 g\/dL,/i);
+  expect(panel).not.toHaveTextContent(captured().code);
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each(['sidebar', 'timeline'])('keeps late critical results visible in the %s preview', source => {
+  const entries = Array.from({ length: 7 }, (_, i) => lab('Test ' + i, { is_critical: i === 6 }));
+  const results = entries.map(({ id, data }) => ({ ...data, id, name: data.test_name }));
+  render(source === 'sidebar' ? <LatestInvestigations results={results} /> : <LabResultContent result={timelineRows(pages(entries))[0].data} />);
+  expect(screen.getByText('Critical')).toBeVisible();
+  expect(screen.getByText('Test 6')).toBeVisible();
+  expect(screen.queryByText('Test 4')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /View all 7 readings/ }));
+  const panel = screen.getByRole('dialog');
+  for (const row of results) expect(within(panel).getByText(row.name)).toBeVisible();
+});
+
+it('leaves short urinalysis reports and single results inline without order metadata or summary units', () => {
+  render(<LatestInvestigations results={[
+    { ...blood, name: 'Urinalysis', value: 'Protein negative, blood negative, glucose trace', unit: 'summary', ordered_definition: captured() },
+    { id: 'b', name: 'Creatinine', value: '85', unit: 'µmol/L', ordered_definition: captured() },
+  ]} />);
+  expect(screen.getByText('trace')).toBeVisible();
+  expect(screen.getByText('µmol/L')).toBeVisible();
+  expect(screen.queryByText(/summary|order details/i)).toBeNull();
+  expect(screen.queryByRole('button', { name: /Urinalysis|Creatinine|View all/ })).toBeNull();
+});
+
+it('finds the final index in a large report and clears the filter without closing the panel', () => {
+  const value = Array.from({ length: 300 }, (_, i) => `Reading ${i + 1}: ${i} mg/L`).join('; ');
+  render(<LabResultContent result={{ ...blood, value }} />);
+  fireEvent.click(screen.getByRole('button', { name: /View all 300/ }));
+  const panel = screen.getByRole('dialog');
+  const search = within(panel).getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'reading 300' } });
+  expect(within(panel).getByText('299 mg/L')).toBeVisible();
+  expect(within(panel).getByRole('status')).toHaveTextContent('1 of 300');
+  fireEvent.change(search, { target: { value: 'no such index' } });
+  expect(within(panel).getByText('No matching readings.')).toBeVisible();
+  fireEvent.change(search, { target: { value: '' } });
+  expect(within(panel).getByRole('status')).toHaveTextContent('300 of 300');
 });

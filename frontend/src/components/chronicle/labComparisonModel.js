@@ -1,4 +1,4 @@
-import { reportRows } from './labReportRows';
+import { reportRows, readingUnit } from './labReportRows';
 
 export function released(row) {
   return row?.test_id && row.value != null && ['verified', 'corrected'].includes(row.status)
@@ -62,7 +62,7 @@ export function comparisonRows(reports) {
     for (const test of report.tests.values()) {
       const components = reportRows(test.value);
       const label = test.test_name || 'Result';
-      const readings = components || [{ name: label, value: [test.value, test.unit].filter(v => v != null && v !== '').join(' ') || 'Blank text' }];
+      const readings = components || [{ name: label, value: [test.value, readingUnit(test.unit)].filter(v => v != null && v !== '').join(' ') || 'Blank text' }];
       for (const reading of readings) {
         const key = JSON.stringify([test.test_id, components ? reading.name.toLowerCase() : null]);
         const name = components && multipleTests
