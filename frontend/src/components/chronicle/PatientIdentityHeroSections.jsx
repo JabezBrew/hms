@@ -38,7 +38,7 @@ function getAllergyLabel(allergy) {
   return allergy.name || allergy.allergen_name || allergy.substance || allergy.allergen;
 }
 
-function PatientStatusHeading({ displayName, status, compact }) {
+function PatientStatusHeading({ displayName, status, compact, children }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-4">
       {status === 'critical' && (
@@ -50,6 +50,7 @@ function PatientStatusHeading({ displayName, status, compact }) {
       <h1 className={cn("min-w-0 [overflow-wrap:anywhere] font-display text-foreground tracking-tight", compact ? "text-2xl sm:text-3xl" : "text-4xl md:text-5xl")}>
         {displayName}
       </h1>
+      {children}
     </div>
   );
 }
@@ -442,6 +443,7 @@ function PatientActions({ actions, activeAdmission, prefetchAction, compact }) {
 }
 
 export function PatientIdentityHeroLayout({
+  accessControls,
   actions,
   className,
   compact,
@@ -453,11 +455,13 @@ export function PatientIdentityHeroLayout({
     return (
       <header className={cn('min-w-0 space-y-2 border-b bg-card px-3 py-2.5 sm:px-4', className)}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <PatientStatusHeading compact {...patientSummary} />
+          <PatientStatusHeading compact {...patientSummary}>{accessControls}</PatientStatusHeading>
           <AllergyWarnings compact allergies={patientSummary.allergies} />
         </div>
-        <PatientDemographics compact {...patientSummary} {...clinicalContext} onManageInsurance={actions.onManageInsurance} />
-        <PatientActions compact actions={actions} activeAdmission={clinicalContext.activeAdmission} prefetchAction={prefetchAction} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <PatientDemographics compact {...patientSummary} {...clinicalContext} onManageInsurance={actions.onManageInsurance} />
+          <PatientActions compact actions={actions} activeAdmission={clinicalContext.activeAdmission} prefetchAction={prefetchAction} />
+        </div>
       </header>
     );
   }

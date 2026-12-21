@@ -2,8 +2,20 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 
 export function ChronicleEmergencyAccess({ expiresAt, busy, error, refreshError, unconfirmed, statusError, onEnd, onRefresh }) {
-  if (!expiresAt && !error && !refreshError && !unconfirmed && !statusError) {
-    return <Button type="button" variant="ghost" size="sm" onClick={onEnd} disabled={busy}>End my emergency access</Button>;
+  if (!error && !refreshError && !unconfirmed && !statusError) {
+    if (!expiresAt) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span role="status" className="font-medium text-destructive">
+          Emergency access until <time dateTime={expiresAt} title={new Date(expiresAt).toLocaleString()}>
+            {new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </time>
+        </span>
+        <Button type="button" variant="outline" size="sm" onClick={onEnd} disabled={busy} aria-label="End my emergency access">
+          {busy ? 'Ending…' : 'End access'}
+        </Button>
+      </div>
+    );
   }
   return (
     <Alert className="flex flex-col gap-3" variant={error || refreshError ? 'destructive' : 'default'}>

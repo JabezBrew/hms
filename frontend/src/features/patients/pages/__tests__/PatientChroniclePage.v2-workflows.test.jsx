@@ -218,8 +218,9 @@ vi.mock('@/features/ward-board/hooks', () => ({
 }))
 
 vi.mock('@/components/chronicle/PatientIdentityHero', () => ({
-  default: ({ onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe, onShareRecord, onReceiveRecord, onOrderLabs }) => (
+  default: ({ accessControls, onAskChronicle, onStartWardRound, onStartDischarge, onAddNote, onPreviewNoteTemplate, onRecordVitals, onPrescribe, onShareRecord, onReceiveRecord, onOrderLabs }) => (
     <div>
+      {accessControls}
       <span data-testid="ask-chronicle-action">{String(Boolean(onAskChronicle))}</span>
       <span data-testid="ward-round-action">{String(Boolean(onStartWardRound))}</span>
       <span data-testid="preview-template-action">{String(Boolean(onPreviewNoteTemplate))}</span>
@@ -922,10 +923,10 @@ describe('PatientChroniclePage Rust V2 workflow guards', () => {
     })
   })
   it.each([undefined, { can_view_full_clinical: false, can_add_note: true, can_record_vitals: true, can_prescribe: true }])('fails closed for missing or summary-only authoritative action facts (%j)', async (permissions) => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data = { ...chronicleStartupState.data, permissions }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('false'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.getByText(/Summary access:/)).toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions).toEqual({ can_view_full_clinical: false, can_add_note: false, can_record_vitals: false, can_prescribe: false, can_order_labs: false });
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data = { ...chronicleStartupState.data, permissions }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('false'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.getByRole('button', { name: 'Summary access' })).toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions).toEqual({ can_view_full_clinical: false, can_add_note: false, can_record_vitals: false, can_prescribe: false, can_order_labs: false });
   });
   it('does not infer write authority from full clinical visibility or an admin role', async () => {
-    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data.permissions = { can_view_full_clinical: true, can_add_note: true, can_record_vitals: false, can_prescribe: false }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('true'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.queryByText(/Summary access:/)).not.toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions.can_prescribe).toBe(false);
+    window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2' }; chronicleStartupState.data.permissions = { can_view_full_clinical: true, can_add_note: true, can_record_vitals: false, can_prescribe: false }; renderPage(); expect(screen.getByTestId('note-action')).toHaveTextContent('true'); expect(screen.getByTestId('vitals-action')).toHaveTextContent('false'); expect(screen.getByTestId('prescribe-action')).toHaveTextContent('false'); expect(screen.queryByRole('button', { name: 'Summary access' })).not.toBeInTheDocument(); await screen.findByTestId('clinical-summary'); expect(workspaceHostState.lastProps.workspaceContext.clinicalPermissions.can_prescribe).toBe(false);
   });
 
   it('keeps the summary visible without granting nursing trend/history access from the data class alone', async () => {

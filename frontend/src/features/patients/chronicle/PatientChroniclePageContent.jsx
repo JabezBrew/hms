@@ -8,7 +8,8 @@ import { optionalReadAccess } from '@/shared/lib/optionalReadAccess';
 import { ChronicleVitalsStrip } from './ChronicleVitalsStrip';
 import './chronicle.css';
 import PatientIdentityHero from '@/components/chronicle/PatientIdentityHero';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import Info from 'lucide-react/dist/esm/icons/info.js';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -297,10 +298,23 @@ export function PatientChroniclePageContent({
         {writing && showReference && (
           <MobileReferenceBar patient={notePatient} readingPosition={readingPosition} onReturn={showDraft} />
         )}
-        {emergencyAccess && <div className="px-4 pt-4 sm:px-6"><ChronicleEmergencyAccess {...emergencyAccess} /></div>}
-        {rustV2Mode && !fullClinical && <Alert className="mx-4 mt-4 w-auto sm:mx-6"><AlertDescription>Summary access: medication, vital and laboratory summaries remain available. Full clinical access is required for clinical notes, detailed records and clinical changes.</AlertDescription></Alert>}
         <div data-perf-ready="patient-chronicle">
           <PatientIdentityHero
+            accessControls={<>
+              {rustV2Mode && !fullClinical && (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" className="inline-flex items-center gap-1 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground">
+                      Summary access <Info className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent aria-label="Summary access" className="text-sm">
+                    You can view medication, vital sign and lab summaries. Full clinical access is required for notes, detailed records and clinical changes.
+                  </PopoverContent>
+                </Popover>
+              )}
+              {emergencyAccess && <ChronicleEmergencyAccess {...emergencyAccess} />}
+            </>}
             compact={rustV2Mode}
             onOpenBoard={rustV2Mode && canOpenWardBoard ? guarded(handleOpenWardBoard) : undefined}
             onOpenCharts={rustV2Mode && fullClinical && userHasCapability(user, 'clinical_documentation.view') ? handleViewConfiguredCharts : undefined}
