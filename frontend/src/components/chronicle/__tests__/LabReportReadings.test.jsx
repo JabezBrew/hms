@@ -14,7 +14,7 @@ const blood = {
   verified_at: stamp, status: 'verified', is_critical: true,
 };
 
-it('shows one text report as labelled readings in both views and preserves its exact source in details', () => {
+it('shows one text report as labelled readings in both views and preserves the original sidebar report', () => {
   const view = render(<LatestInvestigations results={[blood]} />);
   const button = screen.getByRole('button', { name: /Full Blood Count/ });
   expect(within(button).getByText('7.3 ×10⁹/L')).toBeVisible();
@@ -25,8 +25,6 @@ it('shows one text report as labelled readings in both views and preserves its e
   for (const text of ['Hb', '13.2 g/dL', 'WBC', '7.3 ×10⁹/L', 'platelets', '250 ×10⁹/L']) {
     expect(screen.getByText(text)).toBeVisible();
   }
-  view.rerender(<LabResultContent result={blood} detail />);
-  expect(screen.getByText(blood.value)).toBeVisible();
 });
 
 it.each([
@@ -57,20 +55,18 @@ function lab(id, data = {}) {
 }
 const pages = (...lists) => ({ pages: lists.map(results => ({ results })) });
 
-it('groups recorded members across a cursor boundary and retains per-result warnings and definitions', () => {
+it('groups recorded members across a cursor boundary and retains per-result warnings without a definition disclosure', () => {
   const first = lab('First');
   const second = lab('Second', { is_critical: true });
   const rows = timelineRows(pages([first], [first, second]));
   expect(rows).toHaveLength(1);
-  const view = render(<LabResultContent result={rows[0].data} />);
+  render(<LabResultContent result={rows[0].data} />);
   const group = screen.getByRole('region', { name: 'Recorded group' });
   expect(group).toHaveTextContent('First');
   expect(group).toHaveTextContent('Second');
   expect(group).toHaveTextContent('Critical');
   expect(within(group).getAllByText(/Reported/)).toHaveLength(1);
   expect(screen.queryByText('Definition recorded with order')).toBeNull();
-  view.rerender(<LabResultContent result={rows[0].data} detail />);
-  expect(screen.getAllByText('Definition recorded with order')).toHaveLength(2);
 });
 
 it('keeps different orders, specimens, encounters, days, repeated tests and standalone events separate', () => {

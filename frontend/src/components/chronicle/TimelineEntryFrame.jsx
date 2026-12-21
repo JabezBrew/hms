@@ -1,3 +1,4 @@
+import { LabComparisonButton } from './LabComparison';
 import "./TimelineEntryFrame.css";
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js';
@@ -18,7 +19,7 @@ import {
 const NoteDetailModal = lazy(() => import("./NoteDetailModal"));
 const CopyNoteModal = lazy(() => import("./CopyNoteModal"));
 
-const TimelineEntryMeta = ({ entry, config, entryTimestamp, onResultDetails }) => {
+const TimelineEntryMeta = ({ entry, config, entryTimestamp }) => {
   const Icon = config.icon;
 
   return (
@@ -31,12 +32,7 @@ const TimelineEntryMeta = ({ entry, config, entryTimestamp, onResultDetails }) =
           <Icon className="size-3 mr-1 inline" />
           {config.label}
         </span>
-        {onResultDetails && (
-          <button type="button" className="min-h-6 text-xs font-medium text-primary hover:underline pointer-coarse:min-h-10"
-            aria-haspopup="dialog" onClick={onResultDetails}>
-            Result details
-          </button>
-        )}
+        {entry.type === 'lab_result' && <LabComparisonButton entry={entry} />}
         {entry.visitLabel && <span className="text-xs text-muted-foreground">{entry.visitLabel}</span>}
         {entry.has_edits && (
           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400">
@@ -195,7 +191,6 @@ const TimelineEntryFrame = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
   const [detailVisited, setDetailVisited] = useState(false);
-  const resultDetails = entry.type === 'lab_result' && capabilities.hasDetailContent;
   const rustNote = isRustV2ApiMode() && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note'].includes(entry.type));
 
   return (
@@ -227,11 +222,10 @@ const TimelineEntryFrame = ({
           config={config}
           entry={entry}
           entryTimestamp={entryTimestamp}
-          onResultDetails={resultDetails ? () => setIsModalOpen(true) : undefined}
         />
         {children}
         <TimelineEntryActions
-          capabilities={resultDetails ? { ...capabilities, hasDetailContent: false } : capabilities}
+          capabilities={capabilities}
           noteBodyId={noteBodyId}
           noteExpanded={noteExpanded}
           onEditClick={onEditClick}

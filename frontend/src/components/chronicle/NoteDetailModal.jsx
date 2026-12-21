@@ -1,10 +1,8 @@
-import { LabResultContent } from './TimelineEntryVitalsLabContent';
 import XIcon from 'lucide-react/dist/esm/icons/x.js';
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js';
 import History from 'lucide-react/dist/esm/icons/history.js';
 import FileText from 'lucide-react/dist/esm/icons/file-text.js';
 import Pill from 'lucide-react/dist/esm/icons/pill.js';
-import TestTube from 'lucide-react/dist/esm/icons/test-tube.js';
 import Activity from 'lucide-react/dist/esm/icons/activity.js';
 import Stethoscope from 'lucide-react/dist/esm/icons/stethoscope.js';
 import ClipboardList from 'lucide-react/dist/esm/icons/clipboard-list.js';
@@ -58,7 +56,7 @@ function sanitizeDetailData(data) {
 const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote, onNoteUpdated: _onNoteUpdated }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  if (!entry) return null;
+  if (!entry || entry.type === 'lab_result') return null;
   if (isRustV2ApiMode() && entry.entry_type === 'ward_round') return <Suspense fallback={null}><WardRoundHistoryDialog {...{ open, onOpenChange, entry }} /></Suspense>;
   if (isRustV2ApiMode() && (entry.entry_type === 'note' || ['doctor_note', 'nursing_note', 'allied_health_note'].includes(entry.type))) return <Suspense fallback={null}><ClinicalNoteDialog {...{ open, onOpenChange, entry }} /></Suspense>;
 
@@ -100,7 +98,6 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
     vitals: { icon: Activity, label: 'Vitals', color: 'text-emerald-600' },
     medication: { icon: Pill, label: 'Medication', color: 'text-sky-600' },
     prescription: { icon: Pill, label: 'Prescription', color: 'text-sky-600' },
-    lab_result: { icon: TestTube, label: 'Lab Result', color: 'text-amber-600' },
     order: { icon: ClipboardList, label: 'Order', color: 'text-sky-600' },
     consult: { icon: Stethoscope, label: 'Consultation', color: 'text-amber-600' },
     consult_note: { icon: Stethoscope, label: 'Consult Note', color: 'text-amber-600' },
@@ -214,13 +211,7 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
           {/* Scrollable content */}
           <ScrollArea className="flex-1 -mx-6 px-6 overflow-auto">
             <div className="space-y-4 py-4">
-              {/* Special rendering for lab results */}
-              {entry.type === 'lab_result' && entry.data && (
-                <LabResultsDetail data={entry.data} />
-              )}
-
-              {/* Render note content inline for all note-like entries */}
-              {entry.type !== 'lab_result' && (entry.content || entry.data) && (
+              {(entry.content || entry.data) && (
                 <ChronicleNoteBody
                   content={entry.content}
                   data={sanitizeDetailData(entry.data)}
@@ -251,153 +242,6 @@ const NoteDetailModal = ({ open, onOpenChange, entry, currentUserId, onEditNote,
         </Suspense>
       )}
     </DialogPrimitive.Root>
-  );
-};
-
-/**
- * LabResultsDetail - Renders lab results in a clean table format
- *
- * Shows order summary and results table similar to the timeline inline view.
- */
-const LabResultsDetail = ({ data }) => {
-  if (!data) return null;
-
-  const { results_summary: summary, results, order_number, priority_display, clinical_notes } = data;
-
-  // Get flag styling
-  const getFlagStyle = (flag, isCritical) => {
-    if (isCritical) return 'text-rose-600 bg-rose-50 dark:bg-rose-900/20 font-semibold';
-    if (flag === 'low' || flag === 'high' || flag === 'abnormal') {
-      return 'text-amber-600 bg-amber-50 dark:bg-amber-900/20';
-    }
-    return 'text-emerald-600';
-  };
-
-  const getFlagLabel = (flag) => {
-    const labels = {
-      'critical_low': '↓↓ CRITICAL',
-      'critical_high': '↑↑ CRITICAL',
-      'low': '↓ Low',
-      'high': '↑ High',
-      'abnormal': '⚠ Abnormal',
-      'normal': '✓',
-    };
-    return labels[flag] || flag;
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Order info */}
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <span className="font-mono text-sm text-muted-foreground">
-          {order_number}
-        </span>
-        {priority_display && priority_display !== 'Routine' && (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400">
-            {priority_display.toUpperCase()}
-          </span>
-        )}
-      </div>
-
-      {(data.ordered_definition || data.panelReadings) && !results && <LabResultContent result={data} detail />}
-
-      {/* Clinical notes if present */}
-      {clinical_notes && (
-        <div className="text-sm text-muted-foreground italic border-l-2 border-border pl-3">
-          {clinical_notes}
-        </div>
-      )}
-
-      {/* Results summary badges */}
-      {summary && (
-        <div className="flex items-center gap-2 flex-wrap">
-          {summary.critical > 0 && (
-            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400">
-              {summary.critical} critical
-            </span>
-          )}
-          {summary.abnormal > 0 && (
-            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-mono bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
-              {summary.abnormal} abnormal
-            </span>
-          )}
-          {summary.normal > 0 && (
-            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-mono bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
-              {summary.normal} normal
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Results table */}
-      {results && results.length > 0 && (
-        <div className="border border-border rounded-lg overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
-              <tr>
-                <th className="px-3 py-2.5 text-left font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Test
-                </th>
-                <th className="px-3 py-2.5 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Value
-                </th>
-                <th className="px-3 py-2.5 text-right font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Ref Range
-                </th>
-                <th className="px-3 py-2.5 text-center font-mono text-xs text-muted-foreground uppercase tracking-wider">
-                  Flag
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/50">
-              {results.map((r) => (
-                <tr
-                  key={r.id || `${r.test_name || r.name}-${r.result_value || r.value}-${r.recorded_at || r.date}`}
-                  className={cn(
-                    "transition-colors",
-                    r.is_critical && "bg-rose-50/50 dark:bg-rose-900/10",
-                    r.is_abnormal && !r.is_critical && "bg-amber-50/50 dark:bg-amber-900/10"
-                  )}
-                >
-                  <td className="px-3 py-2.5">
-                    <span className="font-mono text-xs text-foreground/90 font-medium">
-                      {r.test_name}
-                    </span>
-                    {r.test_full_name && r.test_full_name !== r.test_name && (
-                      <span className="block text-[11px] text-muted-foreground">
-                        {r.test_full_name}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-right">
-                    <span className={cn(
-                      "font-mono font-semibold",
-                      r.is_critical ? "text-rose-600" : r.is_abnormal ? "text-amber-600" : "text-foreground"
-                    )}>
-                      {r.value}
-                    </span>
-                    <span className="text-muted-foreground ml-1 text-xs">
-                      {r.unit}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-xs text-muted-foreground">
-                    {r.reference_range || '—'}
-                  </td>
-                  <td className="px-3 py-2.5 text-center">
-                    <span className={cn(
-                      "inline-flex items-center px-2 py-0.5 rounded text-xs font-mono",
-                      getFlagStyle(r.flag, r.is_critical)
-                    )}>
-                      {getFlagLabel(r.flag)}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
   );
 };
 

@@ -1,5 +1,4 @@
 import { LabReportReadings } from './LabReportReadings';
-import { OrderedDefinitionDetails } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { SCALAR_VITAL_LABELS } from '@/features/patients/chronicle/scalarVitals';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js';
 import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js';
@@ -90,7 +89,7 @@ function LabFlags({ result }) {
   );
 }
 
-function RecordedLabResult({ result, detail, sharedTimes = false }) {
+function RecordedLabResult({ result, sharedTimes = false }) {
   const hasValue = result.value != null;
   const pending = result.status === 'pending' || result.status === 'entered';
   const status = pending ? (result.status === 'pending' ? 'Pending' : 'Awaiting verification') : result.status;
@@ -100,7 +99,7 @@ function RecordedLabResult({ result, detail, sharedTimes = false }) {
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h4 className="font-medium">{result.test_name === '' ? 'Blank text' : result.test_name}</h4>
           {hasValue && (
-            <LabReportReadings result={result} detail={detail}>
+            <LabReportReadings result={result}>
               <span className={cn('font-mono text-lg', (result.is_critical || result.is_abnormal) && 'text-destructive')}>
                 {result.value} {result.unit}
               </span>
@@ -113,12 +112,11 @@ function RecordedLabResult({ result, detail, sharedTimes = false }) {
         </div>
       </div>
       {!sharedTimes && <LabTimes result={result} />}
-      {detail && <OrderedDefinitionDetails definition={result.ordered_definition} currentLabel={result.test_name} />}
     </div>
   );
 }
 
-export const LabResultContent = ({ result, detail = false }) => {
+export const LabResultContent = ({ result }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   if (!result) return null;
@@ -130,7 +128,7 @@ export const LabResultContent = ({ result, detail = false }) => {
       <section className="lab-timeline-panel" aria-label={result.test_name}>
         <h4>{result.test_name} <span className="text-xs font-normal text-muted-foreground">Panel · {result.panelReadings.length} shown</span></h4>
         {result.panelReadings.map(row => (
-          <RecordedLabResult key={row.id} result={row} detail={detail} sharedTimes={sharedTimes} />
+          <RecordedLabResult key={row.id} result={row} sharedTimes={sharedTimes} />
         ))}
         {sharedTimes && <LabTimes result={first} />}
       </section>
@@ -138,7 +136,7 @@ export const LabResultContent = ({ result, detail = false }) => {
   }
 
   if ((result.ordered_definition || result.test_name) && !result.results) {
-    return <RecordedLabResult result={result} detail={detail} />;
+    return <RecordedLabResult result={result} />;
   }
 
   const { results_summary: summary, results, order_number, priority_display } = result;

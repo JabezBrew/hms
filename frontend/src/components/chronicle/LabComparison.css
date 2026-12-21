@@ -1,0 +1,99 @@
+/* Changing containment on focus can move a short result between pointerdown
+   and click. Keep these compact comparisons laid out during focus transfer. */
+.chronicle-timeline-card:has(.lab-compare-trigger):not(:focus-within) {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+.lab-compare-trigger,
+.lab-compare-footer button,
+.lab-compare-dialog [role="alert"] button {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  font-size: .8125rem;
+  font-weight: 500;
+  min-height: 1.5rem;
+  color: var(--primary);
+  cursor: pointer;
+}
+.lab-compare-trigger:hover,
+.lab-compare-footer button:hover { text-decoration: underline; }
+@media (pointer: coarse) { .lab-compare-trigger { min-height: 2.5rem; } }
+
+.lab-compare-dialog[data-slot] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .5rem;
+  width: min(94vw, 44rem);
+  max-width: 94vw;
+  max-height: 90dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.lab-compare-dialog h2 { padding-right: 2rem; }
+.lab-compare-scroll {
+  margin-top: .5rem;
+  min-width: 0;
+  max-height: 58dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lab-compare-scroll table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: right;
+  font-size: .875rem;
+}
+.lab-compare-scroll :is(th, td) {
+  padding: .625rem .875rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.lab-compare-scroll th { font-weight: 500; }
+.lab-compare-scroll thead th {
+  position: sticky;
+  top: 0;
+  vertical-align: bottom;
+  z-index: 1;
+  background: var(--muted);
+}
+.lab-compare-scroll tr > th:first-child {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  border-right: 1px solid var(--border);
+  z-index: 1;
+}
+.lab-compare-scroll thead th:first-child { z-index: 2; }
+.lab-compare-scroll td {
+  font: 500 .875rem/1.45 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.lab-compare-scroll [data-selected] { background: color-mix(in srgb, var(--primary) 10%, var(--card)); }
+.lab-compare-scroll :is(small, strong, .lab-selected) {
+  display: block;
+  font: 500 .75rem/1.5 var(--font-sans);
+  color: var(--muted-foreground);
+}
+.lab-compare-scroll .lab-selected { color: var(--primary); font-weight: 600; }
+.lab-compare-scroll strong { color: var(--destructive); font-weight: 600; }
+.lab-compare-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+  font-size: .8125rem;
+  color: var(--muted-foreground);
+}
+@media (max-width: 36rem) {
+  .lab-compare-dialog[data-slot] { padding: 1rem; }
+  .lab-compare-scroll :is(th, td) { padding: .5rem .3125rem; font-size: .8125rem; }
+}
+
+.lab-compare-footer button:disabled { color: var(--muted-foreground); cursor: default; }
+.lab-compare-paging { display: flex; gap: .625rem; }
+.lab-compare-paging button { min-height: 2rem; }
+.lab-compare-dialog:has(th:nth-child(3)):not(:has(th:nth-child(4))) { width: min(94vw, 35rem); }
+.lab-compare-dialog:has(th):not(:has(th:nth-child(3))) { width: min(94vw, 28rem); }

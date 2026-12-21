@@ -1,3 +1,4 @@
+import { LabComparisonProvider } from '@/components/chronicle/LabComparison';
 import { ChronicleClinicalPermissionsContext, chronicleClinicalPermissions } from './clinicalPermissions';
 import { NotePatientContext } from '@/features/clinical-notes/NotePatientContext';
 import { patientContext as notePatientContext } from '@/features/clinical-notes/model';
@@ -411,6 +412,7 @@ export function PatientChroniclePageContent({
                 </div>
               )}>
                 <PrescriptionPatientProvider patient={patientForChronicle} patientId={patientLocalId || patientId}>
+                  <LabComparisonProvider patientId={rustV2Mode ? (patientLocalId || patientId) : null} labs={labResults} entries={filteredEntries}>
                   <ChronicleTimelinePanel
                     activeEncounter={activeEncounter}
                     activeFilter={activeFilter}
@@ -441,6 +443,7 @@ export function PatientChroniclePageContent({
                     onViewCurrentVisit={handleViewCurrentVisit}
                     onVisitScopeChange={handleVisitScopeChange}
                   />
+                  </LabComparisonProvider>
                 </PrescriptionPatientProvider>
               </Suspense>
             </div>
