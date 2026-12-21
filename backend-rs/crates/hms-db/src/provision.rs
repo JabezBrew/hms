@@ -3500,6 +3500,20 @@ impl ChronicleDemoPatient {
             + Duration::minutes(i64::from(self.ordinal * 3 + sequence))
     }
 
+    // The demo repeats one regimen at every encounter. Only the most
+    // recent prescription is current, regardless of insertion order.
+    fn latest_prescription_sequence(&self) -> Option<u32> {
+        (1..=self.outpatient_count)
+            .map(|n| (self.outpatient_time(n) + Duration::minutes(24), n))
+            .chain(
+                self.admissions
+                    .iter()
+                    .map(|a| (a.admitted_at + Duration::hours(2), a.inpatient_sequence())),
+            )
+            .max()
+            .map(|(_, sequence)| sequence)
+    }
+
     fn latest_event_at(&self) -> DateTime<Utc> {
         self.admissions
             .iter()
@@ -4363,7 +4377,7 @@ async fn seed_chronicle_demo_prescription(
             created_by_user_id,
             updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $7)
+        VALUES ($1, $2, $3, $4, $5, $6, $9, $7, $8, $7)
         ON CONFLICT (id) DO UPDATE
         SET medication_name = EXCLUDED.medication_name,
             dose = EXCLUDED.dose,
@@ -4385,6 +4399,13 @@ async fn seed_chronicle_demo_prescription(
     .bind(journey.archetype.medication_frequency)
     .bind(prescribed_at)
     .bind(doctor_user_id)
+    .bind(
+        if journey.latest_prescription_sequence() == Some(sequence) {
+            "active"
+        } else {
+            "completed"
+        },
+    )
     .execute(&mut **transaction)
     .await?;
     Ok(())

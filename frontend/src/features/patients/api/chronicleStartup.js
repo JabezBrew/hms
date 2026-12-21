@@ -29,7 +29,13 @@ export function validateTimelineResponse(response) {
 export function validateStartupResponse(response) {
   const data = response?.data
   if (!Array.isArray(data?.summaries?.labs)) throw observationUnavailable()
-  data.summaries.labs.forEach(observedLabResult)
+  for (const result of data.summaries.labs) {
+    observedLabResult(result)
+    if (result.previous !== undefined) {
+      if (!Array.isArray(result.previous) || result.previous.length > 4) throw observationUnavailable()
+      result.previous.forEach(observedLabResult)
+    }
+  }
   // An older server may send both copies. Neither can mask an invalid observation.
   if (Object.hasOwn(data, 'lab_results')) {
     if (!Array.isArray(data.lab_results)) throw observationUnavailable()

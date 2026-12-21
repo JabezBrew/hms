@@ -78,8 +78,17 @@ async fn public_order_and_result_injected_snapshot_fields_cannot_influence_serve
     .await
     .expect("trusted source fixture loads before the public request");
     assert_eq!(source_fixture, (1, true, true));
+    let panel = Uuid::new_v4();
+    sqlx::query("INSERT INTO lab_panels(id,facility_id,code,name) VALUES($1,$2,'PANEL_CHART','Recorded panel')")
+        .bind(panel).bind(app.state().facility_id()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO lab_panel_tests(panel_id,test_id) VALUES($1,$2)")
+        .bind(panel)
+        .bind(test)
+        .execute(&pool)
+        .await
+        .unwrap();
     let forged = json!({"state":"captured","catalog_version":"9223372036854775807","captured_at":"2000-01-01T00:00:00Z","code":"forged","name":"forged","category":"forged","specimen_type":"forged","result_unit":"forged"});
-    let order=ok(api_post_json(app.clone(),&actor,"/api/v2/laboratory/orders",json!({"patient_id":patient,"test_ids":[test],"panel_ids":[],"priority":"routine","ordered_definition":forged,"definition_catalog_version":9223372036854775807_i64})).await).await;
+    let order=ok(api_post_json(app.clone(),&actor,"/api/v2/laboratory/orders",json!({"patient_id":patient,"test_ids":[test],"panel_ids":[panel],"priority":"routine","ordered_definition":forged,"definition_catalog_version":9223372036854775807_i64})).await).await;
     let observation = order["order_tests"][0]["test"]["ordered_definition"].clone();
     closed(&observation);
     assert!(
@@ -149,6 +158,11 @@ async fn public_order_and_result_injected_snapshot_fields_cannot_influence_serve
     assert!(
         summary["ordered_definition"] == observation && summary["unit"] == "actual entered unit"
     );
+    assert_eq!(
+        summary["panels"],
+        json!([{"id":panel,"name":"Recorded panel"}])
+    );
+    assert_eq!(summary["previous"], json!([]));
     for rows in [
         startup["timeline"]["data"].clone(),
         ok(api_get(

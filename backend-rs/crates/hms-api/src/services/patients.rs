@@ -124,6 +124,10 @@ pub struct PatientChronicleCareTeamMember {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PatientChronicleLabSummary {
+    pub investigation_total: i64,
+    pub is_critical: bool,
+    pub panels: Vec<hms_domain::clinical::ChroniclePanel>,
+    pub previous: Vec<hms_domain::clinical::ChronicleLabPoint>,
     pub ordered_definition: hms_domain::laboratory::LabOrderedDefinition,
     pub id: Uuid,
     pub order_id: Uuid,
@@ -143,7 +147,7 @@ pub struct PatientChronicleLabSummary {
 pub struct PatientChronicleSummarySlices {
     pub problems: Vec<hms_domain::clinical::ProblemListItem>,
     pub allergies: Vec<hms_domain::clinical::AllergyListItem>,
-    pub medications: Vec<hms_domain::clinical::PrescriptionListItem>,
+    pub medications: Vec<hms_domain::clinical::ChronicleRegimen>,
     pub labs: Vec<PatientChronicleLabSummary>,
     pub vitals: Vec<hms_domain::clinical::ChartEntryListItem>,
 }
@@ -1725,6 +1729,10 @@ fn patient_chronicle_lab_from_read(
     read: hms_db::clinical::ChronicleLabResultRead,
 ) -> PatientChronicleLabSummary {
     PatientChronicleLabSummary {
+        investigation_total: read.investigation_total,
+        is_critical: read.is_critical,
+        panels: read.panels,
+        previous: read.previous,
         ordered_definition: read.ordered_definition,
         id: read.id,
         order_id: read.order_id,

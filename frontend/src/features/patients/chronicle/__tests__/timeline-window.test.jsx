@@ -83,7 +83,8 @@ it('retains expanded notes during scrolling and drops content on a permission ch
   expect(screen.getByText('Synthetic narrative')).toBeInTheDocument();
   view.rerender(feed(120, props, false));
   expect(screen.queryByText('Synthetic narrative')).not.toBeInTheDocument();
-  expect(screen.getByText(/Full clinical access is required/)).toBeInTheDocument();
+  expect(screen.getByText('Synthetic note title')).toBeInTheDocument();
+  expect(screen.queryByText(/Full clinical access is required/)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Collapse note' })).not.toBeInTheDocument();
 });
 

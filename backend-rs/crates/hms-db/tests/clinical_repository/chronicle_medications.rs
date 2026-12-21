@@ -111,11 +111,14 @@ async fn chronicle_active_medications_filter_before_limit_and_preserve_scoped_hi
         .prescriptions
         .iter()
         .all(|rx| rx.status != PrescriptionStatus::Active));
-    assert_eq!(startup.active_medications.len(), 2);
+    assert_eq!(startup.active_medications.len(), 1);
+    assert_eq!(startup.active_medications[0].order_count, 2);
+    assert!(startup.active_medications[0].possible_overlap);
     assert!(startup
         .active_medications
         .iter()
-        .all(|rx| rx.status == PrescriptionStatus::Active && active_ids.contains(&rx.id)));
+        .all(|rx| rx.latest.status == PrescriptionStatus::Active
+            && active_ids.contains(&rx.latest.id)));
     for status in ["on_hold", "stopped", "completed"] {
         assert!(startup
             .timeline_entries
@@ -134,5 +137,53 @@ async fn chronicle_active_medications_filter_before_limit_and_preserve_scoped_hi
     .unwrap();
     assert_eq!(bounded.prescriptions.len(), 1);
     assert_eq!(bounded.active_medications.len(), 1);
-    assert!(active_ids.contains(&bounded.active_medications[0].id));
+    assert!(active_ids.contains(&bounded.active_medications[0].latest.id));
+}
+
+#[tokio::test]
+async fn chronicle_regimens_separate_routes_and_flag_only_intersecting_courses() {
+    let db = TestDb::hospital().await.unwrap();
+    let patient = db
+        .scenario("course-windows")
+        .registered_patient()
+        .await
+        .unwrap();
+    sqlx::query(r#"
+        INSERT INTO prescriptions (id, facility_id, patient_id, medication_name, dose, route, frequency, status, prescribed_at, start_date, duration_days)
+        SELECT gen_random_uuid(), $1, $2, 'Synthetic course', dose, route, frequency,
+            'active', '2026-01-01'::timestamptz + day_offset * interval '1 day', '2026-01-01'::date + day_offset, 2
+        FROM (VALUES (0,'10 mg','oral','daily'), (2,'10 mg','oral','daily'),
+                     (4,'20 mg','oral','daily'), (5,'20 mg','iv','daily'),
+                     (7,'20 mg','iv','twice daily')) AS orders(day_offset,dose,route,frequency)
+    "#).bind(db.facility_id()).bind(patient.id).execute(db.pool()).await.unwrap();
+    let read = hms_db::clinical::patient_chronicle_startup_for_patient(
+        db.pool(),
+        &patient,
+        20,
+        20,
+        None,
+        ChronicleTimelineFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read.active_medications.len(), 4);
+    assert_eq!(read.prescriptions.len(), 5);
+    assert_eq!(
+        read.timeline_entries
+            .iter()
+            .filter(|e| e.entry_type == "prescription")
+            .count(),
+        5
+    );
+    for regimen in read.active_medications {
+        assert_eq!(regimen.regimen_total, 4);
+        assert_eq!(
+            regimen.possible_overlap,
+            regimen.latest.dose == "20 mg" && regimen.latest.frequency == "daily"
+        );
+        assert_eq!(
+            regimen.order_count,
+            if regimen.latest.dose == "10 mg" { 2 } else { 1 }
+        );
+    }
 }

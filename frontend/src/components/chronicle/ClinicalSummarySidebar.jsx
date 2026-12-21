@@ -1,3 +1,4 @@
+import { ActiveRegimens, LatestInvestigations } from './ChartSummaryLists';
 import { OrderedDefinitionStatus } from '@/features/laboratory/ordered-definition/components/OrderedDefinitionDetails';
 import { useChronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
 import AlertTriangle from 'lucide-react/dist/esm/icons/triangle-alert.js';
@@ -32,6 +33,8 @@ const ClinicalSummarySidebar = ({
   allergies = EMPTY_ARRAY,
   problems = EMPTY_ARRAY,
   medications = EMPTY_ARRAY,
+  onMedicationHistory,
+  onLabHistory,
   vitals = EMPTY_ARRAY,
   labResults = EMPTY_ARRAY,
   encounter,
@@ -62,8 +65,8 @@ const ClinicalSummarySidebar = ({
       <aside aria-label="Clinical summary" style={style}
         className="chronicle-summary chronicle-scrollbar min-h-0 flex-1 w-full divide-y overflow-y-auto overscroll-contain border-r bg-card px-4 pb-6 [overflow-wrap:anywhere]">
         <ProblemsSection problems={problems} />
-        <MedicationsSection medications={medications} maxVisible={medications?.length ?? 0} />
-        <LabResultsSection results={labResults} maxVisible={labResults?.length ?? 0} />
+        <ActiveRegimens medications={medications} onHistory={onMedicationHistory} />
+        <LatestInvestigations results={labResults} onHistory={onLabHistory} />
         {clinicalPermissions.can_view_full_clinical && showFluidBalance && isAdmitted && patientId && (
           <FluidBalanceSection patientId={patientId} admissionId={admissionId} onViewTrends={onViewFluidTrends} />
         )}

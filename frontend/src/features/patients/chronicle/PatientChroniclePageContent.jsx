@@ -97,6 +97,7 @@ function ChronicleDischargeClearance({ admissionId, canViewDischargeCase }) {
 }
 
 function ChronicleSidebar({
+  onHistory,
   activeEncounter,
   allergies,
   showSummary,
@@ -130,6 +131,8 @@ function ChronicleSidebar({
             </div>
           )}
           <ClinicalSummarySidebar
+            onMedicationHistory={() => onHistory('medication')}
+            onLabHistory={() => onHistory('lab_result')}
             patient={patient}
             compact={rustV2Mode}
             problems={rustV2Mode ? problems : EMPTY_PROBLEMS}
@@ -376,6 +379,12 @@ export function PatientChroniclePageContent({
             : overlay && !panelInset && 'lg:mr-[50%]'
         )}>
           <ChronicleSidebar
+            onHistory={filter => {
+              handleClearTimelineSearch();
+              handleViewAllHistory();
+              setActiveFilter(filter);
+              setShowSummary(false);
+            }}
             activeEncounter={activeEncounter}
             allergies={allergies}
             canViewNursingClinical={fullClinical && nursing}

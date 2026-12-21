@@ -183,6 +183,26 @@ Chronicle reads check current facility policy alongside patient evidence
 before returning cached data or a conditional response. Enabling the
 requirement again takes effect on the next authorized request.
 
+### Chronicle sidebar summaries
+
+Startup groups active prescriptions before applying the five-row limit.
+A regimen uses the normalized drug name, inventory item, dose, route, frequency
+and recorded PRN policy. The newest order represents the group. `order_count`
+counts active orders in it, while `regimen_total` counts distinct regimens.
+`possible_overlap` flags intersecting calendar-day courses of the same named drug,
+including across regimens. Missing duration leaves the end open. Review these
+orders in history before drawing conclusions about duplicate therapy.
+
+Labs use the newest eligible result per test ID and up to four earlier observations
+with their own units, verification state and ordered definitions. The visibility
+filter applies before ranking. `investigation_total` counts distinct visible tests.
+Panel labels come only from the order's recorded membership. Latest critical
+results and regimens with possible overlaps sort first within their lists.
+Both lists show up to five groups. The paginated timeline retains individual
+events across visits and uses its existing permissions and filters.
+
+### Access grants
+
 For access grants, `POST /api/v2/admin/permission-assignments` accepts
 explicit `service_features` and optional `patient_visibility` on compatible
 facility permissions. Assigning service or visibility rights requires

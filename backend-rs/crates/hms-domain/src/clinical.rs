@@ -290,6 +290,33 @@ pub struct PrescriptionListItem {
     pub prescribed_at: DateTime<Utc>,
 }
 
+/// The latest active order represents the regimen. Other orders stay in history.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ChronicleRegimen {
+    #[serde(flatten)]
+    pub latest: PrescriptionListItem,
+    pub order_count: i64,
+    pub possible_overlap: bool,
+    pub regimen_total: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ChronicleLabPoint {
+    pub value: String,
+    pub unit: Option<String>,
+    pub status: String,
+    pub entered_at: DateTime<Utc>,
+    pub verified_at: Option<DateTime<Utc>>,
+    pub is_critical: bool,
+    pub ordered_definition: crate::laboratory::LabOrderedDefinition,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ChroniclePanel {
+    pub id: Uuid,
+    pub name: String,
+}
+
 /// Explicit prescriber safety limits. No defaults are inferred from free-text dosage.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]

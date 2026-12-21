@@ -7108,6 +7108,92 @@
         ],
         "type": "object"
       },
+      "ChronicleLabPoint": {
+        "properties": {
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "is_critical": {
+            "type": "boolean"
+          },
+          "ordered_definition": {
+            "$ref": "#/components/schemas/LabOrderedDefinition"
+          },
+          "status": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "status",
+          "entered_at",
+          "is_critical",
+          "ordered_definition"
+        ],
+        "type": "object"
+      },
+      "ChroniclePanel": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ChronicleRegimen": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PrescriptionListItem"
+          },
+          {
+            "properties": {
+              "order_count": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "possible_overlap": {
+                "type": "boolean"
+              },
+              "regimen_total": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "order_count",
+              "possible_overlap",
+              "regimen_total"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The latest active order represents the regimen. Other orders stay in history."
+      },
       "ChronicleTimelineQuery": {
         "properties": {
           "cursor": {
@@ -50692,6 +50778,13 @@
             "format": "uuid",
             "type": "string"
           },
+          "investigation_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "is_critical": {
+            "type": "boolean"
+          },
           "order_id": {
             "format": "uuid",
             "type": "string"
@@ -50699,12 +50792,24 @@
           "ordered_definition": {
             "$ref": "#/components/schemas/LabOrderedDefinition"
           },
+          "panels": {
+            "items": {
+              "$ref": "#/components/schemas/ChroniclePanel"
+            },
+            "type": "array"
+          },
           "patient_code": {
             "type": "string"
           },
           "patient_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "previous": {
+            "items": {
+              "$ref": "#/components/schemas/ChronicleLabPoint"
+            },
+            "type": "array"
           },
           "specimen_id": {
             "format": "uuid",
@@ -50738,6 +50843,10 @@
           }
         },
         "required": [
+          "investigation_total",
+          "is_critical",
+          "panels",
+          "previous",
           "ordered_definition",
           "id",
           "order_id",
@@ -50883,7 +50992,7 @@
           },
           "medications": {
             "items": {
-              "$ref": "#/components/schemas/PrescriptionListItem"
+              "$ref": "#/components/schemas/ChronicleRegimen"
             },
             "type": "array"
           },

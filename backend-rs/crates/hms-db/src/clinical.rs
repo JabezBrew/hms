@@ -367,6 +367,10 @@ pub struct ChronicleCareTeamMemberRead {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ChronicleLabResultRead {
+    pub investigation_total: i64,
+    pub is_critical: bool,
+    pub panels: Vec<hms_domain::clinical::ChroniclePanel>,
+    pub previous: Vec<hms_domain::clinical::ChronicleLabPoint>,
     pub ordered_definition: hms_domain::laboratory::LabOrderedDefinition,
     pub id: Uuid,
     pub order_id: Uuid,
@@ -403,7 +407,7 @@ pub struct PatientChronicleStartupRead {
     pub problems: Vec<ProblemListItem>,
     pub allergies: Vec<AllergyListItem>,
     pub prescriptions: Vec<PrescriptionListItem>,
-    pub active_medications: Vec<PrescriptionListItem>,
+    pub active_medications: Vec<hms_domain::clinical::ChronicleRegimen>,
     pub chart_entries: Vec<ChartEntryListItem>,
     pub lab_results: Vec<ChronicleLabResultRead>,
     pub timeline_entries: Vec<ChronicleTimelineEntryRead>,
@@ -1997,14 +2001,39 @@ SELECT
   -- Filter before limiting so recent historical orders cannot displace older
   -- active treatment. Held orders remain available in prescriptions/timeline.
   COALESCE((
-    SELECT jsonb_agg(to_jsonb(active_medications) ORDER BY active_medications.prescribed_at DESC, active_medications.id ASC)
+    SELECT jsonb_agg(to_jsonb(active_medications) ORDER BY active_medications.possible_overlap DESC, active_medications.prescribed_at DESC, active_medications.id ASC)
     FROM (
+      -- Compare half-open courses across doses/routes of the same named
+      -- drug. Missing durations are open-ended, never evidence of duplication.
+      WITH active AS (
+        SELECT id, patient_id, encounter_id, visit_id, discharge_case_id,
+               medication_name, dose, route, frequency, inventory_item_id,
+               start_date, duration_days, first_dose_at, prn_policy, status, prescribed_at,
+               lower(trim(medication_name)) AS drug,
+               coalesce(start_date, (first_dose_at AT TIME ZONE 'UTC')::date,
+                        (prescribed_at AT TIME ZONE 'UTC')::date) AS begins
+        FROM prescriptions
+        WHERE facility_id = $1 AND patient_id = $2 AND status = 'active'
+      ), courses AS (
+        SELECT *, coalesce(begins + duration_days, 'infinity'::date) AS ends
+        FROM active
+      ), checked AS (
+        SELECT *, coalesce(max(ends) OVER (by_drug ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) > begins
+                       OR lead(begins) OVER by_drug < ends, false) AS overlaps_course
+        FROM courses WINDOW by_drug AS (PARTITION BY drug ORDER BY begins, id)
+      ), ranked AS (
+        SELECT *, count(*) OVER regimen AS order_count,
+               bool_or(overlaps_course) OVER regimen AS possible_overlap,
+               row_number() OVER (regimen ORDER BY prescribed_at DESC, id) AS position
+        FROM checked
+        WINDOW regimen AS (PARTITION BY drug, inventory_item_id, trim(dose), trim(route), trim(frequency), prn_policy)
+      )
       SELECT id, patient_id, encounter_id, visit_id, discharge_case_id,
              medication_name, dose, route, frequency, inventory_item_id,
-             start_date, duration_days, first_dose_at, prn_policy, status, prescribed_at
-      FROM prescriptions
-      WHERE facility_id = $1 AND patient_id = $2 AND status = 'active'
-      ORDER BY prescribed_at DESC, id ASC
+             start_date, duration_days, first_dose_at, prn_policy, status, prescribed_at,
+             order_count, possible_overlap, count(*) OVER () AS regimen_total
+      FROM ranked WHERE position = 1
+      ORDER BY possible_overlap DESC, prescribed_at DESC, id ASC
       LIMIT $11
     ) active_medications
   ), '[]'::jsonb) AS active_medications,
@@ -2019,9 +2048,24 @@ SELECT
     ) chart_entries
   ), '[]'::jsonb) AS chart_entries,
   COALESCE((
-    SELECT jsonb_agg(to_jsonb(labs) ORDER BY COALESCE(labs.verified_at, labs.entered_at) DESC, labs.id DESC)
+    SELECT jsonb_agg(to_jsonb(labs) ORDER BY labs.is_critical DESC, COALESCE(labs.verified_at, labs.entered_at) DESC, labs.id DESC)
     FROM (
-      SELECT lab_results.id,
+      -- Rank only results visible to this caller. Join definitions after
+      -- selecting the latest investigations and four earlier observations.
+      WITH ranked AS (
+        SELECT id, test_id, coalesce(verified_at, entered_at) AS reported, is_critical,
+               row_number() OVER (PARTITION BY test_id ORDER BY coalesce(verified_at, entered_at) DESC, id DESC) AS pos
+        FROM lab_results
+        WHERE facility_id = $1 AND patient_id = $2
+          AND ($10::boolean OR (status IN ('verified','corrected') AND verified_at IS NOT NULL))
+      ), latest AS (
+        SELECT test_id, count(*) OVER () AS investigation_total
+        FROM ranked WHERE pos = 1
+        ORDER BY is_critical DESC, reported DESC, id DESC LIMIT $11
+      ), observations AS (
+      SELECT ranked.pos, latest.investigation_total, lab_results.is_critical,
+             CASE WHEN ranked.pos = 1 THEN snapshot_order.selected_panels END AS selection,
+             lab_results.id,
              lab_results.order_id,
              lab_results.specimen_id,
              lab_results.patient_id,
@@ -2034,7 +2078,8 @@ SELECT
              lab_results.status,
              lab_results.entered_at,
              lab_results.verified_at
-      FROM lab_results
+      FROM latest JOIN ranked USING (test_id)
+      JOIN lab_results ON lab_results.id = ranked.id
       JOIN patients
         ON patients.id = lab_results.patient_id
        AND patients.facility_id = lab_results.facility_id
@@ -2045,10 +2090,25 @@ SELECT
       LEFT JOIN lab_tests
         ON lab_tests.id = lab_results.test_id
        AND lab_tests.facility_id = lab_results.facility_id
-      WHERE lab_results.facility_id = $1 AND lab_results.patient_id = $2
-        AND ($10::boolean OR (lab_results.status IN ('verified','corrected') AND lab_results.verified_at IS NOT NULL))
-      ORDER BY COALESCE(lab_results.verified_at, lab_results.entered_at) DESC, lab_results.id DESC
-      LIMIT $11
+      WHERE ranked.pos <= 5 AND lab_results.facility_id = $1 AND lab_results.patient_id = $2
+      ), series AS (
+        SELECT *, jsonb_agg(jsonb_build_object(
+            'value', value, 'unit', unit, 'status', status, 'is_critical', is_critical,
+            'entered_at', entered_at, 'verified_at', verified_at, 'ordered_definition', ordered_definition
+        )) OVER (PARTITION BY test_id ORDER BY pos ROWS BETWEEN 1 FOLLOWING AND 4 FOLLOWING) AS history
+        FROM observations
+      )
+      SELECT id, order_id, specimen_id, patient_id, patient_code, test_id, test_name,
+             ordered_definition, value, unit, status, entered_at, verified_at, is_critical,
+             investigation_total, coalesce(history, '[]'::jsonb) AS previous,
+             coalesce((
+               SELECT jsonb_agg(jsonb_build_object('id', panel->'id', 'name', panel->'name') ORDER BY panel->>'id')
+               FROM jsonb_array_elements_text(selection->'test_ids') WITH ORDINALITY t(test, idx)
+               CROSS JOIN jsonb_array_elements(selection->'panels') panel
+               WHERE t.test = series.test_id::text
+                 AND substr(panel->>'member_bits', t.idx::int, 1) = '1'
+             ), '[]'::jsonb) AS panels
+      FROM series WHERE pos = 1
     ) labs
   ), '[]'::jsonb) AS lab_results,
   COALESCE((
@@ -2143,6 +2203,7 @@ FROM (
            'medication_name', prescriptions.medication_name,
            'dose', prescriptions.dose,
            'dosage', prescriptions.dose,
+           'route', prescriptions.route,
            'frequency', prescriptions.frequency,
            'frequency_display', prescriptions.frequency,
            'status', prescriptions.status

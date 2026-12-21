@@ -53,6 +53,18 @@ async fn smoke_demo_seed_covers_archetypes_and_refuses_to_replace_clinical_evide
         .await
         .expect("demo seed provisions");
     let first_counts = demo_counts(&pool, baseline.facility_id).await;
+    let inconsistent: i64 = sqlx::query_scalar(
+        "WITH courses AS (
+            SELECT r.status, row_number() OVER (PARTITION BY r.patient_id ORDER BY r.prescribed_at DESC) AS n
+            FROM prescriptions r JOIN patients p ON p.id = r.patient_id AND p.facility_id = r.facility_id
+            WHERE p.facility_id=$1 AND p.patient_code LIKE 'DEMO-%'
+         ) SELECT count(*) FROM courses
+           WHERE status <> CASE WHEN n=1 THEN 'active' ELSE 'completed' END",
+    ).bind(baseline.facility_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        inconsistent, 0,
+        "only the newest synthetic order stays active"
+    );
 
     let before_evidence = note_evidence_digest(&pool, baseline.facility_id).await;
     let denied = provision_demo_seed(&pool, &baseline, DemoSeedProfile::Smoke)
@@ -257,6 +269,19 @@ async fn smoke_demo_seed_covers_archetypes_and_refuses_to_replace_clinical_evide
     assert!(!startup.prescriptions.is_empty());
     assert!(!startup.chart_entries.is_empty());
     assert!(!startup.lab_results.is_empty());
+    assert_eq!(startup.active_medications.len(), 1);
+    assert_eq!(startup.active_medications[0].order_count, 1);
+    assert!(!startup.active_medications[0].possible_overlap);
+    assert!(startup
+        .lab_results
+        .iter()
+        .any(|lab| !lab.previous.is_empty()));
+    let tests = startup
+        .lab_results
+        .iter()
+        .map(|lab| lab.test_id)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(tests.len(), startup.lab_results.len());
     assert!(startup
         .timeline_entries
         .iter()
