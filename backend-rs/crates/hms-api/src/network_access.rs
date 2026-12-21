@@ -64,10 +64,22 @@ pub(crate) async fn facts_with_clock(
                 )
             })?,
     };
-    let decision = match clock {
+    let mut decision = match clock {
         Some(clock) => evaluate_with_clock(client, &policy, reauth, clock)?,
         None => evaluate(client, &policy, reauth, Utc::now()),
     };
+    // Only a successful policy lookup can establish version zero. Never apply
+    // this default to lifecycle error fallbacks or candidate previews.
+    if state.network_policy_is_optional()
+        && !policy.configured
+        && policy.version == 0
+        && policy.onsite_cidrs.is_empty()
+        && client.address().is_some()
+    {
+        decision.classification = NetworkClassification::Unrestricted;
+        decision.policy_version = Some(0);
+        decision.read_only = false;
+    }
     Ok(RequestNetworkFacts {
         client,
         policy,
@@ -163,6 +175,8 @@ pub(crate) fn evaluate(
 pub(crate) fn offsite_state(decision: &NetworkAccessDecision) -> OffsiteState {
     if decision.read_only {
         OffsiteState::OffsiteReadOnly
+    } else if decision.classification == NetworkClassification::Unrestricted {
+        OffsiteState::Unrestricted
     } else if decision.classification == NetworkClassification::Onsite {
         OffsiteState::Onsite
     } else {

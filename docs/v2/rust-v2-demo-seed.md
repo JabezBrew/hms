@@ -1,4 +1,72 @@
-# Rust V2 Production-Style Seed
+# Rust V2 demo data
+
+## Local clinical walkthroughs
+
+Use the five fictional [clinical cases](../../backend-rs/crates/hms-db/src/provision/clinical/)
+for routine local demos and UX checks. The same records populate Patient
+Chronicle, the registry, ward census, laboratory, appointment and billing
+views. Counts reflect the small cohort. There is no separate dashboard dataset.
+
+| Case | What to try |
+| --- | --- |
+| Medical inpatient | Compare the previous hypertension visit with the current respiratory admission, examine oxygen trends, read the chest film interpretation in the medical note and check antibiotic administrations. |
+| Surgical inpatient | Follow the hernia clinic assessment through repair, recovery observations, analgesia and outstanding nursing review. |
+| Diabetes | Compare three visits, HbA1c results and medication tolerance. A future fasting sample is still awaiting collection. |
+| Antenatal | Compare gestational age, midwife observations, repeat blood pressure, urinalysis and the follow-up plan. |
+| Paediatric | Follow oral rehydration from triage to reassessment and discharge with the caregiver. |
+
+**Provision once per fresh local Hospital database.** Bind both the local
+frontend proxy and API to `127.0.0.1`. Supply the direct loopback PostgreSQL
+`HMS_DATABASE_URL` and bootstrap admin credentials privately. Use the current
+migrator binary built under the [Cargo guard](../../ops/CARGO_BUDGET.md).
+
+```sh
+HMS_ENV=development HMS_DEPLOYMENT_PROFILE=hospital HMS_DEMO_SEED_PROFILE=clinical \
+  "$HMS_SHARED_TARGET/debug/hms-migrator"
+```
+
+Here `HMS_SHARED_TARGET` points to the existing shared target. With an explicit
+development environment and Hospital profile, `HMS_SEED_DEMO_DATA=true` also
+selects these cases when no profile is specified. An explicit profile takes
+precedence. Leave seeding off during normal API restarts to keep edits.
+For a clean replay, provision a new empty local database and switch the local
+API to it after verification. The migrator refuses an existing facility.
+Never truncate the evidence tables. Keep the previous database for rollback
+until the replacement is verified.
+
+The clinical migrator requires a loopback database and publishes no network
+policy. With `HMS_ENV=development`, `test` or `staging`, network restrictions
+are off until an administrator publishes a policy in Settings → Network access
+or an operator uses `configure-network`. Existing policies remain in effect.
+Production still requires operator setup.
+
+When resetting, retain the separately authorised local clinician account and
+its existing permissions. Keep the administrator separate. Verify the
+clinician through the frontend proxy before switching databases. The
+`/api/v2/auth/network-access` response on a fresh demo must show `unrestricted`, version 0 and `read_only`
+false. On all five charts check `can_add_note`, `can_prescribe` and
+`can_order_labs`. A successful timeline read alone does not establish write
+access. Exercise real saves on a disposable copy to preserve the cases.
+
+The JSON files are compiled into the migrator. Edit the source case and rebuild
+to change a scenario. Each encounter starts a specified number of hours before
+seeding. Note rows contain minute offset, author role, title and body.
+Observations contain minute offset, systolic and diastolic pressure, pulse,
+respiratory rate, oxygen saturation and temperature in Celsius. One order
+groups tests of the same specimen type. Each result uses its catalog unit.
+A null result leaves the order uncollected. The blood count is a text report
+within one catalog test. The billing example covers outpatient consultation
+fees only. The fictional chart content is for software tests, with no clinical
+decision support implied.
+
+The 35 staff actors have individual identities and professional profiles.
+The seeder discards the random password and grants them no permissions.
+Use separately authorised local accounts for interactive testing. Patient
+and encounter UUIDs are fresh on each run so old links cannot open a new case.
+Run the `hms-migrator` integration test `clinical_demo` through the
+[isolated test runner](../../backend-rs/TESTING.md) to check a replay.
+
+## Generated volume profiles
 
 The Rust V2 production-style clinical seed is selected with
 `HMS_DEMO_SEED_PROFILE` and is separate from `HMS_PERF_SEED_SCALE`. It is
@@ -10,8 +78,8 @@ Profiles:
 | Profile | Patients | Years | Purpose |
 | --- | ---: | ---: | --- |
 | `smoke` | 50 | 1 | Fast production-style sanity dataset; guarantees all legacy archetypes are present, then continues weighted generation. |
-| `staging` | 150 | 1 | Useful local UI/demo dataset with active ward-round patients. |
-| `small` | 500 | 2 | Bounded hundreds-scale production-like dataset for local development. |
+| `staging` | 150 | 1 | Staging-scale dataset with active ward-round patients. |
+| `small` | 500 | 2 | Bounded hundreds-scale dataset for volume checks. |
 | `medium` | 2,000 | 3 | Richer clinical workflow dataset for staging-scale product validation. |
 | `large` | 10,000 | 5 | Large rich clinical workflow dataset modeled after the legacy production seeder. Use the performance seed only for synthetic load shape. |
 

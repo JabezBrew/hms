@@ -1,3 +1,4 @@
+mod clinical;
 mod organization_units;
 mod storage_locations;
 mod suppliers;
@@ -347,6 +348,7 @@ impl BaselineProvisioning {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DemoSeedProfile {
+    Clinical,
     Smoke,
     Staging,
     Small,
@@ -359,18 +361,24 @@ impl DemoSeedProfile {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "0" | "false" | "no" | "off" | "none" => Ok(None),
             "1" | "true" | "yes" | "on" | "smoke" => Ok(Some(Self::Smoke)),
+            "clinical" => Ok(Some(Self::Clinical)),
             "staging" => Ok(Some(Self::Staging)),
             "small" => Ok(Some(Self::Small)),
             "medium" => Ok(Some(Self::Medium)),
             "large" => Ok(Some(Self::Large)),
             _ => anyhow::bail!(
-                "HMS_DEMO_SEED_PROFILE must be smoke, staging, small, medium, large, or disabled"
+                "HMS_DEMO_SEED_PROFILE must be clinical, smoke, staging, small, medium, large, or disabled"
             ),
         }
     }
 
     fn config(self) -> DemoSeedConfig {
         match self {
+            Self::Clinical => DemoSeedConfig {
+                patient_count: 5,
+                years: 1,
+                active_admission_target: 2,
+            },
             Self::Smoke => DemoSeedConfig {
                 patient_count: 50,
                 years: 1,
@@ -1040,9 +1048,14 @@ pub async fn provision_demo_seed(
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
+    let mut tx = pool.begin().await?;
+    if profile == DemoSeedProfile::Clinical {
+        clinical::seed(&mut tx, baseline, config).await?;
+        tx.commit().await?;
+        return Ok(());
+    }
     let journeys = build_chronicle_demo_patients(config);
 
-    let mut tx = pool.begin().await?;
     // Demo reseeding deletes a graph, including encounter links. Once notes
     // carry immutable evidence it must use a fresh isolated fixture database.
     let retained:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM clinical_notes n JOIN patients p ON p.id=n.patient_id AND p.facility_id=n.facility_id JOIN clinical_note_versions v ON v.note_id=n.id AND v.facility_id=n.facility_id WHERE n.facility_id=$1 AND p.patient_code ~ '^DEMO-[0-9]+$') OR EXISTS(SELECT 1 FROM admission_placements e JOIN patients p ON p.id=e.patient_id AND p.facility_id=e.facility_id WHERE e.facility_id=$1 AND p.patient_code ~ '^DEMO-[0-9]+$') OR EXISTS(SELECT 1 FROM admission_moves e JOIN patients p ON p.id=e.patient_id AND p.facility_id=e.facility_id WHERE e.facility_id=$1 AND p.patient_code ~ '^DEMO-[0-9]+$') OR EXISTS(SELECT 1 FROM lab_orders o JOIN patients p ON p.id=o.patient_id AND p.facility_id=o.facility_id WHERE o.facility_id=$1 AND p.patient_code ~ '^DEMO-[0-9]+$')")
@@ -1051,7 +1064,7 @@ pub async fn provision_demo_seed(
         anyhow::bail!("demo_seed_existing_clinical_evidence");
     }
     delete_demo_seed_graph(&mut tx, baseline.facility_id).await?;
-    let hospital = seed_demo_hospital_context(&mut tx, baseline).await?;
+    let hospital = seed_demo_hospital_context(&mut tx, baseline, false).await?;
     seed_chronicle_demo_ward_resources(&mut tx, &hospital, &journeys).await?;
     seed_chronicle_demo_patient_graph(&mut tx, &hospital, &journeys).await?;
     tx.commit().await?;
@@ -1061,6 +1074,7 @@ pub async fn provision_demo_seed(
 async fn seed_demo_hospital_context(
     transaction: &mut Transaction<'_, Postgres>,
     baseline: &BaselineProvisioning,
+    clinical_roster: bool,
 ) -> anyhow::Result<DemoHospitalContext> {
     let appointment_type_id: Uuid = sqlx::query_scalar("SELECT id FROM appointment_types WHERE facility_id=$1 AND code='general' AND is_active FOR SHARE NOWAIT")
         .bind(baseline.facility_id).fetch_optional(&mut **transaction).await?
@@ -1195,8 +1209,8 @@ async fn seed_demo_hospital_context(
         }
     }
 
-    let staff_password_hash =
-        hash_password(&format!("disabled-seed-staff-{}", baseline.facility_code))?;
+    // Fixture actors have no shared sign-in secret or permission grants.
+    let staff_password_hash = hash_password(&Uuid::new_v4().to_string())?;
     let mut doctors = Vec::new();
     let mut nurses = Vec::new();
     let mut lab_techs = Vec::new();
@@ -1212,7 +1226,11 @@ async fn seed_demo_hospital_context(
                 .then_some(demo_practitioner_profile_id(ordinal));
             let first_name = demo_staff_first_name(spec.user_type, ordinal);
             let last_name = demo_staff_last_name(ordinal);
-            let display_name = format!("{first_name} {last_name}");
+            let display_name = if clinical_roster {
+                clinical::staff_name(ordinal)?.to_owned()
+            } else {
+                format!("{first_name} {last_name}")
+            };
             let email = format!(
                 "seed.staff.{}.{ordinal:04}@hms.local",
                 baseline.facility_code.to_ascii_lowercase()
@@ -1229,13 +1247,13 @@ async fn seed_demo_hospital_context(
                     password_change_required,
                     is_active
                 )
-                VALUES ($1, $2, $3, $4, $5, TRUE, FALSE)
+                VALUES ($1, $2, $3, $4, $5, TRUE, $6)
                 ON CONFLICT (id) DO UPDATE
                 SET facility_id = EXCLUDED.facility_id,
                     email = EXCLUDED.email,
                     display_name = EXCLUDED.display_name,
                     password_change_required = TRUE,
-                    is_active = FALSE,
+                    is_active = EXCLUDED.is_active,
                     updated_at = now()
                 "#,
             )
@@ -1244,6 +1262,7 @@ async fn seed_demo_hospital_context(
             .bind(&email)
             .bind(&display_name)
             .bind(&staff_password_hash)
+            .bind(clinical_roster)
             .execute(&mut **transaction)
             .await?;
 

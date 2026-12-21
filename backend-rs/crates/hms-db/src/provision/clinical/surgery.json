@@ -1,0 +1,29 @@
+{
+  "first":"Yaw","last":"Koomson","sex":"male","age_months":512,
+  "ward":"SURG","doctor":5,"nurse":19,
+  "encounters":[
+    {
+      "hours_ago":340,"checkout":106,"problem":"Symptomatic right inguinal hernia",
+      "observations":[[3,126,78,74,16,99,36.5]],
+      "notes":[
+        [19,"doctor","Surgical clinic • right groin swelling","Eight months of a lump above the right groin crease. Appears after lifting sacks at work and disappears when he lies down. Dull dragging discomfort by evening. No episode of persistent swelling, vomiting, distension or obstipation. No chronic cough, straining to pass urine or previous repair. No regular medication or known drug reactions.\n\nStanding examination with chaperone. Expansile cough impulse above and medial to right pubic tubercle. Fully reducible supine. Both testes palpable separately. Left groin normal.\n\nSymptomatic reducible right inguinal hernia. Discussed observation and elective mesh repair including recurrence, chronic groin pain and infection. Prefers repair because symptoms limit work."],
+        [99,"doctor","Preoperative assessment","Hb 14.1 g/dL and platelets 231 ×10⁹/L. Referred for anaesthetic assessment. Explained to attend emergency immediately for a painful irreducible swelling or vomiting. Brother will accompany him for surgery."]
+      ],
+      "labs":[{"at":21,"reason":"Preoperative counts before elective open repair","tests":{"FBC":"Hb 14.1 g/dL, WBC 6.2 ×10⁹/L, platelets 231 ×10⁹/L"}}]
+    },
+    {
+      "hours_ago":12,"bed":6,
+      "task":["Review voiding and wound before discharge decision","Document next void and pain on walking. Inspect the dressing and groin for bleeding or expanding swelling. Escalate retention, increasing pain or bleeding."],
+      "observations":[[4,124,76,72,16,99,36.5],[180,114,68,78,16,98,36.4],[210,118,70,76,16,99,36.5],[270,120,72,80,17,99,36.6],[390,122,74,82,16,99,36.7],[570,122,76,78,16,99,36.8],[693,124,76,76,16,99,36.8]],
+      "notes":[
+        [18,"doctor","Elective admission • right groin repair","No interval change. Hernia still reduces easily. Fasting confirmed. Right side marked with patient awake. Consent reviewed and anaesthetic assessment available. Proceed to theatre."],
+        [161,"doctor","Operation note • open right inguinal mesh repair","Spinal anaesthesia. Right oblique groin incision. Indirect sac dissected free of cord structures, contents reduced and sac transfixed at neck. Posterior wall reinforced with flat polypropylene mesh. Cord lay freely at the reconstructed deep ring. Haemostasis secured. External oblique closed over cord, skin closed subcuticularly. Counts correct. Estimated blood loss 15 mL. No drain.\n\nObserve for haematoma and urinary retention. Oral fluids once fully awake. Assist first mobilisation after motor block resolves."],
+        [218,"nurse","Returned from recovery","Awake and orientated. Dressing dry. Can flex both knees but feet still feel heavy. Pain 2/10 at rest. Tolerating sips. Urinal and bell within reach. Asked him to call before getting up."],
+        [405,"nurse","Mobilisation and bladder check","Full movement restored in both legs. Stood with assistance and walked to washroom. Passed 320 mL clear urine. No dizziness. Small spot on dressing marked and timed."],
+        [706,"doctor","Postoperative review","Eating without nausea. Pain 1/10 at rest and 3/10 on standing. Walks unaided. Spot on dressing unchanged and groin soft without tense swelling. No suprapubic fullness.\n\nContinue oral analgesia. Recheck wound and voiding before discharge with brother. Discussed avoiding heavy loads until surgical review, wound care and urgent return for fever, wound discharge or increasing scrotal swelling."]
+      ],
+      "labs":[],
+      "drugs":[{"at":181,"name":"Paracetamol","dose":"1 g","route":"oral","frequency":"every 8 hours","days":3,"reason":"Pain following inguinal hernia repair","given":[197,677]}]
+    }
+  ]
+}

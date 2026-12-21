@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/lib/auth'
 import { getV2ClientScopeKey, subscribeV2ClientScope } from '@/lib/api/v2/client'
+import { hasNetworkDecision } from '@/shared/lib/networkPolicy'
 import { networkClockCurrent } from '@/lib/api/v2/networkAccessGuard'
 import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext'
 import { requestAuthorizationScope } from '@/shared/lib/authorizationScope'
@@ -18,8 +19,7 @@ import { finalizeExactDischarge, readExactDischarge, readFinalization } from '..
 function writable(network) {
   const decision = network?.networkDecision
   return network?.networkConfirmed === true && network.canWrite()
-    && ['onsite', 'offsite'].includes(decision?.classification)
-    && Number.isSafeInteger(decision.policy_version) && networkClockCurrent(decision)
+    && hasNetworkDecision(decision) && networkClockCurrent(decision)
 }
 
 const unavailable = 'The current discharge details could not be confirmed. Refresh and review the discharge again.'

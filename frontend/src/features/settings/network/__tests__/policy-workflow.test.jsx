@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NetworkPolicyEditor } from '../NetworkPolicyEditor';
 import { networkApi, NetworkPolicyUnconfirmedError } from '../api';
-import { candidatePreview, networkDecision, networkPolicy, networkUser } from './fixtures';
+import { candidatePreview, networkDecision, networkPolicy, networkUser, unrestrictedDecision } from './fixtures';
 
 let client; let login; let refresh; let reload;
 beforeEach(() => {
@@ -12,12 +12,21 @@ beforeEach(() => {
   vi.spyOn(networkApi, 'current').mockResolvedValue(networkDecision);
   vi.spyOn(networkApi, 'save').mockImplementation(async (payload) => ({ client_request_id: payload.client_request_id, replayed: false, policy: { ...networkPolicy, onsite_cidrs: payload.onsite_cidrs, offsite_mode: payload.offsite_mode, version: payload.expected_version + 1 } }));
 });
-function page() { return render(<QueryClientProvider client={client}><NetworkPolicyEditor policy={networkPolicy} user={networkUser} reauthenticate={login} readStale={false} onRefresh={refresh} onReload={reload} /></QueryClientProvider>); }
+function page(policy = networkPolicy) { return render(<QueryClientProvider client={client}><NetworkPolicyEditor policy={policy} user={networkUser} reauthenticate={login} readStale={false} onRefresh={refresh} onReload={reload} /></QueryClientProvider>); }
 async function check() {
   fireEvent.change(screen.getByLabelText('Approved onsite networks'), { target: { value: '10.10.4.9/24' } }); fireEvent.change(screen.getByLabelText('Reason for this policy version'), { target: { value: ' Synthetic approved network change ' } }); fireEvent.change(screen.getByLabelText('Confirm your current password'), { target: { value: 'Synthetic password ' } }); fireEvent.click(screen.getByRole('button', { name: 'Check current connection' }));
   return screen.findByRole('button', { name: 'Publish reviewed policy' });
 }
 describe('reviewed network policy workflow', () => {
+  it('publishes the first policy only after a reviewed preview from version zero', async () => {
+    networkApi.current.mockResolvedValue(unrestrictedDecision);
+    page({ ...networkPolicy, configured: false, version: 0, onsite_cidrs: [] });
+    const publish = await check();
+    expect(networkApi.save).not.toHaveBeenCalled();
+    fireEvent.click(publish);
+    await screen.findByText('Policy publication confirmed');
+    expect(networkApi.save.mock.calls[0][0]).toMatchObject({ expected_version: 0, onsite_cidrs: ['10.10.4.0/24'] });
+  });
   it('publishes the explicitly reviewed canonical candidate with exact callback and credential payloads', async () => {
     page(); const publish = await check(); expect(login).toHaveBeenCalledWith(networkUser.email, 'Synthetic password ', 'HMS', { signal: expect.any(AbortSignal) }); expect(networkApi.preview).toHaveBeenCalledWith({ onsite_cidrs: ['10.10.4.9/24'], offsite_mode: 'readonly' }, expect.objectContaining({ signal: expect.any(AbortSignal) })); expect(networkApi.save).not.toHaveBeenCalled(); expect(screen.getByLabelText('Approved onsite networks')).toBeDisabled();
     expect(screen.getByLabelText('Reviewed network policy')).toHaveTextContent('10.10.4.0/24'); fireEvent.click(publish); await screen.findByText('Policy publication confirmed');

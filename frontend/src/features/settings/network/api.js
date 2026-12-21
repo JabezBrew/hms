@@ -1,3 +1,4 @@
+import { networkRestrictionsOff } from '@/shared/lib/networkPolicy';
 import { transferServerClock } from '@/shared/lib/serverClock';
 import { v2Api } from '@/lib/api/v2/client';
 import { acknowledgeWriteResponse, markWriteResponseUncertain } from '@/lib/api/v2/writeUncertainty';
@@ -7,7 +8,8 @@ const date = (value) => typeof value === 'string' && Number.isFinite(Date.parse(
 const version = (value) => Number.isSafeInteger(value) && value >= 0;
 const mode = (value) => NETWORK_MODES.some((item) => item.value === value);
 export function confirmedNetworkDecision(value, { candidate = false } = {}) {
-  if (!['onsite', 'offsite', 'unknown'].includes(value?.classification) || !['direct', 'trusted_proxy', 'unknown'].includes(value.provenance)
+  const unrestricted = !candidate && networkRestrictionsOff(value);
+  if ((!unrestricted && (!['onsite', 'offsite', 'unknown'].includes(value?.classification) || value.policy_version === 0)) || !['direct', 'trusted_proxy', 'unknown'].includes(value.provenance)
     || !(value.policy_version === null || version(value.policy_version)) || !(value.mode === null || mode(value.mode))
     || !['access_allowed', 'read_only', 'reauth_required'].every((key) => typeof value[key] === 'boolean')
     || !(value.reauth_expires_at === null || date(value.reauth_expires_at)) || !date(value.evaluated_at) || !NETWORK_REASONS.has(value.reason)

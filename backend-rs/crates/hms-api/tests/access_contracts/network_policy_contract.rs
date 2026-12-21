@@ -38,6 +38,79 @@ const SPOOFED_ONSITE_HEADERS: &[&[(&str, &str)]] = &[
 ];
 
 #[tokio::test]
+async fn network_restrictions_are_opt_in_only_in_nonproduction_environments() {
+    for environment in ["development", "test", "staging", "production", "other"] {
+        let app = unconfigured_app_in(environment).await;
+        enroll_owner_test_passkey(&app).await;
+        let (token, _, _) = login(app.clone(), "owner@hms.local").await;
+        let peer = "192.0.2.23:44000";
+        let path = "/api/v2/admin/network-policy";
+        let settings = call(&app, &token, Method::GET, path, Value::Null, peer, &[]).await;
+        assert_eq!(settings.status(), StatusCode::OK);
+        let settings = json_body(settings).await;
+        let access = &settings["data"]["current_access"];
+        let optional = matches!(environment, "development" | "test" | "staging");
+        assert_eq!(settings["data"]["policy"]["configured"], false);
+        assert_eq!(settings["data"]["can_update"], optional);
+        assert_eq!(access["read_only"], !optional);
+        assert_eq!(access["reason"], "policy_unconfigured");
+        if !optional {
+            assert_eq!(access["classification"], "unknown");
+            continue;
+        }
+        assert_eq!(access["classification"], "unrestricted");
+        assert_eq!(access["policy_version"], 0);
+        let workflow = "/api/v2/clinical/note-templates/record";
+        let stale = token_with_stale_reauth(&token);
+        let write = call(&app, &stale, Method::POST, workflow, template(), peer, &[]).await;
+        assert_eq!(write.status(), StatusCode::OK);
+        let proposal = |cidr| json!({"client_request_id":Uuid::new_v4(),"expected_version":0,"onsite_cidrs":[cidr],"offsite_mode":"readonly","reason":"Synthetic opt-in test"});
+        let blocked = call(
+            &app,
+            &token,
+            Method::PUT,
+            path,
+            proposal("127.0.0.1/32"),
+            peer,
+            &[],
+        )
+        .await;
+        assert_eq!(blocked.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            json_body(blocked).await["error"]["code"],
+            "network_policy_would_lock_out"
+        );
+        let saved = call(
+            &app,
+            &token,
+            Method::PUT,
+            path,
+            proposal("192.0.2.23/32"),
+            peer,
+            &[],
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(json_body(saved).await["data"]["policy"]["version"], 1);
+        let outside = call(
+            &app,
+            &token,
+            Method::POST,
+            workflow,
+            template(),
+            "192.0.2.24:44000",
+            &[],
+        )
+        .await;
+        assert_eq!(outside.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            json_body(outside).await["error"]["code"],
+            "network_read_only"
+        );
+    }
+}
+
+#[tokio::test]
 async fn external_client_cannot_create_clinical_templates_by_removing_or_spoofing_headers() {
     let app = app_without_network_policy().await;
     let (token, _, _) = login(app.clone(), "owner@hms.local").await;

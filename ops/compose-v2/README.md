@@ -258,7 +258,7 @@ actual ward and bed inventory before admitting patients.
 
 ### Enable writes at a new site
 
-An unconfigured network policy leaves the facility read-only. After provisioning,
+In production an unconfigured network policy leaves the facility read-only. After provisioning,
 follow the [access contract](../../docs/contracts/README.md#access-contract-rules).
 For a new site with no existing policy, replace the placeholders below with the
 installed facility code, approved client range, one retained request UUID and a

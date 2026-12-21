@@ -243,9 +243,11 @@ the migrated schema during code rollback.
 
 ## Trusted Network Access
 
-Apply migration `202610160012_facility_network_policy.sql`. Unconfigured
-facilities are read-only until an operator explicitly bootstraps reviewed onsite
-CIDRs. Runtime `HMS_TRUSTED_PROXY_CIDRS` defaults to empty; forwarding headers
+Apply migration `202610160012_facility_network_policy.sql`. In production an
+unconfigured facility is read-only until operator setup. Development, test and
+staging permit ordinary authorised writes from resolved connections until the
+first policy is published. Explicit policies apply in every environment.
+Runtime `HMS_TRUSTED_PROXY_CIDRS` defaults to empty; forwarding headers
 never establish trust without a matching real socket peer. The central route
 guard shares its resolved context with handlers and reads the current facility
 policy once per protected request. Credential freshness does not imply strong

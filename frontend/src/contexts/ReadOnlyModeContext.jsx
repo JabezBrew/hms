@@ -29,7 +29,7 @@ export function ReadOnlyModeProvider({ children, network }) {
       const canRead = confirmed && decision?.access_allowed === true;
       const isReadOnly = !canRead || decision?.read_only !== false;
       return { isReadOnly, isOffsite: decision?.classification === 'offsite', offsiteMode: decision?.mode || null,
-        readonlyMessage: decision?.reason === 'policy_unconfigured' ? 'Network policy is not configured. Workflow changes are unavailable.' : decision?.classification === 'unknown' ? 'This connection could not be verified. Workflow changes are unavailable.' : 'This connection has read-only access. Workflow changes are unavailable.',
+        readonlyMessage: !isReadOnly ? '' : decision?.reason === 'policy_unconfigured' ? 'Network policy is not configured. Workflow changes are unavailable.' : decision?.classification === 'unknown' ? 'This connection could not be verified. Workflow changes are unavailable.' : 'This connection has read-only access. Workflow changes are unavailable.',
         networkConfirmed: confirmed, networkDecision: decision, reauthRequired: decision?.reauth_required === true, requestReauthentication: network?.requestReauthentication,
         canRead, canWrite: () => canRead && !isReadOnly,
         canPerformAction: (action) => ['view', 'read', 'list', 'search'].includes(action) ? canRead : canRead && !isReadOnly };

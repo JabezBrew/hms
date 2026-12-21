@@ -1118,6 +1118,13 @@ impl AppState {
         self.inner.config.ops_auth_mode
     }
 
+    pub(crate) fn network_policy_is_optional(&self) -> bool {
+        matches!(
+            self.inner.config.environment.as_str(),
+            "development" | "test" | "staging"
+        )
+    }
+
     pub(crate) fn trusted_proxy_cidrs(&self) -> &hms_domain::network::NetworkRanges {
         &self.inner.config.trusted_proxy_cidrs
     }

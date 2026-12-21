@@ -62,7 +62,7 @@ for local development, staging, demo data, and performance data.
 ## Seed Modes
 
 - Baseline provisioning is controlled by HMS provisioning env.
-- Demo seeding uses `HMS_DEMO_SEED_PROFILE`.
+- Use the [five clinical cases](../../../docs/v2/rust-v2-demo-seed.md) for local demos. Set `HMS_ENV=development` and `HMS_DEMO_SEED_PROFILE=clinical` once on a fresh loopback Hospital database. The seed publishes no network policy. Development allows ordinary authorised work until an administrator publishes a policy.
 - Performance seeding uses `HMS_PERF_SEED_SCALE`.
 
 Do not treat `HMS_LOAD_DATA_SCALE` as the seed-size control; it is a load-run

@@ -1,0 +1,19 @@
+{
+  "first":"Nana Adwoa","last":"Sakyi","sex":"female","age_months":43,
+  "ward":"CHD","doctor":9,"nurse":25,
+  "encounters":[
+    {
+      "hours_ago":8,"checkout":303,"problem":"Acute watery diarrhoea with dehydration",
+      "observations":[[3,94,58,126,27,99,38.1],[122,96,60,114,24,99,37.6],[266,98,60,102,22,99,37.1]],
+      "notes":[
+        [8,"nurse","Paediatric triage • weight 14 kg","Mother reports six loose stools overnight and two vomits. Last wet nappy early this morning. Irritable on examination but settles with mother. Reaches for cup and drinks eagerly. Placed in observation area."],
+        [17,"doctor","Acute diarrhoea • assess hydration","One day of watery stools without blood or mucus. Vomitus non-bilious. Cousin at home had similar symptoms. No cough, dysuria, recent antibiotics or travel. Immunisations up to date by card.\n\nAlert but restless. Slightly sunken eyes, dry tongue, skin pinch returns slowly. Extremities warm with good pulse volume and capillary refill under two seconds. Abdomen soft, no focal tenderness or mass.\n\nAcute gastroenteritis with some dehydration. Supervised oral rehydration over four hours and replace ongoing losses. Check malaria film given fever and bedside glucose given poor intake. Record stools, vomits and urine."],
+        [128,"nurse","Oral fluid chart • midpoint","Taking frequent small cupfuls with mother. Drank 510 mL. One small watery stool, no further vomiting. More interactive. Glucose 5.2 mmol/L and malaria film negative, clinician informed."],
+        [271,"nurse","Four-hour reassessment","Completed 1,050 mL of ORS plus replacement after stool. Passed urine and ate some mashed yam. Playing with mother. Eyes no longer sunken, mouth moist. Mother demonstrated how to prepare the next sachet using the marked water bottle."],
+        [294,"doctor","Discharge from observation","Hydration restored. Pulse 102, warm peripheries, skin pinch returns promptly. No further fever, vomiting or blood in stool. Continue usual feeds and ORS after loose stools. Mother can describe return precautions including poor drinking, reduced urine, lethargy, persistent vomiting or blood in stool. Review tomorrow if still passing frequent stools."]
+      ],
+      "labs":[{"at":18,"reason":"Fever with reduced intake in a child","tests":{"MP":"0","RBG":"5.2"}}],
+      "drugs":[{"at":19,"name":"Oral rehydration salts","dose":"1,050 mL reconstituted solution","route":"oral","frequency":"over 4 hours under observation","days":1,"completed":true,"reason":"Initial rehydration at 14 kg"}]
+    }
+  ]
+}

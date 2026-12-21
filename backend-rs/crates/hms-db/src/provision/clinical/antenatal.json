@@ -1,0 +1,27 @@
+{
+  "first":"Mawusi","last":"Kpodo","sex":"female","age_months":341,
+  "ward":"MAT","doctor":7,"nurse":22,
+  "encounters":[
+    {
+      "hours_ago":678,"checkout":119,"problem":"Singleton pregnancy • antenatal supervision",
+      "observations":[[2,110,68,82,16,99,36.6]],
+      "notes":[
+        [10,"nurse","Transfer to antenatal clinic • 24+2 weeks","G2P1. Gestation from first trimester scan in maternal record book. Previous uncomplicated term vaginal birth. Reports daily movements. No bleeding, fluid loss or painful tightening. Weight 66.2 kg. Symphysis–fundal height 24 cm. Fetal heart 148/min, regular."],
+        [24,"doctor","First review at this facility","Moved to stay with sister. Booking results reviewed in hand-held record. No history of hypertension, diabetes or postpartum haemorrhage. No previous surgery. Taking antenatal supplements irregularly because of nausea. No pallor or oedema. Uterus non-tender, size matches dates. Check blood count and routine urine dipstick."],
+        [107,"doctor","Results and follow-up","Hb 11.6 g/dL. No protein or glucose on dipstick. Discussed taking supplements after the evening meal and returning with her record book in four weeks. Reviewed danger signs and where to attend out of hours."]
+      ],
+      "labs":[{"at":25,"reason":"Antenatal transfer • check haemoglobin and platelets","tests":{"FBC":"Hb 11.6 g/dL, MCV 84 fL, WBC 8.6 ×10⁹/L, platelets 236 ×10⁹/L"}},{"at":26,"reason":"Antenatal dipstick","tests":{"URE":"Protein negative, glucose negative, nitrite negative"}}],
+      "drugs":[{"at":101,"name":"Iron and folic acid","dose":"60 mg elemental iron + 400 micrograms folic acid","route":"oral","frequency":"once daily","days":56,"reason":"Routine antenatal supplementation"}]
+    },
+    {
+      "hours_ago":6,"checkout":116,
+      "observations":[[3,138,86,86,17,99,36.7],[23,122,76,80,16,99,36.7]],
+      "notes":[
+        [26,"nurse","Antenatal contact • 28+2 weeks","Arrived after a brisk walk from the station. Initial pressure above her usual reading. Repeated seated after rest with appropriate cuff, 122/76. Good fetal movements. Fundal height 28 cm. Fetal heart 144/min. Reports mild ankle swelling after standing at work."],
+        [37,"doctor","Review of dependent ankle swelling","Swelling symmetrical and gone by morning. No headache, visual disturbance, epigastric pain, breathlessness or calf pain. Trace bilateral ankle oedema only. Calves non-tender. Uterus relaxed. Normotensive on repeat. Check urine protein today."],
+        [109,"doctor","Urine reviewed • antenatal plan","No proteinuria. Findings reassuring today. Tolerates evening supplements. Advised to report persistent headache, visual symptoms, upper abdominal pain, sudden swelling, bleeding or reduced movements immediately. Repeat BP at clinic next week. Sister identified as transport contact for delivery."]
+      ],
+      "labs":[{"at":38,"reason":"New ankle swelling in pregnancy • urine protein","tests":{"URE":"Protein negative, blood negative, glucose negative"}}]
+    }
+  ]
+}

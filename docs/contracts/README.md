@@ -124,6 +124,16 @@ returning or mutating data.
 Access behavior belongs in `hms-access` and request context guards. It should be
 covered through tests that call the same Interface production code uses.
 
+For `HMS_ENV=development`, `test` or `staging`, an authenticated request with
+a resolved client and a confirmed empty facility policy receives classification
+`unrestricted`, `policy_version: 0`, `mode: null`, `reason: policy_unconfigured`
+and `read_only: false`. This permits ordinary authorised writes and lets an
+authorised administrator publish the first policy after credential confirmation
+and a connection check. It grants no onsite identity. Production and unknown
+environments retain the read-only default and require operator bootstrap.
+Policy lookup failures never establish version zero. Published policies are
+enforced in every environment.
+
 Protected business and rich-read transactions retain the exact server-resolved
 network-policy version through result construction and commit. An absent
 version-zero policy may acquire its unchanged readonly sentinel; configured

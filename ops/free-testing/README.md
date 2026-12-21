@@ -197,11 +197,12 @@ Do not add a Worker/CDN/alternate ingress that changes this chain without
 reviewing and retesting provenance. An SSH local forward exposes the forwarding
 endpoint, not the operator's original Tailscale address.
 
-Facility onsite CIDRs are a separate, explicitly bootstrapped policy. Container
-proxy addresses are never facility onsite defaults. An unconfigured policy or
-unknown connection permits no clinical writes, even with fresh credentials.
-Publish the initial policy through the reviewed operator CLI before expecting
-write access; do not widen onsite ranges to make a smoke test pass.
+Staging defaults to network restrictions off until the first facility policy is
+published. A verified connection can perform ordinary actions allowed by the
+user's permissions. Unknown connections remain read-only. Administrators can
+opt in through Settings → Network access. Published policies remain enforced
+on upgrades. Container proxy addresses are never facility onsite defaults.
+Production requires operator bootstrap before clinical writes.
 
 For bootstrap or an operator recovery, prepare a private review-reason file and
 retain one UUID with the exact original options. Read the current policy version

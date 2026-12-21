@@ -36,11 +36,14 @@ pub async fn settings(
 ) -> Result<ObjectResponse<NetworkPolicySettings>, ApiError> {
     admin(&ctx.context)?;
     let current_access = ctx.network.decision;
-    let can_update = ctx.network.policy.configured
-        && current_access.classification != NetworkClassification::Unknown
-        && current_access.access_allowed
-        && (current_access.classification == NetworkClassification::Onsite
-            || current_access.mode == Some(NetworkOffsiteMode::FreshReauth));
+    let can_update = current_access.access_allowed
+        && match current_access.classification {
+            NetworkClassification::Unrestricted | NetworkClassification::Onsite => true,
+            NetworkClassification::Offsite => {
+                current_access.mode == Some(NetworkOffsiteMode::FreshReauth)
+            }
+            NetworkClassification::Unknown => false,
+        };
     Ok(object(NetworkPolicySettings {
         policy: ctx.network.policy,
         current_access,

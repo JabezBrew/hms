@@ -38,10 +38,38 @@ async fn main() -> anyhow::Result<()> {
         .map(parse_profile)
         .transpose()?
         .unwrap_or(DeploymentProfile::Hospital);
+    let performance_seed_scale = performance_seed_scale_from_env()?;
+    let demo_seed_profile = demo_seed_profile_from_env()?;
+    if demo_seed_profile == Some(DemoSeedProfile::Clinical)
+        && (env::var("HMS_ENV").as_deref() != Ok("development")
+            || performance_seed_scale.is_some()
+            || profile != DeploymentProfile::Hospital)
+    {
+        bail!("clinical demo requires an isolated development hospital without performance data");
+    }
+    if demo_seed_profile == Some(DemoSeedProfile::Clinical) {
+        // Check the effective SQLx host, including overrides, before any migration.
+        let options = database_url
+            .parse::<sqlx::postgres::PgConnectOptions>()
+            .map_err(|_| anyhow::anyhow!("Invalid clinical demo database target"))?;
+        if options.get_socket().is_some()
+            || !matches!(options.get_host(), "127.0.0.1" | "::1" | "localhost")
+        {
+            bail!("clinical demo requires a loopback database");
+        }
+    }
     let pool = hms_db::pool::connect_with_max_connections(&database_url, max_connections).await?;
 
     hms_db::migrate::run(&pool).await?;
     hms_db::schema_compatibility::require_runtime_schema(&pool).await?;
+
+    if demo_seed_profile == Some(DemoSeedProfile::Clinical)
+        && sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM facilities)")
+            .fetch_one(&pool)
+            .await?
+    {
+        bail!("clinical demo requires a fresh database");
+    }
 
     let baseline = baseline_from_env(profile)?;
     let provision_baseline_requested = env::var("HMS_PROVISION_BASELINE")
@@ -50,8 +78,6 @@ async fn main() -> anyhow::Result<()> {
         .map(|value| parse_bool(value, "HMS_PROVISION_BASELINE"))
         .transpose()?
         .unwrap_or(false);
-    let performance_seed_scale = performance_seed_scale_from_env()?;
-    let demo_seed_profile = demo_seed_profile_from_env()?;
     let search_rebuild_facility_id = search_rebuild_facility_scope(
         provision_baseline_requested,
         performance_seed_scale,
@@ -187,7 +213,17 @@ fn demo_seed_profile_from_env() -> anyhow::Result<Option<DemoSeedProfile>> {
         .map(|value| parse_bool(value, "HMS_SEED_DEMO_DATA"))
         .transpose()?
         .unwrap_or(false);
-    Ok(seed_demo_data.then_some(DemoSeedProfile::Smoke))
+    let default = if env::var("HMS_ENV").as_deref() == Ok("development")
+        && env::var("HMS_DEPLOYMENT_PROFILE")
+            .unwrap_or_else(|_| "hospital".into())
+            .trim()
+            == "hospital"
+    {
+        DemoSeedProfile::Clinical
+    } else {
+        DemoSeedProfile::Smoke
+    };
+    Ok(seed_demo_data.then_some(default))
 }
 
 fn performance_seed_is_forbidden(

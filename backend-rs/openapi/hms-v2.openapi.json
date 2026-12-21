@@ -32121,6 +32121,7 @@
       },
       "NetworkClassification": {
         "enum": [
+          "unrestricted",
           "onsite",
           "offsite",
           "unknown"

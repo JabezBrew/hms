@@ -1,0 +1,36 @@
+{
+  "first":"Akosua","last":"Bediako","sex":"female","age_months":703,
+  "ward":"MEDA","doctor":1,"nurse":13,
+  "allergy":["Diclofenac","Generalised urticaria within an hour of taking a tablet","moderate"],
+  "encounters":[
+    {
+      "hours_ago": 728, "checkout": 107, "problem":"Essential hypertension",
+      "observations":[[3,152,94,78,16,98,36.6],[14,146,90,76,16,98,36.6]],
+      "notes":[
+        [16,"doctor","Hypertension clinic • transfer of care","Brought her previous clinic card. On amlodipine for three years. Missed four doses while travelling for a funeral. No headache, chest discomfort or breathlessness. Walks uphill to the market without stopping.\n\nRepeat BP after rest 146/90. Pulse regular, apex not displaced. Chest clear. No ankle swelling. Check renal function and urine protein before deciding on a second agent."],
+        [96,"doctor","Results and medication reconciliation","Creatinine 76 µmol/L. Dipstick negative for protein and blood. Agreed to keep a spare strip in her travelling bag and bring a week's home readings to review in six weeks. Continue the current dose."]
+      ],
+      "labs":[
+        {"at":19,"reason":"Hypertension review • renal baseline","tests":{"CRE":"76"}},
+        {"at":20,"reason":"Screen for proteinuria","tests":{"URE":"Protein negative, blood negative, glucose negative"}}
+      ],
+      "drugs":[{"at":94,"name":"Amlodipine","dose":"5 mg","route":"oral","frequency":"once daily","days":60,"reason":"Hypertension"}]
+    },
+    {
+      "hours_ago": 26, "bed":4, "problem":"Right lower lobe community-acquired pneumonia",
+      "task":["Check saturation on room air after mobilisation","Walk with her to the washroom if comfortable. Document breathlessness and recovery saturation. Call the medical team for recurrent oxygen requirement or increased work of breathing."],
+      "observations":[[2,122,74,112,28,91,38.6],[25,120,72,106,25,96,38.4],[120,124,76,102,24,96,38.1],[360,122,74,96,22,97,37.8],[600,126,72,90,21,96,37.5],[840,128,76,88,20,96,37.3],[1080,128,78,86,20,96,37.2],[1320,130,76,84,19,95,37.0],[1520,128,74,82,18,96,36.9]],
+      "notes":[
+        [8,"nurse","Arrival from emergency unit","Arrived sitting upright, coughing up yellow sputum. SpO₂ 91% in air with RR 28. Alert and answering appropriately. Commenced nasal oxygen at 2 L/min and informed admitting doctor. Red allergy band applied after confirming reaction to diclofenac."],
+        [23,"doctor","Medical admission • fever and right-sided chest pain","Four days of productive cough and chills. Since yesterday has had sharp pain below the right breast on coughing or taking a deep breath. Had to stop twice on the walk from the taxi today. No haemoptysis, orthopnoea, leg swelling, recent immobilisation or preceding weight loss. Never smoked. Hypertension on amlodipine. No recent antibiotics.\n\nFebrile, speaking in sentences on oxygen. Trachea central. Reduced expansion and dullness with bronchial breathing and coarse inspiratory crackles at the right base. Heart sounds normal, JVP not elevated. Calves soft and symmetrical.\n\nLikely focal pneumonia with hypoxaemia. Consider a parapneumonic effusion. Request PA chest film, FBC, CRP and creatinine. Admit for oxygen and close observation. Able to swallow and retain oral medication."],
+        [48,"doctor","Chest film reviewed at bedside","Right basal air-space opacity with air bronchograms. Costophrenic angle remains visible. No pneumothorax. Start oral amoxicillin now. Monitor oxygen requirement, respiratory rate and oral intake. Review sooner if hypotensive or confused."],
+        [109,"doctor","Admission bloods","Neutrophilic leucocytosis with CRP 112 mg/L supports the clinical impression. Creatinine 82 µmol/L against 76 at clinic. First antibiotic dose given. Drinking independently. Daughter updated with her agreement."],
+        [615,"nurse","Evening review • breathing easier","Ate half her supper and has been to the commode with assistance. Pain now only on coughing. Reduced flow to 1 L/min after review. SpO₂ 96% on repeat. No rash or vomiting after the second dose."],
+        [1328,"nurse","Trial off oxygen","Maintained 95% in air at rest for 30 minutes. Walked a few steps to the chair. Still a little winded on standing but settled without restarting oxygen."],
+        [1548,"doctor","Day 2 • reassess oxygen need","Slept propped on one pillow. Sputum less copious. No further chills. Now 96% on air at rest, RR 18, afebrile. Fewer right basal crackles and no new dullness. Taking medication reliably.\n\nImproving. Continue oral treatment. Check walking saturation before considering discharge. Discuss return for breathlessness, confusion or recurrent fever. Review persistent symptoms and need for interval imaging at follow-up."]
+      ],
+      "labs":[{"at":24,"reason":"Focal chest signs with new oxygen requirement. Assess inflammatory response and renal function.","tests":{"FBC":"Hb 12.4 g/dL, WBC 15.8 ×10⁹/L, neutrophils 13.5 ×10⁹/L, platelets 284 ×10⁹/L","CRE":"82","CRP":"112"}}],
+      "drugs":[{"at":49,"name":"Amoxicillin","dose":"500 mg","route":"oral","frequency":"every 8 hours","days":5,"reason":"Community-acquired pneumonia","given":[55,535,1015,1495]}]
+    }
+  ]
+}

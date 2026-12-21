@@ -3,7 +3,7 @@ import { configureV2ApiClient, getV2ClientScopeKey, v2Request, __resetV2ApiClien
 import { waitForNetworkWriteAccess } from '@/lib/api/v2/networkAccessGuard';
 import { bindModeledNetworkGuard as bindNetworkAccessGuard } from '@/tests/networkClockModel';
 import { writeChallenge } from '@/tests/writeChallenge';
-import { networkDecision } from './fixtures';
+import { networkDecision, unrestrictedDecision } from './fixtures';
 import { webcrypto } from 'node:crypto';
 
 const originalFetch = globalThis.fetch; const originalRuntime = window.__HMS_RUNTIME_CONFIG__; let token;
@@ -46,4 +46,12 @@ describe('real fetch boundary network write preflight', () => {
     if (failure === 'network') rejectRefresh(new TypeError('Synthetic connection lost')); else finishRefresh(new Response(JSON.stringify({ error: { code: 'unauthorized' } }), { status: 401, headers: { 'content-type': 'application/json' } }));
     await expect(pending).resolves.toMatchObject({ status: 403, data: { error: { code: 'request_scope_changed' } } }); expect(failed).not.toHaveBeenCalled(); expect(token).toBe('synthetic-account-B'); expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
+});
+
+it('permits ordinary writes until the server reports a published read-only policy', async () => {
+  const lease = bind(unrestrictedDecision);
+  await post('/api/v2/clinical/prescriptions');
+  lease.update({ confirmed: true, decision: { ...networkDecision, classification: 'offsite', read_only: true, reason: 'offsite_readonly' } });
+  await expect(post('/api/v2/clinical/prescriptions')).rejects.toMatchObject({ status: 403 });
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 });

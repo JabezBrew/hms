@@ -256,9 +256,14 @@ pub(crate) async fn app_with_expiry_wait() -> TestApp {
     app_with_config(config, database).await
 }
 
-/// Fresh migrated/provisioned instance with no facility network policy at all.
+/// Exercise the production fail-closed default without publishing a policy.
 pub(crate) async fn app_without_network_policy() -> TestApp {
-    let (config, database) = hospital_app_database();
+    unconfigured_app_in("production").await
+}
+
+pub(crate) async fn unconfigured_app_in(environment: &str) -> TestApp {
+    let (mut config, database) = hospital_app_database();
+    config.environment = environment.to_owned();
     let state = AppState::new(config).await.unwrap();
     TestApp::new(build_app(state.clone()), state, database)
 }

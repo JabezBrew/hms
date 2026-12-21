@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureV2ApiClient, __resetV2ApiClientForTests } from '@/lib/api/v2/client';
-import { networkApi } from '../api';
-import { candidatePreview, networkDecision, networkPolicy } from './fixtures';
+import { confirmedNetworkDecision, networkApi } from '../api';
+import { candidatePreview, networkDecision, networkPolicy, unrestrictedDecision } from './fixtures';
 import { fixtureClock, token as authToken } from '@/features/auth/__tests__/fixtures';
 
 const originalFetch = globalThis.fetch; const originalRuntime = window.__HMS_RUNTIME_CONFIG__; let bearer;
@@ -23,4 +23,13 @@ describe('actual generated network access operations', () => {
   it('distinguishes typed conflicts from generic unconfirmed writes and preserves cancelled reads', async () => {
     globalThis.fetch.mockResolvedValueOnce(json({ error: { code: 'network_policy_write_unconfirmed', message: 'Unconfirmed' } }, 409)); await expect(networkApi.save(payload)).rejects.toMatchObject({ name: 'NetworkPolicyUnconfirmedError' }); globalThis.fetch.mockResolvedValueOnce(json({ error: { code: 'network_policy_version_conflict', message: 'Reload policy' } }, 409)); await expect(networkApi.save(payload)).rejects.toMatchObject({ status: 409 }); globalThis.fetch.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError')); await expect(networkApi.current()).rejects.toMatchObject({ name: 'AbortError' });
   });
+});
+
+it('requires a complete server decision before accepting an unrestricted connection', () => {
+  expect(confirmedNetworkDecision(unrestrictedDecision)).toEqual(unrestrictedDecision);
+  for (const change of [{ policy_version: null }, { policy_version: 1 }, { classification: 'onsite' },
+    { provenance: 'unknown' }, { read_only: true }, { mode: 'deny' }, { reason: 'client_unknown' }]) {
+    expect(() => confirmedNetworkDecision({ ...unrestrictedDecision, ...change })).toThrow();
+  }
+  expect(() => confirmedNetworkDecision(unrestrictedDecision, { candidate: true })).toThrow();
 });

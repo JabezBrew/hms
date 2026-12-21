@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
+import { hasNetworkDecision } from '@/shared/lib/networkPolicy';
 import { networkClockCurrent } from '@/lib/api/v2/networkAccessGuard';
 import { appointmentKeys } from '../hooks/useAppointmentQueries';
 import { seriesApi } from './api';
@@ -22,8 +23,7 @@ export const hasFreshSeriesRead = (query) => query.isFetchedAfterMount && !query
 export function canWriteSeriesOnNetwork(network) {
   const decision = network?.networkDecision;
   return network?.networkConfirmed === true && network.canWrite()
-    && ['onsite', 'offsite'].includes(decision?.classification)
-    && Number.isSafeInteger(decision.policy_version) && networkClockCurrent(decision);
+    && hasNetworkDecision(decision) && networkClockCurrent(decision);
 }
 export function useAppointmentSeries(id) {
   return useQuery({ queryKey: seriesKeys.detail(id), queryFn: ({ signal }) => seriesApi.get(id, { signal }), enabled: Boolean(id), retry: false, staleTime: 0, refetchOnMount: 'always' });

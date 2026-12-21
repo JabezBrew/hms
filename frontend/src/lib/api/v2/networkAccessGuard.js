@@ -1,3 +1,4 @@
+import { hasNetworkDecision } from '@/shared/lib/networkPolicy';
 import { apiErrorFromEnvelope } from './errors';
 import { invalidateWriteRecoveryReads } from './writeUncertainty';
 import { invalidateServerClockReads, serverClock } from '@/shared/lib/serverClock';
@@ -38,7 +39,7 @@ function writeError(code = 'network_access_unconfirmed') { return apiErrorFromEn
 export function networkClockCurrent(value) { const clock = serverClock(value); return Boolean(clock && clock.tokenRemaining() > 0 && (!(value.classification === 'offsite' && value.mode === 'fresh_reauth') || clock.remaining(value.reauth_expires_at) > 0)); }
 function freshWritable(binding) {
   const value = binding?.decision;
-  if (!binding?.confirmed || !value?.access_allowed || value.read_only || value.classification === 'unknown' || value.policy_version === null) return false;
+  if (!binding?.confirmed || !value?.access_allowed || value.read_only || !hasNetworkDecision(value)) return false;
   return networkClockCurrent(value);
 }
 export function bindNetworkAccessGuard({ transportScope, authorityScope, principal, readOwnerValue = null }) {
@@ -52,7 +53,7 @@ export const currentNetworkPrincipal = () => active?.principal || null;
 export function currentConfirmedNetworkDecision(transportScope, authorityScope) {
   if (!active?.confirmed || active.transportScope !== transportScope || active.authorityScope !== authorityScope) return null;
   const value = active.decision;
-  if (!value?.access_allowed || value.classification === 'unknown' || value.policy_version === null) return null;
+  if (!value?.access_allowed || !hasNetworkDecision(value)) return null;
   if (!networkClockCurrent(value)) return null;
   return value;
 }

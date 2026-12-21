@@ -9,8 +9,9 @@ Contracts: `GET /auth/network-access`, `GET /admin/network-policy`,
 
 The Rust contract separates ordinary current-request status from privileged
 facility network configuration. Ordinary status does not disclose addresses or
-CIDR ranges. Operator bootstrap and trusted-proxy transport configuration are
-not browser features.
+CIDR ranges. When the server returns `unrestricted` and `can_update`, the
+administrator can review and publish the first policy from version zero.
+Production bootstrap and trusted-proxy configuration remain operator tasks.
 
 The editor requires a fresh same-account/facility/profile credential confirmation,
 server preview of canonical candidate networks and an explicit publication.

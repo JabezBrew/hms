@@ -242,6 +242,7 @@ impl AccessSubject for AuthUser {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OffsiteState {
+    Unrestricted,
     Onsite,
     OffsiteReadOnly,
     OffsiteFreshReauth,

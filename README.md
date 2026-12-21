@@ -60,6 +60,10 @@ docker compose up -d postgres redis
 
 ### 2. Run the Rust API
 
+For local demonstrations, provision the [five clinical cases](docs/v2/rust-v2-demo-seed.md)
+once on a fresh, isolated development database. Reuse that database on restart
+to preserve work done during testing.
+
 ```bash
 cd backend-rs
 cargo test --workspace        # runs fmt-gated unit + contract + db tests

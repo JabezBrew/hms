@@ -82,6 +82,8 @@ pub enum NetworkOffsiteMode {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkClassification {
+    /// No facility policy has been published in an opt-in environment.
+    Unrestricted,
     Onsite,
     Offsite,
     Unknown,

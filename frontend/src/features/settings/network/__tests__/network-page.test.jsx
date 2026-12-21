@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import NetworkPolicyPage from '../NetworkPolicyPage';
 import { networkApi } from '../api';
 import { networkKeys } from '../hooks';
-import { networkDecision as rawNetworkDecision, networkPolicy, networkUser } from './fixtures';
+import { networkDecision as rawNetworkDecision, networkPolicy, networkUser, unrestrictedDecision } from './fixtures';
 import { networkAccessScope } from '../model';
 import { getV2ClientScopeKey } from '@/lib/api/v2/client';
 
@@ -26,3 +26,16 @@ it('never requests policy data or offers operator bootstrap without the right au
 it('shows operator-only setup on the first unconfigured read', async () => { networkApi.policy.mockResolvedValueOnce({ policy: { ...networkPolicy, configured: false, version: 0, onsite_cidrs: [] }, current_access: modelNetworkBudget({ ...networkDecision, policy_version: null, reason: 'policy_unconfigured', read_only: true }), can_update: false }); render(tree()); await screen.findByText('Operator setup required'); expect(screen.queryByLabelText('Approved onsite networks')).not.toBeInTheDocument(); expect(networkApi.preview).not.toHaveBeenCalled(); });
 it('unmounts a copied draft immediately after same-profile capability loss', async () => { const view = render(tree()); const input = await screen.findByLabelText('Reason for this policy version'); fireEvent.change(input, { target: { value: 'Synthetic copied draft' } }); const button = screen.getByRole('button', { name: 'Check current connection' }); view.rerender(tree({ ...networkUser, adminAccess: { capabilities: [] } })); expect(screen.getByText('Network administration access required')).toBeInTheDocument(); expect(screen.queryByLabelText('Reason for this policy version')).not.toBeInTheDocument(); fireEvent.click(button); expect(networkApi.preview).not.toHaveBeenCalled(); expect(networkApi.save).not.toHaveBeenCalled(); });
 it('does not reuse cached policy until a fresh authoritative mount read succeeds', async () => { client.setQueryData(networkKeys.policy(networkAccessScope(networkUser, getV2ClientScopeKey())), { policy: networkPolicy, current_access: networkDecision, can_update: true }); let finish; networkApi.policy.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })); render(tree()); await waitFor(() => expect(networkApi.policy).toHaveBeenCalledTimes(1)); expect(screen.queryByLabelText('Approved onsite networks')).not.toBeInTheDocument(); finish({ policy: networkPolicy, current_access: networkDecision, can_update: true }); await screen.findByLabelText('Approved onsite networks'); });
+
+it('lets an authorised administrator review the first policy without enabling it on page load', async () => {
+  networkApi.policy.mockResolvedValueOnce({
+    policy: { ...networkPolicy, configured: false, version: 0, onsite_cidrs: [] },
+    current_access: modelNetworkBudget(unrestrictedDecision), can_update: true,
+  });
+  render(tree());
+  await screen.findByText('Network restrictions are off');
+  expect(screen.getByLabelText('Approved onsite networks')).toHaveValue('');
+  expect(screen.queryByText('Operator setup required')).not.toBeInTheDocument();
+  expect(networkApi.preview).not.toHaveBeenCalled();
+  expect(networkApi.save).not.toHaveBeenCalled();
+});

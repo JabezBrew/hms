@@ -1,0 +1,37 @@
+{
+  "first":"Kwabena","last":"Ampadu","sex":"male","age_months":657,
+  "ward":"MEDB","doctor":2,"nurse":15,
+  "encounters":[
+    {
+      "hours_ago":2353,"checkout":126,"problem":"Type 2 diabetes mellitus",
+      "observations":[[4,136,84,80,17,98,36.6]],
+      "notes":[
+        [17,"doctor","Diabetes clinic • nocturia and interrupted treatment","Diagnosed four years ago. Up three times most nights to pass urine over the last month. No dysuria, weight loss, vomiting or visual change. Stopped metformin six weeks ago after loose stools on the higher dose. Drives long routes and often eats the first meal at noon. No other regular medicines.\n\nWeight 84 kg. Hydrated. Pedal pulses palpable, monofilament sensation intact at all sites, no ulcers. Check fasting glucose, HbA1c, creatinine and urine for glucose and ketones."],
+        [102,"doctor","Review after phlebotomy","Fasting glucose 10.8 mmol/L, HbA1c 8.8%. Urine glucose 2+ without ketones. Creatinine 88 µmol/L. Agreed to restart metformin at the lower dose with meals, with an early tolerance check. He will keep a record of fasting readings and arrange retinal screening."],
+        [117,"nurse","Meter technique","Used his own meter under supervision. Had been applying blood to the top of the strip. Repeated correctly using the edge and recorded reading in his book. Discussed taking water instead of sweetened drinks on the road."]
+      ],
+      "labs":[{"at":18,"reason":"Polyuria after stopping treatment. Fasting sample.","tests":{"FBS":"10.8","HBA1C":"8.8","CRE":"88"}},{"at":20,"reason":"Polyuria • assess ketones and glucose","tests":{"URE":"Glucose 2+, ketones negative, protein negative, nitrite negative"}}],
+      "drugs":[{"at":104,"name":"Metformin","dose":"500 mg","route":"oral","frequency":"twice daily with meals","days":14,"reason":"Restart at tolerated dose after gastrointestinal adverse effects"}]
+    },
+    {
+      "hours_ago":2017,"checkout":44,
+      "observations":[[4,130,80,76,16,99,36.7]],
+      "notes":[
+        [14,"nurse","Two-week check","Seven fasting readings recorded, range 7.6–9.4 mmol/L. No low readings. Brought blister pack and has two tablets left."],
+        [35,"doctor","Medication tolerance review","Loose stool on the first day only. Taking both doses with meals. Nocturia down to once nightly. Continue at the tolerated dose. Repeat HbA1c after three months and review his driving schedule before any further treatment change."]
+      ],
+      "labs":[],
+      "drugs":[{"at":32,"name":"Metformin","dose":"500 mg","route":"oral","frequency":"twice daily with meals","days":84,"reason":"Type 2 diabetes • tolerated on rechallenge"}]
+    },
+    {
+      "hours_ago":5,"checkout":122,
+      "observations":[[3,128,78,74,16,99,36.5]],
+      "notes":[
+        [19,"doctor","Three-month review • home readings improved","Fasting log now mostly 6.5–7.8 mmol/L. No urgency to pass urine at night. Missed two evening doses while away. No diarrhoea or symptomatic lows. Weight 81.5 kg. Footwear fits well and no skin breaks. Retinal appointment still outstanding."],
+        [111,"doctor","Result discussion and shared plan","HbA1c down from 8.8% to 7.3%, fasting glucose 7.1 mmol/L. Discussed residual elevation and previous intolerance. He prefers to continue the current dose while working on meal timing. Review in three months with log. Arrange urine albumin assessment and follow up retinal booking."]
+      ],
+      "labs":[{"at":21,"reason":"Evaluate response after resuming metformin","tests":{"FBS":"7.1","HBA1C":"7.3"}},{"at":109,"reason":"Next clinic review in three months • collect fasting sample before visit","tests":{"FBS":null,"HBA1C":null}}],
+      "drugs":[{"at":106,"name":"Metformin","dose":"500 mg","route":"oral","frequency":"twice daily with meals","days":90,"reason":"Maintenance treatment following improvement in glycaemia"}]
+    }
+  ]
+}
