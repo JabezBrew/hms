@@ -47,8 +47,11 @@ function useUnreadInbox(enabled, open, scope) {
     ...options, enabled: enabled && open, queryKey: [...inboxKeys.list(unreadPreviewParams), scope],
   });
   const error = enabled && (count.error || (open && preview.error));
+  // A closed preview can still hold rows from before a mark-read receipt.
+  // A confirmed empty count takes precedence while that preview refreshes.
+  const hasUnread = count.isSuccess && count.data.unread > 0;
   return {
-    rows: enabled && !error ? (preview.data?.results ?? []).filter(row => !row.is_read) : [],
+    rows: enabled && !error && hasUnread ? (preview.data?.results ?? []).filter(row => !row.is_read) : [],
     total: enabled && !count.isError ? count.data?.unread ?? 0 : 0,
     loading: enabled && (count.isLoading || preview.isLoading),
     error,

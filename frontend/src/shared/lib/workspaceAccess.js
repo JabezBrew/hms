@@ -96,7 +96,9 @@ export function canAccessPath(user, path) {
       if (section === 'create') return has('patient.create')
       return detail !== 'edit' || has('patient.update')
     case 'appointments':
-      if (!intake && section !== 'services') return false
+      // A cross-trained scheduler may have an independent appointment grant
+      // without a patient registry or clinical workspace.
+      if (role === ROLES.ADMIN && !chart && section !== 'services') return false
       return section === 'create' || section === 'new' || detail === 'edit' ? canManageAppointments(user) : canReadAppointments(user)
     case 'practitioner-availability':
     case 'schedules': return canReadAppointments(user)

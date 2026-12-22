@@ -15,7 +15,7 @@ it('passes the actual selected historical admission and never substitutes curren
 it('opens actual selected-case MAR rather than a different current stay or encounter ID', () => {
   const open = vi.fn(); const set = vi.fn(); const { result, rerender } = renderHook((props) => useChronicleWorkspaceActions({ openChronicleWorkspace: open, setRequestedTreatmentSheetAdmissionId: set, rustV2ActiveAdmissionId: otherCaseId, activeEncounter: { id: 'synthetic-encounter' }, chartContextAdmissionId: caseId, ...props }));
   act(() => result.current.handleViewMedicationCourses()); expect(open).toHaveBeenCalledWith('medicationCourses');
-  act(() => result.current.workspaceContext.onReviewSelectedAdmissionMar()); expect(set).toHaveBeenCalledWith(caseId); expect(open).toHaveBeenLastCalledWith('treatmentSheet');
+  act(() => result.current.workspaceContext.onReviewSelectedAdmissionMar()); expect(set).toHaveBeenCalledWith(caseId); expect(open).toHaveBeenLastCalledWith('treatmentSheet', { courseAdmissionId: caseId });
   open.mockClear(); set.mockClear(); rerender({ isAllVisitsScope: true }); act(() => result.current.handleViewSelectedAdmissionMar()); expect(set).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled();
 });
 it('exposes medication courses for a selected historical stay without requiring an active-stay badge', async () => {

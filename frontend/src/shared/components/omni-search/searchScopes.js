@@ -100,6 +100,10 @@ export function searchScopes({ user, isAdmin, isClinical, sessionFeatures, deplo
     if (scope.id === 'staff') return sessionFeatures === undefined ? isAdmin : canAccessPath(user, '/staff')
     if (sessionFeatures === undefined) return true
     if (scope.permission && !userHasCapability(user, scope.permission)) return false
+    // An independent scheduling grant opens the booking workspace. It does
+    // not add patient bookings to every department's global search.
+    if (recordPaths[scope.id] === '/appointments' && !canAccessPath(user, '/dashboards/reception')
+      && !canAccessPath(user, '/patients/:id/chronicle')) return false
     if (recordPaths[scope.id]) return canAccessPath(user, recordPaths[scope.id])
     // Rust visit results open the clinic waiting room, which requires outpatient access.
     if (scope.id !== 'visits') return true

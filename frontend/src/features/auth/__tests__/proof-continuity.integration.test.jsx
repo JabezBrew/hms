@@ -10,7 +10,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { queryClient } from '@/lib/react-query';
 import { BreadcrumbProvider } from '@/components/layout/PageBreadcrumb';
 import ChronicleWorkspaceHost from '@/features/patients/components/ChronicleWorkspaceHost';
-import { ChronicleClinicalPermissionsContext } from '@/features/patients/chronicle/clinicalPermissions';
+import { ChronicleClinicalPermissionsContext, chronicleNursingAccess } from '@/features/patients/chronicle/clinicalPermissions';
 import { NetworkAccessBoundary } from '@/features/settings/network/NetworkAccessBoundary';
 import { FactorLogin } from '../FactorLogin';
 import { __resetV2ApiClientForTests, getV2ClientScopeKey, performV2TokenRefresh, v2Request } from '@/lib/api/v2/session';
@@ -40,7 +40,7 @@ function Harness({ workspace }) {
   return <><button onClick={() => auth.login('synthetic@example.test', 'Synthetic password').catch(() => {})}>Begin test sign-in</button>
     <button onClick={() => auth.reauthenticate(auth.user.email, 'Synthetic password confirmation', 'HMS').catch(() => {})}>Verify current identity</button>
     <button onClick={() => setWorkspace(workspace)}>Reopen test workspace</button>
-    {!auth.user ? <FactorLogin /> : <NetworkAccessBoundary><p>Synthetic authorized clinical page</p><ChronicleClinicalPermissionsContext.Provider value={proof}><ChronicleWorkspaceHost activeWorkspace={activeWorkspace} workspaceContext={{ patient: { id: patientId, name: 'Synthetic patient', local_data: { id: patientId, medical_record_number: 'SYNTHETIC MRN' } }, patientId, selectedAdmissionId: caseId, selectedEncounter: null, requestedAdvisoryCaseId: caseId, clinicalPermissions: proof, onClose: () => setWorkspace(null) }} /></ChronicleClinicalPermissionsContext.Provider></NetworkAccessBoundary>}</>;
+    {!auth.user ? <FactorLogin /> : <NetworkAccessBoundary><p>Synthetic authorized clinical page</p><ChronicleClinicalPermissionsContext.Provider value={proof}><ChronicleWorkspaceHost activeWorkspace={activeWorkspace} workspaceContext={{ ...chronicleNursingAccess(auth.user, proof), patient: { id: patientId, name: 'Synthetic patient', local_data: { id: patientId, medical_record_number: 'SYNTHETIC MRN' } }, patientId, selectedAdmissionId: caseId, selectedEncounter: null, requestedAdvisoryCaseId: caseId, clinicalPermissions: proof, onClose: () => setWorkspace(null) }} /></ChronicleClinicalPermissionsContext.Provider></NetworkAccessBoundary>}</>;
 }
 async function mount(workspace = 'note') {
   render(<QueryClientProvider client={queryClient}><MemoryRouter><HelmetProvider><BreadcrumbProvider><AuthProvider><Harness workspace={workspace} /></AuthProvider></BreadcrumbProvider></HelmetProvider></MemoryRouter></QueryClientProvider>);

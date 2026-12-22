@@ -32,8 +32,7 @@ import { useRestrictedConsultationEntry } from '@/features/referrals/consultatio
 import { clearPatientNoteDrafts } from '@/features/clinical-notes/noteDraftSession';
 import { useChronicleWorkspaceVisit } from '../chronicle/useChronicleWorkspaceVisit';
 import { chronicleWriteTarget } from '../chronicle/chronicleWriteTarget';
-import { userHasCapability } from '@/shared/lib/access';
-import { chronicleClinicalPermissions } from '@/features/patients/chronicle/clinicalPermissions';
+import { chronicleClinicalPermissions, chronicleNursingAccess } from '@/features/patients/chronicle/clinicalPermissions';
 
 const ChronicleConsultationPreparation = lazy(() => import('@/features/referrals/consultations/components/ChronicleConsultationPreparation'));
 
@@ -161,10 +160,7 @@ function usePatientChroniclePageModel(defaultAction) {
   const currentEncounter = rustV2Mode
     ? chronicleWriteTarget(patientLocalId, activeEncounter, chronicleContext?.active_admission)
     : null;
-  const nursing = !rustV2Mode || (userHasCapability(user, 'nursing.task.manage')
-    && Array.isArray(user?.accessContext?.features) && user.accessContext.features.includes('nursing'));
-  const canViewNursingClinical = clinicalPermissions.can_view_full_clinical && nursing && (!rustV2Mode
-    || (Array.isArray(user?.accessContext?.patient_visibility) && user.accessContext.patient_visibility.includes('full_clinical')));
+  const { nursing, canViewNursingClinical } = chronicleNursingAccess(user, clinicalPermissions, rustV2Mode);
   const {
     clearQueryParams,
     openChronicleWorkspace,

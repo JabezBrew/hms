@@ -93,6 +93,9 @@ async function installFixtures(context, origin) {
     if (path === '/api/v2/laboratory/orders/' + results[0].order_id) {
       const row = results[0]
       const detail = order(row.ordered_definition)
+      detail.order_tests[0].result = {
+        id: row.id, value: row.value, unit: row.unit, status: row.status, verified_at: row.verified_at,
+      }
       return reply({ ...detail, id: row.order_id, patient_id: row.patient_id, patient_code: row.patient_code,
         specimens: detail.specimens.map(specimen => ({ ...specimen, order_id: row.order_id, patient_id: row.patient_id, patient_code: row.patient_code })),
         patient_context: { patient_name: row.patient_display_name, date_of_birth: '1980-01-01', sex: 'female',
@@ -389,6 +392,7 @@ async function checkQueues(page, origin) {
   await details.click()
   metrics.step = 'inline-expansion'
   await page.getByText('Synthetic assay 0', { exact: true }).first().waitFor()
+  metrics.step = 'selected-order-delta'
   await page.getByText('11 sample-unit', { exact: true }).waitFor()
   const expanded = page.getByRole('button', { name: 'Hide', exact: true }).first()
   assert(await expanded.evaluate(button => button.closest('[role=row]').nextElementSibling?.textContent.includes('Synthetic assay 0')))

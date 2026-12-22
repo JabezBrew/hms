@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '@/lib/auth/AuthContext';
 import { userCanAccess } from '@/shared/lib/access';
+import { canAccessPath } from '@/shared/lib/workspaceAccess';
 import { renderRoutes } from '@/app/routes/renderRoutes';
 import { ROUTE_LAYOUTS } from '@/app/routes/routeTypes';
 import BookableServicesPanel from '../../components/BookableServicesPanel';
@@ -46,6 +47,19 @@ async function renderAppointmentRoute(path, user) {
 it.each(['/appointments', '/appointments/:id', '/appointments/series/:id', '/appointments/create', '/appointments/new', '/appointments/:id/edit'])('reaches %s for a cross-trained Rust scheduler', async (path) => {
   await renderAppointmentRoute(path, actor);
   expect(screen.getByText('Appointment route content')).toBeInTheDocument();
+});
+
+it('keeps independent appointment grants separate from the patient registry and clinical intake', () => {
+  const scheduler = { ...actor, accessContext: { ...actor.accessContext, features: ['appointments', 'patients', 'encounters'] } };
+  expect(canAccessPath(scheduler, '/appointments')).toBe(true);
+  for (const path of ['/patients', '/patients/:id/profile', '/patients/:id/chronicle', '/dashboards/reception', '/clinics/:clinicId/waiting-room']) {
+    expect(canAccessPath(scheduler, path)).toBe(false);
+  }
+});
+
+it.each(['admin', 'store_keeper'])('keeps %s out of patient bookings even with schedule grants', async role => {
+  await renderAppointmentRoute('/appointments', { ...actor, role });
+  expect(screen.getByText('Appointment access denied')).toBeInTheDocument();
 });
 
 it.each(['/appointments/create', '/appointments/new', '/appointments/:id/edit'])('requires management authority to open %s', async (path) => {

@@ -9,6 +9,13 @@ export function chronicleClinicalPermissions(context, rustV2) {
   const full = !rustV2 || context?.permissions?.can_view_full_clinical === true;
   return Object.fromEntries(flags.map((flag) => [flag, full && (!rustV2 || context?.permissions?.[flag] === true)]));
 }
+export function chronicleNursingAccess(user, clinicalPermissions, rustV2Mode = true) {
+  const nursing = !rustV2Mode || (userHasCapability(user, 'nursing.task.manage')
+    && Array.isArray(user?.accessContext?.features) && user.accessContext.features.includes('nursing'));
+  const canViewNursingClinical = clinicalPermissions?.can_view_full_clinical === true && nursing && (!rustV2Mode
+    || (Array.isArray(user?.accessContext?.patient_visibility) && user.accessContext.patient_visibility.includes('full_clinical')));
+  return { nursing, canViewNursingClinical };
+}
 // A mounted Chronicle uses its patient-authorized server facts. Standalone
 // consumers retain the existing authenticated data-class/capability guard; their
 // detail endpoint remains authoritative before any full clinical content loads.
