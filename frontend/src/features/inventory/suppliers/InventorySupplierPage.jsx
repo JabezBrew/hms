@@ -21,7 +21,7 @@ import { SupplierDirectory } from './components/SupplierDirectory';
 import { SupplierChangeDialog } from './components/SupplierChangeDialog';
 import { SupplierReloadRecovery } from './components/SupplierReloadRecovery';
 import { SupplierDetail } from './components/SupplierDetail';
-function Unavailable({ retry }) { return <PageShell><PageState variant="error" title="Inventory suppliers unavailable" description="Current inventory view authority, demographics visibility and the Inventory feature are required. Protected content and local review copies are hidden." action={retry} /></PageShell>; }
+function Unavailable({ retry }) { return <PageShell><PageState variant="error" title="Inventory suppliers unavailable" description="You need permission to view stock and an enabled Inventory service. Protected content and local review copies are hidden." action={retry} /></PageShell>; }
 function restoreSupplierFocus(opener, fallback) {
  const target = [opener, fallback].find(element => element instanceof HTMLElement && element.isConnected && element.tabIndex >= 0
    && !element.matches(':disabled, [aria-disabled="true"]') && !element.closest('[hidden], [inert], [aria-hidden="true"]'));

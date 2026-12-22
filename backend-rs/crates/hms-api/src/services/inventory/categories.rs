@@ -169,7 +169,7 @@ pub(super) fn error(e: anyhow::Error, write: bool) -> ApiError {
             E::RequestConflict => ApiError::conflict("inventory_category_request_conflict", "This request reference belongs to another reviewed category command."),
             E::CodeConflict => ApiError::conflict("inventory_category_code_conflict", "This category code is already recorded in the facility."),
             E::ItemReference | E::ChildReference => ApiError::conflict("inventory_category_referenced", "A retained item or current child category prevents this active-state change."),
-            E::Authority => ApiError::forbidden("inventory_category_authority_required", "Current inventory authority, demographics and feature access are required."),
+            E::Authority => ApiError::forbidden("inventory_category_authority_required", "Current inventory authority and feature access are required."),
             E::Busy => ApiError::conflict("inventory_category_busy", "This category graph or request is in use. Keep the same request and review its original result."),
         };
     }

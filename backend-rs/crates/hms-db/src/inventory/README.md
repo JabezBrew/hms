@@ -17,7 +17,7 @@ multiple lower-level SQL operations together in handlers.
 | --- | --- |
 | `catalog.rs` | inventory item, category, unit, and location metadata queries. |
 | `category_governance.rs` | current category metadata, exact parent publication, unused lifecycle and immutable original command receipts. |
-| `read_access.rs` | shared retained current inventory, demographics, facility/profile/session/network and final-time read proof. |
+| `read_access.rs` | shared retained current inventory, facility/profile/session/network and final-time read proof. |
 | `suppliers.rs` and `suppliers/` | current supplier metadata/address, bounded directory/history, unused lifecycle and original command receipts. |
 | `stock_control.rs` | stock levels, stock movement, adjustment, transfer, and alert queries. |
 | `standing_orders.rs` | governed recurring templates, due occurrences, and immutable line-backed requisition snapshots. |
@@ -35,6 +35,8 @@ multiple lower-level SQL operations together in handlers.
 - Low-stock, expiring-stock, procurement, and queue views must be bounded.
 - Patient-linked dispensing must not return patient context unless the service
   has already enforced patient access.
+- Stock readers need no patient grants. Both movement lists replace historical
+  dispensing reasons with `pharmacy_dispense` to keep dispensing notes private.
 - Governed template runs serialize on the template and are unique by scheduled
   occurrence. Item units must match the units explicitly reviewed by the caller.
 - Governed request issue serializes on the request, validates saved lines and

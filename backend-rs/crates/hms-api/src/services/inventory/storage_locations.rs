@@ -130,7 +130,7 @@ fn error(e: anyhow::Error, write: bool) -> ApiError {
  E::VersionConflict=>ApiError::conflict("storage_location_version_conflict","The location changed. Refresh and review its current version."),
  E::RequestConflict=>ApiError::conflict("storage_location_request_conflict","This request reference belongs to another reviewed location command."),
  E::OperationalHistory=>ApiError::conflict("storage_location_has_operational_history","This workflow changes active state only for unused locations. Recorded stock or operational history requires a separate closeout workflow."),
- E::Authority=>ApiError::forbidden("storage_location_authority_required","Current inventory management, demographics and Inventory feature access are required."),
+ E::Authority=>ApiError::forbidden("storage_location_authority_required","Current inventory management and Inventory feature access are required."),
  E::Busy=>ApiError::conflict("storage_location_busy","This location or request is in use. Keep the same request and review its original result."),};
     }
     if e.is::<hms_db::clinical::prescription_courses::PrescriptionCourseError>()

@@ -9,8 +9,8 @@ and true nullable provenance. Eleven-field general history contains command/acti
 time, before/after versions and six change flags. It never expands private values,
 reasons, snapshots or actors. The old eight-field list remains compatible.
 
-Current reads retain InventoryView, Inventory feature, demographics permission/
-visibility, facility/profile/session/network and final database time. Ordinary
+Current reads retain InventoryView, Inventory feature, facility/profile/session/
+network and final database time. Ordinary
 onsite view does not require manage or fresh write confirmation. Writes and own
 original receipt lookup retain current InventoryManage and fresh credential proof.
 

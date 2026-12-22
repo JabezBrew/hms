@@ -203,6 +203,20 @@ it.each(['4g', '3g', '2g'])('polls bounded unread previews on %s only while the 
     vi.useRealTimers();
   }
 });
+it('keeps stock sessions out of notification reads and subscriptions even with older dashboard grants', async () => {
+  user.role = 'store_keeper';
+  grantNotifications();
+  user.adminAccess.capabilities.push('inventory.view', 'dashboard.view');
+  user.accessContext.features.push('inventory');
+  const subscriptions = vi.spyOn(realtime, 'useRustRealtime').mockImplementation(() => {});
+  sessionStorage.setItem('hms.pendingLoginToast', '1');
+  mount(<><Count /><NotificationCenter /><LoginInboxToaster /></>);
+  await pause();
+  expect(paths).toEqual([]);
+  expect(latestCount.available).toBe(false);
+  expect(subscriptions.mock.calls.some(([, enabled]) => enabled)).toBe(false);
+  expect(screen.getByRole('button', { name: 'Notifications unavailable' })).toBeInTheDocument();
+});
 it.each(['admin', 'store_keeper', 'nurse'])('keeps unprivileged %s out of background clinical alerts even with dashboard grants', async role => {
   user.role = role;
   user.adminAccess.capabilities.push('dashboard.view', 'inventory.view');

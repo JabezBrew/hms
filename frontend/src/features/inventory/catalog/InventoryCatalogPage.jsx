@@ -19,7 +19,7 @@ import { CatalogDirectory } from './components/CatalogDirectory';
 import { CatalogChangeDialog } from './components/CatalogChangeDialog';
 import { CatalogReloadRecovery } from './components/CatalogReloadRecovery';
 import { CatalogDetail } from './components/CatalogDetail';
-function Unavailable({ retry }) { return <PageShell><PageState variant="error" title="Inventory catalog unavailable" description="Current inventory view authority, demographics visibility and the Inventory feature are required. Protected content and local review copies are hidden." action={retry} /></PageShell>; }
+function Unavailable({ retry }) { return <PageShell><PageState variant="error" title="Inventory catalog unavailable" description="You need permission to view stock and an enabled Inventory service. Protected content and local review copies are hidden." action={retry} /></PageShell>; }
 function CatalogFrame({ access, onDenied }) {
  const client = useQueryClient(), navigate = useNavigate(), location = useLocation();
  const suffix = location.pathname.replace(/^\/inventory\/catalog\/?/, ''), itemId = suffix || null;

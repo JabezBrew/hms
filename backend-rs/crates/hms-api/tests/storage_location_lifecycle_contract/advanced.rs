@@ -135,21 +135,6 @@ async fn ordinary_inventory_manager_needs_no_admin_or_privileged_factor_and_rece
     let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     grant_test_permission(&app, limited, PermissionCode::InventoryView).await;
     grant_test_feature(&app, limited, FeatureKey::Inventory).await;
-    let (no_demographics, _, _) = login(app.clone(), "limited@hms.local").await;
-    assert_eq!(
-        request(
-            &app,
-            &no_demographics,
-            Method::GET,
-            "/api/v2/inventory/storage-locations/administration",
-            None
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
-    grant_test_permission(&app, limited, PermissionCode::PatientDemographicsView).await;
-    grant_test_patient_visibility(&app, limited, PatientDataVisibility::Demographics).await;
     let (viewer, _, _) = login(app.clone(), "limited@hms.local").await;
     let before = effects(&app).await;
     assert_eq!(

@@ -25,12 +25,10 @@ async fn supplier32_receipt_and_original_command_replay_bind_the_exact_original_
     for permission in [
         PermissionCode::InventoryView,
         PermissionCode::InventoryManage,
-        PermissionCode::PatientDemographicsView,
     ] {
         grant_test_permission(&app, other, permission).await;
     }
     grant_test_feature(&app, other, FeatureKey::Inventory).await;
-    grant_test_patient_visibility(&app, other, PatientDataVisibility::Demographics).await;
     let (other_token, _, _) = login_with_password(app.clone(), email, PASSWORD).await;
     let before = access_claims(&other_token);
     let confirmed = fixture_json_post(

@@ -227,7 +227,7 @@ pub(super) fn error(e: anyhow::Error, write: bool) -> ApiError {
  E::CodeConflict=>ApiError::conflict("inventory_item_code_conflict","This item code is already recorded in the facility."),
  E::OperationalHistory=>ApiError::conflict("inventory_item_has_operational_history","Recorded stock or clinical links prevent this unit or active-state change."),
  E::ControlledOrUnsupported=>ApiError::conflict("inventory_item_controlled_or_unsupported","This item classification does not support a unit or active-state change here."),
- E::Authority=>ApiError::forbidden("inventory_item_authority_required","Current inventory authority, demographics and feature access are required."),
+ E::Authority=>ApiError::forbidden("inventory_item_authority_required","Current inventory authority and feature access are required."),
  E::Busy=>ApiError::conflict("inventory_item_busy","This item or request is in use. Keep the same request and review its original result."),};
     }
     if e.is::<hms_db::clinical::prescription_courses::PrescriptionCourseError>()

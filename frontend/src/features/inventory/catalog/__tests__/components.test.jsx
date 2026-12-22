@@ -77,12 +77,12 @@ it('withholds cached history on a current error instead of presenting it as curr
   render(<CatalogHistory rows={[legacy]} error={new Error('Synthetic current denial')} onRetry={vi.fn()} />);
   expect(screen.getByText('Catalog history unavailable')).toBeInTheDocument(); expect(screen.queryByText(item.name)).not.toBeInTheDocument();
 });
-it('uses independent current inventory/demographics/feature/visibility capability facts, with no admin fallback', () => {
-  const user = { id: actorId, role: 'staff', adminAccess: { capabilities: ['inventory.view', 'patient.demographics.view', 'system.deployment_capabilities.view'] }, accessContext: { features: ['inventory'], patient_visibility: ['demographics'] } };
+it('uses inventory access without patient visibility, with no admin fallback', () => {
+  const user = { id: actorId, role: 'store_keeper', adminAccess: { capabilities: ['inventory.view'] }, accessContext: { facility_id: 'test-facility', features: ['inventory'], patient_visibility: [] } };
   expect(canReadCatalog(user)).toBe(true); expect(canManageCatalog(user)).toBe(false);
   expect(canManageCatalog({ ...user, adminAccess: { capabilities: [...user.adminAccess.capabilities, 'inventory.manage'] } })).toBe(true);
   expect(canReadCatalog({ ...user, role: 'admin', adminAccess: { capabilities: [] } })).toBe(false);
-  expect(canReadCatalog({ ...user, accessContext: { ...user.accessContext, patient_visibility: [] } })).toBe(false);
+  expect(canReadCatalog({ ...user, accessContext: { ...user.accessContext, features: [] } })).toBe(false);
 });
 it('keeps free text, codes/units/reasons and raw item/cursor values out of purpose-scoped query keys', () => {
   const secret = 'Synthetic private search', cursor = 'opaque-synthetic-cursor'; const params = { limit: 25, search: secret, cursor, code: 'PRIVATE-CODE', reason: 'PRIVATE-REASON', unit: 'PRIVATE-UNIT' };

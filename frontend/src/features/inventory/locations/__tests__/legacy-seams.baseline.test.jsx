@@ -25,7 +25,7 @@ it('exposes the locations workspace to an authorized stock reader only while Inv
   expect(canOpenWorkspace(reader, '/inventory/locations', { inventory: true })).toBe(true);
   expect(canOpenWorkspace(reader, '/inventory/locations', { inventory: false })).toBe(false);
 });
-it('guards the page before invoking any directory query when demographics authority is absent',()=>{render(<AuthContext.Provider value={{user:{...user,adminAccess:{capabilities:['inventory.view']},accessContext:{...user.accessContext,patient_visibility:[]}}}}><MemoryRouter><CurrentPage/></MemoryRouter></AuthContext.Provider>);expect(hook).not.toHaveBeenCalled();expect(screen.getByText('Storage location administration unavailable')).toBeInTheDocument();});
+it('guards the page before invoking any directory query when stock view authority is absent',()=>{render(<AuthContext.Provider value={{user:{...user,adminAccess:{capabilities:['patient.demographics.view']}}}}><MemoryRouter><CurrentPage/></MemoryRouter></AuthContext.Provider>);expect(hook).not.toHaveBeenCalled();expect(screen.getByText('Storage location administration unavailable')).toBeInTheDocument();});
 
 it('keeps legacy role-only routes distinct from inventory capability routes', async () => {
   vi.resetModules();

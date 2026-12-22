@@ -5,12 +5,12 @@ import { supplierKeys } from '../keys';
 import { actorId, supplierId } from './fixtures';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime; });
-const reader = { id: actorId, role: 'ordinary', adminAccess: { capabilities: ['system.deployment_capabilities.view', 'inventory.view', 'patient.demographics.view'] }, accessContext: { facility_id: supplierId, active_profile: 'hospital', patient_visibility: ['demographics'], features: ['inventory'] } };
+const reader = { id: actorId, role: 'ordinary', adminAccess: { capabilities: ['system.deployment_capabilities.view', 'inventory.view'] }, accessContext: { facility_id: supplierId, active_profile: 'hospital', patient_visibility: [], features: ['inventory'] } };
 it('requires every actual read fact and separate manage authority without deriving permissions from role', () => {
   expect(canReadSuppliers(reader)).toBe(true); expect(canManageSuppliers(reader)).toBe(false);
   for (const capability of reader.adminAccess.capabilities) expect(canReadSuppliers({ ...reader, role: 'admin', adminAccess: { capabilities: reader.adminAccess.capabilities.filter(value => value !== capability) } })).toBe(false);
   expect(canReadSuppliers({ ...reader, accessContext: { ...reader.accessContext, features: [] } })).toBe(false);
-  expect(canReadSuppliers({ ...reader, accessContext: { ...reader.accessContext, patient_visibility: [] } })).toBe(false);
+  expect(canReadSuppliers({ ...reader, accessContext: { ...reader.accessContext, active_profile: null } })).toBe(false);
   expect(canManageSuppliers({ ...reader, adminAccess: { capabilities: [...reader.adminAccess.capabilities, 'inventory.manage'] } })).toBe(true);
 });
 it('exposes the supplier workspace to a view-only inventory reader with the service enabled', async () => {

@@ -279,29 +279,90 @@ async fn reception_receives_waiting_status_without_triage_acuity() {
 }
 
 #[tokio::test]
-async fn stock_authority_does_not_open_patient_details_or_current_contexts() {
+async fn stock_only_grants_allow_inventory_but_exclude_patient_and_dispensing_data() {
     let app = app().await;
     let pool = app.db_pool().await;
     let patient = patient_id(&app).await;
     let limited = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     grant_test_feature(&app, limited, FeatureKey::Inventory).await;
     grant_test_permission(&app, limited, PermissionCode::InventoryView).await;
-    grant_test_permission(&app, limited, PermissionCode::PatientDemographicsView).await;
-    grant_test_patient_visibility(&app, limited, PatientDataVisibility::Demographics).await;
+    grant_test_permission(&app, limited, PermissionCode::InventoryManage).await;
     sqlx::query("DELETE FROM user_features WHERE user_id=$1 AND feature_key='patients'")
         .bind(limited)
         .execute(&pool)
         .await
         .unwrap();
-    let stock = Actor::login(&app, "limited@hms.local").await;
-    assert_json_status(
-        call(&app, &stock, Method::GET, "/api/v2/inventory/items", None).await,
-        StatusCode::OK,
+    let item = Uuid::from_u128(hms_db::provision::DEFAULT_INVENTORY_ITEM_PARACETAMOL_ID);
+    let movement = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO stock_movements
+            (id,facility_id,item_id,location_id,movement_type,quantity,balance_after,reason)
+         VALUES ($1,$2,$3,$4,'dispense',1,0,'SYNTHETIC_PRIVATE_DISPENSE_REASON')",
     )
-    .await;
-    for suffix in ["", "/current-contexts", "/contact-details", "/chronicle"] {
-        let path = format!("/api/v2/patients/{patient}{suffix}");
-        assert_forbidden(call(&app, &stock, Method::GET, &path, None).await).await;
+    .bind(movement)
+    .bind(app.state().facility_id())
+    .bind(item)
+    .bind(Uuid::from_u128(
+        hms_db::provision::DEFAULT_PHARMACY_STORE_ID,
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let stock = Actor::login(&app, "limited@hms.local").await;
+    for route in [
+        "items",
+        "storage-locations",
+        "stock-movements",
+        &format!("items/{item}/stock-movements"),
+        "procurement",
+        "transfers",
+    ] {
+        let path = format!("/api/v2/inventory/{route}");
+        let response = call(&app, &stock, Method::GET, &path, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let result = json_body(response).await;
+        if route.ends_with("stock-movements") {
+            let row = result["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == json!(movement))
+                .expect("synthetic stock movement stays visible");
+            assert!(row["reason"] == "pharmacy_dispense");
+        }
+        let body = result.to_string();
+        assert!(!body.contains("SYNTHETIC_PRIVATE_DISPENSE_REASON"));
+        assert!(!body.contains(&patient.to_string()));
+        for field in ["patient_id", "patient_name", "patient_code", "mrn"] {
+            assert!(!body.contains(&format!(r#""{field}""#)), "{field}");
+        }
+    }
+    for path in [
+        "/api/v2/patients",
+        "/api/v2/patients/context",
+        "/api/v2/pharmacy/controlled-substances/register",
+        "/api/v2/pharmacy/dispenses",
+    ] {
+        let response = call(&app, &stock, Method::GET, path, None).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    for path in ["/api/v2/patients/search", "/api/v2/patients/context/search"] {
+        let input = json!({"patient_id": patient});
+        let response = call(&app, &stock, Method::POST, path, Some(input)).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    // Even an independent demographic grant cannot replace the Patients service.
+    for demographics in [false, true] {
+        if demographics {
+            grant_test_permission(&app, limited, PermissionCode::PatientDemographicsView).await;
+            grant_test_patient_visibility(&app, limited, PatientDataVisibility::Demographics).await;
+        }
+        let viewer = Actor::login(&app, "limited@hms.local").await;
+        for suffix in ["", "/current-contexts", "/contact-details", "/chronicle"] {
+            let path = format!("/api/v2/patients/{patient}{suffix}");
+            let response = call(&app, &viewer, Method::GET, &path, None).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
     }
 }
 

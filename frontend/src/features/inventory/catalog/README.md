@@ -2,7 +2,7 @@
 
 The Rust catalog is a lazy feature at `/inventory/catalog` and `/inventory/catalog/:itemId`. One `/inventory/catalog/*` route keeps its command controller mounted during directory/detail navigation. General stock pages link here; their old UUID-less Rust correction entry is closed. Django item editing remains separate.
 
-`useCatalogAccess` uses current Inventory view/manage, demographics visibility and Inventory feature facts. Read availability requires the existing confirmed network clock. Management or credential confirmation never grants extra permissions. The generated transport and backend independently enforce current credentials for the four catalog commands and original receipts.
+`useCatalogAccess` uses current Inventory view/manage and Inventory feature facts. Read availability requires the existing confirmed network clock. Management or credential confirmation never grants extra permissions. The generated transport and backend independently enforce current credentials for the four catalog commands and original receipts.
 
 `model.js` preserves raw legacy metadata and validates closed state/history/receipt shapes. New or changed metadata follows the new text policy; unchanged blank, long or spaced values stay exact. SQL dates in retained history/receipts support signed and expanded years. Current metadata and recording history remain distinct; legacy dates never schedule activation. History identity is `(source,id)` and server recording order is preserved.
 

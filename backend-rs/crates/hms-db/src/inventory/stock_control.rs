@@ -1227,7 +1227,9 @@ fn movement_query() -> QueryBuilder<'static, Postgres> {
                stock_movements.movement_type,
                stock_movements.quantity,
                stock_movements.balance_after,
-               stock_movements.reason,
+               -- A stock ledger must never carry historical dispensing notes.
+               CASE WHEN stock_movements.movement_type = 'dispense' THEN 'pharmacy_dispense'
+                    ELSE stock_movements.reason END AS reason,
                stock_movements.created_at
         FROM stock_movements
         INNER JOIN inventory_items ON inventory_items.id = stock_movements.item_id

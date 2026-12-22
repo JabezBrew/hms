@@ -60,6 +60,14 @@ async function authResponse(page, endpoint, action) {
 function checkIdentity(user, account, original) {
   check(user.id && user.facility_id && user.active_profile === profile)
   check(user.role === account.role && user.email === account.email)
+  if (account.role === 'store_keeper') {
+    // Login, refresh and /me must all return the same stock-only authority.
+    check(isDeepStrictEqual([...user.permissions].sort(), [
+      'auth.me.view', 'inventory.manage', 'inventory.view', 'system.deployment_capabilities.view',
+    ]))
+    check(isDeepStrictEqual(user.features, ['inventory']))
+    check(isDeepStrictEqual(user.patient_visibility, []))
+  }
   if (original) {
     check(user.id === original.id && user.facility_id === original.facility_id)
   } else {
@@ -103,6 +111,12 @@ async function journey(page, origin, account) {
   let errors = 0
   page.on('pageerror', () => { errors++ })
   page.on('response', response => { if (response.status() >= 500) errors++ })
+  if (role === 'store_keeper') {
+    // Count requests even if a later route change cancels the response.
+    page.on('request', request => {
+      if (/^\/api\/v2\/(patients|pharmacy|laboratory|billing|appointments|care-areas|admissions|encounters)(\/|$)/.test(new URL(request.url()).pathname)) errors++
+    })
+  }
   page.setDefaultTimeout(12000)
   phase = 'sign in'
   await page.goto('/login')
@@ -118,6 +132,14 @@ async function journey(page, origin, account) {
   const refreshed = await authResponse(page, 'refresh', () => page.reload())
   checkIdentity(refreshed, account, login)
   await checkHome(page, sidebar, role)
+  if (role === 'store_keeper') {
+    phase = 'stock and procurement'
+    await expect(page.getByText('Active inventory items', { exact: true })).toBeVisible()
+    await expect(page.locator('a[href^="/inventory/controlled"]')).toHaveCount(0)
+    await sidebar.locator('a[href="/inventory/procurement"]').click()
+    await expect(page.getByLabel('Purchase requisitions', { exact: true })).toBeVisible()
+    await checkMenu(sidebar, role, '/inventory/procurement')
+  }
 
   phase = 'profile'
   const current = await authResponse(page, 'me', () => sidebar.getByRole('link', { name: 'Settings', exact: true }).click())
@@ -149,10 +171,12 @@ async function journey(page, origin, account) {
       if (new URL(req.url()).pathname.startsWith('/api/') && req.url().includes(sentinel)) requests++
     }
     page.on('request', observe)
-    const panels = ['chronicle', 'chronicle/print']
-    if (!['billing', 'receptionist'].includes(role)) panels.push('profile')
-    for (const panel of panels) {
-      await page.goto('/patients/' + sentinel + '/' + panel)
+    const record = '/patients/' + sentinel + '/'
+    const denied = [record + 'chronicle', record + 'chronicle/print']
+    if (!['billing', 'receptionist'].includes(role)) denied.push(record + 'profile')
+    if (role === 'store_keeper') denied.push('/patients', '/inventory/controlled')
+    for (const path of denied) {
+      await page.goto(path)
       await expect(page).toHaveURL(url => url.pathname === '/unauthorized')
       await expect(page.getByRole('heading', { name: 'Access Denied', exact: true })).toBeVisible()
       check(!(await page.title()).includes(sentinel))

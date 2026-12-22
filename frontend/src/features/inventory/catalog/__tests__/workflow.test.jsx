@@ -26,7 +26,7 @@ async function establish() {
 }
 beforeEach(async () => {
  vi.stubGlobal('crypto', webcrypto); __resetV2ApiClientForTests(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2' };
- user = { id: actorId, role: 'inventory', facilityCode: 'HMS', adminAccess: { capabilities: ['inventory.view', 'inventory.manage', 'patient.demographics.view', 'system.deployment_capabilities.view'] }, accessContext: { facility_id: categoryId, active_profile: 'hospital', features: ['inventory'], patient_visibility: ['demographics'] } };
+ user = { id: actorId, role: 'inventory', facilityCode: 'HMS', adminAccess: { capabilities: ['inventory.view', 'inventory.manage', 'system.deployment_capabilities.view'] }, accessContext: { facility_id: categoryId, active_profile: 'hospital', features: ['inventory'], patient_visibility: [] } };
  transportFailures = [];
  const actualWrite = inventoryCatalogApi.write; vi.spyOn(inventoryCatalogApi, 'write').mockImplementation(async (...args) => { try { return await actualWrite(...args); } catch (error) { transportFailures.push({ name: error.name, status: error.status, code: error.data?.error?.code, cause: { name: error.cause?.name, message: error.cause?.message, status: error.cause?.status, code: error.cause?.data?.error?.code } }); throw error; } });
  token = clockToken(); current = structuredClone(item); receiptMode = detailMode = listMode = writeMode = 'ready'; pending = []; writes = []; receipts = new Map(); categoryNext = false;
@@ -71,8 +71,8 @@ async function review(ev) { await ev.click(screen.getByRole('button', { name: 'R
 it('browses and navigates an exact item with current actual transport, no mount write or legacy fields', async () => {
  mount(); const ev = userEvent.setup(); await ev.click(await screen.findByRole('button', { name: `View catalog details for ${item.name}` })); await screen.findByRole('heading', { name: 'Catalog recording history' }); expect(screen.getByText('Exact recorded stock unit')).toBeInTheDocument(); expect(writes).toHaveLength(0); expect(screen.queryByText(/unit price/i)).not.toBeInTheDocument();
 });
-it.each(['permission', 'feature', 'demographics', 'visibility'])('rejects missing %s even with an admin label before protected reads', missing => {
- user.role = 'admin'; if (missing === 'permission') user.adminAccess.capabilities = []; if (missing === 'feature') user.accessContext.features = []; if (missing === 'demographics') user.adminAccess.capabilities = ['inventory.view', 'inventory.manage']; if (missing === 'visibility') user.accessContext.patient_visibility = [];
+it.each(['permission', 'feature', 'facility', 'actor'])('rejects missing %s even with an admin label before protected reads', missing => {
+ user.role = 'admin'; if (missing === 'permission') user.adminAccess.capabilities = []; if (missing === 'feature') user.accessContext.features = []; if (missing === 'facility') user.accessContext.facility_id = null; if (missing === 'actor') user.id = null;
  fetch.mockClear(); mount(); expect(screen.getByRole('heading', { name: 'Inventory catalog unavailable' })).toBeInTheDocument(); expect(fetch).not.toHaveBeenCalled();
 });
 it('preserves unchanged blank code and long raw unit in an actual separately confirmed UUID/CAS correction', async () => {
@@ -130,7 +130,7 @@ it.each(['actor', 'facility', 'profile', 'permission', 'feature', 'visibility'])
  if (kind === 'profile') user = { ...user, accessContext: { ...user.accessContext, active_profile: 'other' } };
  if (kind === 'permission') user = { ...user, adminAccess: { capabilities: [] } };
  if (kind === 'feature') user = { ...user, accessContext: { ...user.accessContext, features: [] } };
- if (kind === 'visibility') user = { ...user, accessContext: { ...user.accessContext, patient_visibility: [] } };
+ if (kind === 'visibility') user = { ...user, accessContext: { ...user.accessContext, patient_visibility: ['demographics'] } };
  detailMode = 'ready'; await act(async () => { await establish(); view.update(); }); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  user = original; await act(async () => { await establish(); view.update(); }); await screen.findByRole('button', { name: 'Correct catalog details' }); await ev.click(screen.getByRole('button', { name: 'Correct catalog details' })); expect(screen.getByLabelText('Item name')).toHaveValue(item.name);
  await act(async () => old(json({ error: { code: 'synthetic_old_ABA_denial' } }, 403))); expect(screen.queryByRole('heading', { name: 'Inventory catalog unavailable' })).not.toBeInTheDocument(); expect(screen.getByLabelText('Item name')).toHaveValue(item.name); expect(writes).toHaveLength(0);

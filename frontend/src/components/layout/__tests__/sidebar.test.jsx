@@ -60,17 +60,18 @@ const visibility = {
 
 function persona(role, profile = 'hospital') {
   const inpatient = profile === 'hospital'
+  const stock = role === 'store_keeper'
   const features = inpatient ? hospital : outpatient
   const capabilities = [
-    'auth.me.view', 'system.deployment_capabilities.view', 'patient.demographics.view',
-    'dashboard.view', 'notification.view', ...permissions[role],
+    'auth.me.view', 'system.deployment_capabilities.view',
+    ...(stock ? [] : ['patient.demographics.view', 'dashboard.view', 'notification.view']), ...permissions[role],
   ].filter(permission => inpatient || !/^(ward|nursing|admission|roster)\./.test(permission))
   return {
     user: {
       role, id: 'staff', adminAccess: { capabilities },
       accessContext: {
-        facility_id: 'facility', active_profile: profile, features,
-        patient_visibility: ['demographics', ...(visibility[role] || [])],
+        facility_id: 'facility', active_profile: profile, features: stock ? ['inventory'] : features,
+        patient_visibility: stock ? [] : ['demographics', ...(visibility[role] || [])],
       },
     },
     enabledFeatures: {

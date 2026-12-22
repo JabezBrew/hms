@@ -6,7 +6,7 @@ The existing item category picker and immutable item receipt category remain
 exactly `{id,code,name}`; parent maintenance uses separate versioned rows.
 
 Read availability requires actual `system.deployment_capabilities.view`,
-`inventory.view`, `patient.demographics.view`, demographics visibility, the
+`inventory.view`, the
 Inventory feature and current facility/profile/network evidence. Management
 adds `inventory.manage`; dispatch also requires a writable decision. Roles and
 credential confirmation do not create these grants. The deployment feature

@@ -26,7 +26,7 @@ async function establish() {
 }
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto); __resetV2ApiClientForTests(); window.__HMS_RUNTIME_CONFIG__ = { apiMode: 'rust-v2', v2ApiBaseUrl: 'http://localhost/api/v2' };
-  user = { id: actorId, role: 'ordinary', facilityCode: 'HMS', adminAccess: { capabilities: ['inventory.view', 'inventory.manage', 'patient.demographics.view', 'system.deployment_capabilities.view'] }, accessContext: { facility_id: parentId, active_profile: 'hospital', features: ['inventory'], patient_visibility: ['demographics'] } };
+  user = { id: actorId, role: 'ordinary', facilityCode: 'HMS', adminAccess: { capabilities: ['inventory.view', 'inventory.manage', 'system.deployment_capabilities.view'] }, accessContext: { facility_id: parentId, active_profile: 'hospital', features: ['inventory'], patient_visibility: [] } };
   expired = unavailable = false; requestReauthentication = vi.fn();
   token = clockToken(); current = structuredClone(category); currentParent = structuredClone(parent); receiptMode = detailMode = listMode = parentListMode = writeMode = 'ready'; pending = []; writes = []; receipts = new Map(); parentNext = false; directoryPages = 1; blocker = null;
   configureV2ApiClient({ getAccessToken: () => token.access_token, getFacilityCode: () => 'HMS', canRefreshSession: () => false });
@@ -117,8 +117,8 @@ it('fresh lifecycle review rechecks retained references and performs an unused r
   mount(`/inventory/categories/${categoryId}`); const ev = userEvent.setup(); await ev.click(await screen.findByRole('button', { name: 'Review category retirement' })); blocker = 'child_reference'; await ev.click(screen.getByRole('button', { name: 'Refresh and review category change' })); expect(await screen.findByText(/retained item or current child reference blocks/i)).toBeInTheDocument(); expect(writes).toHaveLength(0);
   blocker = null; await review(ev); await ev.click(screen.getByRole('button', { name: 'Confirm reviewed category change' })); await screen.findByText('Original category change confirmed'); expect(writes[0].path).toBe(`/api/v2/inventory/categories/${categoryId}/retire`); expect(writes[0].body).toEqual({ client_request_id: expect.any(String), expected_version: 1 });
 });
-it.each(['permission', 'feature', 'demographics', 'visibility', 'deployment'])('rejects missing %s even with an admin label before protected reads', missing => {
-  user.role = 'admin'; if (missing === 'permission') user.adminAccess.capabilities = []; if (missing === 'feature') user.accessContext.features = []; if (missing === 'demographics') user.adminAccess.capabilities = ['inventory.view', 'inventory.manage', 'system.deployment_capabilities.view']; if (missing === 'visibility') user.accessContext.patient_visibility = []; if (missing === 'deployment') user.adminAccess.capabilities = user.adminAccess.capabilities.filter(value => value !== 'system.deployment_capabilities.view');
+it.each(['permission', 'feature', 'facility', 'actor', 'deployment'])('rejects missing %s even with an admin label before protected reads', missing => {
+  user.role = 'admin'; if (missing === 'permission') user.adminAccess.capabilities = []; if (missing === 'feature') user.accessContext.features = []; if (missing === 'facility') user.accessContext.facility_id = null; if (missing === 'actor') user.id = null; if (missing === 'deployment') user.adminAccess.capabilities = user.adminAccess.capabilities.filter(value => value !== 'system.deployment_capabilities.view');
   fetch.mockClear(); mount(); expect(screen.getByRole('heading', { name: 'Inventory categories unavailable' })).toBeInTheDocument(); expect(fetch).not.toHaveBeenCalled();
 });
 it('keeps view-only categories readable and hides manager controls and original-receipt discovery', async () => {
@@ -177,7 +177,7 @@ it.each(['actor', 'facility', 'profile', 'permission', 'feature', 'visibility'])
   if (kind === 'profile') user = { ...user, accessContext: { ...user.accessContext, active_profile: 'other' } };
   if (kind === 'permission') user = { ...user, adminAccess: { capabilities: [] } };
   if (kind === 'feature') user = { ...user, accessContext: { ...user.accessContext, features: [] } };
-  if (kind === 'visibility') user = { ...user, accessContext: { ...user.accessContext, patient_visibility: [] } };
+  if (kind === 'visibility') user = { ...user, accessContext: { ...user.accessContext, patient_visibility: ['demographics'] } };
   detailMode = 'ready'; await act(async () => { await establish(); view.update(); }); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   user = original; await act(async () => { await establish(); view.update(); }); await screen.findByRole('button', { name: 'Correct category details' }); await ev.click(screen.getByRole('button', { name: 'Correct category details' })); expect(screen.getByLabelText('Category name')).toHaveValue(category.name);
   await act(async () => old(json({ error: { code: 'synthetic_old_ABA_denial' } }, 403))); expect(screen.queryByRole('heading', { name: 'Inventory categories unavailable' })).not.toBeInTheDocument(); expect(screen.getByLabelText('Category name')).toHaveValue(category.name); expect(writes).toHaveLength(0);

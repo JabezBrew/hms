@@ -15,12 +15,10 @@ async fn ordinary_in(app: TestApp) -> (TestApp, String) {
     for p in [
         PermissionCode::InventoryView,
         PermissionCode::InventoryManage,
-        PermissionCode::PatientDemographicsView,
     ] {
         grant_test_permission(&app, user, p).await;
     }
     grant_test_feature(&app, user, FeatureKey::Inventory).await;
-    grant_test_patient_visibility(&app, user, PatientDataVisibility::Demographics).await;
     let first = raw_password_login(&app, "limited@hms.local", "ChangeMe123!", None).await;
     assert_eq!(
         first.status(),

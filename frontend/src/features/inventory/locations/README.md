@@ -1,8 +1,8 @@
 # Governed storage locations
 
 Rust-only maintenance at `/inventory/locations`. The route wrapper keeps the
-legacy Django location form and its fields separate. Actual `inventory.view`,
-`patient.demographics.view`, demographics visibility and the Inventory feature
+legacy Django location form and its fields separate. Actual `inventory.view`
+and the Inventory feature
 are required before the directory query mounts. A role cannot substitute for
 those facts. Management and actor receipts additionally require actual
 `inventory.manage`; privileged-admin freshness hints do not grant or restrict

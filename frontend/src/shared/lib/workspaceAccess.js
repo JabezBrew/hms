@@ -4,6 +4,7 @@ import { hasRosterFeature, rosterPaths } from '@/features/admin/roster/access'
 import { canManageAppointments, canReadAppointments } from '@/features/appointments/access'
 import { canReadNoteTemplateCatalog } from '@/features/clinical-notes/templateAccess'
 import { canReadInboxTasks } from '@/features/inbox/access'
+import { canReadStock } from '@/features/inventory/stockAccess'
 import { canReadTransferList } from '@/features/inventory/transfers/access'
 import { canReadCatalog } from '@/features/inventory/catalog/access'
 import { canReadCategories } from '@/features/inventory/categories/access'
@@ -31,6 +32,7 @@ const inventoryDirectories = {
   catalog: canReadCatalog, categories: canReadCategories, locations: canReadLocations,
   procurement: canReadProcurement, suppliers: canReadSuppliers, transfers: canReadTransferList,
 }
+const stockDocuments = new Set(['requisitions', 'purchase-orders', 'grns', 'internal-requisitions', 'standing-orders'])
 
 // The same policy admits registered route patterns and their concrete destinations.
 // This is a workspace check only. Patient, unit, network and write checks stay local.
@@ -61,8 +63,7 @@ export function canAccessPath(user, path) {
   const admission = service('admissions') && demographics && has('admission.manage')
   const ward = () => bedside && service('admissions') && service('nursing') && service('patients') && canOpenCareArea(user, 'inpatient')
   const [, area, section, detail] = path.split('/')
-  // Legacy inventory reads still require demographics. This never admits
-  // stock staff to a patient search, clinical queue or controlled ledger.
+  // An outdated session may still hold patient grants alongside stock permissions.
   if (role === ROLES.STORE_KEEPER && area !== 'inventory') return false
   if (roster.has(path)) return hasRosterFeature(user)
   switch (area) {
@@ -112,10 +113,10 @@ export function canAccessPath(user, path) {
         && (visible('prescription') || visible('full_clinical'))
     case 'inventory':
       if (Object.hasOwn(inventoryDirectories, section)) return inventoryDirectories[section](user)
-      if (!service('inventory') || !visible('demographics')) return false
+      if (!service('inventory')) return false
       if (section === 'controlled') return pharmacy && has('controlled_substance.manage') && demographics
-      if (!section || section === 'items' || section === 'analytics') return has('inventory.view') && demographics
-      return has('inventory.view') || has('inventory.manage')
+      if (!section || section === 'items' || section === 'analytics') return canReadStock(user)
+      return stockDocuments.has(section) && (has('inventory.view') || has('inventory.manage'))
     case 'billing':
       if (!service('billing') || !demographics) return false
       if (section !== 'catalog' && (!visible('billing') || (role !== ROLES.BILLING && !bedside))) return false

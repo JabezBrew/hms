@@ -1,6 +1,6 @@
 use super::*;
 #[tokio::test]
-async fn feature_and_demographics_are_independent_and_offsite_readonly_never_grants_write() {
+async fn inventory_feature_is_required_without_patient_access_and_offsite_stays_readonly() {
     let (app, owner) = setup().await;
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     grant_test_permission(&app, user, PermissionCode::InventoryView).await;
@@ -19,21 +19,6 @@ async fn feature_and_demographics_are_independent_and_offsite_readonly_never_gra
         StatusCode::FORBIDDEN
     );
     grant_test_feature(&app, user, FeatureKey::Inventory).await;
-    grant_test_permission(&app, user, PermissionCode::PatientDemographicsView).await;
-    let (t, _, _) = login(app.clone(), "limited@hms.local").await;
-    assert_eq!(
-        request(
-            &app,
-            &t,
-            Method::GET,
-            "/api/v2/inventory/storage-locations/administration",
-            None
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
-    grant_test_patient_visibility(&app, user, PatientDataVisibility::Demographics).await;
     let (t, _, _) = login(app.clone(), "limited@hms.local").await;
     assert_eq!(
         request(
@@ -194,8 +179,6 @@ async fn temporary_facility_inventory_grant_expiry_is_retained_after_login_and_u
     let (app, _) = setup_in(app_with_expiry_wait().await).await;
     let user = Uuid::from_u128(hms_db::provision::LIMITED_USER_ID);
     grant_test_feature(&app, user, FeatureKey::Inventory).await;
-    grant_test_permission(&app, user, PermissionCode::PatientDemographicsView).await;
-    grant_test_patient_visibility(&app, user, PatientDataVisibility::Demographics).await;
     let pool = app.db_pool().await;
     let assignment = Uuid::new_v4();
     sqlx::query("INSERT INTO permission_assignments(id,facility_id,grantee_user_id,permission_code,scope_type,status,starts_at,ends_at,granted_by_user_id)VALUES($1,$2,$3,'inventory.manage','facility','active',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour',$4)").bind(assignment).bind(app.state().facility_id()).bind(user).bind(Uuid::from_u128(hms_db::provision::OWNER_USER_ID)).execute(&pool).await.unwrap();

@@ -5,12 +5,12 @@ import { categoryKeys } from '../keys';
 import { actorId, categoryId } from './fixtures';
 const runtime = window.__HMS_RUNTIME_CONFIG__;
 afterEach(() => { window.__HMS_RUNTIME_CONFIG__ = runtime; });
-const reader = { id: actorId, role: 'ordinary', adminAccess: { capabilities: ['system.deployment_capabilities.view', 'inventory.view', 'patient.demographics.view'] }, accessContext: { facility_id: categoryId, active_profile: 'hospital', patient_visibility: ['demographics'], features: ['inventory'] } };
+const reader = { id: actorId, role: 'ordinary', adminAccess: { capabilities: ['system.deployment_capabilities.view', 'inventory.view'] }, accessContext: { facility_id: categoryId, active_profile: 'hospital', patient_visibility: [], features: ['inventory'] } };
 it('requires every actual read fact and separate manage authority without deriving permissions from role', () => {
   expect(canReadCategories(reader)).toBe(true); expect(canManageCategories(reader)).toBe(false);
   for (const capability of reader.adminAccess.capabilities) expect(canReadCategories({ ...reader, role: 'admin', adminAccess: { capabilities: reader.adminAccess.capabilities.filter(value => value !== capability) } })).toBe(false);
   expect(canReadCategories({ ...reader, accessContext: { ...reader.accessContext, features: [] } })).toBe(false);
-  expect(canReadCategories({ ...reader, accessContext: { ...reader.accessContext, patient_visibility: [] } })).toBe(false);
+  expect(canReadCategories({ ...reader, accessContext: { ...reader.accessContext, active_profile: null } })).toBe(false);
   expect(canManageCategories({ ...reader, adminAccess: { capabilities: [...reader.adminAccess.capabilities, 'inventory.manage'] } })).toBe(true);
 });
 it('exposes the category workspace to a view-only inventory reader with the service enabled', async () => {

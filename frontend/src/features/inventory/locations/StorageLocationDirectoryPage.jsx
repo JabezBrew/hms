@@ -18,7 +18,7 @@ import { DirectoryFilters, DirectoryPagination } from './components/DirectoryCon
 import { StorageLocationChangeDialog } from './components/StorageLocationChangeDialog';
 import { StorageLocationDirectoryTable } from './components/StorageLocationDirectoryTable';
 import { StorageLocationReloadRecovery } from './components/StorageLocationReloadRecovery';
-function Unavailable({ onRetry }) { return <PageShell><PageState variant="error" title="Storage location administration unavailable" description="Current inventory view authority, demographics access and the Inventory feature are required. Protected location content and local review copies are hidden." action={onRetry} /></PageShell>; }
+function Unavailable({ onRetry }) { return <PageShell><PageState variant="error" title="Storage location administration unavailable" description="You need permission to view stock and an enabled Inventory service. Protected location content and local review copies are hidden." action={onRetry} /></PageShell>; }
 function Directory({ access, onDenied }) {
   const client = useQueryClient(), navigate = useNavigate();
   const onStock = userCanAccess(access.user, { roles: ROLE_GROUPS.INVENTORY }) ? id => navigate(`/inventory/items?location=${id}`) : null;

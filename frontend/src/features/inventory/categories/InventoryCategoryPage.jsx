@@ -22,7 +22,7 @@ import { CategoryDirectory } from './components/CategoryDirectory';
 import { CategoryChangeDialog } from './components/CategoryChangeDialog';
 import { CategoryReloadRecovery } from './components/CategoryReloadRecovery';
 import { CategoryDetail } from './components/CategoryDetail';
-function Unavailable({ retry }) { return <PageShell><PageState variant="error" title="Inventory categories unavailable" description="Current inventory view authority, demographics visibility and the Inventory feature are required. Protected content and local review copies are hidden." action={retry} /></PageShell>; }
+function Unavailable({ retry }) { return <PageShell><PageState variant="error" title="Inventory categories unavailable" description="You need permission to view stock and an enabled Inventory service. Protected content and local review copies are hidden." action={retry} /></PageShell>; }
 function restoreCategoryFocus(opener, fallback) {
  const target = [opener, fallback].find(element => element instanceof HTMLElement && element.isConnected && element.tabIndex >= 0
    && !element.matches(':disabled, [aria-disabled="true"]') && !element.closest('[hidden], [inert], [aria-hidden="true"]'));

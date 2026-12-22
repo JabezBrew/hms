@@ -76,8 +76,8 @@ describe('Inventory item search and windowing', () => {
         <MemoryRouter initialEntries={['/inventory/items?location=' + id]}>
           <AuthContext.Provider value={{ user: {
             id: 'synthetic-actor',
-            adminAccess: { capabilities: canRead ? ['inventory.view', 'patient.demographics.view'] : [] },
-            accessContext: { features: ['inventory'], patient_visibility: ['demographics'] },
+            adminAccess: { capabilities: canRead ? ['inventory.view'] : [] },
+            accessContext: { facility_id: 'synthetic-facility', features: ['inventory'], patient_visibility: [] },
           } }}>
             <ItemsPage />
           </AuthContext.Provider>

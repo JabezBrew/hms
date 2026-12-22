@@ -5,7 +5,7 @@ search-producer UUID deep links. One command controller spans the bounded
 directory and exact current detail. The existing eight-field contact list,
 item assignment and purchase-order supplier-name observations remain separate.
 
-Read authority requires actual inventory view, demographics visibility,
+Read authority requires actual inventory view,
 deployment-capability view and Inventory feature grants with current
 facility/profile/network evidence. Management adds inventory manage and a
 writable decision. Server current authority and credential checks remain

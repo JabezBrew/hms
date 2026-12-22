@@ -37,7 +37,7 @@ export default function TransferRoute() {
   const [, readChanged] = useState(0), onReadState = useCallback(() => readChanged(old => old + 1), []);
   if (!isRustV2ApiMode()) return <Suspense fallback={loading}><CurrentPage /></Suspense>;
   const ready = canReadTransferList(user) && network?.networkConfirmed === true && network.canRead === true && networkClockCurrent(network.networkDecision);
-  if (!ready) return <PageState variant="error" title="Transfer requests unavailable" description="Current inventory or pharmacy list authority, demographics visibility and a confirmed connection are required. Previous list and form choices are hidden." />;
+  if (!ready) return <PageState variant="error" title="Transfer requests unavailable" description="You need inventory or pharmacy access and a confirmed connection. Previous list and form choices are hidden." />;
   const scope = requestAuthorizationScope(user, transport);
   return <ScopedTransferPage key={scope} scope={scope} labelsAvailable={canReadCatalog(user)} onReadState={onReadState} canManageLifecycle={canManageTransferLifecycle(user, network)} />;
 }

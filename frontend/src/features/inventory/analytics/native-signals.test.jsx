@@ -16,11 +16,11 @@ vi.mock('@/lib/auth', () => ({
     id: '73100000-0000-4000-8000-000000000001',
     role: fixtures.role,
     adminAccess: { capabilities: fixtures.inventoryViewer
-      ? ['inventory.view', 'patient.demographics.view', ...(fixtures.controlled ? ['controlled_substance.manage'] : [])]
+      ? ['inventory.view', ...(fixtures.controlled ? ['patient.demographics.view', 'controlled_substance.manage'] : [])]
       : ['pharmacy.dispense', 'patient.demographics.view'] },
     accessContext: {
       facility_id: '73100000-0000-4000-8000-000000000002', active_profile: 'hospital',
-      features: ['inventory'], patient_visibility: ['demographics'],
+      features: ['inventory'], patient_visibility: fixtures.inventoryViewer && !fixtures.controlled ? [] : ['demographics'],
     },
   } }),
 }))

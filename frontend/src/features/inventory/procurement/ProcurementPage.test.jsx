@@ -32,7 +32,7 @@ vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
     user: {
       id: fixtures.actor, role: 'doctor', adminAccess: { capabilities: fixtures.capabilities },
-      accessContext: { facility_id: fixtures.facility, features: ['inventory'], patient_visibility: fixtures.permitted ? ['demographics'] : [] },
+      accessContext: { facility_id: fixtures.facility, features: fixtures.permitted ? ['inventory'] : [], patient_visibility: [] },
     },
   }),
 }))
@@ -92,7 +92,7 @@ function mount(entry = `/inventory/procurement/${fixtures.id}`, rows = []) {
 
 describe('governed procurement workspace', () => {
   beforeEach(() => {
-    fixtures.capabilities = ['inventory.view', 'patient.demographics.view', 'inventory.manage']
+    fixtures.capabilities = ['inventory.view', 'inventory.manage']
     fixtures.permitted = true
     fixtures.current = {
       requisition: { id: fixtures.id, status: 'receipt_review', version: 8 },
@@ -168,7 +168,7 @@ describe('governed procurement workspace', () => {
   })
 
   it('keeps stock-to-purchase links read-only without management authority', () => {
-    fixtures.capabilities = ['inventory.view', 'patient.demographics.view']
+    fixtures.capabilities = ['inventory.view']
     mount('/inventory/requisitions?action=create')
     expect(screen.getByRole('alert')).toHaveTextContent('inventory management permission')
     expect(screen.queryByRole('link', { name: 'Start purchase requisition' })).toBeNull()
@@ -239,7 +239,7 @@ describe('governed procurement workspace', () => {
   })
 
   it('blocks direct creation links without inventory management authority', async () => {
-    fixtures.capabilities = ['inventory.view', 'patient.demographics.view']
+    fixtures.capabilities = ['inventory.view']
     mount(`/inventory/procurement?action=create&items=${fixtures.item}`)
     expect(await screen.findByRole('alert')).toHaveTextContent('inventory management permission')
     expect(screen.queryByRole('button', { name: 'Submit requisition' })).toBeNull()
@@ -256,7 +256,7 @@ describe('governed procurement workspace', () => {
   })
 
   it('allows a capability-only reader to inspect current procurement without management controls', async () => {
-    fixtures.capabilities = ['inventory.view', 'patient.demographics.view']
+    fixtures.capabilities = ['inventory.view']
     mount()
     expect(await screen.findByText('ORIGINAL-LOT')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Correct reviewed delivery' })).toBeNull()
@@ -265,7 +265,7 @@ describe('governed procurement workspace', () => {
     expect(fixtures.mutate).not.toHaveBeenCalled()
   })
 
-  it('blocks procurement reads before dispatch without demographics visibility', () => {
+  it('blocks procurement reads before dispatch without the inventory feature', () => {
     fixtures.permitted = false
     mount()
     expect(screen.getByText('Procurement unavailable')).toBeInTheDocument()

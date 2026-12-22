@@ -1,3 +1,4 @@
+import { canReadStock } from '../stockAccess'
 import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/lib/auth'
@@ -5,7 +6,6 @@ import { useReadOnlyMode } from '@/contexts/ReadOnlyModeContext'
 import { getV2ClientScopeKey, subscribeV2ClientScope, v2Api } from '@/lib/api/v2/client'
 import { networkClockCurrent } from '@/lib/api/v2/networkAccessGuard'
 import { requestAuthorizationScope } from '@/shared/lib/authorizationScope'
-import { userHasCapability } from '@/shared/lib/access'
 import { canReadTransferList } from '../transfers/access'
 
 export const DASHBOARD_DAYS = 30
@@ -37,14 +37,7 @@ export function useExpiryPage(scope, window, limit, cursor) {
   })
 }
 
-export function canReadPostedDispensing(user) {
-  const access = user?.accessContext
-  return Boolean(user?.id && access?.facility_id
-    && userHasCapability(user, 'inventory.view')
-    && userHasCapability(user, 'patient.demographics.view')
-    && access.features?.includes('inventory')
-    && access.patient_visibility?.includes('demographics'))
-}
+export const canReadPostedDispensing = canReadStock
 
 export function usePostedDispensingPage(scope, { startAt, endAt }, cursor) {
   const limit = 25

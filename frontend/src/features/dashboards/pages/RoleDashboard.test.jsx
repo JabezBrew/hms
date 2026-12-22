@@ -84,6 +84,25 @@ it.each([
   expect(screen.getByTestId('destination').textContent).toBe(destination)
 })
 
+it('keeps stock available without any patient grants and denies unknown inventory destinations', () => {
+  user = actor('store_keeper')
+  user.adminAccess.capabilities = ['inventory.view', 'inventory.manage', 'system.deployment_capabilities.view']
+  user.accessContext.features = ['inventory']
+  user.accessContext.patient_visibility = []
+  render(entry(RoleDashboard))
+  expect(screen.getByTestId('destination').textContent).toBe('/inventory')
+  for (const area of ['items', 'analytics', 'requisitions', 'purchase-orders', 'grns', 'internal-requisitions', 'standing-orders']) {
+    expect(canAccessPath(user, '/inventory/' + area)).toBe(true)
+  }
+  for (const path of ['/inventory/controlled', '/inventory/controlled/:id', '/inventory/other', '/patients',
+    '/patients/:id/profile', '/patients/:id/chronicle', '/appointments', '/inbox', '/pharmacy/dispensing', '/dashboards/admin']) {
+    expect(canAccessPath(user, path)).toBe(false)
+  }
+  expect(workspaceHome(user, { inventory: false })).toBeNull()
+  user.accessContext.features = []
+  expect(workspaceHome(user, hospital)).toBeNull()
+})
+
 it.each([
   ['unauthorized', UnauthorizedPage],
   ['unavailable', FeatureUnavailablePage],

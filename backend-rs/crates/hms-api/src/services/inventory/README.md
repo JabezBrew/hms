@@ -29,6 +29,9 @@ not coordinate multi-step stock or procurement behavior directly.
 ## Invariants
 
 - Stock-changing operations must be auditable and facility/location scoped.
+- Inventory reads and management require the Inventory feature and the
+  corresponding inventory permission. A stock-only account can have empty
+  patient visibility. Shared pharmacy workflows retain separate access checks.
 - Controlled-substance paths require least privilege and should expose only the
   fields needed for the caller's workflow.
 - Hot lists must use bounded server-side pagination and explicit projections.
@@ -66,7 +69,7 @@ cargo test -p hms-db inventory -- --nocapture
 separate from manage-protected UUID commands and original actor receipts.
 Directory rows are lean metadata; history returns only versions and change flags.
 Description remains in exact detail and immutable original receipts.
-Commands retain existing Inventory, demographics, facility/profile/session/network
+Commands retain existing Inventory, facility/profile/session/network
 and credential proof through final database time. Admin authority is not added.
 Current reads cannot confirm an uncertain write. Requests are closed and nullable
 description/parent choices are explicit. Parent retain/clear/set is a direct

@@ -121,12 +121,13 @@ def create_role_accounts(db, pg_env, profile):
     for account, digest in zip(accounts, hashes):
         role = account["role"]
         title, permissions, features, visibility = roles[role]
-        permissions += " auth.me.view system.deployment_capabilities.view dashboard.view notification.view"
-        features += " dashboards"
-        if role != "admin":
+        permissions += " auth.me.view system.deployment_capabilities.view"
+        if role != "store_keeper":
+            permissions += " dashboard.view notification.view"
+            features += " dashboards"
+        if role in {"doctor", "nurse", "receptionist", "billing", "lab_technician", "pharmacist"}:
             permissions += " patient.demographics.view"
-            # Stock governance still checks demographics. Only registry users
-            # get the Patients service and its direct detail/context reads.
+            # Only registry users get the Patients service and its direct reads.
             if role in {"doctor", "nurse", "receptionist", "billing"}:
                 features += " patients"
             visibility = ("demographics " + visibility).strip()

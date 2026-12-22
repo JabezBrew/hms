@@ -168,7 +168,7 @@ pub(super) fn error(e: anyhow::Error, write: bool) -> ApiError {
             E::RequestConflict => ApiError::conflict("inventory_supplier_request_conflict", "This request reference belongs to another reviewed supplier command."),
             E::CodeConflict => ApiError::conflict("inventory_supplier_code_conflict", "This supplier code is already recorded in the facility."),
             E::ItemReference => ApiError::conflict("inventory_supplier_referenced", "A retained item supplier reference prevents this active-state change."),
-            E::Authority => ApiError::forbidden("inventory_supplier_authority_required", "Current inventory authority, demographics and feature access are required."),
+            E::Authority => ApiError::forbidden("inventory_supplier_authority_required", "Current inventory authority and feature access are required."),
             E::Busy => ApiError::conflict("inventory_supplier_busy", "This supplier or request is in use. Keep the same request and review its original result."),
             E::ProjectionConflict => ApiError::conflict("inventory_supplier_projection_conflict", "The supplier search projection requires review before this change can be published."),
         };

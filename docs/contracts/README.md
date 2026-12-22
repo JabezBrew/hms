@@ -785,7 +785,7 @@ unused-maintenance capability; it does not implement used-location closeout.
 Actual reference publication retains an active same-facility location inside its
 own transaction across13 edges in10 tables. Unchanged historical links remain
 available for evidence and closure. InventoryView protects administration reads;
-InventoryManage, Inventory feature, real demographics visibility, fresh
+InventoryManage, Inventory feature, fresh
 credential proof and retained facility/session/network authority protect commands
 and original receipts through final database time. Admin role is not substituted
 for existing inventory policy.
@@ -919,7 +919,7 @@ item lifecycle use exact original-actor request UUIDs, strict reviewed input,
 logical catalog versions and immutable original receipts. InventoryView governs
 the bounded administration directory/detail/history. InventoryManage governs
 commands and own receipts, with the existing ordinary credential policy and
-retained facility/session/profile/network/feature/demographics authority through
+retained facility/session/profile/network/feature authority through
 the final database clock. Neither operation grants an admin role or factor.
 
 Current metadata and history are distinct. A supported past/today correction
@@ -995,7 +995,7 @@ commands/original receipts. Parent links imply no inherited item membership.
 Supplier administration exposes bounded directory, current contact/address
 correction, unused lifecycle, scalar history, and original-actor command
 receipts alongside the compatible eight-field contact list. Ordinary reads retain
-current `InventoryView`, Inventory feature, demographics, facility/profile/session/network,
+current `InventoryView`, Inventory feature, facility/profile/session/network,
 and final-time proof without a management or fresh-credential requirement.
 Commands and own receipts retain current management and ordinary credential
 proof. A current read is not an acknowledgment of an unknown command.
@@ -1049,6 +1049,16 @@ demographic access as the registry. Stock permissions alone do not establish
 registry access. The operational projection withholds triage acuity from
 users without full clinical read authority. Contact, consent and insurance
 reads retain their own checks.
+
+Provision stock-only users with the Inventory feature, `inventory.view` and
+`inventory.manage` as needed. Their patient visibility is empty. The stock
+workspace needs no Patients, dashboards, notifications, pharmacy or controlled
+register access. Inventory directories, movements and procurement work without
+patient grants. Stock history replaces dispensing notes with the fixed reason
+`pharmacy_dispense`. Dispensing and controlled workflows retain separate checks.
+The workspace label does not remove existing grants. When converting an older
+account, remove unrelated permissions, features and visibility, check inherited
+authority and invalidate its previous sessions.
 
 Laboratory order detail can include `patient_context` for authorized laboratory
 or full clinical readers. It includes the most recent verified result strictly

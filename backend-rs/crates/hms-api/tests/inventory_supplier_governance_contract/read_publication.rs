@@ -176,8 +176,6 @@ async fn a_read_retains_user_session_network_and_feature_proof_until_result_comm
 async fn a_prior_authority_change_denies_all_four_waiting_reads_without_supplier_dtos() {
     for kind in [
         "permission",
-        "demographics",
-        "visibility",
         "user_feature",
         "inactive",
         "session",
@@ -223,24 +221,15 @@ async fn a_prior_authority_change_denies_all_four_waiting_reads_without_supplier
         );
         waiters(&pool, pid, "", &pending).await;
         match kind {
-            "permission" | "demographics" => {
-                // Intentionally omit a version bump: the repository also has
-                // to verify the current exact read capabilities independently.
-                let permission = if kind == "permission" {
-                    "inventory.view"
-                } else {
-                    "patient.demographics.view"
-                };
-                sqlx::query("DELETE FROM user_permissions WHERE user_id=$1 AND permission_code=$2")
-                    .bind(claims.sub)
-                    .bind(permission)
-                    .execute(&mut *revoke)
-                    .await
-                    .unwrap();
-            }
-            "visibility" => {
-                sqlx::query("DELETE FROM user_patient_visibility WHERE user_id=$1 AND visibility='demographics'")
-                    .bind(claims.sub).execute(&mut *revoke).await.unwrap();
+            "permission" => {
+                // Omit a version bump so the repository must check the current grant.
+                sqlx::query(
+                    "DELETE FROM user_permissions WHERE user_id=$1 AND permission_code='inventory.view'",
+                )
+                .bind(claims.sub)
+                .execute(&mut *revoke)
+                .await
+                .unwrap();
             }
             "user_feature" => {
                 sqlx::query(

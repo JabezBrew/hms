@@ -329,6 +329,24 @@ describe('Omni keyboard workflow over the V2 client', () => {
     expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state.data))).not.toContain('Restricted example')
   })
 
+  it('searches inventory with no patient visibility and never requests or retains patient recents', async () => {
+    const { client } = mount({
+      ...role, role: 'store_keeper',
+      adminAccess: { capabilities: ['inventory.view', 'inventory.manage'] },
+      accessContext: { ...role.accessContext, features: ['inventory'], patient_visibility: [] },
+    })
+    reply = () => response({ groups: {
+      patients: [{ id: recordId, title: 'Restricted example' }],
+      inventory: [result('Stock example', recordId)],
+    } })
+    const field = await open()
+    change(field, 'Example')
+    await screen.findByText('Stock example')
+    expect(calls.map(call => call.types)).toEqual([['inventory']])
+    expect(screen.queryByText('Restricted example')).not.toBeInTheDocument()
+    expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state.data))).not.toContain('Restricted example')
+  })
+
   it.each(['receptionist', 'billing'])('opens only the patient profile for %s and drops indexed query data', async workspace => {
     const { client } = mount({
       ...role, role: workspace,

@@ -723,29 +723,38 @@ pub fn require_inventory_access(
         _ => FeatureKey::Inventory,
     };
     require_feature(ctx, feature).map_err(|_| AccessError::InventoryAccessDenied)?;
-    require_patient_workflow_access(ctx, facility_id, permission)
-        .map_err(|_| AccessError::InventoryAccessDenied)
+    match permission {
+        PermissionCode::InventoryView | PermissionCode::InventoryManage => {
+            require_facility_permission(ctx, facility_id, permission)
+        }
+        // Dispensing and controlled workflows retain their patient access proof.
+        _ => require_patient_workflow_access(ctx, facility_id, permission),
+    }
+    .map_err(|_| AccessError::InventoryAccessDenied)
 }
 
 pub fn require_inventory_list_access(
     ctx: &RequestContext,
     facility_id: Uuid,
 ) -> Result<(), AccessError> {
+    require_auth(ctx).map_err(|_| AccessError::InventoryAccessDenied)?;
+    require_facility(ctx, facility_id).map_err(|_| AccessError::InventoryAccessDenied)?;
+    // Only a paired stock entitlement and grant can open these lists without
+    // patient visibility. Pharmacy-only callers keep their existing checks.
+    let stock_grant = ctx.has_permission(PermissionCode::InventoryView)
+        || ctx.has_permission(PermissionCode::InventoryManage);
+    if ctx.has_feature(FeatureKey::Inventory) && stock_grant {
+        return Ok(());
+    }
     let feature_allowed =
         ctx.has_feature(FeatureKey::Inventory) || ctx.has_feature(FeatureKey::Pharmacy);
-    let permission_allowed = [
-        PermissionCode::InventoryView,
-        PermissionCode::InventoryManage,
-        PermissionCode::PharmacyDispense,
-        PermissionCode::ControlledSubstanceManage,
-    ]
-    .iter()
-    .any(|permission| ctx.has_permission(*permission));
+    let permission_allowed = stock_grant
+        || ctx.has_permission(PermissionCode::PharmacyDispense)
+        || ctx.has_permission(PermissionCode::ControlledSubstanceManage);
 
     if !feature_allowed || !permission_allowed {
         return Err(AccessError::InventoryAccessDenied);
     }
-    require_facility(ctx, facility_id).map_err(|_| AccessError::InventoryAccessDenied)?;
     if ctx.has_patient_visibility(PatientDataVisibility::Demographics) {
         Ok(())
     } else {
@@ -1205,6 +1214,47 @@ mod tests {
             OffsiteState::Onsite,
             ReauthState::from_authentication_time(Utc::now()),
         )
+    }
+
+    #[test]
+    fn stock_grants_are_independent_of_patient_visibility() {
+        let mut ctx = make_ctx();
+        let facility = ctx.facility_id;
+        ctx.patient_visibility.clear();
+        ctx.enabled_features = vec![FeatureKey::Inventory];
+        ctx.permissions = vec![PermissionCode::InventoryView];
+        assert!(require_inventory_access(&ctx, facility, PermissionCode::InventoryView).is_ok());
+        assert!(require_inventory_access(&ctx, facility, PermissionCode::InventoryManage).is_err());
+        assert!(require_inventory_list_access(&ctx, facility).is_ok());
+        assert!(require_inventory_list_access(&ctx, Uuid::new_v4()).is_err());
+
+        ctx.permissions = vec![PermissionCode::InventoryManage];
+        assert!(require_inventory_access(&ctx, facility, PermissionCode::InventoryManage).is_ok());
+        assert!(require_inventory_access(&ctx, facility, PermissionCode::InventoryView).is_err());
+        assert!(require_inventory_list_access(&ctx, facility).is_ok());
+        ctx.enabled_features = vec![FeatureKey::Pharmacy];
+        assert!(require_inventory_list_access(&ctx, facility).is_err());
+        ctx.enabled_features.push(FeatureKey::Inventory);
+        ctx.session_id = Uuid::nil();
+        assert!(require_inventory_list_access(&ctx, facility).is_err());
+        assert!(require_inventory_access(&ctx, facility, PermissionCode::InventoryManage).is_err());
+    }
+
+    #[test]
+    fn stock_authority_cannot_substitute_for_dispensing_or_controlled_patient_proof() {
+        let mut ctx = make_ctx();
+        ctx.enabled_features.push(FeatureKey::Pharmacy);
+        ctx.patient_visibility.clear();
+        for permission in [
+            PermissionCode::PharmacyDispense,
+            PermissionCode::ControlledSubstanceManage,
+        ] {
+            ctx.permissions = vec![permission, PermissionCode::PatientDemographicsView];
+            assert!(require_inventory_list_access(&ctx, ctx.facility_id).is_err());
+            ctx.permissions.push(PermissionCode::InventoryView);
+            assert!(require_inventory_list_access(&ctx, ctx.facility_id).is_ok());
+            assert!(require_inventory_access(&ctx, ctx.facility_id, permission).is_err());
+        }
     }
 
     #[test]
